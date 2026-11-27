@@ -11,7 +11,6 @@ use crate::catalog::relation_holder;
 use crate::exec::Store;
 use crate::heap::{Heap, Refused};
 use crate::key::{CtorId, Tid};
-use crate::mvcc::Safety;
 #[cfg(any(test, feature = "testing"))]
 use crate::plan::HeapId;
 use crate::plan::IndexId;
@@ -211,27 +210,11 @@ impl<R: Runtime> Database<R> {
     /// Begin the read-only transaction of a run of `verify`, waiting until its snapshot is safe.
     /// Fail as [`super::outside_writer`] does on a thread holding a read-write transaction.
     pub fn begin_verify(&self) -> Result<VerifySnapshot<'_, R>, Error> {
-        super::outside_writer()?;
-        let mut tx = self.session.begin_reader(true)?;
-        loop {
-            let safety = self.session.ser.lock(&self.rt).safety(tx.sid);
-            match safety {
-                Safety::Safe => {
-                    return Ok(VerifySnapshot {
-                        db: self,
-                        tx: Some(tx),
-                    });
-                }
-                Safety::Unsafe => {
-                    self.abort(tx)?;
-                    tx = self.session.begin_reader(true)?;
-                }
-                Safety::Pending(writers) => match writers.first() {
-                    Some(w) => self.session.waits().wait(None, *w, None)?,
-                    None => self.rt.yield_now(),
-                },
-            }
-        }
+        let tx = self.begin_read(true)?;
+        Ok(VerifySnapshot {
+            db: self,
+            tx: Some(tx),
+        })
     }
 
     /// Check the pages of `scope` and, of the whole database, the retained log, while writers run.

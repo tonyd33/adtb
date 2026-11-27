@@ -501,7 +501,7 @@ fn a_deferrable_transaction_waits_out_writers_and_takes_no_locks() {
     let mut s = Serializer::default();
     let t1 = rw(&mut s, 1);
     let d = s.begin(Access::Deferrable);
-    assert_eq!(Safety::Pending(vec![Xid(1)]), s.safety(d));
+    assert_eq!(Safety::Pending(Xid(1)), s.safety(d));
     read_key(&mut s, t1, 1, &[E]);
     assert_eq!(vec![d], s.committed(t1));
     assert_eq!(Safety::Safe, s.safety(d));
@@ -630,4 +630,22 @@ fn a_snapshot_found_safe_is_not_reported_once_its_reader_ends() {
     s.aborted(t);
     s.aborted(r);
     assert_eq!(Vec::<SerialId>::new(), s.take_safe());
+}
+
+#[test]
+fn a_writer_is_settled_only_by_an_ended_status_or_a_retained_commit_record() {
+    use super::txn::settles;
+    let cases = [
+        (Some(Status::Committed), false, Some(true)),
+        (Some(Status::Committed), true, Some(true)),
+        (Some(Status::Aborted), false, Some(false)),
+        (Some(Status::Aborted), true, Some(false)),
+        (Some(Status::InProgress), false, None),
+        (Some(Status::InProgress), true, Some(true)),
+        (None, false, None),
+        (None, true, Some(true)),
+    ];
+    for (status, logged, want) in cases {
+        assert_eq!(want, settles(status, logged), "{status:?}, logged {logged}");
+    }
 }

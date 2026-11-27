@@ -195,6 +195,16 @@ impl<R: Runtime> Database<R> {
         Some(index_holder(&self.schema, r.id, owner))
     }
 
+    /// Returns the holder of the index whose tree is owned by `owner`, `None` when no index of
+    /// the database has it.
+    fn tree_holder(&self, owner: u32) -> Option<Holder> {
+        let indexes = self.bindings.indexes();
+        let (id, _) = indexes
+            .iter()
+            .find(|(_, i)| i.index.tree().owner() == owner)?;
+        self.index_holder(*id)
+    }
+
     /// Set what a finding on a page of `holder` marks, adding each mark that failed to `failed`.
     /// Returns the objects marked, none when the finding would hold a mark for an open only.
     ///
@@ -602,22 +612,13 @@ impl<R: Runtime> Mapping<'_, R> {
                 },
                 _ => e,
             },
-            Class::Found => {
-                let holder = e.orphan().and_then(|index| {
-                    let indexes = self.db.bindings.indexes();
-                    let (id, _) = indexes
-                        .iter()
-                        .find(|(_, i)| i.index.tree().owner() == index)?;
-                    self.db.index_holder(*id)
-                });
-                match holder {
-                    Some(holder) => {
-                        let objects = self.db.mark_finding(holder, &mut failed);
-                        quarantined_as(&objects, &failed, By::Found)
-                    }
-                    None => e,
+            Class::Found => match e.orphan().and_then(|index| self.db.tree_holder(index)) {
+                Some(holder) => {
+                    let objects = self.db.mark_finding(holder, &mut failed);
+                    quarantined_as(&objects, &failed, By::Found)
                 }
-            }
+                None => e,
+            },
             Class::Transactions
                 if matches!(e, Error::Transactions(t) if t != crate::mvcc::Error::Closed)
                     && self.db.pager.database_marked() =>
@@ -635,6 +636,18 @@ impl<R: Runtime> Mapping<'_, R> {
             | Class::Checker
             | Class::Suspended => e,
         })
+    }
+
+    /// Mark the index whose tree is owned by `owner`, which holds an entry naming no version.
+    /// Returns a finding for each mark that holds only in memory.
+    ///
+    /// Precondition: the calling thread holds no page latch and not the serialization lock.
+    pub fn orphaned(&self, owner: u32) -> Vec<Found> {
+        let mut failed = BTreeMap::new();
+        if let Some(holder) = self.db.tree_holder(owner) {
+            self.db.mark_finding(holder, &mut failed);
+        }
+        self.only_in_memory(failed)
     }
 
     /// Mark the index of each `Order`, `Orphan` or `Missing` finding of `found`. Returns a

@@ -53,8 +53,8 @@ pub enum Safety {
     /// Unsafe: a concurrent writer committed with a rw-antidependency on a transaction that
     /// committed before the snapshot. A deferrable transaction retakes its snapshot.
     Unsafe,
-    /// Undecided until each of these read-write transactions ends.
-    Pending(Vec<Xid>),
+    /// Undecided until this read-write transaction, the first it waits for, ends.
+    Pending(Xid),
 }
 
 /// A SIREAD lock as a test reads it: of a version, a page or the whole of a heap, of an open
@@ -154,8 +154,8 @@ struct Sxact {
     /// The earliest commit of a transaction in `outs`, kept after that transaction is forgotten.
     earliest_out: Option<Out>,
     /// For a read-only transaction, the read-write transactions concurrent with its snapshot
-    /// that have not ended.
-    pending: BTreeSet<SerialId>,
+    /// that have not ended, each with its xid.
+    pending: BTreeMap<SerialId, Xid>,
     points: BTreeSet<Point>,
     ranges: BTreeMap<Pid, usize>,
 }
@@ -212,11 +212,11 @@ impl Serializer {
         let pending = if read_only {
             self.sxacts
                 .iter()
-                .filter(|(_, s)| s.active() && !s.read_only)
-                .map(|(&i, _)| i)
+                .filter(|(_, s)| s.active())
+                .filter_map(|(&i, s)| Some((i, s.xid?)))
                 .collect()
         } else {
-            BTreeSet::new()
+            BTreeMap::new()
         };
         let safe = read_only && pending.is_empty();
         if safe {
@@ -265,17 +265,13 @@ impl Serializer {
     /// never safe.
     pub fn safety(&self, id: SerialId) -> Safety {
         let s = self.get(id);
-        if s.safe {
-            Safety::Safe
-        } else if s.unsafe_ || !s.read_only {
+        if s.unsafe_ || !s.read_only {
             Safety::Unsafe
         } else {
-            Safety::Pending(
-                s.pending
-                    .iter()
-                    .filter_map(|p| self.sxacts.get(p).and_then(|p| p.xid))
-                    .collect(),
-            )
+            s.pending
+                .values()
+                .next()
+                .map_or(Safety::Safe, |&x| Safety::Pending(x))
         }
     }
 
@@ -777,7 +773,7 @@ impl Serializer {
         }
         let mut resolved = Vec::new();
         for (&ro, s) in &mut self.sxacts {
-            if s.read_only && s.pending.remove(&id) {
+            if s.read_only && s.pending.remove(&id).is_some() {
                 if earliest_out.is_some_and(|e| e.commit <= s.snapshot) {
                     s.unsafe_ = true;
                 }
@@ -800,7 +796,7 @@ impl Serializer {
         self.found_safe.retain(|s| *s != id);
         let mut resolved = Vec::new();
         for (&ro, s) in &mut self.sxacts {
-            if s.read_only && s.pending.remove(&id) && s.pending.is_empty() {
+            if s.read_only && s.pending.remove(&id).is_some() && s.pending.is_empty() {
                 resolved.push(ro);
             }
         }

@@ -1,0 +1,28 @@
+# A verify scoped to one relation whose constraint probes another relation's index meets an
+# entry there naming a slot that holds nothing, and marks that index as a query meeting it does.
+use pages
+
+migrate
+  module app
+  add type Link = { id: I64, tag: I64 }
+  add relation links : Link key id
+    index (tag)
+  add constraint tagged =
+    from l in links
+    where l.tag == 1 and exists n in notes where n.tag == 1 and n.text == "none"
+    select l
+
+run
+  insert links { id: 1, tag: 1 }
+
+scribble index app::notes index (tag)
+  entry 0 again at slot 9
+
+command rowsort
+  verify links
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.552920Z, where: "constraint 1024: an entry of index 1025 names no version" }
+
+probe marks
+----
+app::notes index (tag)

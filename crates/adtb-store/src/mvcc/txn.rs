@@ -205,8 +205,8 @@ impl<R: Runtime> Transactions<R> {
         txns
     }
 
-    /// Returns whether `x` committed, by its status or, when its status page is damaged, by
-    /// `logged`, the commit records of the retained log. Returns `None` when neither settles it.
+    /// Returns whether `x` committed, by its ended status or by `logged`, the commit records of
+    /// the retained log, as [`settles`] decides. Returns `None` when neither settles it.
     ///
     /// A commit log that reserves nothing, as an unread one, has only `logged` settle `x`. Fail
     /// with [`StatusError::Unreserved`] when `x` is not reserved by a log that reserves some id.
@@ -217,14 +217,13 @@ impl<R: Runtime> Transactions<R> {
         x: Xid,
     ) -> Result<Option<bool>, StatusError> {
         let clog = self.clog.read(&self.rt);
-        match clog.status(pager, x) {
-            Ok(status) => Ok(Some(status == Status::Committed)),
-            Err(StatusError::Page(_)) => Ok(logged.contains(&x.0).then_some(true)),
-            Err(StatusError::Unreserved(_)) if clog.reserved() == Xid::FIRST => {
-                Ok(logged.contains(&x.0).then_some(true))
-            }
-            Err(e @ StatusError::Unreserved(_)) => Err(e),
-        }
+        let status = match clog.status(pager, x) {
+            Ok(status) => Some(status),
+            Err(StatusError::Page(_)) => None,
+            Err(StatusError::Unreserved(_)) if clog.reserved() == Xid::FIRST => None,
+            Err(e @ StatusError::Unreserved(_)) => return Err(e),
+        };
+        Ok(settles(status, logged.contains(&x.0)))
     }
 
     /// Take the database's vacuum lock for `holder`, starting
@@ -1182,5 +1181,16 @@ impl Committed<'_> {
             return None;
         }
         run().ok()
+    }
+}
+
+/// Returns whether a transaction committed, given its status, `None` when no status page could
+/// be read, and whether a commit record of the retained log names it. Returns `None` when neither
+/// settles it: an in-progress status is the state of a writer nothing settled.
+pub(super) fn settles(status: Option<Status>, logged: bool) -> Option<bool> {
+    match status {
+        Some(Status::Committed) => Some(true),
+        Some(Status::Aborted) => Some(false),
+        Some(Status::InProgress) | None => logged.then_some(true),
     }
 }

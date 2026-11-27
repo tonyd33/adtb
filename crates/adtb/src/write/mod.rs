@@ -786,9 +786,7 @@ impl<R: Runtime> Database<R> {
             let safety = self.session.ser.lock(&self.rt).safety(tx.sid);
             match safety {
                 Safety::Safe => return Ok(Deferral::Safe(tx)),
-                Safety::Pending(writers) => {
-                    return Ok(Deferral::Wait { tx, on: writers[0] });
-                }
+                Safety::Pending(on) => return Ok(Deferral::Wait { tx, on }),
                 Safety::Unsafe => {
                     self.abort(tx)?;
                     tx = self.session.begin_reader(true)?;

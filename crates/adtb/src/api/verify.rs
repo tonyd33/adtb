@@ -754,6 +754,7 @@ impl<R: Runtime> Engine<R> {
         holding: bool,
         waiting: HoldWait<'_>,
         job: &Job<'_, R>,
+        orphaned: &mut BTreeSet<u32>,
     ) -> Result<BTreeSet<Found>, write::Error> {
         let held = if holding {
             Some(self.db.hold_vacuum(waiting)?)
@@ -761,7 +762,9 @@ impl<R: Runtime> Engine<R> {
             None
         };
         let mut found = BTreeSet::new();
-        let damage = match self.snapshot_checks(scope, held.as_ref(), waiting, job, &mut found) {
+        let checked =
+            self.snapshot_checks(scope, (held.as_ref(), waiting), job, &mut found, orphaned);
+        let damage = match checked {
             Ok(()) => return Ok(found),
             Err(e) => self.commit_log_damage(&e).ok_or(e)?,
         };
@@ -777,13 +780,15 @@ impl<R: Runtime> Engine<R> {
         Ok(found)
     }
 
+    /// Run the checks of `scope` over one safe snapshot into `found`, and add to `orphaned` the
+    /// owner of each index a constraint's run met an entry naming no version in.
     fn snapshot_checks(
         &self,
         scope: VerifyScope,
-        held: Option<&write::VacuumHold<'_, R>>,
-        waiting: HoldWait<'_>,
+        (held, waiting): (Option<&write::VacuumHold<'_, R>>, HoldWait<'_>),
         job: &Job<'_, R>,
         found: &mut BTreeSet<Found>,
+        orphaned: &mut BTreeSet<u32>,
     ) -> Result<(), write::Error> {
         let holding = held.is_some();
         job.phase("waiting for a safe snapshot", 0.0);
@@ -808,6 +813,11 @@ impl<R: Runtime> Engine<R> {
             VerifyScope::Relation(rel) => r.contains(&rel),
         };
         let denied = self.catalog.denied(&snapshot.store(), reads)?;
+        for d in &denied {
+            if let Denial::Orphaned { index, .. } = d {
+                orphaned.insert(*index);
+            }
+        }
         found.extend(denied.into_iter().map(|d| match d {
             Denial::Violated { id, witness } => Found::Violation {
                 constraint: id,
@@ -920,9 +930,13 @@ impl<R: Runtime> Entered<'_, R> {
             },
             started,
         };
-        let mut found = self.verify_checks(scope, holding, waiting, &job)?;
+        let mut orphaned = BTreeSet::new();
+        let mut found = self.verify_checks(scope, holding, waiting, &job, &mut orphaned)?;
         if self.db.admit_database().is_ok() {
             found.extend(self.mapping().findings(&found));
+            for owner in orphaned {
+                found.extend(self.mapping().orphaned(owner));
+            }
         }
         found.extend(self.mapping().end());
         let keep = self.verifier.keeps();

@@ -358,10 +358,12 @@ not whole and readable.
 Postconditions, after a crash and recovery, on an open that quarantines
 nothing:
 
-- An id reads as committed exactly when its status page or a commit
-  record of the retained log says so, or it lies below the truncation
-  bound. An acknowledged commit whose commit record the retained log
-  holds therefore stays committed.
+- An id reads as committed exactly when its status page says so, when
+  its status is in progress or unreadable and a commit record of the
+  retained log names it, or when it lies below the truncation bound. A
+  readable aborted status stays aborted whatever the log holds. An
+  acknowledged commit whose commit record the retained log holds
+  therefore stays committed.
 - Every other id below the reservation reads as aborted. No id below the
   reservation reads as in progress until new transactions start.
 
