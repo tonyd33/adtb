@@ -23,8 +23,12 @@ pub(super) struct Carry {
     discriminators: Vec<String>,
     /// The fields of the sources whose values the routing reads to choose a row's product.
     matched: BTreeSet<u64>,
-    revokes: Vec<Option<String>>,
+    grants: Vec<Planned>,
 }
+
+/// A grant before a structural operator, with the revoke statement that removes it there when it
+/// is dormant.
+pub(super) type Planned = (LogGrant, Option<String>);
 
 /// A structural operator that carries grants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,9 +235,8 @@ pub(super) struct Plan {
     products: Vec<String>,
     /// The ids of the fields of the sources, by source and field name.
     fields: BTreeMap<(u64, String), u64>,
-    /// For each grant before the operator, in order, the revoke statement that removes it
-    /// there when it is dormant.
-    revokes: Vec<Option<String>>,
+    /// The grants before the operator.
+    grants: Vec<Planned>,
 }
 
 /// The relation variables over a type, by id with their names, and the sources each named set
@@ -250,14 +253,13 @@ pub(super) type Replacing = (
 
 impl Plan {
     /// Returns the plan of structural operator `what` at `span`, over the relation variables
-    /// `over`, replacing as `replacing` states, with the revoke statement of each dormant grant
-    /// in `revokes`, by the grant's place among the grants before the operator.
+    /// `over`, replacing as `replacing` states, carrying `grants`, the grants before the operator.
     pub(super) fn new(
         what: Structural,
         span: Span,
         over: Over,
         replacing: Replacing,
-        revokes: Vec<Option<String>>,
+        grants: Vec<Planned>,
     ) -> Plan {
         let (relations, sets) = over;
         let (sources, products, fields) = replacing;
@@ -269,12 +271,18 @@ impl Plan {
             sources,
             products,
             fields,
-            revokes,
+            grants,
         }
     }
 
     pub(super) fn products(&self) -> &[String] {
         &self.products
+    }
+
+    /// Returns whether `grants` are the grants the plan carries.
+    pub(super) fn carries(&self, grants: &[LogGrant]) -> bool {
+        grants.len() == self.grants.len()
+            && grants.iter().zip(&self.grants).all(|(g, (p, _))| g == p)
     }
 }
 
@@ -324,7 +332,7 @@ impl Carry {
                 .iter()
                 .flat_map(|(_, s)| matched.iter().filter_map(|f| field(s, f)))
                 .collect(),
-            revokes: plan.revokes.clone(),
+            grants: plan.grants.clone(),
         }
     }
 
@@ -550,31 +558,24 @@ impl Carry {
         self.matched.is_subset(&fields)
     }
 
-    /// Carry `grants` across the operator, whose products are `products` by name and id and
-    /// whose product fields `field_id` gives by product and field name. Returns the grants it
-    /// could not carry to a product, a dormant one naming its revoke.
-    ///
-    /// Preconditions:
-    /// - `grants` are the grants the plan's revokes were written for, in their order.
+    /// Returns the plan's grants carried across the operator, whose products are `products` by
+    /// name and id and whose product fields `field_id` gives by product and field name, with the
+    /// grants it could not carry to a product, a dormant one naming its revoke.
     pub(super) fn carry(
         &self,
-        grants: &mut [LogGrant],
         products: &[(String, u64)],
         field_id: &dyn Fn(&str, &str) -> Option<u64>,
-    ) -> Vec<Unstated> {
-        assert_eq!(
-            self.revokes.len(),
-            grants.len(),
-            "a carry takes the grants its plan was made for"
-        );
+    ) -> (Vec<LogGrant>, Vec<Unstated>) {
         let mut unstated: Vec<Unstated> = Vec::new();
-        let held = grants.to_vec();
+        let held: Vec<LogGrant> = self.grants.iter().map(|(g, _)| g.clone()).collect();
+        let mut grants = Vec::with_capacity(held.len());
         let mut note = |u: Unstated| {
             if !unstated.iter().any(|x| x.same(&u)) {
                 unstated.push(u);
             }
         };
-        for (g, revoke) in grants.iter_mut().zip(&self.revokes) {
+        for (g, revoke) in &self.grants {
+            let mut g = g.clone();
             let kind = Kind::of(&g.privilege);
             let role = g.role.clone();
             let mut carry = |t: &mut GrantTarget, fields: Option<&mut GrantFields>| {
@@ -624,8 +625,9 @@ impl Carry {
                 }
                 Granted::CallFn(_) => {}
             }
+            grants.push(g);
         }
-        unstated
+        (grants, unstated)
     }
 
     /// Returns the refusal of the `kind` grant of `role` on `relation` that cannot reach

@@ -472,14 +472,16 @@ A `retag` grant whose two sides both cover a split's or unnest's
 source keeps the pairs between two products of that source only when
 the role also holds `update` on every field of the source that the
 routing reads: each field a pattern constrains, every field of the
-source and of the header when an arm has a guard, and the nesting
-field of an unnest. Otherwise the grant keeps its constructor sets as
-written and excepts each ordered pair of two products. Excepted pairs
-follow their constructors through every later operator, a replaced
-constructor becoming every product it reaches; a constructor added
-later is covered as the constructor sets cover it. A `revoke` of the
-`retag` naming its two sides as its current target reads them removes
-it, whatever pairs it excepts.
+source and of the header when an arm has a guard or a body other than
+one constructor with its fields listed, such as `if c then a else b`
+or `C { x with f: v }`, and the nesting field of an unnest. Otherwise
+the grant keeps its constructor sets as written and excepts each
+ordered pair of two products. Excepted pairs follow their constructors
+through every later operator, a replaced constructor becoming every
+product it reaches; a constructor added later is covered as the
+constructor sets cover it. A `revoke` of the `retag` naming its two
+sides as its current target reads them removes it, whatever pairs it
+excepts.
 
 Applying a migration rechecks every live bundle's owner against the
 grants as they stand after it, and the migration is refused if a

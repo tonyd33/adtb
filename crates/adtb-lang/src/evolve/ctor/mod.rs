@@ -118,13 +118,14 @@ impl ArmBinding {
     }
 }
 
-/// Returns the fields of the matched row that routing arms `arms` read to choose an arm: those
-/// a pattern constrains, and every one of `fields`, the header's included, when an arm has a
-/// guard.
+/// Returns the fields of the matched row that routing arms `arms` read to choose a product:
+/// those a pattern constrains, and every one of `fields`, the header's included, when an arm has
+/// a guard or a body that is not one product written out.
 pub(super) fn matched_fields(arms: &[ast::Arm], fields: &[String]) -> Vec<String> {
     let mut out = BTreeSet::new();
     for a in arms {
-        if a.guard.is_some() {
+        let images = arm_images(a);
+        if a.guard.is_some() || images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
             out.extend(fields.iter().cloned());
         }
         for p in &a.patterns {
@@ -159,10 +160,23 @@ pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
     (b.from, carried)
 }
 
-/// Returns what routing arm `a` matches, makes, and carries whole.
-pub(super) fn arm_image(a: &ast::Arm) -> carry::ArmImage {
+/// Returns what routing arm `a` matches, and each product it makes with what it carries whole:
+/// one for each branch of a conditional body.
+pub(super) fn arm_images(a: &ast::Arm) -> Vec<carry::ArmImage> {
     let b = ArmBinding::of(a);
-    let (to, given) = match &a.body.kind {
+    let mut out = Vec::new();
+    made(&b, &a.body, &mut out);
+    out
+}
+
+/// Add to `out` what body `e` of an arm of binding `b` makes and carries whole, each branch of a
+/// conditional on its own.
+fn made(b: &ArmBinding, e: &Expr, out: &mut Vec<carry::ArmImage>) {
+    let (to, given) = match &e.kind {
+        ast::ExprKind::If(_, then, other) => {
+            made(b, then, out);
+            return made(b, other, out);
+        }
         ast::ExprKind::Ctor {
             path: bp,
             ctor: bc,
@@ -183,9 +197,9 @@ pub(super) fn arm_image(a: &ast::Arm) -> carry::ArmImage {
         }
         _ => (None, Vec::new()),
     };
-    carry::ArmImage {
-        from: b.from,
+    out.push(carry::ArmImage {
+        from: b.from.clone(),
         to,
         given,
-    }
+    });
 }

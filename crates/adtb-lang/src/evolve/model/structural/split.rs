@@ -5,7 +5,7 @@ use crate::check::{self, RowBody};
 use crate::evolve::RowFn;
 use crate::evolve::carry::ctor_fields;
 use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::{Carries, arm_image, element_head, matched_fields};
+use crate::evolve::ctor::{Carries, arm_images, element_head, matched_fields};
 use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
 use crate::evolve::model::defaults::Taken;
@@ -399,7 +399,7 @@ impl Model {
             .chain(&td.ctors()[ctor_in(schema, c) as usize].fields)
             .map(|f| f.name.clone())
             .collect();
-        let images: Vec<_> = arms.iter().map(arm_image).collect();
+        let images: Vec<_> = arms.iter().flat_map(arm_images).collect();
         let routed = carry::routed(&images, std::slice::from_ref(&image.source), &image.shapes);
         let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;
         let before = self.clone();

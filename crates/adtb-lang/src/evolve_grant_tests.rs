@@ -1149,24 +1149,32 @@ set Federated of identities = OAuth
 ";
 
 #[test]
-fn a_split_routed_by_a_guard_on_a_header_field_excepts_retags_without_update_of_it() {
+fn a_split_routed_by_a_guard_or_a_conditional_on_a_header_field_excepts_retags_without_update_of_it()
+ {
     let guard = "module auth
 split constructor Identity.OAuth into Eu { sub: Text } | Us { sub: Text }
   by match
     | OAuth o if o.region == \"eu\" -> Eu { sub: o.sub }
     | OAuth o -> Us { sub: o.sub }";
-    let s = applies(
-        &source(REGION),
-        "module auth\ngrant retag identities -> identities, update identities.OAuth (provider, sub) to ops",
-    );
-    let s = applies(&s, guard);
-    assert_eq!(
-        vec![
-            "ops retag identities * -> identities * except [Eu -> Us, Us -> Eu]",
-            "ops update identities (Eu | Us) listed [Eu.sub, Us.sub]",
-        ],
-        held(&s)
-    );
+    let conditional = "module auth
+split constructor Identity.OAuth into Eu { sub: Text } | Us { sub: Text }
+  by match
+    | OAuth o -> if o.region == \"eu\" then Eu { sub: o.sub } else Us { sub: o.sub }";
+    for routing in [guard, conditional] {
+        let s = applies(
+            &source(REGION),
+            "module auth\ngrant retag identities -> identities, update identities.OAuth (provider, sub) to ops",
+        );
+        let s = applies(&s, routing);
+        assert_eq!(
+            vec![
+                "ops retag identities * -> identities * except [Eu -> Us, Us -> Eu]",
+                "ops update identities (Eu | Us) listed [Eu.sub, Us.sub]",
+            ],
+            held(&s),
+            "{routing}"
+        );
+    }
 }
 
 #[test]

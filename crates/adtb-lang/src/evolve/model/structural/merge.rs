@@ -5,7 +5,7 @@ use super::{carried, ctor_in, def_in, sel_idents};
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::{Carries, arm_image, element_head};
+use crate::evolve::ctor::{Carries, arm_images, element_head};
 use crate::evolve::model::defaults::Taken;
 use crate::evolve::model::field::Applied;
 use crate::evolve::model::indexes::{ImageIdentity, NewIndex, Part};
@@ -337,7 +337,7 @@ impl Model {
         let shape = (m.clone(), mfields.iter().map(|f| f.name.clone()).collect());
         let (reaches, routed) = match arms {
             Some(a) => {
-                let images: Vec<_> = a.iter().map(arm_image).collect();
+                let images: Vec<_> = a.iter().flat_map(arm_images).collect();
                 carry::routed(&images, &names, std::slice::from_ref(&shape))
             }
             None => carry::by_name(&carries, &names, &shape),

@@ -364,9 +364,11 @@ impl Model {
                 .iter()
                 .map(|g| {
                     let revoked = g.privilege.revoked(&GrantNamesM(self));
-                    g.dormant
+                    let revoke = g
+                        .dormant
                         .then(|| Some(format!("revoke {} from {}", revoked?, g.role)))
-                        .flatten()
+                        .flatten();
+                    (g.clone(), revoke)
                 })
                 .collect(),
         )
@@ -400,8 +402,11 @@ impl Model {
                 .find(|f| self.fields[f].name == g)
                 .copied()
         };
-        let mut grants = self.grants.clone();
-        let unstated = carry.carry(&mut grants, &products, &field_id);
+        assert!(
+            plan.carries(&self.grants),
+            "a structural operator changes no grant between its plan and its carry"
+        );
+        let (grants, unstated) = carry.carry(&products, &field_id);
         self.grants = grants;
         for u in unstated {
             if !self.unstated.iter().any(|x| x.same(&u)) {
@@ -522,7 +527,7 @@ pub(super) struct Routing {
 /// field, with the source and the product.
 pub(super) fn carried(arms: &[ast::Arm]) -> Carries {
     let mut carries = Vec::new();
-    for img in arms.iter().map(crate::evolve::ctor::arm_image) {
+    for img in arms.iter().flat_map(crate::evolve::ctor::arm_images) {
         if let (Some(from), Some(to)) = (&img.from, &img.to) {
             for (g, f) in &img.given {
                 if let Some(f) = f {

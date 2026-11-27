@@ -145,7 +145,13 @@ fn back(prior: &Schema, step: &Step, ctors: &BTreeSet<CatCtorId>) -> BTreeSet<Ca
             {
                 vec![*from]
             }
-            _ => Vec::new(),
+            RowMap::Route { .. }
+            | RowMap::Merge { .. }
+            | RowMap::Nest { .. }
+            | RowMap::Unnest { .. }
+            | RowMap::Fill { .. }
+            | RowMap::Copy { .. }
+            | RowMap::Rekey { .. } => Vec::new(),
         };
         if let Some(def) = map.def() {
             out.extend(from.into_iter().map(|c| type_ctor_id(prior, def, c)));
