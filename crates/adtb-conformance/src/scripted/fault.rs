@@ -385,11 +385,8 @@ fn point(at: Option<&str>) -> Option<RestorePoint> {
 
 /// The faults a script planted and what they still owe.
 pub(super) struct State {
-    /// The file each open opens, the last a restore wrote.
-    file: String,
-    /// The name of each page a fault named or allocated, by page, to print damage records and
-    /// findings by.
-    roles: BTreeMap<Pid, String>,
+    /// The file each open opens, the last a restore wrote, with the names of its pages.
+    opened: Opened,
     /// Each `flip` step of this process, with its page and the page size.
     flips: Vec<(Step, Pid, usize)>,
     /// Each `flip` step done, with the reads of its page since.
@@ -402,11 +399,27 @@ pub(super) struct State {
     crashing: Option<Step>,
 }
 
+/// The file each open opens and what the script names its pages.
+struct Opened {
+    file: String,
+    /// The name of each page of `file` a fault named or allocated, by page, to print damage
+    /// records and findings by.
+    roles: BTreeMap<Pid, String>,
+}
+
+impl Opened {
+    fn new(file: &str) -> Opened {
+        Opened {
+            file: file.to_owned(),
+            roles: BTreeMap::new(),
+        }
+    }
+}
+
 impl State {
     pub(super) fn new(file: &str) -> State {
         State {
-            file: file.to_owned(),
-            roles: BTreeMap::new(),
+            opened: Opened::new(file),
             flips: Vec::new(),
             reading: Vec::new(),
             planted: Vec::new(),
@@ -417,7 +430,7 @@ impl State {
 
     /// Returns the file each open opens.
     pub(super) fn file(&self) -> &str {
-        &self.file
+        &self.opened.file
     }
 
     /// Returns the `crash` step whose crash the process that ended owed, and owes it no more.
@@ -450,24 +463,25 @@ impl State {
                 .map_err(|e| failed("the row is not restamped", &e)),
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.roles.insert(pid, page.to_string());
+                self.opened.roles.insert(pid, page.to_string());
                 self.fault(rt, t, step, *fault, pid)
                     .map_err(|e| failed("the fault is not planted", &e))
             }
             Head::Edit { edit, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.roles.insert(pid, page.to_string());
+                self.opened.roles.insert(pid, page.to_string());
                 match edit {
                     Edit::Scribble => {
                         let named = pages::scribble(t, page, pid, &step.body)
                             .map_err(|e| Differs::at(step, e))?;
-                        self.roles.extend(named);
+                        self.opened.roles.extend(named);
                     }
                     Edit::Leak => {
                         let leaked = t
                             .leak(pid)
                             .map_err(|e| failed("no page is allocated", &e))?;
-                        self.roles
+                        self.opened
+                            .roles
                             .insert(leaked, format!("a page leaked beside {page}"));
                     }
                 }
@@ -496,7 +510,11 @@ impl State {
     ) -> Result<(), adtb::testing::Failed> {
         let size = t.probe().page_size();
         let offset = pid.0 * size as u64;
-        let writes = || Match::kind(OpKind::Write).path(&self.file).covers(offset);
+        let writes = || {
+            Match::kind(OpKind::Write)
+                .path(&self.opened.file)
+                .covers(offset)
+        };
         match fault {
             Fault::Damage => {
                 t.plant(Plant::Refuse {
@@ -600,7 +618,7 @@ impl State {
                 out
             }
             Probed::Files(prefix) => files(rt, prefix),
-            Probed::Holding => pages::held(t, &self.roles),
+            Probed::Holding => pages::held(t, &self.opened.roles),
             Probed::Catalog(engine) => t
                 .catalog(*engine)
                 .unwrap_or_else(|e| vec![format!("the catalog is not read: {e:?}")]),
@@ -614,7 +632,7 @@ impl State {
 
     /// Returns the role a fault named `pid` by.
     fn role(&self, pid: Pid) -> String {
-        pages::role(&self.roles, pid)
+        pages::role(&self.opened.roles, pid)
     }
 
     /// Returns the problem of `finding`, a page it names by its role.
@@ -639,7 +657,7 @@ impl State {
         let mut io = rt.io();
         let mut done = |op| complete(rt, &mut io, op);
         let Done::Opened { file, .. } = done(Op::Open {
-            path: self.file.clone(),
+            path: self.opened.file.clone(),
             create: false,
         })?
         .0
@@ -648,7 +666,9 @@ impl State {
         };
         for (step, pid, size) in flips {
             let offset = pid.0 * size as u64;
-            let reads = Match::kind(OpKind::Read).path(&self.file).covers(offset);
+            let reads = Match::kind(OpKind::Read)
+                .path(&self.opened.file)
+                .covers(offset);
             let read = Op::Read {
                 file,
                 offset,
@@ -685,7 +705,7 @@ impl State {
         });
         let got = match got {
             Ok(r) => {
-                self.file.clone_from(&restore.to);
+                self.opened = Opened::new(&restore.to);
                 let dormant = |d: &adtb::Dormant| {
                     format!(
                         "dormant {{ id: {}, grantee: {:?}, privilege: {:?}, target: {:?} }}",
