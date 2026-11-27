@@ -29,6 +29,8 @@ restore bk to copy.adt error Invalid { detail: "the restore path `copy.adt` exis
 
 restore d to c2.adt error Invalid { detail: "the restore path `c2.adt-log` exists" }
 
+restore bk to c2.adt error Invalid { detail: "the restore path `c2.adt-log` exists" }
+
 restore bk to f.adt-log
 ----
 

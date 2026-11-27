@@ -1129,10 +1129,11 @@ pub fn restore_file<R: Runtime>(
     check_parts(&mut fs, source, &manifest)?;
     let (path, log_dir) = (final_name(path), final_name(log_dir));
     let exists = || BackupError::Exists(path.to_owned());
+    let log_exists = || BackupError::Exists(log_dir.to_owned());
     name_taken(&mut fs, path, exists)?;
-    occupied(&mut fs, log_dir, exists)?;
+    occupied(&mut fs, log_dir, log_exists)?;
     make_parent(&mut fs, path, exists)?;
-    make_parent(&mut fs, log_dir, exists)?;
+    make_parent(&mut fs, log_dir, log_exists)?;
     let log_aside = fs.aside_dir(log_dir)?;
     let done = fs.aside_file(path).and_then(|(file_aside, file)| {
         let done = build_restored(
@@ -1198,9 +1199,10 @@ pub(super) fn publish_restored<R: Runtime>(
     log_dir: &str,
 ) -> Io<()> {
     let exists = || BackupError::Exists(path.to_owned());
+    let log_exists = || BackupError::Exists(log_dir.to_owned());
     fs.sync_dir(parent(path))?;
     fs.sync_dir(parent(log_dir))?;
-    fs.rename(log_aside, log_dir, exists)?;
+    fs.rename(log_aside, log_dir, log_exists)?;
     let file = fs
         .sync_dir(parent(log_dir))
         .and_then(|()| fs.rename(file_aside, path, exists));

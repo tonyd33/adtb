@@ -569,7 +569,6 @@ fn call_broken_rows() -> Vec<Row> {
             c,
             "an entry of 9000 bytes is longer than the 4000 a page holds",
         ),
-        broken_row(B::DeploymentRefused, c, "a deployment command was refused"),
         broken_row(
             B::NoDenial("app::c".into()),
             c,
@@ -608,7 +607,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 82;
+const SLOTS: usize = 81;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -691,8 +690,7 @@ fn slot(e: &write::Error) -> usize {
             B::Catalog(_) => 64,
             B::EngineCtor { .. } => 78,
             B::PastRange { .. } => 79,
-            B::EntryTooLong { .. } => 80,
-            B::DeploymentRefused => 65,
+            B::EntryTooLong { .. } => 65,
             B::NoDenial(_) => 66,
             B::Unadmitted { .. } => 67,
             B::UniqueUnnamed { .. } => 68,
@@ -703,7 +701,7 @@ fn slot(e: &write::Error) -> usize {
             B::NoDirectory => 75,
             B::Unencodable(_) => 76,
             B::KeptTooLarge { .. } => 77,
-            B::ResultNotSet(_) => 81,
+            B::ResultNotSet(_) => 80,
         },
     }
 }

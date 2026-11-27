@@ -1900,7 +1900,7 @@ fn assert_restore_state(base: &Files, files: &Files, crashed: bool, seed: u64, l
             assert_eq!(exists(COPY), restore(&rt), "{label}: the retry");
         } else if has_log {
             assert_eq!(
-                exists(COPY),
+                exists("copy.adt-log"),
                 restore(&rt),
                 "{label}: the retry onto the log alone"
             );

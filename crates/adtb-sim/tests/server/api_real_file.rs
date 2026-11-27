@@ -821,9 +821,10 @@ fn a_file_or_dangling_link_at_a_target_is_occupied() {
     symlink(dir.join("absent"), dir.join("two.adt-log")).unwrap();
     for name in ["one.adt", "two.adt"] {
         let path = dir.join(name);
+        let log = dir.join(format!("{name}-log"));
         invalid(
             restore_to(&path),
-            &format!("the restore path `{}` exists", path.display()),
+            &format!("the restore path `{}` exists", log.display()),
         );
         assert!(!dir.join(name).exists(), "{name}");
     }

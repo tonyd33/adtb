@@ -3,14 +3,28 @@ use crate::ast::{
     AdhocItem, BundleName, CallArgs, CtorScope, CtorSel, ExplainTarget, Grant, PeerStmt, Privilege,
     RelationRef, Revoke, RoleStmt, TempDecl,
 };
+use crate::evolve::Statement;
 use crate::ids::{EngineRel, engine_rel, engine_type};
 use crate::kernel::alpha_equal;
 use crate::schema::{Committed, FN_QUERY_RESULT, Temp, TempRow};
 
-/// The registered queries of the live bundles, by bundle and query name.
+/// The registered queries of the live bundles, by bundle and query name, with their parameter
+/// types; none for a bundle pinned at an earlier version, whose types are of its pin.
 #[derive(Clone, Debug, Default)]
 pub struct Bundles {
-    queries: BTreeMap<(String, String), BTreeMap<String, Vec<Ty>>>,
+    queries: BTreeMap<(String, String), Queries>,
+}
+
+/// The registered queries of one bundle, by name, with their parameters.
+type Queries = BTreeMap<String, Params>;
+
+/// The parameters of a registered query.
+#[derive(Clone, Debug)]
+enum Params {
+    /// Typed at this schema.
+    Typed(Vec<Ty>),
+    /// Of a bundle pinned at an earlier version, typed at its pin: their number.
+    Pinned(usize),
 }
 
 /// The bundles of a checker that knows none.
@@ -24,11 +38,20 @@ impl Bundles {
         self.queries
             .entry((family.to_string(), version.to_string()))
             .or_default()
-            .insert(name.to_string(), params);
+            .insert(name.to_string(), Params::Typed(params));
     }
 
-    /// Returns the parameter types of registered query `query` of `bundle`.
-    fn params(&self, bundle: &BundleName, query: &str) -> Result<&[Ty], String> {
+    /// Record that bundle `family-version`, pinned at an earlier version, registers query `name`
+    /// over `arity` parameters.
+    pub fn insert_pinned(&mut self, family: &str, version: &str, name: &str, arity: usize) {
+        self.queries
+            .entry((family.to_string(), version.to_string()))
+            .or_default()
+            .insert(name.to_string(), Params::Pinned(arity));
+    }
+
+    /// Returns the parameters of registered query `query` of `bundle`.
+    fn params(&self, bundle: &BundleName, query: &str) -> Result<&Params, String> {
         let name = format!("{}-{}", bundle.family, bundle.version);
         let queries = self
             .queries
@@ -36,7 +59,6 @@ impl Bundles {
             .ok_or_else(|| format!("bundle `{name}` is not registered"))?;
         queries
             .get(query)
-            .map(Vec::as_slice)
             .ok_or_else(|| format!("bundle `{name}` registers no query `{query}`"))
     }
 }
@@ -117,6 +139,9 @@ pub enum Explained {
         query: String,
         args: Vec<Tm>,
     },
+    /// A call of a registered query of a bundle pinned at an earlier version, its arguments
+    /// counted and not typed.
+    Pinned { bundle: BundleName, query: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +175,7 @@ impl Command {
             Command::Explain { target, .. } => match target {
                 Explained::Statement(t) => vec![t],
                 Explained::Registered { args, .. } => args.iter_mut().collect(),
+                Explained::Pinned { .. } => Vec::new(),
             },
             Command::PinPlan(t)
             | Command::UnpinPlan(t)
@@ -227,10 +253,15 @@ impl Checker<'_> {
             AdhocItem::Command(c, span) => {
                 self.command(c, *span).map(|c| Checked::Command(c, *span))
             }
-            AdhocItem::Grant(Grant { privileges, .. })
-            | AdhocItem::Revoke(Revoke { privileges, .. }) => {
+            AdhocItem::Grant(Grant { privileges, .. }) => {
                 for p in privileges {
-                    self.deployment_privilege(p)?;
+                    self.deployment_privilege(p, Statement::Grant)?;
+                }
+                Ok(Checked::Nothing)
+            }
+            AdhocItem::Revoke(Revoke { privileges, .. }) => {
+                for p in privileges {
+                    self.deployment_privilege(p, Statement::Revoke)?;
                 }
                 Ok(Checked::Nothing)
             }
@@ -240,12 +271,13 @@ impl Checker<'_> {
         }
     }
 
-    fn deployment_privilege(&mut self, p: &Privilege) -> R<()> {
+    fn deployment_privilege(&mut self, p: &Privilege, statement: Statement) -> R<()> {
         let operator = |span: Span, what: &str| {
             diag(
                 span,
                 format!(
-                    "a grant of `{what}` on a relation variable of the schema is a schema operator; write it in a migration"
+                    "a {} of `{what}` on a relation variable of the schema is a schema operator; write it in a migration",
+                    statement.word()
                 ),
             )
         };
@@ -268,10 +300,9 @@ impl Checker<'_> {
                 schema_relation(self, to, "retag")
             }
             Privilege::CallFn(f) => match self.lookup_value(f) {
-                Ok(ValueDef::Function(_)) => Err(diag(
-                    f.span(),
-                    "`grant call fn` is a schema operator; write it in a migration",
-                )),
+                Ok(ValueDef::Function(_)) => {
+                    Err(diag(f.span(), statement.call_fn_outside_migration()))
+                }
                 Ok(_) => Err(diag(
                     f.span(),
                     format!("`{}` is not a function", f.name.text),
@@ -535,7 +566,11 @@ impl Checker<'_> {
                 "a registered query takes its arguments as a list",
             ));
         };
-        if es.len() != params.len() {
+        let arity = match params {
+            Params::Typed(ts) => ts.len(),
+            Params::Pinned(n) => *n,
+        };
+        if es.len() != arity {
             return Err(diag(
                 query.span,
                 format!(
@@ -543,12 +578,18 @@ impl Checker<'_> {
                     bundle.family,
                     bundle.version,
                     query.text,
-                    params.len(),
-                    if params.len() == 1 { "" } else { "s" },
+                    arity,
+                    if arity == 1 { "" } else { "s" },
                     es.len()
                 ),
             ));
         }
+        let Params::Typed(params) = params else {
+            return Ok(Explained::Pinned {
+                bundle: bundle.clone(),
+                query: query.text.clone(),
+            });
+        };
         let args = es
             .iter()
             .zip(params)

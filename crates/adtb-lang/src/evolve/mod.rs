@@ -53,6 +53,7 @@ pub use crate::privilege::{Capability, Privilege};
 pub use crate::schema::{Adder, Stage};
 pub use expected::{Expected, Listed};
 use grant::HeldGrant;
+pub(crate) use grant::Statement;
 pub use grant::{
     Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
     GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, Stated,

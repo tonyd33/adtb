@@ -1,7 +1,7 @@
 use crate::exec;
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::write::{self, Bounds, Local, Text, Txn};
+use crate::write::{self, Bounds, Halt, Local, Stopped, Text, Txn};
 
 use super::admitted::Admitted;
 use super::text::DynRows;
@@ -115,8 +115,7 @@ impl<R: Runtime> Entered<'_, R> {
             ..bounds.clone()
         };
         let mut ran: Vec<(usize, DynRows)> = Vec::new();
-        let mut refused: Option<Refusal> = None;
-        let mut between = |at: usize, local: &mut Local| -> Result<(), write::Error> {
+        let mut between = |at: usize, local: &mut Local| -> Result<(), Halt<Refusal>> {
             let commands = p.commands().iter().enumerate();
             for (nth, c) in commands.filter(|(_, c)| c.at == at) {
                 let run = self
@@ -125,10 +124,7 @@ impl<R: Runtime> Entered<'_, R> {
                     .or_else(|| self.file_command(id, tx, &c.command, p, local, &bounds));
                 match run {
                     Some(Ok(rows)) => ran.push((at, rows)),
-                    Some(Err(e)) => {
-                        refused = Some(e);
-                        return Err(write::Broken::DeploymentRefused.into());
-                    }
+                    Some(Err(e)) => return Err(Halt::Refused(e)),
                     None => {
                         if !matches!(c.command, adtb_lang::check::Command::Verify(_)) {
                             self.db.admit_database()?;
@@ -161,19 +157,16 @@ impl<R: Runtime> Entered<'_, R> {
                 violated,
             })
         };
-        match (done, refused) {
-            (Err(f), Some(r)) if !f.ends() => Err(failed(r.error, r.ends, None)),
-            (Ok(outcomes), _) => p
+        match done {
+            Err(Stopped::Refused(r)) => Err(failed(r.error, r.ends, None)),
+            Ok(outcomes) => p
                 .results(schema, outcomes, ran)
                 .map_err(|e| failed(e, true, None)),
-            (
-                Err(write::Failed {
-                    error: write::Error::Blocked { on, heap, rerun },
-                    ..
-                }),
-                None,
-            ) => Err(Halted::Blocked { on, heap, rerun }),
-            (Err(f), _) => {
+            Err(Stopped::Failed(write::Failed {
+                error: write::Error::Blocked { on, heap, rerun },
+                ..
+            })) => Err(Halted::Blocked { on, heap, rerun }),
+            Err(Stopped::Failed(f)) => {
                 let ends = f.ends();
                 let violated = match &f.error {
                     write::Error::Rejected(r) => r.violated(),

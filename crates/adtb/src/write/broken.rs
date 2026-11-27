@@ -93,7 +93,6 @@ pub enum Broken {
         len: usize,
         max: usize,
     },
-    DeploymentRefused,
     /// The normal form of a checked schema holds no term of the constraint or check of this
     /// qualified name.
     NoDenial(String),
@@ -292,7 +291,6 @@ impl fmt::Display for Broken {
                 f,
                 "an entry of {len} bytes is longer than the {max} a page holds"
             ),
-            Broken::DeploymentRefused => f.write_str("a deployment command was refused"),
             Broken::NoDenial(name) => write!(f, "constraint or check {name} has a normal form"),
         }
     }

@@ -110,7 +110,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let _writer = engine.deployed.write(&engine.rt);
         self.access(true, |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
-            let role = t.role(e, tx, &name)?;
+            let role = t.named_role(e, tx, &name)?;
             if name == OWNER_ROLE || e.role_mentions.contains(&name) {
                 return Err(denied("the role is required by the schema log"));
             }

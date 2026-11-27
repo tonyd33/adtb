@@ -25,7 +25,7 @@ scripts/probes/txn-values.test:55: the outcome differs
   actual:   []
 scripts/probes/txn-values.test:57: the outcome differs
   expected: []
-  actual:   Rejected { reason: Denied { detail: "the authenticated role no longer exists" } }
+  actual:   Rejected { reason: Invalid { detail: "role `nobody` does not exist" } }
 scripts/probes/txn-values.test:59: refused at the submit
   expected: Rejected { reason: Invalid { detail: "x" } }
   actual:   Rejected { reason: Denied { detail: "the authenticated role no longer exists" } }

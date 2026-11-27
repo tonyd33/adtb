@@ -254,16 +254,35 @@ impl<'s> Tables<'s> {
             .collect())
     }
 
+    fn find_role<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        name: &str,
+    ) -> Result<Option<Role>, Error> {
+        Ok(self.roles(e, tx)?.into_iter().find(|r| r.name == name))
+    }
+
+    /// Returns the role a session authenticated as `name`, else fails with `Denied`.
     pub(super) fn role<R: Runtime>(
         &self,
         e: &Entered<'_, R>,
         tx: &Txn,
         name: &str,
     ) -> Result<Role, Error> {
-        self.roles(e, tx)?
-            .into_iter()
-            .find(|r| r.name == name)
+        self.find_role(e, tx, name)?
             .ok_or_else(|| denied("the authenticated role no longer exists"))
+    }
+
+    /// Returns the role a statement names `name`, else fails with `Invalid` naming it.
+    pub(super) fn named_role<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        name: &str,
+    ) -> Result<Role, Error> {
+        self.find_role(e, tx, name)?
+            .ok_or_else(|| Error::invalid(format!("role `{name}` does not exist")))
     }
 
     /// Fail with `Invalid`, naming `name`, when no role has that name.
@@ -273,12 +292,12 @@ impl<'s> Tables<'s> {
         tx: &Txn,
         name: &str,
     ) -> Result<(), Error> {
-        if self.roles(e, tx)?.iter().any(|r| r.name == name) {
-            return Ok(());
+        match self.find_role(e, tx, name)? {
+            Some(_) => Ok(()),
+            None => Err(Error::invalid(format!(
+                "the grantee `{name}` is not a role"
+            ))),
         }
-        Err(Error::invalid(format!(
-            "the grantee `{name}` is not a role"
-        )))
     }
 
     pub(super) fn role_value(&self, role: &Role) -> Val {

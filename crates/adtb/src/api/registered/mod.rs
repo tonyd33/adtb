@@ -273,12 +273,16 @@ impl Checked {
 
     /// Record the queries and transactions of a bundle whose calls run in `bundles`.
     pub(super) fn explained(&self, bundles: &mut Bundles) {
-        let translated = self.entries.iter().any(|e| e.served.is_some());
-        let Some(h) = self.header.as_ref().filter(|_| !translated) else {
+        let Some(h) = self.header.as_ref() else {
             return;
         };
+        let translated = self.entries.iter().any(|e| e.served.is_some());
         for e in self.entries.iter().filter(|e| e.kind != Callable::Fn) {
-            bundles.insert(&h.family, &h.version, &e.name, e.types.clone());
+            if translated {
+                bundles.insert_pinned(&h.family, &h.version, &e.name, e.types.len());
+            } else {
+                bundles.insert(&h.family, &h.version, &e.name, e.types.clone());
+            }
         }
     }
 }

@@ -95,7 +95,6 @@ impl Broken {
             | Broken::EngineCtor { .. }
             | Broken::PastRange { .. }
             | Broken::EntryTooLong { .. }
-            | Broken::DeploymentRefused
             | Broken::NoDenial(_)
             | Broken::Unadmitted { .. }
             | Broken::NoDirectory

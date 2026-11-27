@@ -318,9 +318,27 @@ pub(super) fn log_privileges(
 
 /// Which statement a privilege is written in.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Statement {
+pub(crate) enum Statement {
     Grant,
     Revoke,
+}
+
+impl Statement {
+    /// Returns the keyword that begins the statement.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Statement::Grant => "grant",
+            Statement::Revoke => "revoke",
+        }
+    }
+
+    /// Returns the refusal of a `call fn` privilege of this statement outside a migration.
+    pub(crate) fn call_fn_outside_migration(self) -> String {
+        format!(
+            "`{} call fn` is a schema operator; write it in a migration",
+            self.word()
+        )
+    }
 }
 
 /// A privilege of a statement, resolved to catalog ids.
@@ -399,10 +417,15 @@ impl Resolving<'_> {
             .map_err(|e| vec![e.at(r.span)])?;
         let rd = schema.relation(rel);
         if schema.module(rd.module).engine != self.system {
+            let w = self.statement.word();
             let why = if self.system {
-                "a grant on a relation variable of the schema is a schema operator; write it in a migration"
+                format!(
+                    "a {w} on a relation variable of the schema is a schema operator; write it in a migration"
+                )
             } else {
-                "a grant on a `catalog::` or `sys::` relation is deployment state, an ad hoc statement, never an operator in a migration"
+                format!(
+                    "a {w} on a `catalog::` or `sys::` relation is deployment state, an ad hoc statement, never an operator in a migration"
+                )
             };
             return Err(vec![Diag::new(r.span, why)]);
         }
@@ -710,7 +733,7 @@ pub fn deployment_grant(schema: &Schema, text: &str, p: &ast::Privilege) -> R<De
         ast::Privilege::CallFn(f) => {
             return Err(vec![Diag::new(
                 f.span(),
-                "`grant call fn` is a schema operator; write it in a migration",
+                Statement::Grant.call_fn_outside_migration(),
             )]);
         }
         _ => DeploymentGrant::Relation(system_privilege(schema, text, Statement::Grant, p)?),
@@ -781,7 +804,7 @@ pub fn deployment_revoke(schema: &Schema, text: &str, p: &ast::Privilege) -> R<D
         ast::Privilege::CallFn(f) => {
             return Err(vec![Diag::new(
                 f.span(),
-                "`grant call fn` is a schema operator; write it in a migration",
+                Statement::Revoke.call_fn_outside_migration(),
             )]);
         }
         _ => DeploymentRevoke::Relation(system_privilege(schema, text, Statement::Revoke, p)?),

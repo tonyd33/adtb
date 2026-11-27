@@ -1,0 +1,10 @@
+seed 206
+use empty
+
+drop role nobody error Invalid { detail: "role `nobody` does not exist" }
+
+role ann
+
+drop role ann
+
+drop role ann error Invalid { detail: "role `ann` does not exist" }

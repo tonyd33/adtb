@@ -51,6 +51,7 @@ mod write_tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -357,7 +358,30 @@ impl Leave {
 
 /// What runs between the statements of a call: given the number of statements run so far,
 /// before the first and after each.
-pub type Between<'h> = dyn FnMut(usize, &mut Local) -> Result<(), Error> + 'h;
+pub type Between<'h, E> = dyn FnMut(usize, &mut Local) -> Result<(), Halt<E>> + 'h;
+
+/// Why what runs between the statements of a call stops it.
+#[derive(Debug)]
+pub enum Halt<E> {
+    /// It failed as a statement fails.
+    Failed(Error),
+    /// It refused, for a reason of its caller's.
+    Refused(E),
+}
+
+impl<E> From<Error> for Halt<E> {
+    fn from(e: Error) -> Halt<E> {
+        Halt::Failed(e)
+    }
+}
+
+/// Why the statements of a call stopped.
+#[derive(Debug)]
+pub enum Stopped<E> {
+    Failed(Failed),
+    /// What runs between them refused, every statement before it taken back.
+    Refused(E),
+}
 
 /// What bounds the statements of one call, past the database's own bounds.
 #[derive(Clone, Debug, Default)]
@@ -837,46 +861,51 @@ impl<R: Runtime> Database<R> {
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<Vec<Outcome>, Failed> {
-        self.statements_with(leave, tx, text, local, bounds, &mut |_, _| Ok(()))
+        let none = &mut |_: usize, _: &mut Local| -> Result<(), Halt<Infallible>> { Ok(()) };
+        self.statements_with(leave, tx, text, local, bounds, none)
+            .map_err(|s| match s {
+                Stopped::Failed(f) => f,
+                Stopped::Refused(never) => match never {},
+            })
     }
 
     /// Run the items of `text` as [`statements`](Database::statements) does, running `between`
     /// before the first and after each. A failure of `between` fails the call as a failure of
-    /// the next item does.
-    pub fn statements_with(
+    /// the next item does; a refusal of it stops the call with every item before it taken back,
+    /// or fails it as a taken back item does when taking them back fails.
+    pub fn statements_with<E>(
         &self,
         leave: &Leave,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
         bounds: Bounds,
-        between: &mut Between<'_>,
-    ) -> Result<Vec<Outcome>, Failed> {
+        between: &mut Between<'_, E>,
+    ) -> Result<Vec<Outcome>, Stopped<E>> {
         match self.run_items(leave, tx, text, local, (bounds, between)) {
             Err(
-                f @ Failed {
+                f @ Stopped::Failed(Failed {
                     error: Error::Blocked { .. },
                     ..
-                },
+                }),
             ) => Err(f),
             ran => tx.noted(ran),
         }
     }
 
-    fn run_items(
+    fn run_items<E>(
         &self,
         leave: &Leave,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
-        (bounds, between): (Bounds, &mut Between<'_>),
-    ) -> Result<Vec<Outcome>, Failed> {
+        (bounds, between): (Bounds, &mut Between<'_, E>),
+    ) -> Result<Vec<Outcome>, Stopped<E>> {
+        let failed = |item, error| Stopped::Failed(Failed::new(item, error));
         let _writing = tx.xid.map(|_| Writing::enter());
-        self.admit(&text).map_err(|error| Failed::new(0, error))?;
-        let (bounds, _peak) = self
-            .granted(tx, bounds)
-            .map_err(|error| Failed::new(0, error))?;
-        let rows = (self.grant_of(tx, &bounds)).map_err(|error| Failed::new(0, error))?;
+        self.admit(&text).map_err(|error| failed(0, error))?;
+        let (bounds, _peak) = self.granted(tx, bounds).map_err(|error| failed(0, error))?;
+        let rows = (self.grant_of(tx, &bounds)).map_err(|error| failed(0, error))?;
         let rows = leave.rows(&rows);
         let mut ran = Vec::with_capacity(text.items.len());
         let mut out = Vec::with_capacity(text.items.len());
@@ -890,13 +919,24 @@ impl<R: Runtime> Database<R> {
                         .run(text.params, local)
                         .and_then(|o| shaped(text.terms.ty(*t), o));
                     ran.push(s);
-                    o.map(|o| out.push(o))
+                    Ok(o.map(|o| out.push(o))?)
                 }
                 None => Ok(()),
             });
-            if let Err(error) = done {
-                local.restore_temps(before);
-                return Err(self.taken_back(tx, &ran, Failed::new(item, error)));
+            match done {
+                Ok(()) => {}
+                Err(Halt::Failed(error)) => {
+                    local.restore_temps(before);
+                    let f = self.taken_back(tx, &ran, Failed::new(item, error));
+                    return Err(Stopped::Failed(f));
+                }
+                Err(Halt::Refused(refusal)) => {
+                    local.restore_temps(before);
+                    return Err(match self.take_back(tx, &ran, false) {
+                        Ok(()) => Stopped::Refused(refusal),
+                        Err(error) => Stopped::Failed(Failed::undone(item, error)),
+                    });
+                }
             }
         }
         let out: Vec<Outcome> = out.into_iter().map(Done::outcome).collect();
