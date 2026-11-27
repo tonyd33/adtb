@@ -82,6 +82,7 @@ impl Broken {
             | Broken::ReferenceUnindexed { .. }
             | Broken::IllTyped(_)
             | Broken::Unprintable(_)
+            | Broken::Unexplained(_)
             | Broken::NoValueOutcome
             | Broken::NoSettingOutcome
             | Broken::NoPointOutcome

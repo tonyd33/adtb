@@ -8,7 +8,7 @@ use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 
 use crate::catalog::indexed_fields;
-use crate::plan::explain::{Describe, Node};
+use crate::plan::explain::{Describe, Node, Unnamed};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
 
 use super::Broken;
@@ -106,7 +106,7 @@ impl Delta {
         schema: &Schema,
         catalog: &Catalog,
         from_heaps: &BTreeSet<IndexId>,
-    ) -> CheckPlan {
+    ) -> Result<CheckPlan, Unnamed> {
         let trigger = self.trigger.map(|t| {
             let i = self
                 .inputs
@@ -115,10 +115,10 @@ impl Delta {
                 .expect("a check's trigger is one of its inputs");
             (scope_name(schema, i.rel, &i.ctors), i.part)
         });
-        CheckPlan {
+        Ok(CheckPlan {
             trigger,
-            plan: Describe::new(schema, catalog, from_heaps.clone()).plan(&self.plan),
-        }
+            plan: Describe::new(schema, catalog, from_heaps.clone()).plan(&self.plan)?,
+        })
     }
 }
 

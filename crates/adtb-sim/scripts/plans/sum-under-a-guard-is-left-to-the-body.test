@@ -14,6 +14,13 @@ Set
         Pipeline
           Scan orders.Order
           Emit
+        By
+          Compute
+        Aggregate count agg0
+          Element
+            Compute
+          Body
+            Compute
     Unnest
     Bind
       Let
@@ -23,6 +30,8 @@ Set
               One row
               Unnest
               Emit
+            Body
+              Compute
           Compute
         Compute
     Emit

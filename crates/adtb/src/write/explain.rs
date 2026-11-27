@@ -4,26 +4,30 @@
 use adtb_lang::kernel::{Kind, Tm};
 use adtb_lang::types::{RelId, Ty};
 
-use crate::plan::explain::{Arm, Describe, Node, ctor_of};
+use crate::plan::explain::{Arm, Describe, Node, Unnamed, ctor_of};
 use crate::runtime::Runtime;
 
 use super::delta::CheckPlan;
 use super::eval::Stmt;
-use super::{Database, Error};
+use super::{Broken, Database, Error};
 
 impl<R: Runtime> Database<R> {
     /// Returns each incremental check the constraint or check `name`, by qualified name, is
     /// admitted with, or `None` when the schema has no constraint or check `name`.
-    pub fn checks(&self, name: &str) -> Option<Vec<CheckPlan>> {
+    pub fn checks(&self, name: &str) -> Option<Result<Vec<CheckPlan>, Error>> {
         let d = self.denials.iter().find(|d| d.name == name)?;
         let from_heaps = self.quarantined_indexes();
-        Some(
-            d.deltas
-                .iter()
-                .map(|(delta, _)| delta.explain(&self.schema, &self.catalog, &from_heaps))
-                .collect(),
-        )
+        let plans = d.deltas.iter().map(|(delta, _)| {
+            delta
+                .explain(&self.schema, &self.catalog, &from_heaps)
+                .map_err(unexplained)
+        });
+        Some(plans.collect())
     }
+}
+
+fn unexplained(e: Unnamed) -> Error {
+    Broken::Unexplained(e).into()
 }
 
 impl<R: Runtime> Stmt<'_, R> {
@@ -53,7 +57,7 @@ impl<R: Runtime> Stmt<'_, R> {
     }
 
     fn query_node(&self, d: &Describe<'_>, t: Tm) -> Result<Node, Error> {
-        Ok(d.plan(&self.plan_of(t)?))
+        d.plan(&self.plan_of(t)?).map_err(unexplained)
     }
 
     fn block_node(&self, d: &Describe<'_>, t: Tm) -> Result<Node, Error> {
@@ -120,7 +124,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 let mut n = Node::new("Route by constructor", "", Vec::new());
                 for (c, _, w) in arms {
                     let child = self.write_node(d, w);
-                    let (ctor, name) = ctor_of(self.schema(), &ty, c);
+                    let (ctor, name) = ctor_of(self.schema(), &ty, c).map_err(unexplained)?;
                     n.arms.push(Arm {
                         ctor,
                         name,

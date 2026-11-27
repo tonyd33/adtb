@@ -64,6 +64,8 @@ pub enum Broken {
     /// kernel typing rule or reads a variable nothing binds.
     IllTyped(Invalid),
     Unprintable(PrintError),
+    /// A plan `explain` describes names what the schema or the catalog does not hold.
+    Unexplained(plan::explain::Unnamed),
     NoValueOutcome,
     NoSettingOutcome,
     NoPointOutcome,
@@ -272,6 +274,7 @@ impl fmt::Display for Broken {
                 e.reason()
             ),
             Broken::Unprintable(e) => write!(f, "printing a cell: {e:?}"),
+            Broken::Unexplained(e) => write!(f, "explaining a plan: {e}"),
             Broken::NoValueOutcome | Broken::NoSettingOutcome | Broken::NoPointOutcome => {
                 f.write_str("a statement of one item has one outcome")
             }

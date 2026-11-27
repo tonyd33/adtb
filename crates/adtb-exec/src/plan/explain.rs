@@ -244,26 +244,24 @@ fn ctor_member(id: Option<CatCtorId>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Returns the catalog id and the name of constructor `c` of a value of type `ty`: no id for
-/// a constructor the catalog does not hold, and its number for a name when the type is not a
-/// sum.
-pub fn ctor_of(schema: &Schema, ty: &Ty, c: u32) -> (Option<CatCtorId>, String) {
-    let (id, name) = match crate::exec::types::repr(schema, ty) {
-        Ty::Data { def, .. } => (
-            schema
+/// Returns the catalog id and the name of constructor `c` of a value of type `ty`, no id for
+/// a constructor the catalog does not hold. Fail when `ty` has no constructor `c`.
+pub fn ctor_of(schema: &Schema, ty: &Ty, c: u32) -> Result<(Option<CatCtorId>, String), Unnamed> {
+    let named = match crate::exec::types::repr(schema, ty) {
+        Ty::Data { def, .. } => schema.ty(def).ctors().get(c as usize).map(|k| {
+            let id = schema
                 .ty(def)
                 .ctor_at(c)
-                .and_then(|k| schema.ids().ctor_id(k)),
-            schema
-                .ty(def)
-                .ctors()
-                .get(c as usize)
-                .map(|k| k.name.clone()),
-        ),
-        Ty::Sum { ctors, .. } => (None, ctors.get(c as usize).map(|(n, _)| n.clone())),
-        _ => (None, None),
+                .and_then(|k| schema.ids().ctor_id(k));
+            (id, k.name.clone())
+        }),
+        Ty::Sum { ctors, .. } => ctors.get(c as usize).map(|(n, _)| (None, n.clone())),
+        _ => None,
     };
-    (id, name.unwrap_or_else(|| format!("#{c}")))
+    named.ok_or_else(|| Unnamed::Ctor {
+        ty: schema.show_ty(ty),
+        ctor: c,
+    })
 }
 
 /// The builder of the operators of plans over one schema and catalog.
@@ -304,10 +302,10 @@ impl<'a> Describe<'a> {
     }
 
     /// Returns the operators of `plan`.
-    pub fn plan(&self, plan: &Plan) -> Node {
-        let mut root = self.eval(plan, &plan.root);
+    pub fn plan(&self, plan: &Plan) -> Described {
+        let mut root = self.eval(plan, &plan.root)?;
         root.reads = self.reads(&plan.reads(self.catalog));
-        root
+        Ok(root)
     }
 
     fn reads(&self, reads: &Reads) -> Vec<String> {
@@ -362,48 +360,37 @@ impl<'a> Describe<'a> {
         (id, ty.ctors()[c as usize].name.clone())
     }
 
-    fn eval(&self, plan: &Plan, e: &Eval) -> Node {
-        match e {
+    fn eval(&self, plan: &Plan, e: &Eval) -> Described {
+        Ok(match e {
             Eval::Expr(_) => Node::new("Compute", "", Vec::new()),
-            Eval::Let(_, a, b) => {
-                Node::new("Let", "", vec![self.eval(plan, a), self.eval(plan, b)])
+            Eval::Let(_, a, b) | Eval::If(_, a, b) => {
+                let kind = if matches!(e, Eval::Let(..)) {
+                    "Let"
+                } else {
+                    "If"
+                };
+                Node::new(kind, "", vec![self.eval(plan, a)?, self.eval(plan, b)?])
             }
-            Eval::If(_, a, b) => Node::new("If", "", vec![self.eval(plan, a), self.eval(plan, b)]),
             Eval::Case(t, arms) => {
                 let ty = plan.terms.ty(*t);
                 let mut n = Node::new("Route by constructor", "", Vec::new());
-                n.arms = arms
-                    .iter()
-                    .map(|(c, _, a)| {
-                        let (ctor, name) = ctor_of(self.schema, ty, *c);
-                        Arm {
-                            ctor,
-                            name,
-                            child: self.eval(plan, a),
-                        }
-                    })
-                    .collect();
+                for (c, _, a) in arms {
+                    n.arms
+                        .push(arm(ctor_of(self.schema, ty, *c)?, self.eval(plan, a)?));
+                }
                 n
             }
-            Eval::Try(e) => Node::new("Try", "", vec![self.eval(plan, e)]),
+            Eval::Try(e) => Node::new("Try", "", vec![self.eval(plan, e)?]),
             Eval::Lookup(l) => {
                 let mut n = Node::new("Lookup", self.index(l.index), Vec::new());
-                n.arms = l
-                    .routes
-                    .iter()
-                    .map(|(c, h)| {
-                        let (ctor, name) = self.heap_ctor(*h, *c);
-                        Arm {
-                            ctor,
-                            name,
-                            child: Node::new("Fetch", self.heap(*h), Vec::new()),
-                        }
-                    })
-                    .collect();
+                for (c, h) in &l.routes {
+                    let fetch = Node::new("Fetch", self.heap(*h), Vec::new());
+                    n.arms.push(arm(self.heap_ctor(*h, *c)?, fetch));
+                }
                 n.pruned = self.pruned(l.index, l.routes.iter().map(|(c, _)| *c));
                 n
             }
-            Eval::Query(q) => self.query(plan, q),
+            Eval::Query(q) => self.query(plan, q)?,
             Eval::GroupRows { .. } => Node::new("Rows of a group", "", Vec::new()),
             Eval::At(a) => {
                 let point = if a.instant { "at instant" } else { "at commit" };
@@ -411,33 +398,32 @@ impl<'a> Describe<'a> {
                     Some(v) => format!("{point}, typed at version {v}"),
                     None => point.to_string(),
                 };
-                let mut n = Node::new("Read the past", detail, vec![self.eval(plan, &a.body)]);
+                let mut n = Node::new("Read the past", detail, vec![self.eval(plan, &a.body)?]);
                 n.reads = self.reads(&a.reads(self.catalog));
                 n
             }
             Eval::Fix(f) => {
-                let mut children: Vec<Node> = f
-                    .binds
-                    .iter()
-                    .map(|b| match &b.step {
+                let mut children = Vec::new();
+                for b in &f.binds {
+                    children.push(match &b.step {
                         Some(step) => Node::new(
                             "Step",
                             "delta",
-                            vec![self.eval(plan, &b.body), self.eval(plan, step)],
+                            vec![self.eval(plan, &b.body)?, self.eval(plan, step)?],
                         ),
-                        None => Node::new("Step", "", vec![self.eval(plan, &b.body)]),
-                    })
-                    .collect();
-                children.push(self.eval(plan, &f.body));
+                        None => Node::new("Step", "", vec![self.eval(plan, &b.body)?]),
+                    });
+                }
+                children.push(self.eval(plan, &f.body)?);
                 Node::new("Fixpoint", "", children)
             }
-        }
+        })
     }
 
-    fn heap_ctor(&self, h: HeapId, c: u32) -> (Option<CatCtorId>, String) {
+    fn heap_ctor(&self, h: HeapId, c: u32) -> Result<(Option<CatCtorId>, String), Unnamed> {
         match self.heaps.get(&h) {
-            Some((r, _)) => self.rel_ctor(*r, c),
-            None => (None, format!("#{c}")),
+            Some((r, _)) => Ok(self.rel_ctor(*r, c)),
+            None => Err(Unnamed::Heap(h)),
         }
     }
 
@@ -462,20 +448,63 @@ impl<'a> Describe<'a> {
             .collect()
     }
 
-    fn query(&self, plan: &Plan, q: &Query) -> Node {
-        let mut children: Vec<Node> = q
-            .builds
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                Node::new(
-                    "Build",
-                    format!("#{i}"),
-                    b.pipelines.iter().map(|p| self.pipeline(plan, p)).collect(),
-                )
-            })
-            .collect();
-        children.push(self.spine(plan, &q.spine));
+    fn query(&self, plan: &Plan, q: &Query) -> Described {
+        let mut children = Vec::new();
+        for (i, b) in q.builds.iter().enumerate() {
+            let pipelines = b.pipelines.iter().map(|p| self.pipeline(plan, p));
+            let pipelines = pipelines.collect::<Result<_, _>>()?;
+            children.push(Node::new("Build", format!("#{i}"), pipelines));
+        }
+        children.push(self.spine(plan, &q.spine)?);
+        let role = |kind: &str, detail: &str, e: &Eval| -> Described {
+            Ok(Node::new(kind, detail, vec![self.eval(plan, e)?]))
+        };
+        let order = |(e, descending): &(Eval, bool)| {
+            let detail = if *descending {
+                "descending"
+            } else {
+                "ascending"
+            };
+            role("Key", detail, e)
+        };
+        match &q.sink {
+            Sink::Set | Sink::Exists | Sink::IsEmpty => {}
+            Sink::Agg { body, .. } | Sink::Fold { body, .. } => {
+                children.push(role("Body", "", body)?);
+            }
+            Sink::Group { by, aggs, .. } => {
+                children.push(role("By", "", by)?);
+                for a in aggs {
+                    let mut parts = Vec::new();
+                    for f in &a.filter {
+                        parts.push(role("Filter", "", f)?);
+                    }
+                    parts.push(role("Element", "", &a.element)?);
+                    parts.push(role("Body", "", &a.body)?);
+                    let detail = format!("{} {}", aggregate(a.op), a.field);
+                    children.push(Node::new("Aggregate", detail, parts));
+                }
+            }
+            Sink::Top { count, keys, .. } => {
+                children.push(role("Count", "", count)?);
+                for k in keys {
+                    children.push(order(k)?);
+                }
+            }
+            Sink::Present {
+                keys, take, after, ..
+            } => {
+                for k in keys {
+                    children.push(order(k)?);
+                }
+                if let Some(e) = take {
+                    children.push(role("Take", "", e)?);
+                }
+                if let Some(e) = after {
+                    children.push(role("After", "", e)?);
+                }
+            }
+        }
         let (kind, mut detail) = match &q.sink {
             Sink::Set => ("Set", String::new()),
             Sink::Exists => ("Exists", String::new()),
@@ -495,95 +524,84 @@ impl<'a> Describe<'a> {
                 d => format!("{d}, total"),
             };
         }
-        Node::new(kind, detail, children)
+        Ok(Node::new(kind, detail, children))
     }
 
-    fn spine(&self, plan: &Plan, s: &Spine) -> Node {
-        match s {
-            Spine::Pipeline(p) => self.pipeline(plan, p),
-            Spine::Union(ss) => Node::new(
-                "Union",
-                "",
-                ss.iter().map(|s| self.spine(plan, s)).collect(),
-            ),
+    fn spine(&self, plan: &Plan, s: &Spine) -> Described {
+        Ok(match s {
+            Spine::Pipeline(p) => self.pipeline(plan, p)?,
+            Spine::Union(ss) => {
+                let ss = ss.iter().map(|s| self.spine(plan, s));
+                Node::new("Union", "", ss.collect::<Result<_, _>>()?)
+            }
             Spine::If(_, a, b) => Node::new(
                 "If at start",
                 "",
-                vec![self.spine(plan, a), self.spine(plan, b)],
+                vec![self.spine(plan, a)?, self.spine(plan, b)?],
             ),
             Spine::Case(t, arms) => {
                 let ty = plan.terms.ty(*t);
                 let mut n = Node::new("Route at start", "", Vec::new());
-                n.arms = arms
-                    .iter()
-                    .map(|(c, _, a)| {
-                        let (ctor, name) = ctor_of(self.schema, ty, *c);
-                        Arm {
-                            ctor,
-                            name,
-                            child: self.spine(plan, a),
-                        }
-                    })
-                    .collect();
+                for (c, _, a) in arms {
+                    n.arms
+                        .push(arm(ctor_of(self.schema, ty, *c)?, self.spine(plan, a)?));
+                }
                 n
             }
-            Spine::Let(_, e, rest) => {
-                Node::new("Let", "", vec![self.eval(plan, e), self.spine(plan, rest)])
-            }
-        }
+            Spine::Let(_, e, rest) => Node::new(
+                "Let",
+                "",
+                vec![self.eval(plan, e)?, self.spine(plan, rest)?],
+            ),
+        })
     }
 
-    fn pipeline(&self, plan: &Plan, p: &Pipeline) -> Node {
+    fn pipeline(&self, plan: &Plan, p: &Pipeline) -> Described {
         let source = match &p.source {
             Source::Unit => Node::new("One row", "", Vec::new()),
             Source::Scan { heap, .. } => Node::new("Scan", self.heap(*heap), Vec::new()),
         };
-        let mut chain = self.chain(plan, &p.chain);
+        let mut chain = self.chain(plan, &p.chain)?;
         chain.insert(0, source);
-        Node::new("Pipeline", "", chain)
+        Ok(Node::new("Pipeline", "", chain))
     }
 
     /// Returns the operators of `c`, its steps in order and then its end.
-    fn chain(&self, plan: &Plan, c: &Chain) -> Vec<Node> {
-        let mut out: Vec<Node> = c
-            .steps
-            .iter()
-            .map(|s| match s {
+    fn chain(&self, plan: &Plan, c: &Chain) -> Result<Vec<Node>, Unnamed> {
+        let mut out = Vec::new();
+        for s in &c.steps {
+            out.push(match s {
                 Step::Filter(_) => Node::new("Filter", "", Vec::new()),
-                Step::Bind(_, e) => Node::new("Bind", "", vec![self.eval(plan, e)]),
+                Step::Bind(_, e) => Node::new("Bind", "", vec![self.eval(plan, e)?]),
                 Step::Unnest(..) => Node::new("Unnest", "", Vec::new()),
                 Step::Probe { build, key, .. } => Node::new(
                     "Probe build",
                     format!("#{}, {}", build.0, keys(key.len())),
                     Vec::new(),
                 ),
-            })
-            .collect();
-        out.push(self.end(plan, &c.end));
-        out
+            });
+        }
+        out.push(self.end(plan, &c.end)?);
+        Ok(out)
     }
 
-    fn end(&self, plan: &Plan, e: &End) -> Node {
-        let chained = |c: &Chain| Node::new("Chain", "", self.chain(plan, c));
-        match e {
+    fn end(&self, plan: &Plan, e: &End) -> Described {
+        let chained = |c: &Chain| -> Described { Ok(Node::new("Chain", "", self.chain(plan, c)?)) };
+        Ok(match e {
             End::Nothing => Node::new("Drop", "", Vec::new()),
             End::Emit(_) => Node::new("Emit", "", Vec::new()),
-            End::Fork(cs) => Node::new("Fork", "", cs.iter().map(chained).collect()),
-            End::If(_, a, b) => Node::new("If", "", vec![chained(a), chained(b)]),
+            End::Fork(cs) => Node::new(
+                "Fork",
+                "",
+                cs.iter().map(chained).collect::<Result<_, _>>()?,
+            ),
+            End::If(_, a, b) => Node::new("If", "", vec![chained(a)?, chained(b)?]),
             End::Case(t, arms) => {
                 let ty = plan.terms.ty(*t);
                 let mut n = Node::new("Route by constructor", "", Vec::new());
-                n.arms = arms
-                    .iter()
-                    .map(|(c, _, a)| {
-                        let (ctor, name) = ctor_of(self.schema, ty, *c);
-                        Arm {
-                            ctor,
-                            name,
-                            child: chained(a),
-                        }
-                    })
-                    .collect();
+                for (c, _, a) in arms {
+                    n.arms.push(arm(ctor_of(self.schema, ty, *c)?, chained(a)?));
+                }
                 n
             }
             End::Index { index, routes, .. } | End::Range { index, routes, .. } => {
@@ -601,22 +619,40 @@ impl<'a> Describe<'a> {
                     _ => ("Probe", self.index(*index)),
                 };
                 let mut n = Node::new(kind, detail, Vec::new());
-                n.arms = routes
-                    .iter()
-                    .map(|r| {
-                        let (ctor, name) = self.heap_ctor(r.heap, r.ctor);
-                        Arm {
-                            ctor,
-                            name,
-                            child: chained(&r.chain),
-                        }
-                    })
-                    .collect();
+                for r in routes {
+                    n.arms
+                        .push(arm(self.heap_ctor(r.heap, r.ctor)?, chained(&r.chain)?));
+                }
                 n.pruned = self.pruned(*index, routes.iter().map(|r| r.ctor));
                 n
             }
+        })
+    }
+}
+
+/// The operators of a plan, or what of it explain cannot name.
+type Described = Result<Node, Unnamed>;
+
+/// What of a plan explain cannot name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// Constructor `ctor` of a value of type `ty`, which has no constructor at that position.
+    Ctor { ty: String, ctor: u32 },
+    /// A heap no relation of the catalog has.
+    Heap(HeapId),
+}
+
+impl std::fmt::Display for Unnamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unnamed::Ctor { ty, ctor } => write!(f, "type {ty} has no constructor {ctor}"),
+            Unnamed::Heap(h) => write!(f, "heap {} is no heap of a relation", h.0),
         }
     }
+}
+
+fn arm((ctor, name): (Option<CatCtorId>, String), child: Node) -> Arm {
+    Arm { ctor, name, child }
 }
 
 fn aggregate(op: Agg) -> &'static str {

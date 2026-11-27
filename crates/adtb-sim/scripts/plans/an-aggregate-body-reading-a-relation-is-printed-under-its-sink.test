@@ -1,0 +1,27 @@
+# Each part of an aggregate's sink is printed as a child of the sink, named by its role, so a
+# body that reads a relation shows the operators the reads line names.
+use planner
+
+probe plan
+  explain max(count(d for d in phones where d.owner == key u) for u in users)
+----
+Aggregate max, total
+  reads users.User, phones.Phone, phones (owner)
+  Build #0
+    Pipeline
+      Scan users.User
+      Emit
+  Pipeline
+    One row
+    Probe build #0, 0 keys
+    Emit
+  Body
+    Aggregate count, total
+      Pipeline
+        One row
+        Probe phones (owner)
+          Phone ->
+            Chain
+              Emit
+      Body
+        Compute

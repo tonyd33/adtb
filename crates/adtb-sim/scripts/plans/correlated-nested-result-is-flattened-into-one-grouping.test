@@ -13,6 +13,8 @@ Set total
       Pipeline
         Scan phones.Phone
         Emit
+      By
+        Compute
     Pipeline
       Scan users.User
       Bind
@@ -46,6 +48,8 @@ Set total
         Pipeline
           Scan identities.Apple
           Emit
+      By
+        Compute
     Pipeline
       Scan users.User
       Bind
@@ -57,6 +61,8 @@ Set total
                 One row
                 Unnest
                 Emit
+              Body
+                Compute
           Compute
       Emit
 
@@ -70,6 +76,8 @@ Set total
       Pipeline
         Scan posts.Post
         Emit
+      By
+        Compute
     Pipeline
       Scan users.User
       Bind
@@ -94,6 +102,8 @@ Set total
       Pipeline
         Scan follows.Follow
         Emit
+      By
+        Compute
     Pipeline
       Scan users.User
       Bind
@@ -119,6 +129,8 @@ Set total
       Pipeline
         Scan posts.Post
         Emit
+      By
+        Compute
     Pipeline
       Scan users.User
       Bind

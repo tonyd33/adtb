@@ -13,4 +13,6 @@ Let
         Order ->
           Chain
             Emit
+    Body
+      Compute
   Compute

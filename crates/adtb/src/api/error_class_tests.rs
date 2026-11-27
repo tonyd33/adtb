@@ -5,6 +5,8 @@ use crate::btree;
 use crate::catalog;
 use crate::exec::{self, Class, Exceeded};
 use crate::mvcc::{self, Conflict, Xid};
+use crate::plan::HeapId;
+use crate::plan::explain::Unnamed;
 use crate::runtime::IoError;
 use crate::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};
 use crate::write::{By, Rerun, Rot};
@@ -501,6 +503,11 @@ fn term_broken_rows() -> Vec<Row> {
             c,
             "printing a cell: PrintError { message: \"p\" }",
         ),
+        broken_row(
+            B::Unexplained(Unnamed::Heap(HeapId(7))),
+            c,
+            "explaining a plan: heap 7 is no heap of a relation",
+        ),
     ]
 }
 
@@ -607,7 +614,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 81;
+const SLOTS: usize = 82;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -678,6 +685,7 @@ fn slot(e: &write::Error) -> usize {
             B::ReferenceUnindexed { .. } => 52,
             B::IllTyped(_) => 53,
             B::Unprintable(_) => 54,
+            B::Unexplained(_) => 80,
             B::NoValueOutcome => 55,
             B::NoSettingOutcome => 56,
             B::NoPointOutcome => 57,
@@ -701,7 +709,7 @@ fn slot(e: &write::Error) -> usize {
             B::NoDirectory => 75,
             B::Unencodable(_) => 76,
             B::KeptTooLarge { .. } => 77,
-            B::ResultNotSet(_) => 80,
+            B::ResultNotSet(_) => 81,
         },
     }
 }

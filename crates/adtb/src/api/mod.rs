@@ -613,9 +613,10 @@ impl<R: Runtime> Database<R> {
     /// admitted with, or an invalid error when the schema has no constraint or check `name`.
     pub fn explain_checks(&self, name: &str) -> Result<Vec<write::CheckPlan>, Error> {
         let e = &self.engine.call()?;
-        e.db.checks(name).ok_or_else(|| {
+        let plans = e.db.checks(name).ok_or_else(|| {
             Error::invalid(format!("the schema has no constraint or check `{name}`"))
-        })
+        })?;
+        plans.map_err(|w| e.write_error(TxnId(0), w))
     }
 
     /// Close the database once every running call has returned: write every changed page, take

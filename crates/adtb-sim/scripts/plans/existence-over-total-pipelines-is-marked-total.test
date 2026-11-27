@@ -53,6 +53,12 @@ Top total
   Pipeline
     Scan orders.Order
     Emit
+  Count
+    Compute
+  Key ascending
+    Compute
+  Key ascending
+    Compute
 
 probe plan
   explain top 1 by (o.total / o.qty, key o) (from o in orders select o)
@@ -62,3 +68,9 @@ Top
   Pipeline
     Scan orders.Order
     Emit
+  Count
+    Compute
+  Key ascending
+    Compute
+  Key ascending
+    Compute
