@@ -218,9 +218,14 @@ impl<R: Runtime> Background<R> {
         self.control.lock(&self.rt).mended.clone()
     }
 
+    /// Returns whether a fatal I/O failure has stopped the database.
+    fn halted(&self) -> bool {
+        self.verifier.pager.stop().stopped().is_some()
+    }
+
     /// Run the mend pass the file is owed, stopping once the worker is stopped.
     fn mend(&self) {
-        let stopped = || self.control.lock(&self.rt).stop;
+        let stopped = || self.control.lock(&self.rt).stop || self.halted();
         let mut io = self.rt.io();
         let mut pause = || self.wait(&mut io, self.rt.now() + MEND_POLL);
         let mended = {
@@ -256,7 +261,7 @@ impl<R: Runtime> Background<R> {
         loop {
             let (stop, budget, window) = {
                 let c = self.control.lock(&self.rt);
-                (c.stop, c.budget.get(), c.window)
+                (c.stop || self.halted(), c.budget.get(), c.window)
             };
             if stop {
                 return;
@@ -315,7 +320,7 @@ impl<R: Runtime> Background<R> {
         loop {
             let (every, budget, stop) = {
                 let c = self.control.lock(&self.rt);
-                (c.every, c.budget.get(), c.stop)
+                (c.every, c.budget.get(), c.stop || self.halted())
             };
             if stop {
                 break;
@@ -355,7 +360,9 @@ impl<R: Runtime> Background<R> {
             }
         }
         drop(pass);
-        self.save(cursor, &mut saved);
+        if !self.halted() {
+            self.save(cursor, &mut saved);
+        }
     }
 
     /// Returns how long until a pass is due, or moves `cursor` on to a pass due now.

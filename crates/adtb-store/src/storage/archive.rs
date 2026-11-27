@@ -142,7 +142,7 @@ impl<R: Runtime> Archiver<R> {
         let rt = self.pager.rt();
         let mut io = rt.io();
         let mut timer = false;
-        while !self.control.lock(rt).stop {
+        while !self.control.lock(rt).stop && self.pager.stop().stopped().is_none() {
             self.archive();
             if !timer {
                 io.submit(Op::Timer {

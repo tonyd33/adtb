@@ -419,6 +419,9 @@ impl<R: Runtime> Transactions<R> {
         };
         then(&mut ser);
         drop(ser);
+        if own.is_some() {
+            pager.steps().at(crate::steps::Step::Logged);
+        }
         if own.is_some() && self.history.get().is_some() {
             pager.flush_below(pager.appended());
         }

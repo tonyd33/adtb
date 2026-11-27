@@ -77,7 +77,7 @@ impl<R: Runtime> Pager<R> {
     /// Open an existing database and recover it from its log. Returns the pager and its open.
     pub fn open(rt: R, options: &Options) -> Result<(Pager<R>, Opening), OpenError> {
         check_options(options)?;
-        let mut drv = Driver::new(rt.clone());
+        let mut drv = Driver::alone(rt.clone());
         let (data, _) = drv
             .open(&options.name, false)
             .map_err(Failed::cause)

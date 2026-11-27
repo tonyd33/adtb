@@ -529,7 +529,12 @@ fn scan(
     each: impl FnMut(batch::Batch) -> Result<ControlFlow<StopsEarly>, Error>,
 ) -> Result<(), Error> {
     let grant = roomy();
-    let sp = exec::Spill::new(store.pager().rt().clone(), grant.clone(), usize::MAX);
+    let sp = exec::Spill::new(
+        store.pager().rt().clone(),
+        store.pager().stop().clone(),
+        grant.clone(),
+        usize::MAX,
+    );
     store.scan(heap, listing, rows, &grant, &sp, each)
 }
 

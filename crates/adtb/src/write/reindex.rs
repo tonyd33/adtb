@@ -225,7 +225,12 @@ impl<'d, R: Runtime> Scan<'d, R> {
             rel,
             id,
             ix,
-            spill: exec::Spill::new(db.rt.clone(), grant.clone(), db.options.spill_bytes),
+            spill: exec::Spill::new(
+                db.rt.clone(),
+                db.pager.stop().clone(),
+                grant.clone(),
+                db.options.spill_bytes,
+            ),
             grant,
         })
     }
@@ -532,9 +537,10 @@ impl<R: Runtime> Database<R> {
         self.rebuilds_stopped.store(true, Ordering::Release);
     }
 
-    /// Fail with `Cancelled` once [`Database::stop_rebuilds`] has run.
+    /// Fail with `Cancelled` once [`Database::stop_rebuilds`] has run or a fatal I/O failure has
+    /// stopped the database.
     pub(super) fn rebuild_stopped(&self) -> Result<(), Error> {
-        if self.rebuilds_stopped.load(Ordering::Acquire) {
+        if self.rebuilds_stopped.load(Ordering::Acquire) || self.pager.stop().stopped().is_some() {
             Err(Error::Exec(exec::Error::Cancelled))
         } else {
             Ok(())

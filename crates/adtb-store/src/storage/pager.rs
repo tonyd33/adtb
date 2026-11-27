@@ -9,7 +9,7 @@ use crate::runtime::{AlignedBuf, FileId, IoError, Runtime, ThreadId};
 
 use super::alloc::{Allocation, Hold, Reservation, diff};
 use super::damage_log::Recorded;
-use super::driver::Driver;
+use super::driver::{Driver, Drivers};
 use super::error::{Damage, OpenError, Shape};
 use super::evidence::{Evidence, Judged, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
@@ -21,7 +21,7 @@ use super::quarantine::Marks;
 use super::record::{Edit, MapRoot, Record};
 use super::recovery::Replaying;
 use super::{Lsn, Pid, Position};
-use adtb_sys::lock::Lock;
+use adtb_sys::{fatal::Stop, lock::Lock};
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -402,7 +402,7 @@ pub struct Shared<R: Runtime> {
     stall_after: Duration,
     data: FileId,
     mem: PageMemory,
-    drivers: Lock<BTreeMap<ThreadId, Driver<R>>>,
+    drivers: Drivers<R>,
     /// Held by a force of the data file from taking the pages written to dropping pages from the
     /// dirty page table.
     forcing: Lock<Forcing>,
@@ -882,7 +882,7 @@ impl<R: Runtime> Pager<R> {
             stall_after: o.stall_after,
             data,
             mem: PageMemory::reserve(header.page_size as usize, o.max_pages),
-            drivers: Lock::new(BTreeMap::new()),
+            drivers: Drivers::default(),
             forcing: Lock::new(Forcing(())),
             header: Header::new(header, copy),
             log: Lock::new(Appended { log, map: None }),
@@ -982,6 +982,10 @@ impl<R: Runtime> Pager<R> {
 
     pub fn rt(&self) -> &R {
         &self.rt
+    }
+
+    pub fn stop(&self) -> &Stop {
+        self.drivers.stop()
     }
 
     pub(super) fn data(&self) -> FileId {
@@ -1114,10 +1118,9 @@ impl<R: Runtime> Pager<R> {
     /// Run `f` on the calling thread's I/O queue.
     pub(crate) fn io<T>(&self, f: impl FnOnce(&mut Driver<R>) -> T) -> T {
         let me = self.rt.current();
-        let taken = self.drivers.lock(&self.rt).remove(&me);
-        let mut drv = taken.unwrap_or_else(|| Driver::new(self.rt.clone()));
+        let mut drv = self.drivers.take(&self.rt, me);
         let out = f(&mut drv);
-        self.drivers.lock(&self.rt).insert(me, drv);
+        self.drivers.put(&self.rt, me, drv);
         out
     }
 

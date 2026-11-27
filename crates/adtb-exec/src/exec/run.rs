@@ -328,6 +328,7 @@ impl<R: Runtime> Ctx<R> {
             deadline: self.deadline.clone(),
             spill: Spill::new(
                 self.rt.clone(),
+                self.store.pager().stop().clone(),
                 self.grant.clone(),
                 self.options.spill_bytes,
             ),

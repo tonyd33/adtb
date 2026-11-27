@@ -430,7 +430,9 @@ impl<R: Runtime> std::fmt::Debug for Engine<R> {
 
 impl<R: Runtime> Drop for Engine<R> {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
+        if self.pager.stop().stopped().is_some() {
+            self.halt();
+        } else if !std::thread::panicking() {
             self.shut();
         }
     }
@@ -448,7 +450,17 @@ impl<R: Runtime> Engine<R> {
     /// A close on a scheduler thread, or on the thread already closing the engine, returns at
     /// once while another close runs. The observers of the calls the close stops are woken once
     /// it has ended.
+    ///
+    /// Stop and join the threads of a database a fatal I/O failure stopped instead, writing
+    /// nothing, and raise the failure as [`Engine::enter`] does.
     fn shut(&self) {
+        if self.pager.stop().stopped().is_some() {
+            self.halt();
+            if !std::thread::panicking() {
+                self.pager.stop().check();
+            }
+            return;
+        }
         let me = self.rt.current();
         if self
             .close
@@ -501,6 +513,21 @@ impl<R: Runtime> Engine<R> {
         for w in kept.into_iter().flatten() {
             w.wake();
         }
+    }
+
+    /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
+    fn halt(&self) {
+        self.db.stop_rebuilds();
+        self.background.stop();
+        if let Some(a) = &self.archiver {
+            a.stop();
+        }
+        let sched = self.sched.lock(&self.rt).clone();
+        if let Some(s) = sched {
+            s.shutdown();
+        }
+        self.stop_reindexing();
+        self.pager.stop_checkpointer();
     }
 
     /// Returns the scheduler that runs submitted tasks, starting it on the first call.

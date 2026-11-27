@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, BinaryHeap, btree_set};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use adtb_sys::fatal::Stop;
 use adtb_sys::lock::Lock;
 
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
@@ -32,6 +33,7 @@ struct File<R: Runtime> {
 /// Its buffers are outside the call's grant: each writer and reader holds at most one chunk.
 pub struct Spill<R: Runtime> {
     rt: R,
+    stop: Stop,
     grant: Arc<Grant>,
     limit: usize,
     file: Lock<Option<File<R>>>,
@@ -52,10 +54,12 @@ struct Extent {
 }
 
 impl<R: Runtime> Spill<R> {
-    /// Returns a spill area of at most `limit` bytes for the call holding `grant`.
-    pub fn new(rt: R, grant: Arc<Grant>, limit: usize) -> Spill<R> {
+    /// Returns a spill area of at most `limit` bytes for the call holding `grant`, whose fatal
+    /// I/O failure stops the database of `stop`.
+    pub fn new(rt: R, stop: Stop, grant: Arc<Grant>, limit: usize) -> Spill<R> {
         Spill {
             rt,
+            stop,
             grant,
             limit,
             file: Lock::new(None),
@@ -82,7 +86,7 @@ impl<R: Runtime> Spill<R> {
     }
 
     fn open(&self) -> Result<File<R>, Error> {
-        let mut driver = Driver::new(self.rt.clone());
+        let mut driver = Driver::new(self.rt.clone(), self.stop.clone());
         let t = driver.submit(Op::CreateDir { dir: DIR.into() });
         driver.wait(t).result.map_err(|io| self.failed(io))?;
         let path = format!("{DIR}/{:016x}", self.rt.next_u64());
@@ -643,7 +647,7 @@ impl<'a, R: Runtime> Merge<'a, R> {
 mod tests {
     use adtb_sim::{Config, Outcome, Sim};
 
-    use super::{CHUNK, Records, Spill, Writer};
+    use super::{CHUNK, Records, Spill, Stop, Writer};
     use crate::exec::Budget;
     use crate::exec::value::Val;
 
@@ -652,7 +656,7 @@ mod tests {
         let mut sim = Sim::new(0, Config::default());
         let outcome = sim.run(|rt| {
             let grant = Budget::new(1 << 20).admit(1 << 20).expect("a grant fits");
-            let sp = Spill::new(rt, grant, usize::MAX);
+            let sp = Spill::new(rt, Stop::default(), grant, usize::MAX);
             let records: Vec<Vec<Val>> = (0..=3 * CHUNK)
                 .step_by(97)
                 .map(|n| vec![Val::text(&"x".repeat(n)), Val::Int(n as i64)])

@@ -344,8 +344,36 @@ A failed write or `fdatasync` is not retried by the engine; the
 process crashes and recovers ([README.md §4](README.md#4-errors)).
 
 Storage raises fatal I/O as an `adtb_sys::runtime::FatalIo` panic payload
-carrying the original `IoError` and diagnostic operation context. An
-engine catch must resume that payload. Simulation helpers recognize it
+carrying the original `IoError` and diagnostic operation context, only
+through `adtb_sys::fatal::fatal`, which first sets the `Stop` of the
+database whose driver failed. A pager holds one `Stop`, shared by its
+drivers and by the spill files of the calls on it; a driver used before
+a database opens, or outside any, stops no other. `adtb` re-exports
+neither `fatal` nor `Stop`. From then on, on that database:
+
+- A call that enters the engine (a query or statement, `begin`, a
+  transaction's call, commit or rollback, a registered call, a role
+  session's access) raises the first failure again, payload and context
+  unchanged, before it takes the engine's open lock; one entering while
+  its thread unwinds is refused as a call of a closed database. What a
+  handle answers without entering the engine, such as its schema or a
+  load's staged rows, it still answers.
+- A close, and the drop of the last handle, stops and joins its scrub,
+  mend, vacuum, rebuild, archive, checkpoint and scheduler threads, then
+  raises it. Dropping the engine stops and joins them without raising.
+- A task a scheduler worker runs or stops settles as a fatal storage
+  failure carrying the failure's text; the worker does not raise it.
+- A commit waiting on a log flush raises it instead of returning; one
+  whose thread unwinds returns without writing.
+- A close or remove of a file that fails while its thread unwinds sets
+  the `Stop` without raising.
+
+A step under way on a runtime thread of the stopped database when the
+failure lands (a task on a scheduler worker, the checkpointer, the
+archiver, the background worker) ends the process if it meets the
+failure, and with it every database on the runtime. Only while no such
+step meets it does a failure leave the other databases on the runtime
+unaffected. An engine catch must resume that payload. Simulation helpers recognize it
 only outside `Sim::run`, after the simulator has applied its crash
 lifecycle; they resume every other payload. A lookalike string is an
 ordinary panic, not evidence of an I/O failure.

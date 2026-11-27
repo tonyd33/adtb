@@ -154,7 +154,7 @@ pub fn create<R: Runtime>(
     hold: Hold<'_>,
 ) -> Result<Created<R>, OpenError> {
     check_options(options)?;
-    let mut drv = Driver::new(rt.clone());
+    let mut drv = Driver::alone(rt.clone());
     let name = &options.name;
     let replace = match drv.open(name, false).map_err(Failed::cause) {
         Ok((file, len)) => {
@@ -284,7 +284,7 @@ impl Unpublished {
     /// Remove what this create built, its pager closed, unless its log directory is at its own
     /// name already, which a later create rolls forward.
     pub fn discard<R: Runtime>(&self, rt: R, hold: Hold<'_>) -> Result<(), OpenError> {
-        let mut drv = Driver::new(rt);
+        let mut drv = Driver::alone(rt);
         let entries = listed(&mut drv, &creating(&self.name))?.unwrap_or_default();
         if !entries.contains(&log_of(&self.aside())) {
             return Ok(());
@@ -356,7 +356,7 @@ fn owner<R: Runtime>(
 /// Remove the reserved directory of `pager`'s file when it holds only a whole marker naming the
 /// file's id, as a crash after a create's commit point leaves it. A failure leaves it.
 pub fn remove_leftover<R: Runtime>(pager: &Pager<R>, options: &Options, hold: Hold<'_>) {
-    let mut drv = Driver::new(pager.rt().clone());
+    let mut drv = Driver::new(pager.rt().clone(), pager.stop().clone());
     let reserved = creating(&options.name);
     if !matches!(listed(&mut drv, &reserved), Ok(Some(_))) {
         return;
@@ -394,7 +394,7 @@ fn read_marker<R: Runtime>(drv: &mut Driver<R>, options: &Options) -> Result<Mar
 /// Answer `LogPresent` when the file at `options.name` is empty or absent and a log directory
 /// is at its own name whose first block carries no id a whole marker names.
 pub fn refuse_foreign_log<R: Runtime>(rt: R, options: &Options) -> Result<(), OpenError> {
-    let mut drv = Driver::new(rt);
+    let mut drv = Driver::alone(rt);
     match listed(&mut drv, &options.log_dir()) {
         Ok(None) => return Ok(()),
         Ok(Some(_)) | Err(OpenError::Io(IoError::NotADirectory)) => {}

@@ -9,7 +9,7 @@ use adtb_lang::types::Ty;
 
 use crate::catalog::{self, KeptField, KeptRow};
 use crate::exec;
-use crate::runtime::IoError;
+use crate::runtime::{FatalIo, IoError};
 use crate::{btree, heap, mvcc, storage, write};
 
 use super::bundle::BadRow;
@@ -132,6 +132,8 @@ pub(super) enum Failure {
         path: String,
         refused: OpenError,
     },
+    /// The fatal I/O failure that stopped the database.
+    Stopped(FatalIo),
 }
 
 impl fmt::Display for Failure {
@@ -147,6 +149,7 @@ impl fmt::Display for Failure {
             Failure::File { path, error } => write!(f, "`{path}`: {}", storage::io_text(*error)),
             Failure::Open { path, error } => write!(f, "`{path}`: {error}"),
             Failure::Aside { path, refused } => write!(f, "`{path}`: {refused}"),
+            Failure::Stopped(failure) => write!(f, "{failure}"),
         }
     }
 }

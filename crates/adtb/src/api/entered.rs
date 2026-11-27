@@ -13,7 +13,7 @@ use super::admitted::Admitted;
 use super::stated::Hashes;
 use super::statements::Failure;
 use super::text::{DynRows, Prepared};
-use super::{CallOptions, Committed, Engine, Error, Position, RejectReason, TxnId};
+use super::{CallOptions, Committed, Engine, Error, Position, RejectReason, TxnId, cause};
 
 /// An engine held open for one call, the call's mapping point. Dropping it ends the call: it
 /// maps the damage recorded and not yet mapped, whatever the call returned.
@@ -37,9 +37,14 @@ pub(super) trait Enters<R: Runtime> {
     /// code until it drops, or refuses a call of a closed database.
     fn call(&self) -> Result<Entered<'_, R>, Error>;
 
-    /// Returns the engine held open for one call as [`Enters::call`] does, `None` when it is closed
-    /// or closing.
-    fn try_call(&self) -> Option<Entered<'_, R>>;
+    /// Returns the engine held open for one call as [`Enters::call`] does, for a thread that runs
+    /// no caller's code: fail the call of a stopped database with its storage failure instead of
+    /// raising it.
+    fn serve(&self) -> Result<Entered<'_, R>, Error>;
+
+    /// Returns the engine held open for one call as [`Enters::serve`] does, `None` when it is
+    /// closed, closing or stopped.
+    fn try_serve(&self) -> Option<Entered<'_, R>>;
 }
 
 impl<R: Runtime> Enters<R> for Handle<R> {
@@ -50,9 +55,22 @@ impl<R: Runtime> Enters<R> for Handle<R> {
         Ok(entered)
     }
 
-    fn try_call(&self) -> Option<Entered<'_, R>> {
+    fn serve(&self) -> Result<Entered<'_, R>, Error> {
         let (engine, inside) = self.enter().detach();
-        let mut entered = engine.try_enter()?;
+        if let Some(failed) = engine.failed_storage() {
+            return Err(failed);
+        }
+        let mut entered = engine.held()?;
+        entered.inside = Some(inside);
+        Ok(entered)
+    }
+
+    fn try_serve(&self) -> Option<Entered<'_, R>> {
+        let (engine, inside) = self.enter().detach();
+        if engine.failed_storage().is_some() {
+            return None;
+        }
+        let mut entered = engine.try_held()?;
         entered.inside = Some(inside);
         Some(entered)
     }
@@ -79,8 +97,18 @@ pub(super) fn call_hashes<R: Runtime>(
 }
 
 impl<R: Runtime> Engine<R> {
-    /// Returns the engine held open for one call, or refuses a call of a closed database.
+    /// Returns the engine held open for one call, or refuses a call of a closed database. Raise
+    /// the fatal I/O failure that stopped the database again once one has; while the thread
+    /// unwinds, refuse the call as of a closed database instead.
     pub(super) fn enter(&self) -> Result<Entered<'_, R>, Error> {
+        if self.stopped() {
+            return Err(Error::closed());
+        }
+        self.held()
+    }
+
+    /// Returns the engine held open for one call, or refuses a call of a closed database.
+    fn held(&self) -> Result<Entered<'_, R>, Error> {
         let open = self.open.read(&self.rt);
         if *open {
             Ok(Entered {
@@ -95,7 +123,7 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the engine held open for one call, `None` when it is closed or closing.
-    pub(super) fn try_enter(&self) -> Option<Entered<'_, R>> {
+    fn try_held(&self) -> Option<Entered<'_, R>> {
         let open = self.open.try_read()?;
         (*open).then(|| Entered {
             engine: self,
@@ -103,6 +131,23 @@ impl<R: Runtime> Engine<R> {
             _open: open,
             inside: None,
         })
+    }
+
+    /// Raise the fatal I/O failure that stopped the database again, unless the thread unwinds.
+    /// Returns whether one has stopped it.
+    fn stopped(&self) -> bool {
+        let stop = self.pager.stop();
+        if !std::thread::panicking() {
+            stop.check();
+        }
+        stop.stopped().is_some()
+    }
+
+    /// Returns the fatal I/O failure that stopped the database as a call's storage failure,
+    /// `None` while none has.
+    pub(super) fn failed_storage(&self) -> Option<Error> {
+        let failure = self.pager.stop().stopped()?;
+        Some(Error::storage(cause::Failure::Stopped(failure.clone())))
     }
 }
 

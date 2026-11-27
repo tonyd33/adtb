@@ -940,17 +940,23 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     let mut cleared = 0;
     let mut left = Vec::new();
     crate::test_world::finished(&mut sim, |rt| {
-        let mut drv = Driver::new(rt.clone());
+        let mut drv = Driver::alone(rt.clone());
         drv.create_dir("log");
         let (file, _) = drv
             .open("log/0000000000000000", true)
-            .unwrap_or_else(|f| f.fatal("open the segment"));
+            .unwrap_or_else(|f| drv.fatal("open the segment", f.cause()));
         for &(planted, at, batches) in &cases {
             let seg = tailed(segment as usize, batches, planted, at);
             drv.write_all(vec![(file, 0, AlignedBuf::from_slice(&seg))]);
             let image = || {
                 let files = BTreeMap::from([(0, file)]);
-                FileSource::image(rt.clone(), TAIL_BLOCK, segment, [0; 16], files)
+                FileSource::image(
+                    Driver::alone(rt.clone()),
+                    TAIL_BLOCK,
+                    segment,
+                    [0; 16],
+                    files,
+                )
             };
             for mode in [Mode::Recovery, Mode::Verify] {
                 got.push((planted, at, batches, mode, tail_scanned(&mut image(), mode)));
@@ -967,7 +973,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
             segments.close(&mut drv);
             let after = drv
                 .read(file, 0, segment as usize)
-                .unwrap_or_else(|f| f.fatal("read the segment"));
+                .unwrap_or_else(|f| drv.fatal("read the segment", f.cause()));
             let mut kept = seg;
             kept[(batches * block) as usize..].fill(0);
             cleared += 1;

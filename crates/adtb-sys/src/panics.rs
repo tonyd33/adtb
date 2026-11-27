@@ -103,7 +103,7 @@ impl Drop for Ending {
 }
 
 /// Keep the hook's reports of a [`FatalIo`] payload off stderr for the rest of the process. The
-/// direct diagnostic [`crate::runtime::fatal`] writes is not suppressed.
+/// direct diagnostic [`crate::fatal::fatal`] writes is not suppressed.
 pub fn quiet_fatal_io() {
     install();
     QUIET_FATAL_IO.store(true, Ordering::Relaxed);

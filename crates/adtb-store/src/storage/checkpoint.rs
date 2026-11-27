@@ -204,10 +204,11 @@ impl<R: Runtime> Pager<R> {
         self.log().checkpoint_every(every);
     }
 
-    /// Wake the checkpointer, starting it if it has not run, unless it is stopped.
+    /// Wake the checkpointer, starting it if it has not run, unless it or the database is
+    /// stopped.
     pub(super) fn wake_checkpointer(&self) {
         let mut w = self.checkpointer().lock(self.rt());
-        if w.stop {
+        if w.stop || self.stop().stopped().is_some() {
             return;
         }
         match w.thread {
@@ -220,7 +221,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Stop the checkpointer, waiting for a running checkpoint to end. No later wake starts it.
-    pub(super) fn stop_checkpointer(&self) {
+    pub fn stop_checkpointer(&self) {
         let thread = {
             let mut w = self.checkpointer().lock(self.rt());
             w.stop = true;
@@ -233,13 +234,14 @@ impl<R: Runtime> Pager<R> {
     }
 }
 
-/// Write every changed page and take a checkpoint whenever one is due, until stopped.
+/// Write every changed page and take a checkpoint whenever one is due, until it or the database is
+/// stopped.
 fn run<R: Runtime>(shared: &Weak<Shared<R>>) {
     loop {
         let Some(pager) = Pager::upgrade(shared) else {
             return;
         };
-        if pager.checkpointer().lock(pager.rt()).stop {
+        if pager.checkpointer().lock(pager.rt()).stop || pager.stop().stopped().is_some() {
             return;
         }
         if pager.log().checkpoint_due() {

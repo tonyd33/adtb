@@ -1036,7 +1036,8 @@ impl<R: Runtime> Call<R> {
             Phase::Drain(tx) => tx,
             Phase::Start | Phase::Over => None,
         };
-        let failed = tx.and_then(|(id, tx)| match handle.try_call() {
+        let tx = tx.filter(|_| e.failed_storage().is_none());
+        let failed = tx.and_then(|(id, tx)| match handle.try_serve() {
             Some(e) => {
                 let record = |r| Some(e.write_error(id, r));
                 e.db.abandon(tx, || None, record).err().flatten()
@@ -1079,7 +1080,7 @@ impl<R: Runtime> Drop for Call<R> {
 impl<R: Runtime> Resumable for Call<R> {
     fn run(&mut self, waker: &Waker) -> Step {
         let step = match self.engine.upgrade() {
-            Some(e) => match e.call() {
+            Some(e) => match e.serve() {
                 Ok(e) => self
                     .readmit(&e)
                     .and_then(|()| self.advance(&e, waker))
@@ -1100,10 +1101,12 @@ impl<R: Runtime> Resumable for Call<R> {
     /// has ended.
     fn stop(mut self: Box<Self>, why: Stopped) {
         let mut err = stopped(why);
-        if let Some(e) = self.engine.upgrade()
-            && let Some(e) = e.try_call()
-        {
-            err = self.audited(&e, err);
+        if let Some(e) = self.engine.upgrade() {
+            if let Some(failed) = e.enter().failed_storage() {
+                err = failed;
+            } else if let Some(e) = e.try_serve() {
+                err = self.audited(&e, err);
+            }
         }
         self.fail(err);
         let wakers = self.shared.deferred();

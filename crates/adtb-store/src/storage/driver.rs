@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::runtime::fatal;
-use crate::runtime::{AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, Ticket};
+use adtb_sys::fatal::{Stop, fail, fatal};
+use adtb_sys::lock::Lock;
+
+use crate::runtime::{
+    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, ThreadId, Ticket,
+};
 
 /// A failed storage operation.
 ///
@@ -13,14 +17,41 @@ use crate::runtime::{AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runt
 pub struct Failed(IoError);
 
 impl Failed {
-    /// End the process with this failure as a fatal I/O payload.
-    pub(crate) fn fatal(self, context: impl Into<String>) -> ! {
-        fatal(context, self.0)
-    }
-
     /// Returns the failure, for an operation whose failure is a stated refusal.
     pub fn cause(self) -> IoError {
         self.0
+    }
+}
+
+/// The idle drivers of one database by thread, and the stop they share.
+pub(crate) struct Drivers<R: Runtime> {
+    idle: Lock<BTreeMap<ThreadId, Driver<R>>>,
+    stop: Stop,
+}
+
+impl<R: Runtime> Default for Drivers<R> {
+    fn default() -> Self {
+        Drivers {
+            idle: Lock::new(BTreeMap::new()),
+            stop: Stop::default(),
+        }
+    }
+}
+
+impl<R: Runtime> Drivers<R> {
+    /// Returns the idle driver of thread `me`, or a new one.
+    pub(crate) fn take(&self, rt: &R, me: ThreadId) -> Driver<R> {
+        let taken = self.idle.lock(rt).remove(&me);
+        taken.unwrap_or_else(|| Driver::new(rt.clone(), self.stop.clone()))
+    }
+
+    /// Keep `drv` as the idle driver of thread `me`.
+    pub(crate) fn put(&self, rt: &R, me: ThreadId, drv: Driver<R>) {
+        self.idle.lock(rt).insert(me, drv);
+    }
+
+    pub(crate) fn stop(&self) -> &Stop {
+        &self.stop
     }
 }
 
@@ -29,16 +60,43 @@ pub struct Driver<R: Runtime> {
     pub(crate) rt: R,
     io: R::Io,
     ready: BTreeMap<Ticket, Completion>,
+    stop: Stop,
 }
 
 impl<R: Runtime> Driver<R> {
-    pub fn new(rt: R) -> Self {
+    /// Returns a driver over a new I/O queue of `rt` whose fatal failure stops the database of
+    /// `stop`.
+    pub fn new(rt: R, stop: Stop) -> Self {
         let io = rt.io();
         Driver {
             rt,
             io,
             ready: BTreeMap::new(),
+            stop,
         }
+    }
+
+    /// Returns a driver over a new I/O queue of `rt` that stops no database, for I/O before a
+    /// database opens or outside any.
+    pub(crate) fn alone(rt: R) -> Self {
+        Driver::new(rt, Stop::default())
+    }
+
+    /// Returns a driver over a new I/O queue that stops the same database.
+    pub(crate) fn fork(&self) -> Self {
+        Driver::new(self.rt.clone(), self.stop.clone())
+    }
+
+    /// Stop the driver's database with `cause`, a failure of the operation `context` names, as a
+    /// fatal I/O payload.
+    pub(crate) fn fatal(&self, context: impl Into<String>, cause: IoError) -> ! {
+        fatal(&self.stop, context, cause)
+    }
+
+    /// Stop the driver's database as [`Driver::fatal`] does, raising the failure only while the
+    /// thread does not unwind.
+    fn failed(&self, context: &str, cause: IoError) {
+        fail(&self.stop, context, cause);
     }
 
     pub fn submit(&mut self, op: Op) -> Ticket {
@@ -106,7 +164,7 @@ impl<R: Runtime> Driver<R> {
             .collect();
         for t in tickets {
             if let Err(e) = self.wait(t).result {
-                fatal("write", e);
+                self.fatal("write", e);
             }
         }
     }
@@ -118,7 +176,7 @@ impl<R: Runtime> Driver<R> {
             .collect();
         for t in tickets {
             if let Err(e) = self.wait(t).result {
-                fatal("sync", e);
+                self.fatal("sync", e);
             }
         }
     }
@@ -126,13 +184,13 @@ impl<R: Runtime> Driver<R> {
     pub(crate) fn sync_dir(&mut self, dir: &str) {
         let dir = dir.to_owned();
         if let Err(e) = self.run(Op::SyncDir { dir }).result {
-            fatal("directory sync", e);
+            self.fatal("directory sync", e);
         }
     }
 
     pub(crate) fn allocate(&mut self, file: FileId, len: u64) {
         if let Err(e) = self.run(Op::Allocate { file, len }).result {
-            fatal("allocate", e);
+            self.fatal("allocate", e);
         }
     }
 
@@ -140,7 +198,7 @@ impl<R: Runtime> Driver<R> {
     pub(crate) fn create_dir(&mut self, dir: &str) {
         let dir = dir.to_owned();
         if let Err(e) = self.run(Op::CreateDir { dir }).result {
-            fatal("create directory", e);
+            self.fatal("create directory", e);
         }
     }
 
@@ -148,13 +206,13 @@ impl<R: Runtime> Driver<R> {
         match self.run(Op::Size { file }).result {
             Ok(Done::Size(len)) => len,
             Ok(other) => unreachable!("size completed as {other:?}"),
-            Err(e) => fatal("size", e),
+            Err(e) => self.fatal("size", e),
         }
     }
 
     pub fn close(&mut self, file: FileId) {
         if let Err(e) = self.run(Op::Close { file }).result {
-            fatal("close", e);
+            self.failed("close", e);
         }
     }
 
@@ -162,7 +220,7 @@ impl<R: Runtime> Driver<R> {
         let path = path.to_owned();
         match self.run(Op::Remove { path }).result {
             Ok(_) | Err(IoError::NotFound) => {}
-            Err(e) => fatal("remove", e),
+            Err(e) => self.failed("remove", e),
         }
     }
 }

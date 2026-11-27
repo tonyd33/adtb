@@ -47,6 +47,9 @@ pub enum Step {
     /// The end of a transaction is to record its commit or abort, holding the transaction state
     /// lock, and the serialization lock when it commits.
     Recording,
+    /// A writer's commit logged its record, holding neither the serialization nor the transaction
+    /// state lock, and is to wait for the log to be durable past it.
+    Logged,
 }
 
 /// A point of the damage mapper's work.
@@ -159,6 +162,7 @@ pub enum StepFn {
     Recycle,
     Descend,
     Record,
+    Wait,
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -178,6 +182,7 @@ impl Step {
             Step::Recycle(_) => StepFn::Recycle,
             Step::Descended => StepFn::Descend,
             Step::Recording => StepFn::Record,
+            Step::Logged => StepFn::Wait,
         }
     }
 }
@@ -198,6 +203,7 @@ impl Step {
             | Step::WriteInserted
             | Step::TakeBack => &[VACUUM, BUNDLE_WRITER],
             Step::Checkpoint(_) | Step::Recycle(_) => &[],
+            Step::Logged => &[VACUUM, BUNDLE_WRITER, INDEX_LATCH, READERS],
             Step::CommitMap(_) => &[SERIALIZER],
             Step::Map(_) | Step::Vacuum(_) | Step::Retire(Retire::Deleted | Retire::Freed) => {
                 &[VACUUM]

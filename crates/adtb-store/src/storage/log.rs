@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 #[cfg(any(test, feature = "testing"))]
 use std::time::SystemTime;
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime, fatal};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
 
 use super::alloc::edits_by;
 use super::block::{LogImage, LogSource, Slot, blank_prefix, data_lsn, frame};
@@ -264,14 +264,14 @@ impl Segments {
             Err(f) => match f.cause() {
                 IoError::Exists => false,
                 IoError::NotFound => return false,
-                e => fatal(format!("create {first}"), e),
+                e => drv.fatal(format!("create {first}"), e),
             },
         };
         let dir = self.dir.clone();
         let entries = match drv.attempt(Op::List { dir }).map_err(Failed::cause) {
             Ok(Done::Listed(paths)) => paths,
             Err(IoError::NotFound) => return false,
-            Err(e) => fatal(format!("list {}", self.dir), e),
+            Err(e) => drv.fatal(format!("list {}", self.dir), e),
             Ok(other) => unreachable!("list completed as {other:?}"),
         };
         if entries != [first.clone()] {
@@ -290,7 +290,7 @@ impl Segments {
         match drv.attempt(Op::SyncDir { dir }).map_err(Failed::cause) {
             Ok(_) => true,
             Err(IoError::NotFound) => false,
-            Err(e) => fatal(format!("force {}", self.dir), e),
+            Err(e) => drv.fatal(format!("force {}", self.dir), e),
         }
     }
 
@@ -317,7 +317,7 @@ impl Segments {
         let path = self.path(base);
         let (file, len) = drv
             .open(&path, true)
-            .unwrap_or_else(|f| f.fatal(format!("create {path}")));
+            .unwrap_or_else(|f| drv.fatal(format!("create {path}"), f.cause()));
         if len < self.segment {
             drv.allocate(file, self.segment);
             drv.sync_all(&[file]);
@@ -386,7 +386,7 @@ impl Segments {
     /// queue.
     pub(crate) fn load<R: Runtime>(&mut self, drv: &mut Driver<R>) -> LogImage<FileSource<R>> {
         self.try_load(drv)
-            .unwrap_or_else(|(what, e)| fatal(what, e))
+            .unwrap_or_else(|(what, e)| drv.fatal(what, e))
     }
 
     /// Returns what [`load`](Self::load) does, or the path and failure of what it cannot read. A
@@ -432,7 +432,7 @@ impl Segments {
             bases: files.keys().copied().collect(),
             file_id: self.file_id,
             source: FileSource {
-                drv: Driver::new(drv.rt.clone()),
+                drv: drv.fork(),
                 files,
                 segment: self.segment,
                 chunk: None,
@@ -503,7 +503,7 @@ impl<R: Runtime> FileSource<R> {
     /// Returns the log of the open segment `files`, keyed by their first LSN. The caller closes
     /// them after the image's last read.
     pub(crate) fn image(
-        rt: R,
+        drv: Driver<R>,
         block: usize,
         segment: u64,
         file_id: [u8; 16],
@@ -515,7 +515,7 @@ impl<R: Runtime> FileSource<R> {
             bases: files.keys().copied().collect(),
             file_id,
             source: FileSource {
-                drv: Driver::new(rt),
+                drv,
                 files,
                 segment,
                 chunk: None,
@@ -690,7 +690,9 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Return once every record below `lsn` is durable, leading a flush when no other thread
-    /// is. A waiter rechecks durability between its attempts to lead.
+    /// is. A waiter rechecks durability between its attempts to lead, and raises the fatal I/O
+    /// failure that stopped the database once one has: the records a failed batch took are lost.
+    /// A waiter whose thread unwinds returns instead, writing nothing.
     pub(super) fn force_below(&self, lsn: Lsn) {
         loop {
             if self.durable() >= lsn {
@@ -700,6 +702,12 @@ impl<R: Runtime> Pager<R> {
                 self.rt().yield_now();
                 continue;
             };
+            if self.stop().stopped().is_some() {
+                if std::thread::panicking() {
+                    return;
+                }
+                self.stop().check();
+            }
             if self.durable() >= lsn {
                 return;
             }

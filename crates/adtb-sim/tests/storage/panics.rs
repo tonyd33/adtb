@@ -1,12 +1,18 @@
 use std::panic::{self, AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Waker;
 
 use adtb::runtime::Threads;
-use adtb::{CallOptions, Log};
-use adtb_sim::{Config, Outcome, Sim};
-use adtb_simkit::open;
+use adtb::testing::Step;
+use adtb::{
+    ArchiveTarget, CallOptions, Log, Observation, OpenOptions, RestorePoint, TaskOptions,
+    TxnCallOptions, TxnOptions, restore_in,
+};
+use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
+use adtb_simkit::{api, open};
 use adtb_sys::pages::PageMemory;
+use adtb_sys::runtime::{FatalIo, IoError, OpKind};
 
 const PAGE: usize = 4096;
 const APP: &str = r"module app
@@ -140,5 +146,237 @@ fn a_panic_in_an_engine_call_on_the_callers_thread_ends_the_run_though_the_calle
     assert!(
         !after.load(Ordering::SeqCst),
         "the caller's next write returned after the panic"
+    );
+}
+
+/// Returns the text of the fatal I/O failure `run` raised, or what it returned or raised instead.
+fn raised<T: std::fmt::Debug>(run: impl FnOnce() -> T) -> String {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(got) => format!("returned {got:?}"),
+        Err(p) => p
+            .downcast_ref::<FatalIo>()
+            .map_or_else(|| "another panic".to_owned(), ToString::to_string),
+    }
+}
+
+/// Returns the completion of `task`, yielding until it has one.
+fn completion(rt: &SimRuntime, task: &adtb::Task<SimRuntime>) -> String {
+    for _ in 0..10_000 {
+        match task.observe(Waker::noop()) {
+            Observation::Done(done) => return format!("{done:?}"),
+            Observation::Pending => rt.yield_now(),
+            other => return format!("observed {other:?}"),
+        }
+    }
+    "no completion".to_owned()
+}
+
+#[test]
+fn every_call_after_a_fatal_io_failure_the_caller_catches_raises_it_again() {
+    let mut sim = Sim::new(5, Config::default());
+    let mut after = Vec::new();
+    let mut task = String::new();
+    let outcome = sim.run(|rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(1));
+        let options = CallOptions::default();
+        let mut txn = db
+            .begin(&TxnOptions::default())
+            .expect("a transaction begins");
+        txn.query_text(
+            "insert users { id: users.key(5) }",
+            &[],
+            &TxnCallOptions::default(),
+        )
+        .expect("the transaction inserts");
+        let session = db
+            .role_authority()
+            .session("owner")
+            .expect("the owner's session");
+        let queued = session
+            .submit_text(
+                "insert users { id: users.key(5) }",
+                &[],
+                TaskOptions::default(),
+            )
+            .expect("the task is queued");
+        rt.arm(Match::kinds([OpKind::Write, OpKind::Sync]).containing("-log/"));
+        rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+        let insert = |k: u32| {
+            let text = format!("insert users {{ id: users.key({k}) }}");
+            raised(|| db.query_text(&text, &[], &options).map(|rows| rows.len()))
+        };
+        let read = |db: &adtb::Database<_>| {
+            raised(|| {
+                db.query_text("from u in users select u.id", &[], &options)
+                    .map(|rows| rows.len())
+            })
+        };
+        after.push(insert(1));
+        after.push(read(&db));
+        after.push(insert(2));
+        after.push(read(&db.clone()));
+        after.push(raised(|| db.begin(&TxnOptions::default()).map(drop)));
+        after.push(raised(|| {
+            txn.query_text(
+                "from u in users select u.id",
+                &[],
+                &TxnCallOptions::default(),
+            )
+            .map(|rows| rows.len())
+        }));
+        after.push(raised(move || drop(txn)));
+        after.push(raised(|| db.clone().close()));
+        after.push(raised(move || drop(db)));
+        task = completion(&rt, &queued);
+    });
+    assert_eq!(Outcome::Finished, outcome);
+    assert_eq!(vec!["fatal I/O error: write: Failed".to_owned(); 9], after);
+    assert_eq!(
+        "Failed(Fatal { reason: Storage { detail: \"fatal I/O error: write: Failed\" } })",
+        task
+    );
+}
+
+#[test]
+fn a_commit_whose_record_a_failed_log_batch_took_is_not_acknowledged() {
+    let mut sim = Sim::new(5, Config::default());
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut ids = Vec::new();
+    let mut got = Vec::new();
+    let outcome = sim.run(|rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(1));
+        let (hook_rt, seen) = (rt.clone(), logged.clone());
+        db.testing().on_step(move |step| {
+            if step == Step::Logged {
+                seen.lock().unwrap().push(hook_rt.current());
+            }
+        });
+        db.query_text(
+            "insert users { id: users.key(100) }",
+            &[],
+            &CallOptions::default(),
+        )
+        .expect("the insert reserving the keys below commits");
+        let go = Arc::new(AtomicBool::new(false));
+        let (hold_rt, seen, kept, set) = (rt.clone(), logged.clone(), held.clone(), go.clone());
+        let holds = Action::Run(Box::new(move || {
+            set.store(true, Ordering::SeqCst);
+            let me = hold_rt.current();
+            let others = || {
+                let mut t: Vec<_> = seen
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|t| **t != me)
+                    .map(|t| format!("{t:?}"))
+                    .collect();
+                t.sort();
+                t.dedup();
+                t
+            };
+            for _ in 0..2000 {
+                if others().len() >= 2 {
+                    break;
+                }
+                hold_rt.yield_now();
+            }
+            *kept.lock().unwrap() = others();
+        }));
+        rt.arm(Match::kinds([OpKind::Write, OpKind::Sync]).containing("-log/"));
+        rt.plan(
+            Plan::new()
+                .at(0, holds)
+                .at(2, Action::Fail(IoError::Failed)),
+        );
+        let insert = |db: &adtb::Database<SimRuntime>, k: u32| {
+            let text = format!("insert users {{ id: users.key({k}) }}");
+            raised(|| {
+                db.query_text(&text, &[], &CallOptions::default())
+                    .map(|rows| rows.len())
+            })
+        };
+        let committers: Vec<_> = [2, 3]
+            .into_iter()
+            .map(|k| {
+                let (db, wait_rt, go) = (db.clone(), rt.clone(), go.clone());
+                let out = Arc::new(Mutex::new(String::new()));
+                let put = out.clone();
+                let t = rt.spawn("committer", move || {
+                    while !go.load(Ordering::SeqCst) {
+                        wait_rt.yield_now();
+                    }
+                    *put.lock().unwrap() = insert(&db, k);
+                });
+                (t, out)
+            })
+            .collect();
+        ids = committers.iter().map(|(t, _)| format!("{t:?}")).collect();
+        ids.sort();
+        got.push(insert(&db, 1));
+        for (t, out) in committers {
+            rt.join(t);
+            got.push(out.lock().unwrap().clone());
+        }
+        drop(raised(move || drop(db)));
+    });
+    assert_eq!(Outcome::Finished, outcome);
+    assert_eq!(
+        ids,
+        *held.lock().unwrap(),
+        "both committers logged their records into the next batch while the first was written"
+    );
+    let failed = "fatal I/O error: write: Failed".to_owned();
+    assert_eq!(
+        vec!["returned Ok(0)".to_owned(), failed.clone(), failed],
+        got
+    );
+}
+
+#[test]
+fn a_fatal_io_failure_restoring_a_dump_leaves_the_live_database_on_the_runtime_serving() {
+    let mut sim = Sim::new(5, Config::default());
+    let mut seen = None;
+    let outcome = sim.run(|rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(1));
+        let options = CallOptions::default();
+        let text = |t: &str| {
+            db.query_text(t, &[], &options)
+                .map(|rows| rows.into_iter().map(api::sorted).collect::<Vec<_>>())
+                .map_err(|e| format!("{e:?}"))
+        };
+        text("insert users { id: users.key(1) }").expect("the insert commits");
+        text("dump to \"dm\"").expect("the dump is written");
+        rt.arm(Match::kinds([OpKind::Write, OpKind::Sync]).containing("copy"));
+        rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+        let archive = ArchiveTarget::path("dm").expect("a target path");
+        let no_create = OpenOptions {
+            create: None,
+            ..open::options(1)
+        };
+        let restore = raised(|| {
+            restore_in(
+                rt.clone(),
+                &archive,
+                "copy",
+                RestorePoint::Latest,
+                &no_create,
+            )
+        });
+        let insert = text("insert users { id: users.key(2) }");
+        let read = text("from u in users select u.id");
+        let close = db.close().map_err(|e| format!("{e:?}"));
+        seen = Some((restore, insert, read, close));
+    });
+    assert_eq!(Outcome::Finished, outcome);
+    let users = vec!["users.key(1)".to_owned(), "users.key(2)".to_owned()];
+    assert_eq!(
+        Some((
+            "fatal I/O error: write: Failed".to_owned(),
+            Ok(vec![]),
+            Ok(vec![users]),
+            Ok(())
+        )),
+        seen
     );
 }

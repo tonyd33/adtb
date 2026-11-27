@@ -163,7 +163,7 @@ fn failed(what: &str) -> impl FnOnce(Failed) -> BackupError {
 impl<R: Runtime> Fs<R> {
     pub(super) fn new(rt: R) -> Fs<R> {
         Fs {
-            drv: Driver::new(rt),
+            drv: Driver::alone(rt),
         }
     }
 
@@ -1180,7 +1180,7 @@ fn build_restored<R: Runtime>(
             restore_segment(fs, source, part, &to, manifest.header.segment_size)?;
         }
         fs.sync_dir(log_aside)?;
-        if !restored_log_ends(fs, rt, manifest, log_aside)? {
+        if !restored_log_ends(fs, manifest, log_aside)? {
             return Err(BackupError::Damaged {
                 part: LOG.to_owned(),
             });
@@ -1214,12 +1214,7 @@ pub(super) fn publish_restored<R: Runtime>(
 }
 
 /// Returns whether the log in `log_dir` ends at the end of `manifest`.
-fn restored_log_ends<R: Runtime>(
-    fs: &mut Fs<R>,
-    rt: &R,
-    manifest: &Manifest,
-    log_dir: &str,
-) -> Io<bool> {
+fn restored_log_ends<R: Runtime>(fs: &mut Fs<R>, manifest: &Manifest, log_dir: &str) -> Io<bool> {
     let mut files = BTreeMap::new();
     let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
         let (block, segment) = (
@@ -1227,7 +1222,7 @@ fn restored_log_ends<R: Runtime>(
             manifest.header.segment_size,
         );
         let file_id = manifest.header.file_id;
-        let mut img = FileSource::image(rt.clone(), block, segment, file_id, files.clone());
+        let mut img = FileSource::image(fs.drv.fork(), block, segment, file_id, files.clone());
         log_ends(&mut img, manifest)
     });
     for file in files.into_values() {

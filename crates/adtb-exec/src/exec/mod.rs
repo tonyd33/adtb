@@ -406,7 +406,12 @@ fn start<R: Runtime>(
         ..program.shared.clone()
     };
     let cx = Arc::new(run::Ctx {
-        spill: Spill::new(rt.clone(), call.grant.clone(), call.options.spill_bytes),
+        spill: Spill::new(
+            rt.clone(),
+            store.pager().stop().clone(),
+            call.grant.clone(),
+            call.options.spill_bytes,
+        ),
         rt,
         shared,
         program,

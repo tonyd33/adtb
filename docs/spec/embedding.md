@@ -252,9 +252,20 @@ impl Database {
 
 A failed write or flush of the data file or its log is not returned to
 the program as an error, and neither is a broken internal invariant of
-the engine. Either ends the process. Commits that were waiting on the
-failed flush were not acknowledged: their calls never returned. The
-next open recovers as step 3 of §2.1 states.
+the engine. Either ends the process, except that a failed write or
+flush met on the program's own thread unwinds to the program. Commits
+that were waiting on the failed flush were not acknowledged: their
+calls never returned. The next open recovers as step 3 of §2.1 states.
+A program that stops the unwinding of such a failure and calls the
+database again, through any handle on it, has each call end the same
+way, a close and the drop of its last handle included: no call after
+the failure runs. A task submitted to it that is queued or waiting fails
+with a storage failure naming it. Work the engine is running for that
+database on a thread of its own when the failure happens, a submitted
+task's included, ends the process if it meets the failure. Such a
+failure stops only the database whose file or log failed: unless it
+ends the process, another database the program has open, and the one a
+restore builds, stops only at a failure of its own.
 
 A broken internal invariant ends the process before any of the engine's
 state it held is released. A panic the program raises in its own code
