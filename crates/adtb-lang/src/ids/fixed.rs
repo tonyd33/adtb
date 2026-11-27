@@ -576,7 +576,8 @@ const _: () = {
     }
 };
 
-const fn same(a: &str, b: &str) -> bool {
+/// Returns whether `a` and `b` are the same text, in a constant.
+pub const fn same_text(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -597,10 +598,10 @@ const fn fixed_ctor(module: &str, ty: &str, ctor: &str) -> super::CatCtorId {
     let mut t = 0;
     while t < TYPES.len() {
         let (m, name, _, ctors) = TYPES[t];
-        if same(m, module) && same(name, ty) {
+        if same_text(m, module) && same_text(name, ty) {
             let mut c = 0;
             while c < ctors.len() {
-                if same(ctors[c].0, ctor) {
+                if same_text(ctors[c].0, ctor) {
                     return super::CatCtorId(ctors[c].1);
                 }
                 c += 1;
@@ -622,7 +623,7 @@ const fn fixed_type(module: &str, ty: &str) -> super::CatTypeId {
     let mut t = 0;
     while t < TYPES.len() {
         let (m, name, id, _) = TYPES[t];
-        if same(m, module) && same(name, ty) {
+        if same_text(m, module) && same_text(name, ty) {
             return super::CatTypeId(id);
         }
         t += 1;
@@ -636,7 +637,7 @@ const fn fixed_rel(module: &str, name: &str) -> EngineRel {
     let mut r = 0;
     while r < RELATIONS.len() {
         let (m, n, id) = RELATIONS[r];
-        if same(m, module) && same(n, name) {
+        if same_text(m, module) && same_text(n, name) {
             return EngineRel(super::CatRelId(id));
         }
         r += 1;

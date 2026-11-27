@@ -17,9 +17,10 @@ mod objects;
 mod reach;
 pub use fixed::{
     EngineRel, FixedType, RELATIONS, TYPES, engine_ctor, engine_field, engine_rel, engine_type,
+    same_text,
 };
 pub use key::{KeyKind, ObjectKey, Owner, Path, PathStep, forget};
-pub use named::{is_named, named_ids};
+pub use named::{anonymous_row, is_named, named_ids};
 pub use objects::{Object, assign, objects};
 pub use objects::{keyed, placing};
 pub use reach::Replacement;

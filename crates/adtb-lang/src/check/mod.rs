@@ -1084,6 +1084,47 @@ impl Checker<'_> {
         Ok((IndexField { value, path }, out.ty))
     }
 
+    /// Returns the rows of type `row` of stored view `view` that index scope `scope` reaches.
+    pub(super) fn view_scope(&self, view: &str, row: &Ty, scope: &ast::CtorScope) -> R<Ty> {
+        let names: Vec<&ast::Ident> = match scope {
+            ast::CtorScope::One(c) => vec![c],
+            ast::CtorScope::Many(cs) => cs.iter().collect(),
+        };
+        let Ty::Data { def, .. } = row else {
+            return Err(diag(
+                names[0].span,
+                format!("the rows of `{view}` have no constructors to select"),
+            ));
+        };
+        let t = self.schema.ty(*def);
+        let mut set = BTreeSet::new();
+        for n in names {
+            let Some(c) = t.ctor_index(&n.text) else {
+                return Err(diag(
+                    n.span,
+                    format!("`{}` is not a constructor of `{}`", n.text, t.name),
+                ));
+            };
+            if !set.insert(c) {
+                return Err(diag(n.span, format!("`{}` is listed twice", n.text)));
+            }
+        }
+        Ok(ty::restrict(self.schema, row, set.into_iter().collect()))
+    }
+
+    /// Check index element `e` of a stored view over its rows of type `row`, each field they hold
+    /// bound by name.
+    pub(super) fn view_index_field(&mut self, row: &Ty, e: &ast::Expr) -> R<()> {
+        self.declared_by_every_member(row, e)?;
+        self.scope.push();
+        for (name, fty) in ty::held_fields(self.schema, row) {
+            self.bind(&name, fty, None, Provenance::Built);
+        }
+        let out = self.synth(e);
+        self.scope.pop();
+        out.map(drop)
+    }
+
     /// Refuse index element `e` when its root names a field some constructor of `elem` declares
     /// and another lacks or declares at another type than the first, naming that constructor.
     fn declared_by_every_member(&self, elem: &Ty, e: &ast::Expr) -> R<()> {

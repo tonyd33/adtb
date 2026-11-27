@@ -772,7 +772,7 @@ fn function_signatures() {
 
 #[test]
 fn stores_name_parameterless_functions() {
-    build_src(&[&module("fn v () -> Set I64 = []\nstore v\n  key k")]).unwrap();
+    build_src(&[&module("fn v () -> Set { k: I64 } = []\nstore v\n  key k")]).unwrap();
     assert_error(
         &[&module("fn v (x: I64) -> Set I64 = []\nstore v")],
         "no parameters",

@@ -77,6 +77,11 @@ pub(super) fn bodies(
     for (i, r) in schema.relations.iter().enumerate() {
         b.relation(RelId(i as u32), r);
     }
+    for f in &schema.functions {
+        if let Some((file, s)) = &f.stored {
+            b.view_indexes(f, *file, s);
+        }
+    }
     b.finish()
 }
 
@@ -289,6 +294,34 @@ impl<'s> Bodies<'s, '_> {
                         .domains
                         .insert(TypeId(i as u32), (var.expect("bound"), tm));
                 }
+            }
+        }
+    }
+
+    /// Check each element of each unique and index of stored view `f`, declared by `s` in `file`,
+    /// over the rows its scope reaches.
+    fn view_indexes(&mut self, f: &crate::schema::FunctionDef, file: FileId, s: &ast::StoreDecl) {
+        let Ty::Set(row) = &f.result else {
+            panic!("stored view `{}` returns a set", f.name);
+        };
+        let row: &Ty = row;
+        for c in &s.clauses {
+            let (ast::RelationClause::Unique(fields, scope, _)
+            | ast::RelationClause::Index { fields, scope, .. }) = c
+            else {
+                continue;
+            };
+            let rows = match scope {
+                None => Some(row.clone()),
+                Some(scope) => self.run(f.module, Context::Schema, file, &mut |c| {
+                    c.view_scope(&f.name, row, scope)
+                }),
+            };
+            let Some(rows) = rows else { continue };
+            for e in fields {
+                self.run(f.module, Context::Schema, file, &mut |c| {
+                    c.view_index_field(&rows, e)
+                });
             }
         }
     }

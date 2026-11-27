@@ -280,17 +280,19 @@ impl Builder<'_> {
                 if !def.params.is_empty() || !def.type_params.is_empty() {
                     return self.err(file, at, "a stored view is a function with no parameters");
                 }
-                if !matches!(def.result, Ty::Set(_)) {
+                let Ty::Set(row) = &def.result else {
                     return self.err(
                         file,
                         at,
                         format!("a stored view returns a `Set`; `{}` does not", s.written()),
                     );
-                }
+                };
                 if def.stored.is_some() {
                     return self.err(file, at, "this view is stored twice");
                 }
-                self.schema.defs_mut().functions[f.0 as usize].stored = Some(s.clone());
+                let row = (**row).clone();
+                self.view_clauses(file, s, &row);
+                self.schema.defs_mut().functions[f.0 as usize].stored = Some((file, s.clone()));
             }
             Ok(_) => self.err(file, at, format!("`{}` is not a function", s.written())),
             Err(e) => self.err(file, at, e),
@@ -432,6 +434,34 @@ impl Builder<'_> {
                 TypeDefKind::Newtype { .. } => false,
             })
             .collect();
+        let field_errs = |ty: &Ty,
+                          file: FileId,
+                          span: Span,
+                          errs: &mut Vec<(FileId, Span, String)>| {
+            let direct = matches!(ty, Ty::Key { .. }) || self.is_option_key(ty);
+            if !direct && mentions_key(ty) {
+                errs.push((
+                    file,
+                    span,
+                    "a reference is a direct field of type `Key r.S` or `Option (Key r.S)`"
+                        .to_string(),
+                ));
+            }
+            let mut inner = Vec::new();
+            collect_defs(ty, &mut inner);
+            for d in inner {
+                if has_refs[d.0 as usize] {
+                    errs.push((
+                        file,
+                        span,
+                        format!(
+                            "type `{}` holds references, so it is a relation's element type, never a field's type",
+                            self.schema.ty(d).name
+                        ),
+                    ));
+                }
+            }
+        };
         for t in &self.schema.types {
             let TypeDefKind::Sum { header, ctors, .. } = &t.kind else {
                 continue;
@@ -440,27 +470,28 @@ impl Builder<'_> {
                 .iter()
                 .chain(ctors.iter().flat_map(|c| c.fields.iter()))
             {
-                let direct = matches!(f.ty, Ty::Key { .. }) || self.is_option_key(&f.ty);
-                if !direct && mentions_key(&f.ty) {
-                    errs.push((
-                        t.file,
-                        f.span,
-                        "a reference is a direct field of type `Key r.S` or `Option (Key r.S)`"
-                            .to_string(),
-                    ));
-                }
-                let mut inner = Vec::new();
-                collect_defs(&f.ty, &mut inner);
-                for d in inner {
-                    if has_refs[d.0 as usize] {
-                        errs.push((
-                            t.file,
-                            f.span,
-                            format!(
-                                "type `{}` holds references, so it is a relation's element type, never a field's type",
-                                self.schema.ty(d).name
-                            ),
-                        ));
+                field_errs(&f.ty, t.file, f.span, &mut errs);
+            }
+        }
+        for r in &self.schema.relations {
+            let Ty::Data { args, .. } = &r.elem else {
+                continue;
+            };
+            if args.is_empty() {
+                continue;
+            }
+            let TypeDefKind::Sum { header, ctors, .. } = &self.schema.ty(r.elem_def).kind else {
+                continue;
+            };
+            for f in header
+                .iter()
+                .chain(ctors.iter().flat_map(|c| c.fields.iter()))
+            {
+                let mut found = Vec::new();
+                field_errs(&f.ty.subst(args), r.file, r.span, &mut found);
+                for e in found {
+                    if !errs.contains(&e) {
+                        errs.push(e);
                     }
                 }
             }

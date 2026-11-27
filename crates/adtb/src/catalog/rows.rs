@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_lang::ast::{Decl, ExprKind, QName, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{CatIndexId, anonymous_row, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{DefaultValue, IndexDef, Schema, Stage, TypeDefKind, field_path};
 use adtb_lang::span::Span;
-use adtb_lang::types::{RelId, Ty, TypeId};
+use adtb_lang::types::{FnId, RelId, Ty, TypeId};
 
 pub use crate::exec::layout::Step;
 use crate::exec::{self, Broken};
@@ -490,6 +490,25 @@ impl Builder<'_> {
             ];
             self.put(&codec, ctor, fields);
         }
+        let ids = self.schema.ids();
+        for (f, id) in ids
+            .view_ids()
+            .filter_map(|(f, _)| Some((f, ids.view_type_id(f)?)))
+        {
+            let view = &self.schema.functions[f.0 as usize];
+            let fields = vec![
+                (TYPE_SUM_HEAD.id(), key(id.raw())),
+                (
+                    TYPE_SUM_HEAD.module(),
+                    Value::Text(self.schema.module(view.module).name.clone()),
+                ),
+                (TYPE_SUM_HEAD.name(), Value::Text(view.name.clone())),
+                (TYPE_SUM_HEAD.params(), Value::I32(0)),
+                (TYPE_SUM_HEAD.dropped(), self.none()),
+                (TYPE_ORDERED, values::boolean(false)),
+            ];
+            self.put(&codec, k::TYPE_SUM, fields);
+        }
     }
 
     fn ctors(&mut self) {
@@ -509,6 +528,29 @@ impl Builder<'_> {
                 ),
                 (CONSTRUCTOR_NAME, Value::Text(name)),
                 (CONSTRUCTOR_POSITION, Value::I32(at as i32 + 1)),
+                (CONSTRUCTOR_DROPPED, self.none()),
+            ];
+            self.put(&codec, k::CONSTRUCTOR, fields);
+        }
+        let ids = self.schema.ids();
+        for (f, id) in ids
+            .view_ids()
+            .filter_map(|(f, _)| Some((f, ids.view_ctor_id(f)?)))
+        {
+            let sum = ids.view_type_id(f).unwrap_or_else(|| {
+                panic!(
+                    "the row constructor of stored view `{}` has a row type",
+                    self.schema.functions[f.0 as usize].name
+                )
+            });
+            let fields = vec![
+                (CONSTRUCTOR_ID, key(id.raw())),
+                (CONSTRUCTOR_SUM, key(sum.raw())),
+                (
+                    CONSTRUCTOR_NAME,
+                    Value::Text(self.schema.functions[f.0 as usize].name.clone()),
+                ),
+                (CONSTRUCTOR_POSITION, Value::I32(1)),
                 (CONSTRUCTOR_DROPPED, self.none()),
             ];
             self.put(&codec, k::CONSTRUCTOR, fields);
@@ -547,6 +589,45 @@ impl Builder<'_> {
                 own,
             ];
             self.put(&codec, ctor, fields);
+        }
+        let ids = self.schema.ids();
+        for (f, ctor) in ids
+            .view_ids()
+            .filter_map(|(f, _)| Some((f, ids.view_ctor_id(f)?)))
+        {
+            let view = &self.schema.functions[f.0 as usize];
+            let Ty::Set(row) = &view.result else {
+                continue;
+            };
+            let Ty::Record(declared) = &**row else {
+                continue;
+            };
+            for (at, name) in self.written_row(f).iter().enumerate() {
+                let id = ids.view_field_id(f, name).unwrap_or_else(|| {
+                    panic!("field `{name}` of stored view `{}` has an id", view.name)
+                });
+                let ty = declared
+                    .iter()
+                    .find_map(|(n, ty)| (n == name).then_some(ty))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "the rows of stored view `{}` have field `{name}`",
+                            view.name
+                        )
+                    });
+                let fields = vec![
+                    (FIELD_PAYLOAD_HEAD.id(), key(id.raw())),
+                    (FIELD_PAYLOAD_HEAD.name(), Value::Text(name.to_string())),
+                    (
+                        FIELD_PAYLOAD_HEAD.field_type(),
+                        Value::Text(self.schema.show_ty(ty)),
+                    ),
+                    (FIELD_PAYLOAD_HEAD.position(), Value::I32(at as i32 + 1)),
+                    (FIELD_PAYLOAD_HEAD.dropped(), self.none()),
+                    (FIELD_CTOR, key(ctor.raw())),
+                ];
+                self.put(&codec, k::FIELD_PAYLOAD, fields);
+            }
         }
     }
 
@@ -661,6 +742,22 @@ impl Builder<'_> {
                 );
             }
         }
+    }
+
+    /// Returns the fields of the anonymous rows of stored view `f` in the order its result type
+    /// writes them.
+    fn written_row(&self, f: FnId) -> Vec<String> {
+        let view = &self.schema.functions[f.0 as usize];
+        let files = self.source.files().expect("the source parses");
+        files
+            .into_iter()
+            .filter(|(id, _)| *id == view.file)
+            .flat_map(|(_, file)| file.decls)
+            .find_map(|d| match d {
+                Decl::Fn(d) if d.name.text == view.name => anonymous_row(&d.result),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the file of stored view `{}` declares its rows", view.name))
     }
 
     /// Returns the declaration of relation `r` as `source` holds it, and the text of its file.

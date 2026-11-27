@@ -1,0 +1,43 @@
+# A reference's parenthesised selection may name named sets of its relation, declared before or
+# later in the migration, and holds a row of any constructor a member names.
+seed 98
+
+migrate
+  module geo
+  add module geo
+  add type Region { id: Key regions } = Wild | Farm | Town | Ruin
+  add relation regions : Region key id generate sequence
+  add set Settled of regions = Farm | Town
+  add type Claim { id: Key claims, r: Key regions.(Wild | Settled) } = Claim
+  add relation claims : Claim key id generate sequence
+  add type Route { id: Key routes, r: Key regions.(Ruin | Old) } = Route
+  add relation routes : Route key id generate sequence
+  add set Old of regions = Wild
+
+run
+  insert regions.Wild {}
+  insert regions.Farm {}
+  insert regions.Town {}
+  insert regions.Ruin {}
+
+run
+  insert claims from (from x in regions.Wild select Claim { r: key x })
+  insert claims from (from x in regions.Settled select Claim { r: key x })
+  insert routes from (from x in regions.Ruin select Route { r: key x })
+  insert routes from (from x in regions.Old select Route { r: key x })
+
+query rowsort
+  from c in claims select c.r
+----
+regions.key(1)
+regions.key(2)
+regions.key(3)
+
+query rowsort
+  from c in routes select c.r
+----
+regions.key(1)
+regions.key(4)
+
+error Invalid { detail: "expected Key regions.(Wild | Farm | Town), found Key regions.Ruin" }
+  insert claims from (from x in regions.Ruin select Claim { r: key x })

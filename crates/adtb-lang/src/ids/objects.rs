@@ -588,11 +588,11 @@ impl Objects<'_> {
     fn element_parts(&self, row: &Row, ctors: &[CtorRef], run: &[&str]) -> Vec<Named> {
         let (paths, resolved) = match row {
             Row::Data(def) => self.reach(*def, ctors, run),
-            Row::Anonymous(f) => (
+            Row::Anonymous(f) if self.view_field(*f, run[0]) => (
                 vec![vec![Step::Of(Slot::ViewField(*f, run[0].to_string()))]],
                 1,
             ),
-            Row::None => (Vec::new(), 0),
+            Row::Anonymous(_) | Row::None => (Vec::new(), 0),
         };
         let mut out = Vec::new();
         if resolved > 0 {
@@ -653,6 +653,17 @@ impl Objects<'_> {
         }
         let paths = level.into_iter().map(|(p, _, _)| p).collect();
         (if resolved == 0 { Vec::new() } else { paths }, resolved)
+    }
+
+    /// Returns whether the anonymous rows of stored view `f` have a field `name`.
+    fn view_field(&self, f: FnId, name: &str) -> bool {
+        match &self.schema.functions[f.0 as usize].result {
+            Ty::Set(elem) => match &**elem {
+                Ty::Record(fs) => fs.iter().any(|(n, _)| n == name),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// Returns the row of the rows `of`'s clauses range over.

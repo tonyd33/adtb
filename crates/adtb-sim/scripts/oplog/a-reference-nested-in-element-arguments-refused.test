@@ -1,0 +1,27 @@
+# A reference is a direct field of a relation's element type, also where the element type's
+# arguments place it: one nested in an argument is refused, one an argument places directly applies.
+seed 99
+
+migrate
+  module geo
+  add module geo
+  add type Y { id: Key ys } = Y
+  add relation ys : Y key id generate sequence
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation nn : Span (Span (Key ys)) key start", detail: "a reference is a direct field of type `Key r.S` or `Option (Key r.S)`" } } }
+  module geo
+  add relation nn : Span (Span (Key ys)) key start
+
+migrate
+  module geo
+  add relation spans : Span (Key ys) key start
+
+run
+  insert ys.Y {}
+  insert ys.Y {}
+  insert spans from (from a in ys, b in ys where a.id < b.id select { start: key a, end: key b })
+
+query rowsort
+  from s in spans select s.start
+----
+ys.key(1)

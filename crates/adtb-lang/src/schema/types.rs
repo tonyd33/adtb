@@ -481,7 +481,7 @@ impl Resolver<'_> {
                     ),
                 ));
             }
-            (Some(sel), RelRef::Declared(rel)) => match schema.relation_sel(rel, sel) {
+            (Some(sel), RelRef::Declared(rel)) => match schema.key_sel(rel, sel) {
                 Ok(set) => {
                     KeyCtors::of_row(schema.normalize_ctors(schema.relation(rel).elem_def, set))
                 }

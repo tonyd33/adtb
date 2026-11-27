@@ -334,7 +334,7 @@ pub struct FunctionDef {
     pub params: Vec<(String, Ty)>,
     pub result: Ty,
     pub body: ast::FnBody,
-    pub stored: Option<ast::StoreDecl>,
+    pub stored: Option<(FileId, ast::StoreDecl)>,
     pub file: FileId,
     pub span: Span,
 }
@@ -722,17 +722,7 @@ impl Schema {
 
     /// Resolve the constructor selection after a relation: constructors of its element type or one named set.
     pub fn relation_sel(&self, rel: RelId, sel: &ast::CtorSel) -> Result<CtorSet, String> {
-        let r = self.relation(rel);
-        let mut set: CtorSet = self
-            .relation_scope(rel, sel)?
-            .into_iter()
-            .flat_map(|part| match part {
-                ScopePart::Ctor(c) => vec![c],
-                ScopePart::Set(s) => r.sets[s].ctors.clone(),
-            })
-            .collect();
-        set.sort_unstable();
-        Ok(set)
+        Ok(self.scope_ctors(rel, self.relation_scope(rel, sel)?))
     }
 
     /// Resolve a constructor selection at the type level, where a named set is any relation's set of that name.

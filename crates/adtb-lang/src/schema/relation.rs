@@ -266,6 +266,43 @@ impl Builder<'_> {
     }
 }
 
+impl Builder<'_> {
+    /// Refuse each key field of stored view `s`, of rows `row`, that names no field of its rows.
+    pub(super) fn view_clauses(&mut self, file: FileId, s: &ast::StoreDecl, row: &Ty) {
+        let keyed: Vec<String> = match row {
+            Ty::Data { def, .. } => key_candidates(self.schema.ty(*def))
+                .iter()
+                .map(|f| f.name.clone())
+                .collect(),
+            _ => crate::check::ty::held_fields(&self.schema, row)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect(),
+        };
+        let view = s.written();
+        let missing: Vec<(Span, String)> = s
+            .clauses
+            .iter()
+            .filter_map(|c| match c {
+                ast::RelationClause::Key(fields, _) => Some(fields),
+                _ => None,
+            })
+            .flatten()
+            .filter(|f| !keyed.contains(&f.text))
+            .map(|f| {
+                let msg = format!(
+                    "key field `{}` is not a field of the rows of `{view}`",
+                    f.text
+                );
+                (f.span, msg)
+            })
+            .collect();
+        for (span, msg) in missing {
+            self.err(file, span, msg);
+        }
+    }
+}
+
 /// The parts of a builder a relation's clauses use while its element type is borrowed.
 struct Clauses<'b> {
     schema: &'b Schema,
@@ -303,14 +340,7 @@ impl Clauses<'_> {
         fields: &[ast::Ident],
         gen_name: Option<&ast::Ident>,
     ) -> (Vec<String>, Option<Generator>) {
-        let key_candidates: Vec<&FieldDef> = if def.ctors().len() == 1 {
-            def.header()
-                .iter()
-                .chain(def.ctors()[0].fields.iter())
-                .collect()
-        } else {
-            def.header().iter().collect()
-        };
+        let key_candidates = key_candidates(def);
         let mut generate = None;
         let mut names = Vec::new();
         for f in fields {
@@ -442,23 +472,61 @@ impl Schema {
         Ok(Some(parts))
     }
 
+    /// Returns the constructors the selection `sel` of a reference to `rel` names, each member a
+    /// constructor or a named set of `rel`.
+    pub fn key_sel(&self, rel: RelId, sel: &ast::CtorSel) -> Result<CtorSet, String> {
+        let parts = match sel {
+            ast::CtorSel::One(c) => vec![self.scope_member(rel, c)?],
+            ast::CtorSel::Many(cs) => {
+                let mut out = Vec::new();
+                for c in cs {
+                    let part = self.scope_member(rel, c)?;
+                    if out.contains(&part) {
+                        return Err(format!("`{}` is listed twice", c.text));
+                    }
+                    out.push(part);
+                }
+                out
+            }
+        };
+        Ok(self.scope_ctors(rel, parts))
+    }
+
+    /// Returns the constructors of `rel` that `parts` name, in order.
+    pub(crate) fn scope_ctors(&self, rel: RelId, parts: Vec<ScopePart>) -> CtorSet {
+        let r = self.relation(rel);
+        let set: BTreeSet<u32> = parts
+            .into_iter()
+            .flat_map(|part| match part {
+                ScopePart::Ctor(c) => vec![c],
+                ScopePart::Set(s) => r.sets[s].ctors.clone(),
+            })
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// Returns the constructor or named set of `rel` that `c` names.
+    fn scope_member(&self, rel: RelId, c: &ast::Ident) -> Result<ScopePart, String> {
+        let r = self.relation(rel);
+        let def = self.ty(r.elem_def);
+        if let Some(i) = def.ctor_index(&c.text) {
+            return Ok(ScopePart::Ctor(i));
+        }
+        match r.sets.iter().position(|s| s.name == c.text) {
+            Some(s) => Ok(ScopePart::Set(s)),
+            None => Err(format!(
+                "`{}` is neither a constructor of `{}` nor a named set of `{}`",
+                c.text, def.name, r.name
+            )),
+        }
+    }
+
     /// Returns what the constructor selection `sel` after relation `rel` names, in written order.
     pub fn relation_scope(&self, rel: RelId, sel: &ast::CtorSel) -> Result<Vec<ScopePart>, String> {
         let r = self.relation(rel);
         let def = self.ty(r.elem_def);
         match sel {
-            ast::CtorSel::One(c) => {
-                if let Some(i) = def.ctor_index(&c.text) {
-                    return Ok(vec![ScopePart::Ctor(i)]);
-                }
-                match r.sets.iter().position(|s| s.name == c.text) {
-                    Some(s) => Ok(vec![ScopePart::Set(s)]),
-                    None => Err(format!(
-                        "`{}` is neither a constructor of `{}` nor a named set of `{}`",
-                        c.text, def.name, r.name
-                    )),
-                }
-            }
+            ast::CtorSel::One(c) => Ok(vec![self.scope_member(rel, c)?]),
             ast::CtorSel::Many(cs) => {
                 let mut out = Vec::new();
                 for c in cs {
@@ -478,5 +546,14 @@ impl Schema {
                 Ok(out)
             }
         }
+    }
+}
+
+/// Returns the fields a key of rows of `def` may name: its header fields, and the fields of its
+/// constructor when it has one.
+fn key_candidates(def: &TypeDef) -> Vec<&FieldDef> {
+    match def.ctors() {
+        [only] => def.header().iter().chain(only.fields.iter()).collect(),
+        _ => def.header().iter().collect(),
     }
 }

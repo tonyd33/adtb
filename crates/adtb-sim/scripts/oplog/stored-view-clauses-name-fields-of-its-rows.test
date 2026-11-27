@@ -1,0 +1,86 @@
+seed 96
+
+migrate
+  module pets
+  add module pets
+  add type Pet { id: Key pets } = Cat { name: Text } | Dog { age: I64 }
+  add relation pets : Pet key id generate sequence
+  define fn names () -> Set Text = from c in pets.Cat select c.name
+  define fn tagged () -> Set { n: Text } = from c in pets.Cat select { n: c.name }
+  define fn every () -> Set Pet = from p in pets select p
+
+run
+  insert pets.Cat { name: "tom" }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store names", detail: "key field `name` is not a field of the rows of `names`" } } }
+  module pets
+  store names
+    key name
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store names", detail: "no `name` in scope" } } }
+  module pets
+  store names
+    index (name)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store tagged", detail: "key field `nosuch` is not a field of the rows of `tagged`" } } }
+  module pets
+  store tagged
+    key nosuch
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store tagged", detail: "no `nosuch` in scope" } } }
+  module pets
+  store tagged
+    unique (nosuch)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store every", detail: "key field `age` is not a field of the rows of `every`" } } }
+  module pets
+  store every
+    key age
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store every", detail: "member `Cat` of `Pet` has no field `age`" } } }
+  module pets
+  store every
+    index (age)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store tagged", detail: "Text has no field `foo`" } } }
+  module pets
+  store tagged
+    index (n.foo)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store tagged", detail: "no `nosuch` in scope" } } }
+  module pets
+  store tagged
+    index (lower(nosuch))
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store tagged", detail: "the rows of `tagged` have no constructors to select" } } }
+  module pets
+  store tagged
+    index (n) in Cat
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store every", detail: "`Mouse` is not a constructor of `Pet`" } } }
+  module pets
+  store every
+    index (age) in Mouse
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store every", detail: "no `name` in scope" } } }
+  module pets
+  store every
+    index (name) in Dog
+
+migrate
+  module pets
+  store tagged
+    key n
+    index (n)
+    index (lower(n))
+  store every
+    key id
+    index (id)
+    index (age) in Dog
+
+reopen
+
+query rowsort
+  tagged()
+----
+{ n: "tom" }

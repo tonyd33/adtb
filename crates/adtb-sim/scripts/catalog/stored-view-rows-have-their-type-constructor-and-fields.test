@@ -1,0 +1,44 @@
+seed 97
+
+migrate
+  module pets
+  add module pets
+  add type Pet { id: Key pets } = Cat { name: Text } | Dog { age: I64 }
+  add relation pets : Pet key id generate sequence
+  define fn names () -> Set Text = from c in pets.Cat select c.name
+  define fn tagged () -> Set { n: Text, k: Key pets } = from c in pets.Cat select { n: c.name, k: c.id }
+  store names
+  store tagged
+
+query rowsort
+  from r in catalog::relations, t in catalog::types where r.module == "pets" and key t == r.sum
+    select r.name
+----
+"names"
+"pets"
+"tagged"
+
+query rowsort
+  from r in catalog::relations, c in catalog::constructors where r.kind == catalog::RelKind.Stored and c.sum == r.sum
+    select r.name
+----
+"names"
+"tagged"
+
+query rowsort
+  from r in catalog::relations, c in catalog::constructors, f in catalog::fields.Payload
+    where r.name == "tagged" and c.sum == r.sum and f.ctor == key c
+    select { field: f.name, position: f.position }
+----
+{ field: "k", position: 2 }
+{ field: "n", position: 1 }
+
+reopen
+
+query rowsort
+  from r in catalog::relations, t in catalog::types where r.module == "pets" and key t == r.sum
+    select r.name
+----
+"names"
+"pets"
+"tagged"

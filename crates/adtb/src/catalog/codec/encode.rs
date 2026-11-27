@@ -2,6 +2,7 @@
 
 use std::marker::PhantomData;
 
+use adtb_lang::ids::same_text;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
@@ -14,7 +15,7 @@ use super::super::ids::{CatCtorId, ctor_id, engine_relation};
 use super::super::layout;
 use super::{
     Codec, Decode, Field, Fields, Kind, Listed, Nested, Payload, SETTING_IDS, SettingRow, Shape,
-    Sum, Table, Variant, coded, counted, same,
+    Sum, Table, Variant, coded, counted,
 };
 
 /// Returns field `name` of `fields`. Fails to compile in a constant when `fields` does not list
@@ -22,7 +23,7 @@ use super::{
 pub const fn field(fields: Fields, name: &str) -> Field {
     let mut at = 0;
     while at < fields.len() {
-        if same(fields[at], name) {
+        if same_text(fields[at], name) {
             return Field { fields, at };
         }
         at += 1;

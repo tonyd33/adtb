@@ -189,7 +189,7 @@ fn listed(files: &[(FileId, ast::SchemaFile)]) -> Vec<Named> {
 /// Returns the fields of the rows of a stored view whose function returns `result`, as it writes
 /// them, when its rows are of no declared type: none unless its element type is an anonymous
 /// record.
-pub(super) fn anonymous_row(result: &ast::Type) -> Option<Vec<String>> {
+pub fn anonymous_row(result: &ast::Type) -> Option<Vec<String>> {
     let ast::TypeKind::Named { name, args, .. } = &result.kind else {
         return None;
     };
