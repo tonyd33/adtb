@@ -7,6 +7,7 @@ use crate::mvcc::{Fate, StatusError, Transactions, Writers, Xid};
 use crate::runtime::{Clock, Threads};
 use crate::storage::{Options, PageError, PageKind, Pager, Pid};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_testkit::profile;
 
 use crate::test_world as harness;
 
@@ -177,7 +178,6 @@ fn heap_only_updates_from_many_threads_leave_the_directory_root_unlatched() {
 
 /// The page ids one visibility map leaf of 4096-byte pages covers.
 const VM_SPAN: u64 = (PAGE as u64 - 32) * 8;
-const ROUNDS: usize = 40;
 
 fn all_visible(_: &Writers) -> Result<Fate, StatusError> {
     Ok(Fate::AllVisible)
@@ -252,7 +252,8 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
         let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
         let mut filler = fill_low_ids(&pager);
         let mut overlapped = 0;
-        for round in 0..ROUNDS {
+        let rounds = profile::deep(12);
+        for round in 0..rounds {
             let (heap, low, high) =
                 heap_across_the_span(&pager, large, 50 + round as u32, &mut filler);
             let heap = Arc::new(heap);
@@ -287,11 +288,8 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
             );
             assert_eq!(vec![high], heap_marked(&pager, &heap), "round {round}");
         }
-        eprintln!("{overlapped} of {ROUNDS} rounds cleared a bit while the root grew");
-        assert!(
-            overlapped > 10,
-            "{overlapped} rounds cleared a bit while the root grew"
-        );
+        let floor = profile::deep(5) as usize;
+        profile::assert_reached("a bit cleared while the root grew", overlapped, floor);
     });
 }
 

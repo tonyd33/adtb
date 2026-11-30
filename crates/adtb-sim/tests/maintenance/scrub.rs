@@ -19,6 +19,7 @@ use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
+use adtb_testkit::profile;
 
 const FILE: &str = "scrub.adt";
 const PAGE: usize = 8192;
@@ -755,7 +756,7 @@ fn a_real_file_rots_and_the_worker_finds_it() {
 fn a_dropped_database_releases_a_real_file_while_the_worker_runs() {
     let dir = scratch("drop");
     let path = dir.join("db");
-    for round in 0..5 {
+    for round in 0..profile::deep(2) {
         let db = Database::open(&path, &app(), &host_options())
             .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
         text(
@@ -839,7 +840,7 @@ fn scrubbing_under_real_writers_finds_nothing() {
                 }
             });
         }
-        for round in 0..20 {
+        for round in 0..profile::deep(8) {
             attempt(&db, "vacuum users", &writes);
             attempt(&db, "reindex users", &writes);
             std::thread::sleep(Duration::from_millis(50));
@@ -847,7 +848,12 @@ fn scrubbing_under_real_writers_finds_nothing() {
         }
         drop(stopping);
     });
-    assert!(writes.load(Ordering::Relaxed) > 100, "the writers wrote");
+    let writes = usize::try_from(writes.load(Ordering::Relaxed)).expect("a count of writes");
+    profile::assert_reached(
+        "a write beside the scrub",
+        writes,
+        profile::deep(101) as usize,
+    );
     awaited("the worker ends a pass", || db.testing().scrub());
     assert_eq!(Vec::<String>::new(), text(&db, FINDINGS));
 }

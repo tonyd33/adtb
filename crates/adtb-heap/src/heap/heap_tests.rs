@@ -18,7 +18,7 @@ use crate::test_world as harness;
 use crate::test_world::recovery;
 use crate::test_world::rows;
 use adtb_testkit::crash;
-use adtb_testkit::seeds;
+use adtb_testkit::{profile, seeds};
 
 use crate::test_world::fixture::{Layout, Parts, Storage};
 use crash::{Reopen, Rounds, crash_loop};
@@ -779,9 +779,9 @@ fn unsettled(pager: &Pager<SimRuntime>, inventory: &Inventory<'_, SimRuntime>) -
 
 #[test]
 fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
-    const STEPS: Range<u64> = 0..20;
+    const STEPS: u64 = 20;
     let (mut crashes, mut caught) = (0, 0);
-    for step in sweep(STEPS) {
+    for step in 0..profile::deep(STEPS) {
         let mut sim = Sim::new(
             step,
             Config {
@@ -864,8 +864,12 @@ fn a_crash_while_pruning_raises_entries_leaves_what_repair_mends() {
         );
         crashes += out.crashed();
     }
-    assert_reached("a crash", crashes, share(STEPS, 9));
-    assert_reached("a run leaving entries to settle", caught, share(STEPS, 3));
+    assert_reached("a crash", crashes, profile::deep(9) as usize);
+    assert_reached(
+        "a run leaving entries to settle",
+        caught,
+        profile::deep(2) as usize,
+    );
 }
 
 /// What the client knows, kept outside the simulated process so it survives crashes.

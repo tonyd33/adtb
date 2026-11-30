@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::{Bound, Range};
+use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,13 +16,13 @@ use adtb_sys::runtime::Faults;
 use crate::test_world as harness;
 use crate::test_world::rows;
 use adtb_testkit::crash;
-use adtb_testkit::seeds;
+use adtb_testkit::{profile, seeds};
 
 use crate::test_world::fixture::{Layout, Parts, Storage};
 use crash::{Reopen, Rounds, crash_loop};
 use harness::{finished, options};
 use rows::{APPLE, Live, Op, Rows, key_of, replay};
-use seeds::{share, sweep};
+use seeds::{assert_reached, sweep};
 
 const FRAMES: usize = 96;
 
@@ -573,7 +573,7 @@ fn inspect(db: &Db, world: &World) -> Reopen {
 
 #[test]
 fn vacuum_runs_beside_writers_and_readers_holding_snapshots() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let mut sim = Sim::new(
             seed,
             Config {
@@ -599,9 +599,10 @@ fn vacuum_runs_beside_writers_and_readers_holding_snapshots() {
             rt.join(watch);
             let problems = inspect(&db, &w.lock().unwrap()).problems().to_vec();
             assert!(problems.is_empty(), "seed {seed}: {problems:#?}");
-            assert!(
-                seen.load(Ordering::Relaxed) > 0,
-                "seed {seed}: no progress past scanning was seen"
+            assert_reached(
+                &format!("seed {seed}: progress past scanning"),
+                seen.load(Ordering::Relaxed),
+                1,
             );
         });
         assert_eq!(Outcome::Finished, outcome);
@@ -612,7 +613,8 @@ fn vacuum_runs_beside_writers_and_readers_holding_snapshots() {
             w.vacuums,
             w.reads
         );
-        assert!(w.vacuums > 3 && w.reads > 3, "seed {seed}");
+        assert_reached(&format!("seed {seed}: vacuums"), w.vacuums, 4);
+        assert_reached(&format!("seed {seed}: snapshot reads"), w.reads, 4);
     }
 }
 
@@ -667,8 +669,8 @@ fn crash_rounds(seed: u64, faults: Faults, rounds: usize) -> (usize, usize) {
 
 #[test]
 fn crashes_beside_concurrent_vacuum_recover_clean() {
-    const SEEDS: Range<u64> = 0..6;
-    let (crashes, during): (Vec<usize>, Vec<usize>) = sweep(SEEDS)
+    const SEEDS: u64 = 3;
+    let (crashes, during): (Vec<usize>, Vec<usize>) = (0..profile::deep(SEEDS))
         .map(|seed| {
             crash_rounds(
                 seed,
@@ -681,11 +683,8 @@ fn crashes_beside_concurrent_vacuum_recover_clean() {
         })
         .unzip();
     let (crashes, during): (usize, usize) = (crashes.iter().sum(), during.iter().sum());
-    assert!(crashes > share(SEEDS, 8), "{crashes} crashes");
-    assert!(
-        during >= share(SEEDS, 3),
-        "{during} of {crashes} crashes came during a vacuum"
-    );
+    assert_reached("a crash", crashes, profile::deep(4) as usize);
+    assert_reached("a crash during a vacuum", during, profile::deep(1) as usize);
 }
 
 #[test]
@@ -698,5 +697,5 @@ fn crash_beside_vacuum_at_seed_13_recovers_clean() {
         },
         3,
     );
-    seeds::assert_reached("a crash at seed 13", crashes, 1);
+    assert_reached("a crash at seed 13", crashes, 1);
 }

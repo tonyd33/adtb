@@ -2,7 +2,7 @@
 //! `ScrubInterval`, without a call touching them.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::runtime::{Clock, Threads};
@@ -21,8 +21,9 @@ fn a_page_checked_against_a_writer_on_real_threads_finds_nothing() {
     let pager = Arc::new(Pager::create(rt.clone(), &o).expect("the pager"));
     let page = pager.allocate(1, PageKind::HeapSlotted, 7).expect("a page");
     let stop = Arc::new(AtomicBool::new(false));
+    let updates = Arc::new(AtomicUsize::new(0));
     let writer = {
-        let (pager, stop) = (pager.clone(), stop.clone());
+        let (pager, stop, updates) = (pager.clone(), stop.clone(), updates.clone());
         rt.spawn("writer", move || {
             let mut i = 0u8;
             while !stop.load(Ordering::Relaxed) {
@@ -31,10 +32,12 @@ fn a_page_checked_against_a_writer_on_real_threads_finds_nothing() {
                     .update(&[page], |p| p[0][1024..].fill(i))
                     .expect("an update");
                 pager.flush_pages(1);
+                updates.fetch_add(1, Ordering::Relaxed);
             }
         })
     };
-    let limit = Duration::from_millis(profile::deep(1500));
+    let before = updates.load(Ordering::Relaxed);
+    let limit = Duration::from_millis(profile::deep(500));
     let deadline = rt.now() + limit;
     let checkers: Vec<_> = (0..4)
         .map(|c| {
@@ -59,6 +62,8 @@ fn a_page_checked_against_a_writer_on_real_threads_finds_nothing() {
     for c in checkers {
         rt.join(c);
     }
+    let during = updates.load(Ordering::Relaxed) - before;
+    profile::assert_reached("an update during the checks", during, 1);
     stop.store(true, Ordering::Relaxed);
     rt.join(writer);
 }

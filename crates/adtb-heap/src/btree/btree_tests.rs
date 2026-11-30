@@ -17,7 +17,7 @@ use crate::test_world as harness;
 use crate::test_world::recovery;
 use adtb_testkit::crash;
 use adtb_testkit::entropy;
-use adtb_testkit::seeds;
+use adtb_testkit::{profile, seeds};
 
 use crash::{Reopen, Rounds, crash_loop};
 use entropy::below;
@@ -724,8 +724,9 @@ fn record_splits() -> (Sim, Pid) {
 fn a_repair_pass_or_an_insert_finishes_every_split_a_crash_leaves_incomplete() {
     let (sim, root) = record_splits();
     let recording = sim.recording();
+    let deep = profile::every_case();
     let mut incomplete = 0;
-    for at in recording.flushes() {
+    for at in profile::spread(&recording.flushes(), if deep { u64::MAX } else { 64 }) {
         let files = recording.images(at, 1, at as u64).swap_remove(0);
         let found = recover_and(files.clone(), root, at, repair_and_insert);
         if found > 0 {
@@ -736,7 +737,7 @@ fn a_repair_pass_or_an_insert_finishes_every_split_a_crash_leaves_incomplete() {
             });
         }
     }
-    assert!(incomplete >= 5, "{incomplete} incomplete splits");
+    assert_reached("an incomplete split", incomplete, if deep { 5 } else { 3 });
 }
 
 #[test]

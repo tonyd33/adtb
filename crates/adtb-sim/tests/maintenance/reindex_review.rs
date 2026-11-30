@@ -26,7 +26,7 @@ use adtb_simkit::open;
 use adtb_simkit::steps;
 use adtb_sys::runtime::Faults;
 use adtb_testkit::damage::DataFile;
-use adtb_testkit::seeds::assert_reached;
+use adtb_testkit::profile::{self, assert_reached};
 use adtb_testkit::{common, crash};
 
 const APP: &str = r"module app
@@ -78,9 +78,19 @@ struct Writer {
     owner_base: i64,
     unique_refusals: usize,
     bad: Arc<Mutex<Vec<String>>>,
+    commits: Arc<AtomicUsize>,
 }
 
 impl Writer {
+    /// Run the write `t`, counting it in `commits` when it commits.
+    fn write(&self, t: &str) -> Result<Vec<String>, adtb::Error> {
+        let got = run(&self.db, t);
+        if got.is_ok() {
+            self.commits.fetch_add(1, Ordering::AcqRel);
+        }
+        got
+    }
+
     /// Record a failure of `what` unless it is a serialization failure.
     fn check(&self, e: &adtb::Error, what: &str) {
         if !matches!(
@@ -101,7 +111,7 @@ impl Writer {
         let t = format!(
             r#"insert things.A {{ id: things.key({next}), owner: {owner}, note: "n", a: "{val}" }}"#
         );
-        match run(&self.db, &t) {
+        match self.write(&t) {
             Ok(_) => {
                 self.model.insert(
                     next,
@@ -121,7 +131,7 @@ impl Writer {
         let to = self.owner_base + ((round + 1) % 3);
         let t =
             format!("update t in things.A where t.owner == {from} set A {{ t with owner: {to} }}");
-        match run(&self.db, &t) {
+        match self.write(&t) {
             Ok(_) => {
                 for r in self.model.values_mut() {
                     if r.a && r.owner == from {
@@ -143,7 +153,7 @@ impl Writer {
         let t = format!(
             r#"update t in things.{c} where key t == things.key({k}) set {c} {{ t with note: "{big}" }}"#
         );
-        if let Err(e) = run(&self.db, &t) {
+        if let Err(e) = self.write(&t) {
             self.check(&e, "hot");
         }
     }
@@ -159,7 +169,7 @@ impl Writer {
                 r#"update t in things.B where key t == things.key({k}) set A {{ t with a: "a{k}" }}"#
             )
         };
-        match run(&self.db, &t) {
+        match self.write(&t) {
             Ok(_) => {
                 let m = self.model.get_mut(&k).unwrap();
                 m.a = !was_a;
@@ -176,7 +186,7 @@ impl Writer {
     fn delete(&mut self, k: i64) {
         let c = if self.model[&k].a { "A" } else { "B" };
         let t = format!("delete t in things.{c} where key t == things.key({k})");
-        match run(&self.db, &t) {
+        match self.write(&t) {
             Ok(_) => {
                 self.model.remove(&k);
             }
@@ -307,6 +317,7 @@ fn writer(
     w: i64,
     stop: Arc<AtomicBool>,
     bad: Arc<Mutex<Vec<String>>>,
+    commits: Arc<AtomicUsize>,
 ) -> BTreeMap<i64, Row> {
     let mut me = Writer {
         db,
@@ -315,6 +326,7 @@ fn writer(
         owner_base: w * 100,
         unique_refusals: 0,
         bad,
+        commits,
     };
     let mut x = (w as u64 + 1) * 0x9E37_79B9;
     me.seed();
@@ -356,6 +368,7 @@ fn refused_duplicate_checks_the_named_unique_report() {
         owner_base: 0,
         unique_refusals: 0,
         bad: Arc::clone(&bad),
+        commits: Arc::default(),
     };
     me.insert();
     me.refused_duplicate();
@@ -367,18 +380,31 @@ fn refused_duplicate_checks_the_named_unique_report() {
     );
 }
 
-fn stress(name: &str, reindexes: usize, verify_beside: bool) {
+const REINDEXES: [&str; 4] = [
+    "reindex things index (owner) in (A | B)",
+    "reindex things index (a) in A",
+    "reindex things",
+    "reindex things index (owner) in (A | B) offline",
+];
+
+/// The runs of one reindex that may end before a writer's commit lands during one.
+const REINDEX_RUNS: usize = 20;
+
+/// Run every form of reindex beside three writers and a verifier, each until a writer's commit
+/// lands while it runs, and check every row reads back as the writers left it.
+fn stress(name: &str) {
     let (_dir, p) = path(name);
     let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let bad = Arc::new(Mutex::new(Vec::new()));
+    let commits = Arc::new(AtomicUsize::new(0));
     let ws: Vec<_> = (1..=3)
         .map(|w| {
-            let (db, stop, bad) = (db.clone(), stop.clone(), bad.clone());
-            std::thread::spawn(move || writer(db, w, stop, bad))
+            let (db, stop, bad, commits) = (db.clone(), stop.clone(), bad.clone(), commits.clone());
+            std::thread::spawn(move || writer(db, w, stop, bad, commits))
         })
         .collect();
-    let v = verify_beside.then(|| {
+    let v = {
         let (db, stop, bad) = (db.clone(), stop.clone(), bad.clone());
         std::thread::spawn(move || {
             while !stop.load(Ordering::Acquire) {
@@ -393,35 +419,39 @@ fn stress(name: &str, reindexes: usize, verify_beside: bool) {
                 }
             }
         })
-    });
+    };
     std::thread::sleep(Duration::from_millis(20));
-    for i in 0..reindexes {
-        let how = if i % 4 == 3 { " offline" } else { "" };
-        let which = match i % 3 {
-            0 => format!("reindex things index (owner) in (A | B){how}"),
-            1 => format!("reindex things index (a) in A{how}"),
-            _ => format!("reindex things{how}"),
-        };
-        run(&db, &which).unwrap();
-        idle(&db);
-        let found = run(&db, "from f in sys::verify_findings select f").unwrap();
-        if !found.is_empty() {
-            bad.lock()
-                .unwrap()
-                .push(format!("findings after {which}: {found:?}"));
-            break;
+    let mut beside = Vec::new();
+    'reindexes: for which in REINDEXES {
+        let (mut landed, mut runs) = (0, 0);
+        while landed == 0 && runs < REINDEX_RUNS {
+            let before = commits.load(Ordering::Acquire);
+            run(&db, which).unwrap();
+            idle(&db);
+            landed = commits.load(Ordering::Acquire) - before;
+            runs += 1;
+            let found = run(&db, "from f in sys::verify_findings select f").unwrap();
+            if !found.is_empty() {
+                bad.lock()
+                    .unwrap()
+                    .push(format!("findings after {which}: {found:?}"));
+                break 'reindexes;
+            }
+            if !bad.lock().unwrap().is_empty() {
+                break 'reindexes;
+            }
         }
-        if !bad.lock().unwrap().is_empty() {
-            break;
-        }
+        beside.push((which, landed));
     }
     stop.store(true, Ordering::Release);
     let models: Vec<_> = ws.into_iter().map(|h| h.join().unwrap()).collect();
-    if let Some(v) = v {
-        v.join().unwrap();
-    }
+    v.join().unwrap();
     let bad = bad.lock().unwrap().clone();
     assert!(bad.is_empty(), "{:#?}", &bad[..bad.len().min(8)]);
+    assert_eq!(REINDEXES.len(), beside.len(), "{beside:?}");
+    for (which, landed) in beside {
+        assert_reached(&format!("a commit landing during `{which}`"), landed, 1);
+    }
     assert!(db.testing().probe().marks().is_empty());
     assert_eq!(Vec::<String>::new(), api::printed(db.verify(None).unwrap()));
     let every = |db: &Database| {
@@ -638,13 +668,8 @@ fn phantom(name: &str, rounds: i64, reindex: bool) -> usize {
 }
 
 #[test]
-fn stress_writers() {
-    stress("stress", 3, false);
-}
-
-#[test]
 fn stress_writers_and_verify() {
-    stress("stress_verify", 2, true);
+    stress("stress_verify");
 }
 
 #[test]
@@ -1747,7 +1772,7 @@ fn a_command_after_one_that_took_effect_never_reruns_it() {
     const TEXT: &str =
         "set setting RetentionWindow = { length: 2h }\nreindex ts index (v)\nvacuum ts";
     let mut polled = 0;
-    for seed in 0..10 {
+    for seed in 0..profile::deep(4) {
         let (taken, waits) = process::once(seed, |rt| {
             let db = open::opened(&rt, HIST_FILE, &Log::new([HIST]), &open::options(2));
             for i in 1..=20 {
@@ -1768,7 +1793,12 @@ fn a_command_after_one_that_took_effect_never_reruns_it() {
         );
         polled += waits;
     }
-    assert!(polled > 0, "no seed had the vacuum wait out the job");
+    let polled = usize::try_from(polled).expect("a count of waits");
+    assert_reached(
+        "a vacuum waiting out the job",
+        polled,
+        profile::deep(1) as usize,
+    );
 }
 
 #[test]

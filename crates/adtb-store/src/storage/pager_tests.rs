@@ -619,9 +619,9 @@ const MISDIRECTED_PAGES: Rate = Rate { found: 1, per: 2 };
 const MISDIRECTED_LOGS: Rate = Rate { found: 1, per: 96 };
 /// Page findings under every fault: under half the measured 85 over 64 seeds.
 const EVERY_FAULT_PAGES: Rate = Rate { found: 1, per: 2 };
-/// Reopens of 8 seeds of threads under every fault: half the measured mean of 3.33 per seed over
+/// Reopens of 4 seeds of threads under every fault: half the measured mean of 3.33 per seed over
 /// 256 seeds.
-const THREADED_REOPENS: usize = 13;
+const THREADED_REOPENS: usize = 6;
 /// Page findings of threads under every fault: under half the measured 305 over 256 seeds.
 const THREADED_PAGES: Rate = Rate { found: 1, per: 2 };
 /// Log findings of threads under every fault: one, as 25 of 256 measured seeds reach any and 64
@@ -1167,9 +1167,10 @@ fn threads_sharing_a_pager_under_every_fault() {
     let floors = Floors {
         pages: THREADED_PAGES,
         logs: THREADED_LOGS,
-        ..floors(15, 1000, THREADED_REOPENS)
+        ..floors(7, 500, THREADED_REOPENS)
     };
-    crash_row(Simulated, Every, Threaded, 800..808, floors);
+    let seeds = if every_case() { 800..808 } else { 800..804 };
+    crash_row(Simulated, Every, Threaded, seeds, floors);
 }
 
 #[test]

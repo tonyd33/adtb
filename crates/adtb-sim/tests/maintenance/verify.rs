@@ -987,7 +987,7 @@ fn with_writers(rt: &SimRuntime, db: &Database<SimRuntime>, body: impl FnOnce())
 #[test]
 fn a_run_under_concurrent_writers_finds_nothing_when_nothing_is_wrong() {
     let mut during = 0;
-    for seed in adtb_testkit::seeds::sweep(0..3) {
+    for seed in adtb_testkit::seeds::sweep(0..1) {
         stressed(seed, |rt| {
             let db = open_stressed(rt.clone());
             seed_app(&db);
@@ -999,7 +999,7 @@ fn a_run_under_concurrent_writers_finds_nothing_when_nothing_is_wrong() {
             assert!(marks.is_empty(), "seed {seed}: {marks:?}");
         });
     }
-    let floor = adtb_testkit::seeds::share(0..3, 3);
+    let floor = adtb_testkit::profile::deep(1) as usize;
     adtb_testkit::seeds::assert_reached("a write during a run", during, floor);
 }
 

@@ -1728,9 +1728,15 @@ fn a_commit_through_a_rotted_page_of_its_target_loses_no_row() {
     let (pristine, _, objects) = rot_fixture();
     let file = &pristine[FILE];
     let (mut defects, mut table) = (Vec::new(), BTreeMap::<(String, Rot), Tally>::new());
-    for rot in ROTS {
+    for (kind, rot) in ROTS.into_iter().enumerate() {
         for object in objects.iter().filter(|o| o.of_rows) {
-            for at in pages_of(file, object) {
+            let own = pages_of(file, object);
+            let sample = if profile::every_case() {
+                own
+            } else {
+                vec![own[kind * own.len() / ROTS.len()]]
+            };
+            for at in sample {
                 let image = rotted_image(&pristine, at, rot);
                 let tally = table.entry((object.name.clone(), rot)).or_default();
                 tally.cases += 1;

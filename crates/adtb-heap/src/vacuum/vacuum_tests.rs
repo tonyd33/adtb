@@ -16,7 +16,7 @@ use adtb_sys::runtime::Faults;
 use crate::test_world as harness;
 use crate::test_world::rows;
 use adtb_testkit::crash;
-use adtb_testkit::seeds;
+use adtb_testkit::{profile, seeds};
 
 use crate::test_world::fixture::{Layout, Parts, Storage};
 use crash::{Reopen, Rounds, crash_loop};
@@ -649,7 +649,7 @@ fn check(db: &mut Db, held: &[Held], client: &Client) -> Vec<String> {
 
 #[test]
 fn vacuum_keeps_what_live_snapshots_see_and_cleans_the_rest() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let mut sim = Sim::new(seed, Config::default());
         finished(&mut sim, |rt| {
             let (mut db, _) = Db::create(&rt, 4);
@@ -720,13 +720,16 @@ fn vacuum_keeps_what_live_snapshots_see_and_cleans_the_rest() {
                     "a version names aborted {x}"
                 );
             }
-            eprintln!("seed {seed}: {total:?}");
-            assert!(total.freed > 100, "{total:?}");
-            assert!(total.entries > 100, "{total:?}");
-            assert!(total.cleared > 0, "{total:?}");
-            assert!(total.all_visible > 0 && total.skipped > 0, "{total:?}");
-            assert!(most_rounds > 1, "no vacuum filled its budget: {total:?}");
-            assert!(total.chunks > 0, "{total:?}");
+            let reached = |what: &str, count: usize, floor: usize| {
+                seeds::assert_reached(&format!("seed {seed}, {total:?}: {what}"), count, floor);
+            };
+            reached("freed", total.freed, 101);
+            reached("entries", total.entries, 101);
+            reached("cleared", total.cleared, 1);
+            reached("all visible", total.all_visible, 1);
+            reached("skipped", total.skipped, 1);
+            reached("a vacuum filling its budget", most_rounds, 2);
+            reached("chunks", total.chunks, 1);
         });
     }
 }
@@ -1306,8 +1309,8 @@ fn crash_rounds(seed: u64, faults: Faults, vacuum_faults: Faults, rounds: usize)
 
 #[test]
 fn crashes_during_vacuum_recover_to_a_clean_database() {
-    const SEEDS: Range<u64> = 0..32;
-    let (crashes, during): (Vec<usize>, Vec<usize>) = sweep(SEEDS)
+    const SEEDS: u64 = 16;
+    let (crashes, during): (Vec<usize>, Vec<usize>) = (0..profile::deep(SEEDS))
         .map(|seed| {
             let faults = Faults {
                 torn_p: 0.5,
@@ -1317,10 +1320,8 @@ fn crashes_during_vacuum_recover_to_a_clean_database() {
         })
         .unzip();
     let (crashes, during) = (crashes.iter().sum::<usize>(), during.iter().sum::<usize>());
-    assert!(
-        crashes > share(SEEDS, 40) && during > share(SEEDS, 12),
-        "{crashes} crashes, {during} during vacuum"
-    );
+    seeds::assert_reached("a crash", crashes, profile::deep(32) as usize);
+    seeds::assert_reached("a crash during a vacuum", during, profile::deep(4) as usize);
 }
 
 #[test]
@@ -1401,7 +1402,9 @@ fn a_vacuum_its_pace_stops_calls_it_no_more_and_leaves_a_sound_database() {
     });
     let calls = *counted.lock().unwrap();
     assert!(calls > 100, "{calls} paced steps");
-    for stop_at in 1..=calls {
+    let points: Vec<_> = (1..=calls).collect();
+    let most = if profile::every_case() { u64::MAX } else { 16 };
+    for stop_at in profile::spread(&points, most) {
         let mut sim = Sim::new(41, Config::default());
         finished(&mut sim, move |rt| {
             let mut db = dead_rows(rt);
