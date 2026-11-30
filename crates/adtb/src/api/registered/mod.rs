@@ -586,8 +586,16 @@ pub(super) fn registration(
                 operator: None,
                 reason: format!("its version holds another code of host or Wasm function `{f}`"),
             };
-            let first = c.entries.first().map_or("", |e| e.name.as_str());
-            return Err(untranslatable(stored, h, now, s, &c.name, first, &u));
+            return Err(match c.entries.first() {
+                Some(e) => untranslatable(stored, h, now, s, &c.name, &e.name, &u),
+                None if bundle::lapsed(stored, h, now, s) => {
+                    untranslatable(stored, h, now, s, &c.name, "", &u)
+                }
+                None => Error::invalid(format!(
+                    "bundle {}'s version holds another code of host or Wasm function `{f}`",
+                    h.name
+                )),
+            });
         }
         let served = translations(&c, &pin.source, over.compiled, over.source)
             .map_err(|b| Error::internal(*b))?
