@@ -173,7 +173,7 @@ fn completion(rt: &SimRuntime, task: &adtb::Task<SimRuntime>) -> String {
 }
 
 #[test]
-fn every_call_after_a_fatal_io_failure_the_caller_catches_raises_it_again() {
+fn nine_calls_after_a_caught_fatal_io_failure_raise_it_again() {
     let mut sim = Sim::new(5, Config::default());
     let mut after = Vec::new();
     let mut task = String::new();
