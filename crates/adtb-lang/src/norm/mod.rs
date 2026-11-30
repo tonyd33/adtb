@@ -7,7 +7,7 @@ use crate::analysis::Totality;
 use crate::capability::{self, RootKind};
 use crate::check::prim_ty::Bounds;
 use crate::check::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
-use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Terms, Tm, Var};
+use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;
 
@@ -303,20 +303,34 @@ impl Env {
     }
 }
 
-/// Where a source term is normalised: its arena, the values of its variables, and the types of its type parameters.
+/// Where a source term is normalised: its arena, the values of its variables, and the function it
+/// is normalised within.
 #[derive(Clone, Debug)]
 struct Cx {
     arena: usize,
     env: Env,
-    targs: Rc<Vec<Ty>>,
+    within: Rc<Within>,
+}
+
+/// The function a source term is normalised within.
+#[derive(Debug)]
+struct Within {
+    targs: Vec<Ty>,
+    /// Where the text normalised reaches the function: its call there, or where it is named
+    /// there as a value; `None` for a term of that text.
+    site: Option<Site>,
 }
 
 impl Cx {
     fn new(arena: usize, targs: Vec<Ty>) -> Cx {
+        Cx::within(arena, targs, None)
+    }
+
+    fn within(arena: usize, targs: Vec<Ty>, site: Option<Site>) -> Cx {
         Cx {
             arena,
             env: Env::default(),
-            targs: Rc::new(targs),
+            within: Rc::new(Within { targs, site }),
         }
     }
 
@@ -328,7 +342,7 @@ impl Cx {
                 val,
                 next: self.env.clone(),
             }))),
-            targs: self.targs.clone(),
+            within: self.within.clone(),
         }
     }
 }
@@ -431,6 +445,15 @@ impl<'a> Normaliser<'a> {
         }
     }
 
+    /// Normalise an `at` block stating a version, reached from the text normalised at the site
+    /// of `cx`, as stated at that site. Kept out of `step`, whose frame bounds the depth
+    /// normalised.
+    #[inline(never)]
+    fn sited_step(&mut self, kind: &Kind, ty: Ty, cx: &Cx) -> Result<Val, Cause> {
+        let sited = cx.within.site.and_then(|s| kind.sited(s));
+        self.at_step(sited.as_ref().unwrap_or(kind), ty, cx)
+    }
+
     /// Normalise an `at` block, its derefs as the entry of an `at` body states.
     fn at_step(&mut self, kind: &Kind, ty: Ty, cx: &Cx) -> Result<Val, Cause> {
         let (unchecked, root) = (self.unchecked, self.root);
@@ -475,7 +498,7 @@ impl<'a> Normaliser<'a> {
     /// Returns a new output variable for binder `v` of `cx`'s arena.
     fn fresh(&mut self, v: Var, cx: &Cx) -> Var {
         let info = self.src[cx.arena].var_info(v);
-        self.out.var(&info.name, info.ty.subst(&cx.targs))
+        self.out.var(&info.name, info.ty.subst(&cx.within.targs))
     }
 
     /// Returns the output variable standing for free variable `v` of `arena`.
@@ -664,6 +687,7 @@ impl<'a> Normaliser<'a> {
     }
 
     /// Returns the memo key of `t` in `cx`, or `None` when a free variable of `t` is bound to a function.
+    /// The key leaves out the site of `cx`: a body reused from the memo keeps its first site.
     fn key(&mut self, t: Tm, cx: &Cx) -> Option<MemoKey> {
         let fv = self.free_vars(cx.arena, t);
         let mut vals = Vec::with_capacity(fv.len());
@@ -674,7 +698,7 @@ impl<'a> Normaliser<'a> {
                 None => vals.push(None),
             }
         }
-        Some((cx.arena, t, cx.targs.to_vec(), vals))
+        Some((cx.arena, t, cx.within.targs.to_vec(), vals))
     }
 
     fn norm(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
@@ -724,8 +748,9 @@ impl<'a> Normaliser<'a> {
 
     fn step(&mut self, t: Tm, cx: &Cx) -> Result<Val, Cause> {
         let node = self.node(cx.arena, t);
-        let ty = node.ty.subst(&cx.targs);
-        match &node.kind {
+        let ty = node.ty.subst(&cx.within.targs);
+        let kind = &node.kind;
+        match kind {
             Kind::Var(v) => Ok(self.var_val(*v, cx)),
             Kind::Deref {
                 key,
@@ -746,7 +771,7 @@ impl<'a> Normaliser<'a> {
             | Kind::EmptySet
             | Kind::Fresh(..)
             | Kind::Unreachable
-            | Kind::Skip => Ok(self.kept(node.kind.clone(), &ty)),
+            | Kind::Skip => Ok(self.kept(kind.clone(), &ty)),
             Kind::Field(x, l) => self.field_step(t, *x, l, &ty, cx),
             Kind::Case { scrutinee, arms } => self.case_step(*scrutinee, arms, ty, cx),
             Kind::If(..) | Kind::Let(..) | Kind::LetBang(..) | Kind::Block(..) => self.spine(t, cx),
@@ -760,7 +785,8 @@ impl<'a> Normaliser<'a> {
                 func,
                 type_args,
                 args,
-            } => self.call_step(*func, type_args, args, &ty, cx),
+                site,
+            } => self.call_step(*func, *site, type_args, args, &ty, cx),
             Kind::For(v, s, b) => {
                 let s = self.tm(*s, cx)?;
                 Ok(Val::Tm(self.for_over(*v, s, *b, cx, &ty)?))
@@ -778,11 +804,14 @@ impl<'a> Normaliser<'a> {
                 var,
                 source,
             } => self.top_step(*count, keys, *var, *source, ty, cx),
-            Kind::Present { .. } => self.present_step(&node.kind, ty, cx),
-            Kind::At { .. } => self.at_step(&node.kind, ty, cx),
+            Kind::Present { .. } => self.present_step(kind, ty, cx),
+            Kind::At { pins: Some(_), .. } if cx.within.site.is_some() => {
+                self.sited_step(kind, ty, cx)
+            }
+            Kind::At { .. } => self.at_step(kind, ty, cx),
             Kind::Fix(binds, body) => self.fix_step(binds, *body, ty, cx),
             Kind::Replace(r, rows, f) => self.replace_step(*r, *rows, *f, cx),
-            Kind::Upsert { .. } => self.upsert_step(&node.kind, cx),
+            Kind::Upsert { .. } => self.upsert_step(kind, cx),
             Kind::Prim(..)
             | Kind::Record(_)
             | Kind::Ctor { .. }
@@ -804,7 +833,7 @@ impl<'a> Normaliser<'a> {
             | Kind::Par(_)
             | Kind::Fail(_)
             | Kind::Transact(..)
-            | Kind::Placeholder { .. } => self.congruent(&node.kind, ty, cx),
+            | Kind::Placeholder { .. } => self.congruent(kind, ty, cx),
         }
     }
 
@@ -833,7 +862,7 @@ impl<'a> Normaliser<'a> {
                     wraps.push(Wrap::Memo(k));
                 }
             }
-            let ty = node.ty.subst(&cx.targs);
+            let ty = node.ty.subst(&cx.within.targs);
             match &node.kind {
                 Kind::If(c, a, b) => {
                     let c = self.tm(*c, &cx)?;
@@ -1045,15 +1074,20 @@ impl<'a> Normaliser<'a> {
         self.then(f, Then::Apply(a, ty))
     }
 
+    /// Normalise a call of `func` written at `site`, inlining a function of the program.
     fn call_step(
         &mut self,
         func: FnId,
+        site: Site,
         type_args: &[Ty],
         args: &[Tm],
         ty: &Ty,
         cx: &Cx,
     ) -> Result<Val, Cause> {
-        let type_args: Vec<Ty> = type_args.iter().map(|t| t.subst(&cx.targs)).collect();
+        let type_args: Vec<Ty> = type_args
+            .iter()
+            .map(|t| t.subst(&cx.within.targs))
+            .collect();
         let mut vals = Vec::with_capacity(args.len());
         for a in args {
             vals.push(self.norm(*a, cx)?);
@@ -1067,6 +1101,7 @@ impl<'a> Normaliser<'a> {
                 func,
                 type_args,
                 args,
+                site,
             };
             return Ok(Val::Tm(self.b().kept(call, ty)));
         };
@@ -1075,7 +1110,8 @@ impl<'a> Normaliser<'a> {
             vals.push(Val::Tm(unit));
         }
         let mut fty = self.node(FNS, lam).ty.subst(&type_args);
-        let mut f = self.norm(lam, &Cx::new(FNS, type_args))?;
+        let within = Cx::within(FNS, type_args, cx.within.site.or(Some(site)));
+        let mut f = self.norm(lam, &within)?;
         for a in vals {
             let Ty::Fn(_, r) = fty else {
                 return Err(Cause::Stuck(
@@ -1170,7 +1206,7 @@ impl<'a> Normaliser<'a> {
 
     fn replace_step(&mut self, r: RelId, rows: Tm, f: Tm, cx: &Cx) -> Result<Val, Cause> {
         let rows = self.tm(rows, cx)?;
-        let fty = self.node(cx.arena, f).ty.subst(&cx.targs);
+        let fty = self.node(cx.arena, f).ty.subst(&cx.within.targs);
         let f = self.norm(f, cx)?;
         let f = self.eta(f, fty)?;
         Ok(Val::Tm(self.b().replace(r, rows, f)))

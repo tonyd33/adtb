@@ -569,6 +569,7 @@ impl Validator<'_> {
                 func,
                 type_args,
                 args,
+                ..
             } => self.call(*func, type_args, args, ty),
             Kind::Caller => {
                 let principal = Ty::Data {

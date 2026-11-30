@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use adtb_lang::ast::BundleHeader;
 use adtb_lang::kernel::{Kind, Prim, Terms};
+use adtb_lang::span::{Diag, Span};
 
 use crate::catalog::{self, Hash, VersionHash};
 
@@ -55,44 +57,99 @@ impl Hashes {
     }
 }
 
+/// Where the refusal of a version terms state is placed.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Placing<'a> {
+    /// At each version, in the text the terms were checked from.
+    Stated(&'a str),
+    /// At the span of the text given, for terms checked from text the engine wrote for what
+    /// that text states there.
+    At(&'a str, Span),
+}
+
 /// Refuse a version an `at` block or a file scan of `terms` states without its hash, past the
 /// log, or with a hash other than the log's, read from `hash`, the hash of the version the
-/// database is at.
-pub(super) fn held(terms: &Terms, hash: &Hashes) -> Result<(), Error> {
+/// database is at, at the line and column `placing` gives.
+pub(super) fn held(terms: &Terms, hash: &Hashes, placing: Placing<'_>) -> Result<(), Error> {
     for node in terms.iter() {
         let (what, v) = match &node.kind {
             Kind::At { pins: Some(v), .. } => ("an `at` block", v),
             Kind::Prim(Prim::ReadFile { pins: Some(v), .. }, _) => ("a file scan", v),
             _ => continue,
         };
+        let (src, at) = match placing {
+            Placing::Stated(src) => (src, v.site().span()),
+            Placing::At(src, at) => (src, at),
+        };
+        let refused = |d: Diag| Err(Error::diagnostic(d, src));
         let Some(stated) = v.hash() else {
-            return Err(Error::invalid(format!(
-                "{what} states its pinned version's hash"
-            )));
+            return refused(Diag::new(
+                at,
+                format!("{what} states its pinned version's hash"),
+            ));
         };
         let Some(logged) = hash.at(v.number())? else {
-            return Err(unheld(what, v.number(), hash.version()));
+            return refused(unheld(at, what, v.number(), hash.version()));
         };
         if logged != *stated {
-            return Err(differs(what, v.number(), &hex(stated), &hex(&logged)));
+            return refused(differs(at, what, v.number(), &hex(stated), &hex(&logged)));
         }
     }
     Ok(())
 }
 
-/// Returns the refusal of `what` pinning version `v` with hash `stated`, which the log holds with
-/// hash `logged`.
-pub(super) fn differs(what: &str, v: u64, stated: &str, logged: &str) -> Error {
-    Error::invalid(format!(
-        "{what} pins version {v} with hash {stated}, and the log's version {v} has hash {logged}"
-    ))
+/// Returns the refusal of `what`, at `at`, pinning version `v` with hash `stated`, which the log
+/// holds with hash `logged`.
+pub(super) fn differs(at: Span, what: &str, v: u64, stated: &str, logged: &str) -> Diag {
+    Diag::new(
+        at,
+        format!(
+            "{what} pins version {v} with hash {stated}, and the log's version {v} has hash \
+             {logged}"
+        ),
+    )
 }
 
-/// Returns the refusal of `what` pinning version `v`, past the log's version `at`.
-pub(super) fn unheld(what: &str, v: u64, at: u64) -> Error {
-    Error::invalid(format!(
-        "{what} pins version {v}, which the log does not hold: it is at version {at}"
-    ))
+/// Returns the refusal of `what`, at `at`, pinning version `v`, past the log's version `now`.
+pub(super) fn unheld(at: Span, what: &str, v: u64, now: u64) -> Diag {
+    Diag::new(
+        at,
+        format!("{what} pins version {v}, which the log does not hold: it is at version {now}"),
+    )
+}
+
+/// Where a bundle file's header states the version it pins, and its catalog version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PinSites {
+    at: Span,
+    catalog: Option<(u64, Span)>,
+}
+
+impl PinSites {
+    pub(super) fn of(h: &BundleHeader) -> PinSites {
+        PinSites {
+            at: h.pins.span,
+            catalog: h.catalog.as_ref().map(|v| (v.number, v.span)),
+        }
+    }
+
+    /// Refuse a catalog version the header states, for bundle `name`.
+    pub(super) fn no_catalog(self, name: &str) -> Result<(), Diag> {
+        match self.catalog {
+            Some((v, at)) => Err(Diag::new(
+                at,
+                format!(
+                    "bundle {name} pins catalog version {v}, and this engine's catalog has no \
+                     versions"
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn at(self) -> Span {
+        self.at
+    }
 }
 
 /// Returns `bytes` as lowercase hex digits.

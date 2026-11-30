@@ -452,10 +452,12 @@ impl Checker<'_> {
                     func,
                     type_args,
                     args,
+                    site,
                 } => Kind::Call {
                     func: *func,
                     type_args: type_args.iter().map(|t| self.closed(t)).collect(),
                     args: args.clone(),
+                    site: *site,
                 },
                 Kind::Restrict(e, set) => {
                     let of = ty::elem(terms.ty(*e)).cloned().unwrap_or(Ty::Unit);

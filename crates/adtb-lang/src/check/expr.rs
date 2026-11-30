@@ -486,7 +486,7 @@ impl Checker<'_> {
             let a = self.var_tm(v);
             args.push(self.placed_as_is(a));
         }
-        let call = self.b().call(f, Vec::new(), args);
+        let call = self.b().call(f, Vec::new(), args, span);
         let result = def.result.clone();
         let tm = self.lams(vars, call, result);
         let ty = self.terms.ty(tm).clone();

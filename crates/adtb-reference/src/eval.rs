@@ -637,6 +637,7 @@ impl Run<'_, '_> {
                 func,
                 type_args,
                 args,
+                ..
             } => {
                 let vs = self.eval_all(h, args, env)?;
                 let targs: Vec<Ty> = type_args.iter().map(|a| a.subst(&h.targs)).collect();

@@ -19,7 +19,7 @@ use super::cause::Broken;
 use super::command;
 use super::error::Error;
 use super::server::Holds;
-use super::stated::{self, Hashes};
+use super::stated::{self, Hashes, Placing};
 
 /// The rows one item of ad hoc text returned, with their type.
 #[derive(Debug)]
@@ -97,6 +97,22 @@ pub(super) enum TextError {
     Other(Error),
 }
 
+/// Ad hoc text and the items parsed from it.
+pub(super) struct Parsed<'a> {
+    text: &'a str,
+    items: Vec<AdhocItem>,
+}
+
+impl Parsed<'_> {
+    pub(super) fn items(&self) -> &[AdhocItem] {
+        &self.items
+    }
+
+    pub(super) fn into_items(self) -> Vec<AdhocItem> {
+        self.items
+    }
+}
+
 /// The role a text was admitted for and the audit identity of the text.
 #[derive(Clone, Debug)]
 pub(super) struct Issuer {
@@ -119,42 +135,44 @@ impl Prepared {
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, Error> {
-        let items = Self::parsed(text)?;
-        Self::of_items(compiled, hash, bundles, &items, params, caller)
+        let parsed = Self::parsed(text)?;
+        Self::of_items(compiled, hash, bundles, &parsed, params, caller)
     }
 
     /// Returns the items of `text`, reading no schema.
-    pub fn parsed(text: &str) -> Result<Vec<AdhocItem>, Error> {
-        parse_adhoc(text, Options::default())
+    pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
+        let items = parse_adhoc(text, Options::default())
             .ok()
-            .map_err(|ds| Error::invalid(messages(ds.iter().map(|d| &d.message))))
+            .map_err(|ds| Error::invalid(messages(ds.iter().map(|d| &d.message))))?;
+        Ok(Parsed { text, items })
     }
 
-    /// Returns `items` checked as [`Prepared::new`] checks the text they were parsed from.
-    pub fn of_items(
+    /// Returns `parsed` checked as [`Prepared::new`] checks its text.
+    pub(super) fn of_items(
         compiled: &Compiled,
         hash: &Hashes,
         bundles: &Bundles,
-        items: &[AdhocItem],
+        parsed: &Parsed<'_>,
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, Error> {
-        Self::naming(compiled, hash, None, bundles, items, params, caller).map_err(|e| match e {
+        Self::naming(compiled, hash, None, bundles, parsed, params, caller).map_err(|e| match e {
             TextError::Checker(e) | TextError::Other(e) => e,
         })
     }
 
-    /// Returns `items` checked as [`Prepared::of_items`] does, its names finding only what `scope`
-    /// holds when given.
+    /// Returns `parsed` checked as [`Prepared::of_items`] does, its names finding only what
+    /// `scope` holds when given.
     pub(super) fn naming(
         compiled: &Compiled,
         hash: &Hashes,
         scope: Option<&Scope>,
         bundles: &Bundles,
-        items: &[AdhocItem],
+        parsed: &Parsed<'_>,
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, TextError> {
+        let items = parsed.items();
         if items.iter().any(|i| {
             !matches!(
                 i,
@@ -194,7 +212,8 @@ impl Prepared {
             .collect();
         let normal = norm::adhoc(compiled, &adhoc)
             .map_err(|e| TextError::Other(Error::not_normal(e, Broken::AdhocNotNormal)))?;
-        stated::held(normal.terms(), hash).map_err(TextError::Checker)?;
+        stated::held(normal.terms(), hash, Placing::Stated(parsed.text))
+            .map_err(TextError::Checker)?;
         let bound = params
             .iter()
             .filter_map(|(n, _, v)| normal.params().get(*n).map(|x| (*x, v.clone())))

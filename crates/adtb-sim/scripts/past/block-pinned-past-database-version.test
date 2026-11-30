@@ -8,5 +8,6 @@ log
   module stock
   rename field Item.Open.count to qty
 
-error Invalid { detail: "an `at` block pins version 3, which the log does not hold: it is at version 1" }
-  at commit $first pins 3 { from i in items select i.name }
+error Invalid { detail: "2:6: an `at` block pins version 3, which the log does not hold: it is at version 1" }
+  at commit $first
+  pins 3 { from i in items select i.name }

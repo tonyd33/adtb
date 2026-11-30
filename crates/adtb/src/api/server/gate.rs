@@ -61,7 +61,7 @@ impl<R: Runtime> RoleSession<R> {
         let entered = e.call()?;
         let e = &entered;
         let mut issuer = match &parsed {
-            Ok(items) => authority.admit_items(self, e, items, &names, &caller, &hash)?,
+            Ok(parsed) => authority.admit_items(self, e, parsed.items(), &names, &caller, &hash)?,
             Err(_) => None,
         };
         let held = (self.name != OWNER_ROLE)
@@ -101,7 +101,7 @@ impl<R: Runtime> RoleSession<R> {
             let err = Error::invalid(format!("parameter `{name}` has no type of the schema"));
             return Err(failed(&names_hash(&names), err));
         }
-        let args = match parsed.as_ref().ok().and_then(|items| passphrases(items)) {
+        let args = match parsed.as_ref().ok().and_then(|p| passphrases(p.items())) {
             Some(secret) => {
                 let typed: Vec<_> = params
                     .iter()
@@ -117,29 +117,29 @@ impl<R: Runtime> RoleSession<R> {
         };
         let capability_only = parsed
             .as_ref()
-            .is_ok_and(|items| items.iter().all(is_capability_command));
+            .is_ok_and(|p| p.items().iter().all(is_capability_command));
         let hides = unseen.is_some() && parsed.is_ok() && !capability_only;
         let scope = unseen.map(|h| {
             let commanded = match &parsed {
-                Ok(items) if capability_only => commanded(e.schema(), items),
+                Ok(p) if capability_only => commanded(e.schema(), p.items()),
                 _ => Vec::new(),
             };
             h.names.naming(commanded).scope(e.schema())
         });
         let checked = parsed
             .map_err(|err| TextError::Other(e.refusal().unwrap_or(err)))
-            .and_then(|items| {
+            .and_then(|parsed| {
                 let p = Prepared::naming(
                     &e.compiled,
                     &e.hash,
                     scope.as_ref(),
                     &e.explained(),
-                    &items,
+                    &parsed,
                     params,
                     caller.clone(),
                 )?;
                 let p = e.admit_text(Ok(p)).map_err(TextError::Other)?;
-                Ok((p, items))
+                Ok((p, parsed.into_items()))
             });
         let (p, items) = match checked {
             Ok(checked) => checked,

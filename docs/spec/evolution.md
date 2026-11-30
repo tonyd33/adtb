@@ -175,8 +175,11 @@ People are shown the hash truncated to its first 4 bytes in hex; the
 wire and every check carry all 32 bytes. Every place a version is
 stated for checking (a bundle header, a pinned past read, a migration
 set being applied) states both; the engine compares the hash, refuses
-a mismatch, and reports the position. Source text writes the hash as
-all 64 hex digits; a shorter hash is refused. Examples in this
+a mismatch, and reports the source position: the line and the column
+in the text sent where the version is stated, or where that text calls
+or names the schema function stating it, or imports it into a bundle,
+each counted from 1, the column in characters (Unicode scalar values). Source text writes the hash as all
+64 hex digits; a shorter hash is refused. Examples in this
 specification elide all but the first 4 bytes as `a91c...`.
 
 ### 2.2 Linear history

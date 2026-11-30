@@ -1,0 +1,4 @@
+seed 8
+use auth
+bundle web-1.0 pins 1 (0000000000000000000000000000000000000000000000000000000000000000) catalog 1 (0000000000000000000000000000000000000000000000000000000000000000) edition "2026-10" use names
+reopen refused RegistrationRefused { bundle: "web-1.0", reason: Rejected { reason: Invalid { detail: "1:98: bundle web-1.0 pins catalog version 1, and this engine's catalog has no versions" } } }

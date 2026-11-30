@@ -718,7 +718,7 @@ fn main() -> Result<(), adtb::Error> {
 ```
 
 ```text
-bundle shelter-1.1 is refused: bundle shelter-1.1 pins version 2 with hash 0000000000000000000000000000000000000000000000000000000000000000, and the log's version 2 has hash c2d244dc1b156f7f2e2cb7a03cd67d2c1aa27c156b88cde97567011c7fba4ad8
+bundle shelter-1.1 is refused: 1:25: bundle shelter-1.1 pins version 2 with hash 0000000000000000000000000000000000000000000000000000000000000000, and the log's version 2 has hash c2d244dc1b156f7f2e2cb7a03cd67d2c1aa27c156b88cde97567011c7fba4ad8
 host function shout is bound at another type
 the file is already open in this process
 ```

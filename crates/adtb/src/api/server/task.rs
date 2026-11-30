@@ -655,8 +655,8 @@ mod tests {
         let db = Database::open_in(rt, "readmit.adt", &log, &options).expect("open");
         let e = db.tested();
         let caller = e.principal(None).expect("principal");
-        let items = Prepared::parsed("verify").expect("parses");
-        let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)
+        let parsed = Prepared::parsed("verify").expect("parses");
+        let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &parsed, &[], caller)
             .expect("checks");
         let call = RoleCall {
             role: "w".to_owned(),

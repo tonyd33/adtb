@@ -90,12 +90,13 @@ impl Diag {
         }
     }
 
-    /// Returns the 1-based line and column of the start of the span.
+    /// Returns the 1-based line and column of the start of the span, the column counted in
+    /// characters (Unicode scalar values).
     pub fn line_col(&self, src: &str) -> (usize, usize) {
         let upto = &src[..(self.span.start as usize).min(src.len())];
         let line = upto.matches('\n').count() + 1;
-        let col = upto.rfind('\n').map_or(upto.len(), |i| upto.len() - i - 1) + 1;
-        (line, col)
+        let start = upto.rfind('\n').map_or(0, |i| i + 1);
+        (line, upto[start..].chars().count() + 1)
     }
 
     pub fn render(&self, src: &str) -> String {

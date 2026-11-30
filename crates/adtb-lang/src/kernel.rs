@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::schema::{Generator, Schema};
+use crate::span::Span;
 use crate::types::*;
 
 #[path = "kernel_build.rs"]
@@ -28,11 +29,38 @@ pub struct Tm(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Var(pub u32);
 
+/// Where a term was written in the text it was checked from. It takes no part in a term's
+/// equality or hash.
+#[derive(Clone, Copy, Debug)]
+pub struct Site(Span);
+
+impl Site {
+    pub fn span(self) -> Span {
+        self.0
+    }
+}
+
+impl PartialEq for Site {
+    fn eq(&self, _: &Site) -> bool {
+        true
+    }
+}
+
+impl Eq for Site {}
+
+impl std::hash::Hash for Site {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// A schema version a text states: its number and its hash, `None` where an example elides it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct StatedVersion {
+pub struct StatedVersion(Box<Stated>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Stated {
     number: u64,
-    hash: Option<Box<[u8; 32]>>,
+    hash: Option<[u8; 32]>,
+    site: Site,
 }
 
 impl StatedVersion {
@@ -43,20 +71,32 @@ impl StatedVersion {
             for (i, b) in bytes.iter_mut().enumerate() {
                 *b = u8::from_str_radix(&h[2 * i..2 * i + 2], 16).expect("a hash is hex digits");
             }
-            Box::new(bytes)
+            bytes
         });
-        StatedVersion {
+        StatedVersion(Box::new(Stated {
             number: v.number,
             hash,
-        }
+            site: Site(v.span),
+        }))
+    }
+
+    /// Returns the version stated at `site` in place of where it was read.
+    pub fn sited(&self, site: Site) -> StatedVersion {
+        StatedVersion(Box::new(Stated { site, ..*self.0 }))
     }
 
     pub fn number(&self) -> u64 {
-        self.number
+        self.0.number
     }
 
     pub fn hash(&self) -> Option<&[u8; 32]> {
-        self.hash.as_deref()
+        self.0.hash.as_ref()
+    }
+
+    /// Returns where the version was read, or where the text sent reaches the function stating
+    /// it: a call of the function, or where it is named as a value.
+    pub fn site(&self) -> Site {
+        self.0.site
     }
 }
 
@@ -200,6 +240,7 @@ pub enum Kind {
         func: FnId,
         type_args: Vec<Ty>,
         args: Vec<Tm>,
+        site: Site,
     },
     Caller,
     Key(Tm),
@@ -773,6 +814,24 @@ impl Kind {
         )
     }
 
+    /// Returns the kind with the version it states read at `site`, `None` when it states none.
+    pub fn sited(&self, site: Site) -> Option<Kind> {
+        Some(match self {
+            Kind::At {
+                instant,
+                point,
+                pins: Some(v),
+                body,
+            } => Kind::At {
+                instant: *instant,
+                point: *point,
+                pins: Some(v.sited(site)),
+                body: *body,
+            },
+            _ => return None,
+        })
+    }
+
     /// Returns the direct subterms, in evaluation order.
     pub fn children(&self) -> Vec<Tm> {
         match self {
@@ -1013,11 +1072,15 @@ impl Kind {
             Kind::Block(..) => Kind::Block(next(), next()),
             Kind::App(..) => Kind::App(next(), next()),
             Kind::Call {
-                func, type_args, ..
+                func,
+                type_args,
+                site,
+                ..
             } => Kind::Call {
                 func: *func,
                 type_args: type_args.clone(),
                 args: cs.to_vec(),
+                site: *site,
             },
             Kind::Agg { op, var, .. } => Kind::Agg {
                 op: *op,
@@ -1170,11 +1233,13 @@ pub fn alpha_equal_under(
                     func: f,
                     type_args: t,
                     args: a,
+                    ..
                 },
                 Kind::Call {
                     func: g,
                     type_args: u,
                     args: b,
+                    ..
                 },
             ) => {
                 f == g && a == b && t.len() == u.len() && t.iter().zip(&u).all(|(x, y)| x.alike(y))

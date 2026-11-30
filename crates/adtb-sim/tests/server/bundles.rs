@@ -316,7 +316,8 @@ fn an_open_under_a_whole_mark_refuses_a_registration_as_on_any_file() {
         let ahead = Error::Rejected {
             reason: RejectReason::Invalid {
                 detail:
-                    "bundle web-1.0 pins version 2, which the log does not hold: it is at version 1"
+                    "1:21: bundle web-1.0 pins version 2, which the log does not hold: it is at \
+                         version 1"
                         .into(),
             },
         };

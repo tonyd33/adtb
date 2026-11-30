@@ -10,6 +10,7 @@ use adtb_lang::check::Command;
 use adtb_lang::ids::{CatCtorId, engine_ctor as k};
 use adtb_lang::parse::reads_as_bundle_name;
 use adtb_lang::schema::Schema;
+use adtb_lang::span::Diag;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
@@ -55,12 +56,18 @@ pub(super) struct Header {
 }
 
 impl Header {
-    /// Returns the header `h` states, refusing a clause this engine does not run.
-    pub(super) fn of(h: &BundleHeader) -> Result<Header, Error> {
-        let hash =
-            h.pins.hash.as_ref().ok_or_else(|| {
-                Error::invalid("a bundle header states its pinned version's hash")
-            })?;
+    /// Returns the header `h` states, refusing a clause this engine does not run and a pinned
+    /// version with no hash at its line and column in `src`.
+    ///
+    /// Preconditions: `h` is the header of the bundle file `src`.
+    pub(super) fn of(h: &BundleHeader, src: &str) -> Result<Header, Error> {
+        let hash = h.pins.hash.as_ref().ok_or_else(|| {
+            let unhashed = Diag::new(
+                h.pins.span,
+                "a bundle header states its pinned version's hash",
+            );
+            Error::diagnostic(unhashed, src)
+        })?;
         let mut header = Header {
             name: format!("{}-{}", h.name.family, h.name.version),
             family: h.name.family.clone(),

@@ -83,9 +83,15 @@ impl<'a> SlotBuild<'a> {
         SlotBuild(b)
     }
 
-    pub(super) fn call(&mut self, f: FnId, type_args: Vec<Ty>, args: Vec<Placed>) -> Tm {
+    pub(super) fn call(
+        &mut self,
+        f: FnId,
+        type_args: Vec<Ty>,
+        args: Vec<Placed>,
+        span: Span,
+    ) -> Tm {
         let args = args.into_iter().map(Placed::tm).collect();
-        self.0.call(f, type_args, args)
+        self.0.call(f, type_args, args, span)
     }
 
     pub(super) fn ctor(&mut self, c: u32, fields: Vec<(String, Placed)>, ty: Ty) -> Tm {

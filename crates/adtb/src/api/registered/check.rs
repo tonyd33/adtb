@@ -17,7 +17,7 @@ use super::super::bundle::CallRow;
 use super::super::cause::Broken;
 use super::super::error::Error;
 use super::super::reads::Reads;
-use super::{Callable, Checked, Entry, Over, Registration, joined};
+use super::{Callable, Checked, Entry, EntryText, Over, Registration, joined};
 
 /// Check and normalise registration `r` over `over`.
 pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Error> {
@@ -53,7 +53,8 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
             .to_owned();
         (signature, format!("{}{functions}", spanned(&r.text, span)))
     };
-    let calls = signature::calls(compiled, &vis, &imports, &items).map_err(Error::diagnostic)?;
+    let calls = signature::calls(compiled, &vis, &imports, &items)
+        .map_err(|d| Error::diagnostics(vec![d]))?;
     let kind = super::root_kind(r.header());
     let mut entries = Vec::new();
     let mut source_reads = Reads::default();
@@ -95,7 +96,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         text: r.text.clone(),
         entries,
         source_reads,
-        header: r.header.clone(),
+        header: r.header().cloned(),
     })
 }
 
@@ -119,7 +120,7 @@ struct Binding {
 fn entry(
     name: &str,
     kind: Callable,
-    terms: Terms,
+    (terms, source): (Terms, EntryText),
     body: Tm,
     binding: Binding,
 ) -> Result<Entry, Error> {
@@ -135,6 +136,7 @@ fn entry(
             text: String::new(),
         },
         terms: Arc::new(terms),
+        source,
         body,
         params: binding.params,
         types: binding.types,
@@ -177,7 +179,7 @@ fn declared(
         unit,
     };
     let (terms, _, body) = n.into_parts();
-    entry(name, kind, terms, body, binding)
+    entry(name, kind, (terms, EntryText::File), body, binding)
 }
 
 /// Returns whether `t` writes and the `retry n` of the `transact` block it is.
@@ -236,7 +238,8 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
         unit: None,
     };
     let (terms, ..) = normal.into_parts();
-    let mut e = entry(&f.name.text, Callable::Fn, terms, body, binding)?;
+    let source = EntryText::Import(f.span());
+    let mut e = entry(&f.name.text, Callable::Fn, (terms, source), body, binding)?;
     e.row.signature = format!("({}) -> {}", shown.join(", "), schema.show_ty(&def.result));
     e.row.text = format!("import fn {written}");
     e.function = schema.ids().function_id(id).map(CatFunctionId::raw);

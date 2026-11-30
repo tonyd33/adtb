@@ -1,10 +1,11 @@
 use super::{
-    Agg, Conflict, Const, Kind, Prim, StatedVersion, Terms, Tm, Transition, TxnOptions, Var,
+    Agg, Conflict, Const, Kind, Prim, Site, StatedVersion, Terms, Tm, Transition, TxnOptions, Var,
 };
 use crate::check::prim_ty::{Bounds, prim_ty};
 use crate::check::sums::canonical;
 use crate::check::ty::{elem, held_fields, restrict};
 use crate::schema::{Generator, Schema};
+use crate::span::Span;
 use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty};
 
 /// Build kernel terms into one arena, typing each node from its children where its kind's rule
@@ -433,11 +434,13 @@ impl<'a> Build<'a> {
         self.typed(Kind::App(f, a))
     }
 
-    pub fn call(&mut self, func: FnId, type_args: Vec<Ty>, args: Vec<Tm>) -> Tm {
+    /// Returns the call of `func` written at `span`.
+    pub fn call(&mut self, func: FnId, type_args: Vec<Ty>, args: Vec<Tm>, span: Span) -> Tm {
         self.typed(Kind::Call {
             func,
             type_args,
             args,
+            site: Site(span),
         })
     }
 

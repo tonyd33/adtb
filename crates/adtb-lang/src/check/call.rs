@@ -584,7 +584,7 @@ impl Checker<'_> {
             type_args.push(t);
         }
         let result = def.result.subst(&type_args);
-        let mut o = Out::of(self.b().call(f, type_args, tms), result);
+        let mut o = Out::of(self.b().call(f, type_args, tms, span), result);
         o.rows = self.fn_rows[f.0 as usize];
         if o.rows.is_some() {
             o.provenance = Provenance::Snapshot;

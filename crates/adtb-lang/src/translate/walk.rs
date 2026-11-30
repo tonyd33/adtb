@@ -606,6 +606,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 func,
                 type_args,
                 args,
+                site,
             } => Kind::Call {
                 func: self.p.function(func).ok_or_else(|| {
                     refused(
@@ -627,6 +628,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                     .map(|t| self.ty(t))
                     .collect::<R<Vec<_>>>()?,
                 args,
+                site,
             },
             Kind::Agg {
                 op: Agg::User(a),

@@ -285,19 +285,16 @@ impl Error {
         })
     }
 
-    pub(super) fn diagnostic(diag: Diag) -> Error {
-        match diag.kind {
-            DiagKind::Invalid | DiagKind::PastLimits { .. } => Self::invalid(diag.message),
-            DiagKind::Denied => Self::rejected(RejectReason::Denied {
-                detail: diag.message,
-            }),
-            DiagKind::Internal => Self::internal(Broken::Diagnosed(diag.message)),
-            DiagKind::Poisoned => Self::internal(Broken::Diagnosed(
-                "a name a refused operator poisoned reached a report".to_string(),
-            )),
-        }
+    /// Returns the refusal of `diag`, its detail the line and column in `src` where it is and
+    /// its message.
+    ///
+    /// Preconditions: `diag`'s span is in `src`.
+    pub(super) fn diagnostic(diag: Diag, src: &str) -> Error {
+        let detail = diag.render(src);
+        Self::diagnosed(&diag.kind, detail)
     }
 
+    /// Returns the refusal of `diags` by their messages alone, with no position.
     pub(super) fn diagnostics(diags: Vec<Diag>) -> Error {
         let kind = if diags.iter().any(|diag| diag.kind == DiagKind::Internal) {
             DiagKind::Internal
@@ -306,15 +303,23 @@ impl Error {
         } else {
             DiagKind::Invalid
         };
-        Self::diagnostic(Diag {
-            kind,
-            span: adtb_lang::span::Span::default(),
-            message: diags
-                .into_iter()
-                .map(|diag| diag.message)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        })
+        let detail = diags
+            .into_iter()
+            .map(|diag| diag.message)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Self::diagnosed(&kind, detail)
+    }
+
+    fn diagnosed(kind: &DiagKind, detail: String) -> Error {
+        match kind {
+            DiagKind::Invalid | DiagKind::PastLimits { .. } => Self::invalid(detail),
+            DiagKind::Denied => Self::rejected(RejectReason::Denied { detail }),
+            DiagKind::Internal => Self::internal(Broken::Diagnosed(detail)),
+            DiagKind::Poisoned => Self::internal(Broken::Diagnosed(
+                "a name a refused operator poisoned reached a report".to_string(),
+            )),
+        }
     }
 
     pub(super) fn closed() -> Error {

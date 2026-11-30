@@ -192,6 +192,7 @@ impl Positions {
                 func,
                 type_args,
                 args,
+                site,
             } => Kind::Call {
                 func: *self.functions.get(func)?,
                 type_args: type_args
@@ -199,6 +200,7 @@ impl Positions {
                     .map(|t| self.ty(t))
                     .collect::<Option<_>>()?,
                 args: args.clone(),
+                site: *site,
             },
             Kind::Agg {
                 op: Agg::User(i),

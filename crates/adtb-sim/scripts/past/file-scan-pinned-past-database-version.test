@@ -8,5 +8,9 @@ log
   module stock
   rename field Item.Open.count to qty
 
-error Invalid { detail: "a file scan pins version 3, which the log does not hold: it is at version 1" }
+error Invalid { detail: "1:44: a file scan pins version 3, which the log does not hold: it is at version 1" }
   from r in read_csv("items.csv", Item) pins 3 select r.name
+
+# The column counts characters, not bytes.
+error Invalid { detail: "1:42: a file scan pins version 3, which the log does not hold: it is at version 1" }
+  from r in read_csv("ééé.csv", Item) pins 3 select r.name

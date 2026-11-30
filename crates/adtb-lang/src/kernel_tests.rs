@@ -230,6 +230,7 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
                 func: fx.f,
                 type_args: Vec::new(),
                 args: Vec::new(),
+                site: Site(Span::default()),
             };
             let t = terms.add(call, int());
             (t, Vec::new(), t)
@@ -538,6 +539,7 @@ fn kind_refusals() -> Vec<(&'static str, Build)> {
                     func: fx.f,
                     type_args: Vec::new(),
                     args: vec![w],
+                    site: Site(Span::default()),
                 };
                 let t = terms.add(call, int());
                 (t, Vec::new(), t)
@@ -1517,6 +1519,7 @@ fn validate_normal_refuses_each_term_the_normal_form_excludes() {
                 func: fx.f,
                 type_args: Vec::new(),
                 args: vec![c],
+                site: Site(Span::default()),
             };
             let t = terms.add(call, int());
             (t, Vec::new(), t)

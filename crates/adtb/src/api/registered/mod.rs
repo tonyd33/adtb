@@ -18,6 +18,7 @@ use adtb_lang::permission::{self, EffectiveGrants, Mode, Requirement, Requiremen
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::Schema;
 use adtb_lang::signature;
+use adtb_lang::span::Span;
 use adtb_lang::translate::{
     Pinned, Refused, Untranslatable, held_other_code, host_conflict, operator_text,
 };
@@ -37,7 +38,7 @@ use super::pinned;
 use super::reads::Reads;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
-use super::stated::{self, Hashes};
+use super::stated::{self, Hashes, PinSites, Placing};
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
@@ -52,7 +53,7 @@ use check::checked;
 pub struct Registration {
     name: String,
     text: String,
-    header: Option<Header>,
+    header: Option<(Header, PinSites)>,
 }
 
 impl Registration {
@@ -76,11 +77,11 @@ impl Registration {
         let file = parse_bundle(&text, Options::default())
             .ok()
             .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.message.as_str()))))?;
-        let header = Header::of(&file.header)?;
+        let header = Header::of(&file.header, &text)?;
         Ok(Registration {
             name: header.name.clone(),
             text,
-            header: Some(header),
+            header: Some((header, PinSites::of(&file.header))),
         })
     }
 
@@ -89,7 +90,7 @@ impl Registration {
     }
 
     pub(super) fn header(&self) -> Option<&Header> {
-        self.header.as_ref()
+        self.header.as_ref().map(|(h, _)| h)
     }
 
     /// Returns the imports and items of the registration's text.
@@ -134,6 +135,8 @@ struct Entry {
     name: String,
     kind: Callable,
     terms: Arc<Terms>,
+    /// The text `terms` were checked from.
+    source: EntryText,
     body: Tm,
     /// The variable each argument binds, in parameter order; `None` for an argument the body
     /// does not read.
@@ -157,6 +160,15 @@ struct Entry {
     function: Option<u64>,
     /// The `module::name` of the schema function an imported function calls.
     function_name: Option<String>,
+}
+
+/// The text a callable's terms were checked from.
+#[derive(Clone, Copy, Debug)]
+enum EntryText {
+    /// The registration's file.
+    File,
+    /// Text the engine wrote for the import at this span of the file.
+    Import(Span),
 }
 
 /// A callable translated to the version the database is at, its variables as [`Entry`]'s.
@@ -565,12 +577,12 @@ pub(super) fn registration(
     s: &Settings,
     pins: &mut Pins,
 ) -> Result<Checked, Error> {
-    let Some(h) = &r.header else {
+    let Some((h, at)) = &r.header else {
         let c = checked(over, r)?;
         pinned_within(&c, over)?;
         return Ok(c);
     };
-    let at_pin = pinned(over, h, pins)?;
+    let at_pin = pinned(over, (h, *at), &r.text, pins)?;
     let mut c = match &at_pin {
         Some(pin) => checked(&pin.over(), r),
         None => checked(over, r),
@@ -639,7 +651,11 @@ fn untranslatable(
 /// Refuse a callable of `c` stating a version past the log `over` reads or with another hash.
 fn pinned_within(c: &Checked, over: &Over<'_>) -> Result<(), Error> {
     for e in &c.entries {
-        stated::held(&e.terms, over.hash)?;
+        let placing = match e.source {
+            EntryText::File => Placing::Stated(&c.text),
+            EntryText::Import(at) => Placing::At(&c.text, at),
+        };
+        stated::held(&e.terms, over.hash, placing)?;
     }
     Ok(())
 }
@@ -658,10 +674,10 @@ pub(super) fn downgrade(
     };
     let version = catalog.source().version();
     for r in regs {
-        let Some(h) = r.header.as_ref().filter(|h| h.pins < version) else {
+        let Some((h, at)) = r.header.as_ref().filter(|(h, _)| h.pins < version) else {
             continue;
         };
-        let Ok(Some(pin)) = pinned(&now, h, &mut Pins::default()) else {
+        let Ok(Some(pin)) = pinned(&now, (h, *at), &r.text, &mut Pins::default()) else {
             continue;
         };
         let Ok(c) = checked(&pin.over(), r) else {
@@ -686,27 +702,36 @@ pub(super) struct Pins(BTreeMap<u64, Arc<Pin>>);
 
 /// Returns the version `h` pins, `None` for the version `now` is at. Refuses an edition the
 /// engine does not implement, a catalog pin, and a pinned version the log does not hold or holds
-/// with another hash.
-fn pinned(now: &Over<'_>, h: &Header, pins: &mut Pins) -> Result<Option<Arc<Pin>>, Error> {
+/// with another hash, at the line and column of the bundle file `src` where `sites` places it.
+///
+/// Preconditions: `h` and `sites` are of the header of `src`.
+fn pinned(
+    now: &Over<'_>,
+    (h, sites): (&Header, PinSites),
+    src: &str,
+    pins: &mut Pins,
+) -> Result<Option<Arc<Pin>>, Error> {
     if h.edition != EDITION {
         return Err(Error::rejected(RejectReason::UnknownEdition {
             edition: h.edition.clone(),
         }));
     }
-    if let Some(v) = h.catalog {
-        return Err(Error::invalid(format!(
-            "bundle {} pins catalog version {v}, and this engine's catalog has no versions",
-            h.name
-        )));
-    }
+    let refused = |d| Error::diagnostic(d, src);
+    sites.no_catalog(&h.name).map_err(refused)?;
     let at = now.source.version();
+    let what = format!("bundle {}", h.name);
     let hashed = |over: &Over<'_>| {
         let hash = stated::hex(&over.hash.get()?);
         if hash == h.hash {
             return Ok(());
         }
-        let what = format!("bundle {}", h.name);
-        Err(stated::differs(&what, h.pins, &h.hash, &hash))
+        Err(refused(stated::differs(
+            sites.at(),
+            &what,
+            h.pins,
+            &h.hash,
+            &hash,
+        )))
     };
     if h.pins == at {
         return hashed(now).map(|()| None);
@@ -715,7 +740,7 @@ fn pinned(now: &Over<'_>, h: &Header, pins: &mut Pins) -> Result<Option<Arc<Pin>
         return hashed(&pin.over()).map(|()| Some(pin.clone()));
     }
     let source = catalog::source_at(now.source, h.pins)
-        .ok_or_else(|| stated::unheld(&format!("bundle {}", h.name), h.pins, at))?;
+        .ok_or_else(|| refused(stated::unheld(sites.at(), &what, h.pins, at)))?;
     let compiled = source
         .check()
         .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.diag.message.as_str()))))?;
@@ -793,7 +818,7 @@ pub(super) fn readers(
     let mut pins = Pins::default();
     let compiled = catalog.compiled().clone();
     for r in regs {
-        let Some(h) = r.header.as_ref().filter(|h| live.contains(&h.name)) else {
+        let Some((h, at)) = r.header.as_ref().filter(|(h, _)| live.contains(&h.name)) else {
             continue;
         };
         let refused = |reason: Error| OpenError::RegistrationRefused {
@@ -805,7 +830,7 @@ pub(super) fn readers(
             compiled: &compiled,
             hash,
         };
-        let (c, source) = match pinned(&now, h, &mut pins).map_err(refused)? {
+        let (c, source) = match pinned(&now, (h, *at), &r.text, &mut pins).map_err(refused)? {
             Some(pin) => (checked(&pin.over(), r), pin.source.clone()),
             None => (checked(&now, r), catalog.source().clone()),
         };
@@ -989,8 +1014,11 @@ fn translations(
 /// Returns the bundle file `text` checked at the version it pins, whatever its state.
 pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
     let r = Registration::bundle(text)?;
-    let h = r.header().expect("a bundle's registration has a header");
-    match pinned(over, h, &mut Pins::default())? {
+    let (h, at) = r
+        .header
+        .as_ref()
+        .expect("a bundle's registration has a header");
+    match pinned(over, (h, *at), &r.text, &mut Pins::default())? {
         Some(pin) => checked(&pin.over(), &r),
         None => checked(over, &r),
     }
