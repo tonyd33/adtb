@@ -2,6 +2,7 @@
 //! result computed again.
 
 use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The share of hits checked: one in this many.
@@ -28,8 +29,9 @@ impl Sampler {
         }
     }
 
-    /// Count a hit on this thread. Returns whether to check it: the first hit of this cache on
-    /// the thread and every sixteenth after, and every hit inside [`checking_every_hit`].
+    /// Count a hit on this thread. Returns whether to check it: every hit inside
+    /// [`checking_every_hit`], and under the nextest profile `deep` the first hit of this cache
+    /// on the thread and every sixteenth after.
     pub(crate) fn due(&self) -> bool {
         let n = HITS.with(|h| {
             let mut h = h.borrow_mut();
@@ -39,7 +41,7 @@ impl Sampler {
             h[self.index] += 1;
             h[self.index] - 1
         });
-        let due = n.is_multiple_of(EVERY) || EVERY_HIT.with(Cell::get);
+        let due = EVERY_HIT.with(Cell::get) || (sampling() && n.is_multiple_of(EVERY));
         if due {
             self.checked.fetch_add(1, Ordering::Relaxed);
         }
@@ -66,6 +68,13 @@ pub static ENGINE_IDS: Sampler = Sampler::new(2);
 
 /// The uses of a logged migration's held replay.
 pub static REPLAYS: Sampler = Sampler::new(4);
+
+/// Returns whether the nextest profile `deep` runs this process, which samples hits outside
+/// [`checking_every_hit`].
+pub(crate) fn sampling() -> bool {
+    static DEEP: OnceLock<bool> = OnceLock::new();
+    *DEEP.get_or_init(|| std::env::var("NEXTEST_PROFILE").is_ok_and(|p| p == "deep"))
+}
 
 /// Run `f`, checking every hit this thread makes while it runs.
 pub fn checking_every_hit<T>(f: impl FnOnce() -> T) -> T {

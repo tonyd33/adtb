@@ -45,6 +45,7 @@ impl<S: AsCommitted> AsCommitted for &S {
 
 /// A schema and the program checked against it.
 #[derive(Debug)]
+#[cfg_attr(any(test, feature = "testing"), derive(PartialEq))]
 pub struct Compiled<S = Committed> {
     schema: Arc<S>,
     program: Arc<Program>,

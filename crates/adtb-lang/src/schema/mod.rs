@@ -58,7 +58,7 @@ pub(crate) use types::{
 };
 pub use types::{FnTypes, resolve_type};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ModuleDef {
     pub name: String,
     /// Whether the engine declares the module: the prelude, `catalog` or `sys`.
@@ -76,7 +76,7 @@ pub enum ValueDef {
     Aggregate(u32),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FieldDef {
     pub name: String,
     pub ty: Ty,
@@ -92,14 +92,14 @@ pub enum OnDelete {
     Retag(u32, Option<ast::RecordExpr>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CtorDef {
     pub name: String,
     pub fields: Vec<FieldDef>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TypeDefKind {
     /// A sum; a record is one with a single constructor named after the type.
     Sum {
@@ -113,7 +113,7 @@ pub enum TypeDefKind {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypeDef {
     /// The type's position among `SchemaDefs::types`.
     id: TypeId,
@@ -249,7 +249,7 @@ pub enum ScopePart {
     Set(usize),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IndexDef {
     pub fields: Vec<ast::Expr>,
     texts: Vec<String>,
@@ -271,14 +271,14 @@ impl IndexDef {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DefaultValue {
     Generate(Generator),
     Expr(Box<ast::Expr>),
 }
 
 /// The default of one field of a relation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DefaultDef {
     pub field: FieldRef,
     pub value: DefaultValue,
@@ -286,14 +286,14 @@ pub struct DefaultDef {
     pub written: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ComputedDef {
     pub name: String,
     pub ty: Ty,
     pub expr: ast::Expr,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NamedSet {
     pub name: String,
     pub ctors: CtorSet,
@@ -308,7 +308,7 @@ impl NamedSet {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RelationDef {
     pub name: String,
     pub module: ModuleId,
@@ -326,7 +326,7 @@ pub struct RelationDef {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FunctionDef {
     pub name: String,
     pub module: ModuleId,
@@ -340,7 +340,7 @@ pub struct FunctionDef {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConstraintDef {
     pub name: String,
     pub module: ModuleId,
@@ -348,7 +348,7 @@ pub struct ConstraintDef {
     pub file: FileId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CheckDef {
     pub name: String,
     pub module: ModuleId,
@@ -358,7 +358,7 @@ pub struct CheckDef {
     pub file: FileId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AggregateDef {
     pub name: String,
     pub module: ModuleId,
@@ -398,7 +398,7 @@ impl TypeName {
 }
 
 /// A schema's declarations, shared between its copies until one of them changes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Schema {
     defs: Arc<SchemaDefs>,
     ids: CatalogIds,
@@ -418,7 +418,7 @@ impl std::ops::Deref for Schema {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SchemaDefs {
     pub modules: Vec<ModuleDef>,
     pub types: Vec<TypeDef>,

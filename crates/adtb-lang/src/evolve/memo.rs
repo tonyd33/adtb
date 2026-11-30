@@ -27,11 +27,13 @@ pub(super) struct Prebuilt {
     checked: Arc<Mutex<VecDeque<Checked>>>,
 }
 
+type SchemaCheck = Result<Compiled<Schema>, Vec<FileDiag>>;
+
 /// The check of a build relabelled with catalog ids `ids` and write states `states`.
 struct Checked {
     ids: crate::ids::CatalogIds,
     states: schema::States,
-    result: Result<Compiled<Schema>, Vec<FileDiag>>,
+    result: SchemaCheck,
 }
 
 /// The most checks one build holds.
@@ -58,11 +60,7 @@ impl Prebuilt {
     /// - `schema` is this build's schema relabelled with write states `states`.
     /// - The run height `norm::set_run_height` sets, which no key holds, does not change while
     ///   the memo holding this build lives.
-    pub(super) fn checked(
-        &self,
-        schema: Schema,
-        states: &schema::States,
-    ) -> Result<Compiled<Schema>, Vec<FileDiag>> {
+    pub(super) fn checked(&self, schema: Schema, states: &schema::States) -> SchemaCheck {
         let held = {
             let mut held = self.checks();
             let at = held
@@ -78,8 +76,8 @@ impl Prebuilt {
             #[cfg(any(test, feature = "testing"))]
             if crate::sampled::CHECKS.due() {
                 assert_eq!(
-                    format!("{:?}", check::check_schema(schema)),
-                    format!("{result:?}"),
+                    sited(&check::check_schema(schema)),
+                    sited(&result),
                     "a held check equals the check of its schema"
                 );
             }
@@ -237,6 +235,15 @@ impl BuiltMemo {
     }
 }
 
+/// Returns `check` beside the sites of its terms, which its equality leaves out.
+#[cfg(any(test, feature = "testing"))]
+fn sited(check: &SchemaCheck) -> (&SchemaCheck, Option<Vec<Span>>) {
+    (
+        check,
+        check.as_ref().ok().map(|c| c.program().terms.sites()),
+    )
+}
+
 /// Panic unless `hit` is what a build of `inputs` gives with no memo.
 #[cfg(any(test, feature = "testing"))]
 fn same_as_uncached(inputs: &BuildInputs, hit: &Prebuilt) {
@@ -244,8 +251,8 @@ fn same_as_uncached(inputs: &BuildInputs, hit: &Prebuilt) {
         .build(&ParsedMemo::default())
         .expect("a build the memo holds builds");
     assert_eq!(
-        (format!("{:?}", uncached.schema), &uncached.files[..]),
-        (format!("{:?}", hit.schema), &hit.files[..]),
+        (&uncached.schema, &uncached.files[..]),
+        (&hit.schema, &hit.files[..]),
         "a memoised build equals an uncached one of its inputs {:?}",
         inputs.decls
     );

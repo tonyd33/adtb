@@ -1646,20 +1646,23 @@ fn shrink(seed: u64, failed: Failed) -> Failed {
 }
 
 /// Run the case of each of `seeds` on `workers` threads, each taking the next seed no thread has
-/// taken. Returns each seed with what its case reached and its first broken invariant, by seed.
+/// taken, checking every hit of the front end's memos. Returns each seed with what its case
+/// reached and its first broken invariant, by seed.
 fn run_all(seeds: &[u64], workers: usize, last: u64) -> Vec<(u64, Reached, Option<Failed>)> {
     let next = AtomicUsize::new(0);
     let mut ran: Vec<_> = std::thread::scope(|scope| {
         let pool: Vec<_> = (0..workers.min(seeds.len()))
             .map(|_| {
                 scope.spawn(|| {
-                    let mut ran = Vec::new();
-                    while let Some(&seed) = seeds.get(next.fetch_add(1, Relaxed)) {
-                        let mut reached = Reached::default();
-                        let failed = run(seed, &mut reached, last, None);
-                        ran.push((seed, reached, failed));
-                    }
-                    ran
+                    adtb_lang::sampled::checking_every_hit(|| {
+                        let mut ran = Vec::new();
+                        while let Some(&seed) = seeds.get(next.fetch_add(1, Relaxed)) {
+                            let mut reached = Reached::default();
+                            let failed = run(seed, &mut reached, last, None);
+                            ran.push((seed, reached, failed));
+                        }
+                        ran
+                    })
                 })
             })
             .collect();

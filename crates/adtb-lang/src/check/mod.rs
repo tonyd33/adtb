@@ -103,6 +103,7 @@ impl Out {
 
 /// The kernel terms of every body a schema declares.
 #[derive(Debug)]
+#[cfg_attr(any(test, feature = "testing"), derive(PartialEq))]
 pub struct Program {
     pub terms: Terms,
     /// Each function's term, a `Lam` over its parameters; `None` for Wasm and host functions.
@@ -159,6 +160,7 @@ impl Program {
 /// The parts of a user-defined aggregate: `init` a state, `step` a `Lam` over the state and an
 /// input, `merge` a `Lam` over two states, `finish` a `Lam` over a state.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(any(test, feature = "testing"), derive(PartialEq))]
 pub struct AggregateTerms {
     pub init: Tm,
     pub step: Tm,

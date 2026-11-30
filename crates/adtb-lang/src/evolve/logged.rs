@@ -87,8 +87,8 @@ impl Logged {
         #[cfg(any(test, feature = "testing"))]
         if crate::sampled::REPLAYS.due() {
             assert_eq!(
-                format!("{:?}", resolve()),
-                format!("{held:?}"),
+                resolve(),
+                *held,
                 "a held replay of migration {} equals the migration applied again",
                 self.number
             );

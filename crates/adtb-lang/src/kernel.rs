@@ -448,6 +448,21 @@ pub struct Terms {
 }
 
 impl Terms {
+    /// Returns where each term recording a site was written, in arena order: the sites that
+    /// take no part in a term's equality.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn sites(&self) -> Vec<Span> {
+        let pinned = |v: &Option<StatedVersion>| v.as_ref().map(|v| v.site().span());
+        self.nodes
+            .iter()
+            .filter_map(|n| match &n.kind {
+                Kind::Call { site, .. } => Some(site.span()),
+                Kind::At { pins, .. } | Kind::Prim(Prim::ReadFile { pins, .. }, _) => pinned(pins),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Returns whether `rows` names only `row`.
     fn targets(&self, rows: Tm, row: Var) -> bool {
         matches!(self.kind(rows), Kind::Singleton(x) if matches!(self.kind(*x), Kind::Var(v) if *v == row))
