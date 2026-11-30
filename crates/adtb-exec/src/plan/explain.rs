@@ -304,32 +304,26 @@ impl<'a> Describe<'a> {
     /// Returns the operators of `plan`.
     pub fn plan(&self, plan: &Plan) -> Described {
         let mut root = self.eval(plan, &plan.root)?;
-        root.reads = self.reads(&plan.reads(self.catalog));
+        root.reads = self.reads(&plan.reads(self.catalog))?;
         Ok(root)
     }
 
-    fn reads(&self, reads: &Reads) -> Vec<String> {
+    fn reads(&self, reads: &Reads) -> Result<Vec<String>, Unnamed> {
         let heaps = reads.heaps.iter().map(|h| self.heap(*h));
         heaps
             .chain(reads.indexes.iter().map(|i| self.index(*i)))
             .collect()
     }
 
-    fn heap(&self, h: HeapId) -> String {
-        match self.heaps.get(&h) {
-            Some((r, c)) => {
-                let rel = self.schema.relation(*r);
-                let ctor = &self.schema.ty(rel.elem_def).ctors()[*c as usize].name;
-                format!("{}.{ctor}", rel.name)
-            }
-            None => format!("heap {}", h.0),
-        }
+    fn heap(&self, h: HeapId) -> Result<String, Unnamed> {
+        let (r, c) = self.heaps.get(&h).ok_or(Unnamed::Heap(h))?;
+        let rel = self.schema.relation(*r);
+        let ctor = &self.schema.ty(rel.elem_def).ctors()[*c as usize].name;
+        Ok(format!("{}.{ctor}", rel.name))
     }
 
-    fn index(&self, i: IndexId) -> String {
-        let Some((r, k)) = self.indexes.get(&i) else {
-            return format!("index {}", i.0);
-        };
+    fn index(&self, i: IndexId) -> Result<String, Unnamed> {
+        let (r, k) = self.indexes.get(&i).ok_or(Unnamed::Index(i))?;
         let desc = &self.catalog.relation(*r).indexes[*k];
         let elements: Vec<String> = desc
             .elements
@@ -344,11 +338,11 @@ impl<'a> Describe<'a> {
         } else {
             ""
         };
-        format!(
+        Ok(format!(
             "{} ({}){served}",
             self.schema.relation(*r).name,
             elements.join(", ")
-        )
+        ))
     }
 
     /// Returns the catalog id and the name of constructor `c` of relation `r`'s sum; no id when the
@@ -382,12 +376,12 @@ impl<'a> Describe<'a> {
             }
             Eval::Try(e) => Node::new("Try", "", vec![self.eval(plan, e)?]),
             Eval::Lookup(l) => {
-                let mut n = Node::new("Lookup", self.index(l.index), Vec::new());
+                let mut n = Node::new("Lookup", self.index(l.index)?, Vec::new());
                 for (c, h) in &l.routes {
-                    let fetch = Node::new("Fetch", self.heap(*h), Vec::new());
+                    let fetch = Node::new("Fetch", self.heap(*h)?, Vec::new());
                     n.arms.push(arm(self.heap_ctor(*h, *c)?, fetch));
                 }
-                n.pruned = self.pruned(l.index, l.routes.iter().map(|(c, _)| *c));
+                n.pruned = self.pruned(l.index, l.routes.iter().map(|(c, _)| *c))?;
                 n
             }
             Eval::Query(q) => self.query(plan, q)?,
@@ -399,7 +393,7 @@ impl<'a> Describe<'a> {
                     None => point.to_string(),
                 };
                 let mut n = Node::new("Read the past", detail, vec![self.eval(plan, &a.body)?]);
-                n.reads = self.reads(&a.reads(self.catalog));
+                n.reads = self.reads(&a.reads(self.catalog))?;
                 n
             }
             Eval::Fix(f) => {
@@ -429,13 +423,15 @@ impl<'a> Describe<'a> {
 
     /// Returns the constructors of the relation of index `i` that no route of `routed` reads,
     /// pruned at compile time.
-    fn pruned(&self, i: IndexId, routed: impl Iterator<Item = u32>) -> Vec<Pruned> {
-        let Some((r, _)) = self.indexes.get(&i) else {
-            return Vec::new();
-        };
+    fn pruned(
+        &self,
+        i: IndexId,
+        routed: impl Iterator<Item = u32>,
+    ) -> Result<Vec<Pruned>, Unnamed> {
+        let (r, _) = self.indexes.get(&i).ok_or(Unnamed::Index(i))?;
         let routed: Vec<u32> = routed.collect();
         let rel = self.schema.relation(*r);
-        (0..self.schema.ty(rel.elem_def).ctors().len() as u32)
+        Ok((0..self.schema.ty(rel.elem_def).ctors().len() as u32)
             .filter(|c| !routed.contains(c))
             .map(|c| {
                 let (ctor, name) = self.rel_ctor(*r, c);
@@ -445,7 +441,7 @@ impl<'a> Describe<'a> {
                     at_start: false,
                 }
             })
-            .collect()
+            .collect())
     }
 
     fn query(&self, plan: &Plan, q: &Query) -> Described {
@@ -559,7 +555,7 @@ impl<'a> Describe<'a> {
     fn pipeline(&self, plan: &Plan, p: &Pipeline) -> Described {
         let source = match &p.source {
             Source::Unit => Node::new("One row", "", Vec::new()),
-            Source::Scan { heap, .. } => Node::new("Scan", self.heap(*heap), Vec::new()),
+            Source::Scan { heap, .. } => Node::new("Scan", self.heap(*heap)?, Vec::new()),
         };
         let mut chain = self.chain(plan, &p.chain)?;
         chain.insert(0, source);
@@ -610,20 +606,20 @@ impl<'a> Describe<'a> {
                         "Range probe",
                         format!(
                             "{}, {} equal, {}, {}",
-                            self.index(*index),
+                            self.index(*index)?,
                             keys(key.len()),
                             bound("lower", *lo),
                             bound("upper", *hi)
                         ),
                     ),
-                    _ => ("Probe", self.index(*index)),
+                    _ => ("Probe", self.index(*index)?),
                 };
                 let mut n = Node::new(kind, detail, Vec::new());
                 for r in routes {
                     n.arms
                         .push(arm(self.heap_ctor(r.heap, r.ctor)?, chained(&r.chain)?));
                 }
-                n.pruned = self.pruned(*index, routes.iter().map(|r| r.ctor));
+                n.pruned = self.pruned(*index, routes.iter().map(|r| r.ctor))?;
                 n
             }
         })
@@ -640,6 +636,8 @@ pub enum Unnamed {
     Ctor { ty: String, ctor: u32 },
     /// A heap no relation of the catalog has.
     Heap(HeapId),
+    /// An index no relation of the catalog has.
+    Index(IndexId),
 }
 
 impl std::fmt::Display for Unnamed {
@@ -647,6 +645,7 @@ impl std::fmt::Display for Unnamed {
         match self {
             Unnamed::Ctor { ty, ctor } => write!(f, "type {ty} has no constructor {ctor}"),
             Unnamed::Heap(h) => write!(f, "heap {} is no heap of a relation", h.0),
+            Unnamed::Index(i) => write!(f, "index {} is no index of a relation", i.0),
         }
     }
 }
