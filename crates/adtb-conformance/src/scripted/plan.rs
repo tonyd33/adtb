@@ -28,7 +28,7 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
     }
     unsound(&want, "").map_err(|(path, why)| at(format!("the expected `{path}` {why}")))?;
     let document = match (results.pop(), results.is_empty()) {
-        (Some((form, rows)), true) => field(&form, &rows, "document"),
+        (Some((_, form, rows)), true) => field(&form, &rows, "document"),
         _ => None,
     };
     let document = document.ok_or_else(|| at("the body has no one explain result".into()))?;
@@ -44,7 +44,7 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
 pub(super) fn text(step: &Step, mut results: Results) -> Result<(), Differs> {
     let at = |m: &str| Differs::at(step, m);
     let (document, text) = match (results.pop(), results.is_empty()) {
-        (Some((form, rows)), true) => {
+        (Some((_, form, rows)), true) => {
             (field(&form, &rows, "document"), field(&form, &rows, "text"))
         }
         _ => (None, None),

@@ -9,7 +9,7 @@ use adtb_lang::textual::{self, Form};
 use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
-use super::role::{Sent, collected};
+use super::role::{Sent, Typed, typed};
 use super::session::{Differs, compare, listed, refused};
 use super::{Class, Head, Step};
 
@@ -65,7 +65,7 @@ pub(super) fn texted(
     };
     Ok(match got {
         Err(e) => Sent::Refused(e),
-        Ok(results) => match results.into_iter().map(collected).collect() {
+        Ok(results) => match results.into_iter().map(typed).collect() {
             Err(e) => Sent::Failed(e),
             Ok(results) => Sent::Done(results),
         },
@@ -160,11 +160,11 @@ fn taken<'a>(
         .ok_or_else(|| Differs::at(step, format!("no transaction `{name}` is open")))
 }
 
-/// Returns the form and elements of the rows a call in a transaction returned, and whether they
-/// are the value of a registered transaction committing with it.
-pub(super) fn pending(got: InTxn) -> Result<(bool, (Form, Vec<Value>)), Error> {
+/// Returns the type of the elements, form and elements of the rows a call in a transaction
+/// returned, and whether they are the value of a registered transaction committing with it.
+pub(super) fn pending(got: InTxn) -> Result<(bool, Typed), Error> {
     match got {
-        InTxn::Rows(rows) => collected(rows).map(|r| (false, r)),
-        InTxn::Pending(rows) => collected(rows).map(|r| (true, r)),
+        InTxn::Rows(rows) => typed(rows).map(|r| (false, r)),
+        InTxn::Pending(rows) => typed(rows).map(|r| (true, r)),
     }
 }

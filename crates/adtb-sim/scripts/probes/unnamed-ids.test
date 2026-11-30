@@ -1,0 +1,71 @@
+# A number in finding text after a phrase naming a heap, store, index, tree or transaction that no
+# name is given for differs, as does a heap id written as a store and a store id written as a heap;
+# a text outside a finding, of a user type mirroring `sys::Finding` included, is not read.
+use pages
+
+migrate
+  module app
+  add type RunId = new I64
+  add type Finding { id: Key sys::verify_findings, run: RunId, at: Instant }
+    = Checksum { where: Text }
+    | StalePage { where: Text }
+    | Order { index: Key catalog::indexes, where: Text }
+    | Orphan { index: Key catalog::indexes, ctor: Key catalog::constructors, where: Text }
+    | Missing { relation: Key catalog::relations, ctor: Key catalog::constructors,
+                index: Key catalog::indexes, where: Text }
+    | Violation { constraint: Key catalog::constraints, witness: Text }
+    | Structure { where: Text }
+  add relation mirror : Finding key id
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "heap 5" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "heap 5" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "large-value store 6" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "large-value store 6" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "index 999999999" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "index 999999999" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "tree 8" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "tree 8" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "running 9" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "running 9" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "heap 1073741824" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "heap 1073741824" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "large-value store 1073742070" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "large-value store 1073742070" }
+
+command
+  "page 3 of width 9, homepage 3, running 9"
+----
+"page 3 of width 9, homepage 3, running 9"
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select app::Finding.Structure { id: sys::verify_findings.key(1), run: app::RunId(1), at: at, where: "page 3 of width 9" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "page 3 of width 9" }

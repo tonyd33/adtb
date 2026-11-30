@@ -7,4 +7,4 @@ scribble large app::notes Note
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "large app::notes Note: large-value store 1073741824: chunk 0 names unreserved writer 1025" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "large app::notes Note: the large-value store: chunk 0 names unreserved writer the first id past the reservation" }

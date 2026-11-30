@@ -1,7 +1,6 @@
 //! Faults a script plants on the device and the engine, restores of a dump or backup, and probes
 //! of the marks, the damage records and the device's files.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -10,8 +9,10 @@ use adtb::testing::{Damage, LogFinding, LogProblem, Object, Pid, Plant, Quaranti
 use adtb::{ArchiveTarget, Database, OpenOptions, Position, RestorePoint, restore_report_in};
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
+use super::pages::{self, Names};
+use super::role::Sent;
 use super::session::{Differs, refused};
-use super::{Head, Step, pages};
+use super::{Head, Step};
 
 /// The byte of a page a flip inverts, inside its body.
 const FLIPPED: usize = 300;
@@ -402,16 +403,16 @@ pub(super) struct State {
 /// The file each open opens and what the script names its pages.
 struct Opened {
     file: String,
-    /// The name of each page of `file` a fault named or allocated, by page, to print damage
-    /// records and findings by.
-    roles: BTreeMap<Pid, String>,
+    /// The names of the pages of `file` and the transaction ids the faults named, to print
+    /// damage records and findings by.
+    names: Names,
 }
 
 impl Opened {
     fn new(file: &str) -> Opened {
         Opened {
             file: file.to_owned(),
-            roles: BTreeMap::new(),
+            names: Names::default(),
         }
     }
 }
@@ -463,26 +464,25 @@ impl State {
                 .map_err(|e| failed("the row is not restamped", &e)),
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.opened.roles.insert(pid, page.to_string());
+                self.opened.names.name_page(pid, page.to_string());
                 self.fault(rt, t, step, *fault, pid)
                     .map_err(|e| failed("the fault is not planted", &e))
             }
             Head::Edit { edit, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
-                self.opened.roles.insert(pid, page.to_string());
+                self.opened.names.name_page(pid, page.to_string());
                 match edit {
                     Edit::Scribble => {
-                        let named = pages::scribble(t, page, pid, &step.body)
+                        pages::scribble(t, page, pid, &step.body, &mut self.opened.names)
                             .map_err(|e| Differs::at(step, e))?;
-                        self.opened.roles.extend(named);
                     }
                     Edit::Leak => {
                         let leaked = t
                             .leak(pid)
                             .map_err(|e| failed("no page is allocated", &e))?;
                         self.opened
-                            .roles
-                            .insert(leaked, format!("a page leaked beside {page}"));
+                            .names
+                            .name_page(leaked, format!("a page leaked beside {page}"));
                     }
                 }
                 Ok(())
@@ -495,7 +495,10 @@ impl State {
                 self.crashing = Some(step.clone());
                 Ok(())
             }
-            Head::Probe(probed) => probe_rows(step, self.probe(rt, t, probed)),
+            Head::Probe(probed) => {
+                let got = self.probe(rt, db, probed);
+                probe_rows(step, got.map_err(|e| Differs::at(step, e))?)
+            }
             _ => unreachable!("state runs only marks, restamps, faults, edits, crashes and probes"),
         }
     }
@@ -589,8 +592,14 @@ impl State {
             .collect()
     }
 
-    fn probe(&self, rt: &SimRuntime, t: Testing<'_, SimRuntime>, probed: &Probed) -> Vec<String> {
-        match probed {
+    fn probe(
+        &self,
+        rt: &SimRuntime,
+        db: &Database<SimRuntime>,
+        probed: &Probed,
+    ) -> Result<Vec<String>, String> {
+        let t = db.testing();
+        Ok(match probed {
             Probed::Marks => {
                 let mut names: Vec<String> = t
                     .probe()
@@ -618,7 +627,7 @@ impl State {
                 out
             }
             Probed::Files(prefix) => files(rt, prefix),
-            Probed::Holding => pages::held(t, &self.opened.roles),
+            Probed::Holding => pages::held(t, &self.opened.names.seen(db))?,
             Probed::Catalog(engine) => t
                 .catalog(*engine)
                 .unwrap_or_else(|e| vec![format!("the catalog is not read: {e:?}")]),
@@ -627,12 +636,27 @@ impl State {
                 ctor,
                 pages,
             } => pages::laid(t, relation, ctor, *pages),
+        })
+    }
+
+    /// Returns `sent` with the text of each row written as `probe holding verify` writes it.
+    pub(super) fn renamed(&self, db: &Database<SimRuntime>, sent: Sent) -> Result<Sent, String> {
+        let Sent::Done(results) = sent else {
+            return Ok(sent);
+        };
+        let seen = self.opened.names.seen(db);
+        let mut out = Vec::new();
+        for (ty, form, rows) in results {
+            let rows = rows.into_iter().map(|v| seen.value(v, &ty, &form));
+            let rows = rows.collect::<Result<_, _>>()?;
+            out.push((ty, form, rows));
         }
+        Ok(Sent::Done(out))
     }
 
     /// Returns the role a fault named `pid` by.
     fn role(&self, pid: Pid) -> String {
-        pages::role(&self.opened.roles, pid)
+        self.opened.names.role(pid)
     }
 
     /// Returns the problem of `finding`, a page it names by its role.

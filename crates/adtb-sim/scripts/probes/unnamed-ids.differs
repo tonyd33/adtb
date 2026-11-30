@@ -1,0 +1,7 @@
+scripts/probes/unnamed-ids.test:20: `heap 5` names nothing the script names
+scripts/probes/unnamed-ids.test:26: `large-value store 6` names nothing the script names
+scripts/probes/unnamed-ids.test:32: `index 999999999` names nothing the script names
+scripts/probes/unnamed-ids.test:38: `tree 8` names nothing the script names
+scripts/probes/unnamed-ids.test:44: `running 9` names nothing the script names
+scripts/probes/unnamed-ids.test:50: `heap 1073741824` names nothing the script names
+scripts/probes/unnamed-ids.test:56: `large-value store 1073742070` names nothing the script names

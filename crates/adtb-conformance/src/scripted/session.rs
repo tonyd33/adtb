@@ -623,12 +623,17 @@ impl Script {
             {
                 role::sent_step(step, txn::texted(db, txns, step)?)
             }
-            Head::Command { .. }
-            | Head::Adhoc(_)
-            | Head::Fatal(_)
-            | Head::Retry(_)
-            | Head::Plan
-            | Head::ProbePlan => role::sent_step(step, txn::texted(db, txns, step)?),
+            Head::Command { .. } => {
+                let got = txn::texted(db, txns, step)?;
+                let got = self
+                    .faults
+                    .renamed(db, got)
+                    .map_err(|e| Differs::at(step, e))?;
+                role::sent_step(step, got)
+            }
+            Head::Adhoc(_) | Head::Fatal(_) | Head::Retry(_) | Head::Plan | Head::ProbePlan => {
+                role::sent_step(step, txn::texted(db, txns, step)?)
+            }
             Head::Mark(_)
             | Head::Restamp { .. }
             | Head::Fault { .. }

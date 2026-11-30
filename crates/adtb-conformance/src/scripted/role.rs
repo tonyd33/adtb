@@ -13,6 +13,7 @@ use adtb::{
     OpenOptions, Pins, Registered, RoleBinding, Task, TaskOptions, TxnCallOptions, Value,
 };
 use adtb_lang::textual::Form;
+use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
 use super::plan;
@@ -91,8 +92,8 @@ pub(super) fn called(
             .map(|(committed, r)| (committed, vec![r])),
         (Handle::Role(_), Some(_)) => unreachable!("a role calls in no transaction"),
         (Handle::Owner(reg), None) => reg.call(ordinal, &args, &opts.call).and_then(|c| match c {
-            Called::Rows(rows) => collected(rows).map(|r| (false, vec![r])),
-            Called::Committed(c) => collected(c.value).map(|r| (true, vec![r])),
+            Called::Rows(rows) => typed(rows).map(|r| (false, vec![r])),
+            Called::Committed(c) => typed(c.value).map(|r| (true, vec![r])),
         }),
         (Handle::Role(binding), None) => match binding.submit(ordinal, args, opts) {
             Err(e) => Err(e),
@@ -107,7 +108,7 @@ pub(super) fn called(
         Ok((false, _)) if *committed => Err(Differs::at(step, "the call commits nothing")),
         Ok((true, _)) if !*committed => Err(Differs::at(step, "the call commits")),
         Ok((_, mut results)) => match (results.pop(), results.is_empty()) {
-            (Some((form, rows)), true) => Ok(Answer::Rows(form, rows)),
+            (Some((_, form, rows)), true) => Ok(Answer::Rows(form, rows)),
             _ => Err(Differs::at(step, "the call has other than one result")),
         },
     }
@@ -140,8 +141,18 @@ fn asserting(db: &Database<SimRuntime>, step: &Step) -> Result<TaskOptions, Diff
     })
 }
 
-/// The form and elements of each result of a task, in order.
-pub(super) type Results = Vec<(Form, Vec<Value>)>;
+/// The type of the elements, form and elements of one result of a call.
+pub(super) type Typed = (Ty, Form, Vec<Value>);
+
+/// Each result of a call, in order.
+pub(super) type Results = Vec<Typed>;
+
+/// Returns the type of the elements, form and elements of `rows`.
+pub(super) fn typed(rows: DynRows) -> Result<Typed, Error> {
+    let ty = rows.ty().clone();
+    let (form, rows) = collected(rows)?;
+    Ok((ty, form, rows))
+}
 
 /// Returns each result of `task` and how it completed, or its failure.
 fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completion), Error> {
@@ -154,11 +165,11 @@ fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completio
     loop {
         match task.observe(&waker) {
             Observation::Pending => rt.park(),
-            Observation::Layout(l) => results.push((l.form().clone(), Vec::new())),
+            Observation::Layout(l) => results.push((l.ty().clone(), l.form().clone(), Vec::new())),
             Observation::Batch(b) => {
                 let rows = b.rows().expect("a task submitted for rows has rows");
                 let result = results.last_mut().expect("a layout precedes each batch");
-                result.1.extend(rows.iter().cloned());
+                result.2.extend(rows.iter().cloned());
             }
             Observation::End => task.drained(),
             Observation::Done(Completion::Failed(e)) => return Err(e),
@@ -260,7 +271,7 @@ pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
         )),
         (Head::Query { rowsort } | Head::Command { rowsort }, Sent::Done(mut results)) => {
             match (results.pop(), results.is_empty()) {
-                (Some((form, rows)), true) => call_rows(step, &form, rows, *rowsort),
+                (Some((_, form, rows)), true) => call_rows(step, &form, rows, *rowsort),
                 _ => Err(Differs::at(step, "a query holds one statement")),
             }
         }

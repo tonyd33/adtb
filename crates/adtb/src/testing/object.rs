@@ -103,6 +103,11 @@ impl<'a, R: Runtime> Testing<'a, R> {
         w.index_named(relation, clause).map(Object::Index)
     }
 
+    /// Returns the clause of each index of relation `relation`, as the schema writes it.
+    pub fn index_clauses(self, relation: &str) -> Vec<String> {
+        self.db.tested_db().index_clauses(relation)
+    }
+
     /// Returns the history key index of relation `relation`, while history is kept.
     pub fn history_index(self, relation: &str) -> Option<Object> {
         let w = self.db.tested_db();

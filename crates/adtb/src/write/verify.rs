@@ -569,6 +569,14 @@ impl<R: Runtime> Database<R> {
         Some(r.ctors.iter().find(|c| c.name == ctor)?.heap)
     }
 
+    /// Returns the clause of each index of relation `relation`, by qualified name, as the schema
+    /// writes it.
+    pub(crate) fn index_clauses(&self, relation: &str) -> Vec<String> {
+        let r = self.rels.values().find(|r| r.qualified == relation);
+        let indexes = r.into_iter().flat_map(|r| &r.indexes);
+        indexes.map(|(_, ix)| ix.clause.clone()).collect()
+    }
+
     /// Returns relation `relation`, by qualified name.
     pub(crate) fn rel_named(&self, relation: &str) -> Option<RelId> {
         Some(self.rels.values().find(|r| r.qualified == relation)?.id)

@@ -151,8 +151,7 @@
 //!   PROBLEM is the variant of the log's problem, `Unlogged PAGE` naming its page. Neither names
 //!   a log position.
 //! - `probe holding verify`: the rows are those of the run of `verify` that holds the database,
-//!   as `adtb verify FILE` runs it, printed and sorted, each `page N` written as `probe damage`
-//!   names page N.
+//!   as `adtb verify FILE` runs it, printed, named as below and sorted.
 //! - `probe heap RELATION CTOR [pages]`: the rows are, for each position of the directory of the
 //!   heap of CTOR in order, `P: hole`, or `P: KIND format F, N slots` with `, flagged all
 //!   visible` when the page header says so and `, mapped all visible` when the visibility map
@@ -179,6 +178,19 @@
 //!   `another index`.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
 //!   path of each file on the device beginning with PREFIX, sorted.
+//!
+//! In each row of `probe holding verify` and of `command` that is a value of `sys::Finding`, each
+//! text field but `witness` has the numbers after these phrases, each phrase starting a word and
+//! the number whole, written by name: after `page ` and `Pid(`, the page as `probe damage` names
+//! it; after `heap ` and `directory page of `, the heap of that id, `heap RELATION CTOR`,
+//! `history RELATION CTOR` or `the catalog's rows`; after `large-value store ` and `store `, the
+//! store of that id, `the large-value store`; after `index `, the index of that id, `index
+//! RELATION CLAUSE` or `history index RELATION`; after `unreserved deleter `, `unreserved
+//! inserter `, `unreserved writer `, `running ` and `ids from `, the transaction id a `scribble`
+//! wrote, `the first id past the reservation`. `heap `, `large-value store `, `store ` and
+//! `index ` are replaced with the name, the others kept before it. ` of width N` and ` and tuples
+//! from N` are dropped. A number after `tree `, or after any other phrase here with no name of
+//! that kind, differs. Every other value is compared as it is.
 //!
 //! An instant is compared by rank, not value: `tN` in a row or an expected error, outside a text
 //! literal, stands for the instant of rank N, in time order, among the distinct instants the run
