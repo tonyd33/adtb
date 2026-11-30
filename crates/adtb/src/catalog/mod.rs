@@ -117,9 +117,9 @@ pub(crate) use root::Changing;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use root::Unbegun;
 pub use rot::{Rot, detail};
-pub use rows::{ElementTexts, IndexSpec, Rows, indexed_fields, indexes};
 #[cfg(test)]
-pub use rows::{applied, declared};
+pub use rows::declared;
+pub use rows::{ElementTexts, IndexSpec, Rows, indexed_fields, indexes};
 pub use validate::Denial;
 
 use admit::{Admitted, Indexing};

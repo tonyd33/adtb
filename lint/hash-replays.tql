@@ -1,22 +1,42 @@
--- hash_replays: a call that computes a version's hash from the log, outside the functions named
--- for it. Every engine read takes the hash its row of `catalog::migrations` stores. The chain runs
--- in `version_hash` and `unchained`; verify compares the stored hashes with the log's in
--- `unchained`; an open compares a migration the file holds with the log's in `same_hash`; and a
--- unit test builds a migration row in `applied`.
+-- hash_replays: a call that computes a version's hash from the log, outside the function and file
+-- named for it. Every engine read takes the hash its row of `catalog::migrations` stores. The chain
+-- runs in `version_hash` and `unchained` of catalog/oplog.rs; verify compares the stored hashes
+-- with the log's in `unchained` of api/verify.rs; and an open compares a migration the file holds
+-- with the log's in `same_hash` of api/mod.rs. Test files are outside the row's file set.
+--
+-- hash_renames: a `use .. as` rename of `version_hash`, `chained_last`, `unchained` or `chain`,
+-- under which hash_replays does not see a call.
+--
+-- Not seen, left to review: a call written in a macro's arguments, a call outside a function item
+-- such as in a `static` initialiser, a call through a parenthesised callee, a function value or a
+-- function of another name that wraps one, and `chained` or `Log::chained`, which hash one
+-- migration's operators after a given hash.
 
 chainer = r"(^|::)(version_hash|chained_last|unchained|chain)$";
 
-owned f m = ((text f ~ r"(^|::)chain$") `and` (text m ~ r"^(version_hash|unchained)$"))
-  `or` ((text f ~ r"(^|::)unchained$") `and` (text m == "unchained"))
-  `or` ((text f ~ r"(^|::)chained_last$") `and` (text m == "same_hash"))
-  `or` ((text f ~ r"(^|::)version_hash$") `and` (text m == "applied"));
+in_file n p = case filename n of {
+  Just f -> f ~ p;
+  Nothing -> False;
+};
 
-main = do {
+owned c f m = ((text f ~ r"(^|::)chain$") `and` (text m ~ r"^(version_hash|unchained)$") `and` (in_file c r"(^|/)catalog/oplog\.rs$"))
+  `or` ((text f ~ r"(^|::)unchained$") `and` (text m == "unchained") `and` (in_file c r"(^|/)api/verify\.rs$"))
+  `or` ((text f ~ r"(^|::)chained_last$") `and` (text m == "same_hash") `and` (in_file c r"(^|/)api/mod\.rs$"));
+
+replays = do {
   d <- descendants_of_kind :function_item;
   m <- pure d | #name;
   c <- pure d | descendants_of_kind :call_expression;
   f <- pure c | #function;
   guard $ text f ~ chainer;
-  guard $ not (owned f m);
-  return c;
-} | arr range;
+  guard $ not (owned c f m);
+  return ("hash_replays", range c);
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)(version_hash|chained_last|unchained|chain)\s+as\s";
+  return ("hash_renames", range u);
+};
+
+main = replays `alt` renames;

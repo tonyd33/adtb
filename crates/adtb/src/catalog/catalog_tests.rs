@@ -1,9 +1,11 @@
+use adtb_lang::evolve::Source;
 use adtb_lang::ids::Stored;
+use adtb_lang::schema::Schema;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::root::{self, Changing, Root};
 use crate::catalog::transaction::Change;
-use crate::catalog::{Catalog, Error, KeptField, KeptRow, Snapshot, applied, declared};
+use crate::catalog::{Catalog, Error, KeptField, KeptRow, Snapshot, declared, oplog, rows};
 use crate::key::Value;
 use crate::mvcc::{CommitLog, Scope, Transactions, Xid};
 use crate::storage::{Damage, HEADER_LEN, Options, Pager, Pid, Quarantine};
@@ -93,6 +95,13 @@ fn migration_rows(
         .expect("the rows read");
     drop(hold);
     rows
+}
+
+/// Returns the row of `catalog::migrations` for the last migration of `source`, applied at
+/// `applied` microseconds since 1970-01-01T00:00:00Z, or no row if the log is empty.
+fn applied(schema: &Schema, source: &Source, applied: i64) -> rows::Rows {
+    let hash = oplog::version_hash(source).expect("the log resolves");
+    rows::applied_hash(schema, source, hash, applied)
 }
 
 /// Returns `rows` of `catalog::migrations` without their `applied` field, checking that it is

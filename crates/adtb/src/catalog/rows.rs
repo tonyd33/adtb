@@ -87,15 +87,15 @@ pub(super) fn objects(schema: &Schema, source: &Source, texts: &ElementTexts) ->
     b.rows
 }
 
-/// Returns the row of `catalog::migrations` for the last migration of `source`, applied at
-/// `applied` microseconds since 1970-01-01T00:00:00Z, or no row if the log is empty.
-#[cfg(test)]
-pub fn applied(schema: &Schema, source: &Source, applied: i64) -> Rows {
-    let hash = oplog::version_hash(source).expect("the log resolves");
-    applied_hash(schema, source, hash, applied)
-}
-
-fn applied_hash(schema: &Schema, source: &Source, hash: oplog::Hash, applied: i64) -> Rows {
+/// Returns the row of `catalog::migrations` for the last migration of `source`, whose hash is
+/// `hash`, applied at `applied` microseconds since 1970-01-01T00:00:00Z, or no row if the log is
+/// empty.
+pub(super) fn applied_hash(
+    schema: &Schema,
+    source: &Source,
+    hash: oplog::Hash,
+    applied: i64,
+) -> Rows {
     let mut rows = Rows::new();
     if let Some(m) = source.log().last() {
         let codec = Codec::<MigrationRow>::new(schema);

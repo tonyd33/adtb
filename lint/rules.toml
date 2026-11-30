@@ -294,7 +294,12 @@ exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
 [rule.rows.hash_replays]
 kind = "zero"
 why = "A version's hash computed from the log away from the functions named for it can disagree with the hash its `catalog::migrations` row stores."
-fix = "Read the stored hash; compute one only in `version_hash`, `unchained`, `same_hash` or `applied`; a new function that chains the log under another name does not count."
+fix = "Read the stored hash; compute one only in `version_hash` or `unchained` of catalog/oplog.rs, `unchained` of api/verify.rs or `same_hash` of api/mod.rs; a function of one of those names in another file, or a new function that chains the log under another name, does not count."
+
+[rule.rows.hash_renames]
+kind = "zero"
+why = "A call of a function that chains the log, under a `use .. as` rename, is one hash_replays does not see."
+fix = "Import the function under its own name, or by its module path; a type alias or a wrapping function in its place does not count."
 
 [[rule]]
 query = "catalog-transactions.tql"
