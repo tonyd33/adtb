@@ -15,11 +15,11 @@ use super::evidence::{Evidence, Judged, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
 use super::holding::{Holding, NO_HOLDER};
 use super::log::{Log, LogPin, Segments};
+use super::lsnmap::Mapped;
 use super::page::{self, FIRST_EDITABLE, HEADER_LEN};
 use super::pagetable::{DirtyTable, Logged};
 use super::quarantine::Marks;
 use super::record::{Edit, MapRoot, Record};
-use super::recovery::Replaying;
 use super::{Lsn, Pid, Position};
 use adtb_sys::{fatal::Stop, lock::Lock};
 
@@ -109,11 +109,10 @@ impl DerefMut for Evidential<'_> {
     }
 }
 
-/// The log lock's value: the log and the page LSN map root its records name, `None` while the
-/// file has no map.
+/// The log lock's value: the log and the page LSN map its records name.
 pub(super) struct Appended {
     log: Log,
-    map: Option<MapRoot>,
+    map: Mapped,
 }
 
 /// The log lock, held without the meta lock.
@@ -212,11 +211,7 @@ impl<'a, R: Runtime> Append<'a, R> {
         log.append(&record);
         m.table.logged(&self.witness, pid, lsn, kind);
         m.evidence.logged_page(&self.witness, pid, lsn, met);
-        if let Some(map) = map.as_mut()
-            && map.root == pid
-        {
-            map.lsn = lsn;
-        }
+        map.changed(pid, lsn);
         lsn
     }
 
@@ -239,7 +234,7 @@ impl<'a, R: Runtime> Append<'a, R> {
     /// Make the page `root`, at `lsn`, the map's root of `height` levels and log the record naming
     /// it. Returns the record's LSN.
     fn map_root(&mut self, root: Pid, lsn: Lsn, height: u32) -> Lsn {
-        self.log.map = Some(MapRoot { root, lsn, height });
+        self.log.map.rooted(MapRoot { root, lsn, height });
         self.log.log.append(&Record::MapRoot { root, height })
     }
 
@@ -309,7 +304,7 @@ impl<'a, R: Runtime> Append<'a, R> {
         let at = log.append(&Record::Checkpoint {
             redo,
             dirty,
-            map: *map,
+            map: map.root(),
         });
         let pinned = pin.then(|| LogPin::hold(self.pager, log, redo));
         let groups = self.pager.allocation().started();
@@ -885,7 +880,10 @@ impl<R: Runtime> Pager<R> {
             drivers: Drivers::default(),
             forcing: Lock::new(Forcing(())),
             header: Header::new(header, copy),
-            log: Lock::new(Appended { log, map: None }),
+            log: Lock::new(Appended {
+                log,
+                map: Mapped::default(),
+            }),
             log_holder: AtomicU64::new(NO_HOLDER),
             meta_holder: AtomicU64::new(NO_HOLDER),
             segments: Lock::new(segments),
@@ -1105,14 +1103,9 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
-    /// Returns the page LSN map's root, `None` while the file has no map.
-    pub(super) fn map_root(&self) -> Option<MapRoot> {
-        self.take_log(self.rt.current()).map
-    }
-
-    /// Make `map` the page LSN map's root, as recovery found it.
-    pub(super) fn recover_map_root(&self, _: &Replaying, map: Option<MapRoot>) {
-        self.take_log(self.rt.current()).map = map;
+    /// Run `f` on the page LSN map's root and pages, under the log lock.
+    pub(super) fn mapped<T>(&self, f: impl FnOnce(&mut Mapped) -> T) -> T {
+        f(&mut self.take_log(self.rt.current()).map)
     }
 
     /// Run `f` on the calling thread's I/O queue.

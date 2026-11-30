@@ -2,7 +2,7 @@
 //! tree of `height` levels. A leaf holds one LSN per page; an interior page holds, for each
 //! child, its pid and the least LSN it may have. A zero word holds nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::Runtime;
 
@@ -11,12 +11,43 @@ use super::error::Damage;
 use super::page::{self, HEADER_LEN, PageKind};
 use super::pager::{PageError, Pager};
 use super::record::{MapRoot, Record};
+use super::recovery::Replaying;
 use super::{Lsn, Pid};
 
 const FORMAT: u16 = 1;
 
 /// A visit of a map page: its pid, bytes, level and the first page it covers.
 type Visit<'v> = dyn FnMut(Pid, &[u8], u32, u64) + 'v;
+
+/// The page LSN map's root, `None` while the file has no map, and the pages known to be its own:
+/// the roots it had, each page the open's read of the map reached and each child those pages
+/// name, and each page made for it since.
+#[derive(Default)]
+pub(super) struct Mapped {
+    root: Option<MapRoot>,
+    pages: BTreeSet<Pid>,
+}
+
+impl Mapped {
+    pub(super) fn root(&self) -> Option<MapRoot> {
+        self.root
+    }
+
+    /// Make `root` the map's root, keeping its page as the map's.
+    pub(super) fn rooted(&mut self, root: MapRoot) {
+        self.pages.insert(root.root);
+        self.root = Some(root);
+    }
+
+    /// Make `lsn` the root's LSN when `pid` is the root.
+    pub(super) fn changed(&mut self, pid: Pid, lsn: Lsn) {
+        if let Some(map) = self.root.as_mut()
+            && map.root == pid
+        {
+            map.lsn = lsn;
+        }
+    }
+}
 
 fn word(page: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(
@@ -31,6 +62,19 @@ fn set_word(page: &mut [u8], i: usize, v: u64) {
 }
 
 impl<R: Runtime> Pager<R> {
+    /// Returns the page LSN map's root, `None` while the file has no map.
+    pub(super) fn map_root(&self) -> Option<MapRoot> {
+        self.mapped(|m| m.root)
+    }
+
+    /// Make `map` the page LSN map's root, as recovery found it.
+    pub(super) fn recover_map_root(&self, _: &Replaying, map: Option<MapRoot>) {
+        self.mapped(|m| match map {
+            Some(root) => m.rooted(root),
+            None => m.root = None,
+        });
+    }
+
     fn per_leaf(&self) -> u64 {
         ((self.page_size() - HEADER_LEN) / 8) as u64
     }
@@ -77,71 +121,59 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
-    /// Returns whether `pid` is a page of the map: its root, or a child a readable page of the
-    /// map names. A page below a refused one is not found.
+    /// Returns whether `pid` is a page of the map, as [`Mapped`] knows them, reading no page.
     pub(super) fn holds_map_page(&self, pid: Pid) -> bool {
-        let Some(m) = self.map_root() else {
-            return false;
-        };
-        let mut below = vec![(m.root, m.lsn, m.height)];
-        while let Some((at, expected, level)) = below.pop() {
-            if at == pid {
-                return true;
-            }
-            if level == 1 {
-                continue;
-            }
-            let Ok(page) = self.map_page(at, expected) else {
-                continue;
-            };
-            for slot in 0..self.fanout() as usize {
-                let child = Pid(word(&page, 2 * slot));
-                if child != Pid(0) {
-                    below.push((child, Lsn(word(&page, 2 * slot + 1)), level - 1));
-                }
-            }
-        }
-        false
+        self.mapped(|m| m.pages.contains(&pid))
     }
 
     /// Returns every page of the map. Fail with the first map page refused.
     pub fn map_pages(&self) -> Result<Vec<Pid>, PageError> {
         let mut out = Vec::new();
-        self.walk(&mut |pid, _, _, _| out.push(pid))?;
+        self.walk(false, &mut |pid, _, _, _| out.push(pid))?;
         Ok(out)
     }
 
-    /// Returns the map's entry of every page it covers, by pid, zero for none. Fail with the
-    /// first map page refused.
+    /// Returns the map's entry of every page it covers, by pid, zero for none, keeping each page
+    /// read and each child an interior page read names as the map's. Read on past a refused map
+    /// page to the rest of the map, failing with the first refused.
     pub(crate) fn map_entries(&self) -> Result<Vec<Lsn>, PageError> {
         let mut out = Vec::new();
+        let mut pages = BTreeSet::new();
         let per_leaf = self.per_leaf() as usize;
-        self.walk(&mut |_, page, level, base| {
-            if level == 1 {
+        let fanout = self.fanout() as usize;
+        let read = self.walk(true, &mut |pid, page, level, base| {
+            pages.insert(pid);
+            if level > 1 {
+                let children = (0..fanout).map(|slot| Pid(word(page, 2 * slot)));
+                pages.extend(children.filter(|&c| c != Pid(0)));
+            } else {
                 let base = base as usize;
                 out.resize(out.len().max(base + per_leaf), Lsn(0));
                 for i in 0..per_leaf {
                     out[base + i] = Lsn(word(page, i));
                 }
             }
-        })?;
-        Ok(out)
+        });
+        self.mapped(|m| m.pages.extend(pages));
+        read.map(|()| out)
     }
 
-    fn walk(&self, visit: &mut Visit<'_>) -> Result<(), PageError> {
+    /// Visit each page of the map, failing with the first map page refused. Go on past a refused
+    /// page to the rest of the map when `past`, else stop at it.
+    fn walk(&self, past: bool, visit: &mut Visit<'_>) -> Result<(), PageError> {
         let map = self.map_root();
         match map {
-            Some(m) => self.subtree(m.root, m.lsn, m.height, 0, visit),
+            Some(m) => self.subtree((m.root, m.lsn), m.height, 0, past, visit),
             None => Ok(()),
         }
     }
 
     fn subtree(
         &self,
-        pid: Pid,
-        expected: Lsn,
+        (pid, expected): (Pid, Lsn),
         level: u32,
         base: u64,
+        past: bool,
         visit: &mut Visit<'_>,
     ) -> Result<(), PageError> {
         let page = self.map_page(pid, expected)?;
@@ -150,14 +182,20 @@ impl<R: Runtime> Pager<R> {
             return Ok(());
         }
         let span = self.reach(level - 1);
+        let mut first = None;
         for slot in 0..self.fanout() as usize {
             let child = Pid(word(&page, 2 * slot));
             if child != Pid(0) {
                 let (lsn, at) = (Lsn(word(&page, 2 * slot + 1)), base + slot as u64 * span);
-                self.subtree(child, lsn, level - 1, at, visit)?;
+                if let Err(e) = self.subtree((child, lsn), level - 1, at, past, visit) {
+                    if !past {
+                        return Err(e);
+                    }
+                    first.get_or_insert(e);
+                }
             }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
     }
 
     /// Raise the map's entry of each page of `last` to its LSN, adding levels above the root
@@ -242,6 +280,7 @@ impl<R: Runtime> Pager<R> {
                 let mut new = self.reserve();
                 child = new.page(FORMAT, PageKind::LsnMap, 0)?;
                 self.update_with(new, &[pid, child], |p| set_word(p[0], 2 * slot, child.0))?;
+                self.mapped(|m| m.pages.insert(child));
             }
             let lsn = self.fold_into(child, below, level - 1, group)?;
             self.update(&[pid], |p| set_word(p[0], 2 * slot + 1, lsn.0))?;

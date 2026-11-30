@@ -305,6 +305,32 @@ fn a_damaged_map_page_met_in_session_is_recorded_unmarked_and_maps_to_the_databa
 }
 
 #[test]
+fn a_map_page_below_a_root_damaged_after_open_and_each_page_made_in_session_are_held_by_the_map() {
+    let (mut sim, _, root, leaf) = mapped();
+    session(&mut sim, |pager, _| {
+        pager.damage_tested(root, Damage::Checksum);
+        let recorded = Probe::of(pager).records().pages().clone();
+        for phase in [Phase::Opening, Phase::Running] {
+            let held = pager.holders_of(leaf, phase, |_| {});
+            assert_eq!(Some(BTreeSet::from([Holder::LsnMap])), held, "{phase:?}");
+        }
+        assert_eq!(&recorded, Probe::of(pager).records().pages());
+    });
+    let (mut sim, pages) = created(600);
+    recycled_across_a_boundary(&pages, &mut sim);
+    session(&mut sim, |pager, _| {
+        fill(pager, &pages[550..], 2 * SEGMENT);
+        pager.recycle_log();
+        let map = pager.map_pages().unwrap();
+        assert_eq!(3, map.len(), "a root of height 2 and two leaves: {map:?}");
+        for pid in map {
+            let held = pager.holders_of(pid, Phase::Running, |_| {});
+            assert_eq!(Some(BTreeSet::from([Holder::LsnMap])), held, "{pid:?}");
+        }
+    });
+}
+
+#[test]
 fn a_checksum_bad_map_page_quarantines_the_database_and_verify_reports_the_rest() {
     let (sim, pages, root, leaf) = mapped();
     let data = pages[3];

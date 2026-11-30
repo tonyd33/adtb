@@ -974,8 +974,10 @@ impl<R: Runtime> Pager<R> {
     ///   holder's damage marks nothing. One stopped by an I/O failure, or on a shape it could not
     ///   follow in all its tries, leaves the mapping incomplete.
     /// - An allocation bitmap page, the damage list's page, the marks page and a page of the page
-    ///   LSN map are held as such, with no walk. A map page below a refused one is not found as
-    ///   one.
+    ///   LSN map are held as such, with no walk and no page read. A map page is found as one
+    ///   when it was made in this open, or the open's read of the map, which goes on past a
+    ///   refused page to the rest of the map, reached it or a page naming it. A map page below a
+    ///   refused one at open is not found as one.
     /// - A page no walk holds is unreached, once every walk is complete.
     #[cfg(any(test, feature = "testing"))]
     pub fn holders_of(
