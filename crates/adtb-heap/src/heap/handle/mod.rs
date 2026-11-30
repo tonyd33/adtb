@@ -907,9 +907,14 @@ impl Heap {
     /// Returns whether the visibility map has the bit of page `pid` set: every version on it is
     /// visible to every snapshot.
     pub fn all_visible<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<bool, PageError> {
-        let mut stage = Stage::new();
-        let vm = self.vm(&mut stage, pager).map_err(unchanged)?;
-        vm.get(&mut stage, pager, pid).map_err(unchanged)
+        loop {
+            let mut stage = Stage::new();
+            let vm = self.vm(&mut stage, pager).map_err(unchanged)?;
+            match vm.get(&mut stage, pager, pid) {
+                Err(Refused::Gone) => {}
+                got => return got.map_err(unchanged),
+            }
+        }
     }
 
     /// Returns whether `tid` names a slot of this heap holding a version, a dead mark or a
@@ -1408,14 +1413,19 @@ impl Heap {
     pub fn check<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<(Pid, String)>, PageError> {
         let check = self.space.check(pager)?;
         let mut problems = check.problems;
-        let Some(vm) = self.space.vm(&mut Stage::new(), pager).map_err(unchanged)? else {
-            if !self.space.is_placeholder() {
-                problems.push((self.root(), "names no visibility map".into()));
+        let marked = loop {
+            let Some(vm) = self.space.vm(&mut Stage::new(), pager).map_err(unchanged)? else {
+                if !self.space.is_placeholder() {
+                    problems.push((self.root(), "names no visibility map".into()));
+                }
+                return Ok(problems);
+            };
+            match Vm::open(vm, self.id, self.space.root()).marked(pager) {
+                Err(Refused::Gone) => {}
+                marked => break marked.map_err(unchanged)?,
             }
-            return Ok(problems);
         };
-        let vm = Vm::open(vm, self.id, self.space.root());
-        let mut marked: BTreeSet<Pid> = vm.marked(pager)?.into_iter().collect();
+        let mut marked: BTreeSet<Pid> = marked.into_iter().collect();
         for (position, leaf) in check.leaves.into_iter().enumerate() {
             let Some((pid, cat)) = leaf else {
                 continue;

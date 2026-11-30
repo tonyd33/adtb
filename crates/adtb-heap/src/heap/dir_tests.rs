@@ -466,7 +466,7 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
     let (p, (id, root)) = (pager, (heaps[3].0.id().0, heaps[3].1));
     let named_by = heaps[3].0.root();
     let extended = on_thread(&rt, move || Vm::open(root, id, named_by).extend(&p, Pid(5)));
-    assert_eq!(refused(root, Shape::Frame), extended);
+    assert_eq!(refused(root, Shape::Frame).map_err(Refused::Page), extended);
 }
 
 #[test]
@@ -717,16 +717,17 @@ fn damage_is_recorded_outside_storage_only_by_these_functions() {
 
 type MapRead = fn(&Vm, &Pager<OsRuntime>) -> Result<(), Refused>;
 
+const MAP_READS: [(&str, MapRead); 3] = [
+    ("get", |m, p| m.get(&mut Stage::new(), p, Pid(5)).map(drop)),
+    ("marked", |m, p| m.marked(p).map(drop)),
+    ("extend", |m, p| {
+        m.extend(p, Pid(vm::reach(p.page_size(), 1)))
+    }),
+];
+
 #[test]
 fn a_map_root_another_heap_now_owns_is_refused_at_the_directory_root_naming_it() {
-    let reads: [(&str, MapRead); 3] = [
-        ("get", |m, p| m.get(&mut Stage::new(), p, Pid(5)).map(drop)),
-        ("marked", |m, p| Ok(m.marked(p).map(drop)?)),
-        ("extend", |m, p| {
-            Ok(m.extend(p, Pid(vm::reach(p.page_size(), 1)))?)
-        }),
-    ];
-    for (what, read) in reads {
+    for (what, read) in MAP_READS {
         let scratch = Scratch::new("heap-dir", &format!("map-root-foreign-{what}"));
         let pager = pager(&scratch);
         let (a, a_map) = heap_over_two_leaves(&pager, 7);
@@ -744,6 +745,25 @@ fn a_map_root_another_heap_now_owns_is_refused_at_the_directory_root_naming_it()
             read(&map, &pager),
             "{what}"
         );
+        pager.close();
+    }
+}
+
+#[test]
+fn a_held_map_whose_misshapen_root_its_directory_root_no_longer_names_fails_as_gone() {
+    for (what, read) in MAP_READS {
+        let scratch = Scratch::new("heap-dir", &format!("map-root-unnamed-{what}"));
+        let pager = pager(&scratch);
+        let (_, a_map) = heap_over_two_leaves(&pager, 7);
+        let (b, b_map) = heap_over_two_leaves(&pager, 8);
+        let held = Vm::open(a_map[1], 7, b.root());
+        let b_root = pager.read(b_map[1]).unwrap().to_vec();
+        pager
+            .update(&[a_map[1]], |p| {
+                p[0][storage::FIRST_EDITABLE..].copy_from_slice(&b_root[storage::FIRST_EDITABLE..]);
+            })
+            .unwrap();
+        assert_eq!(Err(Refused::Gone), read(&held, &pager), "{what}");
         pager.close();
     }
 }

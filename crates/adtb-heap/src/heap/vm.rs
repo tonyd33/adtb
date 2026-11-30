@@ -2,7 +2,7 @@ use crate::runtime::Runtime;
 use crate::storage::{self, PageError, PageKind, Pager, Pid, Shape};
 
 use super::Refused;
-use super::blame::{Blame, Holds, unchanged};
+use super::blame::{Blame, Holds};
 use super::page::{CONTENTS, Owned, PageCopy, u16_at, u64_at};
 use super::stage::Stage;
 use super::write::{Level, Rank};
@@ -153,42 +153,67 @@ impl Vm {
 
     /// Returns the map's root as `stage` holds it, or as the pager does, read without latching
     /// it. Refuse the directory root naming it, as [`Vm::refuse`] does, when it is not a map page
-    /// of the heap.
+    /// of the heap, failing as [`Refused::Gone`] when the directory root no longer names it.
     fn top<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
     ) -> Result<PageCopy, Refused> {
-        loop {
-            let node = stage.read(pager, Rank::Vm(self.root))?;
-            let Some(shape) = misshapen(&node, self.owner, None) else {
-                return Ok(node);
-            };
-            if let Some(e) = self.refuse(stage, pager, self.named_by, shape, self.root) {
-                return Err(e);
-            }
-        }
+        let node = stage.read(pager, Rank::Vm(self.root))?;
+        let Some(shape) = misshapen(&node, self.owner, None) else {
+            return Ok(node);
+        };
+        Err(self
+            .refuse(stage, pager, self.named_by, shape, self.root)
+            .unwrap_or(Refused::Gone))
     }
 
-    /// Returns map page `at`, latched and staged in `stage`. Refuse the page naming it, as
-    /// [`Vm::refuse`] does, when it is not a map page of the heap: the root at any level, any
-    /// other page one level below `parent`, the map page naming it and its level. Returns `None`
-    /// when the page naming it changed before its refusal.
+    /// Returns the shape map page `at` is out of, `None` when it is a map page of the heap at
+    /// `level`, at any level for `None`, latching it in `stage` and unstaging it when it is not.
+    fn latch_shape<'p, R: Runtime>(
+        &self,
+        stage: &mut Stage<'p, R>,
+        pager: &'p Pager<R>,
+        at: Pid,
+        level: Option<u32>,
+    ) -> Result<Option<Shape>, Refused> {
+        let shape = misshapen(stage.page(pager, Rank::Vm(at))?, self.owner, level);
+        if shape.is_some() {
+            stage.unstage(at);
+        }
+        Ok(shape)
+    }
+
+    /// Returns the map's root, latched and staged in `stage`. Refuse the directory root naming
+    /// it, as [`Vm::refuse`] does, when it is not a map page of the heap, failing as
+    /// [`Refused::Gone`] when the directory root no longer names it.
+    fn root_latched<'s, 'p, R: Runtime>(
+        &self,
+        stage: &'s mut Stage<'p, R>,
+        pager: &'p Pager<R>,
+    ) -> Result<&'s mut PageCopy, Refused> {
+        if let Some(shape) = self.latch_shape(stage, pager, self.root, None)? {
+            return Err(self
+                .refuse(stage, pager, self.named_by, shape, self.root)
+                .unwrap_or(Refused::Gone));
+        }
+        Ok(stage.page(pager, Rank::Vm(self.root))?)
+    }
+
+    /// Returns map page `at`, latched and staged in `stage`. Refuse `parent`, the map page naming
+    /// it, and its level, as [`Vm::refuse`] does, when `at` is not a map page of the heap one
+    /// level below it. Returns `None` when `parent` changed before its refusal.
     fn latched<'s, 'p, R: Runtime>(
         &self,
         stage: &'s mut Stage<'p, R>,
         pager: &'p Pager<R>,
         at: Pid,
-        parent: Option<(Pid, u32)>,
+        parent: (Pid, u32),
     ) -> Result<Option<&'s mut PageCopy>, Refused> {
-        let node = stage.page(pager, Rank::Vm(at))?;
-        if let Some(shape) = misshapen(node, self.owner, parent.map(|(_, l)| l)) {
-            stage.unstage(at);
-            let blamed = parent.map_or(self.named_by, |(p, _)| p);
-            return match self.refuse(stage, pager, blamed, shape, at) {
-                Some(e) => Err(e),
-                None => Ok(None),
-            };
+        if let Some(shape) = self.latch_shape(stage, pager, at, Some(parent.1))? {
+            return self
+                .refuse(stage, pager, parent.0, shape, at)
+                .map_or(Ok(None), Err);
         }
         Ok(Some(stage.page(pager, Rank::Vm(at))?))
     }
@@ -311,17 +336,13 @@ impl Vm {
     }
 
     /// Add the map pages the path to `pid` lacks, each under the latch of the page that links
-    /// it and in an update of its own.
-    pub fn extend<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), PageError> {
+    /// it and in an update of its own. Fail as [`Refused::Gone`] when the directory root no
+    /// longer names the map's root.
+    pub fn extend<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), Refused> {
         let size = pager.page_size();
         loop {
             let mut stage = Stage::new();
-            let Some(root) = self
-                .latched(&mut stage, pager, self.root, None)
-                .map_err(unchanged)?
-            else {
-                continue;
-            };
+            let root = self.root_latched(&mut stage, pager)?;
             let l = level(root);
             if pid.0 < reach(size, l) {
                 break;
@@ -339,12 +360,15 @@ impl Vm {
         let (mut at, mut parent) = (self.root, None);
         loop {
             let mut stage = Stage::new();
-            let Some(node) = self
-                .latched(&mut stage, pager, at, parent)
-                .map_err(unchanged)?
-            else {
-                (at, parent) = (self.root, None);
-                continue;
+            let node = match parent {
+                None => self.root_latched(&mut stage, pager)?,
+                Some(p) => match self.latched(&mut stage, pager, at, p)? {
+                    Some(node) => node,
+                    None => {
+                        (at, parent) = (self.root, None);
+                        continue;
+                    }
+                },
             };
             let l = level(node);
             if l == 0 {
@@ -366,8 +390,9 @@ impl Vm {
         }
     }
 
-    /// Returns every page id whose bit is set, in order.
-    pub fn marked<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
+    /// Returns every page id whose bit is set, in order. Fail as [`Refused::Gone`] when the
+    /// directory root no longer names the map's root.
+    pub fn marked<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Refused> {
         loop {
             if let Some(out) = self.marked_once(pager)? {
                 return Ok(out);
@@ -377,20 +402,14 @@ impl Vm {
 
     /// Returns what [`Vm::marked`] returns, or `None` when a map page naming another changed under
     /// the walk.
-    fn marked_once<R: Runtime>(&self, pager: &Pager<R>) -> Result<Option<Vec<Pid>>, PageError> {
+    fn marked_once<R: Runtime>(&self, pager: &Pager<R>) -> Result<Option<Vec<Pid>>, Refused> {
         let size = pager.page_size();
         let mut out = Vec::new();
         let mut todo = vec![(self.root, 0, None)];
         while let Some((at, base, parent)) = todo.pop() {
             let node = match parent {
-                None => self
-                    .top(&mut Stage::new(), pager)
-                    .map_err(unchanged)?
-                    .into_bytes(),
-                Some(parent) => match self
-                    .child(&mut Stage::new(), pager, at, parent)
-                    .map_err(unchanged)?
-                {
+                None => self.top(&mut Stage::new(), pager)?.into_bytes(),
+                Some(parent) => match self.child(&mut Stage::new(), pager, at, parent)? {
                     Some(node) => node.into_bytes(),
                     None => return Ok(None),
                 },
