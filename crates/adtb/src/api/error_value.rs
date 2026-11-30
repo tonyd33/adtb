@@ -271,7 +271,7 @@ impl RetryReason {
         use Part::{Duration as Dur, Text, Txn};
         match self {
             RetryReason::Serialization { txn, on } => {
-                ctor!(k::RETRY_SERIALIZATION, "txn": Txn(*txn), "on": Text(on))
+                ctor!(k::RETRY_SERIALIZATION, "txn": Txn(*txn), "on": Text(on.name()))
             }
             RetryReason::SafePointTimeout { waited } => {
                 ctor!(k::RETRY_SAFE_POINT_TIMEOUT, "waited": Dur(*waited))

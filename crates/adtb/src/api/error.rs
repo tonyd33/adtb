@@ -8,6 +8,7 @@ use adtb_lang::textual::{Form, PrintError, print};
 use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty};
 
 use crate::exec::{self, Exceeded, Val};
+use crate::mvcc::On;
 use crate::runtime::Runtime;
 use crate::storage::{MarkFailure, Quarantine};
 use crate::write::{self, Rejection};
@@ -25,13 +26,32 @@ pub enum Error {
     Fatal { reason: FatalReason },
 }
 
+/// What a serialization failure is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConflictOn {
+    /// The constructor relation `module::relation.Ctor` of a version or entry.
+    Relation(String),
+    /// The file's deployment facts, named `catalog`.
+    Catalog,
+}
+
+impl ConflictOn {
+    /// Returns the name `on` gives it.
+    pub fn name(&self) -> &str {
+        match self {
+            ConflictOn::Relation(name) => name,
+            ConflictOn::Catalog => "catalog",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetryReason {
-    /// `txn` names the caller's aborted transaction; `on` the constructor relation of the
-    /// caller's own read or write on the conflicting edge, or `""` when it is not known.
+    /// `txn` names the caller's aborted transaction; `on` what the caller's own read or write
+    /// on the conflicting edge is of.
     Serialization {
         txn: TxnId,
-        on: String,
+        on: ConflictOn,
     },
     SafePointTimeout {
         waited: Duration,
@@ -382,12 +402,18 @@ impl Error {
                 Error::invalid("the generated counter exhausted its integer range")
             }
             write::Error::Internal(b) => Error::internal(Broken::Write(*b)),
-            write::Error::Exec(e) => Error::of_exec(txn, e, |heap| {
-                relation(heap).map(|(rel, ctor)| {
+            write::Error::Exec(e) => Error::of_exec(txn, e, |on| match on {
+                On::Heap(heap) => relation(heap).map(|(rel, ctor)| {
                     let r = schema.relation(rel);
                     let name = &schema.ty(r.elem_def).ctors()[ctor as usize].name;
                     format!("{}.{name}", qualified(schema, rel))
-                })
+                }),
+                On::Kept(id) => schema
+                    .ids()
+                    .relation_ids()
+                    .find(|(_, c)| i64::try_from(c.raw()) == Ok(id))
+                    .map(|(rel, _)| qualified(schema, rel)),
+                On::Deployment => None,
             }),
             write::Error::Blocked { .. } => unreachable!("no caller maps a suspension"),
             write::Error::FileChanged(path) => Error::Retry {
@@ -405,11 +431,11 @@ impl Error {
     }
 
     /// Returns the client error of executor failure `e`, met by transaction `txn` of a database
-    /// whose heaps' constructor relations `relation` names.
+    /// whose heaps' constructor relations and kept rows' relations `relation` names.
     pub(super) fn of_exec(
         txn: TxnId,
         e: exec::Error,
-        relation: impl FnOnce(u32) -> Option<String>,
+        relation: impl FnOnce(On) -> Option<String>,
     ) -> Error {
         match e {
             exec::Error::Fault(fault) => Error::rejected(RejectReason::Faulted { fault }),
@@ -426,12 +452,20 @@ impl Error {
                     Exceeded::Time { after } => Limit::Time { after },
                 },
             }),
-            exec::Error::Serialization(f) => Error::Retry {
-                reason: RetryReason::Serialization {
-                    txn,
-                    on: f.heap().and_then(relation).unwrap_or_default(),
-                },
-            },
+            exec::Error::Serialization(f) => {
+                let named = |on| relation(on).map(ConflictOn::Relation).ok_or(on);
+                let on = match f.on() {
+                    On::Deployment => Ok(ConflictOn::Catalog),
+                    On::Heap(heap) => named(On::Heap(heap)),
+                    On::Kept(id) => named(On::Kept(id)),
+                };
+                match on {
+                    Ok(on) => Error::Retry {
+                        reason: RetryReason::Serialization { txn, on },
+                    },
+                    Err(missed) => Error::internal(Broken::Unnamed(missed)),
+                }
+            }
             exec::Error::Page(p) => Error::storage(Failure::Page(p)),
             exec::Error::OrphanEntry(index) => Error::storage(Failure::OrphanEntry(index)),
             exec::Error::Spill(io) => Error::storage(Failure::Spill(io)),
@@ -549,15 +583,11 @@ impl fmt::Display for Error {
 impl fmt::Display for RetryReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RetryReason::Serialization { txn, on } if on.is_empty() => write!(
-                f,
-                "transaction {} conflicts with a concurrent transaction",
-                txn.0
-            ),
             RetryReason::Serialization { txn, on } => write!(
                 f,
-                "transaction {} conflicts with a concurrent transaction on `{on}`",
-                txn.0
+                "transaction {} conflicts with a concurrent transaction on `{}`",
+                txn.0,
+                on.name()
             ),
             RetryReason::SafePointTimeout { waited } => {
                 write!(f, "no safe point was reached in {}", Dur(*waited))
@@ -752,7 +782,7 @@ impl fmt::Display for Value<&RetryReason> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (name, fields): (&str, &[(&str, &dyn fmt::Debug)]) = match self.0 {
             RetryReason::Serialization { txn, on } => {
-                ("Serialization", &[("txn", &txn.0), ("on", &Txt(on))])
+                ("Serialization", &[("txn", &txn.0), ("on", &Txt(on.name()))])
             }
             RetryReason::SafePointTimeout { waited } => {
                 ("SafePointTimeout", &[("waited", &Dur(*waited))])
@@ -1190,11 +1220,11 @@ mod tests {
         let retry = Error::Retry {
             reason: RetryReason::Serialization {
                 txn: TxnId(7),
-                on: String::new(),
+                on: ConflictOn::Catalog,
             },
         };
         assert_eq!(
-            "transaction 7 conflicts with a concurrent transaction; retry",
+            "transaction 7 conflicts with a concurrent transaction on `catalog`; retry",
             retry.to_string()
         );
     }

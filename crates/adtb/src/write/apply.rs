@@ -16,7 +16,7 @@ use crate::storage::Pid;
 use super::admit::Admitted;
 use super::eval::Stmt;
 use super::violation::{Violations, Violator, pairs, violate, violate_key};
-use super::{Broken, Error};
+use super::{Awaited, Broken, Error};
 
 /// Returns the write error of heap error `e`, met taking back a version's change.
 fn undo_failure(e: heap::Error) -> Error {
@@ -153,7 +153,7 @@ impl<R: Runtime> Stmt<'_, R> {
             };
             match checked {
                 Write::Proceed => return Ok((c, WriteTarget::checked(tid, header))),
-                Write::Wait(x) => self.wait(xid, x, Some(heap.id().0))?,
+                Write::Wait(x) => self.wait(xid, x, heap.id().0)?,
                 Write::Fail(f) => return Err(f.into()),
             }
         }
@@ -162,9 +162,12 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Wait, as `xid` writing a version of `heap`, for transaction `on` to end, or fail with
     /// `Blocked` when the statement suspends instead. Fail with `Closed` once the engine closes,
     /// else with what stops the statement.
-    fn wait(&self, xid: Xid, on: Xid, heap: Option<u32>) -> Result<(), Error> {
+    fn wait(&self, xid: Xid, on: Xid, heap: u32) -> Result<(), Error> {
         if let Some(rerun) = self.stop.suspend {
-            return Err(Error::Blocked { on, heap, rerun });
+            return Err(Error::Blocked {
+                on: Awaited::Writer { xid: on, heap },
+                rerun,
+            });
         }
         self.db
             .session
@@ -185,8 +188,7 @@ impl<R: Runtime> Stmt<'_, R> {
             self.db.rebuild_stopped()?;
             if let Some(rerun) = self.stop.suspend {
                 return Err(Error::Blocked {
-                    on: crate::mvcc::Gate::Offline.xid(),
-                    heap: None,
+                    on: Awaited::Gate(crate::mvcc::Gate::Offline),
                     rerun,
                 });
             }
@@ -450,7 +452,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 }
                 if let Some(x) = wait {
                     drop(latch);
-                    self.wait(xid, x, Some(own))?;
+                    self.wait(xid, x, own)?;
                     continue;
                 }
                 if conflicts.is_empty() {

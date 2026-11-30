@@ -1,5 +1,4 @@
 use crate::exec;
-use crate::mvcc::Xid;
 use crate::runtime::Runtime;
 use crate::write::{self, Bounds, Halt, Local, Stopped, Text, Txn};
 
@@ -9,11 +8,9 @@ use super::{Entered, Error, TxnId};
 
 /// Why [`Engine::resumable`] stopped short.
 pub(super) enum Halted {
-    /// A statement must wait for transaction `on` to end, to write a version of `heap`, or at a
-    /// gate for `None`; a rerun passes `rerun`.
+    /// A statement must wait for `on` to end; a rerun passes `rerun`.
     Blocked {
-        on: Xid,
-        heap: Option<u32>,
+        on: write::Awaited,
         rerun: write::Rerun,
     },
     Failed(Failure),
@@ -168,9 +165,9 @@ impl<R: Runtime> Entered<'_, R> {
                 .results(schema, outcomes, ran)
                 .map_err(|e| failed(e, true, None)),
             Err(Stopped::Failed(write::Failed {
-                error: write::Error::Blocked { on, heap, rerun },
+                error: write::Error::Blocked { on, rerun },
                 ..
-            })) => Err(Halted::Blocked { on, heap, rerun }),
+            })) => Err(Halted::Blocked { on, rerun }),
             Err(Stopped::Failed(f)) => {
                 let ends = f.ends();
                 let violated = match &f.error {

@@ -80,7 +80,7 @@ impl<R: Runtime> RoleAuthority<R> {
                 .expect("a write transaction of the write path has an id");
             e.deployment
                 .insert(&e.pager, e.db.txns(), w, &claim.facts)
-                .map_err(|err| e.catalog_error(err))
+                .map_err(|err| e.catalog_error(id, err))
         })?;
         serve(&writer, checked, &claim);
         Ok(e.bundle_rows(&claim.row))

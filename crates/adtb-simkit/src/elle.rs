@@ -192,7 +192,7 @@ pub fn aborted(txn: TxnId, on: &'static [&'static str]) -> impl Fn(Error) -> Abo
     let serialization = move |on: &str| Error::Retry {
         reason: RetryReason::Serialization {
             txn,
-            on: on.to_owned(),
+            on: adtb::ConflictOn::Relation(on.to_owned()),
         },
     };
     move |e| match &e {

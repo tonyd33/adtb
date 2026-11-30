@@ -12,7 +12,7 @@ use crate::exec::{
 };
 use crate::mvcc::{Cause, Waits, Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Threads};
-use crate::write::{self, Bounds, Database, Deferral, Failed, Local, Text, Txn};
+use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, Text, Txn};
 use crate::{CallOptions, CreateOptions, Log as SchemaLog, OpenOptions, Registration};
 use crate::{TxnCallOptions, TxnOptions, Value};
 use adtb_lang::check::check_adhoc;
@@ -147,7 +147,7 @@ struct Gate<R: Runtime> {
 impl<R: Runtime> Resumable for Gate<R> {
     fn run(&mut self, waker: &Waker) -> Step {
         self.log.push(Event::Ran(self.name));
-        match self.waits.watch(None, self.on, None, waker).unwrap() {
+        match self.waits.watch_as_reader(self.on, waker) {
             Watch::Ended => {
                 self.log.push(Event::Done(self.name));
                 Step::Done
@@ -459,7 +459,7 @@ fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
             let waits = waits.clone();
             rt.spawn("ender", move || waits.ended_tested(X))
         };
-        if waits.watch(None, X, None, &waker).unwrap() == Watch::Pending {
+        if waits.watch_as_reader(X, &waker) == Watch::Pending {
             while !flag.set.load(Ordering::Acquire) {
                 rt.park();
             }
@@ -467,7 +467,7 @@ fn a_registration_racing_the_end_is_woken<R: Runtime>(rt: &R, rounds: usize) {
         rt.join(ender);
         assert_eq!(
             Watch::Ended,
-            waits.watch(None, X, None, &waker).unwrap(),
+            waits.watch_as_reader(X, &waker),
             "round {round}"
         );
     }
@@ -926,14 +926,20 @@ impl<R: Runtime> Resumable for Write<R> {
                     return Step::Done;
                 }
                 Err(Failed {
-                    error: write::Error::Blocked { on, heap, rerun },
+                    error: write::Error::Blocked { on, rerun },
                     ..
                 }) => {
                     self.bounds.rerun = Some(rerun);
-                    match items.db.watch(tx.xid(), (on, heap), waker) {
+                    let watched = match on {
+                        Awaited::Writer { xid, heap } => {
+                            items.db.watch(tx.xid(), (xid, heap), waker)
+                        }
+                        Awaited::Gate(gate) => Ok(items.db.watch_gate(tx.xid(), gate, waker)),
+                    };
+                    match watched {
                         Ok(Watch::Ended) => {}
                         Ok(Watch::Pending) => {
-                            self.watched = Some((on, waker.clone()));
+                            self.watched = Some((on.xid(), waker.clone()));
                             self.log.push(Event::Waiting(self.name));
                             return Step::Wait;
                         }
@@ -1474,7 +1480,7 @@ impl Resumable for Defer {
                 }
                 Deferral::Wait { tx, on } => {
                     self.tx = Some(tx);
-                    if db.watch(None, (on, None), waker).unwrap() == Watch::Pending {
+                    if db.watch_as_reader(on, waker) == Watch::Pending {
                         self.watched = Some((on, waker.clone()));
                         self.log.push(Event::Waiting("defer"));
                         return Step::Wait;

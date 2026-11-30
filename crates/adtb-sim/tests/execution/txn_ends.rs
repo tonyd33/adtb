@@ -159,7 +159,7 @@ fn refused(
     let refusal = Error::Retry {
         reason: RetryReason::Serialization {
             txn: tx.id(),
-            on: "elle::cells.Even".to_owned(),
+            on: adtb::ConflictOn::Relation("elle::cells.Even".to_owned()),
         },
     };
     assert_eq!(Err(refusal), tx.commit(None).map(drop));
@@ -174,7 +174,7 @@ fn met(id: TxnId, got: Result<(), Error>) -> Met {
     let later = Error::Retry {
         reason: RetryReason::Serialization {
             txn: id,
-            on: "elle::counters.Counter".to_owned(),
+            on: adtb::ConflictOn::Relation("elle::counters.Counter".to_owned()),
         },
     };
     let duplicate = Error::Rejected {

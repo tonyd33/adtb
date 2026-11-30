@@ -120,7 +120,7 @@ fn serial_or_violated(
     let serialization = |on: &str| Error::Retry {
         reason: RetryReason::Serialization {
             txn,
-            on: on.to_owned(),
+            on: adtb::ConflictOn::Relation(on.to_owned()),
         },
     };
     if let Some(on) = on.iter().find(|on| serialization(on) == *e) {

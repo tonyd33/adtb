@@ -320,7 +320,7 @@ fn a_serialization_failure_names_the_transaction_by_its_id() {
         let serialization = Error::Retry {
             reason: RetryReason::Serialization {
                 txn: id,
-                on: "shop::notes.Note".to_owned(),
+                on: adtb::ConflictOn::Relation("shop::notes.Note".to_owned()),
             },
         };
         let reason = format!(
@@ -550,7 +550,7 @@ fn a_write_skew_between_interactive_transactions_does_not_commit_both() {
                 let serialization = Error::Retry {
                     reason: RetryReason::Serialization {
                         txn,
-                        on: "shop::notes.Note".to_owned(),
+                        on: adtb::ConflictOn::Relation("shop::notes.Note".to_owned()),
                     },
                 };
                 let reason = format!(

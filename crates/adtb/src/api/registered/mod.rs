@@ -739,8 +739,8 @@ fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<String>, Error> {
 }
 
 /// Returns the failure of a registration over a database of `schema` whose catalog read or
-/// change fails with `e`: a refusal of the catalog as `Invalid`, and any other as a call meeting
-/// it would fail.
+/// change fails with `e`: a refusal of the catalog as `Invalid`, a conflict as internal, and any
+/// other as a call meeting it would fail.
 pub(super) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error {
     use catalog::Error as C;
     match e {
@@ -748,6 +748,7 @@ pub(super) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error {
         C::Quarantined(_, what) => Error::Fatal {
             reason: FatalReason::Quarantined { what },
         },
+        C::Conflict(c) => Error::internal(Broken::RegistrationConflict(c)),
         e @ (C::Page(_)
         | C::Heap(_)
         | C::Index(_)
@@ -760,7 +761,6 @@ pub(super) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error {
         | C::MissingFunction(_)
         | C::OtherVersion(_)
         | C::FormatTooOld(_)
-        | C::Conflict(_)
         | C::Spill(_)
         | C::Exec(_)) => Error::of_unmapped(
             schema,

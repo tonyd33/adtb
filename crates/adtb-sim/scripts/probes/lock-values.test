@@ -12,13 +12,13 @@ in r query
 probe locks r
 ----
 
-in r retry Serialization { txn: 0, on: "" }
+in r retry Serialization { txn: 0, on: "stock::items.Open" }
   from i in items select i.name
 
 begin w id R
 
 begin v
 
-commit r retry Serialization { txn: 0, on: "" }
+commit r retry Serialization { txn: 0, on: "stock::items.Open" }
 
 commit v fatal Quarantined { what: "the database" }

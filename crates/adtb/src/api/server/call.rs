@@ -17,7 +17,7 @@ use crate::exec::{
 use crate::mvcc::{Watch, Xid};
 use crate::runtime::{FatalIo, Instant, Runtime};
 use crate::write::{
-    self, Deferral, Local, Outcome, Produced, Production, Rerun, Text, Txn, either,
+    self, Awaited, Deferral, Local, Outcome, Produced, Production, Rerun, Text, Txn, either,
 };
 
 use super::super::admitted::Admitted;
@@ -430,19 +430,15 @@ impl<R: Runtime> Call<R> {
                     self.phase = Phase::Output(self.read(e, id, safe)?);
                     return Ok(Then::Next);
                 }
-                Deferral::Wait { tx: waiting, on } => match e.db.watch(None, (on, None), waker) {
-                    Ok(Watch::Ended) => tx = waiting,
-                    Ok(Watch::Pending) => {
+                Deferral::Wait { tx: waiting, on } => match e.db.watch_as_reader(on, waker) {
+                    Watch::Ended => tx = waiting,
+                    Watch::Pending => {
                         self.phase = Phase::Deferring(Deferring {
                             id,
                             tx: waiting,
                             watched: Some((on, waker.clone())),
                         });
                         return Ok(Then::Step(Step::Wait));
-                    }
-                    Err(f) => {
-                        let cause = || e.write_error(id, f.into());
-                        return Err(either(self.abandon(e, id, waiting, cause)));
                     }
                 },
             }
@@ -588,7 +584,7 @@ impl<R: Runtime> Call<R> {
             };
             match e.resumable(id, &tx, &self.admitted, &mut Local::default(), bounds) {
                 Ok(rows) => return self.commit(e, w, id, tx, rows),
-                Err(Halted::Blocked { on, heap, rerun }) => {
+                Err(Halted::Blocked { on, rerun }) => {
                     w.rerun = Some(rerun);
                     let until = self.opts.call.limit.map(|l| (l, rerun.limit_at(l)));
                     if let Some((after, at)) = until
@@ -600,10 +596,14 @@ impl<R: Runtime> Call<R> {
                             }));
                         return Err(either(self.abandon(e, id, tx, || e.write_error(id, limit))));
                     }
-                    match e.db.watch(tx.xid(), (on, heap), waker) {
+                    let watched = match on {
+                        Awaited::Writer { xid, heap } => e.db.watch(tx.xid(), (xid, heap), waker),
+                        Awaited::Gate(gate) => Ok(e.db.watch_gate(tx.xid(), gate, waker)),
+                    };
+                    match watched {
                         Ok(Watch::Ended) => w.tx = Some((id, tx)),
                         Ok(Watch::Pending) => {
-                            w.watched = Some((on, waker.clone()));
+                            w.watched = Some((on.xid(), waker.clone()));
                             w.tx = Some((id, tx));
                             let step = match until {
                                 Some((_, at)) => Step::WaitUntil(at),
@@ -670,13 +670,13 @@ impl<R: Runtime> Call<R> {
                     self.violated = f.violated();
                     return Err(either(self.abandon(e, id, tx, || f.error)));
                 }
-                Err(Halted::Blocked { on, rerun, .. }) => {
+                Err(Halted::Blocked { on, rerun }) => {
                     #[expect(
                         clippy::disallowed_methods,
                         reason = "permanent: a read blocked on a wait ends with no failure and reruns"
                     )]
                     e.abort(id, tx)?;
-                    (on, rerun)
+                    (on.xid(), rerun)
                 }
             };
             c.rerun = Some(rerun);
@@ -688,17 +688,13 @@ impl<R: Runtime> Call<R> {
                     write::Error::from(exec::Error::StatementLimit(Exceeded::Time { after }));
                 return Err(e.write_error(id, limit));
             }
-            match e.db.watch(None, (on, None), waker) {
-                Ok(Watch::Ended) => {}
-                Ok(Watch::Pending) => {
-                    c.watched = Some((on, waker.clone()));
-                    self.phase = Phase::Commanding(c);
-                    return Ok(Then::Step(match until {
-                        Some((_, at)) => Step::WaitUntil(at),
-                        None => Step::Wait,
-                    }));
-                }
-                Err(f) => return Err(e.write_error(id, f.into())),
+            if e.db.watch_as_reader(on, waker) == Watch::Pending {
+                c.watched = Some((on, waker.clone()));
+                self.phase = Phase::Commanding(c);
+                return Ok(Then::Step(match until {
+                    Some((_, at)) => Step::WaitUntil(at),
+                    None => Step::Wait,
+                }));
             }
         }
     }

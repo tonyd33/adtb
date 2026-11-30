@@ -5,7 +5,7 @@ use std::task::Waker;
 use crate::exec::{self, Budget, Entry, Priority, Refusal, Requested};
 use crate::runtime::{Instant, Runtime};
 
-use crate::mvcc::{Conflict, Waits, Watch, Xid};
+use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 
 use super::{Bounds, Database, Error, Stop, Txn};
 
@@ -155,14 +155,26 @@ impl<R: Runtime> Database<R> {
 
     /// Register `waker` to be woken once transaction `on` has ended, as
     /// [`crate::mvcc::Waits::watch`] does. `me` is the waiting transaction, if it has an xid,
-    /// waiting to write a version of `heap`, or at a gate for `None`.
+    /// waiting to write a version of heap `heap`.
     pub fn watch(
         &self,
         me: Option<Xid>,
-        (on, heap): (Xid, Option<u32>),
+        (on, heap): (Xid, u32),
         waker: &Waker,
     ) -> Result<Watch, Conflict> {
         self.session.waits().watch(me, on, heap, waker)
+    }
+
+    /// Register `waker` to be woken once `gate` has ended, as
+    /// [`crate::mvcc::Waits::watch_gate`] does.
+    pub fn watch_gate(&self, me: Option<Xid>, gate: Gate, waker: &Waker) -> Watch {
+        self.session.waits().watch_gate(me, gate, waker)
+    }
+
+    /// Register `waker` to be woken once `on` has ended, as
+    /// [`crate::mvcc::Waits::watch_as_reader`] does.
+    pub fn watch_as_reader(&self, on: Xid, waker: &Waker) -> Watch {
+        self.session.waits().watch_as_reader(on, waker)
     }
 
     /// Withdraw the registration of `waker` on `on` made as `me`, if `on` has not ended.

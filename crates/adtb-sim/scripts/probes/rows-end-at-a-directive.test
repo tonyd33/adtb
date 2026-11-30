@@ -3,5 +3,5 @@ use stock
 query
   from i in items select i.name
 ----
-retry Serialization { txn: 0, on: "" }
+retry Serialization { txn: 0, on: "stock::items.Open" }
   from i in items select i.name

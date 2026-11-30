@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
-use crate::mvcc::{Begun, Hold, Scope, Transactions};
+use crate::mvcc::{Begun, Cause, Hold, On, Scope, Transactions, Xid};
 use crate::storage::Pager;
 use crate::test_world::options;
 
@@ -97,6 +97,7 @@ fn interleavings() -> Vec<Vec<usize>> {
 
 /// A transaction of a case as it runs.
 struct Running {
+    xid: Option<Xid>,
     begun: Option<Begun>,
     hold: Option<Hold>,
     failed: Option<Error>,
@@ -112,6 +113,7 @@ fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
         let (catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
         let mut running: Vec<Running> = (0..2)
             .map(|_| Running {
+                xid: None,
                 begun: None,
                 hold: None,
                 failed: None,
@@ -125,7 +127,9 @@ fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
             let r = &mut running[t];
             match step {
                 Step::Begin => {
-                    r.begun = Some(txns.begin(&pager).expect("a transaction"));
+                    let begun = txns.begin(&pager).expect("a transaction");
+                    r.xid = Some(begun.xid());
+                    r.begun = Some(begun);
                     r.hold = Some(txns.take(Scope::Every).expect("the hold"));
                 }
                 Step::Write => {
@@ -160,31 +164,50 @@ fn run(seed: u64, puts: &[Put; 2], order: &[usize]) -> (Held, [bool; 2]) {
                 }
             }
         }
-        for r in &running {
-            if let Some(e) = &r.failed {
-                assert!(
-                    matches!(e, Error::Conflict(_)),
-                    "a write fails only by conflict: {e:?}"
-                );
-            }
+        for (t, put) in puts.iter().enumerate() {
+            let Some(e) = &running[t].failed else {
+                continue;
+            };
+            let Error::Conflict(c) = e else {
+                panic!("a write of {put:?} fails only by conflict: {e:?}");
+            };
+            let other = 1 - t;
+            let cause = if at(order, other, 2) < at(order, t, 1) {
+                Cause::LaterCommit
+            } else {
+                Cause::RunningWrite
+            };
+            let on = match put {
+                Put::Fact(_) => On::Deployment,
+                Put::Kept(..) => On::Kept(339),
+            };
+            let with = [running[other].xid.expect("the other began")];
+            assert_eq!(
+                (cause, &with[..], on),
+                (c.cause(), c.with(), c.on()),
+                "the conflict of {put:?} in order {order:?}"
+            );
         }
         out = Some((read(&catalog, &pager, &txns), committed));
     });
     out.expect("the case ran")
 }
 
+/// Returns the position in `order` of step `step` of transaction `t`.
+fn at(order: &[usize], t: usize, step: usize) -> usize {
+    order
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| **o == t)
+        .nth(step)
+        .map(|(i, _)| i)
+        .expect("each transaction takes three steps")
+}
+
 /// Returns the transactions of `order` that commit when each write of `puts` conflicts with a
 /// write of the same key by a transaction its snapshot does not see, and what they leave.
 fn expected(puts: &[Put; 2], same_key: bool, order: &[usize]) -> (Held, [bool; 2]) {
-    let at = |t: usize, step: usize| {
-        order
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| **o == t)
-            .nth(step)
-            .map(|(i, _)| i)
-            .expect("each transaction takes three steps")
-    };
+    let at = |t: usize, step: usize| at(order, t, step);
     let overlap = at(1, 0) < at(0, 2) && at(0, 0) < at(1, 2);
     let mut committed = [true; 2];
     if same_key && overlap {

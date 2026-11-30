@@ -88,7 +88,7 @@ pub use check::idle_deltas_checked;
 pub use check::{Unadmitted, refusals};
 pub use delta::{CheckPlan, Part, unchanged};
 pub(crate) use engine_row::EngineRow;
-pub use error::{Error, Rejection};
+pub use error::{Awaited, Error, Rejection};
 pub use finish::either;
 pub use input::Local;
 pub use items::Items;
@@ -766,7 +766,7 @@ impl<R: Runtime> Database<R> {
             match self.defer(tx)? {
                 Deferral::Safe(t) => return Ok(t),
                 Deferral::Wait { tx: t, on } => {
-                    self.session.waits().wait(None, on, None)?;
+                    self.session.waits().wait_as_reader(on);
                     tx = t;
                 }
             }

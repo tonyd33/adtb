@@ -18,7 +18,7 @@ fn serialization<T>(txn: TxnId, on: &str) -> Result<T, Error> {
     Err(Error::Retry {
         reason: RetryReason::Serialization {
             txn,
-            on: on.to_owned(),
+            on: adtb::ConflictOn::Relation(on.to_owned()),
         },
     })
 }

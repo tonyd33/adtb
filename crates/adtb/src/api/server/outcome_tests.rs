@@ -9,7 +9,8 @@ use adtb_lang::types::{Ty, TypeId};
 use crate::api::error_value::{NoValue, Sums};
 
 use crate::api::{
-    CallOptions, Error, FatalReason, Fault, Limit, Log, Position, RejectReason, RetryReason, TxnId,
+    CallOptions, ConflictOn, Error, FatalReason, Fault, Limit, Log, Position, RejectReason,
+    RetryReason, TxnId,
 };
 
 use super::tests::in_database;
@@ -42,7 +43,7 @@ fn retry_cases() -> Vec<(Error, &'static str)> {
         (
             retry(R::Serialization {
                 txn: TxnId(7),
-                on: text("shop::orders"),
+                on: ConflictOn::Relation(text("shop::orders")),
             }),
             r#"Retry { reason: Serialization { txn: TxnId(7), on: "shop::orders" } }"#,
         ),

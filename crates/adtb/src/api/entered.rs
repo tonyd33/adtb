@@ -163,9 +163,9 @@ impl<R: Runtime> Entered<'_, R> {
         Some(self.write_error(TxnId(0), refused))
     }
 
-    /// Returns the client error of `e`, met writing catalog rows.
-    pub(super) fn catalog_error(&self, e: catalog::Error) -> Error {
-        self.write_error(TxnId(0), e.into())
+    /// Returns the client error of `e`, met writing catalog rows in transaction `txn`.
+    pub(super) fn catalog_error(&self, txn: TxnId, e: catalog::Error) -> Error {
+        self.write_error(txn, e.into())
     }
 
     pub(super) fn begin(&self, id: TxnId) -> Result<Txn, Error> {

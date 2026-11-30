@@ -87,7 +87,9 @@ pub use backup::{
 };
 #[cfg(target_os = "linux")]
 pub use backup::{prove, restore, restore_decrypted};
-pub use error::{Error, FatalReason, Fault, Limit, OpenError, RejectReason, RetryReason};
+pub use error::{
+    ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, RetryReason,
+};
 pub use host::{Determinism, HostFns};
 pub use load::{Appender, Load, LoadOptions, LoadReport};
 pub use registered::{Called, InTxn, Registered, Registration};

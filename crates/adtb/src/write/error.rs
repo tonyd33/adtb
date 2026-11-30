@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_lang::types::RelId;
 
 use crate::exec::{self, Val};
-use crate::mvcc::{Conflict, Xid};
+use crate::mvcc::{Conflict, Gate, Xid};
 use crate::storage::{MarkFailure, PageError, Quarantine};
 use crate::vacuum;
 
@@ -89,14 +89,33 @@ pub enum Error {
     FileChanged(String),
     /// The engine closed while the statement waited for a transaction.
     Closed,
-    /// A statement run with [`Bounds::suspend`](super::Bounds::suspend) must wait for
-    /// transaction `on` to end, to write a version of `heap`, or at a gate for `None`. A rerun of
-    /// the statements passes `rerun` as [`Bounds::rerun`](super::Bounds::rerun).
+    /// A statement run with [`Bounds::suspend`](super::Bounds::suspend) must wait for `on` to
+    /// end. A rerun of the statements passes `rerun` as [`Bounds::rerun`](super::Bounds::rerun).
     Blocked {
-        on: Xid,
-        heap: Option<u32>,
+        on: Awaited,
         rerun: Rerun,
     },
+}
+
+/// What a suspended statement waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awaited {
+    /// The end of transaction `xid`, to write a version of heap `heap`.
+    Writer {
+        xid: Xid,
+        heap: u32,
+    },
+    Gate(Gate),
+}
+
+impl Awaited {
+    /// Returns the id the wait is on.
+    pub fn xid(self) -> Xid {
+        match self {
+            Awaited::Writer { xid, .. } => xid,
+            Awaited::Gate(g) => g.xid(),
+        }
+    }
 }
 
 impl From<PageError> for Error {

@@ -148,7 +148,7 @@ struct Sxact {
     unsafe_: bool,
     /// Transactions that read before this one wrote, each with the heap of the version or entry
     /// the first such edge is on.
-    ins: BTreeMap<SerialId, Option<u32>>,
+    ins: BTreeMap<SerialId, u32>,
     /// Transactions this one read before they wrote.
     outs: BTreeSet<SerialId>,
     /// The earliest commit of a transaction in `outs`, kept after that transaction is forgotten.
@@ -541,7 +541,7 @@ impl Serializer {
             return Ok(());
         }
         match self.by_xid.get(&writer) {
-            Some(&w) => self.conflict(id, w, id, Some(heap)),
+            Some(&w) => self.conflict(id, w, id, heap),
             None => Ok(()),
         }
     }
@@ -574,7 +574,7 @@ impl Serializer {
     ) -> Result<(), Conflict> {
         self.check(id)?;
         let readers = self.range_readers(index, |r| r.covers(key, ctor), |c| c.contains(&ctor));
-        self.conflicts_in(id, readers, Some(heap))
+        self.conflicts_in(id, readers, heap)
     }
 
     fn release_index(&mut self, id: SerialId, index: Pid) {
@@ -627,14 +627,14 @@ impl Serializer {
         self.check(id)?;
         let mut readers = self.point_readers(points.iter().copied());
         readers.extend(self.scan_readers(heap));
-        self.conflicts_in(id, readers, Some(heap))
+        self.conflicts_in(id, readers, heap)
     }
 
     fn conflicts_in(
         &mut self,
         id: SerialId,
         readers: BTreeSet<SerialId>,
-        heap: Option<u32>,
+        heap: u32,
     ) -> Result<(), Conflict> {
         for r in readers {
             self.conflict(r, id, id, heap)?;
@@ -654,7 +654,7 @@ impl Serializer {
         reader: SerialId,
         writer: SerialId,
         me: SerialId,
-        heap: Option<u32>,
+        heap: u32,
     ) -> Result<(), Conflict> {
         if reader == writer {
             return Ok(());
@@ -715,7 +715,7 @@ impl Serializer {
 
     /// Returns the failure `victim` reports for breaking a conflict among `members`, its edge on
     /// `heap`.
-    fn failure(&self, victim: SerialId, members: Vec<Option<Xid>>, heap: Option<u32>) -> Conflict {
+    fn failure(&self, victim: SerialId, members: Vec<Option<Xid>>, heap: u32) -> Conflict {
         let own = self.get(victim).xid;
         let mut with: Vec<Xid> = Vec::new();
         for x in members.into_iter().flatten() {

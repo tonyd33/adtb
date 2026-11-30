@@ -416,7 +416,7 @@ fn later(x: u64) -> Conflict {
 }
 
 fn dangerous(with: &[u64], heap: u32) -> Conflict {
-    super::conflict::dangerous(with.iter().map(|&x| Xid(x)).collect(), Some(heap))
+    super::conflict::dangerous(with.iter().map(|&x| Xid(x)).collect(), heap)
 }
 
 fn commit(s: &mut Serializer, id: SerialId) -> Result<(), Conflict> {

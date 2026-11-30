@@ -4,7 +4,7 @@ use super::*;
 use crate::btree;
 use crate::catalog;
 use crate::exec::{self, Class, Exceeded};
-use crate::mvcc::{self, Conflict, Xid};
+use crate::mvcc::{self, Conflict, On, Xid};
 use crate::plan::HeapId;
 use crate::plan::explain::Unnamed;
 use crate::runtime::IoError;
@@ -21,7 +21,7 @@ fn page() -> PageError {
 }
 
 fn serialization() -> Conflict {
-    Conflict::changed(0, Vec::new())
+    Conflict::changed(0, Vec::new()).over(On::Deployment)
 }
 
 fn quarantined(by: By) -> write::Error {
@@ -61,7 +61,7 @@ fn retry_serialization() -> Error {
     Error::Retry {
         reason: RetryReason::Serialization {
             txn: TxnId(7),
-            on: String::new(),
+            on: ConflictOn::Catalog,
         },
     }
 }
@@ -201,8 +201,10 @@ fn write_rows() -> Vec<Row> {
         row(write::Error::Closed, Class::Reject, false, closed()),
         Row {
             error: write::Error::Blocked {
-                on: Xid(5),
-                heap: None,
+                on: write::Awaited::Writer {
+                    xid: Xid(5),
+                    heap: 0,
+                },
                 rerun: Rerun::at_start(),
             },
             class: Class::Suspended,

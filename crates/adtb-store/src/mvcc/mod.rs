@@ -152,24 +152,44 @@ impl std::fmt::Display for Error {
 pub struct Conflict {
     cause: Cause,
     with: Vec<Xid>,
-    heap: Option<u32>,
+    on: On,
+}
+
+/// What the caller's read or write on the conflicting edge is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// A version or entry of the heap of this id.
+    Heap(u32),
+    /// The kept rows of the relation of this catalog id.
+    Kept(i64),
+    /// The deployment facts of the file.
+    Deployment,
 }
 
 impl Conflict {
-    fn new(cause: Cause, with: Vec<Xid>, heap: Option<u32>) -> Conflict {
-        Conflict { cause, with, heap }
+    fn new(cause: Cause, with: Vec<Xid>, heap: u32) -> Conflict {
+        Conflict {
+            cause,
+            with,
+            on: On::Heap(heap),
+        }
+    }
+
+    /// Returns this conflict on `on` in place of what its check found it on.
+    pub fn over(self, on: On) -> Conflict {
+        Conflict { on, ..self }
     }
 
     /// Returns the conflict of a write to heap `heap` of a version whose header changed between
     /// its write check and its exclusive latch, the version's deleters now `with`.
     pub fn changed(heap: u32, with: Vec<Xid>) -> Conflict {
-        Conflict::new(Cause::ConcurrentWrite, with, Some(heap))
+        Conflict::new(Cause::ConcurrentWrite, with, heap)
     }
 
     /// Returns the conflict of a write of a key of heap `heap` that running transaction `by` has
     /// written too.
     pub fn running(heap: u32, by: Xid) -> Conflict {
-        Conflict::new(Cause::RunningWrite, vec![by], Some(heap))
+        Conflict::new(Cause::RunningWrite, vec![by], heap)
     }
 
     pub fn cause(&self) -> Cause {
@@ -182,11 +202,8 @@ impl Conflict {
         &self.with
     }
 
-    /// Returns the heap of the version or entry the caller's read or write on the conflicting
-    /// edge is of: `None` for a wait at a gate or a conflict on a schema version, which no heap
-    /// holds.
-    pub fn heap(&self) -> Option<u32> {
-        self.heap
+    pub fn on(&self) -> On {
+        self.on
     }
 }
 

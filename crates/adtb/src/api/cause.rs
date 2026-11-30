@@ -47,6 +47,10 @@ pub(super) enum Broken {
     NoColumn(Ty),
     /// An error whose value does not read as a value of the prelude sum `Error`.
     NoValue(Error),
+    /// A serialization failure on a heap or kept rows that no relation of the schema holds.
+    Unnamed(mvcc::On),
+    /// A conflict met by a registration's catalog reads.
+    RegistrationConflict(mvcc::Conflict),
 }
 
 impl fmt::Display for Broken {
@@ -96,6 +100,15 @@ impl fmt::Display for Broken {
             Broken::HostCode(ds) => write!(f, "{ds:?}"),
             Broken::NoColumn(ty) => write!(f, "a result of type {ty:?} has no column"),
             Broken::NoValue(e) => write!(f, "{}", e.value()),
+            Broken::Unnamed(on) => {
+                write!(
+                    f,
+                    "a serialization failure on {on:?}, which no relation holds"
+                )
+            }
+            Broken::RegistrationConflict(c) => {
+                write!(f, "a registration's catalog read met the conflict {c:?}")
+            }
         }
     }
 }

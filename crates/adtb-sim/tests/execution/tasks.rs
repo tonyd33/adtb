@@ -1181,7 +1181,7 @@ fn a_grant_wait_that_closes_a_cycle_refuses_one_blocked_write() {
             &Err(Error::Retry {
                 reason: RetryReason::Serialization {
                     txn: *id,
-                    on: "shop::counters.Counter".to_owned(),
+                    on: adtb::ConflictOn::Relation("shop::counters.Counter".to_owned()),
                 },
             }),
             got

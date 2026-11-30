@@ -5,7 +5,7 @@
 use std::fmt;
 
 use crate::heap::{Flags, Version};
-use crate::mvcc::{Conflict, Hold, Logged, Probe, Reader, Transactions, Write, Xid};
+use crate::mvcc::{Conflict, Hold, Logged, On, Probe, Reader, Transactions, Write, Xid};
 use crate::runtime::Runtime;
 use crate::storage::Pager;
 
@@ -48,6 +48,16 @@ pub(super) enum Key {
     Expired(i64),
     /// The kept rows of the relation of this catalog id.
     Kept(i64),
+}
+
+impl Key {
+    /// Returns what a conflict over this key is on.
+    fn on(&self) -> On {
+        match self {
+            Key::Marked | Key::Family(_) | Key::Registered(_) | Key::Expired(_) => On::Deployment,
+            Key::Kept(relation) => On::Kept(*relation),
+        }
+    }
 }
 
 impl RootsRow {
@@ -126,9 +136,11 @@ fn seen<R: Runtime>(
                 None => continue 'scan,
                 Some(Write::Proceed) => out.push((v, row)),
                 Some(Write::Wait(other)) => {
-                    return Err(Error::Conflict(Conflict::running(heap, other)));
+                    return Err(Error::Conflict(
+                        Conflict::running(heap, other).over(key.on()),
+                    ));
                 }
-                Some(Write::Fail(f)) => return Err(Error::Conflict(f)),
+                Some(Write::Fail(f)) => return Err(Error::Conflict(f.over(key.on()))),
             }
         }
         return Ok(out);
@@ -155,9 +167,11 @@ fn unrivalled<R: Runtime>(
                 None => continue 'scan,
                 Some(Probe::Skip | Probe::Conflict) => {}
                 Some(Probe::Wait(other)) => {
-                    return Err(Error::Conflict(Conflict::running(heap, other)));
+                    return Err(Error::Conflict(
+                        Conflict::running(heap, other).over(key.on()),
+                    ));
                 }
-                Some(Probe::Fail(f)) => return Err(Error::Conflict(f)),
+                Some(Probe::Fail(f)) => return Err(Error::Conflict(f.over(key.on()))),
             }
         }
         return Ok(());

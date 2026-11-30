@@ -26,6 +26,23 @@ struct State {
     begun_on: BTreeMap<Xid, ThreadId>,
 }
 
+impl State {
+    /// Register `waker` on `on` as `me`, unless `on` has ended.
+    fn register(&mut self, me: Option<Xid>, on: Xid, waker: &Waker) -> Watch {
+        if !self.running.contains(&on) {
+            return Watch::Ended;
+        }
+        if let Some(me) = me {
+            self.waits_for.insert(me, on);
+        }
+        self.watchers
+            .entry(on)
+            .or_default()
+            .push((me, waker.clone()));
+        Watch::Pending
+    }
+}
+
 /// What a registration with [`Waits::watch`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Watch {
@@ -173,7 +190,7 @@ impl<R: Runtime> Waits<R> {
     }
 
     /// Register `waker` to be woken once `on` has ended. `me` is the waiting transaction, if it
-    /// has an xid, waiting to write a version of `heap`, or at a gate for `None`.
+    /// has an xid, waiting to write a version of heap `heap`.
     ///
     /// Fail, registering nothing, if `on` already waits for `me` directly or through others.
     /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch
@@ -185,15 +202,14 @@ impl<R: Runtime> Waits<R> {
         &self,
         me: Option<Xid>,
         on: Xid,
-        heap: Option<u32>,
+        heap: u32,
         waker: &Waker,
     ) -> Result<Watch, Conflict> {
         crate::ranks::unlatched(format_args!("a wait on {on:?} is registered"));
         let mut st = self.state.lock(&self.rt);
-        if !st.running.contains(&on) {
-            return Ok(Watch::Ended);
-        }
-        if let Some(me) = me {
+        if let Some(me) = me
+            && st.running.contains(&on)
+        {
             let mut cycle = vec![on];
             while let Some(&next) = st.waits_for.get(cycle.last().expect("starts at `on`")) {
                 if next == me {
@@ -206,10 +222,22 @@ impl<R: Runtime> Waits<R> {
             {
                 return Err(deadlock(cycle, heap));
             }
-            st.waits_for.insert(me, on);
         }
-        st.watchers.entry(on).or_default().push((me, waker.clone()));
-        Ok(Watch::Pending)
+        Ok(st.register(me, on, waker))
+    }
+
+    /// Register `waker` to be woken once `gate` has ended, as [`Waits::watch`] does for `me`
+    /// waiting at the gate. No gate waits for a transaction, so the wait closes no cycle.
+    pub fn watch_gate(&self, me: Option<Xid>, gate: Gate, waker: &Waker) -> Watch {
+        crate::ranks::unlatched(format_args!("a wait at {gate:?} is registered"));
+        self.state.lock(&self.rt).register(me, gate.xid(), waker)
+    }
+
+    /// Register `waker` to be woken once `on` has ended, as [`Waits::watch`] does for a waiter
+    /// with no xid, which no transaction can wait for.
+    pub fn watch_as_reader(&self, on: Xid, waker: &Waker) -> Watch {
+        crate::ranks::unlatched(format_args!("a wait on {on:?} is registered"));
+        self.state.lock(&self.rt).register(None, on, waker)
     }
 
     /// Withdraw the registration of `waker` on `on` made as `me`, if `on` has not ended.
@@ -228,19 +256,18 @@ impl<R: Runtime> Waits<R> {
         }
     }
 
-    /// Block until `on` has ended, failing as [`watch`](Waits::watch) does.
-    pub fn wait(&self, me: Option<Xid>, on: Xid, heap: Option<u32>) -> Result<(), Conflict> {
+    /// Block until `on` has ended, as a waiter with no xid.
+    pub fn wait_as_reader(&self, on: Xid) {
         let waker = Waker::from(Arc::new(Unpark {
             rt: self.rt.clone(),
             thread: self.rt.current(),
         }));
-        if self.watch(me, on, heap, &waker)? == Watch::Ended {
-            return Ok(());
+        if self.watch_as_reader(on, &waker) == Watch::Ended {
+            return;
         }
         while self.state.lock(&self.rt).running.contains(&on) {
             self.rt.park();
         }
-        Ok(())
     }
 
     /// Wait as `me` until `on` has ended, running `pause` between looks. Fail as
@@ -249,7 +276,7 @@ impl<R: Runtime> Waits<R> {
         &self,
         me: Xid,
         on: Xid,
-        heap: Option<u32>,
+        heap: u32,
         mut pause: impl FnMut() -> Result<(), E>,
     ) -> Result<(), E> {
         let waker = Waker::noop();

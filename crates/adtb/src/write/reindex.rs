@@ -480,8 +480,7 @@ impl<R: Runtime> Database<R> {
             self.rebuild_stopped()?;
             if let Some(rerun) = stop.suspend {
                 return Err(Error::Blocked {
-                    on: Gate::VacuumHolder.xid(),
-                    heap: None,
+                    on: super::Awaited::Gate(Gate::VacuumHolder),
                     rerun,
                 });
             }

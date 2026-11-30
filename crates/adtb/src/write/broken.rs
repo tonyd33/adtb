@@ -161,7 +161,7 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
             .join("\n"),
         Error::FileChanged(path) => format!("`{path}` changed since the transaction read it"),
         Error::Closed => "the engine is closed".to_owned(),
-        Error::Blocked { on, .. } => format!("the statement waits for transaction {}", on.0),
+        Error::Blocked { on, .. } => format!("the statement waits for transaction {}", on.xid().0),
     }
 }
 
