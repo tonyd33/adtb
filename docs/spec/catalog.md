@@ -359,16 +359,10 @@ leading or trailing whitespace, comments or line breaks:
 - Other declared indexes begin with `unique`, `index` or `interval index`,
   followed by one space and their elements in parentheses, in declaration
   order, separated by a comma and one space.
-- Field paths have no spaces around `.`. Expression calls have no space
-  before `(` and separate arguments with a comma and one space. Binary
-  operators have one space on either side; unary `-` has no following
-  space, and `not`, `key` and `try` have one. A binary or conditional
-  expression used as a unary or binary operand or as the base of a field
-  selection is parenthesised. A conditional is `if e then a else b`,
-  with one space between its parts. Other redundant parentheses are
-  omitted. Names retain their qualification with no spaces around `::`;
-  numeric and duration literals retain their spelling, Boolean literals
-  are `true` and `false`, and text literals are quoted and escaped.
+- An element that is a field path has no spaces around `.`. Any other
+  element is in canonical token form
+  ([syntax.md §2.9](syntax.md#29-canonical-token-form)): its tokens after
+  name resolution, each in its canonical spelling, joined by one space.
 - An unscoped index has no `in` suffix and ranges over every constructor.
   An explicit scope is resolved to constructor names, expanding a named
   set and ordering its members by the sum's constructor order. One member
@@ -377,7 +371,8 @@ leading or trailing whitespace, comments or line breaks:
   contains every constructor.
 
 For example, `index ( lower( email ) ) in Google` has clause
-`index (lower(email)) in Google`. `index_ctors` holds the resolved
+`index (lower ( email )) in Google`, and `unique (name, -n)` has clause
+`unique (name, - n)`. `index_ctors` holds the resolved
 constructor set the index ranges over.
 
 An index of kind `Implied` is the implied index of a reference field
