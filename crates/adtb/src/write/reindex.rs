@@ -225,12 +225,7 @@ impl<'d, R: Runtime> Scan<'d, R> {
             rel,
             id,
             ix,
-            spill: exec::Spill::new(
-                db.rt.clone(),
-                db.pager.stop().clone(),
-                grant.clone(),
-                db.options.spill_bytes,
-            ),
+            spill: exec::Spill::new(db.pager.drives(), grant.clone(), db.options.spill_bytes),
             grant,
         })
     }

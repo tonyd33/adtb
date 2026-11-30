@@ -407,8 +407,7 @@ fn start<R: Runtime>(
     };
     let cx = Arc::new(run::Ctx {
         spill: Spill::new(
-            rt.clone(),
-            store.pager().stop().clone(),
+            store.pager().drives(),
             call.grant.clone(),
             call.options.spill_bytes,
         ),

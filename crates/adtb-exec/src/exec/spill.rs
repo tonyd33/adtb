@@ -3,11 +3,10 @@ use std::collections::{BTreeSet, BinaryHeap, btree_set};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use adtb_sys::fatal::Stop;
 use adtb_sys::lock::Lock;
 
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
-use crate::storage::{Driver, Failed, Malformed, Reader};
+use crate::storage::{Driver, Drives, Failed, Malformed, Reader};
 
 use super::memory::{Arena, Grant};
 use super::value::{F32, F64, Val};
@@ -32,8 +31,7 @@ struct File<R: Runtime> {
 ///
 /// Its buffers are outside the call's grant: each writer and reader holds at most one chunk.
 pub struct Spill<R: Runtime> {
-    rt: R,
-    stop: Stop,
+    drives: Drives<R>,
     grant: Arc<Grant>,
     limit: usize,
     file: Lock<Option<File<R>>>,
@@ -54,12 +52,11 @@ struct Extent {
 }
 
 impl<R: Runtime> Spill<R> {
-    /// Returns a spill area of at most `limit` bytes for the call holding `grant`, whose fatal
-    /// I/O failure stops the database of `stop`.
-    pub fn new(rt: R, stop: Stop, grant: Arc<Grant>, limit: usize) -> Spill<R> {
+    /// Returns a spill area of at most `limit` bytes for the call holding `grant`, over drivers
+    /// of `drives`.
+    pub fn new(drives: Drives<R>, grant: Arc<Grant>, limit: usize) -> Spill<R> {
         Spill {
-            rt,
-            stop,
+            drives,
             grant,
             limit,
             file: Lock::new(None),
@@ -86,12 +83,12 @@ impl<R: Runtime> Spill<R> {
     }
 
     fn open(&self) -> Result<File<R>, Error> {
-        let mut driver = Driver::new(self.rt.clone(), self.stop.clone());
+        let mut driver = self.drives.driver();
         driver
             .run(Op::CreateDir { dir: DIR.into() })
             .result
             .map_err(|io| self.failed(io))?;
-        let path = format!("{DIR}/{:016x}", self.rt.next_u64());
+        let path = format!("{DIR}/{:016x}", self.drives.rt().next_u64());
         let (id, _) = driver
             .open(&path, true)
             .map_err(Failed::cause)
@@ -106,7 +103,7 @@ impl<R: Runtime> Spill<R> {
 
     fn write(&self, bytes: &[u8]) -> Result<Extent, Error> {
         let padded = bytes.len().div_ceil(BLOCK) * BLOCK;
-        let mut slot = self.file.lock(&self.rt);
+        let mut slot = self.file.lock(self.drives.rt());
         if slot.is_none() {
             if padded > self.limit {
                 return Err(self.full());
@@ -139,7 +136,7 @@ impl<R: Runtime> Spill<R> {
 
     fn read(&self, e: Extent) -> Result<Vec<u8>, Error> {
         let padded = e.len.div_ceil(BLOCK) * BLOCK;
-        let mut slot = self.file.lock(&self.rt);
+        let mut slot = self.file.lock(self.drives.rt());
         let f = slot
             .as_mut()
             .expect("a spill file is open while its extents are read");
@@ -158,9 +155,9 @@ impl<R: Runtime> Spill<R> {
 
 impl<R: Runtime> Drop for Spill<R> {
     fn drop(&mut self) {
-        if let Some(mut f) = self.file.lock(&self.rt).take() {
+        if let Some(mut f) = self.file.lock(self.drives.rt()).take() {
             f.driver.close(f.id);
-            if self.stop.stopped().is_none() {
+            if self.drives.stop().stopped().is_none() {
                 f.driver.remove(&f.path);
             }
         }
@@ -652,7 +649,7 @@ impl<'a, R: Runtime> Merge<'a, R> {
 mod tests {
     use adtb_sim::{Config, Outcome, Sim};
 
-    use super::{CHUNK, Records, Spill, Stop, Writer};
+    use super::{CHUNK, Drives, Records, Spill, Writer};
     use crate::exec::Budget;
     use crate::exec::value::Val;
 
@@ -661,7 +658,7 @@ mod tests {
         let mut sim = Sim::new(0, Config::default());
         let outcome = sim.run(|rt| {
             let grant = Budget::new(1 << 20).admit(1 << 20).expect("a grant fits");
-            let sp = Spill::new(rt, Stop::default(), grant, usize::MAX);
+            let sp = Spill::new(Drives::alone(rt), grant, usize::MAX);
             let records: Vec<Vec<Val>> = (0..=3 * CHUNK)
                 .step_by(97)
                 .map(|n| vec![Val::text(&"x".repeat(n)), Val::Int(n as i64)])

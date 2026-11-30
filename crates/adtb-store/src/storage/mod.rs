@@ -69,7 +69,7 @@ pub use create::{Created, Hold, Unpublished, create, refuse_foreign_log, remove_
 #[cfg(any(test, feature = "testing"))]
 pub use create::{aside, marker, marker_bytes};
 pub use damage_log::MapPoint;
-pub use driver::{Driver, Failed};
+pub use driver::{Driver, Drives, Failed};
 pub use dump::{
     DumpManifest, discard_aside, is_dump, publish_database, read_dump, restore_aside, write_dump,
 };

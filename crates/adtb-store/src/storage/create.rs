@@ -356,7 +356,7 @@ fn owner<R: Runtime>(
 /// Remove the reserved directory of `pager`'s file when it holds only a whole marker naming the
 /// file's id, as a crash after a create's commit point leaves it. A failure leaves it.
 pub fn remove_leftover<R: Runtime>(pager: &Pager<R>, options: &Options, hold: Hold<'_>) {
-    let mut drv = Driver::new(pager.rt().clone(), pager.stop().clone());
+    let mut drv = pager.drives().driver();
     let reserved = creating(&options.name);
     if !matches!(listed(&mut drv, &reserved), Ok(Some(_))) {
         return;

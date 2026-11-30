@@ -9,7 +9,7 @@ use crate::runtime::{AlignedBuf, FileId, IoError, Runtime, ThreadId};
 
 use super::alloc::{Allocation, Hold, Reservation, diff};
 use super::damage_log::Recorded;
-use super::driver::{Driver, Drivers};
+use super::driver::{Driver, Drivers, Drives};
 use super::error::{Damage, OpenError, Shape};
 use super::evidence::{Evidence, Judged, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
@@ -984,6 +984,10 @@ impl<R: Runtime> Pager<R> {
 
     pub fn stop(&self) -> &Stop {
         self.drivers.stop()
+    }
+
+    pub fn drives(&self) -> Drives<R> {
+        self.drivers.drives(&self.rt)
     }
 
     pub(super) fn data(&self) -> FileId {

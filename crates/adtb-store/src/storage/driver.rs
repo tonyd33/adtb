@@ -53,6 +53,46 @@ impl<R: Runtime> Drivers<R> {
     pub(crate) fn stop(&self) -> &Stop {
         &self.stop
     }
+
+    /// Returns a maker of drivers over new I/O queues of `rt` that stop this database.
+    pub(crate) fn drives(&self, rt: &R) -> Drives<R> {
+        Drives {
+            rt: rt.clone(),
+            stop: self.stop.clone(),
+        }
+    }
+}
+
+/// A maker of drivers over new I/O queues of a runtime, each stopping the database of the pager
+/// that made it.
+#[derive(Clone, Debug)]
+pub struct Drives<R: Runtime> {
+    rt: R,
+    stop: Stop,
+}
+
+impl<R: Runtime> Drives<R> {
+    /// Returns a maker of drivers that stop no database.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn alone(rt: R) -> Self {
+        Drives {
+            rt,
+            stop: Stop::default(),
+        }
+    }
+
+    /// Returns a driver over a new I/O queue.
+    pub fn driver(&self) -> Driver<R> {
+        Driver::new(self.rt.clone(), self.stop.clone())
+    }
+
+    pub fn rt(&self) -> &R {
+        &self.rt
+    }
+
+    pub fn stop(&self) -> &Stop {
+        &self.stop
+    }
 }
 
 /// Blocking calls over one I/O queue, for a thread that waits on each op it submits.
@@ -66,7 +106,7 @@ pub struct Driver<R: Runtime> {
 impl<R: Runtime> Driver<R> {
     /// Returns a driver over a new I/O queue of `rt` whose fatal failure stops the database of
     /// `stop`.
-    pub fn new(rt: R, stop: Stop) -> Self {
+    pub(crate) fn new(rt: R, stop: Stop) -> Self {
         let io = rt.io();
         Driver {
             rt,
