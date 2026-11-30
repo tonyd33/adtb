@@ -240,24 +240,19 @@ impl Cx<'_> {
                 _ => return Err(lossy().into()),
             };
             let mut vars: BTreeMap<String, String> = BTreeMap::new();
-            let mut fixed: BTreeMap<String, Span> = BTreeMap::new();
+            let mut fixed: BTreeMap<String, &ast::Pattern> = BTreeMap::new();
             let mut binder = None;
             match payload {
                 Some(ast::Payload::Record(fs)) => {
                     for f in fs {
-                        match &f.pattern {
-                            None => {
-                                vars.insert(f.field.text.clone(), f.field.text.clone());
-                            }
-                            Some(ast::Pattern {
-                                kind: ast::PatternKind::Bind(x),
-                                ..
-                            }) => {
+                        match f.usage() {
+                            ast::FieldUse::Binds(x) => {
                                 vars.insert(f.field.text.clone(), x.text.clone());
                             }
-                            Some(p) => {
-                                fixed.insert(f.field.text.clone(), p.span);
+                            ast::FieldUse::Fixes(p) => {
+                                fixed.insert(f.field.text.clone(), p);
                             }
+                            ast::FieldUse::Constrains | ast::FieldUse::Ignores => {}
                         }
                     }
                 }
@@ -271,7 +266,7 @@ impl Cx<'_> {
                 }
                 if let Some(v) = fixed.get(f) {
                     inverse_arms.push(format!("{f}: "));
-                    inverse_arms.append(at.op_text(v.range())?);
+                    inverse_arms.append(fixed_value(at, v)?);
                     continue;
                 }
                 let target = given.iter().find_map(|(g, e)| match &e.kind {
@@ -872,6 +867,40 @@ fn over(schema: &Schema, ty: &Ty, def: TypeId) -> bool {
             ..
         } => schema.relation(*rel).elem_def == def,
         _ => false,
+    }
+}
+
+/// Returns the expression of the one value pattern `p` matches.
+///
+/// Preconditions: `p` is a pattern a field subpattern fixes its field to.
+fn fixed_value(at: &Inverting, p: &ast::Pattern) -> R<Term> {
+    match &p.kind {
+        ast::PatternKind::Lit { .. } => at.op_text(p.span.range()),
+        ast::PatternKind::Ctor {
+            path,
+            ctor,
+            payload,
+        } => {
+            let end = ctor.as_ref().map_or(path.span().end, |c| c.span.end);
+            let mut out = at.op_text(path.span().start as usize..end as usize)?;
+            if let Some(ast::Payload::Record(fs)) = payload {
+                out.push(" {");
+                for (k, f) in fs.iter().enumerate() {
+                    let ast::FieldUse::Fixes(v) = f.usage() else {
+                        unreachable!("a fixed constructor pattern fixes each of its fields");
+                    };
+                    out.push(format!(
+                        "{} {}: ",
+                        if k > 0 { "," } else { "" },
+                        f.field.text
+                    ));
+                    out.append(fixed_value(at, v)?);
+                }
+                out.push(" }");
+            }
+            Ok(out)
+        }
+        _ => unreachable!("a pattern that fixes a field is a literal or a constructor"),
     }
 }
 

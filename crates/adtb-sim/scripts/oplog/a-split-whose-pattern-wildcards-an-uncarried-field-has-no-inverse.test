@@ -1,0 +1,14 @@
+# A routing arm whose pattern writes `f: _` neither binds nor fixes `f`, so a split that does not
+# carry `f` whole is not invertible and a revert of it is refused.
+use shop
+
+migrate
+  module shop
+  split constructor Payment.Card into Visa { last4: Text } | Other { last4: Text }
+    by match
+      | Card { last4: "0000" } -> Other { last4: "0000" }
+      | Card { last4: _ } -> Visa { last4: "x" }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the split of `Card` routes rows by a routing that is not invertible, so it has no inverse" } } }
+  module shop
+  revert 0002

@@ -80,17 +80,8 @@ impl ArmBinding {
             Some(ast::Payload::Bind(x)) => out.binder = Some(x.text.clone()),
             Some(ast::Payload::Record(fs)) => {
                 for f in fs {
-                    match &f.pattern {
-                        None => {
-                            out.bound.insert(f.field.text.clone(), f.field.text.clone());
-                        }
-                        Some(ast::Pattern {
-                            kind: ast::PatternKind::Bind(x),
-                            ..
-                        }) => {
-                            out.bound.insert(x.text.clone(), f.field.text.clone());
-                        }
-                        _ => {}
+                    if let ast::FieldUse::Binds(x) = f.usage() {
+                        out.bound.insert(x.text.clone(), f.field.text.clone());
                     }
                 }
             }
@@ -134,11 +125,7 @@ fn arm_reads(a: &ast::Arm, header: &[String], source: &[String]) -> Vec<String> 
         {
             out.extend(
                 fs.iter()
-                    .filter(|f| {
-                        f.pattern
-                            .as_ref()
-                            .is_some_and(|x| !matches!(x.kind, ast::PatternKind::Bind(_)))
-                    })
+                    .filter(|f| f.usage().constrains())
                     .map(|f| f.field.text.clone()),
             );
         }

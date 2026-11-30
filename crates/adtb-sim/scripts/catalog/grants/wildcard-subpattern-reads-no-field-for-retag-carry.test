@@ -1,0 +1,44 @@
+# A routing reads a field its record pattern writes `f: _` for exactly as it reads one the pattern
+# leaves out: across two splits by the same routing, with and without `s: _`, a retag grant keeps
+# its pairs for a role holding update on the fields the routing constrains, and excepts them for a
+# role that does not.
+seed 1
+use empty
+
+role web
+role ops
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text, s: Text } | Z { x: Text }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us } = C { x: Text, s: Text } | Y { x: Text }
+  add relation us : U key id generate sequence
+  grant update ts.A (x) to web
+  grant retag ts.A -> ts.(A | Z) to web
+  grant update ts.A (s) to ops
+  grant retag ts.A -> ts.(A | Z) to ops
+  grant update us.C (x) to web
+  grant retag us.C -> us.(C | Y) to web
+  grant update us.C (s) to ops
+  grant retag us.C -> us.(C | Y) to ops
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text }
+    by match
+      | A { x: "q", s: _ } -> Q { x: "q" }
+      | A { x } -> P { x: x }
+  split constructor U.C into R { x: Text } | S { x: Text }
+    by match
+      | C { x: "q" } -> S { x: "q" }
+      | C { x } -> R { x: x }
+
+query rowsort
+  from g in catalog::grants where g.privilege == "retag" select g.grantee ++ " " ++ print(g.target)
+----
+"ops Some { value: \"ts::ts.(P | Q) -> ts::ts.(Z | P | Q) except (P -> Q, Q -> P)\" }"
+"ops Some { value: \"ts::us.(R | S) -> ts::us.(Y | R | S) except (R -> S, S -> R)\" }"
+"web Some { value: \"ts::ts.(P | Q) -> ts::ts.(Z | P | Q)\" }"
+"web Some { value: \"ts::us.(R | S) -> ts::us.(Y | R | S)\" }"

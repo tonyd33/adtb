@@ -749,11 +749,14 @@ its arm. Without them that dependent fails the recheck and the split
 is refused (§3.2).
 
 The routing is invertible when each arm's pattern binds every field of
-the old constructor, or fixes it to a literal or a nullary constructor, and its result uses each
+the old constructor or fixes it to one value, and its result uses each
 bound variable exactly once as a whole field value with no other
-computation, and every product is the result of some arm. A field
-access `g.f` on a constructor binder `g` counts as binding field `f`
-and carrying it whole. The engine then derives the inverse merge, which
+computation, and every product is the result of some arm. A subpattern
+fixes its field to one value when it is a literal, a nullary
+constructor, or a constructor whose every field subpattern fixes that
+field to one value; `_` and a subpattern that binds a variable fix
+nothing. A field access `g.f` on a constructor binder `g` counts as
+binding field `f` and carrying it whole. The engine then derives the inverse merge, which
 carries the split's routing: each product's rows go back to the old
 constructor with every fixed field set to the value its arm fixes, so a
 split by the constructors of a discriminator, by the values of a `Bool`

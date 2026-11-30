@@ -1,0 +1,21 @@
+# A routing arm whose pattern writes `o: Some v` neither binds `o` whole nor fixes it to one value,
+# so the split is not invertible and a revert of it is refused.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text, o: Option Text } | Z { x: Text }
+  add relation ts : T key id generate sequence
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text }
+    by match
+      | A { x, o: Some v } -> Q { x: x }
+      | A { x, o: None } -> P { x: x }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the split of `A` routes rows by a routing that is not invertible, so it has no inverse" } } }
+  module ts
+  revert 0002

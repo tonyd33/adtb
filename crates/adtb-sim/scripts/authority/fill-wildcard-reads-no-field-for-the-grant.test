@@ -1,0 +1,31 @@
+# A move-up fill arm reads no field its pattern writes `f: _` for: web's grant on `A.x` reaches
+# the header field the fill `A { x, s: _ } -> x` makes, but not one a fill choosing by `s: "z"`
+# makes, since web cannot read `s`.
+seed 1
+use empty
+
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text, y: Text, s: Text } | B { x: Text, g: Text }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us } = C { x: Text, y: Text, s: Text } | D { x: Text, g: Text }
+  add relation us : U key id generate sequence
+  grant read ts.(A | B) (A.x, A.y, B.g) to web
+  grant read us.(C | D) (C.x, C.y, D.g) to web
+
+migrate
+  module ts
+  move field T.B.g to T fill match
+    | A { x, s: _ } -> x
+  move field U.D.g to U fill match
+    | C { x, s: "z" } -> x
+    | C { x, s } -> x
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select { privilege: g.privilege, target: g.target }
+----
+{ privilege: "read", target: Some { value: "ts::ts.(A | B) (A.x, A.y, g)" } }
+{ privilege: "read", target: Some { value: "ts::us.(C | D) (C.x, C.y)" } }

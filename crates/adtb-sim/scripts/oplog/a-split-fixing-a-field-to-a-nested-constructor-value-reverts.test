@@ -1,0 +1,35 @@
+# A routing arm whose pattern fixes a field to one constructor value, here `w: M { b: true }`, is
+# invertible: a revert puts each row back with that value.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type W = M { b: Bool } | N
+  add type T { id: Key ts } = A { x: Text, w: W } | Z { x: Text }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { x: "a", w: M { b: true } }
+  insert ts.A { x: "b", w: M { b: false } }
+  insert ts.A { x: "c", w: N }
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text } | R { x: Text }
+    by match
+      | A { x, w: M { b: true } } -> Q { x: x }
+      | A { x, w: M { b: false } } -> R { x: x }
+      | A { x, w: N } -> P { x: x }
+
+migrate
+  module ts
+  revert 0002
+
+query rowsort
+  from t in ts.A select { x: t.x, w: t.w }
+----
+{ x: "a", w: M { b: true } }
+{ x: "b", w: M { b: false } }
+{ x: "c", w: N }
