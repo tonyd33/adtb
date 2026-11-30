@@ -2,6 +2,7 @@
 //! against its partitions by constructor and by predicate, and every planner rewrite setting
 //! against the default. A disagreement is shrunk to a small program before it is reported.
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -1544,21 +1545,23 @@ fn called(db: &Database<SimRuntime>, name: &str) -> Result<Vec<String>, String> 
     }
 }
 
-/// The queries the pinned-query law translated, by the operators of the migration translated
-/// across, over one sweep.
-static TRANSLATED: std::sync::Mutex<Vec<(Operator, usize)>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    /// The queries the pinned-query law translated and compared with their value at the pin, by
+    /// the operators of the migration translated across, over the test running on this thread.
+    static TRANSLATED: std::cell::RefCell<Vec<(Operator, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
 
 /// Count `n` translated queries for each operator of `ops`.
 fn translated(ops: &[Operator], n: usize) {
-    let mut counts = TRANSLATED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for &op in ops {
-        match counts.iter_mut().find(|(o, _)| *o == op) {
-            Some((_, c)) => *c += n,
-            None => counts.push((op, n)),
+    TRANSLATED.with_borrow_mut(|counts| {
+        for &op in ops {
+            match counts.iter_mut().find(|(o, _)| *o == op) {
+                Some((_, c)) => *c += n,
+                None => counts.push((op, n)),
+            }
         }
-    }
+    });
 }
 
 /// The operators the translation of a pinned query crosses rather than refuses.
@@ -1633,8 +1636,6 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
             close(db);
             return Err(found);
         }
-        let queries = laws.iter().filter(|l| l.query.is_some()).count();
-        translated(&step.operators, queries);
         write(&db, &step.writes);
         let rewrites: Vec<&Pinned> = laws.iter().filter(|l| l.query.is_none()).collect();
         if let Some(found) = rewritten(&db, &rewrites, &names) {
@@ -1653,6 +1654,11 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
         Ok(got) => got,
         Err(found) => return Some(found),
     };
+    let compared = laws
+        .iter()
+        .filter(|l| l.query.is_some() && expected.iter().any(|(n, _)| *n == l.name))
+        .count();
+    translated(&step.operators, compared);
     let Inverse::Restores { revert, .. } = &step.inverse else {
         return None;
     };
@@ -1809,21 +1815,103 @@ fn schema_walks_keep_engine_equal_to_reference() {
     sweep_walks("schema walk", WALKS, STEPS, &[], walked);
 }
 
+/// The migrations of a walk steered to an operator of [`TRANSLATES`], enough for one that follows
+/// what an earlier one leaves.
+const STEERED_STEPS: usize = 2;
+
+/// Returns the queries the pinned-query law translated across `op` on this thread.
+fn translated_across(op: Operator) -> usize {
+    TRANSLATED.with_borrow(|counts| {
+        counts
+            .iter()
+            .filter(|&&(o, _)| o == op)
+            .map(|&(_, n)| n)
+            .sum()
+    })
+}
+
+/// The queries of each walk of [`steered`].
+const STEERED_QUERIES: usize = 12;
+
+/// A migration of the walk of a seed, by its index there, and its operators.
+type Drawn = (u64, usize, Vec<Operator>);
+
+/// Returns migrations, each a seed of a walk of [`STEERED_STEPS`] migrations and its index there,
+/// drawing each operator of `ops` `want` times. The operators fewest migrations draw go first, each
+/// by the migration drawing the most operators still short, a first migration before a second
+/// and a lower seed first. Fails when the search finds fewer.
+fn steered(ops: &[Operator], want: usize) -> Vec<(u64, usize)> {
+    let mut drawn: Vec<Drawn> = Vec::new();
+    for seed in 0..TAKE_BACK_SEARCH {
+        let w = walk_of(seed, STEERED_STEPS, 0, &[]);
+        drawn.extend((0..).zip(w.steps).map(|(k, t)| (seed, k, t.operators)));
+    }
+    let mut counts = vec![0; ops.len()];
+    let mut order: Vec<usize> = (0..ops.len()).collect();
+    order.sort_by_key(|&i| drawn.iter().filter(|d| d.2.contains(&ops[i])).count());
+    let short = |d: &Drawn, counts: &[usize]| -> Vec<usize> {
+        (0..ops.len())
+            .filter(|&j| counts[j] < want && d.2.contains(&ops[j]))
+            .collect()
+    };
+    let mut out = Vec::new();
+    for i in order {
+        while counts[i] < want {
+            let Some(d) = drawn
+                .iter()
+                .filter(|d| d.2.contains(&ops[i]) && !out.contains(&(d.0, d.1)))
+                .max_by_key(|d| (short(d, &counts).len(), Reverse(d.1), Reverse(d.0)))
+            else {
+                break;
+            };
+            for j in short(d, &counts) {
+                counts[j] += 1;
+            }
+            out.push((d.0, d.1));
+        }
+    }
+    for (op, &n) in ops.iter().zip(&counts) {
+        profile::assert_reached(&format!("a migration drawing {op:?}"), n, want);
+    }
+    out
+}
+
 #[test]
 fn schema_operators_keep_their_laws() {
     sweep_walks("operator laws", LAW_WALKS, STEPS, &[], laws);
-    let counts = TRANSLATED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let vacuous: Vec<Operator> = counts
-        .iter()
-        .filter(|&&(op, n)| n == 0 && TRANSLATES.contains(&op))
-        .map(|&(op, _)| op)
+    let floor = profile::deep(1) as usize;
+    let lacking: Vec<Operator> = TRANSLATES
+        .into_iter()
+        .filter(|&op| translated_across(op) < floor)
+        .collect();
+    let mut found = Vec::new();
+    for (seed, k) in steered(&lacking, floor) {
+        let w = walk_of(seed, k + 1, STEERED_QUERIES, &[]);
+        let broken = panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, &w, k)))
+            .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))));
+        if let Some(m) = broken {
+            found.push(format!(
+                "seed {seed}, migration {} of {:?}: {m}\n{}",
+                k + 2,
+                w.steps[k].operators,
+                w.log().join("")
+            ));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "steered operator laws: {} fail\n{}",
+        found.len(),
+        found.join("\n")
+    );
+    let under: Vec<(Operator, usize)> = TRANSLATES
+        .into_iter()
+        .map(|op| (op, translated_across(op)))
+        .filter(|&(_, n)| n < floor)
         .collect();
     assert!(
-        vacuous.is_empty(),
-        "no query pinned before {vacuous:?} is translated across it in seeds {:?}",
-        seeds_of(LAW_WALKS)
+        under.is_empty(),
+        "under the floor of {floor} queries pinned before it and translated across it: {under:?}"
     );
 }
 
