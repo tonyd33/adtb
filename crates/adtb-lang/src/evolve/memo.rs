@@ -58,8 +58,8 @@ impl Prebuilt {
     ///
     /// Preconditions:
     /// - `schema` is this build's schema relabelled with write states `states`.
-    /// - The run height `norm::set_run_height` sets, which no key holds, does not change while
-    ///   the memo holding this build lives.
+    /// - No `limit::Limit` a `testing` build holds changes while the memo holding this build
+    ///   lives; no key records one.
     pub(super) fn checked(&self, schema: Schema, states: &schema::States) -> SchemaCheck {
         let held = {
             let mut held = self.checks();

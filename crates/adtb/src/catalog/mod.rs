@@ -281,6 +281,9 @@ pub fn engine_schema() -> Committed {
 }
 
 /// Returns the schema of the engine's own declarations, built once per process.
+///
+/// Preconditions:
+/// - No `adtb_lang::limit::Limit` a `testing` build holds changes while the process lives.
 fn engine_declarations() -> &'static Committed {
     static SCHEMA: LazyLock<Committed> =
         LazyLock::new(|| schema::build(&[]).expect("the engine's declarations build"));
@@ -1204,6 +1207,9 @@ impl Checked {
     }
 
     /// Returns the engine's own declarations, checked once per process.
+    ///
+    /// Preconditions:
+    /// - No `adtb_lang::limit::Limit` a `testing` build holds changes while the process lives.
     fn engine() -> Result<Checked, Error> {
         static ENGINE: OnceLock<Checked> = OnceLock::new();
         if let Some(checked) = ENGINE.get() {

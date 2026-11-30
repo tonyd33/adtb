@@ -14,8 +14,8 @@ pub struct Logged {
     before: Arc<Source>,
     /// The migration applied again to `before`: its operators resolved and the names of its
     /// text, or why it does not apply. Filled from this migration's own fields only, and shared
-    /// by every clone. Assumes the run height `norm::set_run_height` sets does not change while
-    /// it lives.
+    /// by every clone. Assumes no `limit::Limit` a `testing` build holds changes while it
+    /// lives.
     resolution: Arc<OnceLock<Replaying<Resolution>>>,
 }
 

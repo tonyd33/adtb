@@ -1,4 +1,5 @@
 use crate::kernel::{Kind, Terms, Tm};
+use crate::limit::Limit;
 
 use super::{Cause, Error, Root};
 
@@ -13,28 +14,11 @@ const MAX_HEIGHT: u32 = 128;
 
 /// The terms and steps a root may spend whatever its size. Each also gets a multiple of the terms
 /// it has as input.
-const BASE_SPEND: usize = 1 << 18;
+pub static BASE_SPEND: Limit = Limit::new(1 << 18);
 const SPEND_PER_TERM: usize = 4;
 
 /// The most terms on a path down a term the engine plans and runs, within a worker's stack.
-const MAX_RUN_HEIGHT: u32 = 64;
-
-#[cfg(feature = "testing")]
-static RUN_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MAX_RUN_HEIGHT);
-
-/// Set the most terms on a path down a term the engine plans and runs, for this process, to
-/// `height`: a build with other limits.
-#[cfg(feature = "testing")]
-pub fn set_run_height(height: u32) {
-    RUN_HEIGHT.store(height, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn run_height() -> u32 {
-    #[cfg(feature = "testing")]
-    return RUN_HEIGHT.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "testing"))]
-    MAX_RUN_HEIGHT
-}
+pub static MAX_RUN_HEIGHT: Limit = Limit::new(64);
 
 /// Fail on the first of `roots` that, written out with no term shared, passes what the engine
 /// plans and runs.
@@ -70,14 +54,14 @@ impl RunBound {
             shapes.push((size, stack_height(kind, |c| shapes[c.0 as usize].1)));
         }
         RunBound {
-            limit: (BASE_SPEND + SPEND_PER_TERM * terms.len()) as u64,
+            limit: (BASE_SPEND.get() + SPEND_PER_TERM * terms.len()) as u64,
             shapes,
         }
     }
 
     fn holds(&self, root: Tm) -> bool {
         let (size, height) = self.shapes[root.0 as usize];
-        size <= self.limit && height <= run_height()
+        size <= self.limit && height as usize <= MAX_RUN_HEIGHT.get()
     }
 }
 
@@ -110,7 +94,7 @@ pub(super) struct Budget {
 impl Budget {
     pub(super) fn new(input_terms: usize) -> Budget {
         Budget {
-            limit: BASE_SPEND + SPEND_PER_TERM * input_terms,
+            limit: BASE_SPEND.get() + SPEND_PER_TERM * input_terms,
             ..Budget::default()
         }
     }

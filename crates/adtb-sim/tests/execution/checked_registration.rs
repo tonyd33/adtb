@@ -406,20 +406,25 @@ fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str) {
 }
 
 #[test]
-fn a_query_past_the_permission_analysis_steps_is_refused_at_registration() {
-    let sums = vec!["1 + 1"; SUMS_PAST_THE_STEPS].join(", ");
-    let body = format!("import shop\nquery big () -> Set I64 = [{sums}]\n");
+fn a_query_is_registered_up_to_the_permission_analysis_steps_and_refused_past_them() {
+    let held = adtb_simkit::limits::permission_steps();
+    let steps = held.value();
+    let query = |sums: usize| {
+        let sums = vec!["1 + 1"; sums].join(", ");
+        format!("import shop\nquery big () -> Set I64 = [{sums}]\n")
+    };
     let mut sim = shop_sim(390);
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
         let db = opened(&rt, pins);
-        let got = register(&db, "web", &bundle("big-1.0", pins, &body));
-        assert_eq!(Err(past_limits(None)), got.map_err(|e| format!("{e:?}")));
+        let within = adtb_simkit::limits::sums_within(steps);
+        let past = register(&db, "web", &bundle("big-1.0", pins, &query(within + 1)));
+        let past = past.map_err(|e| format!("{e:?}"));
+        assert_eq!(Err(past_limits(None)), past, "past {steps} steps");
+        let at = register(&db, "web", &bundle("fits-1.0", pins, &query(within)));
+        assert_eq!(Ok(()), at.map_err(|e| format!("{e:?}")), "at {steps} steps");
     });
 }
-
-/// The shortest list of additions past the permission analysis's steps.
-const SUMS_PAST_THE_STEPS: usize = 209_716;
 
 /// Returns a module defining `d0` to `d{last}`, each two operators above the one before.
 fn deepening_fns(last: usize) -> String {

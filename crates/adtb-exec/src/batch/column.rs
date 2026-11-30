@@ -1,4 +1,5 @@
 use crate::key::{F32, F64, Scalar, Value};
+use adtb_lang::limit::Limit;
 
 use super::TooLarge;
 use super::buffer::Buffer;
@@ -58,26 +59,12 @@ fn offsets() -> Buffer {
     b
 }
 
-#[cfg(not(test))]
-fn offset_limit() -> usize {
-    i32::MAX as usize
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The largest offset a column of this thread's batches takes.
-    pub(super) static OFFSET_LIMIT: std::cell::Cell<usize> =
-        const { std::cell::Cell::new(i32::MAX as usize) };
-}
-
-#[cfg(test)]
-fn offset_limit() -> usize {
-    OFFSET_LIMIT.get()
-}
+/// The largest offset a column takes.
+pub(super) static OFFSET_LIMIT: Limit = Limit::new(i32::MAX as usize);
 
 /// Append offset `at`, refused when it is past what an `i32` offset addresses.
 pub(super) fn push_offset(offsets: &mut Buffer, at: usize) -> Result<(), TooLarge> {
-    if at > offset_limit() {
+    if at > OFFSET_LIMIT.get() {
         return Err(TooLarge);
     }
     let at = i32::try_from(at).map_err(|_| TooLarge)?;

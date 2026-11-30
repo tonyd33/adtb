@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::check::{Adhoc, AsCommitted, Compiled, Query, Txn};
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, held_id};
 use crate::kernel::{Terms, Tm, Var};
+use crate::limit::Limit;
 use crate::norm::NormalProgram;
 use crate::schema::{Committed, Schema};
 use crate::types::*;
@@ -171,7 +172,7 @@ fn analyze(
 }
 
 /// The most terms the analysis of one root evaluates.
-const MAX_STEPS: u32 = 1 << 20;
+pub static MAX_STEPS: Limit = Limit::new(1 << 20);
 
 /// The most nested evaluations of one root, within any thread's default stack.
 const MAX_EVAL_DEPTH: u32 = 64;
@@ -189,7 +190,7 @@ struct Analyzer<'a> {
     requirements: Requirements,
     next_id: u64,
     snapshot: u64,
-    steps: u32,
+    steps: usize,
     depth: u32,
 }
 

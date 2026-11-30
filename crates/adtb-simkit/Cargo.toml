@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 adtb = { workspace = true, features = ["testing"] }
-adtb-lang.workspace = true
+adtb-lang = { workspace = true, features = ["testing"] }
 adtb-reference.workspace = true
 adtb-sim.workspace = true
 adtb-sys.workspace = true

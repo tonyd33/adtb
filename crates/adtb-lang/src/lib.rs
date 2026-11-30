@@ -16,6 +16,7 @@ pub mod evolve;
 pub mod ids;
 pub mod kernel;
 pub mod lex;
+pub mod limit;
 pub mod norm;
 pub mod parse;
 pub mod pattern;

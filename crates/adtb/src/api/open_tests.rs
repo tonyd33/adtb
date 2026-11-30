@@ -201,9 +201,9 @@ add constraint tall =
         .unwrap()
         .close()
         .unwrap();
-    adtb_lang::norm::set_run_height(32);
+    let held = adtb_lang::norm::MAX_RUN_HEIGHT.hold(32);
     let got = Database::open(&path, &log, &options).map(drop);
-    adtb_lang::norm::set_run_height(64);
+    drop(held);
     assert_eq!(
         "Err(PastLimits { object: \"shop::tall\" })",
         format!("{got:?}")

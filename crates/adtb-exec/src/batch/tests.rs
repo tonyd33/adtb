@@ -568,7 +568,7 @@ fn an_offset_is_appended_up_to_i32_max_and_refused_past_it() {
 
 #[test]
 fn a_batch_is_cut_before_the_row_that_would_pass_an_offset_and_not_at_it() {
-    column::OFFSET_LIMIT.set(10);
+    let _held = column::OFFSET_LIMIT.hold(10);
     let schema = Schema::new(vec![s(Scalar::I64), s(Scalar::Text)]);
     let row = |i: i64, t: &str| vec![Value::I64(i), Value::Text(t.into())];
     let rows = [row(1, "abcd"), row(2, "efgh"), row(3, "ab"), row(4, "c")];
@@ -602,7 +602,7 @@ fn a_cut_batch_and_the_rows_after_it_hold_every_row_of_every_column_shape_in_ord
     let (mut cut, mut alone) = (0, 0);
     for _ in 0..400 {
         let limit = 8 + rng.below(56);
-        column::OFFSET_LIMIT.set(limit);
+        let _held = column::OFFSET_LIMIT.hold(limit);
         let schema = random_schema(&mut rng, true);
         let mut b = BatchBuilder::new(schema.clone());
         let (mut batches, mut kept) = (Vec::new(), Vec::new());

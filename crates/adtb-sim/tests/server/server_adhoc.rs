@@ -1,6 +1,7 @@
 //! Ad hoc text of a role: charged against its own grants, and revealing nothing it cannot read.
 
 use adtb_testkit::process::run;
+use adtb_testkit::profile;
 use adtb_testkit::refused_as;
 use std::collections::BTreeSet;
 use std::ffi::{c_int, c_ulong};
@@ -928,20 +929,15 @@ fn doubling(kind: &str, n: usize) -> String {
 }
 
 /// Returns what `who` gets for the doubling text of `kind`.
-fn doubled(seed: u64, kind: &str, n: usize, who: &str) -> String {
-    let mut sim = Sim::new(seed, Config::default());
-    let text = doubling(kind, n);
-    run(&mut sim, |rt| {
-        let db = opened(&rt, &options(2));
-        let got = session(&db, who)
-            .submit_text(
-                &text,
-                &[("p", Ty::Base(Base::I64), Value::Int(1))],
-                TaskOptions::default(),
-            )
-            .and_then(|task| finish(&rt, &task));
-        format!("{got:?}")
-    })
+fn doubled(rt: &SimRuntime, db: &Database<SimRuntime>, kind: &str, n: usize, who: &str) -> String {
+    let got = session(db, who)
+        .submit_text(
+            &doubling(kind, n),
+            &[("p", Ty::Base(Base::I64), Value::Int(1))],
+            TaskOptions::default(),
+        )
+        .and_then(|task| finish(rt, &task));
+    format!("{got:?}")
 }
 
 /// Returns a text deepening its value `n` times by `kind`, with parameter `p` an I64.
@@ -1089,138 +1085,134 @@ fn fixed_denial(who: &str) -> String {
     format!("Err(Rejected {{ reason: Denied {{ detail: {detail:?} }} }})")
 }
 
-/// Assert each role runs `kind` at `limit` and refuses it one level on, an owner with `refusal`
-/// and a role that does not read the schema with the fixed denial.
-fn runs_to_its_limit(name: &str, seed: u64, kind: &str, limit: usize, refusal: &str) {
-    let stack = if kind.starts_with("lambda") {
-        FUNCTION_CHAIN_STACK
-    } else {
-        REDUCED_STACK
-    };
-    on_stack(stack, name, || {
-        let mut sim = Sim::new(seed, Config::default());
-        run(&mut sim, |rt| {
-            let db = opened(&rt, &options(2));
-            for who in ["reader", "owner"] {
-                let at = deep_answer(&rt, &db, who, kind, limit);
-                assert_eq!(Ok(deep_rows(kind, limit)), at, "{kind} {who} at {limit}");
-                let expected = if who == "reader" {
-                    fixed_denial(who)
-                } else {
-                    answer_of(refusal)
-                };
-                let past = deep_answer(&rt, &db, who, kind, limit + 1).map(drop);
-                assert_eq!(expected, format!("{past:?}"), "{kind} {who} past {limit}");
-            }
-        });
-    });
+/// Assert each role runs `kind` at `limit` and refuses it one level on, an owner with
+/// [`PAST_LIMITS`] and a role that does not read the schema with the fixed denial.
+fn runs_to_its_limit(rt: &SimRuntime, db: &Database<SimRuntime>, kind: &str, limit: usize) {
+    for who in ["reader", "owner"] {
+        let at = deep_answer(rt, db, who, kind, limit);
+        assert_eq!(Ok(deep_rows(kind, limit)), at, "{kind} {who} at {limit}");
+        let expected = if who == "reader" {
+            fixed_denial(who)
+        } else {
+            answer_of(PAST_LIMITS)
+        };
+        let past = deep_answer(rt, db, who, kind, limit + 1).map(drop);
+        assert_eq!(expected, format!("{past:?}"), "{kind} {who} past {limit}");
+    }
 }
 
-#[test]
-fn a_function_chain_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_function_chain_runs_to_its_limit",
-        700,
-        "lambda",
-        124,
-        PAST_LIMITS,
+/// Assert each chain and nesting runs to its limit and is refused past it, and each type past its
+/// height is refused.
+fn chains_and_nestings_run_to_their_limits(rt: &SimRuntime, db: &Database<SimRuntime>) {
+    for (kind, limit) in [
+        ("prim", 62),
+        ("if", 62),
+        ("match", 60),
+        ("record", 63),
+        ("set", 63),
+        ("from", 60),
+        ("arms", 63),
+    ] {
+        runs_to_its_limit(rt, db, kind, limit);
+    }
+    for kind in ["record", "set"] {
+        let past = deep_answer(rt, db, "owner", kind, 65).map(drop);
+        let what = format!("{kind} owner one level past its type height");
+        assert_eq!(answer_of(TYPE_TOO_LARGE), format!("{past:?}"), "{what}");
+        let past = deep_answer(rt, db, "reader", kind, 65).map(drop);
+        let what = format!("{kind} reader one level past its type height");
+        assert_eq!(fixed_denial("reader"), format!("{past:?}"), "{what}");
+        let got = deep_answer(rt, db, "owner", kind, 6000).map(drop);
+        let what = format!("{kind} owner at 6000 levels");
+        assert_eq!(answer_of(TYPE_TOO_LARGE), format!("{got:?}"), "{what}");
+    }
+    let at = send(rt, db, "owner", &wide_doubling(10, 64));
+    let rows = vec![format!("{:?}", in_sets(Value::Int(1), 10))];
+    assert_eq!(Ok(rows), at, "the written out size at its limit");
+    let past = send(rt, db, "owner", &wide_doubling(10, 65)).map(drop);
+    let what = "the written out size past its limit";
+    assert_eq!(answer_of(PAST_LIMITS), format!("{past:?}"), "{what}");
+}
+
+/// Assert an aggregate, a write and its constraint check, explain and an export run at the height
+/// limit.
+fn statements_at_the_height_limit_run(rt: &SimRuntime, db: &Database<SimRuntime>) {
+    let text = format!("sum({} for y in [1])", added("y", 60));
+    for who in ["reader", "owner"] {
+        assert_eq!(1, allowed(rt, db, who, &text).len(), "aggregate {who}");
+    }
+    let text = format!("insert secrets {{ salary: {} }}", added("1", 60));
+    allowed(rt, db, "payer", &text);
+    allowed(rt, db, "owner", &text);
+    let refused = format!("insert secrets {{ salary: {} }}", added("-100", 60));
+    let got = format!("{:?}", send(rt, db, "owner", &refused).map(drop));
+    assert!(
+        got.contains("no_negative"),
+        "a write past its constraint: {got}"
     );
-}
-
-#[test]
-fn a_function_chain_over_sets_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_function_chain_over_sets_runs_to_its_limit",
-        701,
-        "lambda_set",
-        61,
-        PAST_LIMITS,
+    let read = format!("from y in [1] select {}", added("y", 60));
+    for how in ["explain", "explain analyze"] {
+        for text in [&read, &text] {
+            allowed(rt, db, "owner", &format!("{how} {text}"));
+        }
+    }
+    let text = format!(
+        "export (from y in [1] select {{ n: {} }}) to \"out/deep.csv\"",
+        added("y", 55)
     );
+    allowed(rt, db, "owner", &text);
 }
 
 #[test]
-fn an_operator_chain_runs_to_its_limit() {
-    runs_to_its_limit(
-        "an_operator_chain_runs_to_its_limit",
-        702,
-        "prim",
-        62,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn an_if_chain_runs_to_its_limit() {
-    runs_to_its_limit("an_if_chain_runs_to_its_limit", 703, "if", 62, PAST_LIMITS);
-}
-
-#[test]
-fn a_match_chain_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_match_chain_runs_to_its_limit",
-        704,
-        "match",
-        60,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn a_record_nesting_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_record_nesting_runs_to_its_limit",
-        705,
-        "record",
-        63,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn a_set_nesting_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_set_nesting_runs_to_its_limit",
-        706,
-        "set",
-        63,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn a_comprehension_chain_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_comprehension_chain_runs_to_its_limit",
-        707,
-        "from",
-        60,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn a_chain_of_match_arms_runs_to_its_limit() {
-    runs_to_its_limit(
-        "a_chain_of_match_arms_runs_to_its_limit",
-        708,
-        "arms",
-        63,
-        PAST_LIMITS,
-    );
-}
-
-#[test]
-fn a_type_one_level_past_its_limit_is_refused_for_its_height() {
+fn texts_at_their_height_and_size_limits_run_on_the_reduced_stack_and_those_past_them_are_refused()
+{
+    let dir = adtb_testkit::scratch::Scratch::new("adhoc-deep-export", "x");
+    let base = dir.path().to_path_buf();
     on_reduced_stack(
-        "a_type_one_level_past_its_limit_is_refused_for_its_height",
+        "texts_at_their_height_and_size_limits_run_on_the_reduced_stack_and_those_past_them_are_refused",
         || {
-            scenario(709, |rt, db| {
-                for kind in ["record", "set"] {
-                    let past = deep_answer(&rt, &db, "owner", kind, 65).map(drop);
-                    assert_eq!(answer_of(TYPE_TOO_LARGE), format!("{past:?}"), "{kind}");
-                    let past = deep_answer(&rt, &db, "reader", kind, 65).map(drop);
-                    assert_eq!(fixed_denial("reader"), format!("{past:?}"), "{kind}");
+            std::fs::create_dir_all(base.join("out")).expect("the export root");
+            let mut sim = Sim::new(702, Config::default());
+            run(&mut sim, |rt| {
+                let opts = OpenOptions {
+                    file_root: Some(base.clone()),
+                    export_roots: vec![PathBuf::from("out")],
+                    ..options(2)
+                };
+                let db = opened(&rt, &opts);
+                chains_and_nestings_run_to_their_limits(&rt, &db);
+                statements_at_the_height_limit_run(&rt, &db);
+            });
+        },
+    );
+}
+
+#[test]
+fn each_function_chain_and_nesting_of_loops_runs_to_its_limit_on_its_stack() {
+    on_stack(
+        FUNCTION_CHAIN_STACK,
+        "each_function_chain_and_nesting_of_loops_runs_to_its_limit_on_its_stack",
+        || {
+            scenario(700, |rt, db| {
+                runs_to_its_limit(&rt, &db, "lambda", 124);
+                runs_to_its_limit(&rt, &db, "lambda_set", 61);
+                for who in ["reader", "owner"] {
+                    let at = send(&rt, &db, who, &nested_fix(8));
+                    let what = format!("fixpoints {who} at 8");
+                    assert_eq!(Ok(vec!["Int(1)".to_owned()]), at, "{what}");
                 }
+                let past = send(&rt, &db, "owner", &nested_fix(9)).map(drop);
+                let refusal = answer_of("this text nests too many `fix` expressions");
+                assert_eq!(refusal, format!("{past:?}"), "fixpoints owner at 9");
+                let past = send(&rt, &db, "reader", &nested_fix(9)).map(drop);
+                let what = "fixpoints reader at 9";
+                assert_eq!(fixed_denial("reader"), format!("{past:?}"), "{what}");
+                let at = send(&rt, &db, "owner", &fused_loops(FUSED_LOOPS_THAT_RUN)).map(drop);
+                assert_eq!(Ok(()), at, "fused loops at their limit");
+                let past =
+                    send(&rt, &db, "owner", &fused_loops(FUSED_LOOPS_THAT_RUN + 1)).map(drop);
+                let what = "fused loops past their limit";
+                assert_eq!(answer_of(PAST_LIMITS), format!("{past:?}"), "{what}");
             });
         },
     );
@@ -1238,16 +1230,6 @@ fn wide_doubling(levels: usize, copies: usize) -> String {
     text
 }
 
-#[test]
-fn the_written_out_size_runs_up_to_its_limit_and_no_further() {
-    scenario(710, |rt, db| {
-        let at = send(&rt, &db, "owner", &wide_doubling(10, 64));
-        assert_eq!(Ok(vec![format!("{:?}", in_sets(Value::Int(1), 10))]), at);
-        let past = send(&rt, &db, "owner", &wide_doubling(10, 65)).map(drop);
-        assert_eq!(answer_of(PAST_LIMITS), format!("{past:?}"));
-    });
-}
-
 /// Returns `depth` fixpoints, each nested in the seed of the next.
 fn nested_fix(depth: usize) -> String {
     let mut text = String::from("[1]");
@@ -1258,91 +1240,32 @@ fn nested_fix(depth: usize) -> String {
 }
 
 #[test]
-fn a_nesting_of_fixpoints_runs_to_its_limit_and_no_further() {
-    scenario(711, |rt, db| {
-        for who in ["reader", "owner"] {
-            let at = send(&rt, &db, who, &nested_fix(8));
-            assert_eq!(Ok(vec!["Int(1)".to_owned()]), at, "{who}");
+fn a_doubling_of_each_kind_is_refused_or_answers_and_stops() {
+    scenario(648, |rt, db| {
+        for (kind, refusal) in [
+            ("join", PAST_LIMITS),
+            ("record", TYPE_TOO_LARGE),
+            ("set", PAST_LIMITS),
+            ("union", PAST_LIMITS),
+            ("lambda", PAST_LIMITS),
+        ] {
+            let owner = doubled(&rt, &db, kind, 33, "owner");
+            assert_eq!(answer_of(refusal), owner, "{kind} owner");
+            let reader = doubled(&rt, &db, kind, 33, "reader");
+            assert_eq!(fixed_denial("reader"), reader, "{kind} reader");
         }
-        let past = send(&rt, &db, "owner", &nested_fix(9)).map(drop);
-        let refusal = "this text nests too many `fix` expressions";
-        assert_eq!(answer_of(refusal), format!("{past:?}"));
-        let past = send(&rt, &db, "reader", &nested_fix(9)).map(drop);
-        assert_eq!(fixed_denial("reader"), format!("{past:?}"));
+        let within = doubled(&rt, &db, "set", 28, "owner");
+        let what = "a set within the height bound";
+        assert_eq!(answer_of(PAST_LIMITS), within, "{what}");
+        for who in ["reader", "owner"] {
+            let got = doubled(&rt, &db, "sum", 33, who);
+            assert_eq!("Ok([\"Int(8589934592)\"])", got, "sum {who}");
+        }
+        let got = doubled(&rt, &db, "match_both", 33, "owner");
+        assert_eq!("Ok([\"Int(1)\"])", got, "match");
+        let got = doubled(&rt, &db, "match_on_match", 33, "owner");
+        assert_eq!("Ok([\"Ctor(1, [Int(34)])\"])", got, "match over a match");
     });
-}
-
-/// Assert each role is refused the doubling text of `kind` at 33 doublings: an owner with
-/// `refusal`, and a role that does not read the schema with the fixed denial.
-fn doubled_is_refused(seed: u64, kind: &str, refusal: &str) {
-    let owner = doubled(seed, kind, 33, "owner");
-    assert_eq!(answer_of(refusal), owner, "{kind}");
-    let role = doubled(seed, kind, 33, "reader");
-    assert_eq!(fixed_denial("reader"), role, "{kind}");
-}
-
-#[test]
-fn a_doubling_set_within_the_height_bound_is_refused_for_its_size() {
-    assert_eq!(answer_of(PAST_LIMITS), doubled(666, "set", 28, "owner"));
-}
-
-#[test]
-fn a_very_deep_type_is_refused_on_a_default_stack() {
-    on_reduced_stack("a_very_deep_type_is_refused_on_a_default_stack", || {
-        let mut sim = Sim::new(667, Config::default());
-        run(&mut sim, |rt| {
-            let db = opened(&rt, &options(2));
-            for kind in ["record", "set"] {
-                let got = deep_answer(&rt, &db, "owner", kind, 6000).map(drop);
-                assert_eq!(answer_of(TYPE_TOO_LARGE), format!("{got:?}"), "{kind}");
-            }
-        });
-    });
-}
-
-#[test]
-fn a_doubling_join_is_refused() {
-    doubled_is_refused(648, "join", PAST_LIMITS);
-}
-
-#[test]
-fn a_doubling_record_is_refused() {
-    doubled_is_refused(649, "record", TYPE_TOO_LARGE);
-}
-
-#[test]
-fn a_doubling_set_is_refused() {
-    doubled_is_refused(650, "set", PAST_LIMITS);
-}
-
-#[test]
-fn a_doubling_union_is_refused() {
-    doubled_is_refused(651, "union", PAST_LIMITS);
-}
-
-#[test]
-fn a_doubling_function_is_refused() {
-    doubled_is_refused(653, "lambda", PAST_LIMITS);
-}
-
-#[test]
-fn a_doubling_sum_answers_or_is_refused_and_stops() {
-    for who in ["reader", "owner"] {
-        let got = doubled(652, "sum", 33, who);
-        assert_eq!("Ok([\"Int(8589934592)\"])", got);
-    }
-}
-
-#[test]
-fn a_doubling_match_stops() {
-    let got = doubled(669, "match_both", 33, "owner");
-    assert_eq!("Ok([\"Int(1)\"])", got);
-}
-
-#[test]
-fn a_match_over_a_doubling_match_stops() {
-    let got = doubled(670, "match_on_match", 33, "owner");
-    assert_eq!("Ok([\"Ctor(1, [Int(34)])\"])", got);
 }
 
 #[test]
@@ -1365,9 +1288,6 @@ fn a_chain_of_doubling_functions_is_refused() {
 
 /// The most generators of `fused_loops` that pass the run bound.
 const FUSED_LOOPS_THAT_RUN: usize = 61;
-
-/// The longest list of additions a role's text may have within the permission check's steps.
-const STEPS_THAT_CHECK: usize = 209_715;
 
 /// Returns a text whose normal form nests `loops` generators, each `let` fusing into the one before.
 fn fused_loops(loops: usize) -> String {
@@ -1843,17 +1763,33 @@ fn the_largest_type_of_an_expression_is_accepted() {
     });
 }
 
+/// The nodes of the type of each copy [`large_type_copies`] returns: a record of two fields at
+/// each of 13 levels over one integer. Each reference to a copy is charged about three times
+/// these.
+const LARGE_TYPE_NODES: usize = (1 << 14) - 1;
+
+/// The copies of [`large_type_copies`] a text holds within the text's type nodes at either bound
+/// and within the written out size, which refuses 17.
+const LARGE_TYPE_COPIES_WITHIN: usize = 10;
+
 #[test]
 fn references_to_a_large_type_are_charged_for_the_whole_text() {
     let refusal = "the types of this text are too large";
+    let held = adtb_simkit::limits::text_type_nodes();
+    let nodes = held.value();
+    let past = nodes / LARGE_TYPE_NODES + 1;
+    let within = LARGE_TYPE_COPIES_WITHIN;
     scenario(804, |rt, db| {
-        let text = large_type_copies(13_000);
+        let text = large_type_copies(past);
         let got = send(&rt, &db, "owner", &text).map(drop);
-        assert_eq!(answer_of(refusal), format!("{got:?}"));
+        let what = format!("owner, {past} copies past {nodes} nodes");
+        assert_eq!(answer_of(refusal), format!("{got:?}"), "{what}");
         let got = send(&rt, &db, "reader", &text).map(drop);
-        assert_eq!(fixed_denial("reader"), format!("{got:?}"));
-        let got = send(&rt, &db, "owner", &large_type_copies(10)).map(|r| r.len());
-        assert_eq!("Ok(1)", format!("{got:?}"));
+        let what = format!("reader, {past} copies past {nodes} nodes");
+        assert_eq!(fixed_denial("reader"), format!("{got:?}"), "{what}");
+        let got = send(&rt, &db, "owner", &large_type_copies(within)).map(|r| r.len());
+        let what = format!("owner, {within} copies within {nodes} nodes");
+        assert_eq!("Ok(1)", format!("{got:?}"), "{what}");
     });
 }
 
@@ -1890,49 +1826,6 @@ fn reindex_answers_one_way_for_what_the_index_does_not_declare() {
     });
 }
 
-#[test]
-fn a_nesting_of_fixpoints_at_its_limit_runs_on_the_reduced_stack() {
-    on_stack(
-        FUNCTION_CHAIN_STACK,
-        "a_nesting_of_fixpoints_at_its_limit_runs_on_the_reduced_stack",
-        || {
-            scenario(806, |rt, db| {
-                for who in ["reader", "owner"] {
-                    allowed(&rt, &db, who, &nested_fix(8));
-                }
-            });
-        },
-    );
-}
-
-#[test]
-fn fused_loops_under_the_run_bound_run_on_the_reduced_stack() {
-    on_stack(
-        FUNCTION_CHAIN_STACK,
-        "fused_loops_under_the_run_bound_run_on_the_reduced_stack",
-        || {
-            scenario(807, |rt, db| {
-                allowed(&rt, &db, "owner", &fused_loops(FUSED_LOOPS_THAT_RUN));
-                let past =
-                    send(&rt, &db, "owner", &fused_loops(FUSED_LOOPS_THAT_RUN + 1)).map(drop);
-                assert_eq!(answer_of(PAST_LIMITS), format!("{past:?}"));
-            });
-        },
-    );
-}
-
-#[test]
-fn a_wide_doubling_at_its_limit_runs_on_the_reduced_stack() {
-    on_reduced_stack(
-        "a_wide_doubling_at_its_limit_runs_on_the_reduced_stack",
-        || {
-            scenario(808, |rt, db| {
-                allowed(&rt, &db, "owner", &wide_doubling(10, 64));
-            });
-        },
-    );
-}
-
 /// Returns `base` with `n` additions of one.
 fn added(base: &str, n: usize) -> String {
     let mut text = base.to_string();
@@ -1942,108 +1835,44 @@ fn added(base: &str, n: usize) -> String {
     text
 }
 
-#[test]
-fn an_aggregate_at_the_height_limit_runs_on_the_reduced_stack() {
-    on_reduced_stack(
-        "an_aggregate_at_the_height_limit_runs_on_the_reduced_stack",
-        || {
-            scenario(809, |rt, db| {
-                let text = format!("sum({} for y in [1])", added("y", 60));
-                for who in ["reader", "owner"] {
-                    assert_eq!(1, allowed(&rt, &db, who, &text).len(), "{who}");
-                }
-            });
-        },
-    );
-}
-
-#[test]
-fn a_write_at_the_height_limit_checks_its_constraint_on_the_reduced_stack() {
-    on_reduced_stack(
-        "a_write_at_the_height_limit_checks_its_constraint_on_the_reduced_stack",
-        || {
-            scenario(810, |rt, db| {
-                let text = format!("insert secrets {{ salary: {} }}", added("1", 60));
-                allowed(&rt, &db, "payer", &text);
-                allowed(&rt, &db, "owner", &text);
-                let refused = format!("insert secrets {{ salary: {} }}", added("-100", 60));
-                let got = format!("{:?}", send(&rt, &db, "owner", &refused).map(drop));
-                assert!(got.contains("no_negative"), "{got}");
-            });
-        },
-    );
-}
-
-#[test]
-fn explain_at_the_height_limit_runs_on_the_reduced_stack() {
-    on_reduced_stack(
-        "explain_at_the_height_limit_runs_on_the_reduced_stack",
-        || {
-            scenario(811, |rt, db| {
-                let read = format!("from y in [1] select {}", added("y", 60));
-                let write = format!("insert secrets {{ salary: {} }}", added("1", 60));
-                for how in ["explain", "explain analyze"] {
-                    for text in [&read, &write] {
-                        allowed(&rt, &db, "owner", &format!("{how} {text}"));
-                    }
-                }
-            });
-        },
-    );
-}
-
-#[test]
-fn an_export_at_the_height_limit_runs_on_the_reduced_stack() {
-    let dir = adtb_testkit::scratch::Scratch::new("adhoc-deep-export", "x");
-    let base = dir.path().to_path_buf();
-    on_reduced_stack(
-        "an_export_at_the_height_limit_runs_on_the_reduced_stack",
-        || {
-            std::fs::create_dir_all(base.join("out")).expect("the export root");
-            let mut sim = Sim::new(812, Config::default());
-            run(&mut sim, |rt| {
-                let opts = OpenOptions {
-                    file_root: Some(base.clone()),
-                    export_roots: vec![PathBuf::from("out")],
-                    ..options(2)
-                };
-                let db = opened(&rt, &opts);
-                let text = format!(
-                    "export (from y in [1] select {{ n: {} }}) to \"out/deep.csv\"",
-                    added("y", 55)
-                );
-                allowed(&rt, &db, "owner", &text);
-            });
-        },
-    );
-}
-
 const STATEMENT_LIMIT: &str =
     "Err(Rejected { reason: StatementLimit { limit: Memory { bytes: 67108864 } } })";
 
 #[test]
 fn a_list_of_more_terms_than_the_base_spend_is_planned() {
-    let items = vec!["1"; 300_000].join(", ");
+    let held = adtb_simkit::limits::base_spend();
+    let base = held.value();
+    let items = vec!["1"; base + base / 8].join(", ");
     scenario(813, |rt, db| {
-        let got = send(&rt, &db, "owner", &format!("[{items}]")).map(drop);
-        assert_eq!(STATEMENT_LIMIT, format!("{got:?}"));
+        let got = format!("{:?}", send(&rt, &db, "owner", &format!("[{items}]")));
+        // A list of over the shipped base spend's terms passes the statement's memory grant.
+        let planned = if profile::every_case() {
+            STATEMENT_LIMIT
+        } else {
+            "Ok([\"Int(1)\"])"
+        };
+        assert_eq!(planned, got, "a base spend of {base}");
     });
 }
 
 #[test]
-fn a_list_just_under_the_permission_step_limit_is_checked() {
-    scenario(814, |rt, db| {
-        let at = send(&rt, &db, "reader", &sums(STEPS_THAT_CHECK)).map(drop);
-        assert_eq!(STATEMENT_LIMIT, format!("{at:?}"));
-    });
-}
-
-#[test]
-fn a_list_one_step_past_the_permission_step_limit_is_denied_to_a_role_that_does_not_read_the_schema()
+fn a_list_is_checked_up_to_the_permission_step_limit_and_denied_past_it_to_a_role_that_does_not_read_the_schema()
  {
+    let held = adtb_simkit::limits::permission_steps();
+    let steps = held.value();
+    let within = adtb_simkit::limits::sums_within(steps);
     scenario(814, |rt, db| {
-        let past = send(&rt, &db, "reader", &sums(STEPS_THAT_CHECK + 1)).map(drop);
-        assert_eq!(fixed_denial("reader"), format!("{past:?}"));
+        let at = format!("{:?}", send(&rt, &db, "reader", &sums(within)));
+        // A list of the shipped steps' sums passes the statement's memory grant.
+        let checked = if profile::every_case() {
+            STATEMENT_LIMIT
+        } else {
+            "Ok([\"Int(2)\"])"
+        };
+        assert_eq!(checked, at, "{within} sums at {steps} steps");
+        let past = send(&rt, &db, "reader", &sums(within + 1)).map(drop);
+        let what = format!("{} sums past {steps} steps", within + 1);
+        assert_eq!(fixed_denial("reader"), format!("{past:?}"), "{what}");
     });
 }
 

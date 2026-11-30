@@ -5,7 +5,7 @@ use crate::kernel::{Kind, Prim};
 impl Analyzer<'_> {
     pub(super) fn eval(&mut self, arena: Arena, tm: Tm, env: &Env) -> Result<Value, Error> {
         self.steps += 1;
-        if self.steps > MAX_STEPS || self.depth > MAX_EVAL_DEPTH {
+        if self.steps > MAX_STEPS.get() || self.depth > MAX_EVAL_DEPTH {
             return Err(Error::TooLarge);
         }
         self.depth += 1;
