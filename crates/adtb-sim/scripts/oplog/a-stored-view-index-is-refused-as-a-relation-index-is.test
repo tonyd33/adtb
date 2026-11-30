@@ -1,0 +1,61 @@
+# A unique or index of a stored view is refused with the text a relation variable's gets: an
+# element calling a nondeterministic function, an element following a key, a set in a unique, and
+# an index the view declares twice, unscoped or scoped to a constructor of its rows. A refusal
+# that names the index's holder names the view.
+seed 96
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Phone = { id: Key phones, owner: Key users, name: Text }
+  add relation phones : Phone key id generate sequence
+  define fn slug (t: Text) -> Text = host "slug" version "1.0"
+  define fn owned () -> Set { o: Key users, n: Text } = from p in phones select { o: p.owner, n: p.name }
+  add type Pet { id: Key pets } = Cat { name: Text } | Dog { age: I64 }
+  add relation pets : Pet key id generate sequence
+  define fn every () -> Set Pet = from p in pets select p
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store owned", detail: "an index expression must not call a nondeterministic function" } } }
+  module app
+  store owned
+    index (slug(n))
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store owned", detail: "an index expression must not dereference a key" } } }
+  module app
+  store owned
+    index (o.name)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store owned", detail: "index element `[ n ]` of `owned` has type Set Text, which has no key form: a unique or interval index element is not a set" } } }
+  module app
+  store owned
+    unique ([n])
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store owned", detail: "`owned` declares `index (n)` and `index (n)`, which are one" } } }
+  module app
+  store owned
+    index (n)
+    index (n)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "store every", detail: "`every` declares `index (name) in Cat` and `index (name) in Cat`, which are one" } } }
+  module app
+  store every
+    index (name) in Cat
+    index (name) in Cat
+
+migrate
+  module app
+  store owned
+    unique (o, n)
+    index (n)
+    index ([n])
+
+run
+  insert users { name: "a" }
+  insert phones { owner: users.key(1), name: "p" }
+
+query rowsort
+  owned()
+----
+{ n: "p", o: users.key(1) }

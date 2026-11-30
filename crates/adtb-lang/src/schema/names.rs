@@ -1,4 +1,4 @@
-use super::{Schema, ScopePart};
+use super::{IndexDef, Schema, ScopePart};
 use crate::ast::{CtorSel, Expr, ExprKind};
 use crate::types::RelId;
 
@@ -35,27 +35,26 @@ impl Schema {
             ctors.len(),
         ))
     }
+}
 
-    /// Returns the index at `index` of `rel` as written: its kind, its elements and the scope
-    /// its `in` names.
-    pub(crate) fn index_shown(&self, rel: RelId, index: usize) -> String {
-        let r = self.relation(rel);
-        let ix = &r.indexes[index];
-        let verb = match (ix.unique, ix.interval) {
+impl IndexDef {
+    /// Returns the index as written: its kind, its elements and the scope its `in` names, a
+    /// constructor by its name in `ctors` and a named set by its name in `sets`.
+    pub(crate) fn shown(&self, ctors: &[&str], sets: &[&str]) -> String {
+        let verb = match (self.unique, self.interval) {
             (true, _) => "unique",
             (false, true) => "interval index",
             (false, false) => "index",
         };
-        let texts: Vec<&str> = (0..ix.fields.len()).map(|k| ix.text(k)).collect();
+        let texts: Vec<&str> = (0..self.fields.len()).map(|k| self.text(k)).collect();
         let mut out = format!("{verb} ({})", texts.join(", "));
-        let ctors = self.ty(r.elem_def).ctors();
-        let parts: Vec<&str> = ix
+        let parts: Vec<&str> = self
             .written()
             .unwrap_or_default()
             .iter()
             .map(|p| match p {
-                ScopePart::Ctor(c) => ctors[*c as usize].name.as_str(),
-                ScopePart::Set(k) => r.sets[*k].name.as_str(),
+                ScopePart::Ctor(c) => ctors[*c as usize],
+                ScopePart::Set(k) => sets[*k],
             })
             .collect();
         match parts.as_slice() {

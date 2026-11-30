@@ -196,6 +196,7 @@ fn reached(schema: &Schema, normal: &NormalProgram) -> BTreeSet<FnId> {
             | Root::Default(..)
             | Root::Computed(..)
             | Root::IndexField(..)
+            | Root::ViewIndexField(..)
             | Root::Aggregate(_) => true,
             Root::Item(_) | Root::Command(_) | Root::Query => false,
         })

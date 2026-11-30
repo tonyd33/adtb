@@ -119,6 +119,9 @@ pub struct Program {
     pub computed: BTreeMap<(RelId, usize), (Var, Tm)>,
     /// Each index field, its value a `Lam` over the row, keyed by relation, index position and field position.
     pub index_fields: BTreeMap<(RelId, usize, usize), IndexField>,
+    /// Each index field of a stored view, its value a `Lam` over the row, keyed by function,
+    /// index position and field position.
+    view_index_fields: BTreeMap<(FnId, usize, usize), IndexField>,
     /// Each user-defined aggregate's parts, by position among `Schema::aggregates`.
     pub aggregates: Vec<Option<AggregateTerms>>,
     /// The relation whose rows each function returns, for `key` over a view's rows.
@@ -963,19 +966,23 @@ impl Checker<'_> {
         f: &mut dyn FnMut(&mut Self) -> R<Out>,
     ) -> R<(Var, Out)> {
         let fields = self.fields_of(elem);
-        self.in_row_with(elem, fields, rel, f)
+        self.in_row_with(elem, fields, Some(rel), f)
     }
 
-    /// Check `f` as [`Self::in_row`] does, binding `fields` in place of the fields of `elem`.
+    /// Check `f` as [`Self::in_row`] does, binding `fields` in place of the fields of `elem`; a
+    /// row of no relation variable binds neither `self` nor a computed field.
     fn in_row_with(
         &mut self,
         elem: &Ty,
         fields: Vec<(String, Ty)>,
-        rel: RelId,
+        rel: Option<RelId>,
         f: &mut dyn FnMut(&mut Self) -> R<Out>,
     ) -> R<(Var, Out)> {
         self.scope.push();
-        let x = self.bind("self", elem.clone(), Some(rel), Provenance::Snapshot);
+        let x = match rel {
+            Some(rel) => self.bind("self", elem.clone(), Some(rel), Provenance::Snapshot),
+            None => self.fresh(elem.clone()),
+        };
         let mut lets = Vec::new();
         for (name, fty) in &fields {
             let v = self.bind(name, fty.clone(), None, Provenance::Built);
@@ -987,7 +994,8 @@ impl Checker<'_> {
             let ft = self.b().field(xt, name.clone());
             lets.push((v, ft));
         }
-        for c in self.schema.relation(rel).computed.clone() {
+        let computed = rel.map(|r| self.schema.relation(r).computed.clone());
+        for c in computed.unwrap_or_default() {
             if fields.iter().any(|(n, _)| *n == c.name) {
                 continue;
             }
@@ -995,7 +1003,7 @@ impl Checker<'_> {
             let row = Out {
                 tm: xt,
                 ty: elem.clone(),
-                rows: Some(rel),
+                rows: rel,
                 provenance: Provenance::Snapshot,
             };
             let name = ast::Ident {
@@ -1048,15 +1056,16 @@ impl Checker<'_> {
         Ok(self.check(e, &fty)?.tm)
     }
 
-    /// Returns the term of index element `e` of `rel` and its type.
+    /// Returns the term of index element `e` and its type, over the rows of type `row` that
+    /// `scope` reaches, every one when `None`, of relation variable `rel` when `Some`.
     fn index_field(
         &mut self,
-        rel: RelId,
-        ctors: Option<CtorSet>,
+        row: &Ty,
+        rel: Option<RelId>,
+        scope: Option<CtorSet>,
         e: &ast::Expr,
     ) -> R<(IndexField, Ty)> {
-        let source = self.rel_out(rel, ctors);
-        let elem = self.elem_ty(&source.ty).expect("a relation is a set");
+        let elem = scope.map_or_else(|| row.clone(), |cs| ty::restrict(self.schema, row, cs));
         self.declared_by_every_member(&elem, e)?;
         let fields = ty::held_fields(self.schema, &elem);
         let segs = ctor_path(e).filter(|(root, _)| fields.iter().any(|(n, _)| *n == root.text));
@@ -1082,47 +1091,6 @@ impl Checker<'_> {
         let out = self.along(out, &segs, &mut path)?;
         let value = self.lams(vec![x], out.tm, out.ty.clone());
         Ok((IndexField { value, path }, out.ty))
-    }
-
-    /// Returns the rows of type `row` of stored view `view` that index scope `scope` reaches.
-    pub(super) fn view_scope(&self, view: &str, row: &Ty, scope: &ast::CtorScope) -> R<Ty> {
-        let names: Vec<&ast::Ident> = match scope {
-            ast::CtorScope::One(c) => vec![c],
-            ast::CtorScope::Many(cs) => cs.iter().collect(),
-        };
-        let Ty::Data { def, .. } = row else {
-            return Err(diag(
-                names[0].span,
-                format!("the rows of `{view}` have no constructors to select"),
-            ));
-        };
-        let t = self.schema.ty(*def);
-        let mut set = BTreeSet::new();
-        for n in names {
-            let Some(c) = t.ctor_index(&n.text) else {
-                return Err(diag(
-                    n.span,
-                    format!("`{}` is not a constructor of `{}`", n.text, t.name),
-                ));
-            };
-            if !set.insert(c) {
-                return Err(diag(n.span, format!("`{}` is listed twice", n.text)));
-            }
-        }
-        Ok(ty::restrict(self.schema, row, set.into_iter().collect()))
-    }
-
-    /// Check index element `e` of a stored view over its rows of type `row`, each field they hold
-    /// bound by name.
-    pub(super) fn view_index_field(&mut self, row: &Ty, e: &ast::Expr) -> R<()> {
-        self.declared_by_every_member(row, e)?;
-        self.scope.push();
-        for (name, fty) in ty::held_fields(self.schema, row) {
-            self.bind(&name, fty, None, Provenance::Built);
-        }
-        let out = self.synth(e);
-        self.scope.pop();
-        out.map(drop)
     }
 
     /// Refuse index element `e` when its root names a field some constructor of `elem` declares
@@ -1166,9 +1134,9 @@ impl Checker<'_> {
         Err(diag(root.span, why))
     }
 
-    /// Refuse element `k` of index `ix` of `rel`, of type `ty`, when the type has no key form, or
-    /// is a set and `ix` is a unique or interval index.
-    fn keyable(&self, rel: RelId, ix: &crate::schema::IndexDef, k: usize, ty: &Ty) -> R<()> {
+    /// Refuse element `k` of index `ix` of `owner`, of type `ty`, when the type has no key form,
+    /// or is a set and `ix` is a unique or interval index.
+    fn keyable(&self, owner: &str, ix: &crate::schema::IndexDef, k: usize, ty: &Ty) -> R<()> {
         let why = match ty.key_form() {
             Some(KeyForm::Value) => return Ok(()),
             Some(KeyForm::Entries) if !ix.unique && !ix.interval => return Ok(()),
@@ -1180,7 +1148,7 @@ impl Checker<'_> {
             format!(
                 "index element `{}` of `{}` has type {}, which has no key form: {why}",
                 ix.text(k),
-                self.schema.relation(rel).name,
+                owner,
                 self.show(ty)
             ),
         ))

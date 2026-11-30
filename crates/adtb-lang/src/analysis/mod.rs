@@ -84,6 +84,11 @@ fn root_site(schema: &Schema, root: Root) -> (FileId, Span) {
             let d = schema.relation(r);
             (d.file, d.indexes[i].fields[j].span)
         }
+        Root::ViewIndexField(f, i, j) => {
+            let d = schema.function(f);
+            let (file, _) = d.stored.as_ref().expect("a view with indexes is stored");
+            (*file, d.indexes()[i].fields[j].span)
+        }
         Root::Aggregate(i) => {
             let d = &schema.aggregates[i];
             (d.file, d.decl.span)

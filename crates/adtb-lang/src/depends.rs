@@ -372,6 +372,10 @@ fn counterpart(a: &Schema, b: &Schema, root: Root) -> Option<Root> {
             let (r, i) = x.index_of(y.index_id(r, i)?)?;
             Some(Root::IndexField(r, i, j))
         }
+        Root::ViewIndexField(f, i, j) => {
+            let (f, i) = x.view_index_of(y.view_index_id(f, i)?)?;
+            Some(Root::ViewIndexField(f, i, j))
+        }
         Root::Domain(t) => Some(Root::Domain(x.type_of(y.type_id(t)?)?)),
         Root::Retag(r) => Some(Root::Retag(x.relation_of(y.relation_id(r)?)?)),
         Root::Computed(r, i) => {

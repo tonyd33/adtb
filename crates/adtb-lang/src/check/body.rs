@@ -14,6 +14,7 @@ impl Program {
             defaults,
             computed,
             index_fields,
+            view_index_fields,
             aggregates,
             fn_rows: _,
         } = self;
@@ -47,6 +48,11 @@ impl Program {
             index_fields
                 .iter()
                 .map(|(&(r, i, j), f)| ProgramBody::IndexField(r, i, j, f)),
+        );
+        out.extend(
+            view_index_fields
+                .iter()
+                .map(|(&(v, i, j), f)| ProgramBody::ViewIndexField(v, i, j, f)),
         );
         for (i, a) in aggregates.iter().enumerate() {
             out.extend(a.as_ref().map(|a| ProgramBody::Aggregate(i, a)));
@@ -92,6 +98,8 @@ pub enum ProgramBody<'a> {
     Computed(RelId, usize, Var, Tm),
     /// An index field, by relation, index position and field position.
     IndexField(RelId, usize, usize, &'a IndexField),
+    /// An index field of a stored view, by function, index position and field position.
+    ViewIndexField(FnId, usize, usize, &'a IndexField),
     /// A user-defined aggregate's parts, by position among `Schema::aggregates`.
     Aggregate(usize, &'a AggregateTerms),
 }
@@ -107,6 +115,7 @@ impl ProgramBody<'_> {
             ProgramBody::Default(r, i, _) => Root::Default(r, i),
             ProgramBody::Computed(r, i, ..) => Root::Computed(r, i),
             ProgramBody::IndexField(r, i, j, _) => Root::IndexField(r, i, j),
+            ProgramBody::ViewIndexField(v, i, j, _) => Root::ViewIndexField(v, i, j),
             ProgramBody::Aggregate(i, _) => Root::Aggregate(i),
         }
     }
@@ -120,7 +129,9 @@ impl ProgramBody<'_> {
             | ProgramBody::Retag(_, t)
             | ProgramBody::Default(_, _, t) => vec![(t, vec![])],
             ProgramBody::Domain(_, v, t) | ProgramBody::Computed(_, _, v, t) => vec![(t, vec![v])],
-            ProgramBody::IndexField(.., f) => vec![(f.value, vec![])],
+            ProgramBody::IndexField(.., f) | ProgramBody::ViewIndexField(.., f) => {
+                vec![(f.value, vec![])]
+            }
             ProgramBody::Aggregate(_, a) => [a.init, a.step, a.merge, a.finish]
                 .map(|t| (t, vec![]))
                 .to_vec(),

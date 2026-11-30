@@ -425,6 +425,15 @@ impl CatalogIds {
         }
     }
 
+    /// Returns the unique or index of a stored view, as function and position among
+    /// `FunctionDef::indexes`, whose id is `id`.
+    pub fn view_index_of(&self, id: CatIndexId) -> Option<(FnId, usize)> {
+        match self.holder(Space::Index, id.0)? {
+            Slot::ViewIndex(f, at) => Some((*f, *at)),
+            _ => None,
+        }
+    }
+
     /// Returns the constraint or check whose id is `id`.
     pub fn denial_of(&self, id: CatConstraintId) -> Option<DenialIdx> {
         match self.holder(Space::Constraint, id.0)? {

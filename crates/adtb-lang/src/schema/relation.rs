@@ -266,6 +266,14 @@ impl Builder<'_> {
     }
 }
 
+impl FunctionDef {
+    /// Returns the uniques and indexes of the stored view over its rows, in clause order; none
+    /// for a function not stored.
+    pub fn indexes(&self) -> &[IndexDef] {
+        &self.indexes
+    }
+}
+
 impl Builder<'_> {
     /// Refuse each key field of stored view `s`, of rows `row`, that names no field of its rows.
     pub(super) fn view_clauses(&mut self, file: FileId, s: &ast::StoreDecl, row: &Ty) {
@@ -300,6 +308,84 @@ impl Builder<'_> {
         for (span, msg) in missing {
             self.err(file, span, msg);
         }
+    }
+
+    /// Returns each unique and index of stored view `s`, of rows `row`, refusing a scope that
+    /// names no constructor of its rows.
+    pub(super) fn view_indexes(
+        &mut self,
+        file: FileId,
+        s: &ast::StoreDecl,
+        row: &Ty,
+    ) -> Vec<IndexDef> {
+        let mut out = Vec::new();
+        for c in &s.clauses {
+            let (fields, texts, scope, interval, unique) = match c {
+                ast::RelationClause::Unique(fields, scope, texts) => {
+                    (fields, texts, scope, false, true)
+                }
+                ast::RelationClause::Index {
+                    interval,
+                    fields,
+                    texts,
+                    scope,
+                } => (fields, texts, scope, *interval, false),
+                _ => continue,
+            };
+            let (scope, written) = match scope.as_ref().map(|sc| self.view_scope(s, row, sc)) {
+                None => (None, None),
+                Some(Ok(cs)) => {
+                    let parts = cs.iter().map(|&c| ScopePart::Ctor(c)).collect();
+                    (Some(cs), Some(parts))
+                }
+                Some(Err((span, msg))) => {
+                    self.err(file, span, msg);
+                    (None, None)
+                }
+            };
+            out.push(IndexDef {
+                fields: fields.clone(),
+                texts: texts.clone(),
+                scope,
+                written,
+                interval,
+                unique,
+            });
+        }
+        out
+    }
+
+    /// Returns the constructors of rows `row` of stored view `s` that index scope `scope` names,
+    /// sorted.
+    fn view_scope(
+        &self,
+        s: &ast::StoreDecl,
+        row: &Ty,
+        scope: &ast::CtorScope,
+    ) -> Result<CtorSet, (Span, String)> {
+        let names: Vec<&ast::Ident> = match scope {
+            ast::CtorScope::One(c) => vec![c],
+            ast::CtorScope::Many(cs) => cs.iter().collect(),
+        };
+        let Ty::Data { def, .. } = row else {
+            let why = format!(
+                "the rows of `{}` have no constructors to select",
+                s.written()
+            );
+            return Err((names[0].span, why));
+        };
+        let t = self.schema.ty(*def);
+        let mut set = BTreeSet::new();
+        for n in names {
+            let Some(c) = t.ctor_index(&n.text) else {
+                let why = format!("`{}` is not a constructor of `{}`", n.text, t.name);
+                return Err((n.span, why));
+            };
+            if !set.insert(c) {
+                return Err((n.span, format!("`{}` is listed twice", n.text)));
+            }
+        }
+        Ok(set.into_iter().collect())
     }
 }
 

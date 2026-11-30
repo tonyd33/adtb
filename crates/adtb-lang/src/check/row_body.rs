@@ -133,7 +133,8 @@ pub fn element_refs(
                 Context::Schema,
                 vec![None; schema.functions.len()],
             );
-            let ok = c.index_field(rel, ctors.cloned(), x).is_ok();
+            let row = &schema.relation(rel).elem;
+            let ok = c.index_field(row, Some(rel), ctors.cloned(), x).is_ok();
             out.extend(c.refs.take_checked());
             if ok {
                 checked.push(x.span);

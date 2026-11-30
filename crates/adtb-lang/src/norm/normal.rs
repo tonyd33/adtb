@@ -95,6 +95,10 @@ impl NormalProgram {
                     let path = f.path.clone();
                     index_fields.insert((r, i, j), (x, IndexField { value, path }));
                 }
+                ProgramBody::ViewIndexField(_, _, _, f) => {
+                    let (x, value) = n.row_function(root, f.value)?;
+                    bodies.push((root, value, vec![x]));
+                }
                 ProgramBody::Aggregate(i, a) => {
                     let init = n.root(root, a.init)?;
                     let step = n.function(root, MAIN, a.step, 2)?;
@@ -429,6 +433,7 @@ fn normal(
         | Root::Default(..)
         | Root::Computed(..)
         | Root::IndexField(..)
+        | Root::ViewIndexField(..)
         | Root::Item(_)
         | Root::Command(_) => Body::Plain,
     };

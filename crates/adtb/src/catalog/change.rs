@@ -120,7 +120,18 @@ pub fn rewritten(old: &Schema, new: &Schema, changed: &BTreeSet<Root>) -> BTreeS
     let (a, b) = (shapes(old), shapes(new));
     let elements = changed.iter().filter_map(|root| match *root {
         Root::IndexField(r, ..) => Some(rel_id(new, r)),
-        _ => None,
+        Root::ViewIndexField(..)
+        | Root::Function(_)
+        | Root::Constraint(_)
+        | Root::Check(_)
+        | Root::Domain(_)
+        | Root::Retag(_)
+        | Root::Default(..)
+        | Root::Computed(..)
+        | Root::Aggregate(_)
+        | Root::Item(_)
+        | Root::Command(_)
+        | Root::Query => None,
     });
     a.keys()
         .chain(b.keys())

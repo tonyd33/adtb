@@ -35,6 +35,88 @@ fn object_at(seen: &[(Span, Ref)], q: &ast::QName) -> Option<BTreeSet<Object>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// What holds a unique or an index.
+#[derive(Clone, Copy, Debug)]
+enum Indexed {
+    Relation(RelId),
+    /// A stored view, by its function.
+    View(FnId),
+}
+
+impl Indexed {
+    fn relation(self) -> Option<RelId> {
+        match self {
+            Indexed::Relation(r) => Some(r),
+            Indexed::View(_) => None,
+        }
+    }
+}
+
+/// The uniques and indexes of a relation variable or a stored view, with what checking them
+/// reads.
+struct Owner<'s> {
+    of: Indexed,
+    name: &'s str,
+    module: ModuleId,
+    file: FileId,
+    /// The type of a row of every constructor.
+    row: Ty,
+    indexes: &'s [crate::schema::IndexDef],
+    /// The name of each constructor of the rows, by index.
+    ctors: Vec<&'s str>,
+    /// The name of each named set, by position.
+    sets: Vec<&'s str>,
+}
+
+impl<'s> Owner<'s> {
+    /// Returns the owner of relation variable `rel`.
+    fn relation(schema: &'s Schema, rel: RelId) -> Self {
+        let r = schema.relation(rel);
+        let ctors = schema.ty(r.elem_def).ctors();
+        Owner {
+            of: Indexed::Relation(rel),
+            name: &r.name,
+            module: r.module,
+            file: r.file,
+            row: r.elem.clone(),
+            indexes: &r.indexes,
+            ctors: ctors.iter().map(|c| c.name.as_str()).collect(),
+            sets: r.sets.iter().map(|s| s.name.as_str()).collect(),
+        }
+    }
+
+    /// Returns the owner of stored view `f`, declared in `file`.
+    fn view(schema: &'s Schema, f: FnId, file: FileId) -> Self {
+        let d = schema.function(f);
+        let Ty::Set(row) = &d.result else {
+            panic!(
+                "stored view `{}` returns a set: building a schema refuses `store` of any other",
+                d.name
+            );
+        };
+        let row: &Ty = row;
+        let ctors = match row {
+            Ty::Data { def, .. } => schema
+                .ty(*def)
+                .ctors()
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect(),
+            _ => Vec::new(),
+        };
+        Owner {
+            of: Indexed::View(f),
+            name: &d.name,
+            module: d.module,
+            file,
+            row: row.clone(),
+            indexes: d.indexes(),
+            ctors,
+            sets: Vec::new(),
+        }
+    }
+}
+
 /// Returns the program of every body of `schema`, each function and aggregate checked before
 /// the first body that names it, with the diagnostics of the bodies that do not check. With
 /// `record`, appends the schema objects each body names.
@@ -57,6 +139,7 @@ pub(super) fn bodies(
             defaults: BTreeMap::new(),
             computed: BTreeMap::new(),
             index_fields: BTreeMap::new(),
+            view_index_fields: BTreeMap::new(),
             aggregates: vec![None; schema.aggregates.len()],
             fn_rows: Vec::new(),
         },
@@ -76,10 +159,11 @@ pub(super) fn bodies(
     b.domains();
     for (i, r) in schema.relations.iter().enumerate() {
         b.relation(RelId(i as u32), r);
+        b.indexes(&Owner::relation(schema, RelId(i as u32)));
     }
-    for f in &schema.functions {
-        if let Some((file, s)) = &f.stored {
-            b.view_indexes(f, *file, s);
+    for (i, f) in schema.functions.iter().enumerate() {
+        if let Some((file, _)) = &f.stored {
+            b.indexes(&Owner::view(schema, FnId(i as u32), *file));
         }
     }
     b.finish()
@@ -298,34 +382,6 @@ impl<'s> Bodies<'s, '_> {
         }
     }
 
-    /// Check each element of each unique and index of stored view `f`, declared by `s` in `file`,
-    /// over the rows its scope reaches.
-    fn view_indexes(&mut self, f: &crate::schema::FunctionDef, file: FileId, s: &ast::StoreDecl) {
-        let Ty::Set(row) = &f.result else {
-            panic!("stored view `{}` returns a set", f.name);
-        };
-        let row: &Ty = row;
-        for c in &s.clauses {
-            let (ast::RelationClause::Unique(fields, scope, _)
-            | ast::RelationClause::Index { fields, scope, .. }) = c
-            else {
-                continue;
-            };
-            let rows = match scope {
-                None => Some(row.clone()),
-                Some(scope) => self.run(f.module, Context::Schema, file, &mut |c| {
-                    c.view_scope(&f.name, row, scope)
-                }),
-            };
-            let Some(rows) = rows else { continue };
-            for e in fields {
-                self.run(f.module, Context::Schema, file, &mut |c| {
-                    c.view_index_field(&rows, e)
-                });
-            }
-        }
-    }
-
     fn relation(&mut self, rel: RelId, r: &crate::schema::RelationDef) {
         let mut checked: Vec<(Span, Ty, Option<Tm>)> = Vec::new();
         for (j, d) in r.defaults.iter().enumerate() {
@@ -362,22 +418,31 @@ impl<'s> Bodies<'s, '_> {
                     .insert((rel, j), (var.expect("bound"), tm));
             }
         }
+    }
+
+    /// Check each element of each unique and index of `o`, and refuse a unique or index that is
+    /// one with an earlier one where this check judges it.
+    fn indexes(&mut self, o: &Owner) {
         let mut trees = Vec::new();
-        for (j, ix) in r.indexes.iter().enumerate() {
+        for (j, ix) in o.indexes.iter().enumerate() {
             let mut elems = Some(Vec::new());
             for (k, e) in ix.fields.iter().enumerate() {
                 let mut path = Vec::new();
                 let mut seen = Vec::new();
-                if let Some(value) = self.run(r.module, Context::Schema, r.file, &mut |c| {
-                    let (f, ty) = c.index_field(rel, ix.scope.clone(), e)?;
-                    c.keyable(rel, ix, k, &ty)?;
+                if let Some(value) = self.run(o.module, Context::Schema, o.file, &mut |c| {
+                    let (f, ty) = c.index_field(&o.row, o.of.relation(), ix.scope.clone(), e)?;
+                    c.keyable(o.name, ix, k, &ty)?;
                     path = f.path;
                     seen = c.refs.seen();
                     Ok(f.value)
                 }) {
-                    self.program
-                        .index_fields
-                        .insert((rel, j, k), IndexField { value, path });
+                    let field = IndexField { value, path };
+                    match o.of {
+                        Indexed::Relation(rel) => {
+                            self.program.index_fields.insert((rel, j, k), field)
+                        }
+                        Indexed::View(f) => self.program.view_index_fields.insert((f, j, k), field),
+                    };
                 }
                 let tree = same::tree(e, &mut |q| object_at(&seen, q));
                 elems = elems.zip(tree).map(|(mut ts, t)| {
@@ -387,21 +452,16 @@ impl<'s> Bodies<'s, '_> {
             }
             trees.push(elems);
         }
-        if self.judged == Judged::Here {
-            self.indexes_once(rel, r, &trees);
+        if matches!(o.of, Indexed::View(_)) || self.judged == Judged::Here {
+            self.indexes_once(o, &trees);
         }
     }
 
-    /// Refuse each unique or index of `rel` that is one with an earlier one, as
+    /// Refuse each unique or index of `o` that is one with an earlier one, as
     /// `same::same_unique` and `same::same_index` decide over `trees`, its elements' trees, an
     /// index with an element that does not check being one with none.
-    fn indexes_once(
-        &mut self,
-        rel: RelId,
-        r: &crate::schema::RelationDef,
-        trees: &[Option<Vec<Tree<BTreeSet<Object>>>>],
-    ) {
-        let every = || (0..self.schema.ty(r.elem_def).ctors().len() as u32).collect();
+    fn indexes_once(&mut self, o: &Owner, trees: &[Option<Vec<Tree<BTreeSet<Object>>>>]) {
+        let every = || (0..o.ctors.len() as u32).collect();
         let reach = |ix: &crate::schema::IndexDef| -> BTreeSet<u32> {
             ix.scope
                 .clone()
@@ -410,9 +470,9 @@ impl<'s> Bodies<'s, '_> {
         let written =
             |ix: &crate::schema::IndexDef| ix.written().map(|w| w.iter().copied().collect());
         let eq = |a: &BTreeSet<Object>, b: &BTreeSet<Object>| a == b;
-        for (i, (x, xt)) in r.indexes.iter().zip(trees).enumerate() {
+        for (i, (x, xt)) in o.indexes.iter().zip(trees).enumerate() {
             let Some(xt) = xt else { continue };
-            let held = r.indexes[..i].iter().zip(trees).position(|(y, yt)| {
+            let held = o.indexes[..i].iter().zip(trees).position(|(y, yt)| {
                 let Some(yt) = yt else { return false };
                 match (x.unique, y.unique) {
                     (true, true) => same::same_unique((&reach(x), xt), (&reach(y), yt), &eq),
@@ -431,13 +491,13 @@ impl<'s> Bodies<'s, '_> {
             let Some(j) = held else { continue };
             let why = same::one_refusal(
                 Said::Declaration,
-                &r.name,
-                &self.schema.index_shown(rel, j),
-                &self.schema.index_shown(rel, i),
+                o.name,
+                &o.indexes[j].shown(&o.ctors, &o.sets),
+                &x.shown(&o.ctors, &o.sets),
             );
             let span = x.fields.first().map_or(Span::default(), |f| f.span);
             self.refuse(FileDiag {
-                file: r.file,
+                file: o.file,
                 diag: Diag::new(span, why),
             });
         }

@@ -30,6 +30,8 @@ pub enum Root {
     Default(RelId, usize),
     Computed(RelId, usize),
     IndexField(RelId, usize, usize),
+    /// An index field of a stored view, by function, index position and field position.
+    ViewIndexField(FnId, usize, usize),
     Aggregate(usize),
     Item(usize),
     /// A term of the command at this position among the text's commands.
@@ -50,7 +52,7 @@ impl Root {
     /// `None` for a root of ad hoc text or of a registered body.
     pub fn object(self, schema: &Schema) -> Option<String> {
         let (module, name) = match self {
-            Root::Function(f) => {
+            Root::Function(f) | Root::ViewIndexField(f, ..) => {
                 let d = schema.function(f);
                 (d.module, &d.name)
             }

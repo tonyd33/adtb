@@ -292,7 +292,10 @@ impl Builder<'_> {
                 }
                 let row = (**row).clone();
                 self.view_clauses(file, s, &row);
-                self.schema.defs_mut().functions[f.0 as usize].stored = Some((file, s.clone()));
+                let indexes = self.view_indexes(file, s, &row);
+                let def = &mut self.schema.defs_mut().functions[f.0 as usize];
+                def.stored = Some((file, s.clone()));
+                def.indexes = indexes;
             }
             Ok(_) => self.err(file, at, format!("`{}` is not a function", s.written())),
             Err(e) => self.err(file, at, e),
@@ -652,6 +655,7 @@ impl<'a> Builder<'a> {
                     result: Ty::Unit,
                     body: f.body.clone(),
                     stored: None,
+                    indexes: Vec::new(),
                     file,
                     span: f.span,
                 });

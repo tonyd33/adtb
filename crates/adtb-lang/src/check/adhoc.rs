@@ -698,7 +698,10 @@ impl Checker<'_> {
     ) -> R<Vec<IndexField>> {
         fields
             .iter()
-            .map(|e| Ok(self.index_field(rel, scope.clone(), e)?.0))
+            .map(|e| {
+                let row = &self.schema.relation(rel).elem;
+                Ok(self.index_field(row, Some(rel), scope.clone(), e)?.0)
+            })
             .collect()
     }
 

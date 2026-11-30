@@ -240,7 +240,7 @@ pub fn kind_of(schema: &Schema, root: Root) -> RootKind {
         Root::Retag(_) => RootKind::DeleteAction,
         Root::Default(..) => RootKind::Default,
         Root::Computed(..) => RootKind::Computed,
-        Root::IndexField(..) => RootKind::Index,
+        Root::IndexField(..) | Root::ViewIndexField(..) => RootKind::Index,
         Root::Aggregate(_) => RootKind::Aggregate,
         Root::Item(_) | Root::Command(_) => RootKind::Adhoc,
         Root::Query => RootKind::Query,

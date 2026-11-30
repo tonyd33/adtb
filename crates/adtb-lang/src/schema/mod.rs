@@ -335,6 +335,7 @@ pub struct FunctionDef {
     pub result: Ty,
     pub body: ast::FnBody,
     pub stored: Option<(FileId, ast::StoreDecl)>,
+    indexes: Vec<IndexDef>,
     pub file: FileId,
     pub span: Span,
 }

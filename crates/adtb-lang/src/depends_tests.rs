@@ -26,6 +26,9 @@ add computed items.c: I64 = f(self.n)
 add check bounded on items (g(n) < 100)
 add constraint few =
   from i in items where total(v for v in [i.n]) == Some { value: 100 } select i
+define fn doubled () -> Set { n: I64 } = from i in items select { n: f(i.n) }
+store doubled
+  index (f(n))
 ";
 
 /// Returns `source` migrated by `text`.
@@ -63,6 +66,7 @@ fn kind(root: Root) -> Option<&'static str> {
         Root::Default(..) => "default",
         Root::Computed(..) => "computed",
         Root::IndexField(..) => "index field",
+        Root::ViewIndexField(..) => "view index field",
         Root::Aggregate(_) => "aggregate",
         Root::Item(_) | Root::Command(_) | Root::Query => return None,
     })
@@ -71,7 +75,7 @@ fn kind(root: Root) -> Option<&'static str> {
 /// Returns whether `root` is the body of an object of module `app`.
 fn of_app(schema: &Schema, root: Root) -> bool {
     let module = match root {
-        Root::Function(f) => schema.function(f).module,
+        Root::Function(f) | Root::ViewIndexField(f, ..) => schema.function(f).module,
         Root::Constraint(c) => schema.constraint(c).module,
         Root::Check(c) => schema.check(c).module,
         Root::Domain(t) => schema.ty(t).module,
@@ -115,6 +119,7 @@ fn every_kind_of_body_reaches_the_functions_it_calls() {
         "default",
         "computed",
         "index field",
+        "view index field",
         "aggregate",
     ]);
     assert_eq!(all, kinds);
