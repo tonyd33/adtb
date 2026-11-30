@@ -18,6 +18,7 @@ terms and share nothing else.
 | `check_schema(schema)` | `Program`: one arena holding the term of every function, constraint, check, newtype domain, default, computed field, index field, retag delete action (§4.6) and user-defined aggregate of the schema |
 | `check_adhoc(schema, program, items, params)` | `Adhoc`: an arena with one term per query, write and `transact` statement, in the order of the items, one checked `Command` per command, and the variable of each ad hoc parameter; grants, revokes and role, peer and temp relation statements are checked and have no term; no bundle is known |
 | `check_adhoc_recording(schema, program, items, params, bundles, record)` | as `check_adhoc`, an `explain B::q(args)` checked against `bundles`; with `record`, also appends each schema object the text names, by span, as `schema_refs` reports them, those of items before a refused one included |
+| `check_adhoc_in(schema, program, scope, items, params, bundles, record)` | as `check_adhoc_recording`, its names finding only what `scope` holds when given, with the `NormalAdhoc` that `norm::adhoc` returns for the `Adhoc` |
 | `check_query(schema, program, module, q)` | `Query`: an arena with the term of one registered query |
 | `check_txn(schema, program, module, t)` | `Txn`: an arena with the term of one registered transaction |
 | `check_feed(schema, module, f)` | the relation variable a feed names and the constructors it streams; refused when the relation is volatile |

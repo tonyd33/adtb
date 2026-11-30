@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use adtb_lang::ast::{BundleItem, FnDecl, QName};
-use adtb_lang::check::{Compiled, check_adhoc};
+use adtb_lang::check::{Bundles, Compiled, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Kind, Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalQuery};
@@ -207,13 +207,13 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
         .cloned()
         .zip(def.params.iter().map(|(_, t)| t.clone()))
         .collect();
-    let adhoc = check_adhoc(compiled, &items, &types).map_err(|mut ds| {
-        if let Some(first) = ds.first_mut() {
-            first.message = format!("fn `{}`: {}", f.name.text, first.message);
-        }
-        Error::diagnostics(ds)
-    })?;
-    let normal = norm::adhoc(compiled, &adhoc).map_err(not_normal)?;
+    let (_, normal) = check_adhoc_in(compiled, None, &items, &types, &Bundles::default(), None)
+        .map_err(|mut ds| {
+            if let Some(first) = ds.first_mut() {
+                first.message = format!("fn `{}`: {}", f.name.text, first.message);
+            }
+            Error::diagnostics(ds)
+        })?;
     let [body] = normal.items() else {
         return Err(Error::internal(Broken::CallNotOneItem));
     };

@@ -456,7 +456,7 @@ fn normalises(what: &str, text: &str) {
 }
 
 /// Returns the schema and the normal form of ad hoc `text`, asserting the normal form valid.
-fn valid_normal_form(text: &str) -> (Committed, crate::norm::NormalAdhoc) {
+fn valid_normal_form(text: &str) -> (Committed, NormalAdhoc) {
     let (s, a) = adhoc(&[], text).unwrap_or_else(|e| panic!("{text} does not check: {e:?}"));
     let p = check_schema(&s).expect("the schema checks");
     let n = crate::norm::adhoc(&p, &a).unwrap_or_else(|e| panic!("{text}: {e:?}"));
@@ -766,7 +766,7 @@ fn four_thousand_match_arms_and_alternatives_are_refused_past_the_limits() {
 }
 
 /// Returns the checked and the normalised ad hoc `text` over parameters `n: I64` and `m: I64`.
-fn checked_and_normal(text: &str) -> (Adhoc, crate::norm::NormalAdhoc) {
+fn checked_and_normal(text: &str) -> (Adhoc, NormalAdhoc) {
     let (s, a) = adhoc(&[("n", "I64"), ("m", "I64")], text)
         .unwrap_or_else(|e| panic!("{text}\ndoes not check: {e:?}"));
     let p = check_schema(&s).expect("the schema checks");

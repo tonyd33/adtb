@@ -5,7 +5,6 @@ use adtb_lang::ast::AdhocItem;
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var};
-use adtb_lang::norm;
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
@@ -201,8 +200,9 @@ impl Prepared {
             .map(|(n, ty, _)| ((*n).to_owned(), ty.clone()))
             .collect();
         let mut named = Vec::new();
-        let adhoc = check_adhoc_in(compiled, scope, items, &types, bundles, Some(&mut named))
-            .map_err(|d| TextError::Checker(Error::diagnostics(d)))?;
+        let (adhoc, normal) =
+            check_adhoc_in(compiled, scope, items, &types, bundles, Some(&mut named))
+                .map_err(|d| TextError::Checker(Error::diagnostics(d)))?;
         let functions = named
             .into_iter()
             .filter_map(|(_, r)| match r {
@@ -210,8 +210,6 @@ impl Prepared {
                 _ => None,
             })
             .collect();
-        let normal = norm::adhoc(compiled, &adhoc)
-            .map_err(|e| TextError::Other(Error::not_normal(e, Broken::AdhocNotNormal)))?;
         stated::held(normal.terms(), hash, Placing::Stated(parsed.text))
             .map_err(TextError::Checker)?;
         let bound = params

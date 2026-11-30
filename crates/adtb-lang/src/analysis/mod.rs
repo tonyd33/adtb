@@ -139,9 +139,13 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
 
 const VOLATILE_WRITE: &str = "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on";
 
-/// Normalise checked ad hoc text and apply the acceptance rules over the normal forms of its
-/// items and its commands' terms, `spans` giving each item's span.
-pub(crate) fn adhoc_diags(c: &Compiled<impl AsSchema>, a: &Adhoc, spans: &[Span]) -> Vec<Diag> {
+/// Returns checked ad hoc text normalised, refused by the acceptance rules over the normal forms
+/// of its items and its commands' terms, `spans` giving each item's span.
+pub(crate) fn adhoc_normal(
+    c: &Compiled<impl AsSchema>,
+    a: &Adhoc,
+    spans: &[Span],
+) -> Result<norm::NormalAdhoc, Vec<Diag>> {
     let schema = c.schema();
     let items = a.items.iter().zip(spans).map(|(t, span)| (*t, *span));
     let commands = a
@@ -153,7 +157,7 @@ pub(crate) fn adhoc_diags(c: &Compiled<impl AsSchema>, a: &Adhoc, spans: &[Span]
         .filter_map(|(term, span)| system::program(c, &a.terms, [term], span).err())
         .collect();
     if !denied.is_empty() {
-        return denied;
+        return Err(denied);
     }
     let judge = Judge::new(c);
     let items = a.items.iter().zip(spans).map(|(t, span)| (*t, *span));
@@ -169,7 +173,7 @@ pub(crate) fn adhoc_diags(c: &Compiled<impl AsSchema>, a: &Adhoc, spans: &[Span]
         })
         .collect();
     if !refused.is_empty() {
-        return refused;
+        return Err(refused);
     }
     let n = match norm::adhoc_over(c, a) {
         Ok(n) => n,
@@ -179,7 +183,7 @@ pub(crate) fn adhoc_diags(c: &Compiled<impl AsSchema>, a: &Adhoc, spans: &[Span]
                 Root::Command(i) => a.commands[i].span,
                 _ => unreachable!("ad hoc errors are at items or commands"),
             };
-            return vec![diag(schema, span, e)];
+            return Err(vec![diag(schema, span, e)]);
         }
     };
     let accepted = |t: Tm| accept(n.terms(), &[t]);
@@ -188,10 +192,15 @@ pub(crate) fn adhoc_diags(c: &Compiled<impl AsSchema>, a: &Adhoc, spans: &[Span]
         .commands()
         .iter()
         .flat_map(|c| c.command.terms().into_iter().map(|t| (t, c.span)));
-    items
+    let unaccepted: Vec<Diag> = items
         .chain(commands)
         .filter_map(|(t, span)| accepted(t).err().map(|m| Diag::new(span, m)))
-        .collect()
+        .collect();
+    if unaccepted.is_empty() {
+        Ok(n)
+    } else {
+        Err(unaccepted)
+    }
 }
 
 /// Returns the diagnostic at `span` of normalisation over `schema` failing with `e`.

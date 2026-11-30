@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::ast;
 use crate::capability::RootKind;
 use crate::kernel::{Build, Frees, IndexField, Kind, PathStep, Terms, Tm, Var};
+use crate::norm::NormalAdhoc;
 use crate::resolve::{Scope, Visible};
 use crate::schema::prelude::ctor;
 use crate::schema::{
@@ -635,11 +636,11 @@ pub fn check_adhoc_recording(
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
 ) -> Result<Adhoc, Vec<Diag>> {
-    check_adhoc_in(c, None, items, params, bundles, record)
+    check_adhoc_in(c, None, items, params, bundles, record).map(|(adhoc, _)| adhoc)
 }
 
 /// Type checks ad hoc text as [`check_adhoc_recording`] does, its names finding only what `scope`
-/// holds when given.
+/// holds when given. Returns it with its normal forms, as [`crate::norm::adhoc`] gives them.
 pub fn check_adhoc_in(
     c: &Compiled<impl AsCommitted>,
     scope: Option<&crate::schema::Scope>,
@@ -647,7 +648,7 @@ pub fn check_adhoc_in(
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
-) -> Result<Adhoc, Vec<Diag>> {
+) -> Result<(Adhoc, NormalAdhoc), Vec<Diag>> {
     let schema = c.committed();
     let mut diags = Vec::new();
     let vis = Visible::all(schema).scoped(scope.cloned());
@@ -664,9 +665,9 @@ pub fn check_adhoc_in(
         late_writer: None,
         kind: RootKind::Adhoc,
     };
-    let mut adhoc = checked_items(&checked, &text, declared, diags, record)?;
+    let (mut adhoc, normal) = checked_items(&checked, &text, declared, diags, record)?;
     adhoc.temps = temps.map(|(s, _)| s);
-    Ok(adhoc)
+    Ok((adhoc, normal))
 }
 
 /// Type checks the write of a migration's `script` against `c`, the schema the operators before
@@ -697,15 +698,15 @@ struct Text<'a> {
     kind: RootKind,
 }
 
-/// Returns `text` checked against `c`, each relation of `declared` hidden until its
-/// declaration, failing with `diags` and every diagnostic of its items.
+/// Returns `text` checked against `c` and its normal forms, each relation of `declared` hidden
+/// until its declaration, failing with `diags` and every diagnostic of its items.
 fn checked_items(
     c: &Compiled<impl AsSchema>,
     text: &Text<'_>,
     declared: Vec<Option<RelId>>,
     mut diags: Vec<Diag>,
     record: Option<&mut Vec<(Span, Ref)>>,
-) -> Result<Adhoc, Vec<Diag>> {
+) -> Result<(Adhoc, NormalAdhoc), Vec<Diag>> {
     let Text {
         scope,
         items,
@@ -767,12 +768,9 @@ fn checked_items(
             _ => None,
         })
         .collect();
-    let diags = crate::analysis::adhoc_diags(compiled, &adhoc, &spans);
-    if !diags.is_empty() {
-        return Err(diags);
-    }
+    let normal = crate::analysis::adhoc_normal(compiled, &adhoc, &spans)?;
     crate::kernel::assert_valid(checked, &adhoc.terms, &adhoc.roots());
-    Ok(adhoc)
+    Ok((adhoc, normal))
 }
 
 /// A checked registered query: its term, a `Lam` over its parameters.

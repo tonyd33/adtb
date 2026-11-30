@@ -25,7 +25,6 @@ pub(super) enum Broken {
     NoRows,
     AdhocNoRequirements(permission::Error),
     NoRequirements(permission::Error),
-    AdhocNotNormal(norm::Error),
     CallNotNormal(norm::Error),
     /// A registered call's translation to a later version breaks the kernel's invariants.
     TranslationNotNormal(norm::Error),
@@ -67,7 +66,6 @@ impl fmt::Display for Broken {
             Broken::NoRequirements(e) => {
                 write!(f, "a checked registered call has no requirements: {e:?}")
             }
-            Broken::AdhocNotNormal(e) => write!(f, "checked ad hoc text has no normal form: {e:?}"),
             Broken::CallNotNormal(e) => {
                 write!(f, "a checked registered call has no normal form: {e:?}")
             }
