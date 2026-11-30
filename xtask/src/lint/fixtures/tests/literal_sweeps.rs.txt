@@ -1,0 +1,38 @@
+fn sites() {
+    for seed in 0..4 {}
+    for (seed, n) in SEED..SEED + 4 {}
+    for case in 0..CASES {}
+    for seed in READ_BESIDE_SEEDS {}
+    let caught = (0..64).any(|seed| seed > 3);
+    sim_seeds_in(0..16, |rt| {});
+    for seed in 2..=5u64 {}
+    for step in 0..20 {
+        let sim = Sim::new(step, Config::default());
+    }
+    counted_seeds(0..8);
+}
+
+fn not_sites() {
+    for seed in sweep(0..4) {}
+    for seed in profile::sweep(0..4) {}
+    for seed in first..first + cases {}
+    for i in 0..4 {}
+    for round in 0..3 {}
+    for case in HEAP_CASES {}
+    for (seed, case) in (0u64..).zip(cases) {}
+    let all = (0..64).map(|i| i * 2);
+    sized_seeds(0..16, |rt| {});
+    for i in 0..4 {
+        let sim = Sim::new(3, i);
+    }
+}
+
+fn sized_seeds(seeds: Range<u64>, body: impl Fn(u64)) {
+    for seed in sweep(seeds) {
+        body(seed);
+    }
+}
+
+fn counted_seeds(seeds: Range<u64>) {
+    let n = seeds.count();
+}

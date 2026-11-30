@@ -728,6 +728,26 @@ fn every_loose_refusal_form_is_a_site_and_the_test_file_forms_only_in_a_test_fil
 }
 
 #[test]
+fn a_seed_or_case_loop_over_fixed_bounds_in_a_test_is_a_site_and_one_a_profile_sizes_is_not() {
+    assert_eq!(
+        sites_of(
+            "literal-sweeps.tql",
+            "literal_sweeps",
+            "tests/literal_sweeps.rs.txt"
+        ),
+        lines_of("tests/literal_sweeps.rs.txt", &[2, 3, 4, 5, 6, 7, 8, 9, 12])
+    );
+    assert_eq!(
+        sites_of(
+            "literal-sweeps.tql",
+            "literal_sweeps",
+            "literal_sweeps.rs.txt"
+        ),
+        lines_of("literal_sweeps.rs.txt", &[7])
+    );
+}
+
+#[test]
 fn a_panic_by_any_path_macro_or_diverging_function_is_a_decode_panic() {
     let decode = rule("structure.tql", &[("decode_panics", Kind::Ratchet)]);
     let files = fixture_paths(&["decode.rs.txt"]);

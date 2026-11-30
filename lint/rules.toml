@@ -548,3 +548,12 @@ exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
 kind = "zero"
 why = "A cargo command built without `Workspace::cargo` takes no `--locked`, so a stale `Cargo.lock` is rewritten where the check should fail."
 fix = "Build it with `Workspace::cargo`, or `Workspace::cargo_of` for another cargo; `Command::new` or `Workspace::command` of cargo under a helper of another name does not count."
+
+[[rule]]
+query = "literal-sweeps.tql"
+include = ["crates/**/*.rs"]
+
+[rule.rows.literal_sweeps]
+kind = "ratchet"
+why = "A seed or case loop whose bounds the source fixes runs as many cases in the default run as in the deep profile, so it either slows every run or never widens, and nothing checks that it reached the cases it is for."
+fix = "Size the loop with `adtb_testkit::profile::sweep`, `count` or `deep` and check its reach with `profile::assert_reached`, with a floor of at least 1 in every profile; binding the range to a variable first, renaming the loop variable or listing the seeds in an array does not count."

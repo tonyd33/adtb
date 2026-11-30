@@ -1,0 +1,9 @@
+fn outside_a_test() {
+    for seed in 0..4 {}
+}
+
+mod sweep_tests {
+    fn site() {
+        for seed in 0..4 {}
+    }
+}

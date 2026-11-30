@@ -1,0 +1,70 @@
+-- literal_sweeps: a seed or case loop of a test whose bounds the source fixes, so no nextest
+-- profile sizes it. A `for` loop over a range of literals and constants whose pattern names a
+-- seed or a case, or whose variable a call naming a simulation, a seed or a run takes first; a
+-- `for` loop whose pattern names a seed or a case over a constant whose name holds `SEED`, a
+-- fixed range or array of seeds; a method call on a fixed range whose closure names its parameter
+-- so; and a fixed range passed to a function whose name holds `seed` or `case`, unless the file
+-- defines a function of that name that calls `profile::sweep`, `count` or `deep`. In a test file
+-- or a module whose name ends in `tests`. A range adtb_testkit::profile sizes is a call or a
+-- variable and is not counted, and so is a constant list of named cases. Not seen: a range bound
+-- by `let` before the loop, and a range constant without `SEED` whose loop variable has another
+-- name and goes to no such call.
+
+import Data.List (take);
+
+fixed = r"^\(?\s*(\d\w*|(\w+::)*[A-Z][A-Z0-9_]*)(\s*[-+*/]\s*(\d\w*|(\w+::)*[A-Z][A-Z0-9_]*))*\s*\.\.=?\s*(\d\w*|(\w+::)*[A-Z][A-Z0-9_]*)(\s*[-+*/]\s*(\d\w*|(\w+::)*[A-Z][A-Z0-9_]*))*\s*\)?$";
+named = r"(?i)seed|case";
+constant = r"^((\w+::)*[A-Z0-9_]*SEED[A-Z0-9_]*)$";
+runs = r"(?i)(sim|seed|once|simulate|run)";
+profiled = r"(\bprofile::|(^|[^.:\w]))(sweep|count|deep)\(";
+
+in_file n = case filename n of {
+  Just f -> f ~ r"(^|/)(tests\.rs|\w+_tests\.rs)$|/tests/|/test_world/";
+  Nothing -> False;
+};
+
+in_tests n = in_file n `or` has (ancestors | keep (\m -> (is_kind :mod_item m) `and` has (#name | keep (\i -> text i ~ r"tests$")) m)) n;
+
+first_arg = Filter (\x -> take 1 (run (#arguments | named_children) x));
+
+-- Returns whether the body of `f` passes its loop variable first to a call naming a simulation,
+-- a seed or a run.
+seeds_a_run f = has (#pattern | keep (is_kind :identifier) | keep (\v ->
+  has (#body | descendants_of_kind :call_expression | keep (\c ->
+    has (#function | keep (\n -> text n ~ runs)) c
+      `and` has (first_arg | keep (\a -> text a == text v)) c)) f)) f;
+
+loops = do {
+  f <- descendants_of_kind :for_expression;
+  guard $ (has (#pattern | keep (\p -> text p ~ named)) f
+             `and` has (#value | keep (\v -> (text v ~ fixed) `or` (text v ~ constant))) f)
+          `or` (has (#value | keep (\v -> text v ~ fixed)) f `and` seeds_a_run f);
+  return f;
+};
+
+chained = do {
+  c <- descendants_of_kind :call_expression;
+  m <- pure c | #function;
+  guard $ is_kind :field_expression m;
+  guard $ has (#value | keep (\v -> (is_kind :parenthesized_expression v) `and` (text v ~ fixed))) m;
+  guard $ has (#arguments | named_children | keep (\a -> (is_kind :closure_expression a) `and` has (#parameters | keep (\p -> text p ~ named)) a)) c;
+  return c;
+};
+
+-- Returns whether the file of `c` defines a function named `name` that sizes its seeds by profile.
+sizes name c = has (ancestors | keep (is_kind :source_file) | descendants_of_kind :function_item | keep (\d -> has (#name | keep (\i -> text i == name)) d `and` (text d ~ profiled)) ) c;
+
+passed = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  guard $ text f ~ r"(?i)(seed|case)\w*$";
+  guard $ not (sizes (text f) c);
+  guard $ has (#arguments | named_children | keep (\a -> (is_kind :range_expression a) `and` (text a ~ fixed))) c;
+  return c;
+};
+
+main = do {
+  n <- loops `alt` chained `alt` passed;
+  guard $ in_tests n;
+  return n;
+} | arr range;
