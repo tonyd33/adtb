@@ -1,8 +1,34 @@
--- catch_unwind: a call that catches a panic.
+-- catch_unwind: a call that catches a panic: `catch_unwind`, or `contain`, which catches the
+-- fatal I/O failure a panic carries, outside the three functions that settle their task as the
+-- storage failure: `spawn` of exec/run.rs, `step` of exec/sched.rs and `conclude` of
+-- mvcc/txn.rs, which may hold any number of `contain` calls. Not seen: a call under a `use .. as`
+-- rename, through a function of another name that wraps one, or outside a `fn` item, such as in
+-- a const initialiser.
 
-main = do {
+in_file n p = case filename n of {
+  Just f -> f ~ p;
+  Nothing -> False;
+};
+
+settles c m = ((text m == "spawn") `and` (in_file c r"(^|/)exec/run\.rs$"))
+  `or` ((text m == "step") `and` (in_file c r"(^|/)exec/sched\.rs$"))
+  `or` ((text m == "conclude") `and` (in_file c r"(^|/)mvcc/txn\.rs$"));
+
+catches = do {
   c <- descendants_of_kind :call_expression;
   f <- pure c | #function;
-  guard $ text f ~ r"\bcatch_unwind$";
-  return c;
-} | arr range;
+  guard $ text f ~ r"\bcatch_unwind(::<.*>)?$";
+  return ("catch_unwind", range c);
+};
+
+contains = do {
+  d <- descendants_of_kind :function_item;
+  m <- pure d | #name;
+  c <- pure d | descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  guard $ text f ~ r"(^|::)contain(::<.*>)?$";
+  guard $ not (settles c m);
+  return ("catch_unwind", range c);
+};
+
+main = catches `alt` contains;

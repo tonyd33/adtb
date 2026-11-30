@@ -1,0 +1,18 @@
+-- unserved_spawns: a call of `spawn` or `spawn_daemon`, by method or by path, with a name and a
+-- body, neither of which is a call of `serving`. Not counted: a `spawn` of another arity, such as
+-- the one of exec/run.rs that submits a task to the scheduler's workers, and a call by path
+-- passing the runtime as its first argument. Not seen: a call under a `use .. as` rename and a
+-- call through a function of another name that wraps one. A body built by `serving` and bound to
+-- a name before the call is counted.
+
+served a = has (named_children | keep (\x -> text x ~ r"^(\w+::)*serving\s*\(")) a;
+
+main = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  guard $ text f ~ r"(\.|::)spawn(_daemon)?(::<.*>)?$";
+  a <- pure c | #arguments;
+  guard $ length (run named_children a) == 2;
+  guard $ not (served a);
+  return c;
+} | arr range;

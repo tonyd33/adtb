@@ -197,7 +197,17 @@ exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "c
 [rule.rows.catch_unwind]
 kind = "zero"
 why = "Catching a panic lets a thread run on with the state the panic left half changed."
-fix = "Let the panic crash the process; `catch_unwind` under another path or name, or a thread joined to read its panic, does not count."
+fix = "Let the panic crash the process, or let a fatal I/O failure end the thread `serving` marked; `catch_unwind` or `contain` under another path or name, or a thread joined to read its panic, does not count."
+
+[[rule]]
+query = "unserved-spawns.tql"
+include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
+
+[rule.rows.unserved_spawns]
+kind = "zero"
+why = "A thread the engine spawns without the `serving` mark takes a fatal I/O failure for the program's own, so it ends the process where it should end only that thread."
+fix = "Pass the body as `serving(move || ..)` in the call; a body built by `serving` and bound to a name first, or a wrapper of another name, does not count."
 
 [[rule]]
 query = "engine-handles.tql"
