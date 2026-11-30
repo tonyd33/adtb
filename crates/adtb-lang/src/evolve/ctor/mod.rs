@@ -118,15 +118,37 @@ impl ArmBinding {
     }
 }
 
-/// Returns the fields an arm with a guard reads: every field of the source, of `source`, and of
-/// the header, of `header`.
-fn guarded_reads(header: &[String], source: &[String]) -> Vec<String> {
-    header.iter().chain(source).cloned().collect()
+/// Returns the fields of the matched row that arm `a` reads to be chosen: each field its pattern
+/// constrains, and with a guard every field of the source, of `source`, and of the header, of
+/// `header`.
+fn arm_reads(a: &ast::Arm, header: &[String], source: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if a.guard.is_some() {
+        out.extend(header.iter().chain(source).cloned());
+    }
+    for p in &a.patterns {
+        if let ast::PatternKind::Ctor {
+            payload: Some(ast::Payload::Record(fs)),
+            ..
+        } = &p.kind
+        {
+            out.extend(
+                fs.iter()
+                    .filter(|f| {
+                        f.pattern
+                            .as_ref()
+                            .is_some_and(|x| !matches!(x.kind, ast::PatternKind::Bind(_)))
+                    })
+                    .map(|f| f.field.text.clone()),
+            );
+        }
+    }
+    out
 }
 
 /// Returns the fields of the matched row that routing arms `arms` read to choose a product:
-/// those a pattern constrains, and those [`guarded_reads`] returns of `header` and `source` when
-/// an arm has a guard or a body that is not one product written out.
+/// those [`arm_reads`] returns of each arm, and every field of `header` and `source` when an arm
+/// has a body that is not one product written out.
 pub(super) fn matched_fields(
     arms: &[ast::Arm],
     header: &[String],
@@ -135,33 +157,17 @@ pub(super) fn matched_fields(
     let mut out = BTreeSet::new();
     for a in arms {
         let images = arm_images(a);
-        if a.guard.is_some() || images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
-            out.extend(guarded_reads(header, source));
+        if images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
+            out.extend(header.iter().chain(source).cloned());
         }
-        for p in &a.patterns {
-            if let ast::PatternKind::Ctor {
-                payload: Some(ast::Payload::Record(fs)),
-                ..
-            } = &p.kind
-            {
-                out.extend(
-                    fs.iter()
-                        .filter(|f| {
-                            f.pattern
-                                .as_ref()
-                                .is_some_and(|x| !matches!(x.kind, ast::PatternKind::Bind(_)))
-                        })
-                        .map(|f| f.field.text.clone()),
-                );
-            }
-        }
+        out.extend(arm_reads(a, header, source));
     }
     out.into_iter().collect()
 }
 
 /// Returns the constructor fill arm `a` matches, and the fields a grant covers when the arm
-/// carries it: the field of the source or the header its value is whole, and with a guard those
-/// [`guarded_reads`] returns of `header` and `source`. `None` when its value is no field whole.
+/// carries it: the field of the source or the header its value is whole, and those
+/// [`arm_reads`] returns of `header` and `source`. `None` when its value is no field whole.
 pub(super) fn fill_image(
     a: &ast::Arm,
     header: &[String],
@@ -170,9 +176,7 @@ pub(super) fn fill_image(
     let b = ArmBinding::of(a);
     let covered = b.carried(&a.body).map(|g| {
         let mut covered = vec![g];
-        if a.guard.is_some() {
-            covered.extend(guarded_reads(header, source));
-        }
+        covered.extend(arm_reads(a, header, source));
         covered
     });
     (b.from, covered)

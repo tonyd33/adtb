@@ -276,7 +276,8 @@ impl Model {
 
     /// Take header field `f`, moved up from constructor `c` of `t`, from each grant covering a
     /// constructor other than `c` whose value `fill` does not carry whole from a field the
-    /// grant covers, or carries by an arm with a guard reading a field the grant does not cover.
+    /// grant covers, or carries by an arm whose pattern constrains a field, or whose guard reads
+    /// a field, the grant does not cover.
     fn lift_grants(&mut self, schema: &Schema, t: u64, c: u64, f: u64, fill: &Fill) {
         let names = |fs: Vec<u64>| -> Vec<String> {
             fs.iter().map(|x| self.fields[x].name.clone()).collect()

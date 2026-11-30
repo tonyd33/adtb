@@ -1,0 +1,24 @@
+# A move-up fill arm reads each field its pattern constrains. Web cannot read `A.s`, so the fill
+# choosing between `A.x` and `A.y` by `s` carries web's grant to `g` nowhere.
+seed 1
+use empty
+
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text, y: Text, s: Text } | B { x: Text, g: Text }
+  add relation ts : T key id generate sequence
+  grant read ts.(A | B) (A.x, A.y, B.g) to web
+
+migrate
+  module ts
+  move field T.B.g to T fill match
+    | A { x, s: "" } -> x
+    | A a -> a.y
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select { privilege: g.privilege, target: g.target }
+----
+{ privilege: "read", target: Some { value: "ts::ts.(A | B) (A.x, A.y)" } }
