@@ -4,7 +4,7 @@ use adtb_sys::fatal::{Stop, fail, fatal};
 use adtb_sys::lock::Lock;
 
 use crate::runtime::{
-    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, ThreadId, Ticket,
+    AlignedBuf, Completion, Done, FatalIo, FileId, Io, IoError, Op, Runtime, ThreadId, Ticket,
 };
 
 /// A failed storage operation.
@@ -99,11 +99,17 @@ impl<R: Runtime> Driver<R> {
         fail(&self.stop, context, cause);
     }
 
-    pub fn submit(&mut self, op: Op) -> Ticket {
+    /// Returns whether `op` may run. Once a fatal I/O failure has stopped the database, only a
+    /// close may: raise the failure again, or, while the thread unwinds, refuse the op.
+    fn admits(&self, op: &Op) -> bool {
+        matches!(op, Op::Close { .. }) || self.stop.refuse().is_ok()
+    }
+
+    fn submit(&mut self, op: Op) -> Ticket {
         self.io.submit(op)
     }
 
-    pub fn wait(&mut self, ticket: Ticket) -> Completion {
+    fn wait(&mut self, ticket: Ticket) -> Completion {
         loop {
             if let Some(c) = self.ready.remove(&ticket) {
                 return c;
@@ -122,9 +128,31 @@ impl<R: Runtime> Driver<R> {
         self.run(op).result.map_err(Failed)
     }
 
-    fn run(&mut self, op: Op) -> Completion {
+    /// Run `op` to completion if [`Driver::admits`] it. An op it refuses completes with the
+    /// cause of the failure that stopped the database.
+    pub fn run(&mut self, op: Op) -> Completion {
+        if !self.admits(&op) {
+            let cause = self.stop.stopped().map(FatalIo::cause);
+            return Completion {
+                ticket: Ticket::NONE,
+                buf: None,
+                result: Err(cause.expect("a refused op's database is stopped")),
+            };
+        }
         let t = self.submit(op);
         self.wait(t)
+    }
+
+    /// Run `op` if [`Driver::admits`] it, stopping the database at its failure as
+    /// [`Driver::failed`] does.
+    fn run_or_stop(&mut self, context: &str, op: Op) {
+        if !self.admits(&op) {
+            return;
+        }
+        let t = self.submit(op);
+        if let Err(e) = self.wait(t).result {
+            self.failed(context, e);
+        }
     }
 
     pub(crate) fn create_new(&mut self, path: &str) -> Result<(FileId, u64), Failed> {
@@ -156,50 +184,51 @@ impl<R: Runtime> Driver<R> {
         Ok(c.buf.expect("a read returns its buffer"))
     }
 
-    /// Write every buffer at its offset of `file`, all in flight at once.
+    /// Write every buffer at its offset of `file`, all in flight at once, unless the database is
+    /// stopped.
     pub(crate) fn write_all(&mut self, writes: Vec<(FileId, u64, AlignedBuf)>) {
+        if self.stop.refuse().is_err() {
+            return;
+        }
         let tickets: Vec<Ticket> = writes
             .into_iter()
             .map(|(file, offset, buf)| self.submit(Op::Write { file, offset, buf }))
             .collect();
         for t in tickets {
             if let Err(e) = self.wait(t).result {
-                self.fatal("write", e);
+                self.failed("write", e);
             }
         }
     }
 
     pub(crate) fn sync_all(&mut self, files: &[FileId]) {
+        if self.stop.refuse().is_err() {
+            return;
+        }
         let tickets: Vec<Ticket> = files
             .iter()
             .map(|&file| self.submit(Op::Sync { file }))
             .collect();
         for t in tickets {
             if let Err(e) = self.wait(t).result {
-                self.fatal("sync", e);
+                self.failed("sync", e);
             }
         }
     }
 
     pub(crate) fn sync_dir(&mut self, dir: &str) {
         let dir = dir.to_owned();
-        if let Err(e) = self.run(Op::SyncDir { dir }).result {
-            self.fatal("directory sync", e);
-        }
+        self.run_or_stop("directory sync", Op::SyncDir { dir });
     }
 
     pub(crate) fn allocate(&mut self, file: FileId, len: u64) {
-        if let Err(e) = self.run(Op::Allocate { file, len }).result {
-            self.fatal("allocate", e);
-        }
+        self.run_or_stop("allocate", Op::Allocate { file, len });
     }
 
     /// Create the directory `dir` if it is absent.
     pub(crate) fn create_dir(&mut self, dir: &str) {
         let dir = dir.to_owned();
-        if let Err(e) = self.run(Op::CreateDir { dir }).result {
-            self.fatal("create directory", e);
-        }
+        self.run_or_stop("create directory", Op::CreateDir { dir });
     }
 
     pub(crate) fn size(&mut self, file: FileId) -> u64 {
@@ -217,8 +246,14 @@ impl<R: Runtime> Driver<R> {
     }
 
     pub fn remove(&mut self, path: &str) {
-        let path = path.to_owned();
-        match self.run(Op::Remove { path }).result {
+        let op = Op::Remove {
+            path: path.to_owned(),
+        };
+        if !self.admits(&op) {
+            return;
+        }
+        let t = self.submit(op);
+        match self.wait(t).result {
             Ok(_) | Err(IoError::NotFound) => {}
             Err(e) => self.failed("remove", e),
         }

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::io::Write;
 use std::sync::{Arc, OnceLock};
 
@@ -48,6 +49,50 @@ impl Stop {
             raise(failure.clone());
         }
     }
+
+    /// Returns `Ok` while the database runs. Once a failure has stopped it, raise that failure
+    /// again as [`Stop::check`] does, or, while the thread unwinds, return its cause.
+    #[track_caller]
+    pub fn refuse(&self) -> Result<(), IoError> {
+        match self.0.get() {
+            None => Ok(()),
+            Some(failure) if std::thread::panicking() => Err(failure.cause),
+            Some(failure) => raise(failure.clone()),
+        }
+    }
+}
+
+thread_local! {
+    static SERVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Returns `body` marked as the body of a thread the engine spawns: a fatal I/O failure ending
+/// it ends only that thread. Any other thread a runtime spawns stands for the program's own.
+pub fn serving(body: impl FnOnce() + Send + 'static) -> impl FnOnce() + Send + 'static {
+    move || {
+        SERVING.with(|s| s.set(true));
+        body();
+    }
+}
+
+/// Returns whether `payload`, which ended the calling thread, ends only that thread: a fatal I/O
+/// failure on a thread [`serving`] marked.
+pub fn ends_only_thread(payload: &(dyn std::any::Any + Send)) -> bool {
+    payload.is::<FatalIo>() && SERVING.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Run `body`, ending it at a fatal I/O failure it raises. Returns that failure, or what `body`
+/// returned. Every other panic unwinds on.
+pub fn contain<T>(body: impl FnOnce() -> T + std::panic::UnwindSafe) -> Result<T, FatalIo> {
+    std::panic::catch_unwind(body).map_err(|payload| match payload.downcast::<FatalIo>() {
+        Ok(failure) => *failure,
+        Err(other) => std::panic::resume_unwind(other),
+    })
+}
+
+/// Raise `failure` again, without the diagnostic [`fatal`] wrote when it was first raised.
+pub fn reraise(failure: FatalIo) -> ! {
+    std::panic::resume_unwind(Box::new(failure))
 }
 
 /// Stop the database of `stop` with the fatal I/O payload after a best-effort diagnostic. Every

@@ -228,16 +228,19 @@ impl Entropy for OsRuntime {
     }
 }
 
-/// Run `body` as engine code, aborting the process if it panics.
+/// Run `body` as engine code, aborting the process if it panics, unless the panic ends only the
+/// thread as [`crate::fatal::ends_only_thread`] says.
 fn abort_on_panic(body: impl FnOnce()) {
     let _inside = crate::panics::inside();
-    if panic::catch_unwind(AssertUnwindSafe(body)).is_err() {
+    if panic::catch_unwind(AssertUnwindSafe(body))
+        .is_err_and(|p| !crate::fatal::ends_only_thread(&*p))
+    {
         std::process::abort();
     }
 }
 
-/// Run `body` on a new host thread named `name`, aborting the process if it panics, the panic
-/// hook installed first.
+/// Run `body` on a new host thread named `name`, aborting the process if it panics as
+/// [`abort_on_panic`] says, the panic hook installed first.
 fn host_thread(name: String, body: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     crate::panics::install();
     #[expect(

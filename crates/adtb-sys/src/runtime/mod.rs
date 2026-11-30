@@ -63,7 +63,8 @@ pub struct ThreadId(pub u64);
 pub trait Threads {
     /// Start a thread running `body`.
     ///
-    /// A panic in any thread crashes the process.
+    /// A panic in any thread crashes the process, except a fatal I/O failure on a thread whose
+    /// body `adtb_sys::fatal::serving` marked, which ends only that thread.
     fn spawn<F>(&self, name: &str, body: F) -> ThreadId
     where
         F: FnOnce() + Send + 'static;

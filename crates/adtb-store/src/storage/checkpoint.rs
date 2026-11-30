@@ -13,6 +13,8 @@
 
 use std::sync::Weak;
 
+use adtb_sys::fatal::serving;
+
 use crate::runtime::{Runtime, ThreadId};
 use crate::steps::{Checkpoint, Step};
 
@@ -65,7 +67,9 @@ impl<R: Runtime> Pager<R> {
         let held = self.forcing().lock(self.rt());
         let covered = self.dirty_table().forcing(&held);
         self.io(|d| d.sync_all(&[self.data()]));
-        self.dirty_table().forced(covered);
+        if self.stop().stopped().is_none() {
+            self.dirty_table().forced(covered);
+        }
     }
 
     /// Log a fuzzy checkpoint of the dirty page table, force it, and point the file header at it.
@@ -215,7 +219,10 @@ impl<R: Runtime> Pager<R> {
             Some(t) => self.rt().unpark(t),
             None => {
                 let shared = self.downgrade();
-                w.thread = Some(self.rt().spawn_daemon("checkpoint", move || run(&shared)));
+                w.thread = Some(
+                    self.rt()
+                        .spawn_daemon("checkpoint", serving(move || run(&shared))),
+                );
             }
         }
     }

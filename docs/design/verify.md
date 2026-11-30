@@ -282,8 +282,9 @@ change of either setting wakes the worker.
 A pass has a `Verify` row in `sys::jobs` from its first page to its last,
 in this process, and none between passes.
 
-A panic in the worker, and a fatal I/O error anywhere, is not caught: it
-crashes the process, as on every thread. The worker is a daemon
+A panic in the worker is not caught: it crashes the process, as on every
+thread. A fatal I/O error ends the worker's thread and stops its database
+(runtime.md §4). The worker is a daemon
 of the runtime (runtime.md), so a simulated run neither waits for it nor
 counts its timers against a deadlock.
 

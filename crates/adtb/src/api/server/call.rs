@@ -15,7 +15,7 @@ use crate::exec::{
     self, Arena, Entry, Exceeded, Grant, Requested, Resumable, Step, Stopped, Ticket, Val,
 };
 use crate::mvcc::{Watch, Xid};
-use crate::runtime::{Instant, Runtime};
+use crate::runtime::{FatalIo, Instant, Runtime};
 use crate::write::{
     self, Deferral, Local, Outcome, Produced, Production, Rerun, Text, Txn, either,
 };
@@ -25,7 +25,7 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
-use super::super::{Closes, Engine, Entered, Error, Halted, Position, RejectReason, TxnId};
+use super::super::{Closes, Engine, Entered, Error, Halted, Position, RejectReason, TxnId, cause};
 use super::gate::Readmission;
 use super::result::{Completion, Layout};
 use super::tables::{CallOrigin, CallRow};
@@ -1097,8 +1097,7 @@ impl<R: Runtime> Resumable for Call<R> {
         step
     }
 
-    /// Settle the call as stopped. While the engine closes, its observer is woken once the close
-    /// has ended.
+    /// Settle the call as stopped.
     fn stop(mut self: Box<Self>, why: Stopped) {
         let mut err = stopped(why);
         if let Some(e) = self.engine.upgrade() {
@@ -1108,6 +1107,18 @@ impl<R: Runtime> Resumable for Call<R> {
                 err = self.audited(&e, err);
             }
         }
+        self.end(err);
+    }
+
+    fn fatal(mut self: Box<Self>, failure: FatalIo) {
+        self.end(Error::storage(cause::Failure::Stopped(failure)));
+    }
+}
+
+impl<R: Runtime> Call<R> {
+    /// Settle the call as failed with `err`. While the engine closes, its observer is woken once
+    /// the close has ended.
+    fn end(&mut self, err: Error) {
         self.fail(err);
         let wakers = self.shared.deferred();
         let now = match self.close.lock(&self.shared.rt).as_mut() {

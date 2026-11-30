@@ -1,16 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb_lang::schema::prelude::ctor;
+use adtb_sys::fatal::{contain, reraise};
 use adtb_sys::lock::Lock;
 
 use crate::batch::Batch;
 use crate::key::{Tid, Value};
 use crate::mvcc::StopsEarly;
 use crate::plan::{HeapId, IndexId};
-use crate::runtime::Runtime;
+use crate::runtime::{FatalIo, Runtime};
 use crate::storage::Pid;
 
 use super::code::Catch;
@@ -51,6 +53,8 @@ pub(super) struct Run {
     emitted: Lock<Option<Distinct>>,
     pub(super) deferred: Lock<Deferred>,
     error: Lock<Option<Error>>,
+    /// The fatal I/O failure a task raised, raised again on the thread that runs the query.
+    fatal: Lock<Option<FatalIo>>,
     failed: AtomicBool,
     pending: AtomicUsize,
     /// Set once one value decides the sink, when no remaining row could abort.
@@ -68,6 +72,7 @@ impl Run {
             emitted: Lock::new(None),
             deferred: Lock::new(Deferred::new()),
             error: Lock::new(None),
+            fatal: Lock::new(None),
             failed: AtomicBool::new(false),
             pending: AtomicUsize::new(0),
             stopped: stops.then(|| Arc::new(AtomicBool::new(false))),
@@ -103,6 +108,11 @@ impl Run {
     fn fail<R: Runtime>(&self, rt: &R, e: Error) {
         self.failed.store(true, Ordering::Release);
         self.error.lock(rt).get_or_insert(e);
+    }
+
+    fn halt<R: Runtime>(&self, rt: &R, failure: FatalIo) {
+        self.failed.store(true, Ordering::Release);
+        self.fatal.lock(rt).get_or_insert(failure);
     }
 }
 
@@ -585,6 +595,9 @@ impl<R: Runtime> Ctx<R> {
                 listing.stopped(early, &read);
             }
         }
+        if let Some(failure) = run.fatal.lock(&self.rt).take() {
+            reraise(failure);
+        }
         match run.error.lock(&self.rt).take() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -602,9 +615,13 @@ impl<R: Runtime> Ctx<R> {
         let (cx, run) = (self.clone(), run.clone());
         pool.submit(Box::new(move || {
             if !run.failed.load(Ordering::Acquire) && !run.stopped() {
-                let r = cx.check_cancel().and_then(|()| task(&cx, &run));
-                if let Err(e) = r {
-                    run.fail(&cx.rt, e);
+                let r = contain(AssertUnwindSafe(|| {
+                    cx.check_cancel().and_then(|()| task(&cx, &run))
+                }));
+                match r {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => run.fail(&cx.rt, e),
+                    Err(failure) => run.halt(&cx.rt, failure),
                 }
             }
             run.pending.fetch_sub(1, Ordering::AcqRel);

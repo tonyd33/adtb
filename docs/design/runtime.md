@@ -47,7 +47,8 @@ Postconditions every runtime must meet:
   nothing more: a host process ends without them. Only the simulator
   treats a daemon differently.
 - A panic in any thread crashes the process
-  ([README.md §4](README.md#4-errors)).
+  ([README.md §4](README.md#4-errors)), except a `FatalIo` payload on a
+  thread the engine spawned, which ends only that thread (§4).
 
 Preconditions on the engine:
 
@@ -341,7 +342,7 @@ Postconditions, in the order of the draws:
 ## 4. Errors
 
 A failed write or `fdatasync` is not retried by the engine; the
-process crashes and recovers ([README.md §4](README.md#4-errors)).
+database stops, and its next open recovers ([README.md §4](README.md#4-errors)).
 
 Storage raises fatal I/O as an `adtb_sys::runtime::FatalIo` panic payload
 carrying the original `IoError` and diagnostic operation context, only
@@ -365,18 +366,39 @@ neither `fatal` nor `Stop`. From then on, on that database:
   failure carrying the failure's text; the worker does not raise it.
 - A commit waiting on a log flush raises it instead of returning; one
   whose thread unwinds returns without writing.
-- A close or remove of a file that fails while its thread unwinds sets
-  the `Stop` without raising.
+- A driver of the database submits no op but a close. It raises the
+  failure again. While its thread unwinds it raises nothing: it skips a
+  write, a sync, an allocation, a directory sync, a directory creation
+  and a remove, and fails any other op (an open, a create, a read) with
+  the failure's cause. A page whose write it skipped is not counted
+  written, a force of the data file it skipped drops no page from the
+  dirty page table, and a log batch whose write it skipped is not counted
+  forced, so no commit waiting on it is acknowledged.
+- A transaction that ends, by its abort or by a failure raised while it
+  records its end, ends in memory without I/O: it leaves the running
+  transactions unresolved, and every waiter on it is woken to meet the
+  failure at its next op or entry.
+- A spill file dropped is closed and left in place.
+- A write, sync, allocation, directory creation, close or remove of a
+  file that fails while its thread unwinds sets the `Stop` without
+  raising.
 
-A step under way on a runtime thread of the stopped database when the
-failure lands (a task on a scheduler worker, the checkpointer, the
-archiver, the background worker) ends the process if it meets the
-failure, and with it every database on the runtime. Only while no such
-step meets it does a failure leave the other databases on the runtime
-unaffected. An engine catch must resume that payload. Simulation helpers recognize it
-only outside `Sim::run`, after the simulator has applied its crash
-lifecycle; they resume every other payload. A lookalike string is an
-ordinary panic, not evidence of an I/O failure.
+No `FatalIo` leaves a thread the engine spawns: each such body is marked
+with `adtb_sys::fatal::serving`, and a marked body that ends with one
+ends only its thread, in either runtime. Any other panic, and a
+`FatalIo` ending a thread the program or a test spawned through the
+runtime, still crashes the process. A scheduler worker settles the call
+whose step raised it as a fatal storage failure carrying the failure's
+text. A morsel task hands it to its run, which raises it again on the
+thread that runs the query. A step under way on a runtime thread of the
+stopped database when the failure lands (a task on a scheduler worker,
+the checkpointer, the archiver, a background worker, a rebuild) ends at
+its next op, engine entry or log flush, writing nothing more, and the
+other databases on the runtime keep serving. Any other engine catch must
+resume that payload. Simulation helpers recognize it only outside
+`Sim::run`, after the simulator has applied its crash lifecycle; they
+resume every other payload. A lookalike string is an ordinary panic, not
+evidence of an I/O failure.
 
 The raising point emits a best-effort diagnostic before unwinding. A
 failure to write that diagnostic does not replace the typed payload.

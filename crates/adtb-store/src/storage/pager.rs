@@ -1353,6 +1353,9 @@ impl<R: Runtime> Pager<R> {
         let staged = self.staged(pid, bytes);
         let offset = pid.0 * self.page_size as u64;
         self.io(|d| d.write_all(vec![(self.data, offset, staged)]));
+        if self.stop().stopped().is_some() {
+            return;
+        }
         let mut m = self.own_meta();
         let wrote = Wrote(pid);
         m.evidence.written_out(&wrote);

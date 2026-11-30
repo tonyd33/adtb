@@ -87,8 +87,10 @@ impl<R: Runtime> Spill<R> {
 
     fn open(&self) -> Result<File<R>, Error> {
         let mut driver = Driver::new(self.rt.clone(), self.stop.clone());
-        let t = driver.submit(Op::CreateDir { dir: DIR.into() });
-        driver.wait(t).result.map_err(|io| self.failed(io))?;
+        driver
+            .run(Op::CreateDir { dir: DIR.into() })
+            .result
+            .map_err(|io| self.failed(io))?;
         let path = format!("{DIR}/{:016x}", self.rt.next_u64());
         let (id, _) = driver
             .open(&path, true)
@@ -119,12 +121,14 @@ impl<R: Runtime> Spill<R> {
         }
         let mut buf = AlignedBuf::zeroed(padded);
         buf[..bytes.len()].copy_from_slice(bytes);
-        let t = f.driver.submit(Op::Write {
-            file: f.id,
-            offset: at,
-            buf,
-        });
-        f.driver.wait(t).result.map_err(|io| self.failed(io))?;
+        f.driver
+            .run(Op::Write {
+                file: f.id,
+                offset: at,
+                buf,
+            })
+            .result
+            .map_err(|io| self.failed(io))?;
         f.end += padded as u64;
         self.grant.note_spill(padded);
         Ok(Extent {
@@ -139,12 +143,11 @@ impl<R: Runtime> Spill<R> {
         let f = slot
             .as_mut()
             .expect("a spill file is open while its extents are read");
-        let t = f.driver.submit(Op::Read {
+        let c = f.driver.run(Op::Read {
             file: f.id,
             offset: e.at,
             buf: AlignedBuf::zeroed(padded),
         });
-        let c = f.driver.wait(t);
         match (c.result, c.buf) {
             (Ok(Done::Read(n)), Some(buf)) if n >= e.len => Ok(buf[..e.len].to_vec()),
             (Err(io), _) => Err(Error::Spill(io)),
@@ -157,7 +160,9 @@ impl<R: Runtime> Drop for Spill<R> {
     fn drop(&mut self) {
         if let Some(mut f) = self.file.lock(&self.rt).take() {
             f.driver.close(f.id);
-            f.driver.remove(&f.path);
+            if self.stop.stopped().is_none() {
+                f.driver.remove(&f.path);
+            }
         }
     }
 }

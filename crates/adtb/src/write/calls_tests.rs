@@ -11,7 +11,7 @@ use crate::exec::{
     Stopped, Task, Val,
 };
 use crate::mvcc::{Cause, Waits, Watch, Xid};
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId, Threads};
+use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Threads};
 use crate::write::{self, Bounds, Database, Deferral, Failed, Local, Text, Txn};
 use crate::{CallOptions, CreateOptions, Log as SchemaLog, OpenOptions, Registration};
 use crate::{TxnCallOptions, TxnOptions, Value};
@@ -117,6 +117,10 @@ impl<R: Runtime> Resumable for Note<R> {
         Step::Done
     }
 
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
+    }
+
     fn stop(self: Box<Self>, why: Stopped) {
         self.log.push(Event::Stopped(self.name, why));
     }
@@ -159,6 +163,10 @@ impl<R: Runtime> Resumable for Gate<R> {
         }
     }
 
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
+    }
+
     fn stop(self: Box<Self>, why: Stopped) {
         if let Some(w) = &self.registered {
             self.waits.withdraw(None, self.on, w);
@@ -197,6 +205,10 @@ impl<R: Runtime> Resumable for End<R> {
         self.waits.ended_tested(self.on);
         self.log.push(Event::Done(self.name));
         Step::Done
+    }
+
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
     }
 
     fn stop(self: Box<Self>, why: Stopped) {
@@ -933,6 +945,10 @@ impl<R: Runtime> Resumable for Write<R> {
         }
     }
 
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
+    }
+
     fn stop(mut self: Box<Self>, why: Stopped) {
         if let Some(tx) = self.tx.take() {
             if let Some((on, w)) = &self.watched {
@@ -962,6 +978,10 @@ impl<R: Runtime> Resumable for Finish<R> {
         }
         self.log.push(Event::Done("finish"));
         Step::Done
+    }
+
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
     }
 
     fn stop(self: Box<Self>, why: Stopped) {
@@ -1334,6 +1354,10 @@ impl<R: Runtime> Resumable for Alarm<R> {
         Step::Done
     }
 
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
+    }
+
     fn stop(self: Box<Self>, why: Stopped) {
         self.log.push(Event::Stopped("alarm", why));
     }
@@ -1458,6 +1482,10 @@ impl Resumable for Defer {
                 }
             }
         }
+    }
+
+    fn fatal(self: Box<Self>, failure: FatalIo) {
+        panic!("a test call raised no fatal I/O failure, not {failure}");
     }
 
     fn stop(mut self: Box<Self>, why: Stopped) {

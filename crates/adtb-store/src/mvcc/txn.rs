@@ -1,10 +1,12 @@
 use super::vacuuming::{Busy, Holder, VacuumLock, Vacuuming};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLockReadGuard, Weak};
 use std::time::{Duration, SystemTime};
 
+use adtb_sys::fatal::{contain, reraise};
 use adtb_sys::lock::{Lock, Ranked, RwLock};
 
 use crate::btree;
@@ -934,18 +936,33 @@ impl<R: Runtime> Shared<R> {
     /// unresolved. Once the state is unlocked, wake the waiters of `x`. Returns what `record`
     /// returned.
     ///
-    /// Panic if `x` is not running. A panic in `record` leaves `x` running.
+    /// Panic if `x` is not running. A panic in `record` leaves `x` running, except a fatal I/O
+    /// failure: `x` then ends unresolved and the failure is raised again. Once `x` has left the
+    /// running transactions, its waiters are woken on every exit, a raise in `then` included.
     fn conclude<T, E>(
         &self,
         x: Xid,
         record: impl FnOnce(&mut State) -> Result<T, E>,
         then: impl FnOnce(&State, &T),
     ) -> Result<T, E> {
+        let mut wake = WakeOn {
+            waits: &self.waits,
+            x: None,
+        };
         let mut st = self.state.lock(&self.rt);
         assert!(st.running.contains(&x), "{x:?} is not running");
         self.pager.steps().at(crate::steps::Step::Recording);
-        let recorded = record(&mut st);
+        let recorded = contain(AssertUnwindSafe(|| record(&mut st)));
         st.running.remove(&x);
+        wake.x = Some(x);
+        let recorded = match recorded {
+            Ok(recorded) => recorded,
+            Err(failure) => {
+                self.unresolved.lock(&self.rt).insert(x);
+                drop(st);
+                reraise(failure);
+            }
+        };
         match &recorded {
             Ok(done) => then(&st, done),
             Err(_) => {
@@ -953,7 +970,6 @@ impl<R: Runtime> Shared<R> {
             }
         }
         drop(st);
-        self.waits.ended(x);
         recorded
     }
 
@@ -987,7 +1003,7 @@ trait Release: Send + Sync {
     fn unpin(&self, marker: &Marker);
 
     /// Abort `x` best effort: take it out of the running transactions and, unless the thread is
-    /// panicking, attempt its record.
+    /// panicking or a fatal I/O failure has stopped the database, attempt its record.
     fn abandon(&self, x: Xid);
 }
 
@@ -1009,7 +1025,7 @@ impl<R: Runtime> Release for Shared<R> {
     }
 
     fn abandon(&self, x: Xid) {
-        if !std::thread::panicking() {
+        if !std::thread::panicking() && self.pager.stop().stopped().is_none() {
             self.abandon_running(&self.pager, x).ok();
         } else if self.conclude(x, |_| Err::<(), ()>(()), |_, ()| {}).is_err() {
             self.count_unrecorded();
@@ -1017,10 +1033,24 @@ impl<R: Runtime> Release for Shared<R> {
     }
 }
 
+/// Wake the waiters of the transaction it names, once set, when it drops.
+struct WakeOn<'a, R: Runtime> {
+    waits: &'a Waits<R>,
+    x: Option<Xid>,
+}
+
+impl<R: Runtime> Drop for WakeOn<'_, R> {
+    fn drop(&mut self) {
+        if let Some(x) = self.x {
+            self.waits.ended(x);
+        }
+    }
+}
+
 /// A running transaction's id, aborted best effort if it drops before
 /// [`Transactions::commit`] or [`Transactions::abort`] takes it: its id always leaves the
 /// running transactions, and the abort is recorded in the commit log unless the thread is
-/// panicking or the pager is closed. An abort left unrecorded is counted, not returned.
+/// panicking, the pager is closed or a fatal I/O failure has stopped the database. An abort left unrecorded is counted, not returned.
 ///
 /// Dropping it takes the lock over running transactions, then the commit log shared, then the
 /// status page of its id as the pager logs the abort.

@@ -1,14 +1,16 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Wake, Waker};
 
+use adtb_sys::fatal::{contain, serving};
 use adtb_sys::lock::{Lock, Ranked};
 use adtb_sys::pages;
 
 use crate::ranks;
-use crate::runtime::{Instant, Io, Op, Runtime, ThreadId, Ticket};
+use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 /// Work a worker runs to completion.
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
@@ -99,6 +101,10 @@ pub trait Resumable: Send + 'static {
     /// scheduler shut down while it was queued, ready or waiting, or while it ran a step that
     /// then returned `Wait`. Withdraw any registration of its waker.
     fn stop(self: Box<Self>, why: Stopped);
+
+    /// End a call whose step raised the fatal I/O failure `failure`: it will not run again.
+    /// Withdraw any registration of its waker.
+    fn fatal(self: Box<Self>, failure: FatalIo);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -336,11 +342,17 @@ impl<R: Runtime> Scheduler<R> {
         let mut ids: Vec<ThreadId> = (0..workers)
             .map(|i| {
                 let (rt2, inner) = (rt.clone(), inner.clone());
-                rt.spawn(&format!("morsel worker {i}"), move || work(&rt2, &inner))
+                rt.spawn(
+                    &format!("morsel worker {i}"),
+                    serving(move || work(&rt2, &inner)),
+                )
             })
             .collect();
         let (rt2, inner2) = (rt.clone(), inner.clone());
-        let deadlines = rt.spawn("call deadlines", move || keep_deadlines(&rt2, &inner2));
+        let deadlines = rt.spawn(
+            "call deadlines",
+            serving(move || keep_deadlines(&rt2, &inner2)),
+        );
         *inner.deadline_thread.lock(&rt) = Some(deadlines);
         ids.push(deadlines);
         Arc::new(Scheduler {
@@ -541,7 +553,14 @@ impl Inner {
     /// Run one step of call `id`, then queue it again, leave it waiting, stop it or drop it.
     /// Panic, in debug builds and under `latch-checks`, if the step waits holding a page latch.
     fn step<R: Runtime>(&self, rt: &R, id: CallId, mut call: Box<dyn Resumable>, waker: &Waker) {
-        let step = call.run(waker);
+        let step = match contain(AssertUnwindSafe(|| call.run(waker))) {
+            Ok(step) => step,
+            Err(failure) => {
+                self.calls.lock(rt).slots.remove(&id);
+                call.fatal(failure);
+                return;
+            }
+        };
         assert!(
             step == Step::Done || pages::latched_by_this_thread() == 0,
             "a call's step returned {step:?} holding a page latch"

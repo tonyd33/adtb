@@ -702,11 +702,8 @@ impl<R: Runtime> Pager<R> {
                 self.rt().yield_now();
                 continue;
             };
-            if self.stop().stopped().is_some() {
-                if std::thread::panicking() {
-                    return;
-                }
-                self.stop().check();
+            if self.stop().refuse().is_err() {
+                return;
             }
             if self.durable() >= lsn {
                 return;
@@ -715,6 +712,9 @@ impl<R: Runtime> Pager<R> {
                 return;
             };
             self.io(|d| segments.write(d, &batch));
+            if self.stop().stopped().is_some() {
+                return;
+            }
             let due = self.log().forced(&batch);
             self.dirty_table().freed_durable(batch.end());
             drop(segments);

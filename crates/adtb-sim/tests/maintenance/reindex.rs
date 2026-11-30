@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adtb::key::{Entry, Value};
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Clock, FatalIo, IoError, OpKind, Runtime, Threads};
 use adtb::testing::{Damage, Pid, Plant, Quarantine, Reindex, page::HEADER_LEN, panic_text};
 use adtb::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
-use adtb_sim::{Config, Outcome, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_simkit::steps;
@@ -1031,4 +1031,96 @@ fn a_grant_runs_while_a_set_setting_waits_for_a_rebuild_holding_the_vacuum_lock(
         );
         db.close().unwrap();
     });
+}
+
+/// Returns the text of the fatal I/O failure `run` raised, or what it returned or raised instead.
+fn fatal_of<T: std::fmt::Debug>(run: impl FnOnce() -> T) -> String {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(got) => format!("returned {got:?}"),
+        Err(p) => p
+            .downcast_ref::<FatalIo>()
+            .map_or_else(|| "another panic".to_owned(), ToString::to_string),
+    }
+}
+
+/// Every kind of op that changes a file or a directory.
+fn changes() -> Match {
+    Match::kinds([
+        OpKind::Write,
+        OpKind::Sync,
+        OpKind::SyncDir,
+        OpKind::Allocate,
+        OpKind::CreateNew,
+        OpKind::CreateDir,
+        OpKind::Remove,
+        OpKind::RemoveDir,
+        OpKind::Rename,
+    ])
+}
+
+#[test]
+fn a_rebuild_under_way_at_each_phase_when_a_fatal_io_failure_lands_changes_no_file_after_it() {
+    let failed = "fatal I/O error: write: Failed".to_owned();
+    for phase in PHASES {
+        let mut sim = Sim::new(2, Config::default());
+        let mut seen = None;
+        let outcome = sim.run(|rt| {
+            let db = open_app(rt.clone());
+            seed_rows(&db, 3);
+            let (held, go, resumed) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (hook_rt, h, g, r) = (rt.clone(), held.clone(), go.clone(), resumed.clone());
+            steps::on_reindex(&db, move |p| {
+                if p == phase {
+                    h.store(true, Ordering::SeqCst);
+                    while !g.load(Ordering::SeqCst) {
+                        hook_rt.yield_now();
+                    }
+                    r.store(true, Ordering::SeqCst);
+                }
+            });
+            api::results(&db, USER_REINDEX);
+            for _ in 0..10_000 {
+                if held.load(Ordering::SeqCst) {
+                    break;
+                }
+                rt.yield_now();
+            }
+            let reached = held.load(Ordering::SeqCst);
+            rt.arm(
+                Match::kinds([OpKind::Write, OpKind::Sync])
+                    .prefixed(FILE)
+                    .containing("-log/"),
+            );
+            rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+            let fatal = fatal_of(|| {
+                db.query_text(&user_text(9), &[], &CallOptions::default())
+                    .map(|rows| rows.len())
+            });
+            rt.disarm();
+            rt.arm(changes().prefixed(FILE));
+            let before = rt.numbered().kinds().len();
+            go.store(true, Ordering::SeqCst);
+            for _ in 0..10_000 {
+                if resumed.load(Ordering::SeqCst) {
+                    break;
+                }
+                rt.yield_now();
+            }
+            let ran_past = resumed.load(Ordering::SeqCst);
+            common::sleep(&rt, &mut rt.io(), Duration::from_millis(100));
+            let dropped = fatal_of(move || drop(db));
+            let after = rt.numbered().kinds()[before..].to_vec();
+            seen = Some((reached, fatal, ran_past, dropped, after));
+        });
+        assert_eq!(Outcome::Finished, outcome, "{phase:?}");
+        assert_eq!(
+            Some((true, failed.clone(), true, failed.clone(), vec![])),
+            seen,
+            "{phase:?}"
+        );
+    }
 }

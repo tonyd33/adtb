@@ -9,6 +9,7 @@ use std::time::Duration;
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::RelId;
+use adtb_sys::fatal::serving;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::codec::{Codec, MigrationRow};
@@ -186,11 +187,16 @@ impl<R: Runtime> Background<R> {
         }
         if (c.every.is_some() || c.mends) && c.thread.is_none() {
             let me = self.clone();
-            c.thread = Some(self.rt.spawn_daemon("background", move || me.run()));
+            c.thread = Some(
+                self.rt
+                    .spawn_daemon("background", serving(move || me.run())),
+            );
         }
         if c.vacuums && c.vacuum_thread.is_none() {
             let me = self.clone();
-            let t = self.rt.spawn_daemon("vacuum", move || me.vacuums());
+            let t = self
+                .rt
+                .spawn_daemon("vacuum", serving(move || me.vacuums()));
             self.verifier.db.watch_dead(t);
             c.vacuum_thread = Some(t);
         }
@@ -302,7 +308,7 @@ impl<R: Runtime> Background<R> {
         while io.poll().is_some() {}
     }
 
-    /// Run the worker. A panic in it crashes the process.
+    /// Run the worker.
     fn run(&self) {
         let mends = self.control.lock(&self.rt).mends;
         if mends {

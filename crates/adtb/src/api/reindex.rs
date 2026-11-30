@@ -6,6 +6,7 @@ use adtb_sys::gated::GatedWeak;
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{Fields, KeyCtors, RelId, RelRef, Ty};
+use adtb_sys::fatal::serving;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::{self, engine_relation};
@@ -72,14 +73,17 @@ impl<R: Runtime> Engine<R> {
             target,
             table,
         };
-        let thread = self.rt.spawn("reindex", move || {
-            if let Some(me) = me.upgrade() {
-                let me = me.enter();
-                me.run_reindex(&work, started);
-                let thread = me.rt.current();
-                me.reindexing.finished.lock(&me.rt).push(thread);
-            }
-        });
+        let thread = self.rt.spawn(
+            "reindex",
+            serving(move || {
+                if let Some(me) = me.upgrade() {
+                    let me = me.enter();
+                    me.run_reindex(&work, started);
+                    let thread = me.rt.current();
+                    me.reindexing.finished.lock(&me.rt).push(thread);
+                }
+            }),
+        );
         self.reindexing.threads.lock(&self.rt).push(thread);
         let ty = Ty::Record(Fields::new([(
             "job".into(),

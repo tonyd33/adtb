@@ -297,9 +297,10 @@ Postconditions of a rebuild, for subsystems reading or writing the index:
   suspended call with `Closed` and any other with `Cancelled`. A command takes
   effect once: a suspended call runs again from its first command, which has
   taken no effect.
-- A fatal I/O error during a rebuild crashes the process and is no failed
-  rebuild. A rebuild left unsure whether its swap took frees neither tree: the
-  catalog root's `changing` stays set and the next open frees what no structure
+- A fatal I/O error during a rebuild stops its database and ends the
+  rebuild's thread, writing nothing more, and is no failed rebuild. A
+  rebuild left unsure whether its swap took frees neither tree: the catalog
+  root's `changing` stays set and the next open frees what no structure
   names.
 - A rebuild starts over a `changing` an open could not clear for damage, and
   leaves it for the next open, whose free then succeeds.

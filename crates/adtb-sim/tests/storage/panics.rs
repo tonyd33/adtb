@@ -1,5 +1,5 @@
 use std::panic::{self, AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
 
@@ -164,6 +164,7 @@ fn completion(rt: &SimRuntime, task: &adtb::Task<SimRuntime>) -> String {
     for _ in 0..10_000 {
         match task.observe(Waker::noop()) {
             Observation::Done(done) => return format!("{done:?}"),
+            Observation::End => task.drained(),
             Observation::Pending => rt.yield_now(),
             other => return format!("observed {other:?}"),
         }
@@ -378,5 +379,211 @@ fn a_fatal_io_failure_restoring_a_dump_leaves_the_live_database_on_the_runtime_s
             Ok(())
         )),
         seen
+    );
+}
+
+#[test]
+fn a_panic_other_than_a_fatal_io_failure_ending_a_runtime_thread_ends_the_run() {
+    let mut sim = Sim::new(7, Config::default());
+    let after = Arc::new(AtomicBool::new(false));
+    let a = after.clone();
+    let run = catch_unwind(AssertUnwindSafe(|| {
+        sim.run(move |rt| {
+            let t = rt.spawn("panicking", || panic!("an engine invariant"));
+            rt.join(t);
+            a.store(true, Ordering::SeqCst);
+        })
+    }));
+    let payload = run.expect_err("the panic ends the run");
+    assert_eq!(
+        Some("an engine invariant".to_owned()),
+        adtb::testing::panic_text(&*payload)
+    );
+    assert!(
+        !after.load(Ordering::SeqCst),
+        "the thread joining the panicked one ran on"
+    );
+}
+
+#[test]
+fn a_task_meeting_a_fatal_io_failure_on_a_worker_settles_as_it_and_another_database_serves_on() {
+    let mut sim = Sim::new(5, Config::default());
+    let mut seen = None;
+    let outcome = sim.run(|rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(1));
+        let other = open::opened(&rt, "other.adt", &Log::new([APP]), &open::options(1));
+        let session = db
+            .role_authority()
+            .session("owner")
+            .expect("the owner's session");
+        let (hook_rt, workers) = (rt.clone(), Arc::new(Mutex::new(Vec::new())));
+        let seen_by = workers.clone();
+        db.testing().on_step(move |step| {
+            if step == Step::Recording {
+                seen_by.lock().unwrap().push(hook_rt.current());
+            }
+        });
+        rt.arm(
+            Match::kinds([OpKind::Write, OpKind::Sync])
+                .prefixed("app.adt")
+                .containing("-log/"),
+        );
+        rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+        let queued = session
+            .submit_text(
+                "insert users { id: users.key(1) }",
+                &[],
+                TaskOptions::default(),
+            )
+            .expect("the task is queued");
+        let task = completion(&rt, &queued);
+        let recorded_on = workers.lock().unwrap().clone();
+        let options = CallOptions::default();
+        let text = |t: &str| {
+            other
+                .query_text(t, &[], &options)
+                .map(|rows| rows.into_iter().map(api::sorted).collect::<Vec<_>>())
+                .map_err(|e| format!("{e:?}"))
+        };
+        let insert = text("insert users { id: users.key(2) }");
+        let read = text("from u in users select u.id");
+        let close = other.close().map_err(|e| format!("{e:?}"));
+        let caller = raised(|| {
+            db.query_text("from u in users select u.id", &[], &options)
+                .map(|r| r.len())
+        });
+        let dropped = raised(move || drop(db));
+        seen = Some((
+            !recorded_on.is_empty() && recorded_on.iter().all(|t| *t != rt.current()),
+            task,
+            insert,
+            read,
+            close,
+            caller,
+            dropped,
+        ));
+    });
+    assert_eq!(Outcome::Finished, outcome);
+    assert_eq!(
+        Some((
+            true,
+            "Failed(Fatal { reason: Storage { detail: \"fatal I/O error: write: Failed\" } })"
+                .to_owned(),
+            Ok(vec![]),
+            Ok(vec![vec!["users.key(2)".to_owned()]]),
+            Ok(()),
+            "fatal I/O error: write: Failed".to_owned(),
+            "fatal I/O error: write: Failed".to_owned(),
+        )),
+        seen
+    );
+}
+
+#[test]
+fn a_task_waiting_on_one_running_when_a_fatal_io_failure_lands_wakes_and_settles_as_it() {
+    let mut sim = Sim::new(5, Config::default());
+    let mut seen = None;
+    let outcome = sim.run(|rt| {
+        let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(2));
+        let session = db
+            .role_authority()
+            .session("owner")
+            .expect("the owner's session");
+        let (held, go) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
+        let (hook_rt, h, g) = (rt.clone(), held.clone(), go.clone());
+        let (caller, inserted) = (rt.current(), Arc::new(AtomicUsize::new(0)));
+        db.testing().on_step(move |step| {
+            let me = hook_rt.current();
+            if step == Step::WriteInserted
+                && me != caller
+                && inserted.fetch_add(1, Ordering::SeqCst) == 1
+            {
+                *h.lock().unwrap() = Some(me);
+                while !g.load(Ordering::SeqCst) {
+                    hook_rt.yield_now();
+                }
+            }
+        });
+        let submit = |text: &str| {
+            session
+                .submit_text(text, &[], TaskOptions::default())
+                .expect("the task is queued")
+        };
+        let first = submit("insert users { id: users.key(1) }\ninsert users { id: users.key(2) }");
+        let mut holder = None;
+        for _ in 0..10_000 {
+            holder = *held.lock().unwrap();
+            if holder.is_some() {
+                break;
+            }
+            rt.yield_now();
+        }
+        let holder = holder.expect("the first task inserts its second row on a worker");
+        let second = submit("insert users { id: users.key(1) }");
+        let mut waited = false;
+        for _ in 0..10_000 {
+            waited = db.testing().waits_on(holder);
+            if waited {
+                break;
+            }
+            rt.yield_now();
+        }
+        rt.arm(
+            Match::kinds([OpKind::Write, OpKind::Sync])
+                .prefixed(open::FILE)
+                .containing("-log/"),
+        );
+        rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+        let fatal = raised(|| {
+            db.query_text(
+                "insert users { id: users.key(3) }",
+                &[],
+                &CallOptions::default(),
+            )
+            .map(|rows| rows.len())
+        });
+        go.store(true, Ordering::SeqCst);
+        let settled = [completion(&rt, &first), completion(&rt, &second)];
+        let dropped = raised(move || drop(db));
+        seen = Some((waited, fatal, settled, dropped));
+    });
+    assert_eq!(Outcome::Finished, outcome);
+    let task = "Failed(Fatal { reason: Storage { detail: \"fatal I/O error: write: Failed\" } })";
+    assert_eq!(
+        Some((
+            true,
+            "fatal I/O error: write: Failed".to_owned(),
+            [task.to_owned(), task.to_owned()],
+            "fatal I/O error: write: Failed".to_owned(),
+        )),
+        seen
+    );
+}
+
+#[test]
+fn a_fatal_io_failure_ending_a_thread_the_program_spawned_ends_the_run() {
+    let mut sim = Sim::new(5, Config::default());
+    let run = catch_unwind(AssertUnwindSafe(|| {
+        sim.run(|rt| {
+            let db = open::opened(&rt, open::FILE, &Log::new([APP]), &open::options(1));
+            rt.arm(Match::kinds([OpKind::Write, OpKind::Sync]).containing("-log/"));
+            rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+            let program = rt.spawn("program", move || {
+                let got = db
+                    .query_text(
+                        "insert users { id: users.key(1) }",
+                        &[],
+                        &CallOptions::default(),
+                    )
+                    .map(|rows| rows.len());
+                panic!("the insert returned {got:?}");
+            });
+            rt.join(program);
+        })
+    }));
+    let payload = run.expect_err("the failure ends the run");
+    assert_eq!(
+        Some("fatal I/O error: write: Failed".to_owned()),
+        payload.downcast_ref::<FatalIo>().map(ToString::to_string)
     );
 }

@@ -1165,6 +1165,13 @@ fn thread_main<F: FnOnce()>(shared: &Arc<Shared>, id: usize, body: F) {
         let _ending = panics::end_with(crash_at_panic(shared));
         panic::catch_unwind(AssertUnwindSafe(body))
     };
+    let result = result.or_else(|p| {
+        if adtb_sys::fatal::ends_only_thread(&*p) {
+            Ok(())
+        } else {
+            Err(p)
+        }
+    });
     settle(shared, id, result);
 }
 

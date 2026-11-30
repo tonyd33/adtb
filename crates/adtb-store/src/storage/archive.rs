@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use adtb_sys::fatal::serving;
 use adtb_sys::lock::Lock;
 
 use crate::runtime::{Done, FileId, Io as _, IoError, Op, Runtime, ThreadId};
@@ -121,7 +122,10 @@ impl<R: Runtime> Archiver<R> {
     /// Start a thread that runs a pass every second until [`stop`](Self::stop).
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
-        let thread = self.pager.rt().spawn_daemon("archive", move || me.run());
+        let thread = self
+            .pager
+            .rt()
+            .spawn_daemon("archive", serving(move || me.run()));
         self.control.lock(self.pager.rt()).thread = Some(thread);
     }
 
