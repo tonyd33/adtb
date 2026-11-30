@@ -909,6 +909,58 @@ move field Identity.Google.gid to Identity fill match
     );
 }
 
+#[test]
+fn a_guarded_fill_arm_carries_a_grant_only_covering_every_field_of_its_source_and_the_header() {
+    let s = applies(
+        &grants(),
+        "module auth\ngrant read identities.(EmailPass | Google) to support",
+    );
+    let s = applies(&s, FILL);
+    let guarded = applies(
+        &s,
+        "module auth
+move field Identity.Google.gid to Identity fill match
+  | EmailPass e if e.secret == \"\" -> e.email
+  | EmailPass e -> e.email
+  | Apple a -> a.sub",
+    );
+    assert_eq!(
+        vec![
+            "support read identities (EmailPass | Google) frozen [EmailPass.email, EmailPass.hash, id, user]",
+            "audit read identities * frozen [Apple.sub, EmailPass.email, EmailPass.hash, EmailPass.secret, gid, id, user]",
+        ],
+        held(&guarded)
+    );
+    reverts_to(&s, &guarded);
+}
+
+#[test]
+fn an_unguarded_fill_arm_carries_a_grant_covering_the_header_field_its_value_is_whole() {
+    let s = applies(
+        &grants(),
+        "module auth\ngrant read identities.(EmailPass | Google) to support",
+    );
+    let s = applies(
+        &s,
+        "module auth\nadd field Identity.note: Text fill \"\"\ngrant read identities to audit",
+    );
+    let noted = applies(
+        &s,
+        "module auth
+move field Identity.Google.gid to Identity fill match
+  | EmailPass e -> e.note
+  | Apple a -> a.sub",
+    );
+    assert_eq!(
+        vec![
+            "support read identities (EmailPass | Google) frozen [EmailPass.email, EmailPass.hash, id, user]",
+            "audit read identities * frozen [Apple.sub, EmailPass.email, EmailPass.hash, gid, id, note, user]",
+        ],
+        held(&noted)
+    );
+    reverts_to(&s, &noted);
+}
+
 const LABELS: &str = r"
 module auth
 type User = { id: Key users, name: Text }

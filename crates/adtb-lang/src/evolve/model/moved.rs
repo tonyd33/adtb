@@ -276,13 +276,27 @@ impl Model {
 
     /// Take header field `f`, moved up from constructor `c` of `t`, from each grant covering a
     /// constructor other than `c` whose value `fill` does not carry whole from a field the
-    /// grant covers.
+    /// grant covers, or carries by an arm with a guard reading a field the grant does not cover.
     fn lift_grants(&mut self, schema: &Schema, t: u64, c: u64, f: u64, fill: &Fill) {
-        let arms: Vec<(Option<String>, Option<String>)> = match fill {
-            Fill::Match(arms) => arms.iter().map(fill_image).collect(),
-            Fill::Expr(_) => vec![(None, None)],
+        let names = |fs: Vec<u64>| -> Vec<String> {
+            fs.iter().map(|x| self.fields[x].name.clone()).collect()
         };
-        let field_id = |d: u64, g: &str| self.field_of(t, Some(d), g);
+        let header = names(self.own_fields(t, None));
+        let field_id = |d: u64, g: &str| {
+            self.field_of(t, Some(d), g)
+                .or_else(|| self.field_of(t, None, g))
+        };
+        let reaching = |d: u64| -> Vec<Option<Vec<u64>>> {
+            let Fill::Match(arms) = fill else {
+                return vec![None];
+            };
+            let (dn, source) = (&self.ctors[&d].name, names(self.own_fields(t, Some(d))));
+            arms.iter()
+                .map(|a| fill_image(a, &header, &source))
+                .filter(|(from, _)| from.as_ref().is_none_or(|x| x == dn))
+                .map(|(_, covered)| covered?.iter().map(|g| field_id(d, g)).collect())
+                .collect()
+        };
         let mut lost = Vec::new();
         for (k, g) in self.grants.iter().enumerate() {
             let (Granted::Read(target, fs) | Granted::Update(target, fs)) = &g.privilege else {
@@ -296,17 +310,12 @@ impl Model {
                 .into_iter()
                 .filter(|&d| d != c && self.ctors.contains_key(&d))
                 .all(|d| {
-                    let dn = &self.ctors[&d].name;
-                    let reaching: Vec<&Option<String>> = arms
-                        .iter()
-                        .filter(|(from, _)| from.as_ref().is_none_or(|x| x == dn))
-                        .map(|(_, f)| f)
-                        .collect();
+                    let reaching = reaching(d);
                     !reaching.is_empty()
-                        && reaching.iter().all(|g| {
-                            g.as_ref()
-                                .and_then(|g| field_id(d, g))
-                                .is_some_and(|x| fs.ids.contains(&x))
+                        && reaching.iter().all(|covered| {
+                            covered
+                                .as_ref()
+                                .is_some_and(|xs| xs.iter().all(|x| fs.ids.contains(x)))
                         })
                 });
             if !carried {

@@ -118,15 +118,25 @@ impl ArmBinding {
     }
 }
 
+/// Returns the fields an arm with a guard reads: every field of the source, of `source`, and of
+/// the header, of `header`.
+fn guarded_reads(header: &[String], source: &[String]) -> Vec<String> {
+    header.iter().chain(source).cloned().collect()
+}
+
 /// Returns the fields of the matched row that routing arms `arms` read to choose a product:
-/// those a pattern constrains, and every one of `fields`, the header's included, when an arm has
-/// a guard or a body that is not one product written out.
-pub(super) fn matched_fields(arms: &[ast::Arm], fields: &[String]) -> Vec<String> {
+/// those a pattern constrains, and those [`guarded_reads`] returns of `header` and `source` when
+/// an arm has a guard or a body that is not one product written out.
+pub(super) fn matched_fields(
+    arms: &[ast::Arm],
+    header: &[String],
+    source: &[String],
+) -> Vec<String> {
     let mut out = BTreeSet::new();
     for a in arms {
         let images = arm_images(a);
         if a.guard.is_some() || images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
-            out.extend(fields.iter().cloned());
+            out.extend(guarded_reads(header, source));
         }
         for p in &a.patterns {
             if let ast::PatternKind::Ctor {
@@ -149,15 +159,23 @@ pub(super) fn matched_fields(arms: &[ast::Arm], fields: &[String]) -> Vec<String
     out.into_iter().collect()
 }
 
-/// Returns the constructor fill arm `a` matches, and the field of it its value is whole.
-pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
+/// Returns the constructor fill arm `a` matches, and the fields a grant covers when the arm
+/// carries it: the field of the source or the header its value is whole, and with a guard those
+/// [`guarded_reads`] returns of `header` and `source`. `None` when its value is no field whole.
+pub(super) fn fill_image(
+    a: &ast::Arm,
+    header: &[String],
+    source: &[String],
+) -> (Option<String>, Option<Vec<String>>) {
     let b = ArmBinding::of(a);
-    let carried = if a.guard.is_none() {
-        b.carried(&a.body)
-    } else {
-        None
-    };
-    (b.from, carried)
+    let covered = b.carried(&a.body).map(|g| {
+        let mut covered = vec![g];
+        if a.guard.is_some() {
+            covered.extend(guarded_reads(header, source));
+        }
+        covered
+    });
+    (b.from, covered)
 }
 
 /// Returns what routing arm `a` matches, and each product it makes with what it carries whole:

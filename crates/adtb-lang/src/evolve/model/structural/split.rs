@@ -393,12 +393,11 @@ impl Model {
         )?);
         let stages = self.restated(&built, t, &[c], false)?;
         let td = schema.ty(def_in(schema, t));
-        let readable: Vec<String> = td
-            .header()
-            .iter()
-            .chain(&td.ctors()[ctor_in(schema, c) as usize].fields)
-            .map(|f| f.name.clone())
-            .collect();
+        let names = |fs: &[crate::schema::FieldDef]| -> Vec<String> {
+            fs.iter().map(|f| f.name.clone()).collect()
+        };
+        let header = names(td.header());
+        let source = names(&td.ctors()[ctor_in(schema, c) as usize].fields);
         let images: Vec<_> = arms.iter().flat_map(arm_images).collect();
         let routed = carry::routed(&images, std::slice::from_ref(&image.source), &image.shapes);
         let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;
@@ -444,7 +443,7 @@ impl Model {
             plan,
             (&routed.0, &routed.1),
             &[],
-            &matched_fields(arms, &readable),
+            &matched_fields(arms, &header, &source),
         );
         Ok((
             Resolved::Split {

@@ -447,7 +447,7 @@ Structural operators carry grants to the constructors they produce
 | Split | Each new constructor receives the old constructor's grants on the fields its routing carries whole, under their new names; a field the routing computes is not covered |
 | Merge | The merged constructor receives a grant only where every source constructor was granted the same fields under it; otherwise the migration is refused unless grant operators in the same migration state the merged constructor's grants |
 | Nest, unnest | Grants are carried to the fields as moved; a nest is refused as a merge is, and also when a grant covers some but not all of a source's fields |
-| Move a field to the header with a fill | A grant on the moved field covers the header field only when, on every other constructor the grant covers, the fill carries whole a field the grant covers; otherwise no grant covers the header field |
+| Move a field to the header with a fill | A grant on the moved field covers the header field only when, on every other constructor the grant covers, the fill carries whole a field the grant covers, and the grant also covers every field of the source and of the header when an arm has a guard; otherwise no grant covers the header field |
 | Remove | Grants on the removed constructor or field are dropped |
 
 A `read` or `update` grant that a carry leaves covering no field is
