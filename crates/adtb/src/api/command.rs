@@ -3,6 +3,7 @@
 use adtb_lang::capability::RootKind;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use adtb_lang::ast::{self, BundleName, ExprKind, KeyArgs, RecordExpr};
 use adtb_lang::check::{Command, Compiled, Explained};
@@ -772,7 +773,7 @@ impl<R: Runtime> Engine<R> {
         let tx = self.db.begin()?;
         let text = Text {
             schema,
-            terms: &terms,
+            terms: &Arc::new(terms),
             items: Items::new(std::slice::from_ref(&both), RootKind::Adhoc),
             params: &params,
             clock: self.clock(),

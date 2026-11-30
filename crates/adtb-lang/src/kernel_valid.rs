@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{Agg, Const, Kind, Prim, Terms, Tm, Var};
 use crate::ast::FnBody;
@@ -36,7 +37,7 @@ type Checked = Result<(), String>;
 /// invariants and are closed over their roots' parameters.
 #[derive(Clone, Copy, Debug)]
 pub struct Valid<'a> {
-    terms: &'a Terms,
+    terms: &'a Arc<Terms>,
 }
 
 impl<'a> Valid<'a> {
@@ -44,11 +45,16 @@ impl<'a> Valid<'a> {
     ///
     /// Preconditions: [`validate`] accepted `terms` at roots that reach every term planned or
     /// compiled from it, and nothing was added to `terms` since.
-    pub(crate) fn trusted(terms: &'a Terms) -> Valid<'a> {
+    pub(crate) fn trusted(terms: &'a Arc<Terms>) -> Valid<'a> {
         Valid { terms }
     }
 
     pub fn terms(self) -> &'a Terms {
+        self.terms
+    }
+
+    /// Returns the arena shared, for an arena [`Terms::extending`] it.
+    pub fn shared(self) -> &'a Arc<Terms> {
         self.terms
     }
 }
@@ -56,21 +62,28 @@ impl<'a> Valid<'a> {
 /// An arena that [`validate`] accepted, owned.
 #[derive(Clone, Debug)]
 pub struct ValidTerms {
-    terms: Terms,
+    terms: Arc<Terms>,
 }
 
 impl ValidTerms {
     /// Returns `terms`, refused as [`validate`] refuses it at `roots`.
     pub fn new(schema: &Schema, terms: Terms, roots: &[(Tm, Vec<Var>)]) -> Result<Self, Invalid> {
         validate(schema, &terms, roots)?;
-        Ok(ValidTerms { terms })
+        Ok(ValidTerms {
+            terms: Arc::new(terms),
+        })
     }
 
     /// Returns an arena holding only `()`, and that term.
     pub fn unit(schema: &Schema) -> (ValidTerms, Tm) {
         let mut terms = Terms::default();
         let unit = super::Build::new(schema, &mut terms).unit();
-        (ValidTerms { terms }, unit)
+        (
+            ValidTerms {
+                terms: Arc::new(terms),
+            },
+            unit,
+        )
     }
 
     pub fn valid(&self) -> Valid<'_> {
@@ -90,21 +103,17 @@ impl std::ops::Deref for ValidTerms {
 /// every variable it reads is bound by an enclosing term or is one of the root's parameters.
 /// Fail at the node a builder recorded as broken, when `terms` records one. A type parameter
 /// has every bound.
-pub fn validate<'a>(
-    schema: &Schema,
-    terms: &'a Terms,
-    roots: &[(Tm, Vec<Var>)],
-) -> Result<Valid<'a>, Invalid> {
+pub fn validate(schema: &Schema, terms: &Terms, roots: &[(Tm, Vec<Var>)]) -> Result<(), Invalid> {
     validate_bounded(schema, terms, roots, Bounds::Unknown)
 }
 
 /// Check `roots` as [`validate`] does, a type parameter having the bounds `bounds` gives it.
-pub(crate) fn validate_bounded<'a>(
+pub(crate) fn validate_bounded(
     schema: &Schema,
-    terms: &'a Terms,
+    terms: &Terms,
     roots: &[(Tm, Vec<Var>)],
     bounds: Bounds<'_>,
-) -> Result<Valid<'a>, Invalid> {
+) -> Result<(), Invalid> {
     if let Some(e) = terms.broken() {
         return Err(e.clone());
     }
@@ -124,7 +133,7 @@ pub(crate) fn validate_bounded<'a>(
             });
         }
     }
-    Ok(Valid { terms })
+    Ok(())
 }
 
 /// Check that every term reachable from `roots` is in normal form: no `Lam` but the new-value

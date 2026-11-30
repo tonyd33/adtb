@@ -474,8 +474,9 @@ impl Checker<'_> {
             (tm..self.terms.len())
                 .map(|t| closed(&self.terms, Tm(t as u32)))
                 .collect::<Vec<_>>(),
-            self.terms.vars()[var..]
-                .iter()
+            self.terms
+                .vars()
+                .skip(var)
                 .map(|v| self.closed(&v.ty))
                 .collect::<Vec<_>>(),
         );

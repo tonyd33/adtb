@@ -1,5 +1,9 @@
 //! A read-only statement whose result is produced a unit at a time.
 
+use std::sync::Arc;
+
+use adtb_lang::kernel::Terms;
+
 use crate::exec;
 use crate::runtime::{Instant, Runtime};
 
@@ -66,7 +70,7 @@ impl<R: Runtime> Database<R> {
         let [root] = &*text.items else {
             return Ok(None);
         };
-        let mut terms = text.terms.clone();
+        let mut terms = Terms::extending(Arc::clone(text.terms));
         let mut occurrences = fresh::Occurrences::new();
         let root = fresh::rewrite(text.schema, &mut terms, *root, &[], &mut occurrences);
         if !occurrences.is_empty()
@@ -91,7 +95,7 @@ impl<R: Runtime> Database<R> {
         };
         let stop = Stop::of(bounds, Some(started), None);
         let call = self.call(&self.store(tx), options, &stop, &self.grant_of(tx, bounds)?)?;
-        let bound = std::sync::Arc::new(program).bind(|v| {
+        let bound = Arc::new(program).bind(|v| {
             text.params
                 .iter()
                 .find(|(p, _)| *p == v)

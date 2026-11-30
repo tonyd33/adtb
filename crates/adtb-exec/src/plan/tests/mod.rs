@@ -255,3 +255,34 @@ fn an_index_that_is_not_ordered_is_not_probed_for_a_range() {
     let p = adhoc_plan(&f, text, &[], Rewrites::ALL);
     assert!(range_ends(&p).is_empty());
 }
+
+/// Returns the bytes charged, and the allocations, planning each statement of a text of `n`
+/// copies of one query makes.
+fn planning_allocations(f: &Fixture, n: usize) -> Vec<(usize, usize)> {
+    let text = vec!["from u in users select u.name"; n].join("\n");
+    let normal = f.normal_text(&text, &[]);
+    assert_eq!(n, normal.items().len(), "the statements of the text");
+    normal
+        .items()
+        .iter()
+        .map(|&t| {
+            let (bytes, allocations) = (adtb_heap_cap::charged(), adtb_heap_cap::allocations());
+            drop(plan_with(f, normal.valid(), t, Rewrites::default()));
+            (
+                adtb_heap_cap::charged() - bytes,
+                adtb_heap_cap::allocations() - allocations,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn planning_a_statement_takes_the_same_memory_however_many_statements_share_its_arena() {
+    let f = running();
+    let [one] = planning_allocations(&f, 1)[..] else {
+        panic!("one statement")
+    };
+    for n in [32, 64] {
+        assert_eq!(vec![one; n], planning_allocations(&f, n), "{n} statements");
+    }
+}

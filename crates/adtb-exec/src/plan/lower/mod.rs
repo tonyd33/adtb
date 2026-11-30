@@ -51,7 +51,7 @@ pub fn plan(
         schema,
         normal,
         catalog,
-        terms: terms.terms(),
+        terms: terms.shared(),
         roots: &[root],
         kind,
     };
@@ -77,7 +77,7 @@ pub fn plan_bounded(
         schema,
         normal,
         catalog,
-        terms: terms.terms(),
+        terms: terms.shared(),
         roots,
         kind,
     };
@@ -89,7 +89,7 @@ struct Input<'a> {
     schema: &'a Schema,
     normal: &'a NormalProgram,
     catalog: &'a Catalog,
-    terms: &'a Terms,
+    terms: &'a Arc<Terms>,
     roots: &'a [Tm],
     kind: RootKind,
 }
@@ -113,7 +113,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         },
         bounded,
         past: false,
-        t: terms.clone(),
+        t: Terms::extending(Arc::clone(terms)),
         total: Totality::new(schema, kind)
             .with_aggregates(normal.terms(), normal.aggregate_parts()),
         facts: Facts::default(),

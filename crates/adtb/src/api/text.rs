@@ -4,7 +4,7 @@ use std::sync::Arc;
 use adtb_lang::ast::AdhocItem;
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
-use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var};
+use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
@@ -269,7 +269,7 @@ impl Prepared {
         self.compiled.shared_schema()
     }
 
-    pub fn terms(&self) -> &Terms {
+    pub fn terms(&self) -> &Arc<Terms> {
         &self.terms
     }
 
@@ -304,7 +304,7 @@ impl Prepared {
             })
             .sum();
         self.terms.len() * size_of::<Node>()
-            + size_of_val(self.terms.vars())
+            + self.terms.var_count() * size_of::<VarInfo>()
             + literals
             + self.params.iter().map(|(_, v)| v.size()).sum::<usize>()
     }

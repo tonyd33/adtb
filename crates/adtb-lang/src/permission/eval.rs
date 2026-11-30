@@ -175,7 +175,7 @@ impl Analyzer<'_> {
         env: &Env,
     ) -> Result<Value, Error> {
         let value = self.eval(arena, row, env)?.field(name);
-        if !self.terms(arena).transport_fields.contains(&tm) {
+        if !self.terms(arena).is_transport(tm) {
             self.consume(&value);
         }
         Ok(value)

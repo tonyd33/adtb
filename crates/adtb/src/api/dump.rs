@@ -2,6 +2,7 @@
 
 use adtb_lang::capability::RootKind;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use adtb_lang::ids::{CatRelId, EngineRel, Stored, engine_ctor as k, engine_rel, held_id};
 use adtb_lang::kernel::{Build, Terms};
@@ -904,7 +905,7 @@ impl<R: Runtime> Entered<'_, R> {
         let all = Build::new(self.schema(), &mut terms).par(changes);
         let text = Text {
             schema: self.schema(),
-            terms: &terms,
+            terms: &Arc::new(terms),
             items: Items::new(std::slice::from_ref(&all), RootKind::Adhoc),
             params: &params,
             clock: self.clock(),

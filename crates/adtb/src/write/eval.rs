@@ -120,7 +120,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         (stop, grant, rows): (super::Stop, Arc<exec::Grant>, Arc<exec::Grant>),
     ) -> Result<Self, Error> {
         let schema = text.schema;
-        let mut terms = text.terms.clone();
+        let mut terms = Terms::extending(Arc::clone(text.terms));
         let mut fresh = Occurrences::new();
         let root = fresh::rewrite(schema, &mut terms, root, &[], &mut fresh);
         let (root, inputs) = input::rewrite(schema, &mut terms, root);

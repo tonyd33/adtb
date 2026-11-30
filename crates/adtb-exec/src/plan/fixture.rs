@@ -99,6 +99,17 @@ impl Fixture {
 
     /// Returns the normal form of the one statement of `text`, each parameter given as name and type.
     pub fn normal(&self, text: &str, params: &[(&str, &str)]) -> (NormalAdhoc, Tm) {
+        let normal = self.normal_text(text, params);
+        let [item] = normal.items() else {
+            panic!("`{text}` holds one statement")
+        };
+        let item = *item;
+        (normal, item)
+    }
+
+    /// Returns the normal forms of the statements of `text`, each parameter given as name and
+    /// type.
+    pub fn normal_text(&self, text: &str, params: &[(&str, &str)]) -> NormalAdhoc {
         let items: Vec<AdhocItem> = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
@@ -108,13 +119,8 @@ impl Fixture {
             .collect();
         let adhoc = check_adhoc(&self.compiled, &items, &tys)
             .unwrap_or_else(|ds| panic!("`{text}` does not check: {ds:?}"));
-        let normal = norm::adhoc(&self.compiled, &adhoc)
-            .unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"));
-        let [item] = normal.items() else {
-            panic!("`{text}` holds one statement")
-        };
-        let item = *item;
-        (normal, item)
+        norm::adhoc(&self.compiled, &adhoc)
+            .unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"))
     }
 
     /// Returns the normal form of the registered query `decl`.

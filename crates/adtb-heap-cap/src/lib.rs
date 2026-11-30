@@ -70,6 +70,17 @@ pub fn allocations() -> usize {
     PENDING.with(|pending| pending.0.allocations.get())
 }
 
+/// Returns the bytes this thread's allocations have charged, each its malloc chunk, freed since
+/// or not. Zero under Miri, where the allocator is not installed.
+///
+/// # Panics
+///
+/// When called from a thread-local destructor after this thread's count is gone.
+#[must_use]
+pub fn charged() -> usize {
+    PENDING.with(|pending| pending.0.charged.get())
+}
+
 /// Returns the bytes of heap live now. Exact for this thread's allocations; each other running
 /// thread's may be short or over by less than [`SLACK`].
 #[must_use]
@@ -128,6 +139,8 @@ struct Pending {
     /// The most `bytes` has been since the last addition, and at least zero.
     high: Cell<isize>,
     allocations: Cell<usize>,
+    /// The bytes this thread's allocations charged, freed since or not.
+    charged: Cell<usize>,
 }
 
 impl Pending {
@@ -136,6 +149,7 @@ impl Pending {
             bytes: Cell::new(0),
             high: Cell::new(0),
             allocations: Cell::new(0),
+            charged: Cell::new(0),
         }
     }
 
@@ -247,6 +261,9 @@ impl HeapCap {
                 .try_with(|pending| {
                     let pending = &pending.0;
                     pending.allocations.set(pending.allocations.get() + 1);
+                    pending
+                        .charged
+                        .set(pending.charged.get().saturating_add(cost));
                     pending.add(self, bytes);
                 })
                 .is_ok();

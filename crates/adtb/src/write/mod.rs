@@ -306,7 +306,7 @@ impl Txn {
 pub struct Text<'a> {
     /// The database's schema, or one that extends it with the transaction's temp relations.
     pub schema: &'a Committed,
-    pub terms: &'a Terms,
+    pub terms: &'a Arc<Terms>,
     pub items: Items<'a>,
     pub params: &'a [(Var, Val)],
     /// The instant, in microseconds, every `generate clock` of the statements takes.
@@ -828,7 +828,7 @@ impl<R: Runtime> Database<R> {
     ) -> Result<Outcome, Error> {
         let text = Text {
             schema: &self.schema,
-            terms,
+            terms: &Arc::new(terms.clone()),
             items: Items::new(
                 std::slice::from_ref(&t),
                 adtb_lang::capability::RootKind::Adhoc,

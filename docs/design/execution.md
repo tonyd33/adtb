@@ -119,7 +119,10 @@ its forms are `Var`, `Const`, `Prim`, `Record`, `Field`, `Ctor`,
 typing invariants of kernel.md §3. A scalar
 expression reads nothing; every read of a plan is a `Scan`, an `Index`
 or `Range` end, a `Lookup` or a `Build`. `Plan.terms` holds the terms the planner
-was given, so a variable of the input keeps its `Var`.
+was given, so a variable of the input keeps its `Var`. It extends the
+given arena, shared and not copied, so planning a root copies none of
+the other terms of its arena. A run of a plan still takes a frame
+with a slot for every variable of the arena.
 
 An environment binds variables to values. `Plan.root` is evaluated in
 the environment binding each variable of `Plan.params` to its

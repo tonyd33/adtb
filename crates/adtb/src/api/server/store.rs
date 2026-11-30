@@ -57,7 +57,7 @@ impl Changes {
         let change = Build::new(e.schema(), &mut terms).par(changes);
         let text = Text {
             schema: e.schema(),
-            terms: &terms,
+            terms: &Arc::new(terms),
             items: Items::new(std::slice::from_ref(&change), RootKind::Adhoc),
             params: &params,
             clock: e.clock(),

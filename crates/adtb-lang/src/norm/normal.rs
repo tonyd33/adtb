@@ -1,6 +1,7 @@
 //! The normal forms `norm` returns, each built only by validating its terms.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::{Error, FNS, MAIN, Normaliser, Root};
 use crate::check::{AdhocCommand, AsSchema, Compiled, ProgramBody};
@@ -11,7 +12,7 @@ use crate::types::*;
 /// The normal forms of a schema's bodies, in one arena.
 #[derive(Debug)]
 pub struct NormalProgram {
-    terms: Terms,
+    terms: Arc<Terms>,
     functions: Vec<Option<(Vec<Var>, Tm)>>,
     constraints: BTreeMap<ConstraintIdx, Tm>,
     checks: BTreeMap<CheckIdx, Tm>,
@@ -120,7 +121,7 @@ impl NormalProgram {
             }
         }
         let program = NormalProgram {
-            terms: n.out,
+            terms: Arc::new(n.out),
             functions,
             constraints,
             checks,
@@ -254,7 +255,7 @@ impl NormalAggregate {
 /// The normal forms of the items of ad hoc text.
 #[derive(Debug)]
 pub struct NormalAdhoc {
-    terms: Terms,
+    terms: Arc<Terms>,
     items: Vec<Tm>,
     commands: Vec<AdhocCommand>,
     params: BTreeMap<String, Var>,
@@ -275,7 +276,7 @@ impl NormalAdhoc {
     ) -> Result<NormalAdhoc, Error> {
         let (terms, items, commands, params) = parts;
         let adhoc = NormalAdhoc {
-            terms,
+            terms: Arc::new(terms),
             items,
             commands,
             params,
@@ -328,7 +329,12 @@ impl NormalAdhoc {
     }
 
     pub fn into_parts(self) -> AdhocParts {
-        (self.terms, self.items, self.commands, self.params)
+        (
+            Arc::unwrap_or_clone(self.terms),
+            self.items,
+            self.commands,
+            self.params,
+        )
     }
 
     /// Returns each item and each term of a command, its parameters free in it.
@@ -346,7 +352,7 @@ impl NormalAdhoc {
 /// The normal form of a registered query's or transaction's body over its parameters.
 #[derive(Debug)]
 pub struct NormalQuery {
-    terms: Terms,
+    terms: Arc<Terms>,
     params: Vec<Var>,
     body: Tm,
 }
@@ -366,7 +372,7 @@ impl NormalQuery {
         normal(schema, &terms, Root::Query, &[(body, params.clone())])?;
         super::limit::within_run_bound(&terms, [(Root::Query, body)])?;
         Ok(NormalQuery {
-            terms,
+            terms: Arc::new(terms),
             params,
             body,
         })
@@ -389,7 +395,7 @@ impl NormalQuery {
     }
 
     pub fn into_parts(self) -> (Terms, Vec<Var>, Tm) {
-        (self.terms, self.params, self.body)
+        (Arc::unwrap_or_clone(self.terms), self.params, self.body)
     }
 }
 
@@ -439,7 +445,7 @@ fn normal(
     };
     let tops: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
     kernel::validate_bounded(schema, terms, roots, root.bounds(schema))
-        .and_then(|_| kernel::validate_normal(schema, terms, roots))
+        .and_then(|()| kernel::validate_normal(schema, terms, roots))
         .and_then(|()| kernel::validate_placed(terms, &tops, at))
         .map_err(|e: Invalid| Error::invalid(schema, root, terms, e))
 }

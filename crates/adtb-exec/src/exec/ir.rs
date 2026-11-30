@@ -343,7 +343,7 @@ pub fn compile(
     }
     Ok(Program {
         root,
-        vars: plan.terms.vars().len(),
+        vars: plan.terms.var_count(),
         heaps: infos,
         shared: Shared {
             caller,

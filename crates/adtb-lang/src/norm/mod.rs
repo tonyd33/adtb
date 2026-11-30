@@ -993,7 +993,7 @@ impl<'a> Normaliser<'a> {
     }
 
     fn field_step(&mut self, source: Tm, x: Tm, l: &str, ty: &Ty, cx: &Cx) -> Result<Val, Cause> {
-        let carry = self.src[cx.arena].transport_fields.contains(&source);
+        let carry = self.src[cx.arena].is_transport(source);
         let x = self.tm(x, cx)?;
         let fs = match self.out.kind(x) {
             Kind::Record(fs) | Kind::Ctor { fields: fs, .. } => Some(fs.clone()),
@@ -1005,7 +1005,7 @@ impl<'a> Normaliser<'a> {
             let e = *e;
             let others: Vec<Tm> = fs.iter().filter(|(n, _)| n != l).map(|(_, t)| *t).collect();
             if others.into_iter().all(|o| self.copyable(o)) {
-                if !carry && self.out.transport_fields.contains(&e) {
+                if !carry && self.out.is_transport(e) {
                     let node = self.out.node(e).clone();
                     return Ok(self.kept(node.kind, &node.ty));
                 }

@@ -614,14 +614,14 @@ impl Compiler<'_> {
                 (*t, inputs.iter().map(|i| i.var).chain(*trigger).collect())
             })
             .collect();
-        let valid = adtb_lang::kernel::validate(self.schema, self.terms, &roots)
+        let valid = adtb_lang::kernel::ValidTerms::new(self.schema, self.terms.clone(), &roots)
             .map_err(|e| Outside::Internal(Broken::IllTyped(e)))?;
         let ts: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
         let plans = plan::plan_bounded(
             self.schema,
             self.normal,
             self.catalog,
-            valid,
+            valid.valid(),
             &ts,
             RootKind::Constraint,
         );

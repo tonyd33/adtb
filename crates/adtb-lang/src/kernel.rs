@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::schema::{Generator, Schema};
 use crate::span::Span;
@@ -439,22 +440,87 @@ impl Frees {
 }
 
 /// An arena of typed kernel terms. A term may be shared by several parents.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Terms {
+    /// The arena this one extends: its terms and variables are this arena's first, numbered as
+    /// there, and `nodes` and `vars` hold only those added after them.
+    base: Option<Arc<Terms>>,
+    /// The terms and variables of `base`.
+    offset: (usize, usize),
     nodes: Vec<Node>,
     vars: Vec<VarInfo>,
     pub(crate) transport_fields: BTreeSet<Tm>,
     broken: Option<Invalid>,
 }
 
+impl PartialEq for Terms {
+    fn eq(&self, other: &Terms) -> bool {
+        let Terms {
+            base: _,
+            offset: _,
+            nodes: _,
+            vars: _,
+            transport_fields: _,
+            broken,
+        } = self;
+        self.len() == other.len()
+            && self.var_count() == other.var_count()
+            && self.iter().eq(other.iter())
+            && self.vars().eq(other.vars())
+            && *broken == other.broken
+            && self.iter_transport().eq(other.iter_transport())
+    }
+}
+
 impl Terms {
+    /// Returns an arena holding every term and variable of `base`, under the same numbers, that
+    /// adds its own after them and shares `base`'s.
+    pub fn extending(base: Arc<Terms>) -> Terms {
+        Terms {
+            offset: (base.len(), base.var_count()),
+            broken: base.broken.clone(),
+            base: Some(base),
+            ..Terms::default()
+        }
+    }
+
+    /// Returns the arenas this one extends and itself, the first extending none.
+    fn layers(&self) -> Vec<&Terms> {
+        let mut layers = vec![self];
+        while let Some(b) = layers[layers.len() - 1].base.as_deref() {
+            layers.push(b);
+        }
+        layers.reverse();
+        layers
+    }
+
+    fn iter_transport(&self) -> impl Iterator<Item = &Tm> {
+        self.layers()
+            .into_iter()
+            .flat_map(|l| l.transport_fields.iter())
+    }
+
+    /// Returns the position in `nodes` of term `tm` and in `vars` of variable `var`, both added
+    /// here.
+    fn own(&self, tm: usize, var: usize) -> (usize, usize) {
+        (
+            tm.checked_sub(self.offset.0)
+                .expect("only the terms an arena adds itself change"),
+            self.own_var(var),
+        )
+    }
+
+    fn own_var(&self, var: usize) -> usize {
+        var.checked_sub(self.offset.1)
+            .expect("only the variables an arena adds itself change")
+    }
+
     /// Returns where each term recording a site was written, in arena order: the sites that
     /// take no part in a term's equality.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn sites(&self) -> Vec<Span> {
         let pinned = |v: &Option<StatedVersion>| v.as_ref().map(|v| v.site().span());
-        self.nodes
-            .iter()
+        self.iter()
             .filter_map(|n| match &n.kind {
                 Kind::Call { site, .. } => Some(site.span()),
                 Kind::At { pins, .. } | Kind::Prim(Prim::ReadFile { pins, .. }, _) => pinned(pins),
@@ -510,7 +576,7 @@ impl Terms {
     /// Returns whether the field access `t` copies its row's field through `with`.
     #[must_use]
     pub fn is_transport(&self, t: Tm) -> bool {
-        self.transport_fields.contains(&t)
+        self.transport_fields.contains(&t) || self.base.as_ref().is_some_and(|b| b.is_transport(t))
     }
 
     /// Returns the first node built here that breaks its kind's typing rule, with the rule.
@@ -525,7 +591,7 @@ impl Terms {
 
     fn add(&mut self, kind: Kind, ty: Ty) -> Tm {
         self.nodes.push(Node { kind, ty });
-        Tm(self.nodes.len() as u32 - 1)
+        Tm(self.len() as u32 - 1)
     }
 
     /// Returns a new node of `kind` at `ty`, which may break its kind's typing rule.
@@ -537,6 +603,7 @@ impl Terms {
     /// Replace the type of each term from `tm` on, each type argument it applies, and the type
     /// of each variable from `var` on by `f` of it.
     pub(crate) fn map_types(&mut self, tm: usize, var: usize, mut f: impl FnMut(&Ty) -> Ty) {
+        let (tm, var) = self.own(tm, var);
         for node in &mut self.nodes[tm..] {
             node.ty = f(&node.ty);
             if let Kind::Call { type_args, .. } = &mut node.kind {
@@ -551,12 +618,14 @@ impl Terms {
     }
 
     pub(crate) fn set_var_type(&mut self, x: Var, ty: Ty) {
-        self.vars[x.0 as usize].ty = ty;
+        let at = self.own_var(x.0 as usize);
+        self.vars[at].ty = ty;
     }
 
     /// Replace the kind and type of each term from `tm` on, in order, and the type of each
     /// variable from `var` on.
     pub(crate) fn retype(&mut self, tm: usize, var: usize, nodes: Vec<(Kind, Ty)>, vars: Vec<Ty>) {
+        let (tm, var) = self.own(tm, var);
         for (node, (kind, ty)) in self.nodes[tm..].iter_mut().zip(nodes) {
             node.kind = kind;
             node.ty = ty;
@@ -567,16 +636,16 @@ impl Terms {
     }
 
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.offset.0 + self.nodes.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.len() == 0
     }
 
     /// Returns every node of the arena, in the order they were added.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Node> {
-        self.nodes.iter()
+    pub fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.layers().into_iter().flat_map(|l| l.nodes.iter())
     }
 
     /// Returns `root` with each term under it that `image` maps replaced by its image, every
@@ -629,7 +698,7 @@ impl Terms {
             name: name.to_string(),
             ty,
         });
-        Var(self.vars.len() as u32 - 1)
+        Var(self.var_count() as u32 - 1)
     }
 
     /// Returns a new variable with the name and type of `v`.
@@ -639,24 +708,36 @@ impl Terms {
     }
 
     pub fn node(&self, t: Tm) -> &Node {
-        &self.nodes[t.0 as usize]
+        let at = t.0 as usize;
+        match &self.base {
+            Some(b) if at < self.offset.0 => b.node(t),
+            _ => &self.nodes[at - self.offset.0],
+        }
     }
 
     pub fn kind(&self, t: Tm) -> &Kind {
-        &self.nodes[t.0 as usize].kind
+        &self.node(t).kind
     }
 
     pub fn ty(&self, t: Tm) -> &Ty {
-        &self.nodes[t.0 as usize].ty
+        &self.node(t).ty
     }
 
     pub fn var_info(&self, v: Var) -> &VarInfo {
-        &self.vars[v.0 as usize]
+        let at = v.0 as usize;
+        match &self.base {
+            Some(b) if at < self.offset.1 => b.var_info(v),
+            _ => &self.vars[at - self.offset.1],
+        }
     }
 
-    /// Returns every variable of the arena, indexed by its number.
-    pub fn vars(&self) -> &[VarInfo] {
-        &self.vars
+    /// Returns every variable of the arena, in order of number.
+    pub fn vars(&self) -> impl Iterator<Item = &VarInfo> {
+        self.layers().into_iter().flat_map(|l| l.vars.iter())
+    }
+
+    pub fn var_count(&self) -> usize {
+        self.offset.1 + self.vars.len()
     }
 
     /// Returns the direct subterms of `t`, in evaluation order.
@@ -754,7 +835,7 @@ impl Terms {
             .map(|c| self.copy_renamed(c, r, frees))
             .collect();
         let c = self.add(kind.with_children(&children), node.ty);
-        if self.transport_fields.contains(&t) {
+        if self.is_transport(t) {
             self.transport_fields.insert(c);
         }
         r.copies.insert(t, c);

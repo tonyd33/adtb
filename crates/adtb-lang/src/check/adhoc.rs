@@ -233,7 +233,7 @@ impl Checker<'_> {
     /// Check one ad hoc item. Returns its term when it is a query, a write or a `transact` block,
     /// and its checked form when it is a command.
     pub(super) fn adhoc_item(&mut self, item: &AdhocItem) -> R<Checked> {
-        self.sums.begin(self.terms.len(), self.terms.vars().len());
+        self.sums.begin(self.terms.len(), self.terms.var_count());
         let checked = self.adhoc_item_open(item);
         self.close_sums();
         checked

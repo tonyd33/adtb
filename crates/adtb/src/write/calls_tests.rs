@@ -761,7 +761,7 @@ const TEXTS: [&str; 6] = [BUMP, BUMP_FIRST, BUMP_SECOND, INSERT_THEN_BUMP, READ,
 
 /// Statements ready for the engine.
 struct Prepared {
-    terms: Terms,
+    terms: Arc<Terms>,
     items: Vec<Tm>,
 }
 
@@ -774,7 +774,10 @@ fn prepare<R: Runtime>(w: &WritePath<R>, text: &str) -> Prepared {
     let normal = norm::adhoc(w.compiled(), &adhoc)
         .unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"));
     let (terms, items, ..) = normal.into_parts();
-    Prepared { items, terms }
+    Prepared {
+        items,
+        terms: Arc::new(terms),
+    }
 }
 
 /// A database of the items `rows`, with each of [`TEXTS`] prepared over it.
@@ -1584,5 +1587,53 @@ fn a_synchronous_call_still_blocks_on_a_transaction_sim() {
         rt.join(caller);
         assert_eq!(vec![Value::Int(2)], counter_value(&db));
         db.close().unwrap();
+    });
+}
+
+/// Returns the bytes charged, and the allocations, readying each statement of a text of `n`
+/// reads of the items makes, on `rt`.
+fn readied(rt: &SimRuntime, n: usize) -> Vec<(usize, usize)> {
+    let w = rt.write_path(ONE);
+    let p = prepare(&w, &vec![READ; n].join("\n"));
+    assert_eq!(n, p.items.len(), "the statements of the text");
+    let schema = w.schema().clone();
+    let db = w.into_db();
+    let tx = db.begin().expect("a transaction begins");
+    let text = Text {
+        schema: &schema,
+        terms: &p.terms,
+        items: write::Items::new(&p.items, RootKind::Adhoc),
+        params: &[],
+        clock: 0,
+        caller: None,
+    };
+    let unbounded = super::grant::unbounded;
+    let got = (p.items.iter())
+        .map(|&t| {
+            let (bytes, allocations) = (adtb_heap_cap::charged(), adtb_heap_cap::allocations());
+            let stop = (write::Stop::default(), unbounded(), unbounded());
+            let stmt = super::eval::Stmt::new(&db, &tx, text, t, db.options, stop)
+                .unwrap_or_else(|e| panic!("statement {t:?} is ready: {e:?}"));
+            let got = (
+                adtb_heap_cap::charged() - bytes,
+                adtb_heap_cap::allocations() - allocations,
+            );
+            drop(stmt);
+            got
+        })
+        .collect();
+    db.abort(tx).expect("the transaction aborts");
+    got
+}
+
+#[test]
+fn readying_a_statement_takes_the_same_memory_however_many_statements_share_its_text() {
+    sim_seeds_in("readied", 0..1, ONE, |rt| {
+        let [one] = readied(rt, 1)[..] else {
+            panic!("one statement")
+        };
+        for n in [16, 32] {
+            assert_eq!(vec![one; n], readied(rt, n), "{n} statements");
+        }
     });
 }

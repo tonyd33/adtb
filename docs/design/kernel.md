@@ -110,8 +110,11 @@ Postconditions on an `Adhoc`:
   transaction against `Adhoc::schema(schema)` keeps the earlier
   texts' temp relations in scope.
 
-A term is a `Tm`, an index into its arena's `nodes`; each node has a
-`kind` and a `ty`. A `Call` names a function by `FnId`, and the
+A term is a `Tm`, its position among the terms of its arena, the
+terms of an arena it extends first; each node has a `kind` and a `ty`. `Terms::extending(base)` returns an arena that
+shares `base` without copying it: it holds every term and variable of
+`base` under the same `Tm` and `Var`, and numbers the ones it adds
+after them. A `Call` names a function by `FnId`, and the
 function's term is `Program.functions[f]`, in the `Program` arena,
 whichever arena the call is in. `Program.functions[f]` is `None` for a
 Wasm or host function.

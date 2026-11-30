@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use adtb_lang::analysis::Totality;
 use adtb_lang::kernel::{Terms, Tm, Var};
@@ -52,9 +52,9 @@ impl<'a, 's> Judges<'a, 's> {
 /// a query outside it, every query marked `total` evaluating nothing that aborts, no scan or
 /// build in a bounded plan, and every term the plan evaluates typed under its kind's rule.
 pub(super) fn validate(j: Judges<'_, '_>, plan: &Plan) -> Result<(), Broken> {
-    let mut bound = vec![0u32; plan.terms.vars().len()];
+    let mut bound: HashMap<Var, u32> = HashMap::new();
     for v in &plan.params {
-        bound[v.0 as usize] += 1;
+        *bound.entry(*v).or_default() += 1;
     }
     let Judges {
         schema,
@@ -110,10 +110,10 @@ struct Walk<'a, 's> {
     total: &'a mut Totality<'s>,
     bounded: bool,
     /// How many binders in scope bind each variable.
-    bound: Vec<u32>,
+    bound: HashMap<Var, u32>,
     /// While walking the body of a read of the past, how many binders outside it bind each
     /// variable.
-    past: Option<Vec<u32>>,
+    past: Option<HashMap<Var, u32>>,
     /// How many builds the innermost query being walked holds.
     builds: usize,
     seen: Seen,
@@ -124,11 +124,13 @@ type R = Result<(), Broken>;
 
 impl<'a> Walk<'a, '_> {
     fn bind(&mut self, v: Var) {
-        self.bound[v.0 as usize] += 1;
+        *self.bound.entry(v).or_default() += 1;
     }
 
     fn unbind(&mut self, v: Var) {
-        self.bound[v.0 as usize] -= 1;
+        let n = (self.bound.get_mut(&v))
+            .expect("a variable is unbound only where an enclosing binder bound it");
+        *n -= 1;
     }
 
     /// Run `f` with `vs` bound.
@@ -146,7 +148,10 @@ impl<'a> Walk<'a, '_> {
             return Err(Broken::NotScalar(t));
         }
         let free = self.facts.free(self.terms, t);
-        match free.iter().find(|v| self.bound[v.0 as usize] == 0) {
+        match free
+            .iter()
+            .find(|v| self.bound.get(v).is_none_or(|n| *n == 0))
+        {
             Some(v) => Err(Broken::Unbound(*v)),
             None => Ok(()),
         }
@@ -199,7 +204,7 @@ impl<'a> Walk<'a, '_> {
                     return Ok(());
                 };
                 let free = self.facts.free(self.terms, *groups);
-                match free.iter().find(|v| outside[v.0 as usize] > 0) {
+                match free.iter().find(|v| outside.get(v).is_some_and(|n| *n > 0)) {
                     Some(v) => Err(Broken::PastGroups(*v)),
                     None => Ok(()),
                 }

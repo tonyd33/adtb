@@ -254,7 +254,7 @@ impl Scalar {
         Ok(Scalar {
             code: code::Compiler::new(schema, terms).code(body)?,
             var,
-            vars: terms.vars().len(),
+            vars: terms.var_count(),
             shared: code::Shared {
                 caller: None,
                 grant: None,

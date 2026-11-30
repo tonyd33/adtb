@@ -220,8 +220,8 @@ impl Catalog {
             norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => Error::from(Broken::NotNormal(e)),
         })?;
         kernel::validate(schema, &program.terms, &program.body_terms())
-            .and_then(|_| kernel::validate(schema, normal.terms(), &normal.roots()))
-            .and_then(|_| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
+            .and_then(|()| kernel::validate(schema, normal.terms(), &normal.roots()))
+            .and_then(|()| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
             .map_err(|e| Error::from(Broken::IllTyped(e)))?;
         let ids = self.heap_ids(schema, rewritten)?;
         let heaps: BTreeMap<(RelId, u32), HeapId> = ids

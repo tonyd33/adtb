@@ -379,7 +379,7 @@ fn eval_term(schema: &Schema, terms: &Terms, t: Tm) -> Result<Val, Error> {
         grant: None,
         hosts: Arc::default(),
     };
-    code.eval_one(&mut Frame::unit(terms.vars().len()), &shared)
+    code.eval_one(&mut Frame::unit(terms.var_count()), &shared)
 }
 
 #[test]

@@ -2,8 +2,9 @@
 
 use adtb_lang::capability::RootKind;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use adtb_lang::kernel::Tm;
+use adtb_lang::kernel::{Terms, Tm};
 use adtb_lang::schema::Generator;
 use adtb_lang::types::RelId;
 
@@ -195,7 +196,7 @@ impl<R: Runtime> Restoring<'_, R> {
             stmt.check_rows(&set, viol)?;
         }
         let schema = &*db.schema;
-        let mut terms = db.normal.terms().clone();
+        let mut terms = Terms::extending(Arc::clone(db.normal.valid().shared()));
         let named: Vec<(Violator, String, Tm)> = super::delta::denials(schema, &db.normal)?
             .into_iter()
             .map(|(of, name, t)| {
@@ -203,6 +204,7 @@ impl<R: Runtime> Restoring<'_, R> {
                 (Violator::Denial(of), name, t)
             })
             .collect();
+        let terms = Arc::new(terms);
         for (of, name, t) in named {
             let text = Text {
                 schema,
