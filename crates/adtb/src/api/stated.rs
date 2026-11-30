@@ -30,11 +30,6 @@ impl Hashes {
         }
     }
 
-    /// Returns the stored hashes, for a caller that maps their failure as the write path does.
-    pub(super) fn stored(&self) -> &VersionHash {
-        &self.hash
-    }
-
     /// Returns the hash of the version the log is at.
     pub(super) fn get(&self) -> Result<Hash, Error> {
         self.hash.get().map_err(|e| (self.unread)(e))

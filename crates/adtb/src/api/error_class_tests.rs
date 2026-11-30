@@ -610,11 +610,16 @@ fn call_broken_rows() -> Vec<Row> {
             c,
             "a version vacuum moves fits its history heap, found 9000 bytes over the limit of 8000",
         ),
+        broken_row(
+            B::Undispatched("print schema"),
+            c,
+            "`print schema` runs before the write path's command runner",
+        ),
     ]
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 82;
+const SLOTS: usize = 83;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -710,6 +715,7 @@ fn slot(e: &write::Error) -> usize {
             B::Unencodable(_) => 76,
             B::KeptTooLarge { .. } => 77,
             B::ResultNotSet(_) => 81,
+            B::Undispatched(_) => 82,
         },
     }
 }

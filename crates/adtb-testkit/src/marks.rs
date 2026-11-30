@@ -80,6 +80,8 @@ pub enum Class {
     /// An `Order`, `Orphan` or `Missing` finding of verify, or an index entry naming an unused
     /// slot, on the index it names.
     Finding,
+    /// A version of the log with no row of `catalog::migrations`, read by a call.
+    Absent,
 }
 
 /// What a fault marks.
@@ -102,7 +104,7 @@ const RUNNING: &[Phase] = &[Phase::Running];
 pub type Row = (Class, &'static [Held], &'static [Phase], Stated);
 
 /// The marks the storage design states. No two rows share a class, holder and phase.
-pub const ROWS: [Row; 13] = [
+pub const ROWS: [Row; 14] = [
     (Class::Damaged, &[Held::Relation], BOTH, Stated::Own),
     (
         Class::Damaged,
@@ -178,6 +180,12 @@ pub const ROWS: [Row; 13] = [
         &[Held::Relation, Held::EngineRelation],
         BOTH,
         Stated::Own,
+    ),
+    (
+        Class::Absent,
+        &[Held::EngineRelation],
+        RUNNING,
+        Stated::Database,
     ),
 ];
 

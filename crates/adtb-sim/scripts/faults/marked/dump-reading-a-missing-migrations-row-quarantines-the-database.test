@@ -1,0 +1,16 @@
+# A dump, which reads the hash of the version the log is at, with no row of catalog::migrations
+# holding it quarantines the database as a call reading it does.
+use catalog-running
+
+restamp migration 1 none
+reopen
+
+probe marks
+----
+
+fatal Quarantined { what: "the database" }
+  dump to "d"
+
+probe marks
+----
+the database

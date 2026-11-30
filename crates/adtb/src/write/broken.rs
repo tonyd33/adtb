@@ -113,6 +113,8 @@ pub enum Broken {
         len: usize,
         limit: usize,
     },
+    /// The command of these words reached the write path's command runner, which its caller runs.
+    Undispatched(&'static str),
 }
 
 /// A term's kind, equal to another when the kinds are equal, a float constant by its bits.
@@ -263,6 +265,9 @@ impl fmt::Display for Broken {
                 f,
                 "a version vacuum moves fits its history heap, found {len} bytes over the limit of {limit}"
             ),
+            Broken::Undispatched(c) => {
+                write!(f, "`{c}` runs before the write path's command runner")
+            }
             Broken::ReferenceUnindexed { relation, field } => write!(
                 f,
                 "a reference field has an index: {relation}.{field} has none"

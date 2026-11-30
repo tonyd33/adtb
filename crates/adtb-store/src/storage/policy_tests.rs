@@ -17,7 +17,7 @@ const H1: Holder = relation(HEAP, true);
 const I0: Holder = relation(INDEX, false);
 const I1: Holder = relation(INDEX, true);
 
-const CLASSES: [Class; 7] = adtb_testkit::every![Class;
+const CLASSES: [Class; 8] = adtb_testkit::every![Class;
     Class::Damaged,
     Class::Unproven,
     Class::Unread,
@@ -25,6 +25,7 @@ const CLASSES: [Class; 7] = adtb_testkit::every![Class;
     Class::Full,
     Class::Unarmed,
     Class::Finding,
+    Class::Absent,
 ];
 
 fn faults(class: Class) -> Vec<Fault> {
@@ -47,6 +48,7 @@ fn faults(class: Class) -> Vec<Fault> {
         Class::Full => vec![Fault::Full],
         Class::Unarmed => vec![Fault::Unarmed],
         Class::Finding => vec![Fault::Finding],
+        Class::Absent => vec![Fault::Absent],
     }
 }
 
@@ -117,11 +119,13 @@ fn meant(stated: Stated, holder: Holder) -> Mark {
     }
 }
 
-/// Returns false for a finding on anything but an index, which no finding names, and for an
-/// unproven status page anywhere but on the commit log at open.
+/// Returns false for a finding on anything but an index, which no finding names, for an absent
+/// row anywhere but in an engine relation's heap while running, and for an unproven status page
+/// anywhere but on the commit log at open.
 fn reachable(class: Class, holder: Holder, phase: Phase) -> bool {
     match class {
         Class::Finding => [I0, I1].contains(&holder),
+        Class::Absent => holder == H1 && phase == Phase::Running,
         Class::Unproven => holder == Holder::CommitLog && phase == Phase::Opening,
         _ => true,
     }

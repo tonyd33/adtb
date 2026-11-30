@@ -17,7 +17,8 @@ use crate::storage::{PageError, Pager, Quarantine};
 
 use super::codec::{Codec, MigrationRow};
 use super::oplog::StoredHashes;
-use super::{Abandoning, Catalog, Error, Hash, Migrating, VersionHash};
+use super::structures::relation_holder;
+use super::{Abandoning, Catalog, Error, Hash, Migrating, Rot, VersionHash};
 
 /// What a catalog transaction reads: the rows the snapshot of a hold sees, with the writes of a
 /// transaction when it names one.
@@ -191,6 +192,14 @@ struct Migrations<R: Runtime> {
     name: String,
 }
 
+/// Returns the failure of a read of the hash of `version`, which no row of `catalog::migrations`
+/// of a file whose catalog schema is `schema` and whose heap of it is `heap` stores.
+pub(super) fn no_migration(schema: &Schema, heap: &Heap, version: u64) -> Rot {
+    let r = Codec::<MigrationRow>::new(schema).relation();
+    let holder = relation_holder(schema, r, Quarantine::Heap(heap.id().0));
+    Rot::NoMigration { version, holder }
+}
+
 impl<R: Runtime> StoredHashes for Migrations<R> {
     fn read(&self) -> Result<BTreeMap<u64, Hash>, Error> {
         let (pager, txns) = (&self.pager, &self.txns);
@@ -212,6 +221,10 @@ impl<R: Runtime> StoredHashes for Migrations<R> {
                 Ok((row.version(), *row.hash()))
             })
             .collect()
+    }
+
+    fn missing(&self, version: u64) -> Error {
+        no_migration(&self.schema, &self.heap, version).into()
     }
 }
 

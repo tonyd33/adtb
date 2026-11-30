@@ -14,7 +14,7 @@ use crate::mvcc::Serializer;
 use crate::plan::{Catalog, IndexId};
 use crate::ranks;
 use crate::runtime::Runtime;
-use crate::storage::policy::{Holder, Phase};
+use crate::storage::policy::{Holder, Pageless, Phase};
 use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Quarantine};
 
 use super::schema::Rel;
@@ -205,18 +205,19 @@ impl<R: Runtime> Database<R> {
         self.index_holder(*id)
     }
 
-    /// Set what a finding on a page of `holder` marks, adding each mark that failed to `failed`.
-    /// Returns the objects marked, none when the finding would hold a mark for an open only.
+    /// Set what `fault` on `holder` marks, adding each mark that failed to `failed`. Returns the
+    /// objects marked, none when the fault would hold a mark for an open only.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
-    fn mark_finding(
+    fn mark_pageless(
         &self,
+        fault: Pageless,
         holder: Holder,
         failed: &mut BTreeMap<Quarantine, MarkFailure>,
     ) -> BTreeSet<Quarantine> {
         self.unlocked();
         let mut objects = BTreeSet::new();
-        let finding = self.pager.map_finding(holder, self);
+        let finding = self.pager.map_pageless(fault, holder, self);
         let Ok(marked) = finding else {
             return objects;
         };
@@ -587,7 +588,8 @@ impl<R: Runtime> Mapping<'_, R> {
     /// the failure naming what its damage quarantines, and a failure of the transactions layer
     /// other than a closed pager into the failure naming the database once the database is
     /// marked. An orphan entry marks
-    /// its index. An I/O failure stays as it is. A `Blocked` maps nothing.
+    /// its index, and a row absent from a heap marks what a damaged page of that heap marks. An
+    /// I/O failure stays as it is. A `Blocked` maps nothing.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
     pub fn fail(&self, e: Error) -> Mapped {
@@ -603,18 +605,30 @@ impl<R: Runtime> Mapping<'_, R> {
             }
         };
         Mapped(match e.class() {
-            Class::Damage => match e.page() {
-                Some(p) if p.damage != Damage::Unreadable => match self.db.pager.marked_to(p.pid) {
-                    Some(objects) if !objects.is_empty() => {
+            Class::Damage => match (e.page(), e.absent()) {
+                (Some(p), _) if p.damage != Damage::Unreadable => {
+                    match self.db.pager.marked_to(p.pid) {
+                        Some(objects) if !objects.is_empty() => {
+                            quarantined_as(&objects, &failed, By::Met)
+                        }
+                        _ => e,
+                    }
+                }
+                (None, Some(holder)) => {
+                    let objects = self.db.mark_pageless(Pageless::Absent, holder, &mut failed);
+                    if objects.is_empty() {
+                        e
+                    } else {
                         quarantined_as(&objects, &failed, By::Met)
                     }
-                    _ => e,
-                },
+                }
                 _ => e,
             },
             Class::Found => match e.orphan().and_then(|index| self.db.tree_holder(index)) {
                 Some(holder) => {
-                    let objects = self.db.mark_finding(holder, &mut failed);
+                    let objects = self
+                        .db
+                        .mark_pageless(Pageless::Finding, holder, &mut failed);
                     quarantined_as(&objects, &failed, By::Found)
                 }
                 None => e,
@@ -645,7 +659,8 @@ impl<R: Runtime> Mapping<'_, R> {
     pub fn orphaned(&self, owner: u32) -> Vec<Found> {
         let mut failed = BTreeMap::new();
         if let Some(holder) = self.db.tree_holder(owner) {
-            self.db.mark_finding(holder, &mut failed);
+            self.db
+                .mark_pageless(Pageless::Finding, holder, &mut failed);
         }
         self.only_in_memory(failed)
     }
@@ -663,7 +678,8 @@ impl<R: Runtime> Mapping<'_, R> {
             | Found::Missing { index, .. } = f
                 && let Some(holder) = self.db.index_holder(IndexId(*index))
             {
-                self.db.mark_finding(holder, &mut failed);
+                self.db
+                    .mark_pageless(Pageless::Finding, holder, &mut failed);
             }
         }
         self.only_in_memory(failed)

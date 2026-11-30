@@ -1,0 +1,16 @@
+# A call that reads the hash of a version no row of catalog::migrations holds meets damaged catalog
+# state, as a damaged page of that heap: the database is quarantined.
+use catalog-running
+
+restamp migration 1 none
+reopen
+
+probe marks
+----
+
+fatal Quarantined { what: "the database" }
+  from r in read_csv("u.csv", User) pins 1 (0000000000000000000000000000000000000000000000000000000000000000) select r.name
+
+probe marks
+----
+the database

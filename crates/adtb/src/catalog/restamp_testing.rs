@@ -7,13 +7,13 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 
 use super::codec::{Codec, MigrationRow};
-use super::{Catalog, Change, Error, Hash, Migrating, Rot, Snapshot, delete_rows, layout};
+use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, layout, read};
 
 impl Catalog {
     /// Replace the hash the row of version `version` of `catalog::migrations` holds by `hash`, or
     /// delete the row when `hash` is `None`, as one committed transaction.
     ///
-    /// Fail with [`Rot::NoMigration`] when no row has that version.
+    /// Fail with [`super::Rot::NoMigration`] when no row has that version.
     pub fn restamp<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -46,7 +46,8 @@ impl Catalog {
                 found = Some((c, row));
             }
         }
-        let (c, row) = found.ok_or(Rot::NoMigration(version))?;
+        let missing = || read::no_migration(self.schema(), self.heap(r, 0), version);
+        let (c, row) = found.ok_or_else(missing)?;
         delete_rows(m, self.heap(r, c), std::slice::from_ref(&row))?;
         let Some(hash) = hash else {
             return Ok(());

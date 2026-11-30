@@ -15,7 +15,7 @@ use super::codec::{Codec, Field, Nested, Payload, nullary};
 use super::operators::{
     self as o, MIGRATION_OP_OP, MigrationOpRow, OP_CLAUSE_BODY, OpClauseRow, flag, optional,
 };
-use super::{Error, Rot};
+use super::{Broken, Error};
 
 /// A BLAKE3-256 hash.
 pub type Hash = [u8; 32];
@@ -25,6 +25,9 @@ pub type Hash = [u8; 32];
 pub(super) trait StoredHashes: Send + Sync {
     /// Returns the hash of each version a row holds, by version.
     fn read(&self) -> Result<BTreeMap<u64, Hash>, Error>;
+
+    /// Returns the failure of a read of the hash of `version`, which no row holds.
+    fn missing(&self, version: u64) -> Error;
 }
 
 /// The rows of a log with no migration.
@@ -33,6 +36,10 @@ struct Unmigrated;
 impl StoredHashes for Unmigrated {
     fn read(&self) -> Result<BTreeMap<u64, Hash>, Error> {
         Ok(BTreeMap::new())
+    }
+
+    fn missing(&self, version: u64) -> Error {
+        Broken::Unlogged(version).into()
     }
 }
 
@@ -154,9 +161,7 @@ impl VersionHash {
                 self.log.get_or_init(|| log)
             }
         };
-        log.get(&v)
-            .copied()
-            .ok_or_else(|| Rot::NoMigration(v).into())
+        log.get(&v).copied().ok_or_else(|| self.stored.missing(v))
     }
 }
 

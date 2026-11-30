@@ -50,6 +50,24 @@ pub enum Fault {
     /// An `Order`, `Orphan` or `Missing` finding of verify, or an index entry naming an unused
     /// slot, on the index it names.
     Finding,
+    /// A row every write of its heap keeps, found absent with no page refused.
+    Absent,
+}
+
+/// A fault no refused page carries, met on the structure it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pageless {
+    Finding,
+    Absent,
+}
+
+impl Pageless {
+    pub fn fault(self) -> Fault {
+        match self {
+            Pageless::Finding => Fault::Finding,
+            Pageless::Absent => Fault::Absent,
+        }
+    }
 }
 
 /// What a fault marks, as [`mark`] decides it.
@@ -112,6 +130,7 @@ pub fn mark(fault: Fault, holder: Holder, phase: Phase) -> Mark {
         Fault::Unarmed => return Mark::HELD,
         Fault::Finding => return found(holder),
         Fault::Page(Damage::Settled { .. }) => return Mark::NOTHING,
+        Fault::Absent => Damage::Checksum,
         Fault::Page(damage) => damage,
     };
     match holder {

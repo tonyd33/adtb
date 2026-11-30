@@ -3,6 +3,7 @@ use std::fmt;
 use crate::exec;
 use crate::key::{Value, hex, listed};
 use crate::storage::Pid;
+use crate::storage::policy::Holder;
 use crate::verify::Finding;
 
 use super::Error;
@@ -76,8 +77,49 @@ pub enum Rot {
         ctor: u32,
         fields: Vec<Value>,
     },
-    NoMigration(u64),
+    /// No row of `catalog::migrations`, whose heap `holder` holds, stores the hash of `version`.
+    NoMigration {
+        version: u64,
+        holder: Holder,
+    },
     Exec(exec::Rot),
+}
+
+impl Rot {
+    /// Returns the holder of the heap a row is absent from, for a rot that is such a row.
+    pub fn absent_from(&self) -> Option<Holder> {
+        match self {
+            Rot::NoMigration { holder, .. } => Some(*holder),
+            Rot::NegativeId(_)
+            | Rot::NotAnId(_)
+            | Rot::RootsRow(_)
+            | Rot::HeapIdWide(_)
+            | Rot::OrderKey(_)
+            | Rot::RootsCtor { .. }
+            | Rot::PendingRow { .. }
+            | Rot::NoOrderKey(_)
+            | Rot::OrderKeyOrder(_)
+            | Rot::Unfinished(_)
+            | Rot::MarkedNoCatalog
+            | Rot::RootPage { .. }
+            | Rot::IndexOwner(_)
+            | Rot::CatalogRow { .. }
+            | Rot::OutOfRange { .. }
+            | Rot::UntaggedGrant(_)
+            | Rot::KeptRow(_)
+            | Rot::Unborn(_)
+            | Rot::Nameless(_)
+            | Rot::Orphaned(_)
+            | Rot::Twice(_)
+            | Rot::KeptFormat(_)
+            | Rot::DroppedTwice { .. }
+            | Rot::DropVersion(_)
+            | Rot::UniqueNotDropped { .. }
+            | Rot::Origin(_)
+            | Rot::DeploymentRow { .. }
+            | Rot::Exec(_) => None,
+        }
+    }
 }
 
 impl From<Rot> for Error {
@@ -211,7 +253,7 @@ impl fmt::Display for Rot {
                     listed(fields)
                 )
             }
-            Rot::NoMigration(v) => write!(f, "missing migration {v}"),
+            Rot::NoMigration { version, .. } => write!(f, "missing migration {version}"),
             Rot::Exec(r) => write!(f, "{r}"),
             Rot::Orphaned(index) => write!(f, "an entry of index {index} names no version"),
         }

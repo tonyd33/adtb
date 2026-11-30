@@ -1222,7 +1222,13 @@ anything leaves the transaction open. A page maps as follows:
   retired or unretired before its marks are set is no longer current and
   maps again;
 - `Damage::Unreadable`, an I/O failure, marks nothing and stays a storage
-  failure.
+  failure;
+- a version of the log with no row of `catalog::migrations` marks the
+  database, as a page of that heap failing its checksum does, when a call
+  reads that version's hash, the mark set as that read fails. `verify`
+  reports the absent row as a `Structure` finding and marks nothing, no
+  background pass reads the hash, and an open that reads it fails
+  `Corrupt` and marks nothing.
 
 An open maps with the catalog's structures. When the catalog itself does
 not open, only a page of its root, its kept-rows heap or the commit log is

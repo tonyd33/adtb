@@ -357,9 +357,16 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
 }
 
 impl<R: Runtime> Engine<R> {
-    /// Returns the folded schema: its version and hash, then each module's declarations.
-    fn printed_schema(&self) -> Result<String, write::Error> {
-        let hash = self.hash.stored().get()?;
+    /// Returns the one row of `print schema` run by `p`: the folded schema, its version and hash,
+    /// then each module's declarations.
+    pub(super) fn printed_schema(&self, p: &Prepared) -> Result<DynRows, Error> {
+        let ty = Ty::Record(Fields::new([("text".into(), Ty::Base(Base::Text))]));
+        let row = Val::record(vec![Val::text(&self.folded_schema()?)]);
+        Ok(rows(p.schema(), ty, vec![row]))
+    }
+
+    fn folded_schema(&self) -> Result<String, Error> {
+        let hash = self.hash.get()?;
         let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
         let mut out = format!("-- version {} hash {hash}\n", self.source.version());
         let mut module = None;
@@ -846,16 +853,12 @@ impl<R: Runtime> Entered<'_, R> {
                 self.set_setting(tx, p, (*setting, *value), local, bounds, &held)
             }
             Command::CancelCall(key) => self.cancel_call(tx, p, *key, local, bounds),
-            Command::PrintSchema => {
-                let ty = Ty::Record(Fields::new([("text".into(), Ty::Base(Base::Text))]));
-                let row = Val::record(vec![Val::text(&self.printed_schema()?)]);
-                Ok(rows(schema, ty, vec![row]))
-            }
             Command::Export {
                 source,
                 path,
                 sums_text,
             } => self.export(tx, p, (*source, path, *sums_text), local, bounds),
+            Command::PrintSchema => Err(write::Broken::Undispatched(word(c)).into()),
             other => Err(write::Error::Exec(crate::exec::Error::Unsupported(
                 format!("`{}`", word(other)),
             ))),

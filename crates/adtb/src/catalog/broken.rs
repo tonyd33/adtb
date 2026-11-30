@@ -60,6 +60,8 @@ pub enum Broken {
     UnreachedShared(CatIndexId),
     /// The model gave steps for a number of operators other than the migration's.
     Unstepped { operators: usize, stepped: usize },
+    /// A log no row stores the hashes of lacks the hash of this version.
+    Unlogged(u64),
     /// A log grant names an object the schema lacks.
     GrantTarget(LogGrant),
     /// A relation kept across a migration lacks an id for one of its constructors.
@@ -188,6 +190,7 @@ impl fmt::Display for Broken {
                 f,
                 "the model gave steps for {stepped} of a migration's {operators} operators"
             ),
+            Broken::Unlogged(v) => write!(f, "a log stored by no row lacks version {v}"),
             Broken::GrantTarget(g) => write!(f, "a log grant names live objects: {g:?}"),
             Broken::KeptCtor(r, c) => write!(f, "relation {r} keeps constructor {c}"),
             Broken::PendingRelations => {

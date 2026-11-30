@@ -13,7 +13,7 @@ use super::error::Damage;
 use super::log::Log;
 use super::page::{self, Verdict};
 use super::pager::{Appending, Held, PageError, Pager, Wrote};
-use super::policy::Fault;
+use super::policy::{Fault, Pageless};
 use super::quarantine::Quarantine;
 use super::record::Record;
 use super::recovery::Replaying;
@@ -240,8 +240,8 @@ pub(super) enum Cause {
     Full,
     /// The open could not read the retained log or a page LSN map page whole.
     Unarmed,
-    /// A finding of verify on an index.
-    Finding,
+    /// A fault no refused page carries.
+    Pageless(Pageless),
 }
 
 impl Cause {
@@ -252,7 +252,7 @@ impl Cause {
             Cause::Refusal(e) => Fault::Page(e.damage),
             Cause::Full => Fault::Full,
             Cause::Unarmed => Fault::Unarmed,
-            Cause::Finding => Fault::Finding,
+            Cause::Pageless(p) => p.fault(),
         }
     }
 }
@@ -1027,7 +1027,7 @@ impl Evidence {
         match *cause {
             Cause::Record(pending, begun) => self.is_current(begun, &pending),
             Cause::Refusal(e) => !settled_as(self.damage(e.pid), e.damage),
-            Cause::Full | Cause::Unarmed | Cause::Finding => true,
+            Cause::Full | Cause::Unarmed | Cause::Pageless(_) => true,
         }
     }
 

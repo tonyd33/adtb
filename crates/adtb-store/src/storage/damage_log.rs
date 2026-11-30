@@ -14,7 +14,7 @@ use super::evidence::{Begun, Cause, Mapping, Met, meet_recorded};
 use super::order::{Opening, Ordered, Orders};
 use super::page::{self, HEADER_LEN, PageKind};
 use super::pager::{PageError, PageExclusive, Pager};
-use super::policy::{self, Holder, Mark, Phase};
+use super::policy::{self, Holder, Mark, Pageless, Phase};
 use super::quarantine::MarkFailure;
 use super::quarantine::Quarantine;
 use super::record::{damage_of, damage_words};
@@ -216,21 +216,22 @@ impl<R: Runtime> Pager<R> {
         self.map_records(begun, Phase::Running, holders, &ordered, step)
     }
 
-    /// Set what a finding on a page of `holder` marks in the phase the pager is in, in the commit
-    /// order that `order` gives. Returns each object marked durably, with whether its mark failed.
+    /// Set what `fault` on `holder` marks in the phase the pager is in, in the commit order that
+    /// `order` gives. Returns each object marked durably, with whether its mark failed.
     ///
-    /// Fail with [`Unheld`], setting nothing, if the finding marks the database for an open only.
-    pub fn map_finding(
+    /// Fail with [`Unheld`], setting nothing, if the fault marks the database for an open only.
+    pub fn map_pageless(
         &self,
+        fault: Pageless,
         holder: Holder,
         order: &impl Orders,
     ) -> Result<BTreeMap<Quarantine, Result<(), MarkFailure>>, Unheld> {
         let phase = self.phase();
-        let marks = policy::marks(Cause::Finding.fault(), [holder], phase);
+        let marks = policy::marks(fault.fault(), [holder], phase);
         if marks.iter().any(|m| m.open_only()) {
             return Err(Unheld);
         }
-        let causes = vec![(Cause::Finding, BTreeSet::from([holder]))];
+        let causes = vec![(Cause::Pageless(fault), BTreeSet::from([holder]))];
         let (_, objects, marked) = self.set_standing(order, phase, causes, None);
         Ok(objects.into_iter().map(|o| (o, marked)).collect())
     }

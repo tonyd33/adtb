@@ -1,7 +1,8 @@
 use crate::exec::{self, Class};
 use crate::storage::PageError;
+use crate::storage::policy::Holder;
 
-use super::{Broken, By, Error};
+use super::{Broken, By, Error, Rot};
 
 impl Error {
     pub fn class(&self) -> Class {
@@ -35,6 +36,15 @@ impl Error {
     pub fn orphan(&self) -> Option<u32> {
         match self {
             Error::Exec(exec::Error::OrphanEntry(i)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// Returns the holder of the heap a row its writes keep is absent from, if the failure is
+    /// one not yet mapped.
+    pub fn absent(&self) -> Option<Holder> {
+        match self {
+            Error::Corrupt(Rot::Catalog(r)) => r.absent_from(),
             _ => None,
         }
     }
@@ -100,7 +110,8 @@ impl Broken {
             | Broken::Unadmitted { .. }
             | Broken::NoDirectory
             | Broken::Unencodable(_)
-            | Broken::KeptTooLarge { .. } => Class::Checker,
+            | Broken::KeptTooLarge { .. }
+            | Broken::Undispatched(_) => Class::Checker,
         }
     }
 }

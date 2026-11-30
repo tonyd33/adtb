@@ -129,6 +129,11 @@ impl<R: Runtime> Entered<'_, R> {
                         if !matches!(c.command, adtb_lang::check::Command::Verify(_)) {
                             self.db.admit_database()?;
                         }
+                        if let adtb_lang::check::Command::PrintSchema = c.command {
+                            let printed = self.printed_schema(p);
+                            ran.push((at, printed.map_err(|e| Halt::Refused(Refusal::own(e)))?));
+                            continue;
+                        }
                         let c = (&c.command, at);
                         let bounds = if nth == 0 {
                             bounds.clone()

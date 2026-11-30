@@ -22,7 +22,6 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 use crate::write::Unadmitted;
 
-use super::Rot;
 use super::admit::{self, Indexing};
 use super::codec::{Codec, MigrationRow};
 use super::grants::{Dormant, Grantees};
@@ -36,7 +35,7 @@ use super::{
     Broken, Built, CatCtorId, CatRelId, Catalog, Change, Checked, Data, ElementTexts, Error, Hash,
     Migrating, Readers, Snapshot, change, ctor_count, ctor_id, ctor_index, ctor_relations,
     delete_keyed, element_types, heap_root, index_ctors, index_keys, indexes, layout, moved, oplog,
-    owner, pending, planned, refusal, rel_id, relation, row_key, row_type, rows, steps,
+    owner, pending, planned, read, refusal, rel_id, relation, row_key, row_type, rows, steps,
 };
 
 impl Catalog {
@@ -742,7 +741,8 @@ impl Catalog {
                 return Ok(*row.hash());
             }
         }
-        Err(Rot::NoMigration(self.source.version()).into())
+        let heap = self.heap(codec.relation(), 0);
+        Err(read::no_migration(self.schema(), heap, self.source.version()).into())
     }
 }
 

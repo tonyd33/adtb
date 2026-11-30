@@ -1,0 +1,27 @@
+# An open that reads the hash of a version no row of catalog::migrations holds, to apply the next
+# migration or to check a bundle's pin, is refused as corrupt, naming the version, and marks
+# nothing.
+use catalog-running
+
+restamp migration 1 none
+
+migrate refused Corrupt { detail: "missing migration 1" }
+  module auth
+  add type Note = { id: Key notes, text: Text }
+  add relation notes : Note key id generate sequence
+
+reopen
+
+probe marks
+----
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query names () -> Set Text = from u in users select u.name
+
+reopen refused Corrupt { detail: "missing migration 1" }
+
+reopen
+
+probe marks
+----
