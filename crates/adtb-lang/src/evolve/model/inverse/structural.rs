@@ -611,34 +611,12 @@ impl Cx<'_> {
                 if schema.ty(def).ctors().len() > names.len() {
                     let key = self.named_now(after, &m, t, Some(first), f);
                     let id = after.field_key_id(&m, t, Some(first), f);
-                    let Some(fill) = self.fill_for(at.fills(), after, id) else {
-                        let moved: Vec<Option<u64>> =
-                            names.iter().map(|c| after.ctor_key_id(&m, t, c)).collect();
-                        let ty = before.field_owner(&m, t, None);
-                        let mut others: Vec<(u64, &str)> = self
-                            .src
-                            .ids
-                            .iter()
-                            .filter(|(k, id)| {
-                                k.kind() == KeyKind::Ctor
-                                    && Some(k.owner()) == ty.as_ref()
-                                    && !moved.contains(&Some(**id))
-                            })
-                            .filter_map(|(k, id)| Some((*id, k.name()?)))
-                            .collect();
-                        others.sort_unstable();
-                        let arms: Vec<String> = others
-                            .iter()
-                            .map(|(_, name)| {
-                                let bound = name.to_lowercase().chars().next().unwrap_or('x');
-                                format!("{name} {bound} -> e")
-                            })
-                            .collect();
-                        return self.err(format!(
-                            "the inverse of moving `{}` down needs a fill: `fill {key} = match | {}`",
-                            path_text(path),
-                            arms.join(" | ")
-                        ));
+                    let fill = self.fill_for((at.fills(), after, id), at.of(), || {
+                        self.move_down_unfilled((before, after), (&m, t), &names, path, &key)
+                    });
+                    let fill = match fill {
+                        Ok(fill) => fill,
+                        Err(unfilled) => return Ok(unfilled),
                     };
                     op.push(" fill ");
                     op.push(fill);
@@ -659,6 +637,54 @@ impl Cx<'_> {
             }
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// Returns the objects whose drop by a later migration refuses the revert of moving header
+    /// field `path` of type `t` of module `m` down to constructors `names`, given no fill: the
+    /// type and each of its constructors, with the refusal naming the fill `key` it needs.
+    fn move_down_unfilled(
+        &self,
+        (before, after): (&Source, &Source),
+        (m, t): (&str, &str),
+        names: &[String],
+        path: &ast::FieldPath,
+        key: &str,
+    ) -> (Vec<u64>, String) {
+        let moved: Vec<Option<u64>> = names.iter().map(|c| after.ctor_key_id(m, t, c)).collect();
+        let ty = before.field_owner(m, t, None);
+        let mut others: Vec<(u64, &str)> = self
+            .src
+            .ids
+            .iter()
+            .filter(|(k, id)| {
+                k.kind() == KeyKind::Ctor
+                    && Some(k.owner()) == ty.as_ref()
+                    && !moved.contains(&Some(**id))
+            })
+            .filter_map(|(k, id)| Some((*id, k.name()?)))
+            .collect();
+        others.sort_unstable();
+        let arms: Vec<String> = others
+            .iter()
+            .map(|(_, name)| {
+                let bound = name.to_lowercase().chars().next().unwrap_or('x');
+                format!("{name} {bound} -> e")
+            })
+            .collect();
+        let why = format!(
+            "the inverse of moving `{}` down needs a fill: `fill {key} = match | {}`",
+            path_text(path),
+            arms.join(" | ")
+        );
+        let ty = match ty {
+            Some(Owner::Object(_, id)) => Some(id),
+            _ => None,
+        };
+        let owner = (ty.into_iter())
+            .chain(moved.into_iter().flatten())
+            .chain(others.iter().map(|(id, _)| *id))
+            .collect();
+        (owner, why)
     }
 
     /// Returns the inverse of adding a constructor to type `ty`: removing it, and setting the type

@@ -1,0 +1,27 @@
+# A revert of a move down, given no fill, whose constructor a later split replaced is refused
+# naming that constructor, not asking for a fill over it.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts, h: Text } = A { m: Text } | B
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { h: "a", m: "b" }
+
+migrate
+  module ts
+  move field T.h to T.(A)
+
+migrate
+  module ts
+  split constructor T.A into E { h: Text, m: Text }
+    by match
+      | A c -> E { h: c.h, m: c.m }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the inverse of `move field T.h to T.(A)` names a constructor a later migration dropped" } } }
+  module ts
+  revert 0002

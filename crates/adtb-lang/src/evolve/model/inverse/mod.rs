@@ -658,11 +658,24 @@ impl Cx<'_> {
     }
 
     /// Returns the text of the first fill not yet taken whose path names field `id` of `src`,
-    /// taking it.
+    /// taking it, else the one step [`Inverse::Unfilled`] of operator text `of` with the objects and
+    /// refusal `unfilled` returns.
     ///
     /// A path names the field by its key in the source the revert applies to: the field's own
     /// key there while it holds `id`, else its key in `src`.
-    pub(super) fn fill_for(&self, fills: &Fills, src: &Source, id: Option<u64>) -> Option<Written> {
+    pub(super) fn fill_for(
+        &self,
+        (fills, src, id): (&Fills, &Source, Option<u64>),
+        of: String,
+        unfilled: impl FnOnce() -> (Vec<u64>, String),
+    ) -> Result<Written, Vec<Inverse>> {
+        self.taken_fill(fills, src, id).ok_or_else(|| {
+            let (owner, why) = unfilled();
+            vec![Inverse::Unfilled { owner, why, of }]
+        })
+    }
+
+    fn taken_fill(&self, fills: &Fills, src: &Source, id: Option<u64>) -> Option<Written> {
         let key_in = |s: &Source| {
             s.ids
                 .iter()

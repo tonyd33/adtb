@@ -1,0 +1,28 @@
+# A revert of a migration that adds a type, moves its header field down and drops it again builds
+# no inverse of the move, so it asks for no fill.
+seed 5
+
+migrate
+  module app
+  add module app
+  add type O = { id: Key os, n: I64 }
+  add relation os : O key id generate sequence
+
+migrate
+  module app
+  add type T { id: Key r, h: I64 } = A { a: I64 } | B
+  add relation r : T key id generate sequence
+  move field T.h to T.(A)
+  drop relation r
+  drop type T
+
+reopen
+
+migrate
+  module app
+  revert 0002
+
+query
+  count(o for o in os)
+----
+0
