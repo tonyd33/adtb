@@ -216,8 +216,22 @@ impl Checker<'_> {
 /// A checked registered transaction: its term, a `Lam` over its parameters of a `Transact`.
 #[derive(Debug)]
 pub struct Txn {
-    pub terms: Terms,
-    pub term: Tm,
+    terms: Terms,
+    term: Tm,
+}
+
+impl Txn {
+    pub fn source(&self) -> Source<'_> {
+        Source::new(&self.terms, self.term)
+    }
+
+    pub fn terms(&self) -> &Terms {
+        &self.terms
+    }
+
+    pub fn term(&self) -> Tm {
+        self.term
+    }
 }
 
 /// Type checks a registered transaction of a bundle that reads `module`, against `program`, the checked `schema`.

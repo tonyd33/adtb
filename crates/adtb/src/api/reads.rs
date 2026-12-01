@@ -7,25 +7,21 @@
 
 use std::collections::BTreeSet;
 
-use adtb_lang::check::Compiled;
-use adtb_lang::kernel::{Kind, Search, Terms, Tm, Var};
+use adtb_lang::check::{Compiled, Source};
+use adtb_lang::kernel::{Kind, Terms, Tm, Var};
+use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
-use adtb_lang::types::{CtorSet, FnId, RelId, Ty, TypeId};
+use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{Read, Reader};
 
-/// The reads and writes of some terms over one schema: the whole rows normal forms use and what
-/// they write, and what checked terms read by occurrence as written.
+/// The reads and writes of some terms over one schema: what checked terms read by occurrence as
+/// written, and the whole rows normal forms use and what they write.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Reads {
-    whole: BTreeSet<RelId>,
-    references: BTreeSet<(RelId, Option<CtorSet>)>,
-    /// The fields read by access, by the type of the row read.
-    fields: BTreeSet<(TypeId, String)>,
+    source: ReadSet,
     /// The types of the rows used whole: returned, compared or passed on.
     rows: BTreeSet<TypeId>,
-    /// The relations whose rows are reached at all.
-    reached: BTreeSet<RelId>,
     writes: BTreeSet<(RelId, u32)>,
 }
 
@@ -48,130 +44,11 @@ impl Reads {
         }
     }
 
-    /// Add what the term `root` of `terms`, as written, reads by occurrence, and what the functions
-    /// of the program of `compiled` it calls read.
-    ///
-    /// Preconditions: `root` is not normalised.
-    pub(super) fn add_source(&mut self, compiled: &Compiled, terms: &Terms, root: Tm) {
+    /// Add what `src` reads by occurrence, through the functions of the program of `compiled` it
+    /// calls.
+    pub(super) fn add_source(&mut self, compiled: &Compiled, src: Source<'_>) {
         let (schema, program) = (compiled.committed(), compiled.program());
-        let mut calls = self.occurrences(schema, terms, root);
-        let mut followed = BTreeSet::new();
-        while let Some(f) = calls.pop_first() {
-            if followed.insert(f)
-                && let Some(Some(body)) = program.functions.get(f.0 as usize)
-            {
-                calls.extend(self.occurrences(schema, &program.terms, *body));
-            }
-        }
-    }
-
-    /// Record the reads of every term under `root`. Returns the functions they call.
-    fn occurrences(&mut self, schema: &CommittedSchema, terms: &Terms, root: Tm) -> BTreeSet<FnId> {
-        let mut calls = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![root];
-        while let Some(t) = stack.pop() {
-            if seen.insert(t) {
-                self.reads_of(schema, terms, t, &mut calls);
-                stack.extend(terms.children(t));
-            }
-        }
-        calls
-    }
-
-    /// Record the reads `t` makes itself and add the function it calls to `calls`.
-    fn reads_of(
-        &mut self,
-        schema: &CommittedSchema,
-        terms: &Terms,
-        t: Tm,
-        calls: &mut BTreeSet<FnId>,
-    ) {
-        match terms.kind(t) {
-            Kind::Rel(r, set) | Kind::Transition(_, r, set) => {
-                self.reached.insert(*r);
-                if set.as_ref().is_none_or(|s| covers(schema, *r, s)) {
-                    self.whole.insert(*r);
-                }
-            }
-            Kind::Deref { key, admits, .. } => {
-                if let Ty::Key { rel, .. } = terms.ty(*key) {
-                    let rel = &schema.declared(*rel);
-                    self.reached.insert(*rel);
-                    let admits = admits.clone().filter(|s| !covers(schema, *rel, s));
-                    self.references.insert((*rel, admits));
-                }
-            }
-            Kind::Field(x, name) if !terms.is_transport(t) => {
-                if let Some(read) = stored_field(terms, *x, name) {
-                    self.fields.insert(read);
-                }
-            }
-            Kind::Upsert {
-                rel: r,
-                old,
-                otherwise,
-                ..
-            } => {
-                self.reached.insert(*r);
-                if names_row(terms, *otherwise, *old) {
-                    self.whole.insert(*r);
-                }
-            }
-            Kind::LetBang(v, write, body) => {
-                if let Some(r) = keeping_upsert(terms, *write)
-                    && names_row(terms, *body, *v)
-                {
-                    self.whole.insert(r);
-                }
-            }
-            Kind::Call { func, .. } => {
-                calls.insert(*func);
-            }
-            Kind::Var(..)
-            | Kind::Const(..)
-            | Kind::Prim(..)
-            | Kind::Record(..)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Caller
-            | Kind::Key(..)
-            | Kind::KeyOf(..)
-            | Kind::Tag(..)
-            | Kind::Try(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(..)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(..)
-            | Kind::Exists(..)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(..)
-            | Kind::At { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(..)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Insert(..)
-            | Kind::Delete(..)
-            | Kind::Replace(..)
-            | Kind::Rejects { .. }
-            | Kind::Par(..)
-            | Kind::Fail(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => {}
-        }
+        self.source.union(reads::of(schema, program, src));
     }
 
     /// Record the writes `t` makes itself.
@@ -265,11 +142,12 @@ impl Reads {
             format!("{}::{}", schema.module(rel.module).name, rel.name)
         };
         let mut reads: Vec<Read> = self
-            .whole
+            .source
+            .whole()
             .iter()
             .map(|&r| Read::Relation(qualified(r)))
             .collect();
-        for (r, ctors) in &self.references {
+        for (r, ctors) in self.source.references() {
             let set = ctors.as_ref().and_then(|cs| {
                 schema
                     .relation(*r)
@@ -283,12 +161,13 @@ impl Reads {
                 set,
             });
         }
-        for &r in &self.reached {
+        for &r in self.source.reached() {
             let def = schema.relation(r).elem_def;
             let names: BTreeSet<&str> = if self.rows.contains(&def) {
                 field_names(schema, def)
             } else {
-                self.fields
+                self.source
+                    .fields()
                     .iter()
                     .filter(|(d, n)| *d == def && field_names(schema, def).contains(n.as_str()))
                     .map(|(_, n)| n.as_str())
@@ -318,115 +197,6 @@ impl Reads {
             writes,
         }
     }
-}
-
-/// Returns the field of a stored row that the access of field `name` of `base` reads, by the
-/// row's type: the field of `base`'s type, or, when `base` builds a value, the field its
-/// argument for `name` copies through `with`. Returns `None` for an argument the expression
-/// builds itself, whose reads are its own terms'.
-fn stored_field(terms: &Terms, mut base: Tm, name: &str) -> Option<(TypeId, String)> {
-    let mut name = name.to_owned();
-    while let Kind::Ctor { fields, .. } | Kind::Record(fields) = terms.kind(base) {
-        let Some(&(_, arg)) = fields.iter().find(|(f, _)| *f == name) else {
-            break;
-        };
-        if let Kind::Field(row, copied) = terms.kind(arg)
-            && terms.is_transport(arg)
-        {
-            (base, name) = (*row, copied.clone());
-        } else if copies(terms, arg) {
-            break;
-        } else {
-            return None;
-        }
-    }
-    let Ty::Data { def, .. } = terms.ty(base) else {
-        return None;
-    };
-    Some((*def, name))
-}
-
-/// Returns whether `t` holds a field `with` copies.
-fn copies(terms: &Terms, t: Tm) -> bool {
-    terms.search(t, |s| {
-        if terms.is_transport(s) {
-            Search::Found
-        } else {
-            Search::Into(terms.children(s))
-        }
-    })
-}
-
-/// Returns the relation of the upsert `t` when its conflict branch can leave the stored row in its
-/// result.
-fn keeping_upsert(terms: &Terms, t: Tm) -> Option<RelId> {
-    match terms.kind(t) {
-        Kind::Rejects { insert, .. } => keeping_upsert(terms, *insert),
-        Kind::Upsert {
-            rel,
-            old,
-            otherwise,
-            ..
-        } => (!terms.replaces(*otherwise, *old)).then_some(*rel),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::If(..)
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(..)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(..)
-        | Kind::Try(..)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Singleton(..)
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(..)
-        | Kind::Exists(..)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(..)
-        | Kind::At { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Insert(..)
-        | Kind::Delete(..)
-        | Kind::Replace(..)
-        | Kind::Par(..)
-        | Kind::Fail(..)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
-    }
-}
-
-/// Returns whether `t` names `row` anywhere.
-fn names_row(terms: &Terms, t: Tm, row: Var) -> bool {
-    terms.search(t, |s| {
-        if matches!(terms.kind(s), Kind::Var(v) if *v == row) {
-            Search::Found
-        } else {
-            Search::Into(terms.children(s))
-        }
-    })
 }
 
 /// Returns each child of `t` with whether its position passes a row on without reading it: a
@@ -561,11 +331,6 @@ fn element(ty: &Ty) -> Option<&Ty> {
 fn ctor_count(schema: &Schema, r: RelId) -> u32 {
     let n = schema.ty(schema.relation(r).elem_def).ctors().len();
     u32::try_from(n).expect("a sum has fewer than 2^32 constructors")
-}
-
-/// Returns whether `set` holds every constructor of `r`.
-fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
-    (0..ctor_count(schema, r)).all(|c| set.contains(&c))
 }
 
 fn same(a: &[u32], b: &[u32]) -> bool {

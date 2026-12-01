@@ -214,8 +214,7 @@
 "crates/adtb-heap/src/verify/mod.rs" = 14
 "crates/adtb-lang/src/ast.rs" = 163
 "crates/adtb-lang/src/check/adhoc.rs" = 3
-"crates/adtb-lang/src/check/mod.rs" = 25
-"crates/adtb-lang/src/check/txn.rs" = 2
+"crates/adtb-lang/src/check/mod.rs" = 23
 "crates/adtb-lang/src/collation.rs" = 7
 "crates/adtb-lang/src/evolve/grant.rs" = 20
 "crates/adtb-lang/src/evolve/keep.rs" = 1

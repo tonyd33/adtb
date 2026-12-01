@@ -308,7 +308,7 @@ fn txn_over(extra: &str, text: &str) -> Result<(Committed, Txn), String> {
     let program = check_schema(&s).expect("the schema checks");
     match check_txn(&program, module, &t) {
         Ok(t) => {
-            assert_one_binding_site("checked", &t.terms, &[t.term]);
+            assert_one_binding_site("checked", t.terms(), &[t.term()]);
             let n = crate::norm::txn(&program, &t).unwrap_or_else(|e| panic!("normalises: {e:?}"));
             assert_one_binding_site("normalised", n.terms(), &[n.body()]);
             Ok((s, t))

@@ -132,6 +132,18 @@ pub struct Program {
 }
 
 impl Program {
+    /// Returns the body of function `f`; `None` for a Wasm or host function.
+    ///
+    /// Preconditions:
+    /// - `f` names a function of the schema this program was checked against; panics otherwise.
+    pub fn function_source(&self, f: FnId) -> Option<Source<'_>> {
+        let body = self
+            .functions
+            .get(f.0 as usize)
+            .unwrap_or_else(|| panic!("{f:?} names no function of this program"));
+        body.map(|body| Source::new(&self.terms, body))
+    }
+
     /// Returns each user-defined aggregate's init, step, merge and finish bodies; `None` for one
     /// that did not check.
     pub fn aggregate_parts(&self) -> impl Iterator<Item = Option<[Tm; 4]>> + '_ {
@@ -777,8 +789,43 @@ fn checked_items(
 /// A checked registered query: its term, a `Lam` over its parameters.
 #[derive(Debug)]
 pub struct Query {
-    pub terms: Terms,
-    pub term: Tm,
+    terms: Terms,
+    term: Tm,
+}
+
+impl Query {
+    pub fn source(&self) -> Source<'_> {
+        Source::new(&self.terms, self.term)
+    }
+
+    pub fn terms(&self) -> &Terms {
+        &self.terms
+    }
+
+    pub fn term(&self) -> Tm {
+        self.term
+    }
+}
+
+/// A term the checker returned, not normalised.
+#[derive(Clone, Copy, Debug)]
+pub struct Source<'a> {
+    terms: &'a Terms,
+    root: Tm,
+}
+
+impl<'a> Source<'a> {
+    fn new(terms: &'a Terms, root: Tm) -> Self {
+        Source { terms, root }
+    }
+
+    pub(crate) fn terms(self) -> &'a Terms {
+        self.terms
+    }
+
+    pub(crate) fn root(self) -> Tm {
+        self.root
+    }
 }
 
 /// Type checks a registered query of a bundle that reads `module`, against `program`, the checked `schema`.

@@ -211,6 +211,41 @@ contract. Consumers use the requirement provider rather than derive permissions
 from executor terms or reader invalidation metadata. Directly imported schema
 functions require the separate call and definer policy of their adapter.
 
+### 1.2 Read sets
+
+`reads::of(schema, program, source)` returns the read set of a checked
+term as written. A `Source` comes only from `Query::source`,
+`Txn::source` and `Program::function_source(f)`; no crate outside
+`adtb-lang` can build a `Query`, a `Txn` or a `Program`, so a
+`Source` it receives never holds a normalised term.
+
+Preconditions:
+
+- `source` and `program` are checked against `schema`.
+- `program` is the one `source` was checked against; the caller holds
+  this, and nothing checks it.
+
+Postconditions:
+
+- Every schema function the term calls through `Call`, directly or
+  through another such function's body, is read as written too; a Wasm
+  or host function has no body and adds nothing. Calls
+  inside a user aggregate's init, step, merge and finish are not
+  followed, and those parts' reads are not counted.
+- `whole` holds each relation the term ranges over, or a transition of,
+  with every constructor; each relation an upsert's conflict branch
+  names the stored row of; and the relation of an upsert bound by
+  `let!` whose conflict branch can leave the stored row in its result,
+  when the `let!` body names the binding.
+- `references` holds each relation a reference is followed into, with
+  the constructors it admits, `None` when it admits every one.
+- `fields` holds each field read by access, by the type of the row read
+  and the field's name; a field `with` carries unchanged is no access,
+  and an access of a value the term builds reads the field the value
+  copies through `with`, else nothing of a stored row.
+- `reached` holds each relation the term ranges over or reads a
+  transition of, follows a reference into, or upserts.
+
 ## 2. Variables and sharing
 
 A `Var` is an index into its arena's `vars`, each with a name and a

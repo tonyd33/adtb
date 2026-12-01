@@ -61,14 +61,14 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
     for c in calls {
         let mut e = match c.item {
             Item::Fn(f, id) => {
-                if let Some(Some(body)) = program.functions.get(id.0 as usize) {
-                    source_reads.add_source(compiled, &program.terms, *body);
+                if let Some(body) = program.function_source(id) {
+                    source_reads.add_source(compiled, body);
                 }
                 imported(compiled, f, id)?
             }
             Item::Query(q, checked) => {
-                source_reads.add_source(compiled, &checked.terms, checked.term);
-                registered_valid(schema, &checked.terms, checked.term)?;
+                source_reads.add_source(compiled, checked.source());
+                registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
@@ -77,8 +77,8 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 e
             }
             Item::Txn(t, checked) => {
-                source_reads.add_source(compiled, &checked.terms, checked.term);
-                registered_valid(schema, &checked.terms, checked.term)?;
+                source_reads.add_source(compiled, checked.source());
+                registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;

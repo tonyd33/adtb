@@ -424,7 +424,7 @@ pub fn calls<'a>(
                     diag
                 })?;
                 let names = q.params.iter().map(|p| p.name.text.clone()).collect();
-                let ty = checked.terms.ty(checked.term);
+                let ty = checked.terms().ty(checked.term());
                 calls.push(Call {
                     signature: declared(&q.name.text, CallKind::Query, names, ty),
                     item: Item::Query(q, checked),
@@ -440,7 +440,7 @@ pub fn calls<'a>(
                     diag
                 })?;
                 let names = t.params.iter().map(|p| p.name.text.clone()).collect();
-                let ty = checked.terms.ty(checked.term);
+                let ty = checked.terms().ty(checked.term());
                 calls.push(Call {
                     signature: declared(&t.name.text, CallKind::Txn, names, ty),
                     item: Item::Txn(t, checked),

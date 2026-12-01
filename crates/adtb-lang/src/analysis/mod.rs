@@ -238,10 +238,10 @@ fn judged(
 /// Normalise a checked registered query and apply the acceptance rules over its normal form.
 pub(crate) fn query_diag(c: &Compiled<impl AsSchema>, q: &Query, span: Span) -> Result<(), Diag> {
     let schema = c.schema();
-    system::program(c, &q.terms, [q.term], span)?;
-    judged(schema, &Judge::new(c), RootKind::Query, &q.terms, q.term)
+    system::program(c, q.terms(), [q.term()], span)?;
+    judged(schema, &Judge::new(c), RootKind::Query, q.terms(), q.term())
         .map_err(|m| Diag::new(span, m))?;
-    let n = norm::registered(c, &q.terms, q.term, RootKind::Query)
+    let n = norm::registered(c, q.terms(), q.term(), RootKind::Query)
         .map_err(|e| diag(schema, span, e))?;
     accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))
 }
@@ -249,10 +249,10 @@ pub(crate) fn query_diag(c: &Compiled<impl AsSchema>, q: &Query, span: Span) -> 
 /// Normalise a checked registered transaction and apply the acceptance rules over its normal form.
 pub(crate) fn txn_diag(c: &Compiled<impl AsSchema>, t: &Txn, span: Span) -> Result<(), Diag> {
     let schema = c.schema();
-    system::program(c, &t.terms, [t.term], span)?;
-    judged(schema, &Judge::new(c), RootKind::Query, &t.terms, t.term)
+    system::program(c, t.terms(), [t.term()], span)?;
+    judged(schema, &Judge::new(c), RootKind::Query, t.terms(), t.term())
         .map_err(|m| Diag::new(span, m))?;
-    let n = norm::registered(c, &t.terms, t.term, RootKind::Query)
+    let n = norm::registered(c, t.terms(), t.term(), RootKind::Query)
         .map_err(|e| diag(schema, span, e))?;
     accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))
 }

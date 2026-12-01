@@ -391,7 +391,7 @@ impl Fixture {
         let mut supply = std::mem::take(&mut self.supply);
         let out = self
             .interp()
-            .run_call(&txn.terms, txn.term, args, &mut supply);
+            .run_call(txn.terms(), txn.term(), args, &mut supply);
         self.supply = supply;
         assert_eq!(out, normal_out, "`{decl}` and its normal form agree");
         if let Ok(o) = &out {
@@ -432,7 +432,7 @@ impl Fixture {
         let module = self.schema().module_named("app").expect("the module");
         let query = check_query(&self.compiled, module, q)
             .unwrap_or_else(|d| panic!("`{decl}` does not check: {}", d.message));
-        self.interp().apply(&query.terms, query.term, args)
+        self.interp().apply(query.terms(), query.term(), args)
     }
 
     /// Returns the one element of the set `text` denotes.

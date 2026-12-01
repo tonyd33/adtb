@@ -180,7 +180,7 @@ impl Model {
             RootKind::Fill,
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
-        let query = crate::norm::registered(&compiled, &q.terms, q.term, RootKind::Query)
+        let query = crate::norm::registered(&compiled, q.terms(), q.term(), RootKind::Query)
             .map_err(|e| Fail::Broken(format!("a fill does not normalise: {e:?}")))?;
         let schema = schema.clone();
         Ok((RowFn { schema, query }, text))

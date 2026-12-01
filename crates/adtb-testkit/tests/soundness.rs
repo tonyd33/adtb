@@ -286,14 +286,14 @@ fn call_query(
     let Ok(checked) = check_query(fx.compiled(), module, q) else {
         return;
     };
-    let ty = checked.terms.ty(checked.term);
+    let ty = checked.terms().ty(checked.term());
     let Some((args, result)) = draw_args(fx.schema(), ty, q.params.len(), rng) else {
         return;
     };
     let name = format!("{at}: query {}", q.name.text);
     let got = Interpreter::new(fx.schema(), fx.program(), &fx.db)
         .with_fix_limit(FIX_ROUNDS)
-        .apply(&checked.terms, checked.term, args);
+        .apply(checked.terms(), checked.term(), args);
     match got {
         Ok(v) => {
             out.judged += 1;
@@ -319,7 +319,7 @@ fn call_txn(
     let Ok(checked) = check_txn(fx.compiled(), module, t) else {
         return;
     };
-    let ty = checked.terms.ty(checked.term);
+    let ty = checked.terms().ty(checked.term());
     let Some((args, result)) = draw_args(fx.schema(), ty, t.params.len(), rng) else {
         return;
     };
@@ -332,7 +332,12 @@ fn call_txn(
     };
     let got = Interpreter::new(fx.schema(), fx.program(), &fx.db)
         .with_fix_limit(FIX_ROUNDS)
-        .run_call(&checked.terms, checked.term, args, &mut fx.supply.clone());
+        .run_call(
+            checked.terms(),
+            checked.term(),
+            args,
+            &mut fx.supply.clone(),
+        );
     match got {
         Ok(o) => run.judge(&name, &result, &fx.db, &o, out),
         Err(a) => internal(&name, &a, out),

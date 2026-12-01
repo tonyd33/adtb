@@ -222,7 +222,7 @@ pub fn query_as(
     q: &Query,
     kind: RootKind,
 ) -> Result<NormalQuery, Error> {
-    registered(c, &q.terms, q.term, kind)
+    registered(c, q.terms(), q.term(), kind)
 }
 
 /// Normalise a checked registered transaction, inlining the functions of `p`.
@@ -232,7 +232,7 @@ pub fn txn(c: &Compiled<impl AsSchema>, t: &Txn) -> Result<NormalQuery, Error> {
 
 /// Normalise a checked registered transaction as [`txn`] does, as a root of `kind`.
 pub fn txn_as(c: &Compiled<impl AsSchema>, t: &Txn, kind: RootKind) -> Result<NormalQuery, Error> {
-    registered(c, &t.terms, t.term, kind)
+    registered(c, t.terms(), t.term(), kind)
 }
 
 pub(crate) fn registered(
