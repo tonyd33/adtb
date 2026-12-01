@@ -39,6 +39,11 @@ impl Granted {
         Some(format!("{word} {}", self.text(names, false)?))
     }
 
+    /// Returns [`Granted::revoked`] in the current names of `schema`.
+    pub fn revoked_in(&self, schema: &Schema) -> Option<String> {
+        self.revoked(&SchemaNames(schema))
+    }
+
     /// Returns the target text in `names`; with `whole`, a frozen field list and a retag's
     /// `except` pairs are written too.
     fn text(&self, names: &dyn GrantNames, whole: bool) -> Option<String> {

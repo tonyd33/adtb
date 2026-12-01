@@ -50,6 +50,8 @@ pub enum Rot {
         field: &'static str,
     },
     UntaggedGrant(i64),
+    /// The `Deployment` grant row of this id holds a target its privilege does not read.
+    UnreadGrant(i64),
     KeptRow(Vec<Value>),
     /// Heap of this id is named by a transaction that applied no migration and is not the
     /// create's.
@@ -106,6 +108,7 @@ impl Rot {
             | Rot::CatalogRow { .. }
             | Rot::OutOfRange { .. }
             | Rot::UntaggedGrant(_)
+            | Rot::UnreadGrant(_)
             | Rot::KeptRow(_)
             | Rot::Unborn(_)
             | Rot::Nameless(_)
@@ -216,6 +219,12 @@ impl fmt::Display for Rot {
                 write!(f, "a row of {row} holds `{field}` outside its range")
             }
             Rot::UntaggedGrant(id) => write!(f, "grant row {id} records no grant of the log"),
+            Rot::UnreadGrant(id) => {
+                write!(
+                    f,
+                    "grant row {id} holds a target its privilege does not read"
+                )
+            }
             Rot::KeptRow(fields) => write!(f, "a kept row holds {}", listed(fields)),
             Rot::Twice(what) => write!(f, "two rows hold {what}"),
             Rot::Nameless(heap) => write!(f, "no roots row names heap {heap}"),

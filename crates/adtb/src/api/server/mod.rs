@@ -123,7 +123,7 @@ impl<R: Runtime> RoleAuthority<R> {
             let given: Vec<String> = grants
                 .iter()
                 .filter(|g| g.kind == GrantKind::Deployment && g.grantor == name)
-                .map(Grant::printed)
+                .map(|g| g.printed(e.schema()))
                 .collect();
             if !given.is_empty() {
                 return Err(Error::invalid(format!(
@@ -276,7 +276,7 @@ impl<R: Runtime> RoleAuthority<R> {
                         g.kind == GrantKind::Deployment
                             && g.grantee == statement.from.text
                             && (issuer == OWNER_ROLE || g.grantor == issuer)
-                            && revoke.matches(e.schema(), &calls, g.privilege, g.target.as_deref())
+                            && revoke.matches(&calls, g.privilege, g.target.as_ref())
                     })
                     .map(|g| g.id)
                     .collect();
@@ -415,7 +415,7 @@ fn orphans(
             gone.iter().any(|g| g.row().supports(schema, calls, &row))
                 && !left.iter().any(|g| g.row().keeps(schema, calls, &row))
         })
-        .map(|o| o.printed())
+        .map(|o| o.printed(schema))
         .collect()
 }
 

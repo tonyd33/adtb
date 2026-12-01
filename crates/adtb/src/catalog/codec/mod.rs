@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use adtb_lang::evolve::{DeployedGrant, GrantRow, Privilege};
+use adtb_lang::evolve::{DeployedGrant, GrantRow, LogGrant, Privilege, RowTarget};
 use adtb_lang::ids::{CatalogId, Stored, engine_ctor as k, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::schema::prelude::ctor;
@@ -13,10 +13,10 @@ use crate::exec::{self, Val};
 use crate::heap::FieldType;
 use crate::key::{F64, Scalar, Value};
 
-use super::Rot;
 use super::ids::{CatCtorId, EngineRel};
 use super::layout;
 use super::oplog::Hash;
+use super::{Broken, Error, Rot};
 
 mod encode;
 
@@ -747,24 +747,88 @@ impl RoleGrant {
         self.kind
     }
 
-    /// Returns the fields of the row that decide what its grant option supports.
-    pub fn row(&self) -> GrantRow<'_> {
+    pub fn grantee(&self) -> &str {
+        &self.grantee
+    }
+
+    pub fn grantor(&self) -> &str {
+        &self.grantor
+    }
+
+    pub fn privilege(&self) -> Privilege {
+        self.privilege
+    }
+
+    /// Returns the target text the row stores, as `catalog::grants` prints it.
+    pub fn printed_target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    pub fn grant_option(&self) -> bool {
+        self.grant_option
+    }
+
+    pub fn dormant(&self) -> bool {
+        self.dormant
+    }
+
+    /// Returns what the row is granted on: for a `Log` row, the privilege of the grant of `log`
+    /// that records it, or when no grant of `log` has a row, as after an open that tags none, the
+    /// grant whose row over `schema` this row is; for a `Deployment` row, its stored target read
+    /// over `schema`.
+    ///
+    /// Errors:
+    /// - [`Broken::UntaggedGrant`] when no grant of `log` records a `Log` row.
+    /// - [`Rot::UnreadGrant`] when a `Deployment` row's target does not read as its privilege's.
+    pub fn target(&self, schema: &Schema, log: &[LogGrant]) -> Result<Option<RowTarget>, Error> {
+        match self.kind {
+            GrantKind::Log => {
+                let untagged = log.iter().all(|g| g.row.is_none());
+                let records = |g: &LogGrant| {
+                    if !untagged {
+                        return g.row == Some(self.id);
+                    }
+                    g.role == self.grantee
+                        && g.privilege.privilege() == self.privilege
+                        && g.grant_option == self.grant_option
+                        && g.dormant == self.dormant
+                        && g.privilege.target_text(schema).as_deref() == self.target.as_deref()
+                };
+                log.iter()
+                    .find(|g| records(g))
+                    .map(|g| Some(RowTarget::Granted(g.privilege.clone())))
+                    .ok_or_else(|| Broken::UntaggedGrant(self.id).into())
+            }
+            GrantKind::Deployment => self
+                .target
+                .as_deref()
+                .map(|t| {
+                    RowTarget::deployed(schema, self.privilege, t)
+                        .ok_or_else(|| Rot::UnreadGrant(self.id).into())
+                })
+                .transpose(),
+        }
+    }
+
+    /// Returns the fields of the row that decide what its grant option supports, granted on
+    /// `target`.
+    pub fn row<'a>(&'a self, target: Option<&'a RowTarget>) -> GrantRow<'a> {
         GrantRow {
             grantor: &self.grantor,
             grantee: &self.grantee,
             privilege: self.privilege,
-            target: self.target.as_deref(),
+            target,
             grant_option: self.grant_option,
             dormant: self.dormant,
         }
     }
 
-    /// Returns what the row gives its grantee.
-    pub fn into_deployed(self) -> DeployedGrant {
+    /// Returns what the row gives its grantee, granted on `target`.
+    pub fn into_deployed(self, target: Option<RowTarget>) -> DeployedGrant {
         DeployedGrant {
             grantee: self.grantee,
             privilege: self.privilege,
-            target: self.target,
+            target,
             grant_option: self.grant_option,
             dormant: self.dormant,
         }

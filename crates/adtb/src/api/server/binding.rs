@@ -1,7 +1,7 @@
 use crate::api::entered::Enters;
 use std::sync::Arc;
 
-use adtb_lang::evolve::{Granted, Privilege, target_covers};
+use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
 use adtb_lang::types::Ty;
 
 use crate::catalog::codec::GrantKind;
@@ -89,17 +89,16 @@ pub(super) fn holds_call<R: Runtime>(
     role: &str,
     target: &Target<'_>,
 ) -> bool {
-    let call = format!("{}::{}", target.bundle, target.query);
+    let call = RowTarget::Bundle(format!("{}::{}", target.bundle, target.query));
     grants
         .iter()
         .filter(|g| g.grantee == role && g.privilege == Privilege::Call && !g.dormant)
         .any(|g| {
-            let row = g.target.as_deref();
+            let row = g.target.as_ref();
             match target.function {
                 Some(id) => {
                     g.kind == GrantKind::Log
-                        && row.and_then(|t| Granted::read_target(e.schema(), Privilege::Call, t))
-                            == Some(Granted::CallFn(id))
+                        && row == Some(&RowTarget::Granted(Granted::CallFn(id)))
                 }
                 None => {
                     g.kind == GrantKind::Deployment

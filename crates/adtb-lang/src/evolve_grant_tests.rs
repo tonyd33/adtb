@@ -1934,7 +1934,10 @@ fn a_carried_grant_is_revoked_by_the_text_it_prints() {
 fn a_target_covers_its_queries_and_the_same_or_fewer_constructors_and_fields() {
     let s = grants();
     let schema = s.schema().unwrap();
-    let covers = |p, a, b| target_covers(&schema, &NoCalls, p, Some(a), Some(b));
+    let covers = |p, a, b| {
+        let (a, b) = (stored(&schema, p, a), stored(&schema, p, b));
+        target_covers(&schema, &NoCalls, p, Some(&a), Some(&b))
+    };
     assert!(covers(Privilege::Call, "web-2.4", "web-2.4::q"));
     assert!(!covers(Privilege::Call, "web-2.4", "web-2.5::q"));
     assert!(!covers(
@@ -1974,7 +1977,7 @@ fn a_target_covers_its_queries_and_the_same_or_fewer_constructors_and_fields() {
         &NoCalls,
         Privilege::Call,
         None,
-        Some("web-2.4")
+        Some(call("web-2.4"))
     ));
 }
 
@@ -1990,7 +1993,7 @@ fn a_family_revoke_without_a_signature_matches_whatever_signature_the_row_record
         };
         deployment_revoke(&schema, text, &r.privileges[0])
             .expect("a deployment privilege")
-            .matches(&schema, &NoCalls, Privilege::Call, Some(row))
+            .matches(&NoCalls, Privilege::Call, Some(call(row)))
     };
     let row = "web::login_key at 41 (u: Key auth::users) -> Text";
     assert!(matches("revoke call web::login_key from app", row));
@@ -2063,7 +2066,13 @@ fn an_update_revoke_without_a_field_list_takes_every_frozen_set() {
 #[test]
 fn a_retag_target_covers_a_retag_between_fewer_constructors() {
     let schema = grants().schema().unwrap();
-    let covers = |a, b| target_covers(&schema, &NoCalls, Privilege::Retag, Some(a), Some(b));
+    let covers = |a, b| {
+        let (a, b) = (
+            stored(&schema, Privilege::Retag, a),
+            stored(&schema, Privilege::Retag, b),
+        );
+        target_covers(&schema, &NoCalls, Privilege::Retag, Some(&a), Some(&b))
+    };
     let whole = "auth::identities -> auth::identities";
     let part = "auth::identities.Google -> auth::identities.Apple";
     assert!(covers(whole, part));
@@ -2082,22 +2091,22 @@ fn an_option_closes_a_cycle_when_its_grantee_reaches_its_grantor() {
         dormant: false,
     };
     let closes = |rows: &[GrantRow<'_>], new| closes_option_cycle(&schema, &NoCalls, rows, new);
-    let held = edge("a", "b", Some("web-2.4"));
+    let held = edge("a", "b", Some(call("web-2.4")));
     assert!(closes(&[], edge("a", "a", None)));
-    assert!(closes(&[held], edge("b", "a", Some("web-2.4"))));
-    assert!(closes(&[held], edge("b", "a", Some("web-2.4::q"))));
-    assert!(!closes(&[held], edge("b", "a", Some("web-2.5"))));
-    assert!(!closes(&[held], edge("a", "c", Some("web-2.4"))));
+    assert!(closes(&[held], edge("b", "a", Some(call("web-2.4")))));
+    assert!(closes(&[held], edge("b", "a", Some(call("web-2.4::q")))));
+    assert!(!closes(&[held], edge("b", "a", Some(call("web-2.5")))));
+    assert!(!closes(&[held], edge("a", "c", Some(call("web-2.4")))));
     let no_option = GrantRow {
         grant_option: false,
         ..held
     };
-    assert!(!closes(&[no_option], edge("b", "a", Some("web-2.4"))));
+    assert!(!closes(&[no_option], edge("b", "a", Some(call("web-2.4")))));
     let dormant = GrantRow {
         dormant: true,
         ..held
     };
-    assert!(closes(&[dormant], edge("b", "a", Some("web-2.4"))));
+    assert!(closes(&[dormant], edge("b", "a", Some(call("web-2.4")))));
 }
 
 fn monitor_row<'a>(grantor: &'a str, grantee: &'a str) -> GrantRow<'a> {
@@ -2135,7 +2144,7 @@ fn an_option_supports_a_row_its_grantee_gave_of_the_same_privilege_on_a_covered_
     };
     assert!(!option.supports(&schema, &NoCalls, &other_privilege));
     let other_target = GrantRow {
-        target: Some("web-2.4"),
+        target: Some(call("web-2.4")),
         ..given
     };
     assert!(!option.supports(&schema, &NoCalls, &other_target));
@@ -2182,6 +2191,20 @@ fn a_retag_revoke_takes_its_except_pairs_in_any_order() {
         "module auth\nrevoke retag identities -> identities except (Apple -> Google, Google -> Apple) from ops",
     );
     assert_eq!(Vec::<String>::new(), rows(&s));
+}
+
+/// Returns the target of a stored row of `privilege` with target text `text`.
+fn stored(schema: &Schema, privilege: Privilege, text: &str) -> RowTarget {
+    RowTarget::deployed(schema, privilege, text).expect("the text reads as a stored target")
+}
+
+/// Returns the call target of a stored row with target text `text`, held for the test's life.
+fn call(text: &str) -> &'static RowTarget {
+    Box::leak(Box::new(if family_query(text).is_some() {
+        RowTarget::Family(text.to_owned())
+    } else {
+        RowTarget::Bundle(text.to_owned())
+    }))
 }
 
 /// Signatures read by the schema at the version each target writes, and one bundle's query.
@@ -2340,7 +2363,15 @@ fn a_family_target_covers_by_ids_and_counts_an_unread_one_as_supported_only() {
     let int = Ids::of(&schema, &[Ty::Base(Base::I64)], &Ty::Base(Base::Text));
     let calls = FamilyAt(vec![(1, schema.clone()), (2, schema.clone())], int);
     let family = "web::q at 1 (x: I64) -> Text";
-    let covers = |by, row| target_covers(&schema, &calls, Privilege::Call, Some(by), Some(row));
+    let covers = |by, row| {
+        target_covers(
+            &schema,
+            &calls,
+            Privilege::Call,
+            Some(call(by)),
+            Some(call(row)),
+        )
+    };
     assert!(covers(family, "web::q at 2 (y: I64) -> Text"));
     assert!(!covers(family, "web::q at 2 (x: Text) -> Text"));
     assert!(covers(family, "web-2.4::q"));
@@ -2355,7 +2386,7 @@ fn a_family_target_covers_by_ids_and_counts_an_unread_one_as_supported_only() {
         grantor,
         grantee,
         privilege: Privilege::Call,
-        target: Some(target),
+        target: Some(call(target)),
         grant_option: true,
         dormant: false,
     };
@@ -2374,7 +2405,7 @@ fn a_whole_bundle_row_is_a_known_shape_to_a_family_row() {
         grantor,
         grantee,
         privilege: Privilege::Call,
-        target: Some(target),
+        target: Some(call(target)),
         grant_option: true,
         dormant: false,
     };

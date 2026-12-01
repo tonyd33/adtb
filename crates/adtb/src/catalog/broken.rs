@@ -64,6 +64,8 @@ pub enum Broken {
     Unlogged(u64),
     /// A log grant names an object the schema lacks.
     GrantTarget(LogGrant),
+    /// The `Log` grant row of this id records no grant of the source.
+    UntaggedGrant(i64),
     /// A relation kept across a migration lacks an id for one of its constructors.
     KeptCtor(CatRelId, CatCtorId),
     /// The schema keeping pending drops has other relations than the version's.
@@ -192,6 +194,9 @@ impl fmt::Display for Broken {
             ),
             Broken::Unlogged(v) => write!(f, "a log stored by no row lacks version {v}"),
             Broken::GrantTarget(g) => write!(f, "a log grant names live objects: {g:?}"),
+            Broken::UntaggedGrant(id) => {
+                write!(f, "the `Log` grant row {id} records a grant of the log")
+            }
             Broken::KeptCtor(r, c) => write!(f, "relation {r} keeps constructor {c}"),
             Broken::PendingRelations => {
                 f.write_str("the schema keeping pending drops has the relations of the version")

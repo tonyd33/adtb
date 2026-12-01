@@ -166,8 +166,14 @@ Postconditions:
 - A `Log` row is `{ id, kind: Log, privilege, target: Some t, grantee,
   grantor: "owner", grant_option, dormant }`. `privilege` is `read`,
   `insert`, `update`, `delete`, `retag` or `call`; `t` is the grant's
-  target in its current names, which `Granted::read_target` reads
-  back to the same privilege over the same schema.
+  target printed in its current names. An open tags each grant of the
+  source with the id of the `Log` row equal to the row the grant
+  prints; a stored `Log` row equal to no grant's is damage. A reader
+  reads a `Log` row as the grant whose `LogGrant::row` is its id, or,
+  after an open that writes nothing and so tags no grant, as the grant
+  whose printed row it equals; a row no grant records is `Broken`. A `Deployment` row on a relation
+  stores its target as text, which a reader parses to the ids it names
+  in the schema it reads; a text that does not parse is damage.
 - `migrate` and `replay` first call `record_grants` when a grant of
   the source has no row. They then write, in the migration's
   transaction, a `Log` row for each grant the migration adds, update

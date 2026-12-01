@@ -174,9 +174,14 @@ fn dormant_and_other_target_grants_never_authorize_a_capability() {
         );
         replace_grant(&authority, "dormant", Val::bool(false));
         replace_grant(&authority, "target", Val::some(Val::text("web-1.0")));
-        denied(
-            authority.require(&session, Capability::Assert, false),
-            "role `web` lacks `assert`",
+        let unread = Error::Fatal {
+            reason: crate::FatalReason::Storage {
+                detail: "grant row 1 holds a target its privilege does not read".into(),
+            },
+        };
+        assert_eq!(
+            Err(unread),
+            authority.require(&session, Capability::Assert, false)
         );
         replace_grant(&authority, "target", Val::none());
         let module = db.schema().module_named("catalog").unwrap();
@@ -188,9 +193,14 @@ fn dormant_and_other_target_grants_never_authorize_a_capability() {
             "kind",
             Val::ctor(def.ctor_index("Log").unwrap(), Vec::new()),
         );
-        denied(
-            authority.require(&session, Capability::Assert, false),
-            "role `web` lacks `assert`",
+        let untagged = Error::Rejected {
+            reason: RejectReason::Internal {
+                what: "the `Log` grant row 1 records a grant of the log".into(),
+            },
+        };
+        assert_eq!(
+            Err(untagged),
+            authority.require(&session, Capability::Assert, false)
         );
         replace_grant(
             &authority,

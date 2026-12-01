@@ -56,7 +56,7 @@ use grant::HeldGrant;
 pub(crate) use grant::Statement;
 pub use grant::{
     Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
-    GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, Stated,
+    GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, RowTarget, Stated,
     closes_option_cycle, deployment_grant, deployment_revoke, family_query, target_covers,
 };
 pub use grant_text::GrantNames;

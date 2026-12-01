@@ -361,6 +361,11 @@ impl Stated {
         self.privilege.privilege()
     }
 
+    /// Returns the privilege it states, by catalog ids.
+    pub fn granted(&self) -> &Granted {
+        &self.privilege
+    }
+
     /// Returns whether the privilege names the relation of catalog id `relation`.
     pub fn names(&self, relation: u64) -> bool {
         match &self.privilege {
@@ -379,9 +384,9 @@ impl Stated {
         self.privilege.target_text(schema)
     }
 
-    /// Returns whether a revoke of this privilege matches `held`: the same privilege and target
-    /// text, except that a revoke writing no field list matches every frozen field set and a
-    /// retag revoke writing no `except` matches whatever pairs are excepted.
+    /// Returns whether a revoke of this privilege matches `held`: the same privilege on the same
+    /// catalog ids, except that a revoke writing no field list matches every frozen field set on
+    /// its target and a retag revoke writing no `except` matches whatever pairs are excepted.
     pub fn revokes(&self, held: &Granted) -> bool {
         match (&self.privilege, held) {
             (Granted::Read(a, _), Granted::Read(b, fs))
@@ -845,35 +850,33 @@ impl DeploymentRevoke {
         }
     }
 
-    /// Returns whether this revoke matches a row with privilege `privilege` and target `target`.
-    /// A target with a signature matches by its ids at its own version, or by its tokens when
-    /// `calls` cannot read one of the two.
+    /// Returns whether this revoke matches a row with privilege `privilege` and target `target`:
+    /// a relation target by its ids, widened as [`Stated::revokes`] states, a bundle target by its
+    /// bundle name, and a target with a signature by its ids at its own version, or by its tokens
+    /// when `calls` cannot read one of the two.
     pub fn matches(
         &self,
-        schema: &Schema,
         calls: &dyn CallSignatures,
         privilege: Privilege,
-        target: Option<&str>,
+        target: Option<&RowTarget>,
     ) -> bool {
         if privilege != self.privilege() {
             return false;
         }
         match (self, target) {
             (DeploymentRevoke::Capability(_), None) => true,
-            (DeploymentRevoke::Call(t), Some(row)) => t == row,
-            (DeploymentRevoke::Family(t), Some(row)) => {
-                row == t || family_query(row) == Some(t.as_str())
+            (DeploymentRevoke::Call(t), Some(RowTarget::Bundle(row))) => t == row,
+            (DeploymentRevoke::Family(t), Some(RowTarget::Family(row))) => {
+                family_query(row) == Some(t.as_str())
             }
-            (DeploymentRevoke::FamilyAt(q, t), Some(row)) => {
+            (DeploymentRevoke::FamilyAt(q, t), Some(RowTarget::Family(row))) => {
                 family_query(row) == Some(q.as_str())
                     && (lexed(t) == lexed(row)
                         || calls
                             .family(t)
                             .is_some_and(|ids| calls.family(row) == Some(ids)))
             }
-            (DeploymentRevoke::Relation(s), Some(row)) => {
-                Granted::read_target(schema, privilege, row).is_some_and(|held| s.revokes(&held))
-            }
+            (DeploymentRevoke::Relation(s), Some(RowTarget::Granted(held))) => s.revokes(held),
             _ => false,
         }
     }
@@ -886,22 +889,25 @@ pub fn family_query(target: &str) -> Option<&str> {
 
 /// Returns whether family target `by` covers call target `row`: a family row of its query or a
 /// bundle's query of its family, with equal ids. `None` when `calls` cannot read either.
-fn family_covers(calls: &dyn CallSignatures, by: &str, row: &str) -> Option<bool> {
+fn family_covers(calls: &dyn CallSignatures, by: &str, row: &RowTarget) -> Option<bool> {
     let query = family_query(by)?;
     let ids = |other: Option<Ids>| Some(calls.family(by)? == other?);
-    if family_query(row) == Some(query) {
-        return ids(calls.family(row));
+    match row {
+        RowTarget::Family(row) if family_query(row) == Some(query) => ids(calls.family(row)),
+        RowTarget::Bundle(row) => {
+            let Some((bundle, q)) = row.split_once("::") else {
+                return Some(false);
+            };
+            let Some((family, _)) = bundle.rsplit_once('-') else {
+                return Some(false);
+            };
+            if format!("{family}::{q}") == query {
+                return ids(calls.query(bundle, q));
+            }
+            Some(false)
+        }
+        _ => Some(false),
     }
-    let Some((bundle, q)) = row.split_once("::") else {
-        return Some(false);
-    };
-    let Some((family, _)) = bundle.rsplit_once('-') else {
-        return Some(false);
-    };
-    if format!("{family}::{q}") == query {
-        return ids(calls.query(bundle, q));
-    }
-    Some(false)
 }
 
 /// Returns whether whole bundle `bundle` declares the query of family target `family` with its
@@ -920,15 +926,15 @@ fn bundle_declares(calls: &dyn CallSignatures, family: &str, bundle: &str) -> bo
 }
 
 /// Returns whether a row of `privilege` on target `row` is one a row on target `by` covers: the
-/// same target text, a query of the bundle `by` names, the family query or a bundle's query of
-/// equal ids, or on a relation the same or fewer constructors and fields. A call target whose
-/// signature `calls` cannot read is not covered.
+/// same target, a query of the bundle `by` names, the family query or a bundle's query of equal
+/// ids, or on a relation the same or fewer constructors and fields. A call target whose signature
+/// `calls` cannot read is not covered.
 pub fn target_covers(
     schema: &Schema,
     calls: &dyn CallSignatures,
     privilege: Privilege,
-    by: Option<&str>,
-    row: Option<&str>,
+    by: Option<&RowTarget>,
+    row: Option<&RowTarget>,
 ) -> bool {
     covering(schema, calls, privilege, by, row).unwrap_or(false)
 }
@@ -937,34 +943,31 @@ fn covering(
     schema: &Schema,
     calls: &dyn CallSignatures,
     privilege: Privilege,
-    by: Option<&str>,
-    row: Option<&str>,
+    by: Option<&RowTarget>,
+    row: Option<&RowTarget>,
 ) -> Option<bool> {
     let (Some(by), Some(row)) = (by, row) else {
         return Some(by == row);
     };
-    if by == row {
-        return Some(true);
-    }
-    if privilege == Privilege::Call {
-        if row.strip_prefix(by).is_some_and(|q| q.starts_with("::")) {
-            return Some(true);
+    let (by, row) = match (by, row) {
+        (RowTarget::Bundle(b), RowTarget::Bundle(r)) => {
+            return Some(
+                b == r
+                    || r.strip_prefix(b.as_str())
+                        .is_some_and(|q| q.starts_with("::")),
+            );
         }
-        if family_query(by).is_some() {
-            return family_covers(calls, by, row);
+        (RowTarget::Family(f), row) if privilege == Privilege::Call => {
+            return family_covers(calls, f, row);
         }
-    }
-    let (Some(by), Some(row)) = (
-        Granted::read_target(schema, privilege, by),
-        Granted::read_target(schema, privilege, row),
-    ) else {
-        return Some(false);
+        (RowTarget::Granted(by), RowTarget::Granted(row)) => (by, row),
+        _ => return Some(false),
     };
     let within = |a: &GrantTarget, b: &GrantTarget| {
         a.relation == b.relation && b.ctors(schema).is_subset(&a.ctors(schema))
     };
     let fewer = |a: &GrantFields, b: &GrantFields| b.ids.iter().all(|x| a.ids.contains(x));
-    Some(match (&by, &row) {
+    Some(match (by, row) {
         (Granted::Read(a, x), Granted::Read(b, y))
         | (Granted::Update(a, x), Granted::Update(b, y)) => within(a, b) && fewer(x, y),
         (Granted::Insert(a), Granted::Insert(b)) | (Granted::Delete(a), Granted::Delete(b)) => {
@@ -973,6 +976,44 @@ fn covering(
         (Granted::Retag(a, b, _), Granted::Retag(x, y, _)) => within(a, x) && within(b, y),
         _ => by == row,
     })
+}
+
+/// What a row of `catalog::grants` is granted on. With its grantee, privilege and grantor it is
+/// the row's identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowTarget {
+    /// A relation grant or a `call fn`, by the catalog ids it names.
+    Granted(Granted),
+    /// A call grant on a bundle, `B`, or on one of its queries, `B::q`.
+    Bundle(String),
+    /// A call grant on a family's query with the signature it records, `FAMILY::q at v (...)`.
+    Family(String),
+}
+
+impl RowTarget {
+    /// Returns the target of a stored `Deployment` row of `privilege` whose target text is `text`:
+    /// a call target by its text, a relation target by the ids its text names in `schema`.
+    /// `None` for a capability, which takes no target, or a relation target `schema` does not
+    /// read.
+    pub fn deployed(schema: &Schema, privilege: Privilege, text: &str) -> Option<RowTarget> {
+        match privilege {
+            Privilege::Call if family_query(text).is_some() => {
+                Some(RowTarget::Family(text.to_owned()))
+            }
+            Privilege::Call => Some(RowTarget::Bundle(text.to_owned())),
+            Privilege::Capability(_) => None,
+            _ => Granted::read_target(schema, privilege, text).map(RowTarget::Granted),
+        }
+    }
+
+    /// Returns the target as `catalog::grants` prints it, a relation target in the current names
+    /// of `schema`; `None` when it names an object `schema` lacks.
+    pub fn text(&self, schema: &Schema) -> Option<String> {
+        match self {
+            RowTarget::Granted(g) => g.target_text(schema),
+            RowTarget::Bundle(t) | RowTarget::Family(t) => Some(t.clone()),
+        }
+    }
 }
 
 /// The role of the schema owner, the grantor of every operator grant.
@@ -984,7 +1025,7 @@ pub struct GrantRow<'a> {
     pub grantor: &'a str,
     pub grantee: &'a str,
     pub privilege: Privilege,
-    pub target: Option<&'a str>,
+    pub target: Option<&'a RowTarget>,
     pub grant_option: bool,
     pub dormant: bool,
 }
@@ -994,7 +1035,7 @@ pub struct GrantRow<'a> {
 pub struct DeployedGrant {
     pub grantee: String,
     pub privilege: Privilege,
-    pub target: Option<String>,
+    pub target: Option<RowTarget>,
     pub grant_option: bool,
     pub dormant: bool,
 }
@@ -1040,11 +1081,12 @@ pub fn closes_option_cycle(
 ) -> bool {
     let overlaps = |e: &GrantRow<'_>| {
         let either = |by, row| covering(schema, calls, new.privilege, by, row).unwrap_or(true);
-        let whole = |family: Option<&str>, bundle: Option<&str>| {
-            new.privilege == Privilege::Call
-                && family
-                    .zip(bundle)
-                    .is_some_and(|(f, b)| bundle_declares(calls, f, b))
+        let whole = |family: Option<&RowTarget>, bundle: Option<&RowTarget>| match (family, bundle)
+        {
+            (Some(RowTarget::Family(f)), Some(RowTarget::Bundle(b))) => {
+                new.privilege == Privilege::Call && bundle_declares(calls, f, b)
+            }
+            _ => false,
         };
         e.grant_option
             && e.privilege == new.privilege

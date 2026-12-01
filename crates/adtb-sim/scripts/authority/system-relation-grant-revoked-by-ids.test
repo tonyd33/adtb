@@ -1,4 +1,5 @@
-# A read grant on a system relation is revoked by its text, widened as a revoke of a log grant is.
+# A read grant on a system relation is revoked by the ids its text names, widened as a revoke of a
+# log grant is, and a grant of the same ids as a row held adds no row.
 seed 362
 use empty
 role web
@@ -35,3 +36,15 @@ revoke
 query
   from g in catalog::grants where g.grantee == "web" select g.target
 ----
+
+grant
+  grant read catalog::roles (id) to web
+grant
+  grant read catalog::roles (name, id) to web
+grant
+  grant read catalog::roles (id) to web
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select g.target
+----
+Some { value: "catalog::roles (id)" }
+Some { value: "catalog::roles (id, name)" }

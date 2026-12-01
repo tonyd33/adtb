@@ -316,8 +316,13 @@ under the old signature would be left uncovered. `revoke`
 takes the same forms and is of the same kind as the grant it revokes.
 
 Each grant is a row of `catalog::grants`, identified by its grantee,
-privilege, target and grantor
-([catalog.md](catalog.md#26-other-catalog-relations)). The grantor of
+privilege, grantor and target
+([catalog.md](catalog.md#26-other-catalog-relations)): for a relation
+grant or `grant call fn`, the catalog ids of the relation variable,
+constructors or named set, fields, excepted pairs and function its
+target names; for a call grant on a bundle or one of its queries, the
+bundle's name and the query's; for a call grant on a family, the
+family, the query and the ids of its signature. The grantor of
 an operator grant is the schema owner. The row's
 target text names what the grant covers as it stands, in current
 names, after the carrying of §3.6. A grant or revoke may write its
@@ -328,11 +333,11 @@ grantee already holds from the same grantor adds no row: given with
 `with grant option` it adds the option, and given without it leaves
 an option held by an active grant in place.
 
-A revoke's target is resolved against the schema and printed in row
-form before it is compared, so `grant read identities.EmailPass
+A revoke's target is resolved against the schema to the ids it names
+before it is compared, so `grant read identities.EmailPass
 (email, user)` is revoked by the same text. A revoke matches each row
-of its grantee, dormant rows included, whose privilege and target
-text are the revoke's, with three widenings: a revoke without a field
+of its grantee, dormant rows included, whose privilege and target are
+the revoke's, with three widenings: a revoke without a field
 list matches every row of that privilege on its constructor set
 whatever fields the row froze, a revoke of a retag without `except`
 matches every row with those two sides whatever pairs it excepts, and

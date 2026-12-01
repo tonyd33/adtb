@@ -1,0 +1,10 @@
+# A file quarantined whole reads its log grants: a role holding them dumps it.
+use shop
+use grants-dumper
+
+mark database
+
+reopen
+
+as dumper run
+  dump to "out/d"

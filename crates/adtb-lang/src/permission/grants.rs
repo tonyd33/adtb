@@ -1,11 +1,13 @@
-use crate::evolve::{Capability, DeployedGrant, GrantTarget, Granted, LogGrant, Privilege};
+use crate::evolve::{
+    Capability, DeployedGrant, GrantTarget, Granted, LogGrant, Privilege, RowTarget,
+};
 
 use super::*;
 
 impl EffectiveGrants {
     /// Returns what `role` holds among `grants`, a log over `schema`, and `deployed`, each
     /// relation grant resolved to the constructors it covers in `schema`. A dormant grant allows
-    /// nothing, and a deployed target `schema` cannot read covers nothing.
+    /// nothing.
     pub fn of(
         schema: &Schema,
         grants: &[LogGrant],
@@ -18,19 +20,8 @@ impl EffectiveGrants {
         }
         let deployed = || deployed.iter().filter(|g| g.grantee == role && !g.dormant);
         for g in deployed() {
-            let (
-                Privilege::Read
-                | Privilege::Insert
-                | Privilege::Update
-                | Privilege::Delete
-                | Privilege::Retag,
-                Some(target),
-            ) = (g.privilege, &g.target)
-            else {
-                continue;
-            };
-            if let Some(privilege) = Granted::read_target(schema, g.privilege, target) {
-                rights(schema, &privilege, g.grant_option, &mut relations);
+            if let Some(RowTarget::Granted(privilege)) = &g.target {
+                rights(schema, privilege, g.grant_option, &mut relations);
             }
         }
         let read_files = Privilege::Capability(Capability::ReadFiles);

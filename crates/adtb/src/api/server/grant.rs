@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{self, AdhocItem, Grant as Statement};
 use adtb_lang::evolve::{
-    CallSignatures, DeploymentGrant, GrantRow, Privilege, Stated, closes_option_cycle,
+    CallSignatures, DeploymentGrant, GrantRow, Privilege, RowTarget, Stated, closes_option_cycle,
     deployment_grant, family_query,
 };
 use adtb_lang::ids::held_id;
@@ -217,6 +217,14 @@ impl<R: Runtime> CallSignatures for Calls<'_, R> {
     }
 }
 
+/// Returns the `FAMILY::q` of a family call target.
+fn family_of(target: Option<&RowTarget>) -> Option<&str> {
+    match target {
+        Some(RowTarget::Family(t)) => family_query(t),
+        _ => None,
+    }
+}
+
 /// Returns whether `p` names a relation, whether or not one of that name exists.
 pub(super) fn on_relation(p: &ast::Privilege) -> bool {
     matches!(
@@ -259,7 +267,7 @@ impl<R: Runtime> Giving<'_, R> {
         ))
     }
 
-    fn new_row<'t>(&'t self, target: &'t str) -> GrantRow<'t> {
+    fn new_row<'t>(&'t self, target: &'t RowTarget) -> GrantRow<'t> {
         GrantRow {
             grantor: &self.session.name,
             grantee: self.grantee,
@@ -270,15 +278,16 @@ impl<R: Runtime> Giving<'_, R> {
         }
     }
 
-    fn option_covers(&self, rows: &[Grant], target: &str) -> bool {
+    fn option_covers(&self, rows: &[Grant], target: &RowTarget) -> bool {
         let new = self.new_row(target);
         rows.iter()
             .any(|g| g.row().keeps(self.e.schema(), self.calls, &new))
     }
 
-    fn refuse_cycle(&self, rows: &[Grant], target: &str, option: bool) -> Result<(), Error> {
+    fn refuse_cycle(&self, rows: &[Grant], target: &RowTarget, option: bool) -> Result<(), Error> {
         let held: Vec<GrantRow<'_>> = rows.iter().map(Grant::row).collect();
         if option && closes_option_cycle(self.e.schema(), self.calls, &held, self.new_row(target)) {
+            let target = target.text(self.e.schema()).unwrap_or_default();
             return Err(Error::invalid(format!(
                 "`call` on `{target}` with grant option from `{}` to `{}` would close a cycle of grant options",
                 self.session.name, self.grantee
@@ -326,9 +335,10 @@ impl<R: Runtime> Giving<'_, R> {
             )));
         }
         self.t.grantee(self.e, self.tx, self.grantee)?;
+        let granted = RowTarget::Granted(stated.granted().clone());
         let new = GrantRow {
             privilege,
-            ..self.new_row(&target)
+            ..self.new_row(&granted)
         };
         let held: Vec<GrantRow<'_>> = rows.iter().map(Grant::row).collect();
         if self.grant_option && closes_option_cycle(self.e.schema(), self.calls, &held, new) {
@@ -341,7 +351,7 @@ impl<R: Runtime> Giving<'_, R> {
             grantor: &self.session.name,
             grantee: self.grantee,
             privilege,
-            target: Some(&target),
+            target: Some(&granted),
         };
         self.t
             .give_row(self.e, self.tx, rows, &given, self.grant_option)
@@ -355,11 +365,12 @@ impl<R: Runtime> Giving<'_, R> {
         query: Option<&str>,
     ) -> Result<(), Error> {
         let target = query.map_or_else(|| bundle.to_owned(), |q| format!("{bundle}::{q}"));
+        let row_target = RowTarget::Bundle(target.clone());
         let stored = &self.calls.stored;
         let row = stored.bundles.get(bundle);
         let by = self.session.id.0;
         let owns = by == OWNER_ID || row.is_some_and(|r| stored.owner_of(r) == by);
-        if !owns && !self.option_covers(rows, &target) {
+        if !owns && !self.option_covers(rows, &row_target) {
             return Err(self.may_not(&target));
         }
         let Some(row) = row else {
@@ -389,12 +400,12 @@ impl<R: Runtime> Giving<'_, R> {
             }
         }
         self.t.grantee(self.e, self.tx, self.grantee)?;
-        self.refuse_cycle(rows, &target, self.grant_option)?;
+        self.refuse_cycle(rows, &row_target, self.grant_option)?;
         let given = Given {
             grantor: &self.session.name,
             grantee: self.grantee,
             privilege: Privilege::Call,
-            target: Some(&target),
+            target: Some(&row_target),
         };
         self.t
             .give_row(self.e, self.tx, rows, &given, self.grant_option)
@@ -416,7 +427,7 @@ impl<R: Runtime> Giving<'_, R> {
                 && g.privilege == Privilege::Call
                 && g.grant_option
                 && !g.dormant
-                && g.target.as_deref().and_then(family_query) == Some(named.as_str())
+                && family_of(g.target.as_ref()) == Some(named.as_str())
         });
         if !owns && !holds {
             return Err(self.may_not(&named));
@@ -432,7 +443,7 @@ impl<R: Runtime> Giving<'_, R> {
                 "`{w}` does not have the ids of the signature the live bundles of family {family} share, `{target}`"
             ))));
         }
-        if !owns && !self.option_covers(rows, &target) {
+        if !owns && !self.option_covers(rows, &RowTarget::Family(target.clone())) {
             return Err(self.may_not(&named));
         }
         self.t.grantee(self.e, self.tx, self.grantee)?;
@@ -441,12 +452,15 @@ impl<R: Runtime> Giving<'_, R> {
                 && g.grantee == self.grantee
                 && g.grantor == self.session.name
                 && g.privilege == Privilege::Call
-                && g.target.as_deref().and_then(family_query) == Some(named.as_str())
+                && family_of(g.target.as_ref()) == Some(named.as_str())
         });
         let same = held
-            .and_then(|i| rows[i].target.clone())
+            .and_then(|i| match &rows[i].target {
+                Some(RowTarget::Family(t)) => Some(t.clone()),
+                _ => None,
+            })
             .filter(|t| self.calls.family(t).as_ref() == Some(&ids));
-        let target = same.unwrap_or(target);
+        let target = RowTarget::Family(same.unwrap_or(target));
         let keeps_option = held.is_some_and(|i| rows[i].grant_option);
         self.refuse_cycle(rows, &target, self.grant_option || keeps_option)?;
         let given = Given {
@@ -456,7 +470,7 @@ impl<R: Runtime> Giving<'_, R> {
             target: Some(&target),
         };
         if let Some(i) = held
-            && rows[i].target.as_deref() != Some(&target)
+            && rows[i].target.as_ref() != Some(&target)
         {
             return self.replace(rows, i, &given);
         }
@@ -471,7 +485,7 @@ impl<R: Runtime> Giving<'_, R> {
         let option = rows[i].grant_option || self.grant_option;
         let old = rows.remove(i);
         let id = self.t.next_grant_id(self.e, self.tx)?;
-        let new = self.t.deployment_grant(id, given, option);
+        let new = self.t.deployment_grant(id, given, option)?;
         let schema = &self.e.schema();
         let uncovered: Vec<String> = rows
             .iter()
@@ -481,7 +495,7 @@ impl<R: Runtime> Giving<'_, R> {
                     && !new.row().keeps(schema, self.calls, &row)
                     && !rows.iter().any(|g| g.row().keeps(schema, self.calls, &row))
             })
-            .map(Grant::printed)
+            .map(|g| g.printed(schema))
             .collect();
         if !uncovered.is_empty() {
             return Err(Error::invalid(format!(

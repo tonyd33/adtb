@@ -1,7 +1,8 @@
 //! Searches over generated migrations, applied by the checker as the engine records them: a
 //! clause an operator rewrites covers the image of the rows it covered, a rename rewrites exactly
 //! the tokens that resolve to its object, and the operators recorded as a migration applies
-//! resolve as a replay of the log resolves them.
+//! resolve as a replay of the log resolves them, and a grant carried across them is revoked by
+//! the revoke printed for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -29,6 +30,8 @@ use super::{panic_message, process, seeds_of};
 
 #[path = "migration_searches/coverage.rs"]
 mod coverage;
+#[path = "migration_searches/grants.rs"]
+mod grants;
 #[path = "migration_searches/renames.rs"]
 mod renames;
 

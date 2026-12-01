@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use adtb_lang::evolve::{DeployedGrant, GrantRow, Privilege};
+use adtb_lang::evolve::{DeployedGrant, GrantRow, Privilege, RowTarget};
 use adtb_lang::ids::{CatCtorId, engine_ctor as k, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::textual::{Form, print};
@@ -17,6 +17,7 @@ use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 
+use super::super::cause::Broken;
 use super::super::{Entered, Error, FatalReason, TxnId};
 use super::store::Changes;
 use super::{Capability, denied};
@@ -38,7 +39,7 @@ pub(super) struct Grant {
     pub(super) grant_option: bool,
     pub(super) kind: GrantKind,
     pub(super) privilege: Privilege,
-    pub(super) target: Option<String>,
+    pub(super) target: Option<RowTarget>,
     pub(super) dormant: bool,
     pub(super) value: Val,
 }
@@ -49,7 +50,7 @@ impl Grant {
             grantor: &self.grantor,
             grantee: &self.grantee,
             privilege: self.privilege,
-            target: self.target.as_deref(),
+            target: self.target.as_ref(),
             grant_option: self.grant_option,
             dormant: self.dormant,
         }
@@ -66,11 +67,12 @@ impl Grant {
         })
     }
 
-    /// Returns the row printed for a refusal.
-    pub(super) fn printed(&self) -> String {
+    /// Returns the row printed for a refusal, its target in the current names of `schema`.
+    pub(super) fn printed(&self, schema: &Schema) -> String {
         let on = self
             .target
             .as_ref()
+            .and_then(|t| t.text(schema))
             .map_or_else(String::new, |t| format!(" on `{t}`"));
         format!(
             "`{}`{on} given by `{}` to `{}`",
@@ -97,7 +99,7 @@ pub(super) struct Given<'a> {
     pub(super) grantor: &'a str,
     pub(super) grantee: &'a str,
     pub(super) privilege: Privilege,
-    pub(super) target: Option<&'a str>,
+    pub(super) target: Option<&'a RowTarget>,
 }
 
 pub(super) struct Tables<'s> {
@@ -113,25 +115,42 @@ pub(super) struct Tables<'s> {
 
 impl<'s> Tables<'s> {
     /// Returns the row of `id` a deployment grant holds.
-    pub(super) fn deployment_grant(&self, id: i64, given: &Given<'_>, grant_option: bool) -> Grant {
-        Grant {
+    ///
+    /// Fail with an internal error when its target names an object the schema lacks.
+    pub(super) fn deployment_grant(
+        &self,
+        id: i64,
+        given: &Given<'_>,
+        grant_option: bool,
+    ) -> Result<Grant, Error> {
+        let text = given
+            .target
+            .map(|t| {
+                t.text(self.schema).ok_or_else(|| {
+                    Error::internal(Broken::UnresolvedGrant {
+                        privilege: given.privilege.name().to_owned(),
+                    })
+                })
+            })
+            .transpose()?;
+        Ok(Grant {
             id,
             grantee: given.grantee.to_owned(),
             grantor: given.grantor.to_owned(),
             grant_option,
             kind: GrantKind::Deployment,
             privilege: given.privilege,
-            target: given.target.map(str::to_owned),
+            target: given.target.cloned(),
             dormant: false,
             value: self.grant_value(
                 id,
                 given.grantee,
                 given.privilege,
-                given.target,
+                text.as_deref(),
                 given.grantor,
                 grant_option,
             ),
-        }
+        })
     }
 
     /// Hold the row of `given` in `rows`: the row already held gains the option, and otherwise a
@@ -150,14 +169,14 @@ impl<'s> Tables<'s> {
                 && g.grantee == given.grantee
                 && g.grantor == given.grantor
                 && g.privilege == given.privilege
-                && g.target.as_deref() == given.target
+                && g.target.as_ref() == given.target
         });
         match held {
             Some(i) if rows[i].grant_option || !grant_option => {}
-            Some(i) => rows[i] = self.deployment_grant(rows[i].id, given, true),
+            Some(i) => rows[i] = self.deployment_grant(rows[i].id, given, true)?,
             None => {
                 let id = self.next_grant_id(e, tx)?;
-                rows.push(self.deployment_grant(id, given, grant_option));
+                rows.push(self.deployment_grant(id, given, grant_option)?);
             }
         }
         Ok(())
@@ -318,24 +337,25 @@ impl<'s> Tables<'s> {
         tx: &Txn,
     ) -> Result<Vec<Grant>, Error> {
         let codec = Codec::<RoleGrant>::new(self.schema);
-        Ok(self
-            .typed(e, tx, &codec)?
+        self.typed(e, tx, &codec)?
             .into_iter()
             .map(|(g, value)| {
-                let row = g.row();
-                Grant {
+                let target = g
+                    .target(self.schema, &e.source.grants)
+                    .map_err(|err| e.write_error(self.call, err.into()))?;
+                Ok(Grant {
                     id: g.id(),
-                    grantee: row.grantee.to_owned(),
-                    grantor: row.grantor.to_owned(),
-                    grant_option: row.grant_option,
+                    grantee: g.grantee().to_owned(),
+                    grantor: g.grantor().to_owned(),
+                    grant_option: g.grant_option(),
                     kind: g.kind(),
-                    privilege: row.privilege,
-                    target: row.target.map(str::to_owned),
-                    dormant: row.dormant,
+                    privilege: g.privilege(),
+                    target,
+                    dormant: g.dormant(),
                     value,
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub(super) fn grant_value(

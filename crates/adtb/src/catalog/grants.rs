@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::evolve::{
-    DeployedGrant, GrantRow, LogGrant, NoCalls, Privilege, closes_option_cycle,
+    DeployedGrant, GrantRow, LogGrant, NoCalls, Privilege, RowTarget, closes_option_cycle,
 };
 use adtb_lang::ids::engine_ctor as k;
 use adtb_lang::schema::Schema;
@@ -107,7 +107,7 @@ fn target(schema: &Schema, g: &LogGrant) -> Result<String, Error> {
         .ok_or_else(|| Error::from(Broken::GrantTarget(g.clone())))
 }
 
-fn log_grant_row<'a>(g: &'a LogGrant, target: &'a str) -> GrantRow<'a> {
+fn log_grant_row<'a>(g: &'a LogGrant, target: &'a RowTarget) -> GrantRow<'a> {
     GrantRow {
         grantor: OWNER_ROLE,
         grantee: &g.role,
@@ -160,7 +160,17 @@ impl Catalog {
         revoked: &BTreeSet<String>,
     ) -> Result<(), Error> {
         let stored = self.stored_grants(m.pager, m.txns, (&m.hold, Some(m.x)))?;
-        let rows: Vec<GrantRow<'_>> = stored.iter().map(|s| s.grant.row()).collect();
+        let targets = stored
+            .iter()
+            .map(|s| s.grant.target(self.schema(), &self.source.grants))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let rows: Vec<GrantRow<'_>> = stored
+            .iter()
+            .zip(&targets)
+            .map(|(s, t)| s.grant.row(t.as_ref()))
+            .collect();
+        let printed =
+            |t: Option<&RowTarget>| t.and_then(|t| t.text(self.schema())).unwrap_or_default();
         let mut why = Vec::new();
         for (s, lost) in stored.iter().zip(&rows) {
             let kept = grants
@@ -174,8 +184,8 @@ impl Catalog {
                 .filter(|o| lost.supports(self.schema(), &NoCalls, o))
             {
                 let logged = grants.iter().any(|g| {
-                    target(into.schema(), g)
-                        .is_ok_and(|t| log_grant_row(g, &t).keeps(into.schema(), &NoCalls, o))
+                    let t = RowTarget::Granted(g.privilege.clone());
+                    log_grant_row(g, &t).keeps(into.schema(), &NoCalls, o)
                 });
                 let deployed = stored
                     .iter()
@@ -186,7 +196,7 @@ impl Catalog {
                         "revoking `{0}` from `{1}` takes the grant option of the grant of `{0}` on `{2}` that `{1}` gave to `{3}`",
                         lost.privilege,
                         lost.grantee,
-                        o.target.unwrap_or(""),
+                        printed(o.target),
                         o.grantee,
                     ));
                 }
@@ -198,7 +208,8 @@ impl Catalog {
                 .zip(&rows)
                 .any(|(s, r)| Some(s.grant.id()) == g.row && r.grant_option);
             let text = target(into.schema(), g)?;
-            let new = log_grant_row(g, &text);
+            let t = RowTarget::Granted(g.privilege.clone());
+            let new = log_grant_row(g, &t);
             if !had && closes_option_cycle(into.schema(), &NoCalls, &rows, new) {
                 why.push(format!(
                     "`{}` on `{text}` with grant option to `{}` would close a cycle of grant options",
@@ -252,11 +263,14 @@ impl Catalog {
         let hold = txns.take(Scope::Every)?;
         let stored = self.stored_grants(pager, txns, (&hold, None));
         drop(hold);
-        Ok(stored?
+        stored?
             .into_iter()
             .filter(|s| !s.log())
-            .map(|s| s.grant.into_deployed())
-            .collect())
+            .map(|s| {
+                let target = s.grant.target(self.schema(), &self.source.grants)?;
+                Ok(s.grant.into_deployed(target))
+            })
+            .collect()
     }
 
     /// Give each grant of the source the id of the `Log` row the latest commit holds for it.

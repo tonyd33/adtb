@@ -804,7 +804,7 @@ fn paired(
             continue;
         }
         let at = logged.iter().position(|d| d.pairs(&g))?;
-        if logged[at].row().dormant && !g.row().dormant {
+        if logged[at].dormant() && !g.dormant() {
             return None;
         }
         let from = logged.remove(at);
@@ -843,13 +843,12 @@ fn dormant_grants(
     let mut out = Vec::new();
     for v in rows {
         let g = codec.decode_val(schema, v).ok()?;
-        let row = g.row();
-        if row.dormant {
+        if g.dormant() {
             out.push(Dormant {
                 id: g.id(),
-                grantee: row.grantee.to_owned(),
-                privilege: row.privilege,
-                target: row.target?.to_owned(),
+                grantee: g.grantee().to_owned(),
+                privilege: g.privilege(),
+                target: g.printed_target()?.to_owned(),
             });
         }
     }

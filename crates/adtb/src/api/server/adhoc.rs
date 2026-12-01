@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::check::Command;
-use adtb_lang::evolve::{DeployedGrant, Granted, Privilege};
+use adtb_lang::evolve::{DeployedGrant, Granted, Privilege, RowTarget};
 use adtb_lang::ids::{CatFieldId, CatFunctionId, EngineRel, Stored, engine_field, engine_rel};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Nameable, Requirement, Requirements};
@@ -272,14 +272,12 @@ fn granted_calls<R: Runtime>(e: &Engine<R>, name: &str, grants: &[Grant]) -> BTr
                 && !g.dormant
                 && g.kind == GrantKind::Log
         })
-        .filter_map(|g| {
-            match Granted::read_target(e.schema(), Privilege::Call, g.target.as_deref()?) {
-                Some(Granted::CallFn(id)) => e
-                    .schema()
-                    .ids()
-                    .function_of(Stored::<CatFunctionId>::new(id).id()),
-                _ => None,
-            }
+        .filter_map(|g| match &g.target {
+            Some(RowTarget::Granted(Granted::CallFn(id))) => e
+                .schema()
+                .ids()
+                .function_of(Stored::<CatFunctionId>::new(*id).id()),
+            _ => None,
         })
         .collect()
 }
