@@ -23,3 +23,8 @@ from t in tags.Small select t.size
 from t in items group t by t.status into g select { key: g.key, n: count(0 for m in g) }
 # A row compared whole inside a field argument of a product the query builds decides nothing.
 from v1 in items select { a: if v1 == v1 then 1 else 0 }
+# A value a function ignores, or a `match` with one wildcard arm binds, is evaluated and reads what
+# it inspects.
+from v1 in items where (ignored((7 / v1.n)) == 0) select 0
+from v1 in items where ((match (match v1.status | Draft -> v1.n | Sent _ -> 1 | Paid _ -> 2) | _ -> 0) == 0) select 0
+from v1 in items where (match as_status(Sent { at: (match 1 | _ -> ignored(v1.n)) }) | Draft -> true | Sent _ -> false | Paid _ -> false) select 0

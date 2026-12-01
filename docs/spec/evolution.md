@@ -1362,10 +1362,9 @@ criterion is decided by these forms; a query has no translation when:
   routing replaces;
 - its translation across the operator does not type check.
 
-A query reads field `f` when `f` occurs in a field access or a
-pattern, or when a whole row having `f` is returned, compared or
-passed to a function. Copying a row through `with` into a write does
-not read its fields.
+A query reads a field as [security.md §3.3](security.md#33-field-lists)
+defines. Copying a row through `with` into a write does not read its
+fields.
 
 A live bundle is never left with a query that fails at call time
 because of a schema change. A translated write that violates a

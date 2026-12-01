@@ -31,6 +31,7 @@ fn label (s: Status) -> Text = match s | Draft -> "draft" | Sent _ -> "sent" | P
 fn as_status (s: Status) -> Status = s
 fn as_opt (o: Option I64) -> Option I64 = o
 fn on (f: Status -> Text, s: Status) -> Text = f(s)
+fn ignored (x: I64) -> I64 = 0
 aggregate drafts (s: Status) -> I64 = state { n: I64 } init { n: 0 } step (st, s) -> match s | Draft -> { n: st.n + 1 } | Sent _ -> st | Paid _ -> st merge (a, b) -> { n: a.n + b.n } finish st -> st.n
 "#;
 
@@ -640,11 +641,19 @@ impl Gen<'_> {
     }
 
     /// Returns an integer that reads a row whole or in part, through a reference, a constructor
-    /// set, a group, a function value or a user aggregate, or matches a value it builds.
+    /// set, a group, a function value or a user aggregate, matches a value it builds, or
+    /// evaluates a value it never uses: an argument a function ignores, or a `match` with one
+    /// wildcard arm.
     fn read_int(&mut self, rng: &mut Rng, d: u32) -> String {
         let row = G::Row(0);
-        match rng.below(18) {
+        match rng.below(23) {
             0 => self.on_option(rng, &G::Int, d),
+            18..=20 => format!("ignored({})", self.inspecting(rng, d)),
+            21 | 22 => format!(
+                "(match {} | _ -> {})",
+                self.inspecting(rng, d),
+                self.expr(rng, &G::Int, d)
+            ),
             1 => {
                 let (y, rows) = (self.fresh(), G::Set(Box::new(row)));
                 let (a, b) = (self.expr(rng, &rows, d), self.expr(rng, &rows, d));
@@ -703,6 +712,21 @@ impl Gen<'_> {
                 self.expr(rng, &G::Int, d)
             ),
             _ => format!("({}).n", self.expr(rng, &row, d)),
+        }
+    }
+
+    /// Returns an integer that divides by a field of a row in scope or chooses by one, when a row
+    /// is in scope.
+    fn inspecting(&mut self, rng: &mut Rng, d: u32) -> String {
+        let e = self.expr(rng, &G::Int, d);
+        if rng.below(2) == 0
+            && let Some(f) = self.field_of(rng, &G::Int)
+        {
+            return format!("({e} / {f})");
+        }
+        match self.field_of(rng, &G::Status) {
+            Some(s) => format!("(match {s} | Draft -> {e} | Sent _ -> 1 | Paid _ -> 2)"),
+            None => e,
         }
     }
 

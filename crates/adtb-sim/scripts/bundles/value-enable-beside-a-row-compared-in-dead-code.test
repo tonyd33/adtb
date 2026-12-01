@@ -1,0 +1,18 @@
+# A value constructor's enable applies beside a live bundle pinned before it that compares whole rows
+# only in a branch no evaluation takes: evaluation never inspects them.
+seed 63
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set I64 = from a in accounts select if True then 0 else if a == a then 1 else 2
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set I64 = from a in accounts select if True then 0 else if a == a then 1 else 2
+migrate
+  module auth
+  enable Provider.Okta

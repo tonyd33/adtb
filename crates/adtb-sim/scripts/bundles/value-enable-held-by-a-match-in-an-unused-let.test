@@ -1,18 +1,24 @@
-# A value constructor's enable is refused while a live bundle pinned before it compares whole rows, even
-# in a branch no evaluation takes.
-seed 63
+# A value constructor's enable is refused while a live bundle pinned before it binds a value that
+# matches a field reaching the type to a variable no statement uses: the value is evaluated.
+seed 66
 use states
 log
   module auth
   add constructor Provider.Okta
 bundle web-1.0 pins 1 edition "2026-10"
   import auth
-  query q () -> Set I64 = from a in accounts select if True then 0 else if a == a then 1 else 2
+  txn t () -> I64 =
+    transact
+      let x = from a in accounts select 10 / (match a.provider | Local -> 1 | Remote -> 1)
+      return 0
 reopen
 
 bundle web-1.0 pins 1 edition "2026-10"
   import auth
-  query q () -> Set I64 = from a in accounts select if True then 0 else if a == a then 1 else 2
+  txn t () -> I64 =
+    transact
+      let x = from a in accounts select 10 / (match a.provider | Local -> 1 | Remote -> 1)
+      return 0
 migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
   module auth
   enable Provider.Okta

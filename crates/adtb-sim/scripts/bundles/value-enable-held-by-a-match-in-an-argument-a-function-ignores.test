@@ -1,0 +1,21 @@
+# A value constructor's enable is refused while a live bundle pinned before it passes a value that
+# matches a field reaching the type to a function that ignores its argument: the argument is
+# evaluated.
+seed 67
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn ignored (n: I64) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select ignored(10 / (match a.provider | Local -> 1 | Remote -> 1))
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn ignored (n: I64) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select ignored(10 / (match a.provider | Local -> 1 | Remote -> 1))
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta

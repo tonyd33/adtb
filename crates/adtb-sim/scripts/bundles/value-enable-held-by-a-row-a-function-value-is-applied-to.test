@@ -1,0 +1,20 @@
+# A value constructor's enable is refused while a live bundle pinned before it applies a function
+# value to a whole row: the argument a function value is applied to is read whole.
+seed 68
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn apply (f: Account -> I64, a: Account) -> I64 = f(a)
+  query q () -> Set I64 = from a in accounts select apply(fn r -> 0, a)
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn apply (f: Account -> I64, a: Account) -> I64 = f(a)
+  query q () -> Set I64 = from a in accounts select apply(fn r -> 0, a)
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta

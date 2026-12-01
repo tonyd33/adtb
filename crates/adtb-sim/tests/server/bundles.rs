@@ -1595,7 +1595,6 @@ fn each_binder_with_accesses_of_tone_is_stale_after_enable() {
             "unused-arg",
             "unused-fn",
             "other-field",
-            "dead-if",
             "dead-arm",
             "singleton-source",
             "empty-source",
@@ -1656,6 +1655,60 @@ fn each_binder_with_accesses_of_tone_is_stale_after_enable() {
         through("upsert-old"),
         "accesses through upsert-old"
     );
+}
+
+/// Assert an access of a row's tone that evaluation never inspects, in the branch not taken of an
+/// `if` on `True` or `False` or as a row passed whole to a function that ignores it, lets
+/// `enable Tone.Dye` pass while live, and the reader then gives 8 over a stored `Dye`, its note
+/// unchanged: through the row of a range, and under the deep profile also with new constructors
+/// hidden there and through a reference.
+#[test]
+fn an_access_evaluation_never_inspects_lets_enable_pass_and_the_reader_run() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let unread = std::fs::read_to_string(manifest.join("tests/pinned-readers/unread.txt"))
+        .expect("the unread accesses are readable");
+    let unread: Vec<(&str, &str)> = unread
+        .lines()
+        .map(|l| l.split_once('\t').expect("an access is name, tab, text"))
+        .collect();
+    let helpers = std::fs::read_to_string(manifest.join("tests/pinned-readers/helpers.txt"))
+        .expect("the helpers are readable");
+    let every = adtb_testkit::profile::every_case();
+    let over_dye = ReaderOutcome {
+        called: "8",
+        stored: "\"n\"",
+    };
+    let mut reached = BTreeSet::new();
+    let mut seed = 700;
+    let binders = reader_fixtures("binders", "binder");
+    for (name, parts) in &binders {
+        if name != "rel" && !(every && name == "deref") {
+            continue;
+        }
+        let [row, reading, ..] = parts.as_slice() else {
+            panic!("{name}: a binder has seven sections");
+        };
+        let headers: &[&str] = if every && name == "rel" {
+            &["", " hide new constructors"]
+        } else {
+            &[""]
+        };
+        for clauses in headers {
+            for (access, text) in &unread {
+                seed += 1;
+                let reading = reading.replace("@A", &text.replace("@R", row));
+                assert_reader_runs(
+                    seed,
+                    clauses,
+                    &format!("{helpers}{reading}"),
+                    Some(over_dye),
+                );
+                reached.insert((name.as_str(), *access));
+            }
+        }
+    }
+    let through_rel = reached.iter().filter(|(b, _)| *b == "rel").count();
+    assert_eq!(unread.len(), through_rel, "every unread access through rel");
 }
 
 /// How many accesses a default run takes through the write binder `upsert-old`.

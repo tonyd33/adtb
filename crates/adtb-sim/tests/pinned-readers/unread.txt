@@ -1,0 +1,3 @@
+dead-if	if True then 8 else @R.tone.depth
+dead-else	if False then @R.tone.depth else 8
+unused-row	ignored_row(@R)

@@ -15,7 +15,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::catalog::{Read, Reader};
 
-/// The reads and writes of some terms over one schema: what checked terms read by occurrence as
+/// The reads and writes of some terms over one schema: what checked terms read by inspection as
 /// written, and what normal forms write.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Reads {
@@ -36,7 +36,7 @@ impl Reads {
         }
     }
 
-    /// Add what `src` reads by occurrence, through the functions of the program of `compiled` it
+    /// Add what `src` reads by inspection, through the functions of the program of `compiled` it
     /// calls.
     pub(super) fn add_source(&mut self, compiled: &Compiled, src: Source<'_>) {
         self.source.union(reads::of(compiled, src));

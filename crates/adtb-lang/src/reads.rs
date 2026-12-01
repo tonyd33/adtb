@@ -1,4 +1,4 @@
-//! What a checked term reads by occurrence as written, through the schema functions it calls.
+//! What a checked term reads by inspection as written, through the schema functions it calls.
 
 #![deny(
     clippy::wildcard_enum_match_arm,
@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
 use crate::kernel::{Agg, Kind, Prim, Search, Terms, Tm, Var};
+use crate::schema::prelude::ctor;
 use crate::schema::{FieldRef, Schema};
 use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
 
-/// What some checked terms read by occurrence.
+/// What some checked terms read by inspection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadSet {
     whole: BTreeSet<RelId>,
@@ -35,7 +36,7 @@ impl ReadSet {
     }
 
     /// Returns each declared type a value used whole holds at any depth of its type: a value
-    /// returned, compared, passed to a function or held in a value the term builds.
+    /// returned, compared or held in a value the term builds.
     pub fn rows(&self) -> &BTreeSet<TypeId> {
         &self.rows
     }
@@ -96,7 +97,7 @@ impl Uses {
 
     fn add(&mut self, used: Use) {
         match used {
-            Use::Bound => {}
+            Use::Unused | Use::Evaluated => {}
             Use::Value => self.value = true,
             Use::Decides { distinguishes } => {
                 self.decides = true;
@@ -106,11 +107,13 @@ impl Uses {
     }
 }
 
-/// How a term's value is used: whole or in part, as it becomes or affects the result, to
-/// choose between outcomes, or bound to a variable whose occurrences use it.
+/// How a term's value is used: never evaluated, evaluated and dropped, as it becomes or affects
+/// the result, or to choose between outcomes. An unused term reaches the relations it ranges over
+/// and reads nothing; a field accessed as a dropped value is held with no use set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Use {
-    Bound,
+    Unused,
+    Evaluated,
     Value,
     Decides { distinguishes: bool },
 }
@@ -133,8 +136,27 @@ enum Callee {
     Aggregate(u32),
 }
 
-/// Returns what `src` reads by occurrence, and what the functions and user-defined aggregates of
-/// the program of `compiled` it calls read.
+/// How an occurrence is used: whether whole, how, and whether within a field of a product a term
+/// builds whose value decides nothing.
+type How = (bool, Use, bool);
+
+impl Occurrence {
+    fn at(t: Tm, (whole, used, built): How) -> Occurrence {
+        Occurrence {
+            t,
+            whole,
+            used,
+            built,
+        }
+    }
+
+    fn how(self) -> How {
+        (self.whole, self.used, self.built)
+    }
+}
+
+/// Returns what `src` reads by inspection, through the functions and user-defined aggregates of
+/// the program of `compiled` it calls.
 ///
 /// Preconditions:
 /// - `src` is checked against `compiled`.
@@ -146,42 +168,45 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
         program: compiled.program(),
         judged: BTreeMap::new(),
     };
-    reads.occurrences(&mut bodies, src.terms(), [src.root()]);
+    reads.occurrences(
+        &mut bodies,
+        src.terms(),
+        [(src.root(), (true, Use::Value, false))],
+    );
     reads
 }
 
-/// How a parameter's value is used where it decides: whole or in part, and how.
-type Decides = BTreeSet<(bool, Use)>;
+/// The uses of each parameter of a body, by position, or of every parameter of a user aggregate's
+/// parts, as one.
+type Params = Vec<BTreeSet<How>>;
 
-/// The bodies a read set follows, with how each judged one decides by each of its parameters.
+/// The bodies a read set follows, with how each one judged with its root used one way uses each
+/// of its parameters, `None` while it is being judged.
 struct Bodies<'p> {
     schema: &'p Schema,
     program: &'p crate::check::Program,
-    /// The uses of each parameter of a function, by position, or of every parameter of a user
-    /// aggregate's parts, as one.
-    judged: BTreeMap<Callee, Vec<Decides>>,
+    judged: BTreeMap<(Callee, How), Option<Params>>,
 }
 
 impl ReadSet {
-    /// Record the reads of the body `callee` once, and return how it decides by each of its
-    /// parameters: a function's by position, a user aggregate's as one.
-    fn callee(&mut self, bodies: &mut Bodies, callee: Callee) -> Vec<Decides> {
-        if let Some(d) = bodies.judged.get(&callee) {
+    /// Record the reads of the body `callee`, its root used as `how`, once, and return how it uses
+    /// each of its parameters: a function's by position, a user aggregate's deciding uses as one.
+    /// Returns `None` for a body being judged and for a function with no body.
+    fn callee(&mut self, bodies: &mut Bodies, callee: Callee, how: How) -> Option<Params> {
+        if let Some(d) = bodies.judged.get(&(callee, how)) {
             return d.clone();
         }
-        bodies.judged.insert(callee, Vec::new());
+        bodies.judged.insert((callee, how), None);
         let program = bodies.program;
         let out = match callee {
-            Callee::Function(f) => match program.function_source(f) {
-                Some(body) => {
-                    let uses = self.occurrences(bodies, body.terms(), [body.root()]);
-                    parameters(body.terms(), body.root())
-                        .iter()
-                        .map(|p| uses.get(p).cloned().unwrap_or_default())
-                        .collect()
-                }
-                None => Vec::new(),
-            },
+            Callee::Function(f) => {
+                let body = program.function_source(f)?;
+                let uses = self.occurrences(bodies, body.terms(), [(body.root(), how)]);
+                parameters(body.terms(), body.root())
+                    .iter()
+                    .map(|p| uses.get(p).cloned().unwrap_or_default())
+                    .collect()
+            }
             Callee::Aggregate(a) => {
                 let AggregateTerms {
                     init,
@@ -196,48 +221,49 @@ impl ReadSet {
                     .unwrap_or_else(|| {
                         panic!("a checked program holds the parts of aggregate {a}")
                     });
-                let uses = self.occurrences(bodies, &program.terms, [init, step, merge, finish]);
-                let every: Decides = [step, merge, finish]
+                let roots = [init, step, merge, finish].map(|r| (r, how));
+                let uses = self.occurrences(bodies, &program.terms, roots);
+                let every: BTreeSet<How> = [step, merge, finish]
                     .into_iter()
                     .flat_map(|p| parameters(&program.terms, p))
                     .flat_map(|p| uses.get(&p).cloned().unwrap_or_default())
+                    .filter(|&(_, used, _)| matches!(used, Use::Decides { .. }))
+                    .map(|(whole, used, _)| (whole, used, false))
                     .collect();
                 vec![every]
             }
         };
-        bodies.judged.insert(callee, out.clone());
-        out
+        bodies.judged.insert((callee, how), Some(out.clone()));
+        Some(out)
     }
 
-    /// Record the reads of every term under `roots`, each root's value used whole, the value
-    /// a `let` binds, unless it is an alias, again at each occurrence of its variable as that
-    /// occurrence is used, each argument of a call again as its parameter decides, and the
-    /// argument of an application of a function value again as deciding whole. Returns how each
-    /// variable decides where it occurs.
+    /// Record the reads of every term under `roots`, each root used as given; the value a `let`
+    /// binds, evaluated, and, unless it is an alias, again at each occurrence of its variable as
+    /// that occurrence is used; each argument of a call, evaluated, and again as the body, its
+    /// root used as the call is outside any product, uses its parameter, or, with no body judged,
+    /// whole as the call is and deciding whole; and the argument of an application of a function
+    /// value again as deciding whole.
+    /// Returns how each variable is used where it occurs.
     fn occurrences(
         &mut self,
         bodies: &mut Bodies,
         terms: &Terms,
-        roots: impl IntoIterator<Item = Tm>,
-    ) -> BTreeMap<Var, Decides> {
+        roots: impl IntoIterator<Item = (Tm, How)>,
+    ) -> BTreeMap<Var, BTreeSet<How>> {
         let schema = bodies.schema;
         let mut seen = BTreeSet::new();
         let mut aliases = BTreeMap::new();
         let mut lets = BTreeMap::new();
-        let mut decides: BTreeMap<Var, Decides> = BTreeMap::new();
+        let mut uses: BTreeMap<Var, BTreeSet<How>> = BTreeMap::new();
         let mut renames: BTreeMap<Var, Var> = BTreeMap::new();
         let mut stack: Vec<Occurrence> = roots
             .into_iter()
-            .map(|t| Occurrence {
-                t,
-                whole: true,
-                used: Use::Value,
-                built: false,
-            })
+            .map(|(t, how)| Occurrence::at(t, how))
             .collect();
         while let Some(o) = stack.pop() {
             if seen.insert(o) {
-                if o.whole && !matches!(terms.kind(o.t), Kind::Lam(..)) {
+                let live = o.used != Use::Unused;
+                if o.whole && live && !matches!(terms.kind(o.t), Kind::Lam(..)) {
                     self.used_whole(schema, terms.ty(o.t), o.used);
                 }
                 self.reads_of(schema, terms, (o.t, o.used), &mut aliases);
@@ -253,22 +279,37 @@ impl ReadSet {
                     }
                     let mut v = Some(*v);
                     while let Some(x) = v
-                        && matches!(o.used, Use::Decides { .. })
-                        && decides.entry(x).or_default().insert((o.whole, o.used))
+                        && live
+                        && uses.entry(x).or_default().insert(o.how())
                     {
                         v = renames.get(&x).copied();
                     }
                 }
-                let mut passed: Vec<(Tm, Decides)> = Vec::new();
-                if let Kind::App(_, a) = terms.kind(o.t) {
-                    let any = Use::Decides {
+                let any = (
+                    true,
+                    Use::Decides {
                         distinguishes: true,
-                    };
-                    passed.push((*a, BTreeSet::from([(true, any)])));
+                    },
+                    false,
+                );
+                let mut passed: Vec<(Tm, BTreeSet<How>)> = Vec::new();
+                if let Kind::App(_, a) = terms.kind(o.t)
+                    && live
+                {
+                    passed.push((*a, BTreeSet::from([any])));
                 }
                 if let Kind::Call { func, args, .. } = terms.kind(o.t) {
-                    let params = self.callee(bodies, Callee::Function(*func));
-                    passed.extend(args.iter().copied().zip(params));
+                    let root = (o.whole, o.used, false);
+                    match self.callee(bodies, Callee::Function(*func), root) {
+                        Some(params) if params.len() == args.len() => {
+                            passed.extend(args.iter().copied().zip(params));
+                        }
+                        _ if live => passed.extend(
+                            args.iter()
+                                .map(|&a| (a, BTreeSet::from([(true, o.used, o.built), any]))),
+                        ),
+                        _ => {}
+                    }
                 }
                 if let Kind::Agg {
                     op: Agg::User(a),
@@ -276,21 +317,20 @@ impl ReadSet {
                     ..
                 } = terms.kind(o.t)
                 {
-                    let every = self.callee(bodies, Callee::Aggregate(*a));
-                    passed.extend(every.into_iter().map(|d| (*body, d)));
+                    let parts = (true, if live { Use::Value } else { Use::Unused }, false);
+                    match self.callee(bodies, Callee::Aggregate(*a), parts) {
+                        Some(every) => passed.extend(every.into_iter().map(|d| (*body, d))),
+                        None if live => passed.push((*body, BTreeSet::from([any]))),
+                        None => {}
+                    }
                 }
-                for (t, uses) in passed {
-                    stack.extend(uses.into_iter().map(|(whole, used)| Occurrence {
-                        t,
-                        whole,
-                        used,
-                        built: false,
-                    }));
+                for (t, hows) in passed {
+                    stack.extend(hows.into_iter().map(|how| Occurrence::at(t, how)));
                 }
                 stack.extend(operands(terms, o));
             }
         }
-        decides
+        uses
     }
 
     /// Record that a value of type `ty` is used whole as `used`: each declared type it holds, and,
@@ -334,16 +374,17 @@ impl ReadSet {
                             let admits = admits.clone().filter(|s| !covers(schema, rel, s));
                             self.references.insert((rel, admits));
                         }
-                        None => rows_in(terms.ty(t), &mut self.rows),
+                        None if used != Use::Unused => rows_in(terms.ty(t), &mut self.rows),
+                        None => {}
                     }
                 }
             }
-            Kind::Field(x, name) if !terms.is_transport(t) => {
+            Kind::Field(x, name) if !terms.is_transport(t) && used != Use::Unused => {
                 for f in stored_field(schema, terms, *x, name) {
                     self.fields.entry(f).or_default().add(used);
                 }
             }
-            Kind::Var(v) => {
+            Kind::Var(v) if used != Use::Unused => {
                 for &f in aliases.get(v).into_iter().flatten() {
                     self.fields.entry(f).or_default().add(used);
                 }
@@ -381,6 +422,7 @@ impl ReadSet {
                 }
             }
             Kind::Const(..)
+            | Kind::Var(..)
             | Kind::Call { .. }
             | Kind::Prim(..)
             | Kind::Record(..)
@@ -623,9 +665,11 @@ fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
 /// are judged, ranged over, tested for emptiness or written is not; any other is. The condition
 /// of an `if`, the scrutinee of a `match` and each operand of an equality with a constant
 /// decide, except within a field of a constructor or record a term builds whose value decides
-/// nothing, where the choice is of that field's value and they are used as values. The value a
-/// `let` binds is bound, its uses those of the variable's occurrences. Any other child is used as
-/// `t` is.
+/// nothing, where the choice is of that field's value and they are used as values. A branch of an
+/// `if` on a constructor built in place, or an arm of a `match` on one, that evaluation does not
+/// take is unused. The value a `let` binds and each argument of a call are evaluated, not whole;
+/// their other uses are those of the variable's occurrences and of the body's parameter. Every
+/// child of an unused term is unused. Any other child is used as `t` is.
 fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
     let Occurrence {
         t,
@@ -634,6 +678,13 @@ fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
         built,
     } = o;
     let kind = terms.kind(t);
+    if used == Use::Unused {
+        return kind
+            .children()
+            .into_iter()
+            .map(|c| Occurrence::at(c, (false, Use::Unused, false)))
+            .collect();
+    }
     let built = !matches!(used, Use::Decides { .. })
         && (built || matches!(kind, Kind::Ctor { .. } | Kind::Record(..)));
     let decides = |distinguishes| {
@@ -669,13 +720,18 @@ fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
         | Kind::Try(..)
         | Kind::Lam(..)
         | Kind::Transact(..) => all(whole),
-        Kind::If(c, a, b) => vec![(*c, true, tests), (*a, whole, used), (*b, whole, used)],
+        Kind::If(c, a, b) => vec![
+            (*c, true, tests),
+            (*a, whole, taken(terms, *c, ctor::TRUE, used)),
+            (*b, whole, taken(terms, *c, ctor::FALSE, used)),
+        ],
+        Kind::Call { args, .. } => args.iter().map(|&a| (a, false, Use::Evaluated)).collect(),
         Kind::Prim(Prim::Eq, xs)
             if xs.iter().any(|&x| matches!(terms.kind(x), Kind::Const(..))) =>
         {
             xs.iter().map(|&x| (x, true, tests)).collect()
         }
-        Kind::Let(_, e, body) => vec![(*e, false, Use::Bound), (*body, whole, used)],
+        Kind::Let(_, e, body) => vec![(*e, false, Use::Evaluated), (*body, whole, used)],
         Kind::For(x, e, body) => {
             let (mut vars, mut out, mut body) = (vec![*x], vec![(*e, false)], *body);
             while let Kind::For(y, e, b) = terms.kind(body) {
@@ -696,7 +752,10 @@ fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
                 !arms_bind_rows(terms, *scrutinee, arms),
                 matched,
             )];
-            out.extend(arms.iter().map(|&(_, _, b)| (b, whole, used)));
+            out.extend(
+                arms.iter()
+                    .map(|&(c, _, b)| (b, whole, taken(terms, *scrutinee, c, used))),
+            );
             out
         }
         Kind::Fix(binds, body) => {
@@ -737,7 +796,6 @@ fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
         | Kind::Record(..)
         | Kind::Ctor { .. }
         | Kind::App(..)
-        | Kind::Call { .. }
         | Kind::Caller
         | Kind::Rel(..)
         | Kind::Transition(..)
@@ -760,6 +818,18 @@ fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
             built,
         })
         .collect()
+}
+
+/// Returns how the branch of constructor `ctor` of a choice on `t` is used: as `used`, unused
+/// when `t` builds a value of another constructor in place.
+fn taken(terms: &Terms, t: Tm, ctor: u32, used: Use) -> Use {
+    if let Kind::Ctor { ctor: built, .. } = terms.kind(t)
+        && *built != ctor
+    {
+        Use::Unused
+    } else {
+        used
+    }
 }
 
 /// Add to `renames` each variable `t` binds to the value of another variable, with that variable:

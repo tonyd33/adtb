@@ -214,11 +214,12 @@ functions require the separate call and definer policy of their adapter.
 ### 1.2 Read sets
 
 `reads::of(compiled, source)` returns the read set of a checked term
-as written, over the schema and program of `compiled`, committed or
-one a migration is building. A `Source` comes only from
-`Query::source`, `Txn::source`, `Program::function_source(f)` and
-`Source::branch`, the arm of one constructor of the `match` a function
-of one row begins with on its row; no crate outside `adtb-lang` can
+as written, by what its evaluation inspects, over the schema and
+program of `compiled`, committed or one a migration is building. A
+`Source` comes only from `Query::source`, `Txn::source`,
+`Program::function_source(f)` and `Source::branch`, the arm of one
+constructor of the `match` a function of one row begins with on its
+row; no crate outside `adtb-lang` can
 build a `Query`, a `Txn` or a `Program`, so a `Source` it receives
 never holds a normalised term.
 
@@ -240,9 +241,23 @@ Postconditions:
 
 - Every schema function the term calls through `Call`, and every user
   aggregate it folds by, directly or through another such body, is
-  read as written too: a function's body, an aggregate's init, step,
-  merge and finish. A Wasm or host function has no body and adds
-  nothing.
+  read as written too: a function's body, once for each way a call
+  uses its value, its root used as the call is outside any product; an
+  aggregate's init, step, merge and finish. A Wasm or host function has
+  no body.
+- Evaluation is call by value: the value a `let` binds and each
+  argument of a call are read as evaluated whether or not they are
+  used, a variable or a row passed whole inspecting none of its fields,
+  and read again at each occurrence of the variable and as the body
+  uses its parameter. The body of a function value is read where the
+  function value is, applied or not. A field read only where a value is
+  evaluated and dropped is held with no use set: the check that enables
+  a constructor counts it read, and grant carry does not.
+- A term evaluation never reaches reads nothing but relations: the
+  branch of an `if` on a constructor written in place, or an arm of a
+  `match` on one, that evaluation does not take, and every term within
+  one. `whole`, `references` and `reached` count relations by
+  occurrence, those terms included.
 - `whole` holds each relation the term ranges over, or a transition of,
   with every constructor; each relation an upsert's conflict branch
   names the stored row of; and the relation of an upsert bound by
@@ -252,17 +267,18 @@ Postconditions:
   the constructors it admits, `None` when it admits every one.
 - `rows` holds every declared type the type of a value used whole
   holds, at any depth and through no reference. A value is used whole
-  at every occurrence but these: the base of a field access, the
-  operand of `Key`, `KeyOf`, `Tag` and `Deref`, a value bound to a
+  at every occurrence whose value is used but these: the base of a
+  field access, the operand of `Key`, `KeyOf`, `Tag` and `Deref`, the
+  argument of a call, a value bound to a
   variable (a `let`, `let!` or `fix` binding, the source a `for`, an
   aggregate, a group, a top or a presentation ranges over), the
   scrutinee of a `match` whose arms bind rows of its type or whose
   type is not a declared type, the operand of `IsEmpty` and `Exists`,
   and rows a write inserts, deletes, replaces, upserts or rejects. A
   value that becomes part of its parent's value (a branch of an `if`
-  or a `match`, the body of a `let`, `let!`, `for`, `fix`, `at`, block,
-  transaction or lambda, the operand of `Singleton`, `Restrict`, `Only`
-  and `Try`) is used whole when its parent's value is. The body of a
+  or a `match` evaluation can take, the body of a `let`, `let!`, `for`,
+  `fix`, `at`, block, transaction or lambda, the operand of
+  `Singleton`, `Restrict`, `Only` and `Try`) is used whole when its parent's value is. The body of a
   `for`, or of the innermost of a chain of `for`s each the body of the
   one before, is used whole when an element it yields can be other than
   the value of a variable the chain binds: the `for` merges its
@@ -270,8 +286,7 @@ Postconditions:
   relation a generator binds are distinct by key. Each operand of
   a `Union`, and so each element of a set literal of two or more
   elements, is used whole whatever its parent: removing duplicates
-  compares values whole. The root of each body read is used whole.
-  Every occurrence counts, in code no evaluation reaches too. A
+  compares values whole. The root of `source` is used whole. A
   lambda's own type is never counted; a value reaching its parameter
   is counted where it is passed.
 - `fields` holds each field of a declared type the term reads, by its
@@ -283,15 +298,12 @@ Postconditions:
   that field's value and the use is `value`; `distinguishes` when such
   a choice can go more than one way, every one but a `match` whose arms
   all have one body. A value used whole where it decides, such as a
-  row compared whole in an `if` condition or passed whole to a function
-  there, decides by every field of each declared type `rows` gets from
-  it. An argument of a call of a function decides as the function's body
-  decides by the parameter it binds, the input of a user aggregate as
-  its step, merge and finish decide by any of their parameters, and the
-  argument a function value is applied to decides whole. A field a
-  `let` binds to a variable that no
-  occurrence uses is held with no use set: the check that enables a
-  constructor counts it read, and grant carry does not. An access reads the field in each
+  row compared whole in an `if` condition, decides by every field of
+  each declared type `rows` gets from it. An argument of a call of a
+  function is used, whole or in part, as the function's body uses the
+  parameter it binds; the input of a user aggregate decides as its
+  step, merge and finish decide by any of their parameters, and the
+  argument a function value is applied to decides whole. An access reads the field in each
   constructor its base's type admits. A field `with`
   carries unchanged is no access, and an access of a value the term
   builds reads the field the value copies through `with`, else nothing
@@ -301,14 +313,34 @@ Postconditions:
   the access reads through, each reference a dereference follows
   included, at each of its occurrences; the binding itself is no use,
   so `match v.w | ...`, which binds `v.w` before its `case`, decides
-  `w`. Any other value a `let` binds is bound, a field it reads held
-  with no use set, and is used again at each occurrence of the variable
-  as that occurrence is, so a `match` on a value the term builds decides
-  by the fields the value reads.
+  `w`. Any other value a `let` binds is used at each occurrence of the
+  variable as that occurrence is, so a `match` on a value the term
+  builds decides by the fields the value reads.
   The checker keeps the `match` of a pattern naming every constructor
   of a field's type where the match is settled, so the field is read.
 - `reached` holds each relation the term ranges over or reads a
   transition of, follows a reference into, or upserts.
+- `of` counts more than evaluation inspects, failing closed, in these
+  forms:
+  - a branch evaluation cannot take is read unless its condition or
+    scrutinee is a constructor written in place, as in `if 1 == 2`;
+  - the argument a function value is applied to is used whole and
+    decides by every field, whatever the function value's body reads;
+  - the input of a user aggregate is used whole as the aggregate is;
+  - each argument of a Wasm or host function, of a call of a body being
+    read, recursion included, and of a call whose argument count
+    differs from the body's parameters is used whole as the call is and
+    decides by every field;
+  - the row a reference into a relation not yet declared reaches is
+    used whole;
+  - the operands of a union, and the elements a `for` merges, are
+    compared whole, rows of one relation in one state included, which
+    are distinct by key;
+  - a call's body is read with its root outside any product, so a
+    choice in it decides even where the call is a field argument of a
+    product the term builds whose value decides nothing;
+  - relations a term evaluation never reaches ranges over are in
+    `whole` and `reached`.
 - A reference into a relation a later operator of the migration adds
   is followed into that relation once it is declared under its name;
   before, the referenced row is used whole, in `rows`.

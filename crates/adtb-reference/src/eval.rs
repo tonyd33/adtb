@@ -653,7 +653,9 @@ impl Run<'_, '_> {
     }
 
     /// Returns the value of term `t` under `env`. Follow the taken branch of each `case`, `if`
-    /// and `let` in a loop: the stack grows only with the nesting of other terms.
+    /// and `let` in a loop: the stack grows only with the nesting of other terms. Tell the
+    /// observer of the term the loop ends at, other than `t`, that its evaluation begins and ends
+    /// within that of `t`.
     pub(crate) fn eval(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
         let terms = self.terms(h.arena);
         let root = t;
@@ -696,7 +698,13 @@ impl Run<'_, '_> {
                     env = env.bind(*x, v);
                     *b
                 }
-                _ => break self.step(h, t, &env),
+                _ if t == root => break self.step(h, t, &env),
+                _ => {
+                    self.note(|o| o.enter(terms, t));
+                    let v = self.step(h, t, &env);
+                    self.note(|o| o.leave(terms, t));
+                    break v;
+                }
             };
         };
         self.note(|o| o.leave(terms, root));

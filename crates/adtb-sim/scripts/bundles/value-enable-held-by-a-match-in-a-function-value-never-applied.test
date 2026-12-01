@@ -1,0 +1,20 @@
+# A value constructor's enable is refused while a live bundle pinned before it builds a function
+# value that matches a field reaching the type and is never applied: its body reads.
+seed 70
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn drop (f: I64 -> I64) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select drop(fn r -> (match a.provider | Local -> 1 | Remote -> 2))
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn drop (f: I64 -> I64) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select drop(fn r -> (match a.provider | Local -> 1 | Remote -> 2))
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta

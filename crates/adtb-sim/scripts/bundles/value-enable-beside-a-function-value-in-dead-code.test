@@ -1,0 +1,20 @@
+# A value constructor's enable applies beside a live bundle pinned before it whose function value
+# matching a field reaching the type sits only in the untaken branch of an `if True`.
+seed 69
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn apply (f: I64 -> I64, n: I64) -> I64 = f(n)
+  query q () -> Set I64 = from a in accounts select (if True then 0 else apply(fn r -> (match a.provider | Local -> 1 | Remote -> 2), 0))
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn apply (f: I64 -> I64, n: I64) -> I64 = f(n)
+  query q () -> Set I64 = from a in accounts select (if True then 0 else apply(fn r -> (match a.provider | Local -> 1 | Remote -> 2), 0))
+migrate
+  module auth
+  enable Provider.Okta

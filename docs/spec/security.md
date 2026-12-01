@@ -383,14 +383,37 @@ privilege on one constructor set without a field list, applied when
 the set had different fields, are separate rows, one per frozen field
 set. `insert`, `delete` and `retag` take no field list.
 
-A query reads a field when it projects it, compares it, aggregates it,
-groups or orders by it, follows a reference held in it, or returns a
-row or binder whole. A query that reads a field outside the role's
-grants is refused, naming the field to a role that reads the schema
-catalog relations and with one fixed `Denied` to any other. Matching a row and using only
-granted fields of its binder reads only those fields. The key field of
-a relation is granted implicitly with any `read` on the relation, and
-is read whenever a row is ranged over.
+A query reads a field when its evaluation inspects the field's value:
+it projects the field, compares it, aggregates it, groups or orders by
+it, chooses a branch by it, follows a reference held in it, or returns
+or compares a row or binder holding it whole. Evaluation is call by
+value ([semantics.md §5.3](semantics.md#53-binding-and-functions)): the
+value a `let` binds and each argument of a call are evaluated whether
+or not they are used, and read what their evaluation inspects.
+Evaluating a variable, or passing a row whole to a function, inspects
+none of its fields; the body of a function the schema declares with a
+body reads the argument as it inspects its parameter, so passing a row
+to such a function that uses some fields of it reads only those, and
+passing it to one that ignores it reads nothing. The argument a function
+value is applied to, and each argument of a Wasm or host function, is
+read whole. Matching a row and using only some fields of its binder
+reads only those fields. Code reads nothing only where evaluation never
+reaches it: the branch of an `if` whose condition is written `True` or
+`False`, or an arm of a `match` on a constructor written in place, that
+is not taken. Any other branch, and the body of a function value
+outside such a branch, whether or not it is applied, reads what it
+would inspect. The key
+field of a relation is read whenever a row is ranged over. This
+definition of reading serves
+grants, translation across migrations
+([evolution.md §7.2](evolution.md#72-translation-is-decided-at-apply))
+and enabling a constructor
+([evolution.md §8.1](evolution.md#81-enabling-a-constructor)).
+
+A query that reads a field outside the role's grants is refused, naming
+the field to a role that reads the schema catalog relations and with
+one fixed `Denied` to any other. The key field of a relation is granted
+implicitly with any `read` on the relation.
 
 ### 3.4 Grants are exhaustive over the granted set
 

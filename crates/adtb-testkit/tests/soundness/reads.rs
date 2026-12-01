@@ -13,7 +13,7 @@ use adtb_lang::parse::{Options, parse_bundle_body};
 use adtb_lang::permission::{self, Requirement};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{FieldRef, Schema};
-use adtb_lang::types::{ModuleId, Ty, TypeId};
+use adtb_lang::types::{FnId, ModuleId, Ty, TypeId};
 use adtb_reference::{Abort, Interpreter, Observe, Whole};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz;
@@ -25,7 +25,7 @@ const READ_SEEDS: u64 = 1000;
 
 /// Each kind of case, and the fewest drawn cases of it a run reaches per [`READ_SEEDS`] seeds,
 /// and at least one.
-const FLOORS: [(&str, usize); 12] = [
+const FLOORS: [(&str, usize); 16] = [
     ("field access", 10),
     ("whole row", 10),
     ("union", 30),
@@ -38,6 +38,10 @@ const FLOORS: [(&str, usize); 12] = [
     ("group", 10),
     ("function value", 10),
     ("user aggregate", 10),
+    ("call", 10),
+    ("branch on a constant", 10),
+    ("unused let", 10),
+    ("ignored argument", 10),
 ];
 
 /// What a variable's value, or the value of an evaluation, was computed from: the fields read and
@@ -55,12 +59,18 @@ impl Taint {
     }
 }
 
-/// An evaluation under way: whether its term builds a product, or calls a body the read set
-/// judges from its own root and has passed every argument, what its value is computed from so
-/// far, the arguments it passed and how many of them a parameter is bound to.
+/// An evaluation under way: whether its term builds a product, calls a function with a body, calls
+/// `ignored`, or calls a body the read set judges from its own root and has passed every argument,
+/// what its value is computed from so far, the arguments it passed and how many of them a
+/// parameter is bound to. A call of a function with a body computes its value from its arguments
+/// only through its parameters, and a term from the value a `let` binds only through its
+/// variable.
 #[derive(Debug)]
 struct Frame {
     builds: bool,
+    binds: bool,
+    bodied: bool,
+    ignores: bool,
     arity: Option<usize>,
     in_body: bool,
     taint: Taint,
@@ -87,12 +97,26 @@ struct Recorded {
     groups: bool,
     applied: bool,
     aggregates: bool,
+    calls: bool,
+    constant: bool,
+    /// Whether the value of a `let` of the query whose variable its body never uses read a field.
+    unused_let: bool,
+    /// Whether an argument of a call of `ignored` read a field.
+    ignored_arg: bool,
 }
 
 /// The observer of one evaluation over `schema` of a query whose terms are the arena `query`.
 struct Seen<'s> {
     schema: &'s Schema,
     query: usize,
+    /// The variable of each `let` of the query whose body never uses it.
+    unused: BTreeSet<Var>,
+    /// The function `ignored`, whose body never uses its parameter.
+    ignored: FnId,
+    /// Each function with a body.
+    bodied: BTreeSet<FnId>,
+    /// The value each `let` of an arena binds, by the arena's address.
+    lets: RefCell<BTreeMap<usize, BTreeSet<Tm>>>,
     at: RefCell<Recorded>,
 }
 
@@ -145,17 +169,36 @@ impl Observe for Seen<'_> {
             Kind::Deref { .. } => at.derefs = true,
             Kind::Rel(_, Some(_)) | Kind::Restrict(..) => at.restricted = true,
             Kind::Group { .. } => at.groups = true,
+            Kind::Call { .. } => at.calls = true,
+            Kind::If(c, ..) if matches!(terms.kind(*c), Kind::Ctor { .. }) => at.constant = true,
             Kind::Lam(v, _) if arena(terms) == self.query => {
                 at.lambdas.insert(*v);
             }
             _ => {}
         }
+        let binds = self
+            .lets
+            .borrow_mut()
+            .entry(arena(terms))
+            .or_insert_with(|| {
+                terms
+                    .iter()
+                    .filter_map(|n| match n.kind {
+                        Kind::Let(_, e, _) => Some(e),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .contains(&t);
         let arity = match kind {
             Kind::Call { args, .. } => Some(args.len()),
             _ => None,
         };
         at.stack.push(Frame {
             builds: matches!(kind, Kind::Ctor { .. } | Kind::Record(..)),
+            binds,
+            bodied: matches!(kind, Kind::Call { func, .. } if self.bodied.contains(func)),
+            ignores: matches!(kind, Kind::Call { func, .. } if *func == self.ignored),
             arity,
             in_body: arity == Some(0),
             taint,
@@ -167,7 +210,9 @@ impl Observe for Seen<'_> {
     fn leave(&self, _terms: &Terms, _t: Tm) {
         let mut at = self.at.borrow_mut();
         let f = at.stack.pop().expect("an evaluation ends after it begins");
-        if let Some(parent) = at.stack.last_mut() {
+        if let Some(parent) = at.stack.last_mut()
+            && !f.binds
+        {
             parent.taint.extend(&f.taint);
         }
         at.last = f.taint;
@@ -219,6 +264,8 @@ impl Observe for Seen<'_> {
         let mut at = self.at.borrow_mut();
         let last = at.last.clone();
         at.applied |= arena(terms) == self.query && at.lambdas.contains(&v);
+        at.unused_let |=
+            arena(terms) == self.query && self.unused.contains(&v) && !last.fields.is_empty();
         at.vars.insert((arena(terms), v), last);
     }
 
@@ -226,8 +273,13 @@ impl Observe for Seen<'_> {
         let mut at = self.at.borrow_mut();
         let last = at.last.clone();
         let call = at.stack.last_mut().expect("a call is under way");
+        let ignored = call.ignores && !last.fields.is_empty();
+        if call.bodied {
+            call.taint = Taint::default();
+        }
         call.args.push(last);
         call.in_body = call.arity == Some(call.args.len());
+        at.ignored_arg |= ignored;
     }
 
     fn parameter(&self, terms: &Terms, v: Var) {
@@ -313,13 +365,16 @@ enum Case {
     Drawn(u64),
 }
 
-/// The queries a run judged, the drawn ones of each kind of [`FLOORS`], and every disagreement.
+/// The queries a run judged, the drawn ones of each kind of [`FLOORS`], every disagreement and each
+/// over-count of a kept query.
 #[derive(Debug, Default)]
 struct Run {
     judged: usize,
     drawn: usize,
     reached: [usize; FLOORS.len()],
     failures: Vec<String>,
+    /// What the read set of each kept query counts that the reference never inspects.
+    over: Vec<String>,
 }
 
 impl Run {
@@ -343,6 +398,13 @@ impl Run {
         let seen = Seen {
             schema,
             query: arena(q.terms()),
+            unused: unused_lets(q.terms(), q.term()),
+            ignored: ignored(schema),
+            bodied: (0..schema.functions.len())
+                .map(|f| FnId(u32::try_from(f).expect("few functions")))
+                .filter(|&f| fx.program().function_source(f).is_some())
+                .collect(),
+            lets: RefCell::default(),
             at: RefCell::default(),
         };
         let got = Interpreter::new(fx.schema(), fx.program(), &fx.db)
@@ -376,6 +438,10 @@ impl Run {
                 at.groups,
                 at.applied,
                 at.aggregates,
+                at.calls,
+                at.constant,
+                at.unused_let,
+                at.ignored_arg,
             ];
             for (n, r) in self.reached.iter_mut().zip(reached) {
                 *n += usize::from(r);
@@ -427,7 +493,58 @@ impl Run {
             self.failures
                 .push(format!("{case}: {}\n{text}", missed.join("; ")));
         }
+        if !drawn {
+            let over: Vec<String> = rs
+                .fields()
+                .keys()
+                .filter(|f| !at.fields.contains(f) && !at.rows.contains(&f.def()))
+                .map(|&f| format!("field {}", show(schema, f)))
+                .chain(
+                    rs.rows()
+                        .difference(&at.rows)
+                        .filter(|&&d| schema.ty(d).field_refs().next().is_some())
+                        .map(|&d| format!("type {} whole", schema.ty(d).name)),
+                )
+                .collect();
+            if !over.is_empty() {
+                self.over.push(format!(
+                    "{case}: counted, never inspected: {}\n{text}",
+                    over.join("; ")
+                ));
+            }
+        }
     }
+}
+
+/// Returns the variable of each `let` under `root` whose body never uses it.
+fn unused_lets(terms: &Terms, root: Tm) -> BTreeSet<Var> {
+    let mut out = BTreeSet::new();
+    let mut stack = vec![root];
+    while let Some(t) = stack.pop() {
+        if let Kind::Let(v, _, body) = terms.kind(t)
+            && !occurs(terms, *body, *v)
+        {
+            out.insert(*v);
+        }
+        stack.extend(terms.children(t));
+    }
+    out
+}
+
+/// Returns whether variable `v` occurs in `t`.
+fn occurs(terms: &Terms, t: Tm, v: Var) -> bool {
+    matches!(terms.kind(t), Kind::Var(x) if *x == v)
+        || terms.children(t).into_iter().any(|c| occurs(terms, c, v))
+}
+
+/// Returns the function `ignored` of the fuzz schema.
+fn ignored(schema: &Schema) -> FnId {
+    let at = schema
+        .functions
+        .iter()
+        .position(|f| f.name == "ignored")
+        .expect("the fuzz schema declares `ignored`");
+    FnId(u32::try_from(at).expect("few functions"))
 }
 
 /// Returns `f` as `Type.Ctor.field`.
@@ -453,7 +570,9 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// merges rows chooses which elements a set holds, not their values.
 ///
 /// The read set counts more than the observer sees where a function value is applied: the
-/// argument decides by every field of its types, whatever the function value's body reads.
+/// argument decides by every field of its types, whatever the function value's body reads. Each
+/// field or type of a kept query the read set counts and the reference never inspects is printed
+/// as an over-count, not a failure.
 ///
 /// `ADTB_READS_TEXT` judges that query once in place of the drawn ones and asserts no floor.
 #[test]
@@ -497,6 +616,9 @@ fn drawn_query_reads_are_within_the_read_set() {
         let q = registered(&fx, module, text)
             .unwrap_or_else(|why| panic!("the kept query {text}: {why}"));
         run.judge(&fx, &fields, Case::Kept, text, &q);
+    }
+    for over in &run.over {
+        eprintln!("{over}");
     }
     if let Ok(text) = std::env::var("ADTB_READS_TEXT") {
         let q = registered(&fx, module, &text)

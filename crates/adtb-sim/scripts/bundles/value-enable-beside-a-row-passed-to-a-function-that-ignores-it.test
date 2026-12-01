@@ -1,0 +1,20 @@
+# A value constructor's enable applies beside a live bundle pinned before it that passes a whole row
+# to a function that ignores its argument: the body inspects none of its fields.
+seed 62
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn ignored_row (a: Account) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select ignored_row(a)
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  fn ignored_row (a: Account) -> I64 = 0
+  query q () -> Set I64 = from a in accounts select ignored_row(a)
+migrate
+  module auth
+  enable Provider.Okta

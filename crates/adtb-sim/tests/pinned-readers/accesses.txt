@@ -12,7 +12,6 @@ known-case	match Ink { depth: @R.tone.depth } | Ink i -> 8
 unused-arg	ignored(@R.tone)
 unused-fn	ignored_fn(fn u -> @R.tone.depth + u)
 other-field	{ a: @R.tone, b: 8 }.b
-dead-if	if True then 8 else @R.tone.depth
 dead-arm	match some_one() | None -> @R.tone.depth | Some s -> 8
 singleton-source	sum(x for x in (from y in [@R.tone] select 8))
 empty-source	8 + sum(x for x in (from y in (from z in [1] where False select z) select @R.tone.depth))
