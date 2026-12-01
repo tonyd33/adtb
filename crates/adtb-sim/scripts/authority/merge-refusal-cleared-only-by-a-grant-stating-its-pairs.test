@@ -1,0 +1,42 @@
+# A merge of constructors a retag grant's excepted pairs tell apart is refused until a grant
+# in the same migration states the pairs it cannot carry; a retag of other pairs states none.
+seed 1
+use empty
+role web
+
+migrate
+  module ts
+  add module ts
+  add type K = A | B
+  add type T { id: Key ts } = A { x: Text } | B { x: Text } | Z { x: Text }
+  add relation ts : T key id generate sequence
+  grant retag ts -> ts except (A -> Z) to web
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into AB { k: K, x: Text }", detail: "the merge of `A`, `B` into `AB` cannot carry the `retag` grant of `web` on `ts`, which does not cover each of them alike; grant `retag ts.AB -> ts.Z` to `web` in the same migration" } } }
+  module ts
+  merge constructor T.(A | B) into AB { k: K, x: Text }
+    by match
+      | A a -> AB { k: A, x: a.x }
+      | B b -> AB { k: B, x: b.x }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into AB { k: K, x: Text }", detail: "the merge of `A`, `B` into `AB` cannot carry the `retag` grant of `web` on `ts`, which does not cover each of them alike; grant `retag ts.AB -> ts.Z` to `web` in the same migration" } } }
+  module ts
+  merge constructor T.(A | B) into AB { k: K, x: Text }
+    by match
+      | A a -> AB { k: A, x: a.x }
+      | B b -> AB { k: B, x: b.x }
+  grant retag ts.Z -> ts.AB to web
+
+migrate
+  module ts
+  merge constructor T.(A | B) into AB { k: K, x: Text }
+    by match
+      | A a -> AB { k: A, x: a.x }
+      | B b -> AB { k: B, x: b.x }
+  grant retag ts.AB -> ts.Z to web
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select g.target
+----
+Some { value: "ts::ts -> ts::ts except (AB -> Z)" }
+Some { value: "ts::ts.AB -> ts::ts.Z" }

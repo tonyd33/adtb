@@ -1,0 +1,27 @@
+# A retag grant under which no row may change its constructor is refused, naming it.
+seed 1
+use empty
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text } | B { x: Text } | C { x: Text }
+  add relation ts : T key id generate sequence
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant retag ts.A -> ts.A to web", detail: "`retag ts::ts.A -> ts::ts.A` lets no row change its constructor, so it grants nothing; name two constructors a row may move between" } } }
+  module ts
+  grant retag ts.A -> ts.A to web
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant retag ts.(A | B) -> ts.(A | B) except (A -> B, B -> A) to web", detail: "`retag ts::ts.(A | B) -> ts::ts.(A | B) except (A -> B, B -> A)` lets no row change its constructor, so it grants nothing; name two constructors a row may move between" } } }
+  module ts
+  grant retag ts.(A | B) -> ts.(A | B) except (A -> B, B -> A) to web
+
+migrate
+  module ts
+  grant retag ts.(A | B) -> ts.(A | B) except (A -> B) to web
+
+query
+  from g in catalog::grants where g.grantee == "web" select g.target
+----
+Some { value: "ts::ts.(A | B) -> ts::ts.(A | B) except (A -> B)" }

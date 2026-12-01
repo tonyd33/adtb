@@ -343,8 +343,8 @@ impl Model {
                 uncarried
                     .entry(k)
                     .or_default()
-                    .push(Diag::new(u.span, u.message.clone()));
-                ops[k] = Err(Refused::at(u.span, u.message));
+                    .push(Diag::new(u.span, u.message()));
+                ops[k] = Err(Refused::at(u.span, u.message()));
             }
         }
         let late = run.take_late();

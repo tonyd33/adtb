@@ -11,7 +11,7 @@ use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::{self, Carry, Plan, Structural};
 use crate::evolve::ctor::{Carries, element_head};
-use crate::evolve::{GrantNames, RowFn};
+use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
 use crate::schema::{Schema, Stage};
 use crate::span::FileId;
 use crate::types::TypeId;
@@ -406,12 +406,29 @@ impl Model {
             plan.carries(&self.grants),
             "a structural operator changes no grant between its plan and its carry"
         );
-        let (grants, unstated) = carry.carry(&products, &field_id);
+        let named = |g: &GrantTarget| {
+            let rel = &self.relations[&g.relation].name;
+            match &g.sel {
+                GrantSel::Whole => Some(rel.clone()),
+                GrantSel::Ctors(cs) => {
+                    let names: Vec<&str> = cs
+                        .iter()
+                        .filter_map(|c| self.ctors.get(c))
+                        .map(|c| c.name.as_str())
+                        .collect();
+                    match names.as_slice() {
+                        [] => None,
+                        [one] => Some(format!("{rel}.{one}")),
+                        _ => Some(format!("{rel}.({})", names.join(" | "))),
+                    }
+                }
+                GrantSel::Set(s) => Some(format!("{rel}.{}", self.sets[s].name)),
+            }
+        };
+        let (grants, unstated) = carry.carry(&products, &field_id, &named);
         self.grants = grants;
         for u in unstated {
-            if !self.unstated.iter().any(|x| x.same(&u)) {
-                self.unstated.push(u);
-            }
+            carry::note(&mut self.unstated, u);
         }
     }
 

@@ -484,7 +484,13 @@ A merge or nest compares its sources' grants across every grant of the
 role: sources covered by separate grants, or told apart by the pairs a
 `retag` grant excepts (below), are granted unalike, and the migration
 is refused unless grant operators in the same migration restate that
-privilege on the product.
+privilege on the product. For a `retag`, the grant operators restate it
+only when their sides cover, together, each ordered pair of two
+constructors the carry could not decide: the product with each
+constructor the excepted pairs tell its sources apart from, in the
+direction they do, and the product with each constructor the other side
+of a grant covering only some of the sources covers. The refusal names
+the `retag` grants that state those pairs.
 
 A merge's discriminator, and the nesting field of a nest of several
 sources, is covered by a `read` grant that covers every source, and by
@@ -643,7 +649,10 @@ and deleting rows. `grant retag r.S -> r.T` allows a write to replace
 a row of a constructor in `S` with a row of a different constructor in
 `T` of the same relation variable. `insert` on `T` and `delete` on `S`
 neither imply nor are implied by it. An update that keeps the
-constructor needs `update` on that constructor.
+constructor needs `update` on that constructor. A `retag` grant whose
+two sides are constructor lists and allow no pair of two different
+constructors, as `grant retag r.A -> r.A`, grants nothing and is
+refused, naming it.
 
 ```adt
 -- 0013

@@ -30,6 +30,9 @@ pub(super) struct Carry {
 /// is dormant.
 pub(super) type Planned = (LogGrant, Option<String>);
 
+/// A product by id and name, with the ordered pairs of constructor ids a grant must state for it.
+type Asked = ((u64, String), Vec<(u64, u64)>);
+
 /// A structural operator that carries grants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Structural {
@@ -101,8 +104,19 @@ pub(super) struct Unstated {
     relation: u64,
     kind: Kind,
     product: u64,
+    /// For a `retag`, the pairs of targets between whose constructors a grant must state it.
+    pairs: Vec<(GrantTarget, GrantTarget)>,
+    /// Each pair of `pairs` as a `retag` grant writes it.
+    shown: Vec<String>,
+    /// The ordered pairs of constructors grants of the migration have stated since.
+    stated: BTreeSet<(u64, u64)>,
     pub(super) span: Span,
-    pub(super) message: String,
+    /// The refusal up to its remedy.
+    refusal: String,
+    /// The product as a grant's target writes it.
+    on: String,
+    /// The revoke that removes the grant before the operator, when it is dormant.
+    revoke: Option<String>,
 }
 
 /// What one routing arm does: the source it matches (any, when `None`), and the product it
@@ -125,20 +139,98 @@ fn targets(p: &Granted) -> Vec<&GrantTarget> {
 }
 
 impl Unstated {
-    pub(super) fn same(&self, o: &Unstated) -> bool {
+    fn same(&self, o: &Unstated) -> bool {
         self.role == o.role
             && self.relation == o.relation
             && self.kind == o.kind
             && self.product == o.product
     }
 
-    /// Returns whether privilege `p` granted to `role`, covering constructors `covered`, states
-    /// the grant this one lacks.
-    pub(super) fn stated_by(&self, role: &str, p: &Granted, covered: &BTreeSet<u64>) -> bool {
-        role == self.role
-            && Kind::of(p) == self.kind
-            && covered.contains(&self.product)
-            && targets(p).iter().any(|t| t.relation == self.relation)
+    fn asking(
+        mut self,
+        pairs: Vec<(GrantTarget, GrantTarget)>,
+        named: &dyn Fn(&GrantTarget) -> Option<String>,
+    ) -> Unstated {
+        self.shown = pairs
+            .iter()
+            .filter_map(|(a, b)| Some(format!("{} -> {}", named(a)?, named(b)?)))
+            .collect();
+        self.pairs = pairs;
+        self
+    }
+
+    /// Returns the refusal, naming the grant that states what the operator could not carry.
+    pub(super) fn message(&self) -> String {
+        let k = self.kind.name();
+        let grant = if self.shown.is_empty() {
+            format!("`{k}` on `{}`", self.on)
+        } else {
+            let each: Vec<String> = self.shown.iter().map(|p| format!("`{k} {p}`")).collect();
+            each.join(", ")
+        };
+        let role = &self.role;
+        let remedy = match &self.revoke {
+            Some(revoke) => format!(
+                "the grant is dormant: `{revoke}` before this operator in the same migration, or grant {grant} to `{role}` there once role `{role}` exists"
+            ),
+            None => format!("grant {grant} to `{role}` in the same migration"),
+        };
+        format!("{}; {remedy}", self.refusal)
+    }
+
+    /// Note privilege `p` granted to `role`, covering constructors `covered` in `schema`.
+    /// Returns whether the grants noted so far state the grant this one lacks: for a `retag`,
+    /// they cover each ordered pair of two constructors the refusal asks about, else one covers
+    /// the product.
+    pub(super) fn stated_by(
+        &mut self,
+        schema: &Schema,
+        role: &str,
+        p: &Granted,
+        covered: &BTreeSet<u64>,
+    ) -> bool {
+        if role != self.role || Kind::of(p) != self.kind {
+            return false;
+        }
+        let asked: BTreeSet<(u64, u64)> = self
+            .pairs
+            .iter()
+            .flat_map(|(a, b)| {
+                let to = b.ctors(schema);
+                a.ctors(schema)
+                    .into_iter()
+                    .flat_map(move |x| to.clone().into_iter().map(move |y| (x, y)))
+            })
+            .filter(|(x, y)| x != y)
+            .collect();
+        if asked.is_empty() {
+            return covered.contains(&self.product)
+                && targets(p).iter().any(|t| t.relation == self.relation);
+        }
+        if let Granted::Retag(a, b, _) = p {
+            let (from, to) = (a.ctors(schema), b.ctors(schema));
+            self.stated.extend(
+                asked
+                    .iter()
+                    .filter(|(x, y)| from.contains(x) && to.contains(y)),
+            );
+        }
+        asked.is_subset(&self.stated)
+    }
+}
+
+/// Add `u` to `unstated`, joined with the one of the same role, relation, privilege and product.
+pub(super) fn note(unstated: &mut Vec<Unstated>, u: Unstated) {
+    match unstated.iter_mut().find(|x| x.same(&u)) {
+        Some(x) => {
+            x.pairs.extend(u.pairs);
+            for p in u.shown {
+                if !x.shown.contains(&p) {
+                    x.shown.push(p);
+                }
+            }
+        }
+        None => unstated.push(u),
     }
 }
 
@@ -494,12 +586,12 @@ impl Carry {
             .collect()
     }
 
-    /// Returns whether a merge or nest replaces sources that excepted pairs `except` tell
-    /// apart: some constructor outside the sources is excepted with some of them but not all,
-    /// in one direction.
-    fn excepts_apart(&self, except: &[(u64, u64)]) -> bool {
+    /// Returns, for each product of a merge or nest whose sources excepted pairs `except` tell
+    /// apart, the ordered pairs a grant must state: the product with each constructor outside the
+    /// sources that is excepted with some of them but not all, in that direction.
+    fn told_apart(&self, except: &[(u64, u64)], products: &[(String, u64)]) -> Vec<Asked> {
         if !matches!(self.what, Structural::Merge | Structural::Nest) {
-            return false;
+            return Vec::new();
         }
         let sources: BTreeSet<u64> = self.sources.iter().map(|(s, _)| *s).collect();
         let outside: BTreeSet<u64> = except
@@ -507,17 +599,31 @@ impl Carry {
             .flat_map(|&(x, y)| [x, y])
             .filter(|z| !sources.contains(z))
             .collect();
-        outside.iter().any(|&z| {
-            let from = sources
-                .iter()
-                .filter(|&&s| except.contains(&(s, z)))
-                .count();
-            let to = sources
-                .iter()
-                .filter(|&&s| except.contains(&(z, s)))
-                .count();
-            (from != 0 && from != sources.len()) || (to != 0 && to != sources.len())
-        })
+        let partly = |n: usize| n != 0 && n != sources.len();
+        let mut out = Vec::new();
+        for (name, p) in products {
+            let mut pairs = Vec::new();
+            for &z in &outside {
+                let from = sources
+                    .iter()
+                    .filter(|&&s| except.contains(&(s, z)))
+                    .count();
+                let to = sources
+                    .iter()
+                    .filter(|&&s| except.contains(&(z, s)))
+                    .count();
+                if partly(from) {
+                    pairs.push((*p, z));
+                }
+                if partly(to) {
+                    pairs.push((z, *p));
+                }
+            }
+            if !pairs.is_empty() {
+                out.push(((*p, name.clone()), pairs));
+            }
+        }
+        out
     }
 
     /// Returns whether a split or unnest would carry retag `a -> b` to pairs between two of its
@@ -560,25 +666,24 @@ impl Carry {
 
     /// Returns the plan's grants carried across the operator, whose products are `products` by
     /// name and id and whose product fields `field_id` gives by product and field name, with the
-    /// grants it could not carry to a product, a dormant one naming its revoke.
+    /// grants it could not carry to a product, a dormant one naming its revoke, and each target
+    /// it asks a grant of written by `named`, `None` for a target of no constructor.
     pub(super) fn carry(
         &self,
         products: &[(String, u64)],
         field_id: &dyn Fn(&str, &str) -> Option<u64>,
+        named: &dyn Fn(&GrantTarget) -> Option<String>,
     ) -> (Vec<LogGrant>, Vec<Unstated>) {
         let mut unstated: Vec<Unstated> = Vec::new();
         let held: Vec<LogGrant> = self.grants.iter().map(|(g, _)| g.clone()).collect();
         let mut grants = Vec::with_capacity(held.len());
-        let mut note = |u: Unstated| {
-            if !unstated.iter().any(|x| x.same(&u)) {
-                unstated.push(u);
-            }
-        };
         for (g, revoke) in &self.grants {
             let mut g = g.clone();
             let kind = Kind::of(&g.privilege);
             let role = g.role.clone();
-            let mut carry = |t: &mut GrantTarget, fields: Option<&mut GrantFields>| {
+            let unstated_of =
+                |relation, p| self.unstated(&role, revoke.as_deref(), relation, kind, p);
+            let carry = |t: &mut GrantTarget, fields: Option<&mut GrantFields>| {
                 let moves = kind == Kind::Read
                     || (kind == Kind::Update && self.retags(&held, &role, t.relation));
                 let out = self.target(
@@ -593,24 +698,49 @@ impl Carry {
                 if let Some(fs) = fields {
                     fs.ids.extend(out.fields);
                 }
-                for p in out.unstated {
-                    note(self.unstated(&role, revoke.as_deref(), t.relation, kind, p));
-                }
+                out.unstated
             };
             match &mut g.privilege {
-                Granted::Read(t, fs) | Granted::Update(t, fs) => carry(t, Some(fs)),
-                Granted::Insert(t) | Granted::Delete(t) => carry(t, None),
+                Granted::Read(t, fs) | Granted::Update(t, fs) => {
+                    for p in carry(t, Some(fs)) {
+                        note(&mut unstated, unstated_of(t.relation, p));
+                    }
+                }
+                Granted::Insert(t) | Granted::Delete(t) => {
+                    for p in carry(t, None) {
+                        note(&mut unstated, unstated_of(t.relation, p));
+                    }
+                }
                 Granted::Retag(a, b, except) => {
                     let divided = self.divides(a, b) && !self.updates_routing(&held, &role, a, b);
-                    let differs = self.excepts_apart(except);
-                    carry(a, None);
-                    carry(b, None);
+                    let apart = self.told_apart(except, products);
+                    let from = carry(a, None);
+                    let to = carry(b, None);
                     *except = self.excepted(except, products);
-                    if differs {
-                        for (p, id) in products {
-                            let p = (*id, p.clone());
-                            note(self.unstated(&role, revoke.as_deref(), a.relation, kind, p));
-                        }
+                    let one = |c: u64| GrantTarget {
+                        relation: a.relation,
+                        sel: GrantSel::Ctors([c].into_iter().collect()),
+                    };
+                    for p in from {
+                        let pairs = vec![(one(p.0), b.clone())];
+                        note(
+                            &mut unstated,
+                            unstated_of(a.relation, p).asking(pairs, named),
+                        );
+                    }
+                    for p in to {
+                        let pairs = vec![(a.clone(), one(p.0))];
+                        note(
+                            &mut unstated,
+                            unstated_of(a.relation, p).asking(pairs, named),
+                        );
+                    }
+                    for (p, pairs) in apart {
+                        let pairs = pairs.into_iter().map(|(x, y)| (one(x), one(y))).collect();
+                        note(
+                            &mut unstated,
+                            unstated_of(a.relation, p).asking(pairs, named),
+                        );
                     }
                     if divided {
                         for (_, x) in products {
@@ -647,29 +777,23 @@ impl Carry {
             .find(|(r, _)| *r == relation)
             .map_or("", |(_, n)| n.as_str());
         let k = kind.name();
-        let remedy = if let Some(revoke) = revoke {
-            format!(
-                "the grant is dormant: `{revoke}` before this operator in the same migration, or grant `{k}` on `{rel}.{}` to `{role}` there once role `{role}` exists",
-                product.1
-            )
-        } else {
-            format!(
-                "grant `{k}` on `{rel}.{}` to `{role}` in the same migration",
-                product.1
-            )
-        };
         Unstated {
             role: role.to_string(),
             relation,
             kind,
             product: product.0,
+            pairs: Vec::new(),
+            shown: Vec::new(),
+            stated: BTreeSet::new(),
             span: self.span,
-            message: format!(
-                "the {} of {} into `{}` cannot carry the `{k}` grant of `{role}` on `{rel}`, which does not cover each of them alike; {remedy}",
+            refusal: format!(
+                "the {} of {} into `{}` cannot carry the `{k}` grant of `{role}` on `{rel}`, which does not cover each of them alike",
                 self.what.name(),
                 sources.join(", "),
                 product.1,
             ),
+            on: format!("{rel}.{}", product.1),
+            revoke: revoke.map(str::to_owned),
         }
     }
 }

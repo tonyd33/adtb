@@ -1424,14 +1424,22 @@ fn a_merge_of_sources_the_excepted_pairs_tell_apart_is_refused_unless_restated()
         MERGE_LOCAL,
         "the merge of `Local`, `Google` into `M` cannot carry the `retag` grant of `ops` on `identities`",
     );
-    let after = applies(
+    refuses(
         &s,
         &format!("{MERGE_LOCAL}\ngrant retag identities.M -> identities to ops"),
+        "the merge of `Local`, `Google` into `M` cannot carry the `retag` grant of `ops` on `identities`",
+    );
+    let after = applies(
+        &s,
+        &format!(
+            "{MERGE_LOCAL}\ngrant retag identities.M -> identities, retag identities -> identities.M to ops"
+        ),
     );
     assert_eq!(
         vec![
             "ops retag identities * -> identities * except [Apple -> M, M -> Apple]",
             "ops retag identities (M) -> identities *",
+            "ops retag identities * -> identities (M)",
         ],
         held(&after)
     );
@@ -1446,14 +1454,22 @@ fn a_nest_of_sources_the_excepted_pairs_tell_apart_is_refused_unless_restated() 
         NEST_LOCAL,
         "the nest of `Local`, `Google` into `X` cannot carry the `retag` grant of `ops` on `identities`",
     );
-    let after = applies(
+    refuses(
         &s,
         &format!("{NEST_LOCAL}\ngrant retag identities.X -> identities to ops"),
+        "the nest of `Local`, `Google` into `X` cannot carry the `retag` grant of `ops` on `identities`",
+    );
+    let after = applies(
+        &s,
+        &format!(
+            "{NEST_LOCAL}\ngrant retag identities.X -> identities, retag identities -> identities.X to ops"
+        ),
     );
     assert_eq!(
         vec![
             "ops retag identities * -> identities * except [Apple -> X, X -> Apple]",
             "ops retag identities (X) -> identities *",
+            "ops retag identities * -> identities (X)",
         ],
         held(&after)
     );

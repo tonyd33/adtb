@@ -72,7 +72,7 @@ impl Model {
         for st in stated {
             let (privilege, covered) = st.into_covered();
             self.unstated
-                .retain(|u| !u.stated_by(&g.to.text, &privilege, &covered));
+                .retain_mut(|u| !u.stated_by(&schema, &g.to.text, &privilege, &covered));
             match self
                 .grants
                 .iter_mut()

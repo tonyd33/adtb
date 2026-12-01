@@ -1,0 +1,28 @@
+# Each grant holds its own row: a grant covered by a later one keeps its row, and a revoke of the
+# covering grant leaves it.
+seed 1
+use empty
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { x: Text } | B { x: Text } | C { x: Text }
+  add relation ts : T key id generate sequence
+  grant read ts.A (x) to web
+  grant read ts to web
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select g.target
+----
+Some { value: "ts::ts frozen (id, A.x, B.x, C.x)" }
+Some { value: "ts::ts.A (A.x)" }
+
+migrate
+  module ts
+  revoke read ts from web
+
+query
+  from g in catalog::grants where g.grantee == "web" select g.target
+----
+Some { value: "ts::ts.A (A.x)" }

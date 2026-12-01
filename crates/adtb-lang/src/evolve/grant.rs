@@ -608,10 +608,33 @@ impl Resolving<'_> {
             }
             ast::Privilege::Retag(a, b, except) => {
                 let (from, x, ctors) = self.target(a)?;
-                covering(from, &ctors, &mut covered);
+                let mut sources = BTreeSet::new();
+                covering(from, &ctors, &mut sources);
                 let (to, y, ctors) = self.target(b)?;
-                covering(to, &ctors, &mut covered);
-                Granted::Retag(x, y, self.excepted(from, to, except.as_ref())?)
+                let mut products = BTreeSet::new();
+                covering(to, &ctors, &mut products);
+                let excepted = self.excepted(from, to, except.as_ref())?;
+                let listed = |t: &GrantTarget| matches!(t.sel, GrantSel::Ctors(_));
+                let moves = !listed(&x)
+                    || !listed(&y)
+                    || sources.iter().any(|&s| {
+                        products
+                            .iter()
+                            .any(|&p| p != s && !excepted.contains(&(s, p)))
+                    });
+                let privilege = Granted::Retag(x, y, excepted);
+                if self.statement == Statement::Grant && !self.system && !moves {
+                    let text = privilege.target_text(schema).expect(USER_IDS);
+                    return Err(vec![Diag::new(
+                        a.span,
+                        format!(
+                            "`retag {text}` lets no row change its constructor, so it grants nothing; name two constructors a row may move between"
+                        ),
+                    )]);
+                }
+                covered.extend(sources);
+                covered.extend(products);
+                privilege
             }
             ast::Privilege::CallFn(f) => match self.names.lookup_value(f) {
                 Ok(ValueDef::Function(g)) => {
