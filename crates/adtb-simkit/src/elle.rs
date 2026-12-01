@@ -379,7 +379,19 @@ pub type Workload<'a, T> = Box<dyn FnOnce(&SimRuntime, &Arc<Elems>) -> T + 'a>;
 ///
 /// Preconditions: `options` create the file [`options`] creates.
 pub fn simulate_with<T>(seed: u64, options: &OpenOptions, body: Workload<'_, T>) -> T {
-    let mut sim = Sim::with_files(seed, Config::default(), created());
+    simulate_on(seed, created(), options, body)
+}
+
+/// Run `body` as [`simulate_with`] does, over the workload database `files` hold.
+///
+/// Preconditions: `files` hold a workload database `options` open.
+pub fn simulate_on<T>(
+    seed: u64,
+    files: BTreeMap<String, Vec<u8>>,
+    options: &OpenOptions,
+    body: Workload<'_, T>,
+) -> T {
+    let mut sim = Sim::with_files(seed, Config::default(), files);
     process::run(&mut sim, |rt| {
         let elems = Arc::new(Elems::open(&rt, options).expect("the workload's database opens"));
         let out = body(&rt, &elems);
