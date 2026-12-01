@@ -260,10 +260,19 @@ Postconditions:
   Every occurrence counts, in code no evaluation reaches too. A
   lambda's own type is never counted; a value reaching its parameter
   is counted where it is passed.
-- `fields` holds each field read by access, by the type of the row read
-  and the field's name; a field `with` carries unchanged is no access,
-  and an access of a value the term builds reads the field the value
-  copies through `with`, else nothing of a stored row.
+- `fields` holds each field of a declared type the term reads, by its
+  `FieldRef`, with its `Uses`: `value` when its value is used other
+  than to choose between outcomes; `decides` when it is the scrutinee of
+  a `match`, an operand of an equality with a constant, or read by the
+  condition of an `if`; `distinguishes` when such a choice can go more
+  than one way, every one but a `match` of one arm. An access reads the
+  field in each constructor its base's type admits. A field `with`
+  carries unchanged is no access, and an access of a value the term
+  builds reads the field the value copies through `with`, else nothing
+  of a stored row. A variable a `let` binds to a field, or a `match` on
+  a field binds in an arm, uses that field at each of its occurrences.
+  The checker keeps the `match` of a pattern naming every constructor
+  of a field's type where the match is settled, so the field is read.
 - `reached` holds each relation the term ranges over or reads a
   transition of, follows a reference into, or upserts.
 

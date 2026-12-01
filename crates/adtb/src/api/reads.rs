@@ -160,9 +160,9 @@ impl Reads {
             } else {
                 self.source
                     .fields()
-                    .iter()
-                    .filter(|(d, n)| *d == def && field_names(schema, def).contains(n.as_str()))
-                    .map(|(_, n)| n.as_str())
+                    .keys()
+                    .filter(|f| f.def() == def)
+                    .map(|&f| schema.ty(def).field_def(f).name.as_str())
                     .collect()
             };
             reads.extend(names.into_iter().map(|n| Read::Field {

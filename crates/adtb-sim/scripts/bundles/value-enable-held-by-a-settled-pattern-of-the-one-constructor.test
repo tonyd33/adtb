@@ -1,0 +1,24 @@
+# A value constructor's enable is refused while a live bundle pinned before it matches a field of
+# the type by a pattern of its one constructor, though the match is settled and tests nothing.
+seed 64
+use empty
+log
+  module ts
+  add module ts
+  add type W = M { n: Text }
+  add type V = { id: Key vs, x: Text, w: W }
+  add relation vs : V key id generate sequence
+log
+  module ts
+  add constructor W.N { n: Text }
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query q () -> Set Text = from v in vs select match v | V { x, w: M _ } -> x
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query q () -> Set Text = from v in vs select match v | V { x, w: M _ } -> x
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable W.N", detail: "`enable W.N` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches W; a bundle stops blocking only when it is released" } } }
+  module ts
+  enable W.N
