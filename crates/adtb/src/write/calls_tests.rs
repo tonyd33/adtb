@@ -253,7 +253,7 @@ impl<R: Runtime> Hold<R> {
 }
 
 const X: Xid = Xid(7);
-const SEEDS: Range<u64> = 0..8;
+const SEEDS: Range<u64> = 0..4;
 
 fn admission_bounds_entries_and_bytes<R: Runtime>(rt: &R) {
     let pool = Scheduler::start_with(

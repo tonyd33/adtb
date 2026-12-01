@@ -10,7 +10,7 @@ use std::time::Duration;
 use adtb_sim::{Config, Match, Sim, SimRuntime};
 use adtb_testkit::common::sleep;
 use adtb_testkit::process::run;
-use adtb_testkit::profile::assert_reached;
+use adtb_testkit::profile::{assert_reached, deep};
 use adtb_testkit::search::{Files, each_crash_image_under};
 
 use crate::btree::BTree;
@@ -91,18 +91,6 @@ fn write(db: &Database<SimRuntime>, rows: &str) {
         .expect("the rows write");
 }
 
-/// Run `body` on the closed file's pager and catalog, leaving the log ending as it found it: at a
-/// clean close or not. Returns what `body` returns.
-fn at_rest<T>(
-    rt: &SimRuntime,
-    body: impl FnOnce(&Pager<SimRuntime>, &Catalog, &Transactions<SimRuntime>) -> T,
-) -> T {
-    let (pager, unclean) = pager_at(rt);
-    let out = with_catalog(rt, &pager, body);
-    pager.close_owing(unclean);
-    out
-}
-
 /// Returns the pager of the closed file and whether its log ends at no clean close.
 fn pager_at(rt: &SimRuntime) -> (Pager<SimRuntime>, bool) {
     let options = storage::Options {
@@ -140,7 +128,14 @@ impl Leftovers {
 /// Returns what the closed file holds for the mend pass, failing unless verify read every
 /// structure whole and found nothing else but a page a crashed change leaked.
 fn leftovers(rt: &SimRuntime) -> Leftovers {
-    at_rest(rt, |pager, catalog, txns| {
+    leftovers_and_unclean(rt).0
+}
+
+/// Returns what the closed file holds for the mend pass, as [`leftovers`] does, and whether its
+/// log ends at no clean close, leaving the log ending as it found it.
+fn leftovers_and_unclean(rt: &SimRuntime) -> (Leftovers, bool) {
+    let (pager, unclean) = pager_at(rt);
+    let found = with_catalog(rt, &pager, |pager, catalog, txns| {
         let structures = catalog.structures();
         let inventory = structures.inventory(Some(txns));
         let report = verify::verify_with(pager, &inventory, Depth::FULL);
@@ -159,7 +154,9 @@ fn leftovers(rt: &SimRuntime) -> Leftovers {
             found.unfinished += tree.unfinished(pager).expect("the tree reads").len();
         }
         found
-    })
+    });
+    pager.close_owing(unclean);
+    (found, unclean)
 }
 
 fn trees(inventory: &verify::Inventory<'_, SimRuntime>) -> Vec<BTree> {
@@ -275,7 +272,7 @@ fn an_unclean_open_mends_on_the_background_worker_and_a_clean_open_schedules_non
 fn inserts_into_an_index_beside_the_pass_and_the_pass_both_finish() {
     let files = planted();
     let mut beside = 0;
-    for seed in SEED..SEED + 4 {
+    for seed in 0..deep(4) {
         let mut sim = Sim::with_files(seed, Config::default(), files.clone());
         let (mended, overlapped) = run(&mut sim, |rt| {
             let mut overlapped = 0;
@@ -299,7 +296,7 @@ fn inserts_into_an_index_beside_the_pass_and_the_pass_both_finish() {
         });
         assert_eq!(ROWS + TAGGED + 32, rows, "seed {seed}");
     }
-    assert_reached("an insert while the pass ran", beside, 1);
+    assert_reached("an insert while the pass ran", beside, deep(16) as usize);
 }
 
 /// Returns, by kind, how many of `found` hold something to mend.
@@ -369,8 +366,7 @@ fn crashes_mend(
         }),
         &mut |at, image| {
             let mut sim = Sim::with_files(at as u64, Config::default(), image);
-            let left = run(&mut sim, |rt| leftovers(&rt));
-            let unclean = run(&mut sim, |rt| unclean(&rt));
+            let (left, unclean) = run(&mut sim, |rt| leftovers_and_unclean(&rt));
             let pass = run(&mut sim, |rt| mend_pass(&rt));
             assert_eq!(unclean, pass.is_some(), "event {at}");
             if let Some(m) = &pass {

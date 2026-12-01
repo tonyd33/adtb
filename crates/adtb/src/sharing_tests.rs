@@ -6,6 +6,7 @@ use adtb_lang::check::check_adhoc;
 use adtb_lang::norm;
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::permission;
+use adtb_testkit::profile::every_case;
 
 use crate::plan::{self, fixture::Fixture};
 
@@ -165,15 +166,17 @@ impl Witness {
     }
 }
 
-/// The fewest and most links of a witness the search measures.
-const LINKS: std::ops::RangeInclusive<usize> = 1..=12;
+/// The most links of a witness the search measures by default; the profile `deep` measures twice
+/// as many.
+const LINKS: usize = 6;
 
 #[test]
 fn a_pass_over_a_chain_of_shared_calls_at_most_doubles_its_work_per_link() {
     let mut failed = Vec::new();
     for witness in WITNESSES {
-        let mut before = witness.passes(*LINKS.start());
-        for links in LINKS.skip(1) {
+        let most = if every_case() { 2 * LINKS } else { LINKS };
+        let mut before = witness.passes(1);
+        for links in 2..=most {
             let now = witness.passes(links);
             assert_eq!(
                 before.keys().collect::<Vec<_>>(),

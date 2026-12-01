@@ -21,7 +21,7 @@ use adtb_lang::parse::{Options, parse_migration};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_testkit::corpus;
 use adtb_testkit::process;
-use adtb_testkit::profile::{assert_reached, count, every_case, spread};
+use adtb_testkit::profile::{assert_reached, every_case, spread};
 use adtb_testkit::search::{self, Files};
 
 const FILE: &str = "app.adt";
@@ -59,20 +59,24 @@ fn run<R: crate::runtime::Runtime>(db: &Database<R>, text: &str) -> Result<(), E
 
 /// Returns what `text` answers on `db`: its rows printed and sorted, or its error.
 fn answer(db: &Database<SimRuntime>, text: &str) -> String {
-    match db.query_text(text, &[], &CallOptions::default()) {
-        Ok(mut results) => {
-            let Some(rows) = results.pop() else {
-                return "no result".to_owned();
-            };
-            let form = rows.form().clone();
-            let mut out: Vec<String> = rows
-                .map(|r| adtb_lang::textual::print(&r.unwrap(), &form).unwrap())
-                .collect();
-            out.sort();
-            out.join("\n")
-        }
+    match rows(db, text) {
+        Ok(Some(rows)) => rows.join("\n"),
+        Ok(None) => "no result".to_owned(),
         Err(e) => format!("error {e:?}"),
     }
+}
+
+/// Returns the rows of the last result `text` answers on `db`, printed and sorted.
+fn rows(db: &Database<SimRuntime>, text: &str) -> Result<Option<Vec<String>>, Error> {
+    let mut results = db.query_text(text, &[], &CallOptions::default())?;
+    Ok(results.pop().map(|rows| {
+        let form = rows.form().clone();
+        let mut out: Vec<String> = rows
+            .map(|r| adtb_lang::textual::print(&r.unwrap(), &form).unwrap())
+            .collect();
+        out.sort();
+        out
+    }))
 }
 
 /// Returns the texts reading every stored relation of `db`, the catalog's included.
@@ -315,8 +319,9 @@ fn dumped() -> (Files, Position) {
     (sim.files(), at)
 }
 
-/// Assert the restored `COPY` answers every relation and `queries` as `FILE` does.
-fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str) {
+/// Assert the restored `COPY` answers every relation and `queries` as `FILE` does. Returns how
+/// many of `queries` `FILE` answers with a row.
+fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str) -> usize {
     let (src, copy) = (
         open::opened(rt, FILE, &Log::new(log), &open::options(2)),
         open::opened(rt, COPY, &Log::new(log), &open::options(2)),
@@ -324,23 +329,24 @@ fn assert_same(rt: &SimRuntime, log: &[String], queries: &[String], label: &str)
     for text in every_relation(&src).iter().chain(queries) {
         assert_eq!(answer(&src, text), answer(&copy, text), "{label}: `{text}`");
     }
+    let held = queries
+        .iter()
+        .filter(|text| rows(&src, text).is_ok_and(|rows| rows.is_some_and(|r| !r.is_empty())))
+        .count();
     src.close().unwrap();
     copy.close().unwrap();
+    held
 }
 
 /// The conformance scripts the round trip restores by default; the profile `deep` restores all.
-const SCRIPTS: u64 = 6;
+const SCRIPTS: usize = 3;
 
 #[test]
 fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     let scripts = corpus::scripts(&dir);
-    let n = if every_case() {
-        scripts.len()
-    } else {
-        count(SCRIPTS) as usize
-    };
-    let mut restored = 0;
+    let n = if every_case() { scripts.len() } else { SCRIPTS };
+    let mut answered = 0;
     for (seed, script) in (0u64..).zip((0..n).map(|i| &scripts[i * scripts.len() / n])) {
         let case = script.case(seed, 8);
         let log = vec![case.migration.clone()];
@@ -350,7 +356,7 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
             .map(adtb_testkit::cases::Query::text)
             .collect();
         let mut sim = Sim::new(seed, Config::default());
-        process::run(&mut sim, |rt| {
+        let held = process::run(&mut sim, |rt| {
             let db = open::opened(&rt, FILE, &Log::new(&log), &open::options(2));
             for w in &case.load {
                 run(&db, w).unwrap_or_else(|e| panic!("{}: `{w}`: {e:?}", script.name));
@@ -359,11 +365,11 @@ fn a_restored_dump_answers_every_relation_and_query_as_its_source() {
             db.close().unwrap();
             restore(&rt, RestorePoint::Latest, &no_create())
                 .unwrap_or_else(|e| panic!("{}: {e:?}", script.name));
-            assert_same(&rt, &log, &queries, &script.name);
+            assert_same(&rt, &log, &queries, &script.name)
         });
-        restored += 1;
+        answered += held;
     }
-    assert_reached("a conformance script restored", restored, n);
+    assert_reached("a query of a restored script answering a row", answered, 8);
 }
 
 /// Restore a dump holding a deprecated constructor's rows, a deleted user, roles, a credential

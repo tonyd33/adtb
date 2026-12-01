@@ -136,9 +136,6 @@
 "crates/adtb-testkit/tests/differential.rs" = 2
 "crates/adtb-testkit/tests/front_fuzz.rs" = 2
 "crates/adtb-testkit/tests/serial.rs" = 3
-"crates/adtb/src/history_tests.rs" = 1
-"crates/adtb/src/write/mend_tests.rs" = 1
-"crates/adtb/src/write/write_tests.rs" = 1
 
 [loose_refusals]
 "crates/adtb-codegen-tests/tests/calls.rs" = 1

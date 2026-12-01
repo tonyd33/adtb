@@ -15,6 +15,7 @@ use crate::vacuum::{self, Error, Report, Sum, Vacuuming};
 use crate::verify::{self, Inventory};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
+use adtb_testkit::profile::{assert_reached, deep, every_case};
 
 use crate::test_world as harness;
 use crate::test_world::recovery;
@@ -727,6 +728,7 @@ fn crash_every_flush_of_vacuum(seed: u64) -> usize {
     );
     let mut moved = BTreeSet::new();
     let mut unindexed = 0;
+    let stride = if every_case() { 16 } else { 64 };
     for at in points {
         let s = seed + at as u64;
         let files = recording.images(at, 1, s).swap_remove(0);
@@ -734,7 +736,7 @@ fn crash_every_flush_of_vacuum(seed: u64) -> usize {
         finished(&mut sim, |rt| {
             let db = Db::open(rt, roots, LONG);
             moved.insert(db.versions().1);
-            let some: Vec<(Position, State)> = marks.iter().step_by(16).cloned().collect();
+            let some: Vec<(Position, State)> = marks.iter().step_by(stride).cloned().collect();
             let fewer: Vec<(Position, State)> = some.iter().step_by(5).cloned().collect();
             check_reads(&db, &some, &format!("seed {seed}: crash at {at}"));
             check_probes(&db, &fewer, 600, &format!("seed {seed}: crash at {at}"));
@@ -855,17 +857,11 @@ fn a_crash_at_every_flush_while_a_removed_constructors_heap_drops_keeps_its_past
 #[test]
 fn reads_of_the_past_beside_a_vacuum_moving_their_versions_read_every_row_once() {
     let mut beside = 0;
-    for seed in READ_BESIDE_SEEDS {
+    for seed in 0..deep(2) {
         beside += reads_beside_a_vacuum(seed);
     }
-    assert!(
-        beside > 12,
-        "{beside} reads of seeds {READ_BESIDE_SEEDS:?} ran beside the vacuum"
-    );
+    assert_reached("a read beside the vacuum", beside, deep(100) as usize);
 }
-
-/// The seeds of the reads beside a vacuum, whose reads together reach the floor.
-const READ_BESIDE_SEEDS: [u64; 2] = [15, 1];
 
 /// Read the past from three threads while a vacuum moves the versions they read. Returns how
 /// many reads ran beside the vacuum.

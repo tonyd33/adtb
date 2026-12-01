@@ -15,7 +15,8 @@ use adtb_lang::types::{KeyCtors, RelRef, Ty};
 use adtb_reference::Value;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::fixture::Fixture;
-use adtb_testkit::seeds::{share, sweep};
+use adtb_testkit::profile::deep;
+use adtb_testkit::seeds::{assert_reached, share, sweep};
 
 /// One statement: its text, and its parameters as name, type and value.
 struct Step {
@@ -400,7 +401,8 @@ fn committed_writes_survive_a_crash_and_sequences_never_reissue() {
         }
     };
     let (mut crashed, mut lost_draws) = (0, 0);
-    for seed in 0..4 {
+    let points = deep(5);
+    for seed in 0..points {
         let mut dry = Sim::new(seed, Config::default());
         let started: Slot<Option<u64>> = Arc::default();
         dry.run(|rt| {
@@ -420,7 +422,7 @@ fn committed_writes_survive_a_crash_and_sequences_never_reissue() {
         let submitted: Arc<std::sync::Mutex<BTreeSet<String>>> = Arc::default();
         let created: Slot<bool> = Arc::default();
         let drawn: Slot<BTreeSet<Val>> = Arc::default();
-        let at = begun + span * (1 + seed) / 6;
+        let at = begun + span * (1 + seed) / (points + 1);
         sim.crash_at(crate::runtime::Instant::from_nanos(at));
         let first = sim.run(|rt| load(&rt, &created, &acked, &submitted, &drawn, &Arc::default()));
         if first == Outcome::Crashed && !acked.lock().unwrap().is_empty() {
@@ -487,8 +489,16 @@ fn committed_writes_survive_a_crash_and_sequences_never_reissue() {
         );
     }
     eprintln!("{crashed} runs crashed after a commit, {lost_draws} lost a key drawn in flight");
-    assert!(crashed > 0, "no run crashed after acknowledging a commit");
-    assert!(lost_draws > 0, "no crash lost a key drawn in flight");
+    assert_reached(
+        "a run crashed after acknowledging a commit",
+        crashed,
+        deep(2) as usize,
+    );
+    assert_reached(
+        "a crash lost a key drawn in flight",
+        lost_draws,
+        deep(1) as usize,
+    );
 }
 
 /// Commit a transaction of `db` that updated a counter, after `before` runs. Returns how the
@@ -719,7 +729,6 @@ fn a_crash_at_every_event_keeps_each_acknowledged_user_and_catalog_commit_at_its
             }
         }
     }
-    use adtb_testkit::profile::assert_reached;
     assert_reached("a user commit overlapping a catalog commit", overlaps, 1);
     assert_reached("crash images", counts.images, 20);
     assert_reached("a crash inside a catalog commit", counts.inside_catalog, 1);

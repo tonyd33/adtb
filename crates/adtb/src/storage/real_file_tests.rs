@@ -14,7 +14,8 @@ use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions, verify};
 use adtb_lang::schema::ValueDef;
 use adtb_lang::textual::print;
 use adtb_sys::os::{Backend, Faults, Loss, OsRuntime};
-use adtb_testkit::seeds::{assert_reached, sweep};
+use adtb_testkit::profile::deep;
+use adtb_testkit::seeds::assert_reached;
 
 const SCHEMA: &str = r"module shop
 add module shop
@@ -248,7 +249,7 @@ fn commit_under_faults(dir: &Path, backend: Backend, seed: u64) -> Commits {
 
 fn acknowledged_commits_survive_injected_failures_and_a_crash(backend: Backend) {
     let (mut acked, mut storage, mut loss) = (0, 0, Loss::default());
-    for seed in sweep(0..4) {
+    for seed in 0..deep(2) {
         let held = scratch(&format!("db-faults-{}-{seed}", label(backend)));
         let dir = held.path();
         let commits = commit_under_faults(dir, backend, seed);
@@ -282,8 +283,13 @@ fn acknowledged_commits_survive_injected_failures_and_a_crash(backend: Backend) 
         loss.lost += commits.loss.lost;
         loss.torn += commits.loss.torn;
     }
-    assert_reached("an injected storage failure inside a commit", storage, 1);
-    assert_reached("an acknowledged commit read back", acked, 1);
-    assert_reached("an unforced write a crash dropped", loss.lost, 1);
-    assert_reached("an unforced write a crash tore", loss.torn, 1);
+    let floor = |n| deep(n) as usize;
+    assert_reached(
+        "an injected storage failure inside a commit",
+        storage,
+        floor(1),
+    );
+    assert_reached("an acknowledged commit read back", acked, floor(5));
+    assert_reached("an unforced write a crash dropped", loss.lost, floor(200));
+    assert_reached("an unforced write a crash tore", loss.torn, floor(140));
 }

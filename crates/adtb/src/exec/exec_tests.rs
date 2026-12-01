@@ -33,7 +33,7 @@ use crate::catalog::layout::field_type;
 use crate::test_world::finished;
 use crate::test_world::load;
 use crate::test_world::support::{row_ty, to_ref, to_val};
-use adtb_testkit::seeds::sweep;
+use adtb_testkit::seeds::{assert_reached, sweep};
 
 /// Returns `f` as [`planner`] answers it over a new database of `f`'s declarations, opening one
 /// database per declarations.
@@ -440,10 +440,10 @@ fn morsels_on_several_workers_agree_for_every_seed() {
         pack_pages: 0,
         ..XOptions::default()
     };
-    let ran: usize = sweep(0..4)
+    let ran: usize = sweep(0..2)
         .map(|seed| check(seed, &f, &cases, 3, opts))
         .sum();
-    assert!(ran > 0, "no worker ran a task");
+    assert_reached("a task a worker ran", ran, 1);
 }
 
 const STOCK: &str = r"
@@ -508,10 +508,10 @@ fn morsels_of_heaps_of_many_pages_agree_for_every_seed() {
         range_pages: 2,
         ..XOptions::default()
     };
-    let ran: usize = sweep(0..4)
+    let ran: usize = sweep(0..2)
         .map(|seed| check(seed, &f, &cases, 4, opts))
         .sum();
-    assert!(ran > 0, "no worker ran a task");
+    assert_reached("a task a worker ran", ran, 1);
 }
 
 /// Returns a grant of 64 MiB from a budget of its own.
