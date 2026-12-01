@@ -112,6 +112,45 @@ fn created_at(texts: &[&'static str]) -> Sim {
     Sim::with_files(SEED, Config::default(), files)
 }
 
+/// Returns a simulation whose file `setup` left, run on the simulation `from` returns, with what
+/// `setup` returned. `from` and `setup` run once for `made`.
+fn prepared<T: Clone>(
+    made: &OnceLock<(Files, T)>,
+    from: impl FnOnce() -> Sim,
+    setup: impl FnOnce(&mut Sim) -> T,
+) -> (Sim, T) {
+    let (files, out) = made.get_or_init(|| {
+        let mut sim = from();
+        let out = setup(&mut sim);
+        (sim.files(), out)
+    });
+    (
+        Sim::with_files(SEED, Config::default(), files.clone()),
+        out.clone(),
+    )
+}
+
+/// Returns a simulation whose file a create at the migrations `texts` left, then `writes`
+/// committed and closed. Each `made` is written once.
+fn written(made: &OnceLock<(Files, ())>, texts: &[&'static str], writes: &[String]) -> Sim {
+    let write_all = |sim: &mut Sim| {
+        run(sim, |rt| {
+            let db = opened(&rt, FILE, &log(texts), &options(1));
+            for text in writes {
+                write(&db, text);
+            }
+            db.close().expect("the database closes");
+        });
+    };
+    prepared(made, || created_at(texts), write_all).0
+}
+
+/// Returns a simulation whose file holds [`ROWS`] rows of `notes` at [`NOTES`].
+fn with_notes() -> Sim {
+    static MADE: OnceLock<(Files, ())> = OnceLock::new();
+    written(&MADE, &[NOTES], &[inserts("")])
+}
+
 /// Arm `fail` and forget the runs of steps so far on this thread.
 fn arm(fail: Option<(Site, usize)>) {
     armed::reached();
@@ -193,8 +232,12 @@ struct Ran {
 }
 
 /// Returns the heads verify finds overcounted on the closed file before any open ends a change
-/// the catalog root records, and whether it records one.
-fn unmended(rt: &SimRuntime) -> (usize, bool) {
+/// the catalog root records, whether it records one, and what `read` returns of the catalog as
+/// it is loaded before that open.
+fn unmended<T>(
+    rt: &SimRuntime,
+    read: impl FnOnce(&Pager<SimRuntime>, &Catalog, &Transactions<SimRuntime>) -> T,
+) -> ((usize, bool), T) {
     let options = storage::Options {
         page_size: 8192,
         ..storage::Options::new(FILE)
@@ -207,19 +250,23 @@ fn unmended(rt: &SimRuntime) -> (usize, bool) {
     };
     let report = verify::verify_with(&pager, &catalog.structures().inventory(Some(&txns)), depth);
     let left = changing(&pager);
+    let read = read(&pager, &catalog, &txns);
     pager.close();
     assert!(report.complete, "{:?}", report.findings);
     let over = report.findings.iter();
     let over = over.filter(|f| matches!(f.problem, Problem::Overcounted { .. }));
-    (over.count(), left)
+    ((over.count(), left), read)
 }
 
-/// Returns the number of migrations the file's catalog holds.
-fn version(rt: &SimRuntime) -> usize {
-    let (pager, catalog, _) = catalog_at(rt);
-    let version = catalog.source().log().len();
-    pager.close();
-    version
+/// Returns the number of migrations `catalog` holds.
+fn version(_: &Pager<SimRuntime>, catalog: &Catalog, _: &Transactions<SimRuntime>) -> usize {
+    catalog.source().log().len()
+}
+
+/// Returns only the heads verify finds overcounted and whether the root records a change, as
+/// [`unmended`] does.
+fn unmended_only(rt: &SimRuntime) -> (usize, bool) {
+    unmended(rt, |_, _, _| ()).0
 }
 
 /// Returns the notes ranked 7 an open at [`RANKED`] reads, failing unless verify answers no row.
@@ -251,18 +298,6 @@ fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
     }
 }
 
-/// Returns the marks of `marks` the file holds as a recovered pager reads them.
-fn marks_left(rt: &SimRuntime, marks: &BTreeSet<Quarantine>) -> BTreeSet<Quarantine> {
-    let options = storage::Options {
-        page_size: 8192,
-        ..storage::Options::new(FILE)
-    };
-    let (pager, _) = Pager::open(rt.clone(), &options).expect("the file reopens");
-    let left = pager.quarantined().intersection(marks).copied().collect();
-    pager.close();
-    left
-}
-
 /// Open the file at [`NOTES`] with [`ROWS`] rows and both its indexes marked, then at
 /// [`RANKED`], which drops one and builds the other again, failing `fail`. Fail unless the marks
 /// are gone exactly when the migration is durable, unless a sweep after the next open leaves the
@@ -270,32 +305,42 @@ fn marks_left(rt: &SimRuntime, marks: &BTreeSet<Quarantine>) -> BTreeSet<Quarant
 /// a database quarantined whole, unless the next open answers it too.
 fn migrated(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("migration {fail:?}");
-    let mut sim = created_at(&[NOTES]);
-    let marks = run(&mut sim, |rt| {
-        let db = opened(&rt, FILE, &log(&[NOTES]), &options(1));
-        write(&db, &inserts(""));
-        let t = db.testing();
-        let marks: BTreeSet<Quarantine> = ["key id", "index (title)"]
-            .into_iter()
-            .map(|clause| {
-                let index = t.index("app::notes", clause).expect("an index of notes");
-                let mark = t.own_mark(index).expect("the index's mark");
-                t.plant(Plant::Mark(mark)).expect("the mark is set");
-                mark
-            })
-            .collect();
-        db.close().expect("the database closes");
-        marks
-    });
-    let held = run(&mut sim, |rt| swept(&rt));
+    static MADE: OnceLock<(Files, (BTreeSet<Quarantine>, usize))> = OnceLock::new();
+    let (mut sim, (marks, held)) = prepared(
+        &MADE,
+        || created_at(&[NOTES]),
+        |sim| {
+            let marks = run(sim, |rt| {
+                let db = opened(&rt, FILE, &log(&[NOTES]), &options(1));
+                write(&db, &inserts(""));
+                let t = db.testing();
+                let marks: BTreeSet<Quarantine> = ["key id", "index (title)"]
+                    .into_iter()
+                    .map(|clause| {
+                        let index = t.index("app::notes", clause).expect("an index of notes");
+                        let mark = t.own_mark(index).expect("the index's mark");
+                        t.plant(Plant::Mark(mark)).expect("the mark is set");
+                        mark
+                    })
+                    .collect();
+                db.close().expect("the database closes");
+                marks
+            });
+            (marks, run(sim, |rt| swept(&rt)))
+        },
+    );
     let (runs, failed, answered) = run(&mut sim, |rt| {
         arm(fail);
         let (failed, answered) = told_at(&rt, &[NOTES, RANKED]);
         (armed::reached(), failed, answered)
     });
-    let left = run(&mut sim, |rt| marks_left(&rt, &marks));
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    let durable = run(&mut sim, |rt| version(&rt) == 2);
+    let (unmended, (left, durable)) = run(&mut sim, |rt| {
+        unmended(&rt, |pager, catalog, txns| {
+            let left: BTreeSet<Quarantine> =
+                pager.quarantined().intersection(&marks).copied().collect();
+            (left, version(pager, catalog, txns) == 2)
+        })
+    });
     let expected = if durable { BTreeSet::new() } else { marks };
     assert_eq!(expected, left, "{what}: the marks of the indexes");
     if answered.is_some() {
@@ -354,8 +399,8 @@ fn created(fail: Option<(Site, usize)>) -> Ran {
             unmended: (0, false),
         };
     }
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    let durable = run(&mut sim, |rt| version(&rt) == 1);
+    let (unmended, version) = run(&mut sim, |rt| unmended(&rt, version));
+    let durable = version == 1;
     let found = if answered.is_some() {
         let again = run(&mut sim, |rt| told_at(&rt, &[NOTES]));
         assert_eq!((None, Some(quarantined())), again, "{what}");
@@ -405,14 +450,13 @@ fn deployed(fail: Option<(Site, usize)>) -> Ran {
         pager.close();
         (runs, failed.map(|e| e.to_string()))
     });
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    let durable = run(&mut sim, |rt| {
-        let (pager, catalog, txns) = catalog_at(&rt);
-        let roles = catalog
-            .committed_roles(&pager, &txns)
-            .expect("the roles read");
-        pager.close();
-        roles.values().any(|name| name == "web")
+    let (unmended, durable) = run(&mut sim, |rt| {
+        unmended(&rt, |pager, catalog, txns| {
+            let roles = catalog
+                .committed_roles(pager, txns)
+                .expect("the roles read");
+            roles.values().any(|name| name == "web")
+        })
     });
     let found = run(&mut sim, |rt| findings(&rt, &what));
     Ran {
@@ -428,25 +472,31 @@ fn deployed(fail: Option<(Site, usize)>) -> Ran {
 /// Settle at open the pending drop of a unique whose holder no open registers, failing `fail`.
 fn settled(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("pending drop {fail:?}");
-    let mut sim = created_at(&[NOTES, UNIQUE]);
-    run(&mut sim, |rt| {
-        let db = opened(&rt, FILE, &log(&[NOTES, UNIQUE]), &options(1));
-        db.close().expect("the database closes");
-        let (pager, mut catalog, txns) = catalog_at(&rt);
-        let reader = Reader {
-            bundle: "web-2".into(),
-            version: 2,
-            hides_new: false,
-            reads: vec![Read::Relation("app::notes".into())],
-            writes: Vec::new(),
-        };
-        catalog.register(reader).expect("the reader registers");
-        catalog
-            .migrate(&pager, &txns, DROP_UNIQUE)
-            .expect("the drop applies");
-        assert_eq!(1, catalog.pending_drops().len());
-        pager.close();
-    });
+    static MADE: OnceLock<(Files, ())> = OnceLock::new();
+    let (mut sim, ()) = prepared(
+        &MADE,
+        || created_at(&[NOTES, UNIQUE]),
+        |sim| {
+            run(sim, |rt| {
+                let db = opened(&rt, FILE, &log(&[NOTES, UNIQUE]), &options(1));
+                db.close().expect("the database closes");
+                let (pager, mut catalog, txns) = catalog_at(&rt);
+                let reader = Reader {
+                    bundle: "web-2".into(),
+                    version: 2,
+                    hides_new: false,
+                    reads: vec![Read::Relation("app::notes".into())],
+                    writes: Vec::new(),
+                };
+                catalog.register(reader).expect("the reader registers");
+                catalog
+                    .migrate(&pager, &txns, DROP_UNIQUE)
+                    .expect("the drop applies");
+                assert_eq!(1, catalog.pending_drops().len());
+                pager.close();
+            });
+        },
+    );
     let (runs, failed) = run(&mut sim, |rt| {
         let (pager, mut catalog, txns) = catalog_at(&rt);
         arm(fail);
@@ -455,12 +505,8 @@ fn settled(fail: Option<(Site, usize)>) -> Ran {
         pager.close();
         (runs, failed)
     });
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    let durable = run(&mut sim, |rt| {
-        let (pager, catalog, _) = catalog_at(&rt);
-        let durable = catalog.pending_drops().is_empty();
-        pager.close();
-        durable
+    let (unmended, durable) = run(&mut sim, |rt| {
+        unmended(&rt, |_, catalog, _| catalog.pending_drops().is_empty())
     });
     let found = run(&mut sim, |rt| findings(&rt, &what));
     Ran {
@@ -473,20 +519,16 @@ fn settled(fail: Option<(Site, usize)>) -> Ran {
     }
 }
 
-/// Run `call` on a file a create at `texts` left, opened at `texts` after `before` wrote its
-/// rows, failing `fail`. Returns the runs of steps it reached and the failure it was told.
+/// Run `call` on the file of `sim` opened at `texts`, failing `fail`. Returns the runs of steps
+/// it reached and the failure it was told.
 fn called(
     sim: &mut Sim,
     texts: &[&str],
-    before: &[String],
     call: &str,
     fail: Option<(Site, usize)>,
 ) -> (Vec<Run>, Option<String>) {
     run(sim, |rt| {
         let db = opened(&rt, FILE, &log(texts), &options(1));
-        for text in before {
-            write(&db, text);
-        }
         arm(fail);
         let failed = self::call(&db, call).err().map(|e| e.to_string());
         let runs = armed::reached();
@@ -499,8 +541,8 @@ fn called(
 fn inserted(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("insert {fail:?}");
     let mut sim = created_at(&[NOTES, RANKED]);
-    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], &[], &inserts(", rank: 7"), fail);
-    let unmended = run(&mut sim, |rt| unmended(&rt));
+    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], &inserts(", rank: 7"), fail);
+    let unmended = run(&mut sim, |rt| unmended_only(&rt));
     let rows = run(&mut sim, |rt| ranked(&rt, &what));
     assert!(rows == 0 || rows == ROWS, "{what}: {rows} rows");
     let found = run(&mut sim, |rt| findings(&rt, &what));
@@ -518,11 +560,12 @@ fn inserted(fail: Option<(Site, usize)>) -> Ran {
 /// failing `fail`.
 fn updated(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("update {fail:?}");
-    let mut sim = created_at(&[NOTES, RANKED]);
+    static MADE: OnceLock<(Files, ())> = OnceLock::new();
     let before = [inserts(", rank: 7"), "vacuum notes".into()];
+    let mut sim = written(&MADE, &[NOTES, RANKED], &before);
     let update = "update n in notes set { n with rank: 8 }";
-    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], &before, update, fail);
-    let unmended = run(&mut sim, |rt| unmended(&rt));
+    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], update, fail);
+    let unmended = run(&mut sim, |rt| unmended_only(&rt));
     let rows = run(&mut sim, |rt| ranked(&rt, &what));
     assert!(rows == 0 || rows == ROWS, "{what}: {rows} rows");
     let found = run(&mut sim, |rt| findings(&rt, &what));
@@ -549,7 +592,7 @@ fn widened(fail: Option<(Site, usize)>) -> Ran {
     );
     let mut sim = created_at(&[WIDE]);
     let insert = format!("transact\n{}", row.repeat(ROWS));
-    let (runs, failed) = called(&mut sim, &[WIDE], &[], &insert, fail);
+    let (runs, failed) = called(&mut sim, &[WIDE], &insert, fail);
     if fail.is_none() {
         let retains = runs.iter().filter(|r| r.0.step() == Step::Retain);
         assert_eq!(
@@ -558,7 +601,7 @@ fn widened(fail: Option<(Site, usize)>) -> Ran {
             "each row's counts take two updates"
         );
     }
-    let unmended = run(&mut sim, |rt| unmended(&rt));
+    let unmended = run(&mut sim, |rt| unmended_only(&rt));
     let rows = run(&mut sim, |rt| {
         let db = opened(&rt, FILE, &log(&[WIDE]), &options(1));
         let rows = query(&db, "from w in wides select w.id");
@@ -585,10 +628,11 @@ fn widened(fail: Option<(Site, usize)>) -> Ran {
 /// Delete every row of a file at [`RANKED`], then vacuum, failing `fail`.
 fn vacuumed(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("vacuum {fail:?}");
-    let mut sim = created_at(&[NOTES, RANKED]);
+    static MADE: OnceLock<(Files, ())> = OnceLock::new();
     let before = [inserts(", rank: 7"), "delete n in notes".into()];
-    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], &before, "vacuum notes", fail);
-    let unmended = run(&mut sim, |rt| unmended(&rt));
+    let mut sim = written(&MADE, &[NOTES, RANKED], &before);
+    let (runs, failed) = called(&mut sim, &[NOTES, RANKED], "vacuum notes", fail);
+    let unmended = run(&mut sim, |rt| unmended_only(&rt));
     assert_eq!(0, run(&mut sim, |rt| ranked(&rt, &what)), "{what}");
     let found = run(&mut sim, |rt| findings(&rt, &what));
     Ran {
@@ -605,12 +649,7 @@ fn vacuumed(fail: Option<(Site, usize)>) -> Ran {
 /// constraint refuses it after its rewrite made heaps, which the abort frees.
 fn aborted(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("aborted migration {fail:?}");
-    let mut sim = created_at(&[NOTES]);
-    run(&mut sim, |rt| {
-        let db = opened(&rt, FILE, &log(&[NOTES]), &options(1));
-        write(&db, &inserts(""));
-        db.close().expect("the database closes");
-    });
+    let mut sim = with_notes();
     let (runs, failed) = run(&mut sim, |rt| {
         let (pager, mut catalog, txns) = catalog_at(&rt);
         arm(fail);
@@ -619,8 +658,8 @@ fn aborted(fail: Option<(Site, usize)>) -> Ran {
         pager.close();
         (runs, failed.map(|e| e.to_string()))
     });
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    let durable = run(&mut sim, |rt| version(&rt) == 2);
+    let (unmended, version) = run(&mut sim, |rt| unmended(&rt, version));
+    let durable = version == 2;
     let found = run(&mut sim, |rt| findings(&rt, &what));
     Ran {
         runs,
@@ -647,14 +686,13 @@ fn freeing_site() -> Site {
 fn mended(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("mend at open {fail:?}");
     let left = freeing_site();
-    let mut sim = created_at(&[NOTES]);
-    run(&mut sim, |rt| {
-        let db = opened(&rt, FILE, &log(&[NOTES]), &options(1));
-        write(&db, &inserts(""));
-        db.close().expect("the database closes");
-        arm(Some((left, 0)));
-        assert_eq!((None, None), told_at(&rt, &[NOTES, RANKED]));
-        armed::reached();
+    static MADE: OnceLock<(Files, ())> = OnceLock::new();
+    let (mut sim, ()) = prepared(&MADE, with_notes, |sim| {
+        run(sim, |rt| {
+            arm(Some((left, 0)));
+            assert_eq!((None, None), told_at(&rt, &[NOTES, RANKED]));
+            armed::reached();
+        });
     });
     let (runs, failed) = run(&mut sim, |rt| {
         let options = storage::Options {
@@ -669,8 +707,8 @@ fn mended(fail: Option<(Site, usize)>) -> Ran {
         pager.close();
         (runs, opened.err().map(|e| e.to_string()))
     });
-    let unmended = run(&mut sim, |rt| unmended(&rt));
-    assert_eq!(2, run(&mut sim, |rt| version(&rt)), "{what}");
+    let (unmended, version) = run(&mut sim, |rt| unmended(&rt, version));
+    assert_eq!(2, version, "{what}");
     let found = run(&mut sim, |rt| findings(&rt, &what));
     Ran {
         runs,
@@ -690,71 +728,151 @@ struct Case {
     refused: Option<&'static str>,
     /// The failure the change is told when a failed step keeps it from committing.
     failed: &'static str,
+    /// Steps the search must reach and fail.
+    steps: &'static [Step],
+    /// Whether a failed read of a leaked page must leave a head overcounted for the open to lower.
+    lowers: bool,
 }
 
-const CASES: &[Case] = &[
-    Case {
-        name: "create",
-        run: created,
-        refused: None,
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "migration",
-        run: migrated,
-        refused: None,
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "aborted migration",
-        run: aborted,
-        refused: Some(
-            r#"`add constraint unranked = from n in notes where n.rank == 7 select n.title`: constraint app::unranked is violated by "t0", "t1", "t2", "t3""#,
-        ),
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "mend at open",
-        run: mended,
-        refused: None,
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "deploy",
-        run: deployed,
-        refused: None,
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "pending drop",
-        run: settled,
-        refused: None,
-        failed: "page 0 is unreadable",
-    },
-    Case {
-        name: "insert",
-        run: inserted,
-        refused: None,
-        failed: "fatal: storage failure: page 0 is unreadable",
-    },
-    Case {
-        name: "vacuum",
-        run: vacuumed,
-        refused: None,
-        failed: "fatal: storage failure: page 0 is unreadable",
-    },
-    Case {
-        name: "update",
-        run: updated,
-        refused: None,
-        failed: "fatal: storage failure: page 0 is unreadable",
-    },
-    Case {
-        name: "wide insert",
-        run: widened,
-        refused: None,
-        failed: "fatal: storage failure: page 0 is unreadable",
-    },
+const CREATE: Case = Case {
+    name: "create",
+    run: created,
+    refused: None,
+    failed: "page 0 is unreadable",
+    steps: &[
+        Step::Reflect,
+        Step::Write,
+        Step::FreeLeaked,
+        Step::EndChange,
+        Step::Settle,
+        Step::Opening,
+    ],
+    lowers: false,
+};
+
+const MIGRATION: Case = Case {
+    name: "migration",
+    run: migrated,
+    refused: None,
+    failed: "page 0 is unreadable",
+    steps: &[
+        Step::Retain,
+        Step::Reflect,
+        Step::Write,
+        Step::FreeLeaked,
+        Step::ReadLeaked,
+        Step::EndChange,
+        Step::Settle,
+        Step::Release,
+        Step::Opening,
+    ],
+    lowers: true,
+};
+
+const ABORTED: Case = Case {
+    name: "aborted migration",
+    run: aborted,
+    refused: Some(
+        r#"`add constraint unranked = from n in notes where n.rank == 7 select n.title`: constraint app::unranked is violated by "t0", "t1", "t2", "t3""#,
+    ),
+    failed: "page 0 is unreadable",
+    steps: &[
+        Step::Retain,
+        Step::Reflect,
+        Step::Write,
+        Step::ReadLeaked,
+        Step::Settle,
+        Step::Release,
+    ],
+    lowers: true,
+};
+
+const MENDED: Case = Case {
+    name: "mend at open",
+    run: mended,
+    refused: None,
+    failed: "page 0 is unreadable",
+    steps: &[Step::ReadLeaked, Step::Settle],
+    lowers: false,
+};
+
+const DEPLOY: Case = Case {
+    name: "deploy",
+    run: deployed,
+    refused: None,
+    failed: "page 0 is unreadable",
+    steps: &[Step::Reflect, Step::Write, Step::Settle],
+    lowers: false,
+};
+
+const PENDING_DROP: Case = Case {
+    name: "pending drop",
+    run: settled,
+    refused: None,
+    failed: "page 0 is unreadable",
+    steps: &[
+        Step::Write,
+        Step::FreeLeaked,
+        Step::ReadLeaked,
+        Step::EndChange,
+        Step::Settle,
+    ],
+    lowers: false,
+};
+
+const INSERT: Case = Case {
+    name: "insert",
+    run: inserted,
+    refused: None,
+    failed: "fatal: storage failure: page 0 is unreadable",
+    steps: &[Step::Retain, Step::Reflect, Step::Write, Step::Settle],
+    lowers: false,
+};
+
+const VACUUM: Case = Case {
+    name: "vacuum",
+    run: vacuumed,
+    refused: None,
+    failed: "fatal: storage failure: page 0 is unreadable",
+    steps: &[Step::Settle, Step::Release],
+    lowers: false,
+};
+
+const UPDATE: Case = Case {
+    name: "update",
+    run: updated,
+    refused: None,
+    failed: "fatal: storage failure: page 0 is unreadable",
+    steps: &[
+        Step::Retain,
+        Step::ClearBit,
+        Step::Reflect,
+        Step::Write,
+        Step::Settle,
+    ],
+    lowers: false,
+};
+
+const WIDE_INSERT: Case = Case {
+    name: "wide insert",
+    run: widened,
+    refused: None,
+    failed: "fatal: storage failure: page 0 is unreadable",
+    steps: &[Step::Retain, Step::Reflect, Step::Write, Step::Settle],
+    lowers: false,
+};
+
+const CASES: [&Case; 10] = [
+    &CREATE,
+    &MIGRATION,
+    &ABORTED,
+    &MENDED,
+    &DEPLOY,
+    &PENDING_DROP,
+    &INSERT,
+    &VACUUM,
+    &UPDATE,
+    &WIDE_INSERT,
 ];
 
 /// Returns the failure every call on a database quarantined whole is told.
@@ -812,91 +930,141 @@ fn listed(step: Step) -> usize {
     }
 }
 
-#[test]
-fn a_change_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
-    let every: Vec<usize> = Step::EVERY.iter().map(|s| listed(*s)).collect();
-    assert_eq!((0..Step::EVERY.len()).collect::<Vec<_>>(), every);
+/// Fail `case` at each run of a step [`searched`] keeps. Fail unless the caller is told success
+/// exactly when the change is durable, unless the search fails every step of the case, unless a
+/// failed cleanup of a refused change keeps its mark exactly when the case is refused, and unless
+/// a failed read of a leaked page leaves a head for the open to lower when the case lowers.
+fn fails_each_step(case: &Case) {
+    let name = case.name;
     let settled = Findings {
         overcounted: 0,
         unsettled: 0,
     };
-    let mut reached: BTreeSet<(&str, Step)> = BTreeSet::new();
+    let mut steps: BTreeSet<Step> = BTreeSet::new();
     let mut lowered = 0;
     let mut kept_refused = 0;
     let mut wrong = Vec::new();
-    for case in CASES {
-        let name = case.name;
-        let clean = (case.run)(None);
-        assert_eq!(
-            case.refused,
-            clean.failed.as_deref(),
-            "{name} with nothing failed"
+    let clean = (case.run)(None);
+    assert_eq!(
+        case.refused,
+        clean.failed.as_deref(),
+        "{name} with nothing failed"
+    );
+    assert_eq!(None, clean.answered, "{name} with nothing failed");
+    assert_eq!(
+        case.refused.is_some(),
+        clean.durable == Some(false),
+        "{name} with nothing failed"
+    );
+    assert_eq!(settled, clean.found, "{name} with nothing failed");
+    for (site, n) in searched(&clean.runs) {
+        let what = format!("{name}: run {n} of {site:?}");
+        let got = (case.run)(Some((site, n)));
+        assert!(
+            got.runs.contains(&(site, n, true)),
+            "{what} armed and not failed: {:?}",
+            got.runs
         );
-        assert_eq!(None, clean.answered, "{name} with nothing failed");
-        assert_eq!(
-            case.refused.is_some(),
-            clean.durable == Some(false),
-            "{name} with nothing failed"
-        );
-        assert_eq!(settled, clean.found, "{name} with nothing failed");
-        for (site, n) in searched(&clean.runs) {
-            let what = format!("{name}: run {n} of {site:?}");
-            let got = (case.run)(Some((site, n)));
-            assert!(
-                got.runs.contains(&(site, n, true)),
-                "{what} armed and not failed: {:?}",
-                got.runs
-            );
-            let answered = (site.step() == Step::Opening).then(quarantined);
-            let durable = got.durable == Some(true);
-            let told: Vec<Option<&str>> = match (got.durable, case.refused) {
-                (Some(true), _) => vec![None],
-                (Some(false), Some(refused)) => vec![Some(case.failed), Some(refused)],
-                (Some(false), None) | (None, _) => vec![Some(case.failed)],
-            };
-            if !told.contains(&got.failed.as_deref()) || answered != got.answered {
-                wrong.push(format!(
-                    "{what}: durable {durable}, told {:?}, answered {:?}",
-                    got.failed, got.answered
-                ));
-            }
-            if site.step() == Step::Opening {
-                assert!(durable, "{what}");
-            }
-            let (unmended, left) = got.unmended;
-            kept_refused += usize::from(refusal_kept(case, &got, &what));
-            let skipped = usize::from(!left && site.step() == Step::Release);
-            assert_eq!(skipped, got.found.overcounted, "{what}");
-            if site.step() != Step::Settle {
-                assert_eq!(0, got.found.unsettled, "{what}");
-            }
-            if site.step() == Step::ReadLeaked && unmended > 0 {
-                lowered += 1;
-            }
-            reached.insert((name, site.step()));
+        let answered = (site.step() == Step::Opening).then(quarantined);
+        let durable = got.durable == Some(true);
+        let told: Vec<Option<&str>> = match (got.durable, case.refused) {
+            (Some(true), _) => vec![None],
+            (Some(false), Some(refused)) => vec![Some(case.failed), Some(refused)],
+            (Some(false), None) | (None, _) => vec![Some(case.failed)],
+        };
+        if !told.contains(&got.failed.as_deref()) || answered != got.answered {
+            wrong.push(format!(
+                "{what}: durable {durable}, told {:?}, answered {:?}",
+                got.failed, got.answered
+            ));
         }
+        if site.step() == Step::Opening {
+            assert!(durable, "{what}");
+        }
+        let (unmended, left) = got.unmended;
+        kept_refused += usize::from(refusal_kept(case, &got, &what));
+        let skipped = usize::from(!left && site.step() == Step::Release);
+        assert_eq!(skipped, got.found.overcounted, "{what}");
+        if site.step() != Step::Settle {
+            assert_eq!(0, got.found.unsettled, "{what}");
+        }
+        if site.step() == Step::ReadLeaked && unmended > 0 {
+            lowered += 1;
+        }
+        steps.insert(site.step());
     }
     assert_eq!(Vec::<String>::new(), wrong);
-    assert!(
+    assert_eq!(
+        case.refused.is_some(),
         kept_refused > 0,
-        "no failed cleanup of a refused migration kept its mark"
+        "{name}: a failed cleanup of a refused change kept its mark {kept_refused} times"
     );
     assert!(
-        lowered > 0,
-        "no failed read of a leaked page left a head overcounted for the open to lower"
+        !case.lowers || lowered > 0,
+        "{name}: no failed read of a leaked page left a head overcounted"
     );
-    let steps: BTreeSet<Step> = reached.iter().map(|r| r.1).collect();
+    let unreached: BTreeSet<Step> = case.steps.iter().copied().collect();
+    let unreached: Vec<&Step> = unreached.difference(&steps).collect();
+    assert_eq!(Vec::<&Step>::new(), unreached, "{name}: reached {steps:?}");
+}
+
+#[test]
+fn the_case_tables_list_every_step() {
+    let every: Vec<usize> = Step::EVERY.iter().map(|s| listed(*s)).collect();
+    assert_eq!((0..Step::EVERY.len()).collect::<Vec<_>>(), every);
+    let steps: BTreeSet<Step> = CASES.iter().flat_map(|c| c.steps.iter().copied()).collect();
     assert_eq!(BTreeSet::from(Step::EVERY), steps);
-    assert!(
-        reached.contains(&("create", Step::Write)),
-        "create writes no page"
-    );
-    for name in ["migration", "aborted migration", "mend at open"] {
-        assert!(
-            reached.contains(&(name, Step::ReadLeaked)),
-            "{name} reads no leaked page"
-        );
-    }
+    assert!(CASES.iter().any(|c| c.lowers), "no change lowers a head");
+}
+
+#[test]
+fn a_create_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&CREATE);
+}
+
+#[test]
+fn a_migration_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&MIGRATION);
+}
+
+#[test]
+fn an_aborted_migration_tells_its_caller_its_refusal_or_failure_whatever_step_fails() {
+    fails_each_step(&ABORTED);
+}
+
+#[test]
+fn a_mend_at_open_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&MENDED);
+}
+
+#[test]
+fn a_deploy_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&DEPLOY);
+}
+
+#[test]
+fn a_pending_drop_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&PENDING_DROP);
+}
+
+#[test]
+fn an_insert_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&INSERT);
+}
+
+#[test]
+fn a_vacuum_tells_its_caller_its_failure_whatever_step_fails() {
+    fails_each_step(&VACUUM);
+}
+
+#[test]
+fn an_update_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&UPDATE);
+}
+
+#[test]
+fn a_wide_insert_tells_its_caller_success_exactly_when_it_is_durable_whatever_step_fails() {
+    fails_each_step(&WIDE_INSERT);
 }
 
 const DOCS: &str = r"module app
@@ -1624,6 +1792,6 @@ fn a_registration_refused_after_a_migration_committed_fails_the_open_and_keeps_t
         },
     };
     assert_eq!(("notes-1".to_owned(), invalid), (bundle, reason));
-    assert_eq!(2, run(&mut sim, |rt| version(&rt)));
+    assert_eq!(2, run(&mut sim, |rt| unmended(&rt, version).1));
     assert_eq!(ROWS, run(&mut sim, |rt| ranked(&rt, "after the refusal")));
 }
