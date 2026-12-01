@@ -1,0 +1,70 @@
+# The point of an `at` block, a field read inside a `fix` binding, a field compared with a
+# composite key built from another, and a field of the row a key literal is matched to are read.
+# Each refusal names the one read the role lacks; granting it admits the text.
+seed 812
+migrate
+  module app
+  add module app
+  add type Row = { id: I64, public: Text, secret: Text }
+  add relation left : Row key id
+  add relation right : Row key id
+  add type Flow { id: I64, secret: Text } = Draft { public: Text } | Sent { public: Text } | Void
+  add relation flow : Flow key id
+  define fn same (f: Flow) -> Flow = f
+  define fn kind (f: Flow) -> Tag Flow = tag(f)
+role keeper
+grant
+  grant adhoc to keeper
+  grant read catalog::types to keeper
+  grant read catalog::constructors to keeper
+  grant read catalog::ctor_states to keeper
+  grant read catalog::value_states to keeper
+  grant read catalog::fields to keeper
+  grant read catalog::relations to keeper
+  grant read catalog::named_sets to keeper
+  grant read catalog::set_members to keeper
+  grant read catalog::indexes to keeper
+  grant read catalog::index_ctors to keeper
+  grant read catalog::constraints to keeper
+  grant read catalog::functions to keeper
+  grant read catalog::defaults to keeper
+  grant read catalog::computed to keeper
+  grant read catalog::grants to keeper
+migrate
+  module app
+  add type Quota = { id: I64, n: I64, when: Instant }
+  add relation limits : Quota key id
+  add type P = { a: I64, b: I64 }
+  add relation ps : P key (a, b)
+  add type L = { id: I64, target: Key ps }
+  add relation ls : L key id
+run
+  set setting RetentionWindow = { length: 1h }
+  insert left { id: 1, public: "p", secret: "s" }
+migrate
+  module app
+  grant read left (id, public) to keeper
+  grant read limits (id, n) to keeper
+  grant read ls (id) to keeper
+  grant read ps to keeper
+as keeper error Denied { detail: "role `keeper` reads limits.Quota (when) and lacks read" }
+  from l in limits, x in (at instant l.when { left }) select x.public
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  fix a = left union b, b = from x in a select x in from x in b select x.secret
+as keeper error Denied { detail: "role `keeper` reads ls.L (target) and lacks read" }
+  from l in ls where l.target == ps.key(a: l.id, b: 2) select l.id
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  match left.key(1) | Row r -> r.secret
+migrate
+  module app
+  grant read limits (when) to keeper
+  grant read left (secret) to keeper
+  grant read ls (target) to keeper
+as keeper run
+  from l in limits, x in (at instant l.when { left }) select x.public
+as keeper run
+  fix a = left union b, b = from x in a select x in from x in b select x.secret
+as keeper run
+  from l in ls where l.target == ps.key(a: l.id, b: 2) select l.id
+as keeper run
+  match left.key(1) | Row r -> r.secret

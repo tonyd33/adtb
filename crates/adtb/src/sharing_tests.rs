@@ -132,8 +132,17 @@ impl Witness {
                 let [root] = normal.items() else {
                     panic!("`{text}` is one item")
                 };
-                let (required, w) =
-                    work(|| permission::normal(f.schema(), &f.normal, normal.terms(), *root, &[]));
+                let (required, w) = work(|| {
+                    let read = adtb_lang::reads::of(f.compiled(), adhoc.sources()[0])
+                        .expect("its read set is within its limit");
+                    let mut out = permission::reads(f.schema(), &read);
+                    permission::writes(f.schema(), &f.normal, normal.terms(), *root, &[]).map(
+                        |writes| {
+                            out.union(writes);
+                            out
+                        },
+                    )
+                });
                 out.insert(Pass::Permission, w);
                 required.unwrap_or_else(|e| panic!("`{text}` has no requirements: {e:?}"));
                 let (planned, w) = work(|| {

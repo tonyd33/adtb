@@ -1876,6 +1876,28 @@ fn a_list_is_checked_up_to_the_permission_step_limit_and_denied_past_it_to_a_rol
     });
 }
 
+#[test]
+fn a_branch_never_taken_is_judged_up_to_the_read_set_step_limit_and_denied_past_it_to_a_role_that_does_not_read_the_schema()
+ {
+    let held = adtb_simkit::limits::permission_steps();
+    let steps = held.value();
+    // The read set judges the branch's list, five occurrences a sum less one, and four more.
+    let within = (steps - 3) / 5;
+    let untaken = |n| format!("if false then {} else [2]", sums(n));
+    scenario(815, |rt, db| {
+        let at = format!("{:?}", send(&rt, &db, "reader", &untaken(within)));
+        assert_eq!("Ok([\"Int(2)\"])", at, "{within} sums at {steps} steps");
+        let past = format!(
+            "{:?}",
+            send(&rt, &db, "reader", &untaken(within + 1)).map(drop)
+        );
+        let what = format!("{} sums past {steps} steps", within + 1);
+        assert_eq!(fixed_denial("reader"), past, "{what}");
+        let owner = format!("{:?}", send(&rt, &db, "owner", &untaken(within + 1)));
+        assert_eq!("Ok([\"Int(2)\"])", owner, "the owner runs {what}");
+    });
+}
+
 /// Returns the text of a list of `n` sums `1 + 1`.
 fn sums(n: usize) -> String {
     format!("[{}]", vec!["1 + 1"; n].join(", "))

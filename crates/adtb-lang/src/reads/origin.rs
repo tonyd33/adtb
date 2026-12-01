@@ -315,12 +315,30 @@ impl<'t> Flows<'t> {
 
     /// Returns what the value of `t` holds.
     pub(super) fn flow(&mut self, bodies: &mut Bodies, t: Tm) -> Flow {
-        if let Some(f) = self.memo.get(&t) {
-            return f.clone();
+        let mut chain = Vec::new();
+        let mut end = t;
+        while !self.memo.contains_key(&end)
+            && let Kind::Var(v) = self.terms.kind(end)
+            && !self.params.contains_key(v)
+            && !self.fix.contains_key(v)
+            && let Some(Binder::Value(e) | Binder::Elements(e)) = self.binders.get(v)
+        {
+            chain.push(end);
+            end = *e;
         }
-        let raw = self.raw(bodies, t);
-        let out = typed(bodies.schema, self.terms.ty(t), raw);
-        self.memo.insert(t, out.clone());
+        let mut out = match self.memo.get(&end) {
+            Some(f) => f.clone(),
+            None => {
+                let raw = self.raw(bodies, end);
+                let f = typed(bodies.schema, self.terms.ty(end), raw);
+                self.memo.insert(end, f.clone());
+                f
+            }
+        };
+        for &x in chain.iter().rev() {
+            out = typed(bodies.schema, self.terms.ty(x), out);
+            self.memo.insert(x, out.clone());
+        }
         out
     }
 

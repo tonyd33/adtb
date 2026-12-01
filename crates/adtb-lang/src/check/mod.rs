@@ -162,6 +162,24 @@ impl Program {
         self.checks.get(&c).copied()
     }
 
+    /// Returns the term of constraint `c` as checked; `None` when it did not check.
+    pub fn constraint_source(&self, c: ConstraintIdx) -> Option<Source<'_>> {
+        self.constraint(c).map(|t| Source::new(&self.terms, t))
+    }
+
+    /// Returns the term of row check `c` as checked; `None` when it did not check.
+    pub fn check_source(&self, c: CheckIdx) -> Option<Source<'_>> {
+        self.check(c).map(|t| Source::new(&self.terms, t))
+    }
+
+    /// Returns the expression of the default at position `i` among the defaults of `rel` as
+    /// checked; `None` when it has none.
+    pub fn default_source(&self, rel: RelId, i: usize) -> Option<Source<'_>> {
+        self.defaults
+            .get(&(rel, i))
+            .map(|&t| Source::new(&self.terms, t))
+    }
+
     pub fn constraints(&self) -> impl Iterator<Item = (ConstraintIdx, Tm)> + '_ {
         self.constraints.iter().map(|(&c, &t)| (c, t))
     }
@@ -617,6 +635,14 @@ impl Adhoc {
             .copied()
             .chain(self.commands.iter().flat_map(|c| c.command.terms()))
             .map(|t| (t, free.clone()))
+            .collect()
+    }
+
+    /// Returns each item and each term of a command as checked, in the order of [`Adhoc::roots`].
+    pub fn sources(&self) -> Vec<Source<'_>> {
+        self.roots()
+            .into_iter()
+            .map(|(t, _)| Source::new(&self.terms, t))
             .collect()
     }
 

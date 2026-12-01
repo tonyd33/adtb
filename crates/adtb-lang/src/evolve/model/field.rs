@@ -189,17 +189,17 @@ impl Model {
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
         let src = q.source();
+        let too_large = || crate::norm::Cause::TooLarge.to_string();
         let reads = filled
             .into_iter()
-            .map(|k| {
-                let read = crate::reads::of(&compiled, src.branch(k).unwrap_or(src));
-                (k, read)
-            })
-            .collect();
-        let query = crate::norm::registered(&compiled, q.terms(), q.term(), RootKind::Query)
-            .map_err(|e| Fail::Broken(format!("a fill does not normalise: {e:?}")))?;
-        let schema = schema.clone();
-        Ok((RowFn { schema, query }, text, reads))
+            .map(|k| crate::reads::of(&compiled, src.branch(k).unwrap_or(src)).map(|r| (k, r)))
+            .collect::<Result<_, _>>()
+            .or_else(|_| refuse_at(span, too_large()))?;
+        let fun = RowFn::checked(&compiled, &q).or_else(|e| match e.cause {
+            crate::norm::Cause::TooLarge => refuse_at(span, too_large()),
+            _ => Err(Fail::Broken(format!("a fill does not normalise: {e:?}"))),
+        })?;
+        Ok((fun, text, reads))
     }
 
     /// Add field `field` of type `ty` and delete action `action` to the part `(t, ctor)`,

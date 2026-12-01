@@ -8,7 +8,7 @@ use adtb_lang::check::{Adhoc, check_adhoc};
 use adtb_lang::ids::CatFieldId;
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::permission::{
-    EffectiveGrant, EffectiveGrants, Mode, Requirement, Requirements, Right, Target,
+    self, EffectiveGrant, EffectiveGrants, Mode, Requirement, Requirements, Right, Target,
 };
 use adtb_lang::schema::CtorRef;
 use adtb_lang::types::RelId;
@@ -392,8 +392,22 @@ fn analysed(w: &World, text: &str) -> Option<(Adhoc, Requirements)> {
     if adhoc.items.len() != 1 || !adhoc.commands.is_empty() {
         return None;
     }
-    let mut reqs = adtb_lang::permission::adhoc(w.f.compiled(), &adhoc).ok()?;
-    Some((adhoc, reqs.remove(0)))
+    let normal = adtb_lang::norm::adhoc(w.f.compiled(), &adhoc).ok()?;
+    let text = w.f.compiled().of_text(&adhoc);
+    let program = adtb_lang::norm::program(&text).ok()?;
+    let src = adhoc.sources()[0];
+    let read = permission::reads(text.committed(), &adtb_lang::reads::of(&text, src).ok()?);
+    let params: Vec<_> = normal.params().values().copied().collect();
+    let reqs = permission::needs(
+        text.committed(),
+        &program,
+        normal.terms(),
+        normal.items().iter().copied(),
+        &params,
+        read,
+    )
+    .ok()?;
+    Some((adhoc, reqs))
 }
 
 /// The runs of statements with stored reads hidden, each compared with the unperturbed run; a

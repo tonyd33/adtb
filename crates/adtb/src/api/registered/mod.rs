@@ -15,6 +15,7 @@ use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Requirement, Requirements};
+use adtb_lang::reads::ReadSet;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::Schema;
 use adtb_lang::signature;
@@ -160,6 +161,8 @@ struct Entry {
     function: Option<u64>,
     /// The `module::name` of the schema function an imported function calls.
     function_name: Option<String>,
+    /// What it reads by inspection as checked; nothing for an imported function.
+    reads: ReadSet,
 }
 
 /// The text a callable's terms were checked from.
@@ -180,6 +183,8 @@ struct Served {
     body: Tm,
     params: Vec<Option<Var>>,
     unit: Option<Var>,
+    /// The requirements of what it reads.
+    reads: Requirements,
 }
 
 /// A registration whose every callable checked.
@@ -337,6 +342,7 @@ impl<'a> Lacking<'a> {
                     body: e.body,
                     params: &e.params,
                     unit: e.unit,
+                    reads: permission::reads(c.schema(), &e.reads),
                 },
             ),
         });
@@ -401,6 +407,8 @@ struct Run<'a> {
     body: Tm,
     params: &'a [Option<Var>],
     unit: Option<Var>,
+    /// The requirements of what it reads.
+    reads: Requirements,
 }
 
 impl Served {
@@ -415,6 +423,7 @@ impl Served {
             body: self.body,
             params: &self.params,
             unit: self.unit,
+            reads: self.reads.clone(),
         }
     }
 }
@@ -427,12 +436,13 @@ fn requirements(run: &Run<'_>, program: &NormalProgram) -> Result<Requirements, 
         .copied()
         .chain(run.unit)
         .collect();
-    permission::normal(
+    permission::needs(
         run.compiled.committed(),
         program,
         run.terms,
-        run.body,
+        [run.body],
         &params,
+        run.reads.clone(),
     )
     .map_err(|e| Error::unanalysed(e, Broken::NoRequirements))
 }
@@ -988,8 +998,8 @@ fn translations(
                 return Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))));
             }
         };
-        let (terms, params, body) = match p.query(&q) {
-            Ok(q) => q.into_parts(),
+        let ((terms, params, body), reads) = match p.query(&q, &e.reads) {
+            Ok((q, reads)) => (q.into_parts(), reads),
             Err(Refused::Untranslatable(u)) => return Ok(Err((e.name.clone(), u))),
             Err(Refused::Broken(n)) => return Err(Box::new(Broken::TranslationNotNormal(n))),
             Err(Refused::Model(why)) => {
@@ -1006,6 +1016,7 @@ fn translations(
             body,
             params,
             unit,
+            reads,
         });
     }
     Ok(Ok(out))
@@ -1246,7 +1257,7 @@ fn arguments(checked: &Checked, entry: &Entry, args: &[Val]) -> Result<(), Error
 }
 
 /// Returns the kind of root the callables of a registration with `header` are.
-fn root_kind(header: Option<&Header>) -> RootKind {
+pub(super) fn root_kind(header: Option<&Header>) -> RootKind {
     match header {
         Some(h) if h.hides_new => RootKind::HidingQuery,
         _ => RootKind::Query,
@@ -1283,7 +1294,7 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> Prep
     Prepared {
         compiled: compiled.clone(),
         terms: terms.clone(),
-        items: Normal::new(vec![body], root_kind(checked.header.as_ref())),
+        items: Normal::call(body, checked.header.as_ref()),
         commands: Vec::new(),
         params,
         functions: BTreeSet::new(),

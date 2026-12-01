@@ -1,0 +1,26 @@
+# A bundle pinned before Apple that does not hide new constructors follows `who` into Apple rows
+# and reads their `user`: a migration that leaves its owner without read of Apple.user is refused.
+seed 1154
+use auth
+reopen
+role app
+migrate
+  module auth
+  grant read users to app with grant option
+  grant read sessions to app with grant option
+  grant read identities.EmailPass to app with grant option
+  grant read identities.Google to app with grant option
+
+as app register web-1.0 pins 1 edition "2026-10"
+  import auth
+  query ids () -> Set Key users = from s in sessions select s.who.user
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Apple { sub: Text }", detail: "bundle web-1.0 pins 1: ids reads identities.Apple (user); app lacks read with grant option" } } }
+  module auth
+  add constructor Identity.Apple { sub: Text }
+  grant read identities.Apple (sub) to app with grant option
+
+migrate
+  module auth
+  add constructor Identity.Apple { sub: Text }
+  grant read identities.Apple (sub, user) to app with grant option

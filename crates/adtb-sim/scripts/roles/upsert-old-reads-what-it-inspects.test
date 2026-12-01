@@ -1,0 +1,163 @@
+# An upsert's `old` row, and a binding of the upsert where a branch keeps `old`, read the fields
+# their evaluation inspects of every constructor `old` can hold, and the constructors a match, a tag
+# or a selection tells apart. Each refusal names the one read the role lacks; granting it admits
+# the text.
+seed 811
+migrate
+  module app
+  add module app
+  add type Row = { id: I64, public: Text, secret: Text }
+  add relation left : Row key id
+  add relation right : Row key id
+  add type Flow { id: I64, secret: Text } = Draft { public: Text } | Sent { public: Text } | Void
+  add relation flow : Flow key id
+  define fn same (f: Flow) -> Flow = f
+  define fn kind (f: Flow) -> Tag Flow = tag(f)
+role keeper
+grant
+  grant adhoc to keeper
+  grant read catalog::types to keeper
+  grant read catalog::constructors to keeper
+  grant read catalog::ctor_states to keeper
+  grant read catalog::value_states to keeper
+  grant read catalog::fields to keeper
+  grant read catalog::relations to keeper
+  grant read catalog::named_sets to keeper
+  grant read catalog::set_members to keeper
+  grant read catalog::indexes to keeper
+  grant read catalog::index_ctors to keeper
+  grant read catalog::constraints to keeper
+  grant read catalog::functions to keeper
+  grant read catalog::defaults to keeper
+  grant read catalog::computed to keeper
+  grant read catalog::grants to keeper
+migrate
+  module app
+  grant call fn same to keeper
+  grant call fn kind to keeper
+  grant insert flow.Draft to keeper
+  grant read flow.Draft to keeper
+  grant insert left to keeper
+  grant update left (public) to keeper
+  grant read left (id) to keeper
+# Selecting `Sent` of `old`, a tag of `old` through a function or an alias or of a binding, and a
+# match of `old` read `Sent`.
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  insert flow.Draft { id: 1, secret: "s", public: "p" } unless conflict on key else if exists x in [old].Sent where true then fail "sent" else skip
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  insert flow.Draft { id: 2, secret: "s", public: "p" } unless conflict on key else match tag(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  insert flow.Draft { id: 3, secret: "s", public: "p" } unless conflict on key else match tag(same(old)) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  insert flow.Draft { id: 4, secret: "s", public: "p" } unless conflict on key else match kind(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  transact let x = insert flow.Draft { id: 5, secret: "s", public: "p" } unless conflict on key else skip return tag(x)
+as keeper error Denied { detail: "role `keeper` reads flow.Sent and lacks read" }
+  insert flow.Draft { id: 6, secret: "s", public: "p" } unless conflict on key else match old | Draft d -> update d set Sent { d with public: "q" } | Sent s -> fail "sent" | Void v -> skip
+migrate
+  module app
+  grant read flow.Sent (id) to keeper
+# A tag and a match of `old` read `Void` too.
+as keeper error Denied { detail: "role `keeper` reads flow.Void and lacks read" }
+  insert flow.Draft { id: 2, secret: "s", public: "p" } unless conflict on key else match tag(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Void and lacks read" }
+  insert flow.Draft { id: 3, secret: "s", public: "p" } unless conflict on key else match tag(same(old)) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Void and lacks read" }
+  insert flow.Draft { id: 4, secret: "s", public: "p" } unless conflict on key else match kind(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper error Denied { detail: "role `keeper` reads flow.Void and lacks read" }
+  transact let x = insert flow.Draft { id: 5, secret: "s", public: "p" } unless conflict on key else skip return tag(x)
+as keeper error Denied { detail: "role `keeper` reads flow.Void and lacks read" }
+  insert flow.Draft { id: 6, secret: "s", public: "p" } unless conflict on key else match old | Draft d -> update d set Sent { d with public: "q" } | Sent s -> fail "sent" | Void v -> skip
+migrate
+  module app
+  grant read flow.Void (id) to keeper
+as keeper run
+  insert flow.Draft { id: 1, secret: "s", public: "p" } unless conflict on key else if exists x in [old].Sent where true then fail "sent" else skip
+as keeper run
+  insert flow.Draft { id: 2, secret: "s", public: "p" } unless conflict on key else match tag(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper run
+  insert flow.Draft { id: 3, secret: "s", public: "p" } unless conflict on key else match tag(same(old)) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper run
+  insert flow.Draft { id: 4, secret: "s", public: "p" } unless conflict on key else match kind(old) | Draft -> skip | Sent -> fail "sent" | Void -> skip
+as keeper run
+  transact let x = insert flow.Draft { id: 5, secret: "s", public: "p" } unless conflict on key else skip return tag(x)
+as keeper error Denied { detail: "role `keeper` retags flow.Draft to flow.Sent and lacks retag" }
+  insert flow.Draft { id: 6, secret: "s", public: "p" } unless conflict on key else match old | Draft d -> update d set Sent { d with public: "q" } | Sent s -> fail "sent" | Void v -> skip
+migrate
+  module app
+  grant retag flow.Draft -> flow.Sent to keeper
+as keeper run
+  insert flow.Draft { id: 6, secret: "s", public: "p" } unless conflict on key else match old | Draft d -> update d set Sent { d with public: "q" } | Sent s -> fail "sent" | Void v -> skip
+# A field of `old`, of a binding that keeps it, and the binding whole read that field of every
+# constructor, and the binding whole reads every field.
+as keeper error Denied { detail: "role `keeper` reads flow.Sent (secret) and lacks read" }
+  insert flow.Draft { id: 7, secret: "s", public: "p" } unless conflict on key else fail old.secret
+as keeper error Denied { detail: "role `keeper` reads flow.Sent (secret) and lacks read" }
+  transact let x = insert flow.Draft { id: 8, secret: "s", public: "p" } unless conflict on key else skip return x.secret
+as keeper error Denied { detail: "role `keeper` reads flow.Sent (secret) and lacks read" }
+  transact let x = insert flow.Draft { id: 9, secret: "s", public: "p" } unless conflict on key else skip return x
+migrate
+  module app
+  grant read flow.Sent (secret) to keeper
+as keeper error Denied { detail: "role `keeper` reads flow.Void (secret) and lacks read" }
+  insert flow.Draft { id: 7, secret: "s", public: "p" } unless conflict on key else fail old.secret
+as keeper error Denied { detail: "role `keeper` reads flow.Void (secret) and lacks read" }
+  transact let x = insert flow.Draft { id: 8, secret: "s", public: "p" } unless conflict on key else skip return x.secret
+as keeper error Denied { detail: "role `keeper` reads flow.Sent (public) and lacks read" }
+  transact let x = insert flow.Draft { id: 9, secret: "s", public: "p" } unless conflict on key else skip return x
+migrate
+  module app
+  grant read flow.Void (secret) to keeper
+as keeper run
+  insert flow.Draft { id: 7, secret: "s", public: "p" } unless conflict on key else fail old.secret
+as keeper run
+  transact let x = insert flow.Draft { id: 8, secret: "s", public: "p" } unless conflict on key else skip return x.secret
+as keeper error Denied { detail: "role `keeper` reads flow.Sent (public) and lacks read" }
+  transact let x = insert flow.Draft { id: 9, secret: "s", public: "p" } unless conflict on key else skip return x
+migrate
+  module app
+  grant read flow.Sent (public) to keeper
+as keeper run
+  transact let x = insert flow.Draft { id: 9, secret: "s", public: "p" } unless conflict on key else skip return x
+# A binding reads `old` through each branch that keeps it: a replacement carrying its field, a
+# parallel branch of skips, a skip, a branch an `if` takes, and a skip after a long sequence of
+# updates. An update of `old` from its own field reads that field.
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  transact let x = insert left { id: 5, public: "p", secret: "s" } unless conflict on key else update old set Row { old with public: "q" } return x.secret
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  transact let x = insert left { id: 6, public: "p", secret: "s" } unless conflict on key else (skip, skip) return x.secret
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  transact let x = insert left { id: 7, public: "p", secret: "s" } unless conflict on key else skip return x.secret
+as keeper error Denied { detail: "role `keeper` reads left.Row (secret) and lacks read" }
+  insert left { id: 8, public: "p", secret: "s" } unless conflict on key else update old set Row { old with public: old.secret }
+as keeper error Denied { detail: "role `keeper` reads left.Row (public) and lacks read" }
+  transact let x = insert left { id: 9, public: "p", secret: "s" } unless conflict on key else if new.id > 0 then update old set Row { old with public: "q" } else skip return x.public
+# The rows an upsert inserts from another relation read that relation's fields, not the
+# upserted relation's.
+as keeper error Denied { detail: "role `keeper` reads right.Row and lacks read" }
+  insert left from (from x in right select x) unless conflict on key else update old set Row { old with public: new.public }
+as keeper error Denied { detail: "role `keeper` reads right.Row and lacks read" }
+  transact let x = insert left { id: 11, public: "p", secret: "s" } unless conflict on key else (update x in right where x.id == 0 set Row { x with public: "p" }, update x in right where x.id == 1 set Row { x with public: "p" }, update x in right where x.id == 2 set Row { x with public: "p" }, update x in right where x.id == 3 set Row { x with public: "p" }, update x in right where x.id == 4 set Row { x with public: "p" }, update x in right where x.id == 5 set Row { x with public: "p" }, update x in right where x.id == 6 set Row { x with public: "p" }, update x in right where x.id == 7 set Row { x with public: "p" }, update x in right where x.id == 8 set Row { x with public: "p" }, update x in right where x.id == 9 set Row { x with public: "p" }, update x in right where x.id == 10 set Row { x with public: "p" }, update x in right where x.id == 11 set Row { x with public: "p" }, update x in right where x.id == 12 set Row { x with public: "p" }, update x in right where x.id == 13 set Row { x with public: "p" }, update x in right where x.id == 14 set Row { x with public: "p" }, update x in right where x.id == 15 set Row { x with public: "p" }, update x in right where x.id == 16 set Row { x with public: "p" }, update x in right where x.id == 17 set Row { x with public: "p" }, update x in right where x.id == 18 set Row { x with public: "p" }, update x in right where x.id == 19 set Row { x with public: "p" }, update x in right where x.id == 20 set Row { x with public: "p" }, update x in right where x.id == 21 set Row { x with public: "p" }, update x in right where x.id == 22 set Row { x with public: "p" }, update x in right where x.id == 23 set Row { x with public: "p" }, update x in right where x.id == 24 set Row { x with public: "p" }, update x in right where x.id == 25 set Row { x with public: "p" }, update x in right where x.id == 26 set Row { x with public: "p" }, update x in right where x.id == 27 set Row { x with public: "p" }, update x in right where x.id == 28 set Row { x with public: "p" }, update x in right where x.id == 29 set Row { x with public: "p" }, skip) return x.public
+migrate
+  module app
+  grant read right to keeper
+  grant update right (public) to keeper
+as keeper run
+  insert left from (from x in right select x) unless conflict on key else update old set Row { old with public: new.public }
+as keeper error Denied { detail: "role `keeper` reads left.Row (public) and lacks read" }
+  transact let x = insert left { id: 11, public: "p", secret: "s" } unless conflict on key else (update x in right where x.id == 0 set Row { x with public: "p" }, update x in right where x.id == 1 set Row { x with public: "p" }, update x in right where x.id == 2 set Row { x with public: "p" }, update x in right where x.id == 3 set Row { x with public: "p" }, update x in right where x.id == 4 set Row { x with public: "p" }, update x in right where x.id == 5 set Row { x with public: "p" }, update x in right where x.id == 6 set Row { x with public: "p" }, update x in right where x.id == 7 set Row { x with public: "p" }, update x in right where x.id == 8 set Row { x with public: "p" }, update x in right where x.id == 9 set Row { x with public: "p" }, update x in right where x.id == 10 set Row { x with public: "p" }, update x in right where x.id == 11 set Row { x with public: "p" }, update x in right where x.id == 12 set Row { x with public: "p" }, update x in right where x.id == 13 set Row { x with public: "p" }, update x in right where x.id == 14 set Row { x with public: "p" }, update x in right where x.id == 15 set Row { x with public: "p" }, update x in right where x.id == 16 set Row { x with public: "p" }, update x in right where x.id == 17 set Row { x with public: "p" }, update x in right where x.id == 18 set Row { x with public: "p" }, update x in right where x.id == 19 set Row { x with public: "p" }, update x in right where x.id == 20 set Row { x with public: "p" }, update x in right where x.id == 21 set Row { x with public: "p" }, update x in right where x.id == 22 set Row { x with public: "p" }, update x in right where x.id == 23 set Row { x with public: "p" }, update x in right where x.id == 24 set Row { x with public: "p" }, update x in right where x.id == 25 set Row { x with public: "p" }, update x in right where x.id == 26 set Row { x with public: "p" }, update x in right where x.id == 27 set Row { x with public: "p" }, update x in right where x.id == 28 set Row { x with public: "p" }, update x in right where x.id == 29 set Row { x with public: "p" }, skip) return x.public
+migrate
+  module app
+  grant read left (public, secret) to keeper
+as keeper run
+  transact let x = insert left { id: 5, public: "p", secret: "s" } unless conflict on key else update old set Row { old with public: "q" } return x.secret
+as keeper run
+  transact let x = insert left { id: 6, public: "p", secret: "s" } unless conflict on key else (skip, skip) return x.secret
+as keeper run
+  transact let x = insert left { id: 7, public: "p", secret: "s" } unless conflict on key else skip return x.secret
+as keeper run
+  insert left { id: 8, public: "p", secret: "s" } unless conflict on key else update old set Row { old with public: old.secret }
+as keeper run
+  transact let x = insert left { id: 9, public: "p", secret: "s" } unless conflict on key else if new.id > 0 then update old set Row { old with public: "q" } else skip return x.public
+as keeper run
+  transact let x = insert left { id: 11, public: "p", secret: "s" } unless conflict on key else (update x in right where x.id == 0 set Row { x with public: "p" }, update x in right where x.id == 1 set Row { x with public: "p" }, update x in right where x.id == 2 set Row { x with public: "p" }, update x in right where x.id == 3 set Row { x with public: "p" }, update x in right where x.id == 4 set Row { x with public: "p" }, update x in right where x.id == 5 set Row { x with public: "p" }, update x in right where x.id == 6 set Row { x with public: "p" }, update x in right where x.id == 7 set Row { x with public: "p" }, update x in right where x.id == 8 set Row { x with public: "p" }, update x in right where x.id == 9 set Row { x with public: "p" }, update x in right where x.id == 10 set Row { x with public: "p" }, update x in right where x.id == 11 set Row { x with public: "p" }, update x in right where x.id == 12 set Row { x with public: "p" }, update x in right where x.id == 13 set Row { x with public: "p" }, update x in right where x.id == 14 set Row { x with public: "p" }, update x in right where x.id == 15 set Row { x with public: "p" }, update x in right where x.id == 16 set Row { x with public: "p" }, update x in right where x.id == 17 set Row { x with public: "p" }, update x in right where x.id == 18 set Row { x with public: "p" }, update x in right where x.id == 19 set Row { x with public: "p" }, update x in right where x.id == 20 set Row { x with public: "p" }, update x in right where x.id == 21 set Row { x with public: "p" }, update x in right where x.id == 22 set Row { x with public: "p" }, update x in right where x.id == 23 set Row { x with public: "p" }, update x in right where x.id == 24 set Row { x with public: "p" }, update x in right where x.id == 25 set Row { x with public: "p" }, update x in right where x.id == 26 set Row { x with public: "p" }, update x in right where x.id == 27 set Row { x with public: "p" }, update x in right where x.id == 28 set Row { x with public: "p" }, update x in right where x.id == 29 set Row { x with public: "p" }, skip) return x.public

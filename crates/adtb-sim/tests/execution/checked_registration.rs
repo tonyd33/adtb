@@ -417,7 +417,8 @@ fn a_query_is_registered_up_to_the_permission_analysis_steps_and_refused_past_th
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
         let db = opened(&rt, pins);
-        let within = adtb_simkit::limits::sums_within(steps);
+        // The read set of a registered body judges five occurrences a sum.
+        let within = adtb_simkit::limits::sums_within(steps).min(steps / 5);
         let past = register(&db, "web", &bundle("big-1.0", pins, &query(within + 1)));
         let past = past.map_err(|e| format!("{e:?}"));
         assert_eq!(Err(past_limits(None)), past, "past {steps} steps");

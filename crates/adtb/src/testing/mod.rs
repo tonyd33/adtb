@@ -320,6 +320,16 @@ impl<'a, R: Runtime> Testing<'a, R> {
         out
     }
 
+    /// Returns what a role holding exactly `grants`, no capability and no `call fn`, lacks of
+    /// what ad hoc `text` reads, writes and dumps, by the step of the gate that judges those.
+    pub fn granted_lacking(
+        self,
+        text: &str,
+        grants: adtb_lang::permission::EffectiveGrants,
+    ) -> Result<Vec<adtb_lang::permission::Requirement>, crate::Error> {
+        self.db.granted_lacking(text, grants)
+    }
+
     /// Returns the transactions running: begun, and neither recorded ended nor kept unresolved.
     pub fn running(self) -> BTreeSet<Xid> {
         self.db.tested_db().txns().running()

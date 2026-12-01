@@ -95,7 +95,7 @@ pub enum Broken {
         len: usize,
         max: usize,
     },
-    /// The normal form of a checked schema holds no term of the constraint or check of this
+    /// The program of a checked schema holds no term of the constraint or check of this
     /// qualified name.
     NoDenial(String),
     /// A heap refused as too large a row of a change set `check_sizes` admitted, `len` bytes long
@@ -299,7 +299,7 @@ impl fmt::Display for Broken {
                 f,
                 "an entry of {len} bytes is longer than the {max} a page holds"
             ),
-            Broken::NoDenial(name) => write!(f, "constraint or check {name} has a normal form"),
+            Broken::NoDenial(name) => write!(f, "constraint or check {name} has a checked term"),
         }
     }
 }

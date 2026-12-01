@@ -38,8 +38,20 @@ impl Reads {
 
     /// Add what `src` reads by inspection, through the functions of the program of `compiled` it
     /// calls.
-    pub(super) fn add_source(&mut self, compiled: &Compiled, src: Source<'_>) {
-        self.source.union(reads::of(compiled, src));
+    ///
+    /// Fail when its read set passes its limit.
+    pub(super) fn add_source(
+        &mut self,
+        compiled: &Compiled,
+        src: Source<'_>,
+    ) -> Result<(), reads::TooLarge> {
+        self.add(reads::of(compiled, src)?);
+        Ok(())
+    }
+
+    /// Add what `read` reads.
+    pub(super) fn add(&mut self, read: ReadSet) {
+        self.source.union(read);
     }
 
     /// Record the writes `t` makes itself.

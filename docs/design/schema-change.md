@@ -618,7 +618,8 @@ Postconditions of the steps of each operator `Recorded` and `record_steps` hold:
   panics on one.
 - A `Fill` or `Route` is a `RowFn`: a normal query of one parameter,
   the row, checked and normalised against its `schema`, reading only
-  the row. A `Fill`'s schema is the step's source before it; a
+  the row, with `reads`, the read set of its checked term (§1.2 of
+  [kernel.md](kernel.md#12-read-sets)). A `Fill`'s schema is the step's source before it; a
   `Route`'s is that schema with the products appended to the type, and
   its value is a constructor of that schema named as the product the
   row goes to, holding the header and the product's fields.

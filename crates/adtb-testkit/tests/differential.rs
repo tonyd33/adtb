@@ -1342,7 +1342,7 @@ fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>
             Err(Refused::Untranslatable(_)) => return false,
             Err(e) => panic!("the translation to the later version fails: {e:?}"),
         };
-        normal(&compiled, body).is_some_and(|q| match p.query(&q) {
+        normal(&compiled, body).is_some_and(|(q, reads)| match p.query(&q, &reads) {
             Ok(_) => true,
             Err(Refused::Untranslatable(_)) => false,
             Err(e) => panic!("`{body}` fails to translate: {e:?}"),
@@ -1407,22 +1407,28 @@ fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>
 }
 
 /// Returns the normal form of the one query or transaction of bundle body `item`, which imports
-/// module `app`, over `compiled`.
+/// module `app`, over `compiled`, with its read set.
 fn normal(
     compiled: &adtb_lang::check::Compiled<adtb_lang::schema::Schema>,
     item: &str,
-) -> Option<adtb_lang::norm::NormalQuery> {
+) -> Option<(adtb_lang::norm::NormalQuery, adtb_lang::reads::ReadSet)> {
     use adtb_lang::parse::{Options, parse_bundle_body};
     use adtb_lang::signature::{self, Item};
     let text = format!("import app\n{item}");
     let (imports, items) = parse_bundle_body(&text, Options::default()).ok().ok()?;
     let vis = signature::visible(compiled.schema(), &imports).ok()?;
     let calls = signature::calls(compiled, &vis, &imports, &items).ok()?;
-    match &calls.first()?.item {
-        Item::Query(_, q) => sound(item, adtb_lang::norm::query(compiled, q)),
-        Item::Txn(_, t) => sound(item, adtb_lang::norm::txn(compiled, t)),
-        Item::Fn(..) => None,
-    }
+    let (normal, src) = match &calls.first()?.item {
+        Item::Query(_, q) => (
+            sound(item, adtb_lang::norm::query(compiled, q))?,
+            q.source(),
+        ),
+        Item::Txn(_, t) => (sound(item, adtb_lang::norm::txn(compiled, t))?, t.source()),
+        Item::Fn(..) => return None,
+    };
+    let reads = adtb_lang::reads::of(compiled, src)
+        .unwrap_or_else(|_| panic!("the read set of `{item}` passes its limit"));
+    Some((normal, reads))
 }
 
 /// Returns, for each constructor relation of module `app` in `schema`, an upsert of each of its

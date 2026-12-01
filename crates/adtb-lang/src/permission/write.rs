@@ -17,7 +17,6 @@ impl Analyzer<'_> {
     }
 
     fn insert_rows(&mut self, rel: RelId, rows: &Value) -> Result<Value, Error> {
-        self.consume(rows);
         let mut changes = Vec::new();
         for row in rows.elements().alternatives() {
             let ctor = constructor(&row)?;
@@ -135,17 +134,15 @@ impl Analyzer<'_> {
         for (name, value) in rows.values().flat_map(BTreeMap::iter) {
             let previous = old.field(name);
             let same = value.copy.is_some() && value.copy == previous.copy;
-            if !same {
-                self.consume(value);
-                if from == to
-                    && !self.schema.relation(rel).key.contains(name)
-                    && let Some(target) = target
-                {
-                    let field = self.field_id(rel, from, name)?;
-                    self.requirements
-                        .required
-                        .insert(Requirement::UpdateField(target, field));
-                }
+            if !same
+                && from == to
+                && !self.schema.relation(rel).key.contains(name)
+                && let Some(target) = target
+            {
+                let field = self.field_id(rel, from, name)?;
+                self.requirements
+                    .required
+                    .insert(Requirement::UpdateField(target, field));
             }
         }
         Ok(())
@@ -163,9 +160,7 @@ impl Analyzer<'_> {
         let Ty::Data { ctors, .. } = self.terms(arena).var_info(old_var).ty.clone() else {
             return Err(Error::InvalidKernel("upsert old has a row type"));
         };
-        let old = self
-            .relation(rel, ctors.as_deref(), None, false)?
-            .elements();
+        let old = self.relation(rel, ctors.as_deref())?.elements();
         let mut bound = proposed.elements();
         let mut effects = Changes::made(Vec::new());
         for new in proposed.elements().alternatives() {

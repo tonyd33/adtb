@@ -25,7 +25,7 @@ impl Analyzer<'_> {
             Kind::Unreachable => Ok(Value::default()),
             Kind::Record(fields) => self.record(arena, None, &fields, env),
             Kind::Ctor { ctor, fields } => self.record(arena, Some(ctor), &fields, env),
-            Kind::Field(row, name) => self.project(arena, tm, row, &name, env),
+            Kind::Field(row, name) => Ok(self.eval(arena, row, env)?.field(&name)),
             Kind::Prim(prim, args) => self.opaque(arena, Some(prim), &args, &node.ty, env),
             Kind::Case { scrutinee, arms } => self.case(arena, scrutinee, &arms, env),
             Kind::If(condition, a, b) => self.branch(arena, (condition, a, b), env),
@@ -55,34 +55,18 @@ impl Analyzer<'_> {
             Kind::Call { args, .. } | Kind::Placeholder { scope: args, .. } => {
                 self.opaque(arena, None, &args, &node.ty, env)
             }
-            Kind::Key(row) => {
-                let value = self.eval(arena, row, env)?;
-                let Ty::Key { rel, .. } = node.ty else {
-                    return Err(Error::InvalidKernel("key has a key type"));
-                };
-                for key in self.schema.relation(self.schema.declared(rel)).key.clone() {
-                    self.consume(&value.field(&key));
-                }
+            Kind::Key(row) | Kind::KeyOf(_, row) => {
+                self.eval(arena, row, env)?;
                 Ok(Value::scalar())
-            }
-            Kind::KeyOf(_, key) => {
-                let value = self.eval(arena, key, env)?;
-                let mut out = Value::scalar();
-                value.each_read(&mut |r| {
-                    out.reads.insert(r.clone());
-                });
-                Ok(out)
             }
             Kind::Deref { key, admits, .. } => self.dereference(arena, key, admits.as_deref(), env),
             Kind::Tag(row) => self.tag(arena, row, &node.ty, env),
             Kind::Try(body) => self.try_value(arena, body, &node.ty, env),
-            Kind::Rel(rel, ctors) => self.relation(rel, ctors.as_deref(), None, true),
-            Kind::Transition(transition, rel, ctors) => {
-                self.relation(rel, ctors.as_deref(), Some(transition), true)
+            Kind::Rel(rel, ctors) | Kind::Transition(_, rel, ctors) => {
+                self.relation(rel, ctors.as_deref())
             }
             Kind::Restrict(source, ctors) => {
                 let mut value = self.eval(arena, source, env)?;
-                self.observe(&value.elements(), &ctors)?;
                 value.restrict(&ctors);
                 Ok(value)
             }
@@ -107,45 +91,29 @@ impl Analyzer<'_> {
                 body,
             } => self.aggregate(arena, op, (var, source, body), env),
             Kind::Group { var, source, by } => self.group(arena, var, source, by, env),
-            Kind::Top {
-                count,
-                keys,
-                var,
-                source,
-            } => {
-                let count = self.eval(arena, count, env)?;
-                self.consume(&count);
-                let value = self.ordered(arena, var, source, &keys, env)?;
-                self.multiplicity(&value.elements());
-                Ok(value)
+            Kind::Top { count, source, .. } => {
+                self.eval(arena, count, env)?;
+                self.eval(arena, source, env)
             }
             Kind::Present {
-                var,
                 source,
-                keys,
                 take,
                 after,
+                ..
             } => {
                 for arg in take.into_iter().chain(after) {
-                    let value = self.eval(arena, arg, env)?;
-                    self.consume(&value);
+                    self.eval(arena, arg, env)?;
                 }
-                self.ordered(arena, var, source, &keys, env)
+                self.eval(arena, source, env)
             }
             Kind::Fix(binds, body) => self.fix(arena, &binds, body, env),
             Kind::Only(source) => Ok(self.eval(arena, source, env)?.elements()),
             Kind::At { point, body, .. } => {
-                let point = self.eval(arena, point, env)?;
-                self.consume(&point);
-                let snapshot = self.fresh();
-                let outer = std::mem::replace(&mut self.snapshot, snapshot);
-                let value = self.eval(arena, body, env);
-                self.snapshot = outer;
-                value
+                self.eval(arena, point, env)?;
+                self.eval(arena, body, env)
             }
             Kind::Reject(message) | Kind::Fail(message) => {
-                let message = self.eval(arena, message, env)?;
-                self.consume(&message);
+                self.eval(arena, message, env)?;
                 Ok(Value::default())
             }
             Kind::Insert(rel, rows) => self.insert(arena, rel, rows, env),
@@ -166,21 +134,6 @@ impl Analyzer<'_> {
         }
     }
 
-    fn project(
-        &mut self,
-        arena: Arena,
-        tm: Tm,
-        row: Tm,
-        name: &str,
-        env: &Env,
-    ) -> Result<Value, Error> {
-        let value = self.eval(arena, row, env)?.field(name);
-        if !self.terms(arena).is_transport(tm) {
-            self.consume(&value);
-        }
-        Ok(value)
-    }
-
     fn opaque(
         &mut self,
         arena: Arena,
@@ -190,8 +143,7 @@ impl Analyzer<'_> {
         env: &Env,
     ) -> Result<Value, Error> {
         for &arg in args {
-            let value = self.eval(arena, arg, env)?;
-            self.consume(&value);
+            self.eval(arena, arg, env)?;
         }
         if matches!(prim, Some(Prim::ReadFile { .. })) {
             self.requirements.required.insert(Requirement::ReadFiles);
@@ -201,8 +153,7 @@ impl Analyzer<'_> {
 
     fn branch(&mut self, arena: Arena, branches: (Tm, Tm, Tm), env: &Env) -> Result<Value, Error> {
         let (condition, a, b) = branches;
-        let condition = self.eval(arena, condition, env)?;
-        self.consume(&condition);
+        self.eval(arena, condition, env)?;
         let mut out = self.eval(arena, a, env)?;
         out.join(self.eval(arena, b, env)?);
         Ok(out)
@@ -215,8 +166,7 @@ impl Analyzer<'_> {
         admits: Option<&[u32]>,
         env: &Env,
     ) -> Result<Value, Error> {
-        let value = self.eval(arena, key, env)?;
-        self.consume(&value);
+        self.eval(arena, key, env)?;
         let Ty::Key {
             rel: RelRef::Declared(rel),
             ..
@@ -224,15 +174,11 @@ impl Analyzer<'_> {
         else {
             return Err(Error::InvalidKernel("dereference has a key operand"));
         };
-        Ok(self.relation(*rel, admits, None, true)?.elements())
+        Ok(self.relation(*rel, admits)?.elements())
     }
 
     fn tag(&mut self, arena: Arena, row: Tm, ty: &Ty, env: &Env) -> Result<Value, Error> {
         let value = self.eval(arena, row, env)?;
-        let Ty::Data { def, ctors, .. } = self.terms(arena).ty(row).clone() else {
-            return Err(Error::InvalidKernel("tag has a sum operand"));
-        };
-        self.observe(&value, &self.constructors(def, ctors.as_deref()))?;
         let mut out = self.unknown(ty);
         if let (Shape::Rows(source), Shape::Rows(result)) = (&value.shape, &mut out.shape) {
             result.retain(|c, _| source.contains_key(c));
@@ -296,8 +242,6 @@ impl Analyzer<'_> {
         env: &Env,
     ) -> Result<Value, Error> {
         let value = self.eval(arena, scrutinee, env)?;
-        let ctors: Vec<u32> = arms.iter().map(|&(c, _, _)| c).collect();
-        self.observe(&value, &ctors)?;
         let mut out = Value::default();
         for row in value.alternatives() {
             let Shape::Rows(rows) = &row.shape else {
@@ -312,19 +256,7 @@ impl Analyzer<'_> {
         Ok(out)
     }
 
-    /// Charge the constructors `ctors` of every relation `value` was read from, as ranging them does.
-    fn observe(&mut self, value: &Value, ctors: &[u32]) -> Result<(), Error> {
-        for &rel in &value.stored {
-            for &c in ctors {
-                if let Some(target) = self.target(rel, c)? {
-                    self.range(target);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Returns the union of `body` over `source`, unkeying rows of the snapshots `body` opens.
+    /// Returns the union of `body` over `source`.
     fn for_each(
         &mut self,
         arena: Arena,
@@ -334,12 +266,10 @@ impl Analyzer<'_> {
         env: &Env,
     ) -> Result<Value, Error> {
         let value = self.eval(arena, source, env)?.elements();
-        let floor = self.next_id;
         let mut out = Value::set(Value::default());
         for element in value.alternatives() {
             out.join(self.bind_eval(arena, var, element, body, env)?);
         }
-        out.unkey_after(floor);
         Ok(out)
     }
 }

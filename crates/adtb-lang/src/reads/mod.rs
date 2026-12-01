@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
 use crate::kernel::{Agg, Kind, Prim, Search, Terms, Tm, Var};
+use crate::permission::MAX_STEPS;
 use crate::schema::prelude::ctor;
 use crate::schema::{FieldRef, Schema};
 use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
@@ -19,6 +20,10 @@ use origin::{Context, Flow, Flows};
 
 /// A field of the rows of a constructor of a relation.
 pub type Charge = (RelId, u32, FieldRef);
+
+/// The judging of a term past [`MAX_STEPS`] occurrences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooLarge;
 
 /// What some checked terms read by inspection.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -220,7 +225,9 @@ enum Seat {
 /// Preconditions:
 /// - `src` is checked against `compiled`.
 /// - Every user aggregate the program declares has its init, step, merge and finish checked.
-pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
+///
+/// Fail when judging it, its bodies included, takes more than [`MAX_STEPS`] occurrences.
+pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet, TooLarge> {
     let mut reads = ReadSet::default();
     let schema = compiled.schema();
     let mut bodies = Bodies {
@@ -228,6 +235,7 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
         program: compiled.program(),
         judged: BTreeMap::new(),
         flows: BTreeMap::new(),
+        steps: 0,
     };
     reads.occurrences(
         &mut bodies,
@@ -235,6 +243,9 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
         [(src.root(), (Whole::Yes, Use::Value, false))],
         &Context::query(),
     );
+    if bodies.spent() {
+        return Err(TooLarge);
+    }
     for (f, u) in std::mem::take(&mut reads.unknown) {
         for &r in &reads.reached {
             let def = schema.relation(r).elem_def;
@@ -248,7 +259,7 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
             }
         }
     }
-    reads
+    Ok(reads)
 }
 
 /// The uses of each parameter of a body, by position, or of every parameter of a user aggregate's
@@ -263,6 +274,15 @@ struct Bodies<'p> {
     program: &'p crate::check::Program,
     judged: BTreeMap<(Callee, How, Context), Option<Params>>,
     flows: BTreeMap<(FnId, Context), Option<Flow>>,
+    /// The occurrences judged so far.
+    steps: usize,
+}
+
+impl Bodies<'_> {
+    /// Returns whether the occurrences judged so far pass [`MAX_STEPS`].
+    fn spent(&self) -> bool {
+        self.steps > MAX_STEPS.get()
+    }
 }
 
 /// The terms of one body, what the rows of each hold, and the fields each variable bound to a
@@ -360,6 +380,10 @@ impl ReadSet {
             .collect();
         while let Some(o) = stack.pop() {
             if seen.insert(o) {
+                bodies.steps += 1;
+                if bodies.spent() {
+                    break;
+                }
                 let live = o.used != Use::Unused;
                 if o.whole != Whole::No && live && !forwards(terms.kind(o.t)) {
                     self.used_whole(bodies, &mut arena, o);

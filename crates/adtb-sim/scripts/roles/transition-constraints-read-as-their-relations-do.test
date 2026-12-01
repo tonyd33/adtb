@@ -1,0 +1,58 @@
+# A transition constraint reads the fields of `inserted`, `deleted` and `prior` rows as ranging their
+# relation does, and a merge of a relation with its prior state reads every field: its violation
+# is redacted from a role that lacks one of them and reported to one that holds them.
+seed 813
+migrate
+  module app
+  add module app
+  add type Row = { id: I64, public: Text, secret: Text }
+  add relation left : Row key id
+  add type Flow { id: I64, secret: Text } = Draft { public: Text } | Sent { public: Text } | Void
+  add relation flow : Flow key id
+  add constraint marked = from x in inserted(left) where x.secret == "m" select x.id
+  add constraint kept = from x in deleted(flow.Draft) where x.public == "k" select x.id
+role keeper
+role reader
+grant
+  grant adhoc to keeper
+  grant adhoc to reader
+migrate
+  module app
+  grant insert left to keeper
+  grant read left (id, public) to keeper
+  grant insert left to reader
+  grant read left to reader
+  grant delete flow.Draft to keeper
+  grant read flow.Draft (id, secret) to keeper
+  grant delete flow.Draft to reader
+  grant read flow.Draft (id, public) to reader
+run
+  insert flow.Draft { id: 1, secret: "s", public: "k" }
+
+as keeper failed Violated { constraint: "app::marked", report: 0 rows, redacted: 1 }
+  insert left { id: 1, public: "p", secret: "m" }
+as reader failed Violated { constraint: "app::marked", report: 1 rows, redacted: 0 }
+  insert left { id: 1, public: "p", secret: "m" }
+as keeper failed Violated { constraint: "app::kept", report: 0 rows, redacted: 1 }
+  delete d in flow.Draft where d.id == 1
+as reader failed Violated { constraint: "app::kept", report: 1 rows, redacted: 0 }
+  delete d in flow.Draft where d.id == 1
+
+migrate
+  module app
+  drop constraint marked
+  add constraint grew = from x in inserted(left), y in (prior(left) union left) where y.id == x.id and x.public == "g" select x.id
+as keeper failed Violated { constraint: "app::grew", report: 0 rows, redacted: 1 }
+  insert left { id: 2, public: "g", secret: "s" }
+as reader failed Violated { constraint: "app::grew", report: 1 rows, redacted: 0 }
+  insert left { id: 2, public: "g", secret: "s" }
+
+migrate
+  module app
+  drop constraint grew
+  add constraint grew = from x in inserted(left), y in (prior(left) union prior(left)) where y.id == x.id and x.public == "g" select x.id
+  grant update left (public) to keeper
+run
+  insert left { id: 2, public: "p", secret: "s" }
+as keeper failed Violated { constraint: "app::grew", report: 1 rows, redacted: 0 }
+  update y in left where y.id == 2 set Row { y with public: "g" }

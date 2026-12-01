@@ -29,24 +29,6 @@ impl Analyzer<'_> {
         self.eval(arena, body, &inner)
     }
 
-    pub(super) fn ordered(
-        &mut self,
-        arena: Arena,
-        var: Var,
-        source: Tm,
-        keys: &[(Tm, bool)],
-        env: &Env,
-    ) -> Result<Value, Error> {
-        let value = self.eval(arena, source, env)?;
-        for row in value.elements().alternatives() {
-            for (key, _) in keys {
-                let key = self.bind_eval(arena, var, row.clone(), *key, env)?;
-                self.consume(&key);
-            }
-        }
-        Ok(value)
-    }
-
     pub(super) fn group(
         &mut self,
         arena: Arena,
@@ -59,7 +41,6 @@ impl Analyzer<'_> {
         let mut out = Value::set(Value::default());
         for row in value.alternatives() {
             let key = self.bind_eval(arena, var, row.clone(), by, env)?;
-            self.consume(&key);
             out.join(Value::set(Value::row(
                 None,
                 BTreeMap::from([
@@ -85,19 +66,9 @@ impl Analyzer<'_> {
         for row in source.alternatives() {
             input.join(self.bind_eval(arena, var, row, body, env)?);
         }
-        if !matches!(op, Agg::Min | Agg::Max) {
-            self.multiplicity(&source);
-        }
         let value = match op {
-            Agg::Count => Value::scalar(),
-            Agg::Sum | Agg::Avg => {
-                self.consume(&input);
-                Value::scalar()
-            }
-            Agg::Min | Agg::Max => {
-                self.consume(&input);
-                input
-            }
+            Agg::Count | Agg::Sum | Agg::Avg => Value::scalar(),
+            Agg::Min | Agg::Max => input,
             Agg::User(id) => self.user_aggregate(id, input)?,
         };
         if !nonempty && matches!(op, Agg::Min | Agg::Max | Agg::Avg | Agg::User(_)) {
@@ -110,13 +81,6 @@ impl Analyzer<'_> {
         } else {
             Ok(value)
         }
-    }
-
-    /// Consume what tells `elements` apart from each other, skipping keyed rows.
-    pub(super) fn multiplicity(&mut self, elements: &Value) {
-        let mut reads = Vec::new();
-        elements.each_distinguishing_read(&mut |r| reads.push(r.clone()));
-        self.charge(reads);
     }
 
     fn user_aggregate(&mut self, id: u32, input: Value) -> Result<Value, Error> {

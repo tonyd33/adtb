@@ -227,15 +227,13 @@ impl Model {
             RootKind::Routing,
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
-        let reads = crate::reads::of(&compiled, q.source());
-        let query = crate::norm::registered(&compiled, q.terms(), q.term(), RootKind::Query)
-            .map_err(|e| Fail::Broken(format!("a routing does not normalise: {e:?}")))?;
+        let rows = RowFn::checked(&compiled, &q).or_else(|e| match e.cause {
+            crate::norm::Cause::TooLarge => refuse_at(span, e.cause.to_string()),
+            _ => Err(Fail::Broken(format!("a routing does not normalise: {e:?}"))),
+        })?;
         Ok(Routing {
-            rows: RowFn {
-                schema: schema.clone(),
-                query,
-            },
-            reads,
+            reads: rows.reads().clone(),
+            rows,
             text,
         })
     }

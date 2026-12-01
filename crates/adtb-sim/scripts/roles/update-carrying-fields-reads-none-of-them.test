@@ -1,0 +1,15 @@
+# An update carrying fields unchanged reads none of them: role carrier holds read and update of
+# body only.
+seed 779
+use adhoc
+role carrier
+grant
+  grant adhoc to carrier
+migrate
+  module shop
+  grant read docs.Draft (body) to carrier
+  grant update docs.Draft (body) to carrier
+as carrier run
+  update d in docs.Draft set Draft { d with body: "x" }
+as carrier error Denied { detail: "role `carrier` may not run this text" }
+  update d in docs.Draft set Draft { d with body: d.owner }

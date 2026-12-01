@@ -8,6 +8,32 @@ pub struct RowFn {
     pub schema: Schema,
     /// Its one parameter is the row.
     pub query: NormalQuery,
+    reads: crate::reads::ReadSet,
+}
+
+impl RowFn {
+    /// Returns the row function of `q`, a function of one row checked against `compiled`.
+    ///
+    /// Fail when `q` does not normalise, or its read set passes its limit.
+    pub fn checked(
+        compiled: &Compiled<impl check::AsSchema>,
+        q: &check::Query,
+    ) -> Result<RowFn, crate::norm::Error> {
+        let kind = crate::capability::RootKind::Query;
+        Ok(RowFn {
+            schema: compiled.schema().clone(),
+            query: crate::norm::registered(compiled, q.terms(), q.term(), kind)?,
+            reads: crate::reads::of(compiled, q.source()).map_err(|_| crate::norm::Error {
+                root: crate::norm::Root::Query,
+                cause: crate::norm::Cause::TooLarge,
+            })?,
+        })
+    }
+
+    /// Returns what it reads by inspection as checked.
+    pub fn reads(&self) -> &crate::reads::ReadSet {
+        &self.reads
+    }
 }
 
 /// How an operator moves the rows of the relations over type `def` beyond what each field and

@@ -1500,9 +1500,8 @@ fn lacking(src: &Source, role: &str, text: &str) -> Vec<(String, &'static str)> 
         .expect("the text parses");
     let checked = check::check_adhoc(&program, &items, &BTreeMap::new())
         .unwrap_or_else(|e| panic!("{text}: {e:?}"));
-    let needs = crate::permission::adhoc(&program, &checked)
-        .expect("requirements analyze")
-        .remove(0);
+    let needs =
+        crate::permission::tests::first_needs(&program, &checked).expect("requirements analyze");
     let held = EffectiveGrants::of(schema, &src.grants, &[], role);
     needs
         .missing(&held, Mode::Registration)

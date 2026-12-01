@@ -152,10 +152,13 @@ normal forms a consumer receives.
 
 ### 1.1 Permission requirements
 
-`permission::query`, `permission::txn` and `permission::adhoc` return
-relation permission requirements for checked queries, transactions and
-ad hoc statements. The ad hoc result has one entry per statement;
-commands require their own admission policy.
+The relation permission requirements of a checked term are
+`permission::reads` of the read set `reads::of` gives the term as
+checked (§1.2), joined by `permission::needs` with `permission::writes`
+of each of its normal roots. Commands require their own admission
+policy. A consumer holding normal forms keeps the read set of each
+checked term it admits and passes its requirements to
+`permission::needs`; only `reads::of` analyses what a term reads.
 
 Preconditions: the checked input and `Program` refer to the supplied
 schema and its catalog identities. The effective grants supplied to
@@ -166,62 +169,59 @@ freezing or carry. Raw omitted-field grants are not effective snapshots.
 Postconditions:
 
 - Requirements use distinct typed catalog identities for relation variables,
-  constructors and fields. Missing catalog identities, including those of
-  temporary relations, return an error. A row parameter alone introduces no
-  relation origin.
-- Read requirements retain each value's relation and constructor origins
-  through functions, higher-order applications, aggregates, fixpoints,
-  nested values and reference following. Ranging reads each selected
-  constructor and its declared key fields; storage identity adds no fields.
-  A consumed whole row reads every field and constructor of that row's
-  origins.
-- An aggregate other than `min` and `max`, and a `top`, read whatever
-  distinguishes the elements of its set. Rows of one relation in one
-  state need only their keys. Each transition and each evaluation of an
-  `at` body is its own state.
-- Unchanged-field transport in an update adds neither a read requirement
-  nor an update requirement for the carried field. A field is unchanged
-  only when it is carried from the row the update binds; the same field
-  of another row is a change. Explicit use of that field retains its read
-  requirement. An identity arm adds no write
-  requirement. Same-constructor updates name changed fields; retags name
-  the actual source and destination constructor pairs. Insert and delete
-  requirements remain separate from retag requirements.
-- Upserts include proposed inserts and the user expressions of their
-  conflict branches with distinct old and new provenance. Their implicit
-  conflict lookup adds no user read requirement. Any observation of a
-  stored row's constructor, including an upsert's old row, reads each
-  constructor it distinguishes and its declared key fields, as ranging
-  does: a `match` its arms' constructors, `tag` the constructors of its
-  operand's type, a constructor selection the selected constructors. A
-  row built in the query or a parameter adds none. A use of an upsert's
-  binding reads only through the branch paths that do not fail. Reject
+  constructors and fields. A temporary relation requires nothing.
+- `permission::reads` requires reading each constructor a read set ranges
+  over, follows a reference into or charges a field of, with the
+  relation's key fields, and each field it charges to the rows of a
+  constructor of a relation. The key is covered by any `read` of the
+  constructor.
+- `permission::writes` evaluates a normal form for what it writes and
+  whether it reads files, and fails `TooLarge` past `MAX_STEPS`.
+  Unchanged-field transport in an update adds no update requirement for
+  the carried field. A field is unchanged only when it is carried from
+  the row the update binds; the same field of another row is a change.
+  An identity arm adds no write requirement. Same-constructor updates
+  name changed fields; retags name the actual source and destination
+  constructor pairs. Insert and delete requirements remain separate
+  from retag requirements. Upserts include proposed inserts and the
+  writes of their conflict branches; a use of an upsert's binding
+  holds only the rows of the branch paths that do not fail. Reject
   destinations add insert requirements. Engine referential actions are
   excluded.
+- `Pinned::query` takes a normal form at a pinned version and the read
+  set of its checked term, and returns with the translation the
+  requirements at the later version of what the translation reads. It
+  maps the read set by catalog identity: a constructor the later version
+  lacks requires nothing, and a relation it lacks, or a field it lacks of
+  a constructor it keeps, refuses the translation `Untranslatable`. It
+  requires each constructor new since the pin that a transition or a
+  dereference of a bundle that does not hide new constructors ranges
+  over, with each header field the translation projects of a row that
+  may hold that constructor, and the read set of each default and fill it
+  splices, mapped the same way.
 - Coverage returns every missing requirement in deterministic, duplicate-free
   order. Registration mode requires grant option on relation rights;
   file-read capability remains a separate requirement. Coverage uses only
   the supplied effective snapshot and retains no authority between calls.
 
-The provider starts from checked inputs and performs normalization internally.
-Checking records access versus synthetic carry purpose; normalization must
-preserve that distinction, including when projection eliminates a constructed
-row. Ordinary normalized arenas do not independently establish this provenance
-contract. Consumers use the requirement provider rather than derive permissions
-from executor terms or reader invalidation metadata. Directly imported schema
-functions require the separate call and definer policy of their adapter.
+Directly imported schema functions require the separate call and definer
+policy of their adapter.
 
 ### 1.2 Read sets
 
 `reads::of(compiled, source)` returns the read set of a checked term
 as written, by what its evaluation inspects, over the schema and
-program of `compiled`, committed or one a migration is building. A
+program of `compiled`, committed or one a migration is building, and
+fails `TooLarge` once it has judged more than `MAX_STEPS` occurrences
+of terms, those of the bodies it follows included. A
 `Source` comes only from `Query::source`, `Txn::source`,
-`Program::function_source(f)` and `Source::branch`, the arm of one
+`Adhoc::sources`, `Program::function_source(f)`,
+`Program::constraint_source`, `Program::check_source`,
+`Program::default_source` and `Source::branch`, the arm of one
 constructor of the `match` a function of one row begins with on its
 row; no crate outside `adtb-lang` can
-build a `Query`, a `Txn` or a `Program`, so a `Source` it receives
-never holds a normalised term.
+build a `Query`, a `Txn`, an `Adhoc` or a `Program`, so a `Source` it
+receives never holds a normalised term.
 
 Preconditions:
 

@@ -1,0 +1,21 @@
+# A bundle pinned before Apple follows `who` only for its key and reads `user` of Google rows it
+# ranges: a migration that grants its owner Apple's `sub` alone is admitted.
+seed 1154
+use auth
+reopen
+role app
+migrate
+  module auth
+  grant read users to app with grant option
+  grant read sessions to app with grant option
+  grant read identities.EmailPass to app with grant option
+  grant read identities.Google to app with grant option
+
+as app register web-1.0 pins 1 edition "2026-10"
+  import auth
+  query ids () -> Set Key users = from s in sessions, i in identities.Google where s.who.id == i.id select i.user
+
+migrate
+  module auth
+  add constructor Identity.Apple { sub: Text }
+  grant read identities.Apple (sub) to app with grant option

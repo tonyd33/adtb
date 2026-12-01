@@ -14,6 +14,16 @@ impl<R: Runtime> Database<R> {
         crate::testing::Testing::of(self)
     }
 
+    /// Returns what a role holding exactly `grants`, no capability and no `call fn`, lacks of
+    /// what ad hoc `text` reads, writes and dumps, by the step of the gate that judges those.
+    pub(crate) fn granted_lacking(
+        &self,
+        text: &str,
+        grants: adtb_lang::permission::EffectiveGrants,
+    ) -> Result<Vec<adtb_lang::permission::Requirement>, super::Error> {
+        super::server::granted_lacking(self.tested(), text, grants)
+    }
+
     /// Returns the engine for a test to observe, the calling thread left unmarked.
     pub(super) fn tested(&self) -> &Engine<R> {
         self.engine.enter().detach().0

@@ -5,7 +5,10 @@ use adtb_lang::ast::AdhocItem;
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
+use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{Options, parse_adhoc};
+use adtb_lang::permission::{self, Requirements};
+use adtb_lang::reads;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
 use adtb_lang::textual::Form;
@@ -14,6 +17,7 @@ use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 use crate::exec::Val;
 use crate::write::{self, Items, Outcome};
 
+use super::bundle::Header;
 use super::cause::Broken;
 use super::command;
 use super::error::Error;
@@ -53,16 +57,24 @@ impl Iterator for DynRows {
     }
 }
 
-/// The normal forms of a text's items, and the kind of root they and its commands were
-/// normalised as.
+/// The normal forms of a text's items, the kind of root they and its commands were normalised
+/// as, and the requirements of what each item and each term of a command of ad hoc text reads by
+/// inspection as checked, or why they have none; none for a call of a registered callable.
 pub(super) struct Normal {
     items: Vec<Tm>,
     kind: RootKind,
+    reads: Option<Result<Vec<Requirements>, permission::Error>>,
 }
 
 impl Normal {
-    pub fn new(items: Vec<Tm>, kind: RootKind) -> Normal {
-        Normal { items, kind }
+    /// Returns the normal form `body` of a call of a registered callable of a registration with
+    /// `header`.
+    pub fn call(body: Tm, header: Option<&Header>) -> Normal {
+        Normal {
+            items: vec![body],
+            kind: super::registered::root_kind(header),
+            reads: None,
+        }
     }
 }
 
@@ -244,10 +256,21 @@ impl Prepared {
             }
         }
         let (terms, items, commands, _) = normal.into_parts();
+        let text = compiled.of_text(&adhoc);
+        let schema: &Schema = text.shared_schema();
+        let reads = adhoc
+            .sources()
+            .into_iter()
+            .map(|src| Ok(permission::reads(schema, &reads::of(&text, src)?)))
+            .collect();
         Ok(Prepared {
-            compiled: compiled.of_text(&adhoc),
+            compiled: text,
             terms: Arc::new(terms),
-            items: Normal::new(items, adhoc.kind()),
+            items: Normal {
+                items,
+                kind: adhoc.kind(),
+                reads: Some(reads),
+            },
             commands,
             params: bound,
             functions,
@@ -275,6 +298,31 @@ impl Prepared {
 
     pub fn items(&self) -> &[Tm] {
         &self.items.items
+    }
+
+    /// Returns the requirements of what the items of ad hoc text and the terms of its commands
+    /// read and write, with the functions of `normal`, the engine's normal program.
+    ///
+    /// Fail when the read set of a term or the analysis of what it writes passes its limit, and
+    /// with `InvalidKernel` for a call of a registered callable, whose requirements its
+    /// registration judges.
+    pub fn needs(&self, normal: &NormalProgram) -> Result<Requirements, permission::Error> {
+        let Some(reads) = &self.items.reads else {
+            return Err(permission::Error::InvalidKernel(
+                "a call of a registered callable carries no requirements",
+            ));
+        };
+        let mut out = Requirements::default();
+        for read in reads.as_ref().map_err(Clone::clone)? {
+            out.union(read.clone());
+        }
+        let params: Vec<_> = self.params.iter().map(|(v, _)| *v).collect();
+        let roots = self
+            .items()
+            .iter()
+            .copied()
+            .chain(self.commands.iter().flat_map(|c| c.command.terms()));
+        permission::needs(self.schema(), normal, &self.terms, roots, &params, out)
     }
 
     pub fn roots(&self) -> Items<'_> {

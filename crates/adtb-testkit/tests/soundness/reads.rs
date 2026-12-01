@@ -5,16 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use adtb::{CreateOptions, Database as Engine, Log, OpenOptions};
 use adtb_lang::ast::BundleItem;
 use adtb_lang::check::{Query, check_query};
 use adtb_lang::ids::CatFieldId;
 use adtb_lang::kernel::{Kind, Terms, Tm, Var};
 use adtb_lang::parse::{Options, parse_bundle_body};
-use adtb_lang::permission::{self, Requirement};
+use adtb_lang::permission::{EffectiveGrant, EffectiveGrants, Requirement, Right, Target};
 use adtb_lang::reads::{self, Charge, ReadSet};
 use adtb_lang::schema::{FieldRef, Schema};
 use adtb_lang::types::{FnId, ModuleId, RelId, Ty, TypeId};
 use adtb_reference::{Abort, Database, Interpreter, Observe, Value, Whole};
+use adtb_sim::{Config, Outcome as SimOutcome, Sim, SimRuntime};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz;
 
@@ -25,14 +27,15 @@ const READ_SEEDS: u64 = 1000;
 
 /// Each kind of case, and the fewest drawn cases of it a run reaches per [`READ_SEEDS`] seeds,
 /// and at least one.
-const FLOORS: [(&str, usize); 19] = [
+const FLOORS: [(&str, usize); 20] = [
     ("field access", 10),
     ("whole row", 10),
     ("union", 30),
     ("select", 10),
     ("match", 10),
     ("field deciding", 10),
-    ("permission analysis", 10),
+    ("admitted with the charged fields", 10),
+    ("refused without a charged field", 10),
     ("dereference", 10),
     ("constructor set", 10),
     ("group", 10),
@@ -488,9 +491,109 @@ fn registered(fx: &Fixture, module: ModuleId, text: &str) -> Result<Query, Strin
         .map_err(|d| format!("its query declaration does not check: {d:?}\n{decl}"))
 }
 
-/// Returns whether `rs` reads field `f` or uses its type whole.
-fn covers(rs: &ReadSet, f: FieldRef) -> bool {
-    rs.fields().contains_key(&f) || rs.rows().contains(&f.def())
+/// Check that the engine's ad hoc gate finds a role granted exactly what `rs`, the read set of
+/// `text` over the fixture's `schema`, reads lacking nothing, and one granted that less any one
+/// field but a key that `observed`, what the reference read evaluating `text`, charges lacking
+/// that field alone. Returns how many such fields there were, or what failed.
+///
+/// The requirements of registered calls and of translated registrations are joined outside the
+/// gate's step and outside this search.
+fn granted(
+    db: &Engine<SimRuntime>,
+    schema: &Schema,
+    text: &str,
+    rs: &ReadSet,
+    observed: &BTreeSet<Charge>,
+) -> Result<usize, String> {
+    let engine: &Schema = db.schema();
+    let target = |r: RelId, c: u32| {
+        let name = &schema.relation(r).name;
+        let at = engine
+            .relations
+            .iter()
+            .position(|e| e.name == *name && engine.module(e.module).name == "app")
+            .unwrap_or_else(|| panic!("the engine declares relation app::{name}"));
+        let rel = RelId(u32::try_from(at).expect("few relations"));
+        let ctor = engine.ty(engine.relation(rel).elem_def).ctor_at(c);
+        let ids = engine.ids();
+        (
+            rel,
+            Target {
+                relation: ids.relation_id(rel).expect("a catalogued relation"),
+                constructor: ids
+                    .ctor_id(ctor.expect("a constructor"))
+                    .expect("catalogued"),
+            },
+        )
+    };
+    let field = |r: RelId, c: u32, f: FieldRef| {
+        let (rel, t) = target(r, c);
+        let td = engine.ty(engine.relation(rel).elem_def);
+        let name = &schema.ty(f.def()).field_def(f).name;
+        let f = td
+            .field(td.ctor_at(c), name)
+            .unwrap_or_else(|| panic!("the engine's row type declares field {name}"));
+        (t, engine.ids().field_id(f).expect("a catalogued field"))
+    };
+    let mut fields: BTreeMap<Target, BTreeSet<CatFieldId>> = BTreeMap::new();
+    for (&r, cs) in rs.ranged() {
+        for &c in cs {
+            fields.entry(target(r, c).1).or_default();
+        }
+    }
+    for (r, admits) in rs.references() {
+        let every = || (0..schema.ty(schema.relation(*r).elem_def).ctors().len() as u32).collect();
+        for c in admits.clone().unwrap_or_else(every) {
+            fields.entry(target(*r, c).1).or_default();
+        }
+    }
+    for &(r, c, f) in rs.charged().keys() {
+        let (t, id) = field(r, c, f);
+        fields.entry(t).or_default().insert(id);
+    }
+    let grants = |fields: &BTreeMap<Target, BTreeSet<CatFieldId>>| EffectiveGrants {
+        relations: fields
+            .iter()
+            .map(|(&target, fields)| EffectiveGrant {
+                right: Right::Read {
+                    target,
+                    fields: fields.clone(),
+                },
+                grant_option: false,
+            })
+            .collect(),
+        read_files: false,
+    };
+    let lacking = |fields: &BTreeMap<Target, BTreeSet<CatFieldId>>| {
+        db.testing()
+            .granted_lacking(text, grants(fields))
+            .map_err(|e| format!("the gate refuses it: {e}"))
+    };
+    let missing = lacking(&fields)?;
+    if !missing.is_empty() {
+        return Err(format!(
+            "grants of what the read set reads leave {missing:?} lacking"
+        ));
+    }
+    let mut refused = 0;
+    for &(r, c, f) in observed {
+        let name = &schema.ty(f.def()).field_def(f).name;
+        if schema.relation(r).key.contains(name) {
+            continue;
+        }
+        let (t, id) = field(r, c, f);
+        let mut less = fields.clone();
+        less.entry(t).or_default().remove(&id);
+        let missing = lacking(&less)?;
+        if missing != [Requirement::ReadField(t, id)] {
+            return Err(format!(
+                "grants without field {} the reference read leave {missing:?} lacking",
+                show(schema, f)
+            ));
+        }
+        refused += 1;
+    }
+    Ok(refused)
 }
 
 /// Returns whether `at` read a stored row of a constructor a ranging selected, of a relation it
@@ -502,10 +605,9 @@ fn selected_read(at: &Recorded) -> bool {
         })
 }
 
-/// What the judge looks up in the schema: each field by catalog id, the relations of each row
-/// type, and the two relations of one row type.
+/// What the judge looks up in the schema: the relations of each row type, and the two relations
+/// of one row type.
 struct Facts {
-    fields: BTreeMap<CatFieldId, FieldRef>,
     rels: BTreeMap<TypeId, Vec<RelId>>,
     pair: BTreeSet<RelId>,
 }
@@ -533,7 +635,15 @@ struct Run {
 impl Run {
     /// Judge the read set of `q`, written as `text`, against the reads of its evaluation in `fx`.
     /// Count the kinds of case it reaches only when it is drawn.
-    fn judge(&mut self, fx: &Fixture, facts: &Facts, case: Case, text: &str, q: &Query) {
+    fn judge(
+        &mut self,
+        fx: &Fixture,
+        db: &Engine<SimRuntime>,
+        facts: &Facts,
+        case: Case,
+        text: &str,
+        q: &Query,
+    ) {
         let drawn = matches!(case, Case::Drawn(_));
         let case = match case {
             Case::Kept => "kept".to_string(),
@@ -570,8 +680,8 @@ impl Run {
             seen.holds(v, out, &mut at.rows, &mut stored);
             seen.read_whole(&mut at, &stored);
         }
-        let rs = reads::of(fx.compiled(), q.source());
-        let required = permission::query(fx.compiled(), q);
+        let rs = reads::of(fx.compiled(), q.source()).expect("a drawn query is within the limit");
+        let granted = granted(db, schema, text, &rs, &at.charged);
         self.judged += 1;
         if drawn {
             self.drawn += 1;
@@ -582,7 +692,8 @@ impl Run {
                 at.hows.contains(&Whole::Select),
                 at.matched,
                 !at.decided.is_empty(),
-                required.is_ok(),
+                granted.is_ok(),
+                granted.as_ref().is_ok_and(|&refused| refused > 0),
                 at.derefs,
                 at.restricted,
                 at.groups,
@@ -640,19 +751,8 @@ impl Run {
                 ));
             }
         }
-        if let Ok(required) = required {
-            for r in required.iter() {
-                let Requirement::ReadField(_, id) = r else {
-                    continue;
-                };
-                let f = facts.fields[id];
-                if !key(f) && !covers(&rs, f) {
-                    missed.push(format!(
-                        "field {} the permission analysis reads",
-                        show(schema, f)
-                    ));
-                }
-            }
+        if let Err(why) = &granted {
+            missed.push(why.clone());
         }
         if !missed.is_empty() {
             self.failures
@@ -726,9 +826,10 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// each field read of a stored row, or of a stored row a value used whole holds, is charged to the
 /// relation and constructor the row is stored in, each field a `match` or `if` outside a
 /// product's field argument chooses by, through calls, function values and user aggregates,
-/// decides and distinguishes there, and every field but a key the permission analysis requires is
-/// in it. A union or `for` that merges stored rows of one relation only compares their keys and
-/// reads no other field of them.
+/// decides and distinguishes there. A union or `for` that merges stored rows of one relation only
+/// compares their keys and reads no other field of them. The engine's ad hoc gate finds a role
+/// granted exactly what the read set reads lacking nothing of the query, and one granted that less
+/// any one field but a key the reference read lacking that field alone.
 ///
 /// The observer shares these rules with the read set, so the search cannot find them wrong: a
 /// choice within a field argument of a product the query builds, the query's function values
@@ -745,8 +846,8 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// `ADTB_READS_TEXT` judges that query once in place of the drawn ones and asserts no floor.
 #[test]
 fn drawn_query_reads_are_within_the_read_set() {
-    let schema = fuzz::reads_schema();
-    let src = schema
+    let reads_schema = fuzz::reads_schema();
+    let src = reads_schema
         .strip_prefix("module app\n")
         .expect("the fuzz schema is module `app`");
     let mut fx = Fixture::new(src);
@@ -764,17 +865,6 @@ fn drawn_query_reads_are_within_the_read_set() {
         )
         .expect("few modules"),
     );
-    let fields: BTreeMap<CatFieldId, FieldRef> = (0..schema.types.len())
-        .flat_map(|d| {
-            let def = TypeId(u32::try_from(d).expect("few types"));
-            schema
-                .ty(def)
-                .field_refs()
-                .map(|(f, _)| f)
-                .collect::<Vec<_>>()
-        })
-        .filter_map(|f| fx.schema().ids().field_id(f).map(|id| (id, f)))
-        .collect();
     let mut rels: BTreeMap<TypeId, Vec<RelId>> = BTreeMap::new();
     for (i, rel) in schema.relations.iter().enumerate() {
         let r = RelId(u32::try_from(i).expect("few relations"));
@@ -787,61 +877,78 @@ fn drawn_query_reads_are_within_the_read_set() {
             RelId(u32::try_from(at.expect("the reads schema's relations")).expect("few"))
         })
         .collect();
-    let facts = Facts { fields, rels, pair };
-    let mut run = Run::default();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness/reads.txt");
-    let kept = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    for text in kept
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        let q = registered(&fx, module, text)
-            .unwrap_or_else(|why| panic!("the kept query {text}: {why}"));
-        run.judge(&fx, &facts, Case::Kept, text, &q);
-    }
-    for over in &run.over {
-        eprintln!("{over}");
-    }
-    if let Ok(text) = std::env::var("ADTB_READS_TEXT") {
-        let q = registered(&fx, module, &text)
-            .unwrap_or_else(|why| panic!("ADTB_READS_TEXT {text}: {why}"));
-        run.judge(&fx, &facts, Case::Given, &text, &q);
+    let facts = Facts { rels, pair };
+    let log = adtb_conformance::migrations(&reads_schema)
+        .unwrap_or_else(|e| panic!("the reads schema has no migrations: {e}"));
+    let options = OpenOptions {
+        create: Some(CreateOptions::default()),
+        ..OpenOptions::default()
+    };
+    let mut sim = Sim::new(0, Config::default());
+    let outcome = sim.run(|rt| {
+        let db = Engine::open_in(rt, "reads.adt", &Log::new(log), &options)
+            .unwrap_or_else(|e| panic!("the engine does not open the reads schema: {e:?}"));
+        let mut run = Run::default();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness/reads.txt");
+        let kept = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for text in kept
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let q = registered(&fx, module, text)
+                .unwrap_or_else(|why| panic!("the kept query {text}: {why}"));
+            run.judge(&fx, &db, &facts, Case::Kept, text, &q);
+        }
+        for over in &run.over {
+            eprintln!("{over}");
+        }
+        if let Ok(text) = std::env::var("ADTB_READS_TEXT") {
+            let q = registered(&fx, module, &text)
+                .unwrap_or_else(|why| panic!("ADTB_READS_TEXT {text}: {why}"));
+            run.judge(&fx, &db, &facts, Case::Given, &text, &q);
+            assert!(
+                run.failures.is_empty(),
+                "the query reads outside its read set:\n{}",
+                run.failures.join("\n---\n")
+            );
+            return;
+        }
+        let seeds = seeds(READ_SEEDS);
+        let cases = seeds.clone().count();
+        for seed in seeds {
+            let text = fuzz::reads_text(seed);
+            if let Ok(q) = registered(&fx, module, &text) {
+                run.judge(&fx, &db, &facts, Case::Drawn(seed), &text, &q);
+            }
+        }
+        let floors: Vec<(&str, usize, usize)> = FLOORS
+            .iter()
+            .zip(run.reached)
+            .map(|(&(kind, per), n)| {
+                let floor = (per * cases / usize::try_from(READ_SEEDS).expect("few seeds")).max(1);
+                (kind, n, floor)
+            })
+            .collect();
+        eprintln!("judged {}, {} drawn: {floors:?}", run.judged, run.drawn);
         assert!(
             run.failures.is_empty(),
-            "the query reads outside its read set:\n{}",
+            "{} of {} judged queries read outside their read set:\n{}",
+            run.failures.len(),
+            run.judged,
             run.failures.join("\n---\n")
         );
-        return;
-    }
-    let seeds = seeds(READ_SEEDS);
-    let cases = seeds.clone().count();
-    for seed in seeds {
-        let text = fuzz::reads_text(seed);
-        if let Ok(q) = registered(&fx, module, &text) {
-            run.judge(&fx, &facts, Case::Drawn(seed), &text, &q);
+        for (kind, n, floor) in floors {
+            assert!(
+                n >= floor,
+                "{n} of {} drawn queries reach a {kind}, under {floor}",
+                run.drawn
+            );
         }
-    }
-    let floors: Vec<(&str, usize, usize)> = FLOORS
-        .iter()
-        .zip(run.reached)
-        .map(|(&(kind, per), n)| {
-            let floor = (per * cases / usize::try_from(READ_SEEDS).expect("few seeds")).max(1);
-            (kind, n, floor)
-        })
-        .collect();
-    eprintln!("judged {}, {} drawn: {floors:?}", run.judged, run.drawn);
+        db.close()
+            .unwrap_or_else(|e| panic!("the engine does not close: {e}"));
+    });
     assert!(
-        run.failures.is_empty(),
-        "{} of {} judged queries read outside their read set:\n{}",
-        run.failures.len(),
-        run.judged,
-        run.failures.join("\n---\n")
+        matches!(outcome, SimOutcome::Finished),
+        "the simulated run ends {outcome:?}"
     );
-    for (kind, n, floor) in floors {
-        assert!(
-            n >= floor,
-            "{n} of {} drawn queries reach a {kind}, under {floor}",
-            run.drawn
-        );
-    }
 }

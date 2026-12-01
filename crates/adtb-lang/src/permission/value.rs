@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::Transition;
 
 type Fields = BTreeMap<String, Value>;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,14 +71,6 @@ pub(super) type Env = BTreeMap<Var, Value>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CopyToken(pub u64);
 
-/// A relation in one database state, whose rows with equal keys are equal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Keyed {
-    pub rel: RelId,
-    pub snapshot: u64,
-    pub transition: Option<Transition>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Shape {
     #[default]
@@ -92,10 +83,7 @@ pub(super) enum Shape {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Value {
-    pub reads: BTreeSet<Requirement>,
     pub copy: Option<CopyToken>,
-    pub stored: BTreeSet<RelId>,
-    pub keyed: Option<Keyed>,
     pub shape: Shape,
     pub may_empty: bool,
     pub binding: Option<Box<Value>>,
@@ -150,10 +138,7 @@ impl Value {
             Shape::Rows(rows) => rows
                 .iter()
                 .map(|(&ctor, fields)| Self {
-                    reads: self.reads.clone(),
                     copy: self.copy,
-                    stored: self.stored.clone(),
-                    keyed: self.keyed,
                     may_empty: self.may_empty,
                     binding: None,
                     shape: Shape::Rows(BTreeMap::from([(ctor, fields.clone())])),
@@ -173,7 +158,6 @@ impl Value {
                 }
             }
         }
-        out.reads.extend(self.reads.iter().cloned());
         out
     }
 
@@ -181,56 +165,6 @@ impl Value {
         match &mut self.shape {
             Shape::Rows(rows) => rows.retain(|c, _| c.is_none_or(|c| ctors.contains(&c))),
             Shape::Set(x) => x.restrict(ctors),
-            Shape::Bottom | Shape::Scalar | Shape::Change(_) => {}
-        }
-    }
-
-    pub fn each_read(&self, f: &mut impl FnMut(&Requirement)) {
-        for r in &self.reads {
-            f(r);
-        }
-        match &self.shape {
-            Shape::Set(x) => x.each_read(f),
-            Shape::Rows(rows) => {
-                for value in rows.values().flat_map(BTreeMap::values) {
-                    value.each_read(f);
-                }
-            }
-            Shape::Bottom | Shape::Scalar | Shape::Change(_) => {}
-        }
-    }
-
-    /// Drop the keyed marks of rows read in a snapshot numbered above `floor`.
-    pub fn unkey_after(&mut self, floor: u64) {
-        if self.keyed.is_some_and(|k| k.snapshot > floor) {
-            self.keyed = None;
-        }
-        match &mut self.shape {
-            Shape::Set(x) => x.unkey_after(floor),
-            Shape::Rows(rows) => {
-                for value in rows.values_mut().flat_map(BTreeMap::values_mut) {
-                    value.unkey_after(floor);
-                }
-            }
-            Shape::Bottom | Shape::Scalar | Shape::Change(_) => {}
-        }
-    }
-
-    /// Call `f` with each read that can tell two elements of a set apart, skipping keyed rows.
-    pub fn each_distinguishing_read(&self, f: &mut impl FnMut(&Requirement)) {
-        if self.keyed.is_some() {
-            return;
-        }
-        for r in &self.reads {
-            f(r);
-        }
-        match &self.shape {
-            Shape::Set(x) => x.each_distinguishing_read(f),
-            Shape::Rows(rows) => {
-                for value in rows.values().flat_map(BTreeMap::values) {
-                    value.each_distinguishing_read(f);
-                }
-            }
             Shape::Bottom | Shape::Scalar | Shape::Change(_) => {}
         }
     }
@@ -243,8 +177,6 @@ impl Value {
         if matches!(other.shape, Shape::Bottom) {
             return;
         }
-        self.reads.extend(other.reads);
-        self.stored.extend(other.stored);
         self.may_empty |= other.may_empty;
         if let Some(binding) = other.binding {
             match &mut self.binding {
@@ -254,9 +186,6 @@ impl Value {
         }
         if self.copy != other.copy {
             self.copy = None;
-        }
-        if self.keyed != other.keyed {
-            self.keyed = None;
         }
         match (&mut self.shape, other.shape) {
             (Shape::Set(a), Shape::Set(b)) => a.join(*b),

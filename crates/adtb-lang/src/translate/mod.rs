@@ -11,6 +11,8 @@ use crate::evolve::{Clause, Code, Failed, Logged, Resolved, ResolvedOp, RowFn, R
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
+use crate::permission::Requirements;
+use crate::reads::ReadSet;
 use crate::schema::{Adder, CtorRef, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
 use crate::types::*;
@@ -125,6 +127,14 @@ pub struct Pinned<'a> {
 
 type R<T> = Result<T, Failed<Untranslatable>>;
 
+/// The constructors at the later version new since the pin a translation reaches, each with its
+/// relation.
+type Fresh = BTreeSet<(RelId, u32)>;
+
+/// Header fields projected of rows that may hold a constructor new since the pin: the type and
+/// the constructor at the later version, with the field.
+type Projected = BTreeSet<(TypeId, u32, FieldRef)>;
+
 fn refused(operator: Option<String>, reason: impl Into<String>) -> Failed<Untranslatable> {
     Failed::Refused(Untranslatable {
         operator,
@@ -209,14 +219,23 @@ impl<'a> Pinned<'a> {
     }
 
     /// Returns the translation of `q`, the normal form of a query or transaction at the pinned
-    /// version.
+    /// version, with the requirements at the later version of what the translation reads: what
+    /// `reads`, the read set of `q`, reads, of the constructors and fields the later version
+    /// keeps; each constructor new since the pin it ranges over or follows a reference into, with
+    /// each header field `reads` charges of a constructor of the same relation; and what each
+    /// default and fill it splices reads.
     ///
     /// Fail when it reads a field or constructor the later version lost, or when a value it
     /// returns, takes, compares, orders or passes to a function does not carry whole; when a
     /// constructor it writes is enabled at the pin and not later; when an operator it meets is
-    /// one this translation does not cross. Fail with [`Refused::Broken`] when the translation
-    /// breaks an invariant of the kernel.
-    pub fn query(&self, q: &NormalQuery) -> Result<NormalQuery, Refused> {
+    /// one this translation does not cross; when a relation `reads` reaches is gone or a field it
+    /// charges of a kept constructor has no image. Fail with [`Refused::Broken`] when the
+    /// translation breaks an invariant of the kernel.
+    pub fn query(
+        &self,
+        q: &NormalQuery,
+        reads: &ReadSet,
+    ) -> Result<(NormalQuery, Requirements), Refused> {
         self.uncrossed(q.terms())?;
         let mut out = Terms::default();
         let mut w = walk::Walk::new(self, q.terms());
@@ -233,7 +252,112 @@ impl<'a> Pinned<'a> {
             .whole(q.terms().ty(q.body()), false, false)
             .map_err(|l| self.lost(&l, "returns"))?;
         let body = w.tm(&mut out, q.body(), None)?;
-        Ok(NormalQuery::validated(self.map.to, out, params, body)?)
+        let (mut needs, fresh, projected) = w.spliced();
+        needs.union(self.read_set(reads, &fresh, &projected)?);
+        Ok((
+            NormalQuery::validated(self.map.to, out, params, body)?,
+            needs,
+        ))
+    }
+
+    /// Returns the image of `rel` at the later version and of its constructor set `set`, every
+    /// constructor at the later version when `hide_new` does not hold and `set` is `None`, noting
+    /// in `fresh` each constructor of the image new since the pin.
+    fn image(
+        &self,
+        rel: RelId,
+        set: &Option<CtorSet>,
+        hide_new: bool,
+        fresh: &mut Fresh,
+    ) -> R<(RelId, Option<CtorSet>)> {
+        let at = self
+            .map
+            .relation(rel)
+            .ok_or_else(|| self.gone_relation(rel))?;
+        let def = self.map.from.relation(rel).elem_def;
+        let set = self.map.set(def, set, hide_new);
+        let to = self.map.to;
+        let count = to.ty(to.relation(at).elem_def).ctors().len() as u32;
+        let images = set.clone().unwrap_or_else(|| (0..count).collect());
+        for k in images {
+            if self.map.ctor_back(def, k).is_none() {
+                fresh.insert((at, k));
+            }
+        }
+        Ok((at, set))
+    }
+
+    /// Returns the requirements of reading what the default at position `i` among those of `rel`,
+    /// the default of field `name`, reads at the later version.
+    fn default_reads(&self, rel: RelId, i: usize, name: &str) -> R<Requirements> {
+        let src =
+            self.to.program().default_source(rel, i).ok_or_else(|| {
+                refused(None, format!("the default of `{name}` has no checked term"))
+            })?;
+        let same = self.over(self.map.to, None, Vec::new());
+        let reads = crate::reads::of(&self.to, src).map_err(|_| {
+            refused(
+                None,
+                format!("the reads of the default of `{name}` pass this build's limits"),
+            )
+        })?;
+        same.read_set(&reads, &Fresh::new(), &Projected::new())
+    }
+
+    /// Returns the requirements at the later version of reading what `reads`, a read set at the
+    /// pinned version, reads: each constructor it ranges over, follows a reference into or reads
+    /// a field of, with its key, and each field it reads, of the constructors the later version
+    /// keeps; and each constructor of `fresh` ranged, with each header field `projected` holds of
+    /// it.
+    ///
+    /// Fail when a relation `reads` reaches is gone, or a field it charges of a kept constructor
+    /// has no image.
+    fn read_set(&self, reads: &ReadSet, fresh: &Fresh, projected: &Projected) -> R<Requirements> {
+        let (from, to) = (self.map.from, self.map.to);
+        let mut out = Requirements::default();
+        let referenced = reads.references().iter().map(|(r, admits)| {
+            let all = || (0..from.ty(from.relation(*r).elem_def).ctors().len() as u32).collect();
+            (*r, admits.clone().unwrap_or_else(all))
+        });
+        let ranged = reads.ranged().iter().map(|(&r, cs)| (r, cs.clone()));
+        for (r, cs) in ranged.chain(referenced) {
+            let at = self.map.relation(r).ok_or_else(|| self.gone_relation(r))?;
+            let def = from.relation(r).elem_def;
+            for k in cs.into_iter().filter_map(|c| self.map.ctor(def, c)) {
+                out.range(to, at, k);
+            }
+        }
+        for &(r, c, f) in reads.charged().keys() {
+            let at = self.map.relation(r).ok_or_else(|| self.gone_relation(r))?;
+            let def = from.relation(r).elem_def;
+            let Some(k) = self.map.ctor(def, c) else {
+                continue;
+            };
+            let name = &from.ty(def).field_def(f).name;
+            let image = self.map.field(def, Some(c), name).and_then(|n| {
+                let td = to.ty(to.relation(at).elem_def);
+                td.field(td.ctor_at(k), &n)
+            });
+            let Some(image) = image else {
+                let id = map::field_id(from, def, c, name);
+                return Err(refused(
+                    self.blame_field(id, false),
+                    format!(
+                        "it reads field `{name}` of `{}`, which the current version lacks",
+                        self.ctor_name(def, c)
+                    ),
+                ));
+            };
+            out.read_field(to, at, k, image);
+        }
+        for &(at, n) in fresh {
+            out.range(to, at, n);
+            let def = to.relation(at).elem_def;
+            for &(_, _, f) in projected.iter().filter(|p| (p.0, p.1) == (def, n)) {
+                out.read_field(to, at, n, f);
+            }
+        }
+        Ok(out)
     }
 
     /// Returns the refusal of a value that `what` a type that does not carry whole.

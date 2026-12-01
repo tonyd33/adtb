@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use adtb_lang::check::Command;
 use adtb_lang::evolve::{DeployedGrant, Granted, Privilege};
 use adtb_lang::ids::{CatFieldId, CatFunctionId, EngineRel, Stored, engine_field, engine_rel};
+use adtb_lang::norm::NormalProgram;
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Nameable, Requirement, Requirements};
+use adtb_lang::reads;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
@@ -14,6 +17,8 @@ use crate::runtime::Runtime;
 use crate::write;
 
 use super::super::cause::Broken;
+use super::super::dump::read_by_dump;
+use super::super::text::Prepared;
 use super::super::{Engine, Error, RejectReason};
 use super::session::RoleSession;
 use super::tables::{Grant, Tables, deployed};
@@ -84,6 +89,18 @@ impl Holds {
     fn of<R: Runtime>(e: &Engine<R>, name: &str, grants: &[Grant]) -> Holds {
         let deployed = deployed(grants);
         let held = EffectiveGrants::of(e.schema(), &e.source.grants, &deployed, name);
+        let has = |c| grants.iter().any(|g| g.capability(c, name));
+        Holds::held(e, held, has, granted_calls(e, name, grants))
+    }
+
+    /// Returns what a role holds with relation grants `held`, the capabilities `has` names and
+    /// `call fn` on `calls`.
+    fn held<R: Runtime>(
+        e: &Engine<R>,
+        held: EffectiveGrants,
+        has: impl Fn(Capability) -> bool,
+        calls: BTreeSet<FnId>,
+    ) -> Holds {
         let covers = |relations: Vec<RelId>| {
             Requirements::whole(e.schema(), relations)
                 .missing(&held, Mode::Ordinary)
@@ -96,8 +113,6 @@ impl Holds {
             .collect();
         let schema = covers(catalog);
         let data = covers(user);
-        let has = |c| grants.iter().any(|g| g.capability(c, name));
-        let calls = granted_calls(e, name, grants);
         let names = Nameable::of(e.schema(), &held, calls.clone());
         Holds {
             monitor: has(Capability::Monitor),
@@ -131,35 +146,61 @@ impl Holds {
         out
     }
 
-    /// Returns whether the role may read what constraint or check `d` reads.
+    /// Returns what text `p` reads, writes and dumps, over the engine's program `normal`, beyond
+    /// what the role holds.
     ///
-    /// Fail with [`write::Broken::NoDenial`] when the engine's normal form holds no term of `d`.
+    /// Fail when the reads or writes of `p` cannot be analysed.
+    pub(super) fn lacked_by(
+        &self,
+        p: &Prepared,
+        normal: &NormalProgram,
+    ) -> Result<Vec<Requirement>, permission::Error> {
+        let needs = p.needs(normal)?;
+        let mut lacking = self.lacking(p.schema(), &needs);
+        if p.commands()
+            .iter()
+            .any(|c| matches!(c.command, Command::Dump { .. }))
+        {
+            let mut read = read_by_dump(p.schema());
+            read.extend(schema_relations(p.schema()));
+            let dumped = Requirements::whole(p.schema(), read);
+            lacking.extend(self.lacking(p.schema(), &dumped));
+        }
+        Ok(lacking)
+    }
+
+    /// Returns whether the role may read what constraint or check `d` reads; not when the read set
+    /// of `d` passes its limit.
+    ///
+    /// Fail with [`write::Broken::NoDenial`] when the engine's program holds no checked term of
+    /// `d`.
     pub(in super::super) fn reads_denial<R: Runtime>(
         &self,
         e: &Engine<R>,
         d: DenialIdx,
     ) -> Result<bool, write::Broken> {
-        let normal = e.db.normal();
-        let (t, module, name) = match d {
+        let program = e.compiled.program();
+        let (src, module, name) = match d {
             DenialIdx::Constraint(c) => {
                 let def = e.schema().constraint(c);
-                (normal.constraint(c), def.module, &def.name)
+                (program.constraint_source(c), def.module, &def.name)
             }
             DenialIdx::Check(c) => {
                 let def = e.schema().check(c);
-                (normal.check(c), def.module, &def.name)
+                (program.check_source(c), def.module, &def.name)
             }
         };
-        let Some(t) = t else {
+        let Some(src) = src else {
             return Err(write::Broken::NoDenial(format!(
                 "{}::{name}",
                 e.schema().module(module).name
             )));
         };
-        Ok(
-            permission::normal(e.schema(), normal, normal.terms(), t, &[])
-                .is_ok_and(|needs| self.lacking(e.schema(), &needs).is_empty()),
-        )
+        let Ok(read) = reads::of(&e.compiled, src) else {
+            return Ok(false);
+        };
+        let needs = permission::reads(e.schema(), &read);
+        Ok(self.lacking(e.schema(), &needs).is_empty())
     }
 
     /// Returns `err` with what the role may not read taken out of a violation's report, the
@@ -245,6 +286,21 @@ fn granted_calls<R: Runtime>(e: &Engine<R>, name: &str, grants: &[Grant]) -> BTr
 
 pub(super) fn unanalysed(e: permission::Error) -> Error {
     Error::unanalysed(e, Broken::AdhocNoRequirements)
+}
+
+/// Returns what a role holding exactly `grants`, no capability and no `call fn`, lacks of what ad
+/// hoc `text` reads, writes and dumps, by the step of the gate that judges those.
+#[cfg(any(test, feature = "testing"))]
+pub(in super::super) fn granted_lacking<R: Runtime>(
+    e: &Engine<R>,
+    text: &str,
+    grants: EffectiveGrants,
+) -> Result<Vec<Requirement>, Error> {
+    let caller = e.principal(None)?;
+    let items = Prepared::parsed(text)?;
+    let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)?;
+    let holds = Holds::held(e, grants, |_| false, BTreeSet::new());
+    holds.lacked_by(&p, e.db.normal()).map_err(unanalysed)
 }
 
 /// Returns whether `deployed` gives `role` the `monitor` capability.

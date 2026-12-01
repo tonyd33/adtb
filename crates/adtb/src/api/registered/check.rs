@@ -7,6 +7,7 @@ use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Kind, Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalQuery};
 use adtb_lang::parse::{Options, parse_adhoc};
+use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::Schema;
 use adtb_lang::signature::{self, Item};
 use adtb_lang::types::{FnId, Ty};
@@ -62,26 +63,34 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         let mut e = match c.item {
             Item::Fn(f, id) => {
                 if let Some(body) = program.function_source(id) {
-                    source_reads.add_source(compiled, body);
+                    source_reads
+                        .add_source(compiled, body)
+                        .map_err(|_| Error::too_large())?;
                 }
                 imported(compiled, f, id)?
             }
             Item::Query(q, checked) => {
-                source_reads.add_source(compiled, checked.source());
+                let reads =
+                    reads::of(compiled, checked.source()).map_err(|_| Error::too_large())?;
+                source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
+                e.reads = reads;
                 e.row.signature = signature;
                 e.row.text = text;
                 e
             }
             Item::Txn(t, checked) => {
-                source_reads.add_source(compiled, checked.source());
+                let reads =
+                    reads::of(compiled, checked.source()).map_err(|_| Error::too_large())?;
+                source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;
+                e.reads = reads;
                 e.row.signature = signature;
                 e.row.text = text;
                 e
@@ -148,6 +157,7 @@ fn entry(
         writes,
         retry,
         served: None,
+        reads: ReadSet::default(),
     })
 }
 

@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::{Adhoc, AsCommitted, Compiled, Query, Txn};
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, held_id};
 use crate::kernel::{Terms, Tm, Var};
 use crate::limit::Limit;
 use crate::norm::NormalProgram;
-use crate::schema::{Committed, Schema};
+use crate::reads::ReadSet;
+use crate::schema::{Committed, FieldRef, Schema};
 use crate::types::*;
 
 mod aggregate;
@@ -18,7 +18,7 @@ mod value;
 mod write;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use coverage::{EffectiveGrant, EffectiveGrants, Mode, Right};
 pub use names::Nameable;
@@ -84,6 +84,90 @@ impl Requirements {
         }
         out
     }
+
+    /// Add every requirement of `other`.
+    pub fn union(&mut self, other: Requirements) {
+        self.required.extend(other.required);
+        self.keys.extend(other.keys);
+    }
+
+    /// Add reading the rows of constructor `c` of `rel`, with their key; a temp relation requires
+    /// nothing.
+    ///
+    /// Preconditions: `schema` is committed, or gives `rel`, `c` and the key's fields catalog ids.
+    pub fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
+        let Some(target) = target_of(schema, rel, c) else {
+            return;
+        };
+        self.required.insert(Requirement::ReadConstructor(target));
+        let td = schema.ty(schema.relation(rel).elem_def);
+        for key in &schema.relation(rel).key {
+            let f = td
+                .field(td.ctor_at(c), key)
+                .unwrap_or_else(|| panic!("every constructor of a relation has its key `{key}`"));
+            let id = held_id(schema.ids().field_id(f));
+            self.keys.insert((target, id));
+            self.required.insert(Requirement::ReadField(target, id));
+        }
+    }
+
+    /// Add reading field `f` of the rows of constructor `c` of `rel`, and ranging them; a temp
+    /// relation requires nothing.
+    ///
+    /// Preconditions: as [`Requirements::range`], and `f` has a catalog id.
+    pub fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
+        self.range(schema, rel, c);
+        if let Some(target) = target_of(schema, rel, c) {
+            let id = held_id(schema.ids().field_id(f));
+            self.required.insert(Requirement::ReadField(target, id));
+        }
+    }
+}
+
+/// Returns the target of constructor `c` of `rel`; `None` for a temp relation.
+fn target_of(schema: &Schema, rel: RelId, c: u32) -> Option<Target> {
+    if schema.temp_id(rel).is_some() {
+        return None;
+    }
+    let ctor = schema
+        .ty(schema.relation(rel).elem_def)
+        .ctor_at(c)
+        .unwrap_or_else(|| panic!("constructor {c} of a relation's type"));
+    Some(Target {
+        relation: held_id(schema.ids().relation_id(rel)),
+        constructor: held_id(schema.ids().ctor_id(ctor)),
+    })
+}
+
+/// Returns the requirements of reading what `reads`, a read set over `schema`, reads: each
+/// constructor ranged over, followed by reference or with a field read, with its key, and each
+/// field read of the rows of each constructor of each relation.
+///
+/// Preconditions: `schema` is committed.
+pub fn reads(schema: &Schema, reads: &ReadSet) -> Requirements {
+    let mut out = Requirements::default();
+    for (&r, cs) in reads.ranged() {
+        for &c in cs {
+            out.range(schema, r, c);
+        }
+    }
+    for (r, admits) in reads.references() {
+        for c in admitted(schema, *r, admits.as_deref()) {
+            out.range(schema, *r, c);
+        }
+    }
+    for &(r, c, f) in reads.charged().keys() {
+        out.read_field(schema, r, c, f);
+    }
+    out
+}
+
+/// Returns the constructors of `rel` that `admits` names, every one when `None`.
+fn admitted(schema: &Schema, rel: RelId, admits: Option<&[u32]>) -> Vec<u32> {
+    admits.map_or_else(
+        || (0..schema.ty(schema.relation(rel).elem_def).ctors().len() as u32).collect(),
+        <[u32]>::to_vec,
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,58 +178,33 @@ pub enum Error {
     TooLarge,
 }
 
-/// Returns the requirements of a checked registered query.
-pub fn query(c: &Compiled<impl AsCommitted>, query: &Query) -> Result<Requirements, Error> {
-    let normal = crate::norm::query(c, query).map_err(Error::Normalization)?;
-    let program = crate::norm::program(c).map_err(Error::Normalization)?;
-    analyze(
-        c.committed(),
-        &program,
-        normal.terms(),
-        normal.body(),
-        normal.params(),
-    )
+impl From<crate::reads::TooLarge> for Error {
+    fn from(_: crate::reads::TooLarge) -> Error {
+        Error::TooLarge
+    }
 }
 
-/// Returns the requirements of a checked registered transaction.
-pub fn txn(c: &Compiled<impl AsCommitted>, txn: &Txn) -> Result<Requirements, Error> {
-    let normal = crate::norm::txn(c, txn).map_err(Error::Normalization)?;
-    let program = crate::norm::program(c).map_err(Error::Normalization)?;
-    analyze(
-        c.committed(),
-        &program,
-        normal.terms(),
-        normal.body(),
-        normal.params(),
-    )
-}
-
-/// Returns the requirements of `root`, a normal term of `terms` over `params`, with the
-/// functions of `program`, the normal program of `schema`.
-pub fn normal(
+/// Returns `reads`, the requirements of what some checked terms read, joined with those of what
+/// each of `roots`, their normal terms of `terms` over `params`, writes, with the functions of
+/// `program`, the normal program of `schema`.
+pub fn needs(
     schema: &Committed,
     program: &NormalProgram,
     terms: &Terms,
-    root: Tm,
+    roots: impl IntoIterator<Item = Tm>,
     params: &[Var],
+    reads: Requirements,
 ) -> Result<Requirements, Error> {
-    analyze(schema, program, terms, root, params)
+    let mut out = reads;
+    for root in roots {
+        out.union(writes(schema, program, terms, root, params)?);
+    }
+    Ok(out)
 }
 
-/// Returns the requirements of each statement in checked ad hoc text.
-pub fn adhoc(c: &Compiled<impl AsCommitted>, adhoc: &Adhoc) -> Result<Vec<Requirements>, Error> {
-    let schema = adhoc.schema(c.committed());
-    let normal = crate::norm::adhoc(c, adhoc).map_err(Error::Normalization)?;
-    let params: Vec<Var> = normal.params().values().copied().collect();
-    let program = crate::norm::program(&c.of_adhoc(adhoc)).map_err(Error::Normalization)?;
-    normal
-        .items()
-        .iter()
-        .map(|&root| analyze(schema, &program, normal.terms(), root, &params))
-        .collect()
-}
-
-fn analyze(
+/// Returns the requirements of what `root`, a normal term of `terms` over `params`, writes and
+/// whether it reads files, with the functions of `program`, the normal program of `schema`.
+pub fn writes(
     schema: &Committed,
     program: &NormalProgram,
     terms: &Terms,
@@ -158,7 +217,6 @@ fn analyze(
         aggregates: program.aggregates(),
         requirements: Requirements::default(),
         next_id: 0,
-        snapshot: 0,
         steps: 0,
         depth: 0,
     };
@@ -166,12 +224,12 @@ fn analyze(
     for &var in params {
         env.insert(var, analyzer.unknown(&terms.var_info(var).ty));
     }
-    let value = analyzer.eval(Arena::Main, root, &env)?;
-    analyzer.consume(&value);
+    analyzer.eval(Arena::Main, root, &env)?;
     Ok(analyzer.requirements)
 }
 
-/// The most terms the analysis of one root evaluates.
+/// The most terms the analysis of one root evaluates, and the most occurrences the read set of
+/// one checked term judges.
 pub static MAX_STEPS: Limit = Limit::new(1 << 20);
 
 /// The most nested evaluations of one root, within any thread's default stack.
@@ -189,7 +247,6 @@ struct Analyzer<'a> {
     aggregates: &'a [Option<crate::norm::NormalAggregate>],
     requirements: Requirements,
     next_id: u64,
-    snapshot: u64,
     steps: usize,
     depth: u32,
 }
@@ -205,21 +262,6 @@ impl Analyzer<'_> {
     fn fresh(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
-    }
-
-    fn consume(&mut self, value: &Value) {
-        let mut reads = Vec::new();
-        value.each_read(&mut |r| reads.push(r.clone()));
-        self.charge(reads);
-    }
-
-    fn charge(&mut self, reads: Vec<Requirement>) {
-        for read in reads {
-            if let Requirement::ReadField(target, _) = read {
-                self.range(target);
-            }
-            self.requirements.required.insert(read);
-        }
     }
 
     fn bind_eval(

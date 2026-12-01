@@ -1,7 +1,6 @@
-use super::value::{Changes, CopyToken, Keyed, Shape};
+use super::value::{Changes, CopyToken, Shape};
 use super::*;
 use crate::ids::held_id;
-use crate::kernel::Transition;
 use crate::schema::TypeDefKind;
 
 impl Analyzer<'_> {
@@ -116,8 +115,6 @@ impl Analyzer<'_> {
         &mut self,
         rel: RelId,
         selected: Option<&[u32]>,
-        transition: Option<Transition>,
-        range: bool,
     ) -> Result<Value, Error> {
         let r = self.schema.relation(rel);
         let def = r.elem_def;
@@ -125,52 +122,18 @@ impl Analyzer<'_> {
             Ty::Data { args, .. } => args.clone(),
             _ => return Err(Error::InvalidKernel("relation has a declared row type")),
         };
-        let keys = r.key.clone();
         let mut out = Value::default();
         for c in self.constructors(def, selected) {
-            let target = self.target(rel, c)?;
-            if let Some(target) = target {
-                for key in &keys {
-                    let field = self.field_id(rel, c, key)?;
-                    self.requirements.keys.insert((target, field));
-                }
-                if range {
-                    self.range(target);
-                }
-            }
             let mut fields = BTreeMap::new();
             for (name, ty, _) in self.fields(def, &args, c) {
                 let mut value = self.unknown(&ty);
-                if let Some(target) = target {
-                    let field = self.field_id(rel, c, &name)?;
-                    value.reads.insert(Requirement::ReadField(target, field));
-                }
                 value.copy = Some(CopyToken(self.fresh()));
                 fields.insert(name, value);
             }
             let mut row = Value::row(Some(c), fields);
             row.copy = Some(CopyToken(self.fresh()));
-            row.stored.insert(rel);
-            row.keyed = Some(Keyed {
-                rel,
-                snapshot: self.snapshot,
-                transition,
-            });
             out.join(row);
         }
         Ok(Value::set(out))
-    }
-
-    pub(super) fn range(&mut self, target: Target) {
-        self.requirements
-            .required
-            .insert(Requirement::ReadConstructor(target));
-        for &(t, f) in &self.requirements.keys {
-            if t == target {
-                self.requirements
-                    .required
-                    .insert(Requirement::ReadField(t, f));
-            }
-        }
     }
 }

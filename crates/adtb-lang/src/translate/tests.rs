@@ -113,13 +113,17 @@ fn translated_to(
     let p = Pinned::new(from.schema(), from_source, to, to_source, hide_new);
     queries
         .iter()
-        .map(
-            |q| match p.as_ref().map_err(Clone::clone).and_then(|p| p.query(q)) {
-                Ok(n) => Ok(n),
+        .map(|q| {
+            match p
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|p| p.query(q, &ReadSet::default()))
+            {
+                Ok((n, _)) => Ok(n),
                 Err(Refused::Untranslatable(u)) => Err(u),
                 Err(e) => panic!("the translation of a query fails: {e:?}"),
-            },
-        )
+            }
+        })
         .collect()
 }
 
@@ -408,21 +412,50 @@ fn a_hiding_pin_dereferences_a_whole_key_admitting_the_pinned_constructors_only(
     }
 }
 
+/// Returns the requirements of reading what the one query of `body`, checked at the version the
+/// first `pin` migrations of `log` leave, reads at the version `log` leaves: its read set mapped,
+/// with what its translation reads beyond it.
+fn translated_reads(log: &[&str], pin: usize, body: &str, hide_new: bool) -> Requirements {
+    let (from_source, from) = &checked(&log[..pin]);
+    let (to_source, to) = &checked(log);
+    let text = format!("import auth\n{body}");
+    let (imports, items) = parse_bundle_body(&text, Options::default())
+        .ok()
+        .expect("the body parses");
+    let vis = signature::visible(from.schema(), &imports).expect("auth is visible");
+    let calls = signature::calls(from, &vis, &imports, &items)
+        .unwrap_or_else(|d| panic!("`{body}` checks at its pin: {}", d.message));
+    let [c] = calls.as_slice() else {
+        panic!("`{body}` holds one query")
+    };
+    let Item::Query(_, q) = &c.item else {
+        panic!("`{body}` holds one query")
+    };
+    let normal = norm::query(from, q).expect("the query normalises");
+    let p = Pinned::new(from.schema(), from_source, to, to_source, hide_new).expect("a pin");
+    let (_, out) = p
+        .query(
+            &normal,
+            &crate::reads::of(from, q.source()).expect("its read set is within its limit"),
+        )
+        .expect("it translates");
+    out
+}
+
 #[test]
-fn a_hiding_pin_dereference_requires_reading_the_pinned_constructors_only() {
+fn a_pin_dereference_requires_each_constructor_its_translation_follows_with_the_header_fields_it_reads()
+ {
     use crate::permission::{Requirement, Target};
     let body = "query q () -> Set (Key users) = from s in sessions select s.who.user\n";
     let log = [V1, SESSIONS, ADD_APPLE_ENABLED];
     let (_, to_compiled) = checked(&log);
     let to = Committed::new(to_compiled.schema().clone()).expect("a replayed log settles");
-    let q = translated_with_hiding(&log, 2, body, true).expect("it translates");
-    let program = norm::program(&to_compiled).expect("the program normalises");
-    let got: BTreeSet<Requirement> =
-        crate::permission::normal(&to, &program, q.terms(), q.body(), q.params())
-            .expect("requirements analyze")
+    let got = |hide_new| -> BTreeSet<Requirement> {
+        translated_reads(&log, 2, body, hide_new)
             .iter()
             .cloned()
-            .collect();
+            .collect()
+    };
     let reads = |relation: &str, ctor: &str, fields: &[&str]| {
         let r = RelId(
             to.relations
@@ -453,7 +486,10 @@ fn a_hiding_pin_dereference_requires_reading_the_pinned_constructors_only() {
     .into_iter()
     .flatten()
     .collect();
-    assert_eq!(want, got);
+    assert_eq!(want, got(true));
+    let mut shown = want;
+    shown.extend(reads("identities", "Apple", &["id", "user"]));
+    assert_eq!(shown, got(false));
 }
 
 #[test]

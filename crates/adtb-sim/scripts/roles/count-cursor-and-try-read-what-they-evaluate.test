@@ -1,0 +1,22 @@
+# A `take` count, an `after` cursor and a `try` body read what they evaluate: role outer, which
+# reads only secrets (id), runs each form when it reads keys and is refused when it reads salary.
+seed 778
+use adhoc
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets select s.id order by s.id take count(t.id for t in secrets where t.salary > 0)
+as outer query
+  from s in secrets select s.id order by s.id take count(t.id for t in secrets)
+----
+secrets.key(1)
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets select s.id order by s.id take 1 after (if count(t.id for t in secrets where t.salary > 0) > 0 then None else None)
+as outer query
+  from s in secrets select s.id order by s.id take 1 after (if count(t.id for t in secrets) > 0 then None else None)
+----
+secrets.key(1)
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets select try (if s.salary > 0 then Some { value: 1 } else None)
+as outer query
+  from s in secrets select try (if s.id == s.id then Some { value: 1 } else None)
+----
+Ok { value: Some { value: 1 } }

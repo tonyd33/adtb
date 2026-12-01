@@ -581,7 +581,7 @@ fn call_broken_rows() -> Vec<Row> {
         broken_row(
             B::NoDenial("app::c".into()),
             c,
-            "constraint or check app::c has a normal form",
+            "constraint or check app::c has a checked term",
         ),
         broken_row(
             B::Unadmitted {

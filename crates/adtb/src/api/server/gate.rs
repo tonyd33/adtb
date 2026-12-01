@@ -5,7 +5,6 @@ use crate::api::entered::{Enters, Handle};
 
 use adtb_lang::ast::{self, AdhocItem};
 use adtb_lang::check::Command;
-use adtb_lang::permission::{self, Requirements};
 use adtb_lang::schema::{ModuleDef, Schema, ValueDef};
 use adtb_lang::types::{RelId, Ty};
 
@@ -16,11 +15,10 @@ use super::super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::super::bundle::bundle_name;
 use super::super::cause::past_limits;
 use super::super::command::{Need, free_params, need};
-use super::super::dump::read_by_dump;
 use super::super::registered::{Callee, Registered};
 use super::super::text::{Issuer, Prepared, TextError, declared};
 use super::super::{Entered, Error, OWNER_ROLE, RejectReason};
-use super::adhoc::{Holds, refused_text, schema_relations, unanalysed};
+use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
 use super::call::{RoleCall, Work};
 use super::grant::Calls;
@@ -407,51 +405,29 @@ impl<R: Runtime> RoleAuthority<R> {
         args: &[u8; 32],
     ) -> Result<Holds, Error> {
         let holds = self.holds(session)?;
-        let params: Vec<_> = p.params().iter().map(|(v, _)| *v).collect();
-        let normal = e.db.normal();
         let origin = CallOrigin::AdHoc(issuer.text);
-        let needs = |root| {
-            permission::normal(p.schema(), normal, p.terms(), root, &params).map_err(|err| {
-                if !holds.schema && past_limits(&err) {
-                    if let Some(quarantined) = e.refusal() {
-                        return quarantined;
-                    }
-                    return e
-                        .audit_denied(&session.name, caller, &origin, None)
-                        .map_or_else(|audit| audit, |()| refused_text(&session.name));
+        let lacking = holds.lacked_by(p, e.db.normal()).map_err(|err| {
+            if !holds.schema && past_limits(&err) {
+                if let Some(quarantined) = e.refusal() {
+                    return quarantined;
                 }
-                let err = unanalysed(err);
-                e.audit_call(
-                    &CallRow {
-                        role: &session.name,
-                        caller,
-                        origin: &origin,
-                        args,
-                        failed: Some(&err),
-                    },
-                    None,
-                )
-                .map_or_else(|audit| audit, |()| err)
-            })
-        };
-        let mut lacking = Vec::new();
-        let roots = p
-            .items()
-            .iter()
-            .copied()
-            .chain(p.commands().iter().flat_map(|c| c.command.terms()));
-        for root in roots {
-            lacking.extend(holds.lacking(p.schema(), &needs(root)?));
-        }
-        if p.commands()
-            .iter()
-            .any(|c| matches!(c.command, Command::Dump { .. }))
-        {
-            let mut read = read_by_dump(p.schema());
-            read.extend(schema_relations(p.schema()));
-            let dumped = Requirements::whole(p.schema(), read);
-            lacking.extend(holds.lacking(p.schema(), &dumped));
-        }
+                return e
+                    .audit_denied(&session.name, caller, &origin, None)
+                    .map_or_else(|audit| audit, |()| refused_text(&session.name));
+            }
+            let err = unanalysed(err);
+            e.audit_call(
+                &CallRow {
+                    role: &session.name,
+                    caller,
+                    origin: &origin,
+                    args,
+                    failed: Some(&err),
+                },
+                None,
+            )
+            .map_or_else(|audit| audit, |()| err)
+        })?;
         let uncalled = p.functions().iter().find(|f| {
             let def = &p.schema().functions[f.0 as usize];
             !p.schema().module(def.module).engine && !holds.may_call(**f)

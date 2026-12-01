@@ -1,0 +1,41 @@
+# A query reads what its evaluation inspects: an argument a function ignores, the body of a function
+# value, a branch dead only once its condition is computed, and the rows of a merge of one relation
+# read at two states, but nothing in a branch whose condition is written `false`.
+seed 777
+use adhoc
+run
+  set setting RetentionWindow = { length: 1h }
+migrate
+  module shop
+  define fn ignored (x: I64) -> I64 = 0
+  define fn ignored_fn (f: I64 -> I64) -> I64 = 0
+  define fn ignored_row (s: Secret) -> I64 = 0
+  grant call fn ignored to outer
+  grant call fn ignored_fn to outer
+  grant call fn ignored_row to outer
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets select ignored(s.salary)
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets select ignored_fn(fn u -> s.salary + u)
+as outer error Denied { detail: "role `outer` may not run this text" }
+  from s in secrets where (not true) select s
+as outer query
+  from s in secrets select ignored_row(s)
+----
+0
+as outer query
+  from s in secrets select if false then s.salary else 0
+----
+0
+begin w
+in w run
+  update d in docs.Draft set Draft { d with body: "old" }
+commit w position before
+run
+  update d in docs.Draft set Draft { d with body: "new" }
+as narrow query
+  from d in (docs.Draft union docs.Draft) select d.owner
+----
+"ann"
+as narrow error Denied { detail: "role `narrow` may not run this text" }
+  from d in (docs.Draft union at commit $before { from x in docs.Draft select x }) select d.owner
