@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::check::{Compiled, Source};
-use adtb_lang::kernel::{Kind, Terms, Tm, Var};
+use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty, TypeId};
@@ -16,30 +16,22 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 use crate::catalog::{Read, Reader};
 
 /// The reads and writes of some terms over one schema: what checked terms read by occurrence as
-/// written, and the whole rows normal forms use and what they write.
+/// written, and what normal forms write.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Reads {
     source: ReadSet,
-    /// The types of the rows used whole: returned, compared or passed on.
-    rows: BTreeSet<TypeId>,
     writes: BTreeSet<(RelId, u32)>,
 }
 
 impl Reads {
-    /// Add the whole rows the normal form `root` of `terms` uses and what it writes.
-    pub(super) fn add(&mut self, schema: &CommittedSchema, terms: &Terms, root: Tm) {
+    /// Add what the normal form `root` of `terms` writes.
+    pub(super) fn add_writes(&mut self, schema: &CommittedSchema, terms: &Terms, root: Tm) {
         let mut seen = BTreeSet::new();
-        let mut stack = vec![(root, false)];
-        while let Some((t, transparent)) = stack.pop() {
-            if !seen.insert((t, transparent)) {
-                continue;
-            }
-            if !transparent {
-                rows_in(terms.ty(t), &mut self.rows);
-            }
-            self.writes_of(schema, terms, t);
-            for (c, through) in children(terms, t) {
-                stack.push((c, through));
+        let mut stack = vec![root];
+        while let Some(t) = stack.pop() {
+            if seen.insert(t) {
+                self.writes_of(schema, terms, t);
+                stack.extend(terms.children(t));
             }
         }
     }
@@ -163,7 +155,7 @@ impl Reads {
         }
         for &r in self.source.reached() {
             let def = schema.relation(r).elem_def;
-            let names: BTreeSet<&str> = if self.rows.contains(&def) {
+            let names: BTreeSet<&str> = if self.source.rows().contains(&def) {
                 field_names(schema, def)
             } else {
                 self.source
@@ -196,126 +188,6 @@ impl Reads {
             reads,
             writes,
         }
-    }
-}
-
-/// Returns each child of `t` with whether its position passes a row on without reading it: a
-/// field access, a key or tag, a binding whose uses are visited, a source ranged over, a branch
-/// whose value is the parent's, or rows a write copies.
-fn children(terms: &Terms, t: Tm) -> Vec<(Tm, bool)> {
-    let through = |ts: &[Tm]| ts.iter().map(|&c| (c, true)).collect::<Vec<_>>();
-    match terms.kind(t) {
-        Kind::Field(x, _)
-        | Kind::Key(x)
-        | Kind::KeyOf(_, x)
-        | Kind::Tag(x)
-        | Kind::Try(x)
-        | Kind::Restrict(x, _)
-        | Kind::Only(x)
-        | Kind::IsEmpty(x)
-        | Kind::Exists(x)
-        | Kind::Singleton(x)
-        | Kind::Lam(_, x)
-        | Kind::Insert(_, x)
-        | Kind::Delete(_, x) => through(&[*x]),
-        Kind::If(c, a, b) => vec![(*c, false), (*a, true), (*b, true)],
-        Kind::Let(_, e, body) | Kind::For(_, e, body) | Kind::LetBang(_, e, body) => {
-            through(&[*e, *body])
-        }
-        Kind::Union(a, b) | Kind::Replace(_, a, b) => through(&[*a, *b]),
-        Kind::Case { scrutinee, arms } => {
-            let mut out = vec![(*scrutinee, arms_keep_rows(terms, *scrutinee, arms))];
-            out.extend(arms.iter().map(|&(_, _, b)| (b, true)));
-            out
-        }
-        Kind::Agg { source, body, .. } => vec![(*source, true), (*body, false)],
-        Kind::Group { source, by, .. } => vec![(*source, true), (*by, false)],
-        Kind::Top {
-            count,
-            keys,
-            source,
-            ..
-        } => {
-            let mut out = vec![(*count, false), (*source, true)];
-            out.extend(keys.iter().map(|&(k, _)| (k, false)));
-            out
-        }
-        Kind::Present {
-            source,
-            keys,
-            take,
-            after,
-            ..
-        } => {
-            let mut out = vec![(*source, true)];
-            out.extend(keys.iter().map(|&(k, _)| (k, false)));
-            out.extend(take.iter().chain(after).map(|&c| (c, false)));
-            out
-        }
-        Kind::Fix(binds, body) => {
-            let mut out: Vec<(Tm, bool)> = binds.iter().map(|&(_, e)| (e, true)).collect();
-            out.push((*body, true));
-            out
-        }
-        Kind::At { point, body, .. } => vec![(*point, false), (*body, true)],
-        Kind::Upsert {
-            rows, otherwise, ..
-        } => through(&[*rows, *otherwise]),
-        Kind::Rejects { insert, .. } => through(&[*insert]),
-        Kind::Par(ws) => through(ws),
-        Kind::Var(..)
-        | Kind::Const(..)
-        | Kind::Prim(..)
-        | Kind::Record(..)
-        | Kind::Ctor { .. }
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Deref { .. }
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::EmptySet
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Reject(..)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Fail(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => terms.children(t).into_iter().map(|c| (c, false)).collect(),
-    }
-}
-
-/// Returns whether every arm of a `match` on `scrutinee` binds a row of the scrutinee's type, so
-/// the arms' uses of their variables are what reads it.
-fn arms_keep_rows(terms: &Terms, scrutinee: Tm, arms: &[(u32, Var, Tm)]) -> bool {
-    let Ty::Data { def, .. } = terms.ty(scrutinee) else {
-        return true;
-    };
-    arms.iter()
-        .all(|&(_, v, _)| matches!(&terms.var_info(v).ty, Ty::Data { def: d, .. } if d == def))
-}
-
-/// Add every declared type a value of `ty` holds at any depth, through no reference.
-fn rows_in(ty: &Ty, out: &mut BTreeSet<TypeId>) {
-    match ty {
-        Ty::Data { def, args, .. } => {
-            out.insert(*def);
-            for a in args {
-                rows_in(a, out);
-            }
-        }
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => rows_in(t, out),
-        Ty::Group(k, v) | Ty::Fn(k, v) => {
-            rows_in(k, out);
-            rows_in(v, out);
-        }
-        Ty::Record(fs) => fs.iter().for_each(|(_, t)| rows_in(t, out)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .flat_map(|(_, fs)| fs)
-            .for_each(|(_, t)| rows_in(t, out)),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => {}
     }
 }
 

@@ -1,0 +1,22 @@
+# A value constructor's enable is refused while a live bundle pinned before it calls a user aggregate
+# whose step calls a function that compares whole rows.
+seed 64
+use states
+log
+  module auth
+  define fn probe () -> I64 = count(a.id for a in accounts where a == a)
+  define aggregate tally (x: I64) -> I64 = state { n: I64 } init { n: 0 } step (s, x) -> { n: s.n + x + probe() } merge (a, b) -> { n: a.n + b.n } finish s -> s.n
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 2 edition "2026-10"
+  import auth
+  query q () -> Option I64 = tally(1 for p in profiles)
+reopen
+
+bundle web-1.0 pins 2 edition "2026-10"
+  import auth
+  query q () -> Option I64 = tally(1 for p in profiles)
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 2, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta

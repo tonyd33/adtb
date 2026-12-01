@@ -1,0 +1,18 @@
+# A value constructor's enable is refused while a live bundle pinned before it builds a set literal of
+# two rows, whose duplicates are removed by comparing the rows whole.
+seed 65
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q (x: Account) -> Set I64 = from a in accounts select count(1 for y in [a, x])
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q (x: Account) -> Set I64 = from a in accounts select count(1 for y in [a, x])
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta

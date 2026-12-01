@@ -224,14 +224,16 @@ Preconditions:
 - `source` and `program` are checked against `schema`.
 - `program` is the one `source` was checked against; the caller holds
   this, and nothing checks it.
+- Every user aggregate `program` declares has its init, step, merge
+  and finish checked; `of` panics on one it follows that has not.
 
 Postconditions:
 
-- Every schema function the term calls through `Call`, directly or
-  through another such function's body, is read as written too; a Wasm
-  or host function has no body and adds nothing. Calls
-  inside a user aggregate's init, step, merge and finish are not
-  followed, and those parts' reads are not counted.
+- Every schema function the term calls through `Call`, and every user
+  aggregate it folds by, directly or through another such body, is
+  read as written too: a function's body, an aggregate's init, step,
+  merge and finish. A Wasm or host function has no body and adds
+  nothing.
 - `whole` holds each relation the term ranges over, or a transition of,
   with every constructor; each relation an upsert's conflict branch
   names the stored row of; and the relation of an upsert bound by
@@ -239,6 +241,25 @@ Postconditions:
   when the `let!` body names the binding.
 - `references` holds each relation a reference is followed into, with
   the constructors it admits, `None` when it admits every one.
+- `rows` holds every declared type the type of a value used whole
+  holds, at any depth and through no reference. A value is used whole
+  at every occurrence but these: the base of a field access, the
+  operand of `Key`, `KeyOf`, `Tag` and `Deref`, a value bound to a
+  variable (a `let`, `let!` or `fix` binding, the source a `for`, an
+  aggregate, a group, a top or a presentation ranges over), the
+  scrutinee of a `match` whose arms bind rows of its type or whose
+  type is not a declared type, the operand of `IsEmpty` and `Exists`,
+  and rows a write inserts, deletes, replaces, upserts or rejects. A
+  value that becomes part of its parent's value (a branch of an `if`
+  or a `match`, the body of a `let`, `let!`, `for`, `fix`, `at`, block,
+  transaction or lambda, the operand of `Singleton`, `Restrict`, `Only`
+  and `Try`) is used whole when its parent's value is. Each operand of
+  a `Union`, and so each element of a set literal of two or more
+  elements, is used whole whatever its parent: removing duplicates
+  compares values whole. The root of each body read is used whole.
+  Every occurrence counts, in code no evaluation reaches too. A
+  lambda's own type is never counted; a value reaching its parameter
+  is counted where it is passed.
 - `fields` holds each field read by access, by the type of the row read
   and the field's name; a field `with` carries unchanged is no access,
   and an access of a value the term builds reads the field the value

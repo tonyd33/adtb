@@ -256,7 +256,7 @@ impl Checked {
         let h = self.header.as_ref()?;
         let mut reads = self.source_reads.clone();
         for e in &self.entries {
-            reads.add(self.schema(), &e.terms, e.body);
+            reads.add_writes(self.schema(), &e.terms, e.body);
         }
         Some(reads.reader(self.schema(), &h.name, h.pins, h.hides_new))
     }
