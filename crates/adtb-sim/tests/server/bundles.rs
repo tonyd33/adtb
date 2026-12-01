@@ -1550,9 +1550,11 @@ fn reader_fixtures(dir: &str, extension: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Assert a reader of a row each binder binds, through each access, is stale once `Dye` is enabled.
+/// Assert a reader of a row each binder binds is stale once `Dye` is enabled: through every access
+/// with `rel`, a spread of [`WRITTEN`] with `upsert-old` and `direct` with the others. Under the
+/// deep profile, through every access with every binder, also with new constructors hidden.
 #[test]
-fn each_binder_with_each_access_of_tone_is_stale_after_enable() {
+fn each_binder_with_accesses_of_tone_is_stale_after_enable() {
     let accesses = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned-readers/accesses.txt"),
     )
@@ -1566,56 +1568,6 @@ fn each_binder_with_each_access_of_tone_is_stale_after_enable() {
     )
     .expect("the helpers are readable");
     let binders = reader_fixtures("binders", "binder");
-    let every = adtb_testkit::profile::every_case();
-    let mut reached = BTreeSet::new();
-    let mut seed = 400;
-    for (name, parts) in &binders {
-        let [
-            row,
-            reading,
-            copying,
-            read_called,
-            copy_called,
-            read_stored,
-            copy_stored,
-        ] = parts.as_slice()
-        else {
-            panic!("{name}: a binder has seven sections");
-        };
-        let at_pin = ReaderOutcome {
-            called: read_called,
-            stored: read_stored,
-        };
-        let over_dye = ReaderOutcome {
-            called: copy_called,
-            stored: copy_stored,
-        };
-        let headers: &[&str] = if !every || name == "deref" {
-            &[""]
-        } else {
-            &["", " hide new constructors"]
-        };
-        for clauses in headers {
-            for (access, text) in &accesses {
-                if !every && !both_paths(name) && *access != "direct" {
-                    continue;
-                }
-                seed += 1;
-                let reading = reading.replace("@A", &text.replace("@R", row));
-                let body = format!("{helpers}{reading}");
-                assert_reader_blocks(seed, clauses, &body, Some(at_pin), every);
-                reached.insert((name.as_str(), *access));
-            }
-            seed += 1;
-            assert_reader_runs(seed, clauses, copying, Some(over_dye));
-        }
-    }
-    let pairs = if every {
-        binders.len() * accesses.len()
-    } else {
-        binders.len() + (accesses.len() - 1) * binders.iter().filter(|(n, _)| both_paths(n)).count()
-    };
-    assert_eq!(pairs, reached.len(), "every selected pair ran");
     assert_eq!(
         vec![
             "deref",
@@ -1650,11 +1602,76 @@ fn each_binder_with_each_access_of_tone_is_stale_after_enable() {
         ],
         accesses.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
     );
+    let every = adtb_testkit::profile::every_case();
+    let mut reached = BTreeSet::new();
+    let mut seed = 400;
+    for (name, parts) in &binders {
+        let [
+            row,
+            reading,
+            copying,
+            read_called,
+            copy_called,
+            read_stored,
+            copy_stored,
+        ] = parts.as_slice()
+        else {
+            panic!("{name}: a binder has seven sections");
+        };
+        let at_pin = ReaderOutcome {
+            called: read_called,
+            stored: read_stored,
+        };
+        let over_dye = ReaderOutcome {
+            called: copy_called,
+            stored: copy_stored,
+        };
+        let headers: &[&str] = if !every || name == "deref" {
+            &[""]
+        } else {
+            &["", " hide new constructors"]
+        };
+        let taken = taken(name, &accesses, every);
+        for clauses in headers {
+            for (access, text) in &taken {
+                seed += 1;
+                let reading = reading.replace("@A", &text.replace("@R", row));
+                let body = format!("{helpers}{reading}");
+                assert_reader_blocks(seed, clauses, &body, Some(at_pin), every);
+                reached.insert((name.as_str(), *access));
+            }
+            seed += 1;
+            assert_reader_runs(seed, clauses, copying, Some(over_dye));
+        }
+    }
+    let through = |binder: &str| reached.iter().filter(|(b, _)| *b == binder).count();
+    assert_eq!(accesses.len(), through("rel"), "every access through rel");
+    let written = if every {
+        accesses.len()
+    } else {
+        WRITTEN as usize
+    };
+    assert_eq!(
+        written,
+        through("upsert-old"),
+        "accesses through upsert-old"
+    );
 }
 
-/// Returns whether a default run takes every access through binder `name`.
-fn both_paths(name: &str) -> bool {
-    name == "rel" || name == "upsert-old"
+/// How many accesses a default run takes through the write binder `upsert-old`.
+const WRITTEN: u64 = 6;
+
+/// Returns the accesses a run takes through binder `name`: every one under the deep profile and
+/// through `rel`, a spread of [`WRITTEN`] through `upsert-old`, and the first, `direct`, through
+/// any other.
+fn taken<'a>(name: &str, accesses: &[(&'a str, &'a str)], every: bool) -> Vec<(&'a str, &'a str)> {
+    if every || name == "rel" {
+        accesses.to_vec()
+    } else if name == "upsert-old" {
+        adtb_testkit::profile::spread(accesses, WRITTEN)
+    } else {
+        accesses[..1].to_vec()
+    }
 }
 
 #[test]
