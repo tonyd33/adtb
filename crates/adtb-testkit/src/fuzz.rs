@@ -35,6 +35,18 @@ fn ignored (x: I64) -> I64 = 0
 aggregate drafts (s: Status) -> I64 = state { n: I64 } init { n: 0 } step (st, s) -> match s | Draft -> { n: st.n + 1 } | Sent _ -> st | Paid _ -> st merge (a, b) -> { n: a.n + b.n } finish st -> st.n
 "#;
 
+/// The type and relations [`reads_schema`] adds to [`SCHEMA`]: two relations of one row type.
+const READS_RELATIONS: &str = "type Pay = { who: Text, n: I64, note: Text }
+relation staff : Pay key who
+relation alumni : Pay key who
+";
+
+/// Returns the schema every query [`reads_text`] draws ranges over: [`SCHEMA`] with two relations
+/// of one row type.
+pub fn reads_schema() -> String {
+    format!("{SCHEMA}{READS_RELATIONS}")
+}
+
 /// Which front-end entry points a case drives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -286,10 +298,12 @@ enum G {
     Set(Box<G>),
 }
 
-/// The relations an expression may range over and the scalar fields of their rows.
+/// The relations an expression may range over and the scalar fields of their rows, and more
+/// relations whose rows are of the row type of one of those, by its index.
 struct World {
     rels: Vec<(String, Vec<(String, G)>)>,
     fns: Vec<(String, Vec<G>, G)>,
+    alike: Vec<(String, usize)>,
 }
 
 impl World {
@@ -307,7 +321,30 @@ impl World {
                 ("twice".into(), vec![G::Int], G::Int),
                 ("label".into(), vec![G::Status], G::Text),
             ],
+            alike: Vec::new(),
         }
+    }
+
+    /// Returns the world of [`reads_schema`].
+    fn reads() -> World {
+        let mut w = World::fixed();
+        w.rels.push((
+            "staff".into(),
+            vec![("n".into(), G::Int), ("note".into(), G::Text)],
+        ));
+        w.alike.push(("alumni".into(), 1));
+        w
+    }
+
+    /// Returns a relation whose rows are of the row type of `rels[r]`, drawing one only when
+    /// there are several.
+    fn of_row(&self, rng: &mut Rng, r: usize) -> String {
+        let mut names = vec![&self.rels[r].0];
+        names.extend(self.alike.iter().filter(|(_, i)| *i == r).map(|(n, _)| n));
+        if names.len() == 1 {
+            return names[0].clone();
+        }
+        rng.pick(&names).to_string()
     }
 }
 
@@ -422,11 +459,11 @@ impl Gen<'_> {
                 Some(v) => v,
                 None => format!(
                     "(top 1 by (r.n) (from r in {} select r))",
-                    self.world.rels[*r].0
+                    self.world.of_row(rng, *r)
                 ),
             },
             G::Set(elem) => match elem.as_ref() {
-                G::Row(r) => self.world.rels[*r].0.clone(),
+                G::Row(r) => self.world.of_row(rng, *r),
                 e => format!("[{}]", self.leaf(rng, e)),
             },
         }
@@ -561,7 +598,8 @@ impl Gen<'_> {
     }
 
     fn rel(&self, rng: &mut Rng) -> String {
-        rng.pick(&self.world.rels).0.clone()
+        let r = rng.below(self.world.rels.len() as u64) as usize;
+        self.world.of_row(rng, r)
     }
 
     fn rel_index(&self, name: &str) -> usize {
@@ -569,6 +607,13 @@ impl Gen<'_> {
             .rels
             .iter()
             .position(|(n, _)| n == name)
+            .or_else(|| {
+                self.world
+                    .alike
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|&(_, r)| r)
+            })
             .expect("a relation of the world")
     }
 
@@ -919,12 +964,12 @@ fn adhoc(rng: &mut Rng) -> String {
     }
 }
 
-/// Returns the query over [`SCHEMA`] of `seed`, drawn to read rows and fields in every way a read
-/// set judges: rows selected, compared, merged and ranged over, and values matched that the
-/// query builds.
+/// Returns the query over [`reads_schema`] of `seed`, drawn to read rows and fields in every way a
+/// read set judges: rows selected, compared, merged and ranged over, of two relations of one row
+/// type, and values matched that the query builds.
 pub fn reads_text(seed: u64) -> String {
     let rng = &mut Rng::new(seed);
-    let world = World::fixed();
+    let world = World::reads();
     let mut g = Gen {
         world: &world,
         env: Vec::new(),
@@ -988,6 +1033,7 @@ fn schema_text(rng: &mut Rng) -> String {
     let world = World {
         rels,
         fns: Vec::new(),
+        alike: Vec::new(),
     };
     let mut g = Gen {
         world: &world,

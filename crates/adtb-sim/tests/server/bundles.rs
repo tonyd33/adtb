@@ -1766,6 +1766,7 @@ fn a_sole_access_shape_blocks_enable_only_when_it_reads_the_field() {
             "deref-path",
             "field-transition",
             "outer-capture",
+            "proposed-row-field",
             "retained-let",
             "returned-with-copy",
             "selected-pure",

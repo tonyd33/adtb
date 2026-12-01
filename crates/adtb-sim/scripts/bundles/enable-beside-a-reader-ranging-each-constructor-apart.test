@@ -1,0 +1,15 @@
+# An enable applies beside a live bundle pinned before it that ranges over each constructor of the
+# relation by a separate restriction: no one ranging reads the whole relation, so none reads the
+# new constructor's rows.
+seed 39
+use auth
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> I64 = count(0 for i in identities.EmailPass) + count(0 for i in identities.Google)
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> I64 = count(0 for i in identities.EmailPass) + count(0 for i in identities.Google)
+use auth-apple
+reopen

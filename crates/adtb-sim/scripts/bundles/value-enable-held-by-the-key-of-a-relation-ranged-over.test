@@ -1,0 +1,24 @@
+# A value constructor's enable is refused while a live bundle pinned before it ranges over a
+# relation keyed by a field of the type: ranging over rows reads their key.
+seed 73
+use empty
+log
+  module ts
+  add module ts
+  add type Zone = North | South
+  add type Spot = { zone: Zone, n: I64 }
+  add relation spots : Spot key zone
+log
+  module ts
+  add constructor Zone.East
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query q () -> I64 = count(0 for s in spots)
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query q () -> I64 = count(0 for s in spots)
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "enable Zone.East", detail: "`enable Zone.East` is refused: bundle web-1.0, pinned at version 1, reads a field whose type reaches Zone; a bundle stops blocking only when it is released" } } }
+  module ts
+  enable Zone.East

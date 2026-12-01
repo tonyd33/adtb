@@ -640,7 +640,8 @@ impl Run<'_, '_> {
             out.extend(ys);
         }
         if other && yielding > 1 {
-            self.note(|o| o.whole(&self.ty(h, t), Whole::Select));
+            let merged: Vec<Value> = out.iter().cloned().collect();
+            self.note(|o| o.whole(&self.ty(h, t), Whole::Select, &merged));
         }
         Ok(Value::Set(out))
     }
@@ -711,10 +712,10 @@ impl Run<'_, '_> {
         v
     }
 
-    /// Tell the observer the declared types of each operand of `args` it looks at whole.
-    fn operands(&self, h: &Here, args: &[Tm]) {
-        for a in args {
-            self.note(|o| o.whole(&self.ty(h, *a), Whole::Operand));
+    /// Tell the observer each operand of `args`, of values `vs`, it looks at whole.
+    fn operands(&self, h: &Here, args: &[Tm], vs: &[Value]) {
+        for (a, v) in args.iter().zip(vs) {
+            self.note(|o| o.whole(&self.ty(h, *a), Whole::Operand, std::slice::from_ref(v)));
         }
     }
 
@@ -730,7 +731,7 @@ impl Run<'_, '_> {
             Kind::Const(c) => constant(c, &self.ty(h, t)),
             Kind::Prim(p, args) => {
                 let vs = self.eval_all(h, args, env)?;
-                self.operands(h, args);
+                self.operands(h, args, &vs);
                 let tys: Vec<Ty> = args.iter().map(|a| self.ty(h, *a)).collect();
                 prim::apply(it, p.clone(), vs, &self.ty(h, t), &tys)
             }
@@ -743,7 +744,7 @@ impl Run<'_, '_> {
             }
             Kind::Field(x, name) => {
                 let v = self.eval(h, *x, env)?;
-                self.note(|o| o.field(terms, t, &self.ty(h, *x), v.tag()));
+                self.note(|o| o.field(terms, t, &self.ty(h, *x), &v));
                 match v.field(name) {
                     Some(f) => Ok(f.clone()),
                     None => internal(format!("{v:?} has no field `{name}`")),
@@ -872,7 +873,8 @@ impl Run<'_, '_> {
                 let mut x = self.set(h, *a, env)?;
                 let y = self.set(h, *b, env)?;
                 if !x.is_empty() && !y.is_empty() {
-                    self.note(|o| o.whole(&self.ty(h, t), Whole::Union));
+                    let merged: Vec<Value> = x.iter().chain(&y).cloned().collect();
+                    self.note(|o| o.whole(&self.ty(h, t), Whole::Union, &merged));
                 }
                 x.extend(y);
                 Ok(Value::Set(x))
@@ -903,7 +905,7 @@ impl Run<'_, '_> {
                     self.note(|o| o.argument());
                 }
                 if matches!(op, Agg::Min | Agg::Max) && ms.len() > 1 {
-                    self.note(|o| o.whole(&self.ty(h, *body), Whole::Compared));
+                    self.note(|o| o.whole(&self.ty(h, *body), Whole::Compared, &ms));
                 }
                 match op {
                     Agg::User(i) => self.user_aggregate(*i, ms, &self.ty(h, t)),
@@ -914,12 +916,14 @@ impl Run<'_, '_> {
                 let mut groups: BTreeMap<Value, BTreeSet<Value>> = BTreeMap::new();
                 let a = self.set(h, *source, env)?;
                 self.note(|o| o.bound(terms, *var));
-                if a.len() > 1 {
-                    self.note(|o| o.whole(&self.ty(h, *by), Whole::Compared));
-                }
+                let compared = a.len() > 1;
                 for v in a {
                     let k = self.eval(h, *by, &env.bind(*var, v.clone()))?;
                     groups.entry(k).or_default().insert(v);
+                }
+                if compared {
+                    let keys: Vec<Value> = groups.keys().cloned().collect();
+                    self.note(|o| o.whole(&self.ty(h, *by), Whole::Compared, &keys));
                 }
                 Ok(Value::set(groups.into_iter().map(|(k, rows)| {
                     Value::Record(vec![("key".into(), k), ("rows".into(), Value::Set(rows))])
@@ -1003,8 +1007,10 @@ impl Run<'_, '_> {
                             v
                         })
                         .collect::<R<_>>()?;
-                    for (_, q) in binds {
-                        self.note(|o| o.whole(&self.ty(h, *q), Whole::Compared));
+                    for ((_, q), v) in binds.iter().zip(&next) {
+                        self.note(|o| {
+                            o.whole(&self.ty(h, *q), Whole::Compared, std::slice::from_ref(v));
+                        });
                     }
                     if next == cur {
                         return self.eval(h, *body, &inner);
@@ -1074,11 +1080,7 @@ impl Run<'_, '_> {
         env: &Env,
     ) -> R<Vec<(Vec<Value>, Value)>> {
         self.note(|o| o.bound(self.terms(h.arena), var));
-        if a.len() > 1 {
-            for (k, _) in keys {
-                self.note(|o| o.whole(&self.ty(h, *k), Whole::Compared));
-            }
-        }
+        let compared = a.len() > 1;
         let mut out = Vec::with_capacity(a.len());
         for v in a {
             let inner = env.bind(var, v.clone());
@@ -1087,6 +1089,12 @@ impl Run<'_, '_> {
                 .map(|(k, _)| self.eval(h, *k, &inner))
                 .collect::<R<Vec<_>>>()?;
             out.push((ks, v));
+        }
+        if compared {
+            for (i, (k, _)) in keys.iter().enumerate() {
+                let vs: Vec<Value> = out.iter().map(|(ks, _)| ks[i].clone()).collect();
+                self.note(|o| o.whole(&self.ty(h, *k), Whole::Compared, &vs));
+            }
         }
         let desc: Vec<bool> = keys.iter().map(|(_, d)| *d).collect();
         out.sort_by(|a, b| cmp_keys(&a.0, &b.0, &desc));

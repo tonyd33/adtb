@@ -1,0 +1,25 @@
+# A value constructor's enable applies beside a live bundle pinned before it that returns whole
+# rows of a constructor declaring no field whose type reaches it: only a sibling constructor of
+# the relation holds such a field, and the bundle ranges over that constructor's rows nowhere.
+seed 74
+use empty
+log
+  module ts
+  add module ts
+  add type Zone = North | South
+  add type Doc { id: Key docs } = Draft { body: Text } | Final { zone: Zone }
+  add relation docs : Doc key id generate sequence
+log
+  module ts
+  add constructor Zone.East
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query r () -> Set Doc = from d in docs.Draft select d
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import ts
+  query r () -> Set Doc = from d in docs.Draft select d
+migrate
+  module ts
+  enable Zone.East

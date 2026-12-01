@@ -1,0 +1,21 @@
+# A value constructor's enable applies beside a live bundle pinned before it that holds rows only
+# where no value it returns or compares holds them: in a record it projects another field of, and
+# in a result no row reaches.
+seed 72
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set Text = from a in accounts select { r: a, n: a.note }.n
+  query e () -> Set Account = from a in accounts where False select a
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set Text = from a in accounts select { r: a, n: a.note }.n
+  query e () -> Set Account = from a in accounts where False select a
+migrate
+  module auth
+  enable Provider.Okta

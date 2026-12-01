@@ -1,0 +1,24 @@
+# A value constructor's enable applies beside a live bundle pinned before it that merges rows of one
+# relation by a union or by a `for` over another row, or counts rows, reading no other field whose
+# type reaches it: rows of one relation are equal exactly when their keys are, so a merge of them
+# reads only the key, and a count compares none.
+seed 71
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set Text = from a in (accounts union accounts) select a.note
+  query n () -> I64 = count(a for a in accounts)
+  query m () -> Set I64 = from a in accounts select count(0 for b in (from c in accounts select a))
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> Set Text = from a in (accounts union accounts) select a.note
+  query n () -> I64 = count(a for a in accounts)
+  query m () -> Set I64 = from a in accounts select count(0 for b in (from c in accounts select a))
+migrate
+  module auth
+  enable Provider.Okta

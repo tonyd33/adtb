@@ -11,10 +11,10 @@ use adtb_lang::ids::CatFieldId;
 use adtb_lang::kernel::{Kind, Terms, Tm, Var};
 use adtb_lang::parse::{Options, parse_bundle_body};
 use adtb_lang::permission::{self, Requirement};
-use adtb_lang::reads::{self, ReadSet};
+use adtb_lang::reads::{self, Charge, ReadSet};
 use adtb_lang::schema::{FieldRef, Schema};
-use adtb_lang::types::{FnId, ModuleId, Ty, TypeId};
-use adtb_reference::{Abort, Interpreter, Observe, Whole};
+use adtb_lang::types::{FnId, ModuleId, RelId, Ty, TypeId};
+use adtb_reference::{Abort, Database, Interpreter, Observe, Value, Whole};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz;
 
@@ -25,7 +25,7 @@ const READ_SEEDS: u64 = 1000;
 
 /// Each kind of case, and the fewest drawn cases of it a run reaches per [`READ_SEEDS`] seeds,
 /// and at least one.
-const FLOORS: [(&str, usize); 16] = [
+const FLOORS: [(&str, usize); 19] = [
     ("field access", 10),
     ("whole row", 10),
     ("union", 30),
@@ -42,7 +42,17 @@ const FLOORS: [(&str, usize); 16] = [
     ("branch on a constant", 10),
     ("unused let", 10),
     ("ignored argument", 10),
+    ("both relations of one row type", 10),
+    ("keyed merge", 10),
+    ("constructor-selected read", 10),
 ];
+
+/// The rows the drawn queries range over, one write a line: rows of `staff` and `alumni` share
+/// no value, so each stored row is a row of one relation.
+const READS_LOAD: &str = r#"insert staff { who: "ann", n: 1, note: "s" }
+insert staff { who: "bo", n: 2, note: "t" }
+insert alumni { who: "cy", n: 3, note: "u" }
+insert alumni { who: "di", n: 4, note: "v" }"#;
 
 /// What a variable's value, or the value of an evaluation, was computed from: the fields read and
 /// the declared types looked at whole.
@@ -103,6 +113,17 @@ struct Recorded {
     unused_let: bool,
     /// Whether an argument of a call of `ignored` read a field.
     ignored_arg: bool,
+    /// Each field read of each stored row, or of each stored row a value used whole holds, by
+    /// the relation and constructor the row is stored in.
+    charged: BTreeSet<Charge>,
+    /// The relations whose stored rows were read.
+    read_rels: BTreeSet<RelId>,
+    /// Whether a union or `for` merged stored rows of one relation only.
+    keyed: bool,
+    /// The constructors of each relation ranged over with a set that leaves one out.
+    selected: BTreeMap<RelId, BTreeSet<u32>>,
+    /// The relations ranged over with every constructor.
+    unselected: BTreeSet<RelId>,
 }
 
 /// The observer of one evaluation over `schema` of a query whose terms are the arena `query`.
@@ -117,6 +138,9 @@ struct Seen<'s> {
     bodied: BTreeSet<FnId>,
     /// The value each `let` of an arena binds, by the arena's address.
     lets: RefCell<BTreeMap<usize, BTreeSet<Tm>>>,
+    db: &'s Database,
+    /// The relations of each row type.
+    rels: &'s BTreeMap<TypeId, Vec<RelId>>,
     at: RefCell<Recorded>,
 }
 
@@ -153,6 +177,74 @@ impl Seen<'_> {
             .flat_map(|&d| self.schema.ty(d).field_refs().map(|(f, _)| f))
             .collect()
     }
+
+    /// Returns the relation and constructor `v`, of type `ty`, is stored in, `None` for a value
+    /// no relation stores.
+    fn stored(&self, v: &Value, ty: &Ty) -> Option<(RelId, u32)> {
+        let (Ty::Data { def, .. }, Some(c)) = (ty, v.tag()) else {
+            return None;
+        };
+        let mut at = self
+            .rels
+            .get(def)?
+            .iter()
+            .filter(|&&r| self.db.get(&(r, c)).is_some_and(|rows| rows.contains(v)));
+        let r = *at.next()?;
+        assert!(
+            at.next().is_none(),
+            "a loaded row is stored in one relation: {v:?}"
+        );
+        Some((r, c))
+    }
+
+    /// Add to `rows` each declared type `v`, of type `ty`, holds a value of at any depth of
+    /// `ty`, and to `stored` each stored row it holds.
+    fn holds(
+        &self,
+        v: &Value,
+        ty: &Ty,
+        rows: &mut BTreeSet<TypeId>,
+        stored: &mut BTreeSet<(RelId, u32)>,
+    ) {
+        match (ty, v) {
+            (Ty::Set(t) | Ty::NonEmpty(t), Value::Set(vs)) => {
+                vs.iter().for_each(|e| self.holds(e, t, rows, stored));
+            }
+            (Ty::Set(t) | Ty::NonEmpty(t), Value::List(vs)) => {
+                vs.iter().for_each(|e| self.holds(e, t, rows, stored));
+            }
+            (Ty::Record(fs), _) => {
+                for (n, t) in fs {
+                    if let Some(f) = v.field(n) {
+                        self.holds(f, t, rows, stored);
+                    }
+                }
+            }
+            (Ty::Data { def, args, .. }, Value::Ctor(_, fs)) => {
+                rows.insert(*def);
+                if let Some(at) = self.stored(v, ty) {
+                    stored.insert(at);
+                }
+                for (_, f) in fs {
+                    args.iter().for_each(|a| self.holds(f, a, rows, stored));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Record that the stored rows of `at` were read whole.
+    fn read_whole(&self, at: &mut Recorded, stored: &BTreeSet<(RelId, u32)>) {
+        for &(r, c) in stored {
+            at.read_rels.insert(r);
+            let def = self.schema.relation(r).elem_def;
+            for (f, _) in self.schema.ty(def).field_refs() {
+                if f.ctor().is_none_or(|k| k == c) {
+                    at.charged.insert((r, c, f));
+                }
+            }
+        }
+    }
 }
 
 impl Observe for Seen<'_> {
@@ -167,7 +259,23 @@ impl Observe for Seen<'_> {
         let kind = terms.kind(t);
         match kind {
             Kind::Deref { .. } => at.derefs = true,
-            Kind::Rel(_, Some(_)) | Kind::Restrict(..) => at.restricted = true,
+            Kind::Rel(r, Some(cs)) => {
+                at.restricted = true;
+                let all = self
+                    .schema
+                    .ty(self.schema.relation(*r).elem_def)
+                    .ctors()
+                    .len();
+                if cs.len() < all {
+                    at.selected.entry(*r).or_default().extend(cs);
+                } else {
+                    at.unselected.insert(*r);
+                }
+            }
+            Kind::Rel(r, None) => {
+                at.unselected.insert(*r);
+            }
+            Kind::Restrict(..) => at.restricted = true,
             Kind::Group { .. } => at.groups = true,
             Kind::Call { .. } => at.calls = true,
             Kind::If(c, ..) if matches!(terms.kind(*c), Kind::Ctor { .. }) => at.constant = true,
@@ -218,7 +326,7 @@ impl Observe for Seen<'_> {
         at.last = f.taint;
     }
 
-    fn field(&self, terms: &Terms, t: Tm, base: &Ty, ctor: Option<u32>) {
+    fn field(&self, terms: &Terms, t: Tm, base: &Ty, value: &Value) {
         let Kind::Field(x, name) = terms.kind(t) else {
             panic!("a field read is a field access");
         };
@@ -229,6 +337,7 @@ impl Observe for Seen<'_> {
         let Ty::Data { def, .. } = base else {
             return;
         };
+        let ctor = value.tag();
         let f = self
             .schema
             .ty(*def)
@@ -238,19 +347,46 @@ impl Observe for Seen<'_> {
             .unwrap_or_else(|| panic!("a value's type declares the field `{name}` it holds"));
         let mut at = self.at.borrow_mut();
         at.fields.insert(f);
+        if let Some((r, c)) = self.stored(value, base) {
+            at.charged.insert((r, c, f));
+            at.read_rels.insert(r);
+        }
         if let Some(top) = at.stack.last_mut() {
             top.taint.fields.insert(f);
         }
     }
 
-    fn whole(&self, ty: &Ty, how: Whole) {
+    fn whole(&self, ty: &Ty, how: Whole, values: &[Value]) {
+        let elem = match (how, ty) {
+            (Whole::Union | Whole::Select, Ty::Set(t) | Ty::NonEmpty(t)) => &**t,
+            _ => ty,
+        };
+        let rels: BTreeSet<Option<RelId>> = values
+            .iter()
+            .map(|v| self.stored(v, elem).map(|(r, _)| r))
+            .collect();
         let mut defs = BTreeSet::new();
         declared(ty, &mut defs);
+        let mut at = self.at.borrow_mut();
+        if !defs.is_empty() {
+            at.hows.insert(how);
+        }
+        // Rows of one relation as stored are equal exactly when their keys are.
+        if matches!(how, Whole::Union | Whole::Select)
+            && rels.len() == 1
+            && rels.first().is_some_and(Option::is_some)
+        {
+            at.keyed = true;
+            return;
+        }
+        let mut stored = BTreeSet::new();
+        for v in values {
+            self.holds(v, elem, &mut BTreeSet::new(), &mut stored);
+        }
+        self.read_whole(&mut at, &stored);
         if defs.is_empty() {
             return;
         }
-        let mut at = self.at.borrow_mut();
-        at.hows.insert(how);
         at.rows.extend(&defs);
         // A merge chooses which elements a set holds, not their values.
         if matches!(how, Whole::Operand | Whole::Compared)
@@ -357,6 +493,23 @@ fn covers(rs: &ReadSet, f: FieldRef) -> bool {
     rs.fields().contains_key(&f) || rs.rows().contains(&f.def())
 }
 
+/// Returns whether `at` read a stored row of a constructor a ranging selected, of a relation it
+/// neither ranged over with every constructor nor reached by a dereference.
+fn selected_read(at: &Recorded) -> bool {
+    !at.derefs
+        && at.charged.iter().any(|(r, c, _)| {
+            !at.unselected.contains(r) && at.selected.get(r).is_some_and(|cs| cs.contains(c))
+        })
+}
+
+/// What the judge looks up in the schema: each field by catalog id, the relations of each row
+/// type, and the two relations of one row type.
+struct Facts {
+    fields: BTreeMap<CatFieldId, FieldRef>,
+    rels: BTreeMap<TypeId, Vec<RelId>>,
+    pair: BTreeSet<RelId>,
+}
+
 /// Where a judged query comes from.
 #[derive(Clone, Copy, Debug)]
 enum Case {
@@ -380,14 +533,7 @@ struct Run {
 impl Run {
     /// Judge the read set of `q`, written as `text`, against the reads of its evaluation in `fx`.
     /// Count the kinds of case it reaches only when it is drawn.
-    fn judge(
-        &mut self,
-        fx: &Fixture,
-        fields: &BTreeMap<CatFieldId, FieldRef>,
-        case: Case,
-        text: &str,
-        q: &Query,
-    ) {
+    fn judge(&mut self, fx: &Fixture, facts: &Facts, case: Case, text: &str, q: &Query) {
         let drawn = matches!(case, Case::Drawn(_));
         let case = match case {
             Case::Kept => "kept".to_string(),
@@ -405,6 +551,8 @@ impl Run {
                 .filter(|&f| fx.program().function_source(f).is_some())
                 .collect(),
             lets: RefCell::default(),
+            db: &fx.db,
+            rels: &facts.rels,
             at: RefCell::default(),
         };
         let got = Interpreter::new(fx.schema(), fx.program(), &fx.db)
@@ -416,9 +564,11 @@ impl Run {
             ));
             return;
         }
-        let mut at = seen.at.into_inner();
-        if let Ty::Fn(_, out) = q.terms().ty(q.term()) {
-            declared(out, &mut at.rows);
+        let mut at = seen.at.take();
+        if let (Ok(v), Ty::Fn(_, out)) = (&got, q.terms().ty(q.term())) {
+            let mut stored = BTreeSet::new();
+            seen.holds(v, out, &mut at.rows, &mut stored);
+            seen.read_whole(&mut at, &stored);
         }
         let rs = reads::of(fx.compiled(), q.source());
         let required = permission::query(fx.compiled(), q);
@@ -442,11 +592,19 @@ impl Run {
                 at.constant,
                 at.unused_let,
                 at.ignored_arg,
+                at.read_rels.is_superset(&facts.pair),
+                at.keyed,
+                selected_read(&at),
             ];
             for (n, r) in self.reached.iter_mut().zip(reached) {
                 *n += usize::from(r);
             }
         }
+        let key = |f: FieldRef| {
+            schema.relations.iter().any(|rel| {
+                rel.elem_def == f.def() && rel.key.contains(&schema.ty(f.def()).field_def(f).name)
+            })
+        };
         let mut missed = Vec::new();
         for f in &at.fields {
             if !rs.fields().contains_key(f) {
@@ -456,6 +614,17 @@ impl Run {
         for d in &at.rows {
             if !rs.rows().contains(d) {
                 missed.push(format!("type {} used whole", schema.ty(*d).name));
+            }
+        }
+        for c @ &(r, k, f) in &at.charged {
+            if !rs.charged().contains_key(c) {
+                let rel = schema.relation(r);
+                let ctor = &schema.ty(rel.elem_def).ctors()[k as usize].name;
+                missed.push(format!(
+                    "field {} of {}.{ctor} read",
+                    show(schema, f),
+                    rel.name
+                ));
             }
         }
         for f in &at.decided {
@@ -476,12 +645,8 @@ impl Run {
                 let Requirement::ReadField(_, id) = r else {
                     continue;
                 };
-                let f = fields[id];
-                let key = schema.relations.iter().any(|rel| {
-                    rel.elem_def == f.def()
-                        && rel.key.contains(&schema.ty(f.def()).field_def(f).name)
-                });
-                if !key && !covers(&rs, f) {
+                let f = facts.fields[id];
+                if !key(f) && !covers(&rs, f) {
                     missed.push(format!(
                         "field {} the permission analysis reads",
                         show(schema, f)
@@ -497,7 +662,7 @@ impl Run {
             let over: Vec<String> = rs
                 .fields()
                 .keys()
-                .filter(|f| !at.fields.contains(f) && !at.rows.contains(&f.def()))
+                .filter(|&&f| !at.fields.contains(&f) && !at.rows.contains(&f.def()) && !key(f))
                 .map(|&f| format!("field {}", show(schema, f)))
                 .chain(
                     rs.rows()
@@ -558,9 +723,12 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 }
 
 /// Every field and row the reference reads evaluating a drawn query is in the query's read set,
-/// each field a `match` or `if` outside a product's field argument chooses by, through calls,
-/// function values and user aggregates, decides and distinguishes there, and every field but a
-/// key the permission analysis requires is in it.
+/// each field read of a stored row, or of a stored row a value used whole holds, is charged to the
+/// relation and constructor the row is stored in, each field a `match` or `if` outside a
+/// product's field argument chooses by, through calls, function values and user aggregates,
+/// decides and distinguishes there, and every field but a key the permission analysis requires is
+/// in it. A union or `for` that merges stored rows of one relation only compares their keys and
+/// reads no other field of them.
 ///
 /// The observer shares these rules with the read set, so the search cannot find them wrong: a
 /// choice within a field argument of a product the query builds, the query's function values
@@ -577,11 +745,12 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 /// `ADTB_READS_TEXT` judges that query once in place of the drawn ones and asserts no floor.
 #[test]
 fn drawn_query_reads_are_within_the_read_set() {
-    let src = fuzz::SCHEMA
+    let schema = fuzz::reads_schema();
+    let src = schema
         .strip_prefix("module app\n")
         .expect("the fuzz schema is module `app`");
     let mut fx = Fixture::new(src);
-    for w in FUZZ_LOAD.lines() {
+    for w in FUZZ_LOAD.lines().chain(READS_LOAD.lines()) {
         fx.run(w).unwrap_or_else(|a| panic!("`{w}` runs: {a:?}"));
     }
     let schema: &Schema = fx.schema();
@@ -606,6 +775,19 @@ fn drawn_query_reads_are_within_the_read_set() {
         })
         .filter_map(|f| fx.schema().ids().field_id(f).map(|id| (id, f)))
         .collect();
+    let mut rels: BTreeMap<TypeId, Vec<RelId>> = BTreeMap::new();
+    for (i, rel) in schema.relations.iter().enumerate() {
+        let r = RelId(u32::try_from(i).expect("few relations"));
+        rels.entry(rel.elem_def).or_default().push(r);
+    }
+    let pair = ["staff", "alumni"]
+        .iter()
+        .map(|n| {
+            let at = schema.relations.iter().position(|r| r.name == *n);
+            RelId(u32::try_from(at.expect("the reads schema's relations")).expect("few"))
+        })
+        .collect();
+    let facts = Facts { fields, rels, pair };
     let mut run = Run::default();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/soundness/reads.txt");
     let kept = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -615,7 +797,7 @@ fn drawn_query_reads_are_within_the_read_set() {
     {
         let q = registered(&fx, module, text)
             .unwrap_or_else(|why| panic!("the kept query {text}: {why}"));
-        run.judge(&fx, &fields, Case::Kept, text, &q);
+        run.judge(&fx, &facts, Case::Kept, text, &q);
     }
     for over in &run.over {
         eprintln!("{over}");
@@ -623,7 +805,7 @@ fn drawn_query_reads_are_within_the_read_set() {
     if let Ok(text) = std::env::var("ADTB_READS_TEXT") {
         let q = registered(&fx, module, &text)
             .unwrap_or_else(|why| panic!("ADTB_READS_TEXT {text}: {why}"));
-        run.judge(&fx, &fields, Case::Given, &text, &q);
+        run.judge(&fx, &facts, Case::Given, &text, &q);
         assert!(
             run.failures.is_empty(),
             "the query reads outside its read set:\n{}",
@@ -636,7 +818,7 @@ fn drawn_query_reads_are_within_the_read_set() {
     for seed in seeds {
         let text = fuzz::reads_text(seed);
         if let Ok(q) = registered(&fx, module, &text) {
-            run.judge(&fx, &fields, Case::Drawn(seed), &text, &q);
+            run.judge(&fx, &facts, Case::Drawn(seed), &text, &q);
         }
     }
     let floors: Vec<(&str, usize, usize)> = FLOORS

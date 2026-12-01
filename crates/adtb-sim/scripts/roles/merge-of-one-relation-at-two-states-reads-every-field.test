@@ -1,0 +1,23 @@
+# A merge of rows of one relation read at one state reads only their key, and of rows read at two
+# states every field of them: a row and its past version share a key and may differ in any other
+# field, so how many rows the merge keeps tells whether such a field changed.
+seed 759
+use adhoc
+run
+  set setting RetentionWindow = { length: 1h }
+begin w
+in w run
+  update d in docs.Draft set Draft { d with body: "old" }
+commit w position before
+run
+  update d in docs.Draft set Draft { d with body: "new" }
+as narrow query
+  count(0 for d in (docs.Draft union docs.Draft))
+----
+1
+as narrow error Denied { detail: "role `narrow` may not run this text" }
+  count(0 for d in (docs.Draft union at commit $before { from x in docs.Draft select x }))
+as reader query
+  count(0 for d in (docs.Draft union at commit $before { from x in docs.Draft select x }))
+----
+2

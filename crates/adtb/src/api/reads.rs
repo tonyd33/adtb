@@ -11,7 +11,7 @@ use adtb_lang::check::{Compiled, Source};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
-use adtb_lang::types::{RelId, Ty, TypeId};
+use adtb_lang::types::{RelId, Ty};
 
 use crate::catalog::{Read, Reader};
 
@@ -152,23 +152,14 @@ impl Reads {
                 set,
             });
         }
-        for &r in self.source.reached() {
-            let def = schema.relation(r).elem_def;
-            let names: BTreeSet<&str> = if self.source.rows().contains(&def) {
-                field_names(schema, def)
-            } else {
-                self.source
-                    .fields()
-                    .keys()
-                    .filter(|f| f.def() == def)
-                    .map(|&f| schema.ty(def).field_def(f).name.as_str())
-                    .collect()
-            };
-            reads.extend(names.into_iter().map(|n| Read::Field {
-                relation: qualified(r),
-                field: n.to_owned(),
-            }));
+        let mut fields: BTreeSet<(RelId, &str)> = BTreeSet::new();
+        for &(r, _, f) in self.source.charged().keys() {
+            fields.insert((r, schema.ty(f.def()).field_def(f).name.as_str()));
         }
+        reads.extend(fields.into_iter().map(|(r, n)| Read::Field {
+            relation: qualified(r),
+            field: n.to_owned(),
+        }));
         let writes = self
             .writes
             .iter()
@@ -208,14 +199,4 @@ fn same(a: &[u32], b: &[u32]) -> bool {
     let a: BTreeSet<&u32> = a.iter().collect();
     let b: BTreeSet<&u32> = b.iter().collect();
     a == b
-}
-
-/// Returns the name of every field of the rows of type `def`, header and constructors.
-fn field_names(schema: &Schema, def: TypeId) -> BTreeSet<&str> {
-    let t = schema.ty(def);
-    t.header()
-        .iter()
-        .chain(t.ctors().iter().flat_map(|c| &c.fields))
-        .map(|f| f.name.as_str())
-        .collect()
 }

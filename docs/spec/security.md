@@ -403,7 +403,11 @@ reaches it: the branch of an `if` whose condition is written `True` or
 is not taken. Any other branch, and the body of a function value
 outside such a branch, whether or not it is applied, reads what it
 would inspect. The key
-field of a relation is read whenever a row is ranged over. This
+field of a relation is read whenever a row is ranged over. Rows of one
+relation read at one state are equal exactly when their keys are, so
+merging only such rows, as a union or the result of a comprehension
+does when it drops duplicates, reads their key and no other field of
+them. This
 definition of reading serves
 grants, translation across migrations
 ([evolution.md §7.2](evolution.md#72-translation-is-decided-at-apply))
