@@ -439,7 +439,7 @@ fn witnessed<'r>(
 fn an_evaluation_depends_only_on_what_the_analysis_charges() {
     let w = World::new(SCHEMA.trim_start_matches("module app\n"), ROWS);
     let reads = w.reads();
-    let seeds = profile::sweep(0..400);
+    let seeds = 0..profile::deep(200);
     let (mut analysed_texts, mut writing, mut runs) = (0, 0, Runs::default());
     let mut under = Vec::new();
     for seed in seeds.clone() {

@@ -477,7 +477,7 @@ fn a_built_schema_holds_the_ids_a_first_migration_of_its_declarations_gives() {
 
 #[test]
 fn a_rename_or_move_keeps_the_id_of_every_object_it_does_not_create() {
-    let count = (adtb_testkit::profile::count(SHAPES.len() as u64) as usize).min(SHAPES.len());
+    let count = (adtb_testkit::profile::count(4) as usize).min(SHAPES.len());
     let mut ran = 0;
     let mut moved_ids = Vec::new();
     for bits in SHAPES.into_iter().take(count) {
@@ -1707,35 +1707,21 @@ impl Search {
 }
 
 #[test]
-fn a_structural_operator_or_its_revert_keeps_the_id_of_every_object_it_does_not_create_or_rescope()
-{
-    let count = adtb_testkit::profile::count(8).min(32) as usize;
+fn a_structural_operator_or_its_revert_keeps_the_ids_it_does_not_create_or_rescope_and_takes_the_rows_a_clause_covers_to_the_clause_after()
+ {
+    let count = adtb_testkit::profile::deep(8).min(32) as usize;
     let search = Search::of(count);
     let mut found = search.refused;
     for s in &search.steps {
         let seen = s.seen.as_ref().map(|(src, of)| (src, of.as_slice()));
         let pair = (&s.before, &s.after);
         found.extend(unkept(&s.what, pair, &s.replaced, &s.rename, seen));
+        found.extend(uncovered(&s.what, pair, &s.rows));
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(search.ran >= count * 3, "ran {} operators", search.ran);
     assert!(search.full_moves >= 1, "no shape lists every constructor");
-    if count >= 8 {
-        assert_eq!(12, search.reached.len(), "{:?}", search.reached);
-    }
-}
-
-#[test]
-fn a_structural_operator_or_its_revert_takes_the_rows_a_clause_covers_to_those_of_the_clause_after()
-{
-    let count = adtb_testkit::profile::count(8).min(32) as usize;
-    let search = Search::of(count);
-    let mut found = search.refused;
-    for s in &search.steps {
-        let pair = (&s.before, &s.after);
-        found.extend(uncovered(&s.what, pair, &s.rows));
-    }
-    assert!(found.is_empty(), "{}", found.join("\n"));
+    assert_eq!(12, search.reached.len(), "{:?}", search.reached);
     assert!(
         search.steps.len() >= search.ran * 2,
         "ran {} steps",

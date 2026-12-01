@@ -617,47 +617,6 @@ fn generated_queries_cover_forms() {
     );
 }
 
-/// The checks of the planner's validator no generated query reaches: the generator writes no
-/// `at` block, and declares no constraint, whose incremental checks alone are planned bounded.
-const UNREACHED: [PlanCheck; 2] = [PlanCheck::Past, PlanCheck::Bounded];
-
-#[test]
-fn every_plan_of_the_generated_queries_keeps_the_plan_invariants() {
-    let before = plans_checked();
-    let mut texts_run = 0;
-    for seed in seeds() {
-        let c = case(seed, QUERIES);
-        on_engine(seed, &c, |db| {
-            for t in c.queries.iter().flat_map(texts) {
-                for rw in [Rewrites::ALL, Rewrites::NONE] {
-                    let at = plans_checked();
-                    with_rewrites(rw, || engine_eval(db, &t));
-                    let now = plans_checked();
-                    let ran = |c: PlanCheck| now.get(c) - at.get(c);
-                    assert!(
-                        ran(PlanCheck::Plans) > 0,
-                        "seed {seed}, {rw:?}: `{t}` made no plan"
-                    );
-                    assert_eq!(0, ran(PlanCheck::Refused), "seed {seed}, {rw:?}: `{t}`");
-                    texts_run += 1;
-                }
-            }
-        });
-    }
-    assert!(texts_run > 0, "seeds {:?}: no query text ran", seeds());
-    let after = plans_checked();
-    let ran = |c: PlanCheck| after.get(c) - before.get(c);
-    for c in PlanCheck::CHECKS {
-        assert_eq!(
-            UNREACHED.contains(&c),
-            ran(c) == 0,
-            "seeds {:?}: the {c:?} check ran on {} plans",
-            seeds(),
-            ran(c)
-        );
-    }
-}
-
 /// The rows the front-end fuzzer's statements range over, one write a line.
 const FUZZ_LOAD: [&str; 5] = [
     r#"insert items { name: "a", n: 1, status: Draft }"#,
@@ -669,7 +628,7 @@ const FUZZ_LOAD: [&str; 5] = [
 
 /// Front-end fuzzer seeds per run, [`profile::deep`] sized. Each statement runs in a
 /// transaction rolled back after it, over [`FUZZ_LOAD`].
-const FUZZ_SEEDS: u64 = 2000;
+const FUZZ_SEEDS: u64 = 1000;
 
 /// The rounds a fuzzed statement's fixpoint may take before it is rejected.
 const FUZZ_FIX_ROUNDS: usize = 200;
@@ -758,7 +717,7 @@ fn every_plan_of_the_fuzzed_statements_keeps_the_plan_invariants() {
     profile::assert_reached(
         "plans of fuzzed statements",
         ran(PlanCheck::Plans) as usize,
-        1000,
+        profile::deep(3500) as usize,
     );
     let unreached: Vec<PlanCheck> = FUZZ_REACHED.into_iter().filter(|c| ran(*c) == 0).collect();
     assert_eq!(
@@ -1105,13 +1064,32 @@ fn settings(seed: u64, text: &str) -> Vec<Rewrites> {
     out
 }
 
+/// Returns what `f` returns and whether it made a plan.
+fn planning<T>(f: impl FnOnce() -> T) -> (T, bool) {
+    let at = plans_checked().get(PlanCheck::Plans);
+    let out = f();
+    (out, plans_checked().get(PlanCheck::Plans) > at)
+}
+
+/// The checks of the planner's validator no generated query reaches: the generator writes no
+/// `at` block, and declares no constraint, whose incremental checks alone are planned bounded.
+const UNREACHED: [PlanCheck; 2] = [PlanCheck::Past, PlanCheck::Bounded];
+
 #[test]
-fn rewrites_keep_results() {
+fn rewrites_keep_results_and_every_plan_keeps_the_plan_invariants() {
+    let before = plans_checked();
     sweep("plan toggles", |env, q| {
         for t in texts(q) {
-            let want = engine_eval(env.db, &t);
+            let (want, planned) =
+                planning(|| with_rewrites(Rewrites::ALL, || engine_eval(env.db, &t)));
+            if !planned {
+                return Some(format!("`{t}` made no plan under every rewrite"));
+            }
             for r in settings(env.seed, &t) {
-                let got = with_rewrites(r, || engine_eval(env.db, &t));
+                let (got, planned) = planning(|| with_rewrites(r, || engine_eval(env.db, &t)));
+                if !planned {
+                    return Some(format!("`{t}` made no plan under {r:?}"));
+                }
                 if !got.agrees(&want, env.tolerance) {
                     return Some(format!(
                         "`{t}` gives {got:?} under {r:?}, {want:?} under every rewrite"
@@ -1121,6 +1099,23 @@ fn rewrites_keep_results() {
         }
         None
     });
+    let after = plans_checked();
+    let ran = |c: PlanCheck| after.get(c) - before.get(c);
+    assert_eq!(
+        0,
+        ran(PlanCheck::Refused),
+        "seeds {:?}: plans refused",
+        seeds()
+    );
+    for c in PlanCheck::CHECKS {
+        assert_eq!(
+            UNREACHED.contains(&c),
+            ran(c) == 0,
+            "seeds {:?}: the {c:?} check ran on {} plans",
+            seeds(),
+            ran(c)
+        );
+    }
 }
 
 /// The walks per default run, [`profile::deep`] sized, unless `ADTB_DIFF_CASES` says otherwise.

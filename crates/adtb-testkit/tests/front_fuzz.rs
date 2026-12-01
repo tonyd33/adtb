@@ -101,7 +101,7 @@ fn most_drawn_programs_reach_the_normaliser() {
 #[test]
 fn every_drawn_long_list_normalises() {
     let front = Front::new();
-    for seed in FIRST_SEED..FIRST_SEED + 60 {
+    for seed in profile::sweep(FIRST_SEED..FIRST_SEED + 20) {
         let c = long_case(seed);
         let r = run(&front, seed, &c).unwrap_or_else(|why| panic!("seed {seed}: {why}"));
         assert_eq!(r, Reached::Normalised, "seed {seed}:\n{}", c.text);

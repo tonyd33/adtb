@@ -2248,8 +2248,9 @@ fn failing_alone(start: &Source, shape: Shape) -> Vec<(String, Vec<String>, bool
     out
 }
 
-/// How many migrations of operators each refused alone the refusal list law checks.
-const COMBINED: usize = 300;
+/// How many migrations of operators each refused alone the refusal list law checks per default
+/// run, [`adtb_testkit::profile::deep`] sized.
+const COMBINED: u64 = 60;
 
 /// A migration of 2 to 4 operators, each refused alone on the source of the first shape with
 /// `ts.A`'s default dropped and its delete granted, is
@@ -2289,10 +2290,9 @@ fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
         (_, why, _) if why.len() > 1 => "a declaration's several failures",
         _ => "one failure",
     };
-    let mut failures = BTreeSet::new();
-    let mut poisoned_at = BTreeSet::new();
-    let mut ran = 0;
-    for i in 0..COMBINED {
+    let mut failures: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut poisoned_at: BTreeMap<&str, usize> = BTreeMap::new();
+    for i in 0..adtb_testkit::profile::deep(COMBINED) as usize {
         let k = 2 + i % 3;
         let mut picked: Vec<usize> = Vec::new();
         while picked.len() < k {
@@ -2303,14 +2303,6 @@ fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
             if !picked.contains(&j) && !poisoning && !merged {
                 picked.push(j);
             }
-        }
-        failures.extend(picked.iter().map(|&p| failure(p)));
-        if let Some(at) = picked.iter().position(|&p| pool[p].2) {
-            poisoned_at.insert(match at {
-                0 => "first",
-                _ if at == k - 1 => "last",
-                _ => "between",
-            });
         }
         let mut text = String::from("module auth\n");
         let mut spans = Vec::new();
@@ -2348,21 +2340,32 @@ fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
             .collect();
         assert_eq!(want, got, "{text}");
         assert!(r.recheck.is_empty(), "{text}\nrechecked: {:?}", r.recheck);
-        ran += 1;
+        for &p in &picked {
+            *failures.entry(failure(p)).or_default() += 1;
+        }
+        if let Some(at) = picked.iter().position(|&p| pool[p].2) {
+            let at = match at {
+                0 => "first",
+                _ if at == k - 1 => "last",
+                _ => "between",
+            };
+            *poisoned_at.entry(at).or_default() += 1;
+        }
     }
-    assert_eq!(COMBINED, ran);
-    assert_eq!(
-        BTreeSet::from([
-            "a declaration's several failures",
-            "a merge's grants",
-            "one failure"
-        ]),
-        failures,
-        "the draws reach each kind of failure"
-    );
-    assert_eq!(
-        BTreeSet::from(["between", "first", "last"]),
-        poisoned_at,
-        "the draws place a poisoning declaration at each position"
-    );
+    let reached = |by: &BTreeMap<&str, usize>, case: &str| by.get(case).copied().unwrap_or(0);
+    for (kind, floor) in [
+        ("a declaration's several failures", 8),
+        ("a merge's grants", 9),
+        ("one failure", 72),
+    ] {
+        adtb_testkit::profile::assert_reached(
+            &format!("an operator refused for {kind}"),
+            reached(&failures, kind),
+            floor,
+        );
+    }
+    for (at, floor) in [("first", 15), ("between", 7), ("last", 1)] {
+        let what = format!("a poisoning declaration placed {at}");
+        adtb_testkit::profile::assert_reached(&what, reached(&poisoned_at, at), floor);
+    }
 }

@@ -128,7 +128,7 @@
 "crates/adtb-sys/src/runtime/tests.rs" = 4
 "crates/adtb-testkit/src/corpus.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 2
-"crates/adtb-testkit/tests/front_fuzz.rs" = 2
+"crates/adtb-testkit/tests/front_fuzz.rs" = 1
 "crates/adtb-testkit/tests/serial.rs" = 3
 
 [loose_refusals]

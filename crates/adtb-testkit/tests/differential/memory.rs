@@ -11,7 +11,7 @@ use adtb::{TxnCallOptions, TxnOptions};
 
 use super::{
     Case, CreateOptions, Database, Error, Got, Limit, Log, OpenOptions, QUERIES, RejectReason, Rng,
-    Sim, SimRuntime, close, got_of, process, profile, scripts, seeds, texts, write,
+    Sim, SimRuntime, close, got_of, process, profile, scripts, seeds_of, texts, write,
 };
 use adtb_sim::Config;
 use adtb_testkit::cases::case_doubled;
@@ -275,12 +275,15 @@ fn outgrown(small: &Grid, big: &Grid) -> Option<String> {
     None
 }
 
+/// The seeds of the grid per default run, [`profile::deep`] sized.
+const GRID_CASES: u64 = 5;
+
 #[test]
 fn queries_under_a_grid_of_grants_answer_alike_or_are_refused_for_their_grant() {
     let mut reached = Reached::default();
     let mut found = Vec::new();
     let all = scripts();
-    for seed in seeds() {
+    for seed in seeds_of(GRID_CASES) {
         let (small, big) = case_doubled(seed, QUERIES);
         let (small, big) = (grid(seed, &small), grid(seed, &big));
         let s = &all[Rng::new(seed).below(all.len() as u64) as usize];
@@ -300,6 +303,6 @@ fn queries_under_a_grid_of_grants_answer_alike_or_are_refused_for_their_grant() 
     assert_eq!(Vec::<String>::new(), found);
     profile::assert_reached("a run that spilled to answer", reached.spilled, 1);
     profile::assert_reached("a run that answered under the grid", reached.answered, 1);
-    profile::assert_reached("a run refused for its grant", reached.refused, 1);
+    profile::assert_reached("a run refused for its grant", reached.refused, 5);
     profile::assert_reached("a read of the past that answered", reached.past, 1);
 }
