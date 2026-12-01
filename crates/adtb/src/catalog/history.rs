@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::ids::CatIndexId;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
@@ -19,11 +18,12 @@ use crate::storage::{Pager, Pid, Quarantine};
 use crate::write::Retained;
 
 use super::ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
+use super::indexed::Indexes;
 use super::root::Root;
 use super::roots::RootsRow;
 use super::rot::Rot;
 use super::structures::{Listed, index_holder, relation_holder};
-use super::{Catalog, Error, IndexKeys, IndexSpec, Migrating, ROOTS};
+use super::{Catalog, Error, Migrating, ROOTS};
 
 /// The transaction of each migration and the roots version recording it, by the version it made,
 /// and the version whose migration named each heap by heap id.
@@ -246,10 +246,7 @@ impl Kept {
 }
 
 /// Returns the key index of each relation of `schema` among `indexes`, by index id.
-pub(super) fn key_indexes<'a>(
-    schema: &Schema,
-    indexes: &'a BTreeMap<CatIndexId, (IndexSpec, Index, Arc<IndexKeys>)>,
-) -> BTreeMap<RelId, &'a Index> {
+pub(super) fn key_indexes<'a>(schema: &Schema, indexes: &'a Indexes) -> BTreeMap<RelId, &'a Index> {
     schema
         .ids()
         .key_ids()

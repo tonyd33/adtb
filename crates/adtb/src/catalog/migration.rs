@@ -28,6 +28,7 @@ use super::grants::{Dormant, Grantees};
 use super::history::{Rebuilding, key_indexes};
 use super::hosts::classify;
 use super::ids::{CatConstraintId, CatIndexId, stored, type_ctor_id};
+use super::indexed::Indexes;
 use super::readers::unique_ids;
 use super::roots::RootsRow;
 use super::steps::Stepped;
@@ -538,7 +539,7 @@ impl Catalog {
             large: self.large,
             roots: self.roots.clone(),
             heaps: BTreeMap::new(),
-            indexes: BTreeMap::new(),
+            indexes: Indexes::default(),
             keys: b.indexing.keys().clone(),
             next_heap: self.next_heap,
             sequences: self.sequences,
@@ -579,13 +580,14 @@ impl Catalog {
                 gone.push(heap_root(rid, cid, &self.heaps[rc]));
             }
         }
+        let mut indexes = Vec::new();
         for (&id, spec) in b.indexing.specs() {
             let rid = rel_id(next.schema(), spec.relation);
             let keys = b.indexing.keyed(id).clone();
             if !b.rewritten.contains(&rid) {
                 let (_, index, _) = &self.indexes[&id];
                 let index = index.clone();
-                next.indexes.insert(id, (spec.clone(), index, keys));
+                indexes.push((id, (spec.clone(), index, keys)));
                 continue;
             }
             let index = Index::create(
@@ -602,9 +604,10 @@ impl Catalog {
                 index: id,
                 at: index.tree().root(),
             });
-            next.indexes.insert(id, (spec.clone(), index, keys));
+            indexes.push((id, (spec.clone(), index, keys)));
         }
-        for (&id, (spec, index, _)) in &self.indexes {
+        next.indexes = indexes.into_iter().collect();
+        for (&id, (spec, index, _)) in self.indexes.iter() {
             if b.rewritten.contains(&rel_id(self.schema(), spec.relation)) {
                 gone.push(RootsRow::IndexRoot {
                     index: id,

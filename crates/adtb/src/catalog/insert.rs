@@ -66,10 +66,7 @@ impl Catalog {
         let ctor = stored(ctor_id(self.schema(), r, c));
         let keyed = rows.iter().map(|row| {
             let mut entries = Vec::new();
-            for (spec, index, keys) in self.indexes.values() {
-                if spec.relation != r {
-                    continue;
-                }
+            for (_, index, keys) in self.indexes.of(r) {
                 if let Some(key) = row_key(keys, index.schema(), c, row)? {
                     entries.push((index, key));
                 }

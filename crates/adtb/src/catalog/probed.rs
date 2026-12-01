@@ -79,8 +79,7 @@ impl Catalog {
             let named = |c: &u32| ctors[*c as usize].name.as_str();
             let mut indexes: Vec<String> = self
                 .indexes
-                .values()
-                .filter(|(s, _, _)| s.relation == r)
+                .of(r)
                 .map(|(s, _, _)| {
                     let over: Vec<&str> = s.ctors.iter().map(named).collect();
                     format!("{qualified} {} over {}", s.clause, over.join(" | "))

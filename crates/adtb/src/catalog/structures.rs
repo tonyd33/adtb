@@ -90,8 +90,7 @@ impl Catalog {
                 .collect();
             let indexes = self
                 .indexes
-                .values()
-                .filter(|(spec, _, _)| spec.relation == r)
+                .of(r)
                 .map(|(_, index, _)| {
                     let owner = index.tree().owner();
                     let holder = index_holder(schema, r, owner);

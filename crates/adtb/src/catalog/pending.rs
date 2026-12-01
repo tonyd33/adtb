@@ -308,9 +308,7 @@ impl Catalog {
         }
         let landed = change.commit()?;
         self.readers = readers;
-        for id in &freed {
-            self.indexes.remove(id);
-        }
+        self.indexes.remove_all(&freed);
         self.end_landed(pager, txns, landed, &[]);
         Ok(())
     }

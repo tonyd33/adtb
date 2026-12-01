@@ -12,6 +12,7 @@ mod grants;
 mod history;
 mod hosts;
 mod ids;
+mod indexed;
 mod insert;
 mod kept;
 mod keyed;
@@ -100,6 +101,7 @@ pub use grants::Dormant;
 pub use hosts::ExecFailure;
 use hosts::classify;
 pub use ids::engine_relation;
+use indexed::Indexes;
 pub use kept::{KeptField, KeptRow};
 pub use keyed::Writer;
 pub use keying::{IndexKeys, element_types};
@@ -246,7 +248,7 @@ pub struct Catalog {
     large: LargeStore,
     roots: Roots,
     heaps: BTreeMap<(RelId, u32), Arc<Heap>>,
-    indexes: BTreeMap<CatIndexId, (IndexSpec, Index, Arc<IndexKeys>)>,
+    indexes: Indexes,
     keys: OrderKeys,
     next_heap: u32,
     sequences: Pid,
@@ -619,7 +621,7 @@ impl Catalog {
             large,
             roots,
             heaps: BTreeMap::new(),
-            indexes: BTreeMap::new(),
+            indexes: Indexes::default(),
             keys: OrderKeys::new(),
             next_heap: FIRST_HEAP + 2,
             sequences: Pid(0),
@@ -779,7 +781,7 @@ impl Catalog {
         let specs =
             pending::kept_indexes(held, held_texts, &readers.pending).map_err(Error::Internal)?;
         let normal = index_program(held_compiled, specs.values())?;
-        let mut stored = BTreeMap::new();
+        let mut stored = Vec::new();
         for (id, spec) in specs {
             let Some(&at) = named.indexes.get(&id) else {
                 return Err(Error::Missing(format!("index {id}")));
@@ -790,8 +792,9 @@ impl Catalog {
                 index_ctors(held, &spec),
             );
             let keys = index_keys(held, normal.as_ref(), &spec, &Arc::default())?;
-            stored.insert(id, (spec, index, keys));
+            stored.push((id, (spec, index, keys)));
         }
+        let stored: Indexes = stored.into_iter().collect();
         let kept = Kept::open(
             pager,
             schema,
@@ -846,7 +849,7 @@ impl Catalog {
             large,
             roots: Roots::open(pager, (ROOTS, Pid(0)), large)?,
             heaps: BTreeMap::new(),
-            indexes: BTreeMap::new(),
+            indexes: Indexes::default(),
             keys: OrderKeys::default(),
             next_heap: FIRST_HEAP,
             sequences: Pid(0),

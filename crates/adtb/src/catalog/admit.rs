@@ -242,10 +242,7 @@ impl Catalog {
         let cid = ctor_id(self.schema(), r, c);
         for row in &rows {
             self.heap(r, c).check_row(row)?;
-            for (spec, index, keys) in self.indexes.values() {
-                if spec.relation != r {
-                    continue;
-                }
+            for (spec, index, keys) in self.indexes.of(r) {
                 let Some(key) = row_key(keys, index.schema(), c, row)? else {
                     continue;
                 };

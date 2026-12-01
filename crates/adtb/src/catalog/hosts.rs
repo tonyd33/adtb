@@ -11,11 +11,7 @@ impl Catalog {
     /// Bind the host function bodies of `hosts` to the index keys, data maps and validations of
     /// later migrations.
     pub fn set_hosts(&mut self, hosts: Arc<exec::Hosts>) {
-        for (_, _, keys) in self.indexes.values_mut() {
-            let mut bound = (**keys).clone();
-            bound.set_hosts(&hosts);
-            *keys = Arc::new(bound);
-        }
+        self.indexes.set_hosts(&hosts);
         self.hosts = hosts;
     }
 }
