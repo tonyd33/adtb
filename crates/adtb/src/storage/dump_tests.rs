@@ -1124,26 +1124,6 @@ const DEFAULT_CELLS: [&str; 9] = [
     "Copy row",
 ];
 
-/// The stated cells of `DEFAULT_CELLS` each fixture of the dump edit table holds: the dump's own
-/// text parts and its `data/` texts, and of the granted dump only `ids`, some of whose keys its
-/// log does not determine.
-const FIXTURE_CELLS: [(&str, &str); 14] = [
-    ("dumped", "Drop first"),
-    ("dumped", "Drop row"),
-    ("dumped", "Duplicate row"),
-    ("dumped", "Garble row"),
-    ("dumped", "Rekey determined"),
-    ("dumped", "SwapNext row"),
-    ("granted", "Copy row"),
-    ("granted", "Drop first"),
-    ("granted", "Drop row"),
-    ("granted", "Garble row"),
-    ("granted", "Rekey data"),
-    ("granted", "Rekey determined"),
-    ("granted", "Revalue row"),
-    ("granted", "SwapNext row"),
-];
-
 /// Returns whether `got`, a restore of a dump whose text part `part` has `edit` made at line `i`
 /// of its `lines`, answers as the contract states a stated cell, or else is refused naming `part`
 /// or answers `unedited`.
@@ -1408,109 +1388,176 @@ const KNOWN_FAILURES: &[&str] = &[
     "dumped: Copy of catalog::settings id: settings.key(451) of settings",
 ];
 
-/// Edit each text part of a dump, and `ids` of a dump whose log grants to a role, by dropping,
-/// duplicating, swapping with the next, garbling, rekeying, revaluing and copying rekeyed each line.
-/// The default profile edits each kind of `DEFAULT_CELLS` whose answer the contract states once per
-/// part, a row of `ids` whose key the log does not determine among them; the profile `deep` edits
-/// the lines [`deep_rows`] returns, of the dump whose log grants only the rows of `ids` whose key the
-/// log does not determine, and every known failure. Plant parts the schema has no relation for
-/// and a part of another constructor's rows. Each restore is refused naming the
-/// edited part, writing nothing, or restores a file answering every relation as the unedited
-/// dump's restore does; a stated cell answers as the contract states, a rekeyed row of `ids` whose
-/// key the log determines refused naming `ids` and one whose key it does not restoring that key.
-#[test]
-fn every_edit_of_a_dump_text_part_is_refused_naming_it_or_restores_the_same() {
-    let (files, _) = dump_only();
-    let mut with_grant = granted();
-    with_grant.retain(|p, _| p.starts_with("d/"));
-    let text_parts = |files: &Files| -> Vec<(String, String)> {
-        parts(files)
-            .into_iter()
-            .filter(|(name, _)| !name.ends_with(".arrows"))
-            .map(|(name, len)| {
-                let bytes = &files[&format!("{DUMP}/{name}")][..len as usize];
-                (name, String::from_utf8(bytes.to_vec()).unwrap())
-            })
-            .collect()
+/// A dump the text edit searches edit, named in each label, with the log it restores under.
+struct Fixture {
+    name: &'static str,
+    files: Files,
+    log: Vec<String>,
+    /// Whether the profile `deep` edits only the rows of `ids` whose key the log does not
+    /// determine.
+    undetermined: bool,
+}
+
+/// Returns the fixture of the dump of `FILE`.
+fn dumped_fixture() -> Fixture {
+    Fixture {
+        name: "dumped",
+        files: dump_only().0,
+        log: app_log(),
+        undetermined: false,
+    }
+}
+
+/// Returns the fixture of a dump whose log grants to a role.
+fn granted_fixture() -> Fixture {
+    let mut files = granted();
+    files.retain(|p, _| p.starts_with("d/"));
+    Fixture {
+        name: "granted",
+        files,
+        log: granted_log().to_vec(),
+        undetermined: true,
+    }
+}
+
+/// Returns each text part of the dump in `files` by name, with its text.
+fn text_parts(files: &Files) -> Vec<(String, String)> {
+    parts(files)
+        .into_iter()
+        .filter(|(name, _)| !name.ends_with(".arrows"))
+        .map(|(name, len)| {
+            let bytes = &files[&format!("{DUMP}/{name}")][..len as usize];
+            (name, String::from_utf8(bytes.to_vec()).unwrap())
+        })
+        .collect()
+}
+
+/// The text parts of a dump a text edit search edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Parts {
+    Ids,
+    /// Every text part but `ids` and the `data/` texts.
+    Others,
+    Data,
+}
+
+impl Parts {
+    /// Returns whether a search of these parts edits `part`.
+    fn selects(self, part: &str) -> bool {
+        match self {
+            Parts::Ids => part == "ids",
+            Parts::Others => part != "ids" && !part.starts_with("data/"),
+            Parts::Data => part.starts_with("data/"),
+        }
+    }
+}
+
+/// The fixture and the parts of each text edit search a test runs.
+const SEARCHES: [(&str, Parts); 4] = [
+    ("dumped", Parts::Ids),
+    ("granted", Parts::Ids),
+    ("dumped", Parts::Others),
+    ("dumped", Parts::Data),
+];
+
+/// Returns the fixture and the part a label of `KNOWN_FAILURES` names.
+fn known_failure_part(label: &str) -> (&str, &str) {
+    label
+        .split_once(": ")
+        .and_then(|(fixture, rest)| Some((fixture, rest.rsplit_once(" of ")?.1)))
+        .unwrap_or_else(|| panic!("`{label}` is not `FIXTURE: EDIT of ROW of PART`"))
+}
+
+/// Edit lines of each text part of `fixture` that `parts` selects, by dropping, duplicating,
+/// swapping with the next, garbling, rekeying, revaluing and copying rekeyed. By default edit one
+/// line of each part for each kind of `DEFAULT_CELLS` whose answer the contract states; under the
+/// profile `deep` also edit the lines [`deep_rows`] returns, only those of `ids` whose key the log
+/// does not determine when `fixture.undetermined`, and every known failure of the parts. Assert
+/// each restore is refused naming the edited part, writing nothing, or restores a file answering
+/// every relation as the unedited dump's restore does; a stated cell answers as the contract
+/// states, a rekeyed row of `ids` whose key the log determines refused naming `ids` and one whose
+/// key it does not restoring that key. Returns the kinds of stated cell edited.
+fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Vec<String> {
+    let name = fixture.name;
+    assert!(
+        SEARCHES.contains(&(name, parts)),
+        "{name}: a search of {parts:?} is listed in `SEARCHES`"
+    );
+    let Restore::Answers(unedited) = restored_as(&fixture.files, &fixture.log) else {
+        panic!("{name}: the unedited dump does not restore");
     };
-    let fixtures = [
-        ("dumped", &files, app_log(), None),
-        ("granted", &with_grant, granted_log().to_vec(), Some("ids")),
-    ];
-    let mut reached: BTreeSet<(&str, String)> = BTreeSet::new();
+    let mut reached = BTreeSet::new();
     let (mut failed, mut passed_known) = (Vec::new(), Vec::new());
     let mut known_reached = BTreeSet::new();
     let keys = catalog_keys();
-    for (fixture, dump, log, only) in &fixtures {
-        let Restore::Answers(unedited) = restored_as(dump, log) else {
-            panic!("{fixture}: the unedited dump does not restore");
-        };
-        for (part, text) in text_parts(dump) {
-            if only.is_some_and(|o| o != part) {
-                continue;
-            }
-            let lines: Vec<&str> = text.split_inclusive('\n').collect();
-            let mut kinds = BTreeSet::new();
-            let rows = deep_rows(&part, &lines);
-            let mut edited = 0;
-            for i in 0..lines.len() {
-                let determined = log_determines(&lines, i);
-                let deep = rows.contains(&i) && (only.is_none() || !determined);
-                for edit in LINE_EDITS {
-                    let is_stated = stated(&part, &lines, i, edit);
-                    let kind = match (i, part == "ids" && edit == LineEdit::Rekey, determined) {
-                        (0, _, _) => format!("{edit:?} first"),
-                        (_, true, true) => format!("{edit:?} determined"),
-                        (_, true, false) => format!("{edit:?} data"),
-                        _ => format!("{edit:?} row"),
-                    };
-                    let sampled = if part.starts_with("data/") {
-                        kind == "Duplicate row"
-                    } else {
-                        DEFAULT_CELLS.contains(&kind.as_str())
-                    };
-                    let label = format!(
-                        "{fixture}: {edit:?} of {} of {part}",
-                        row_name(&lines, i, &keys)
-                    );
-                    let known = KNOWN_FAILURES.contains(&label.as_str());
-                    let first_of_kind = is_stated && sampled && kinds.insert(kind.clone());
-                    if !first_of_kind && !(every_case() && (deep || known)) {
-                        continue;
-                    }
-                    let Some(changed) = edited_line(&text, i, edit) else {
-                        continue;
-                    };
-                    let bad = reissued(
-                        dump,
-                        |_| {},
-                        |n, t| {
-                            if n == part {
-                                changed.clone()
-                            } else {
-                                t.to_owned()
-                            }
-                        },
-                    );
-                    let got = restored_as(&bad, log);
-                    edited += 1;
-                    let held = held(&got, (&part, &lines, i, edit), &unedited);
-                    if known {
-                        known_reached.insert(label.clone());
-                    }
-                    match (held, known) {
-                        (false, false) => failed.push(format!("{label}, {kind}: {got:?}")),
-                        (true, true) => passed_known.push(label),
-                        _ => {}
-                    }
-                    if is_stated {
-                        reached.insert((*fixture, kind));
-                    }
+    let mut edited_parts = 0;
+    for (part, text) in text_parts(&fixture.files) {
+        if !parts.selects(&part) {
+            continue;
+        }
+        edited_parts += 1;
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut kinds = BTreeSet::new();
+        let rows = deep_rows(&part, &lines);
+        let mut edited = 0;
+        for i in 0..lines.len() {
+            let determined = log_determines(&lines, i);
+            let deep = rows.contains(&i) && !(fixture.undetermined && determined);
+            for edit in LINE_EDITS {
+                let is_stated = stated(&part, &lines, i, edit);
+                let kind = match (i, part == "ids" && edit == LineEdit::Rekey, determined) {
+                    (0, _, _) => format!("{edit:?} first"),
+                    (_, true, true) => format!("{edit:?} determined"),
+                    (_, true, false) => format!("{edit:?} data"),
+                    _ => format!("{edit:?} row"),
+                };
+                let sampled = if part.starts_with("data/") {
+                    kind == "Duplicate row"
+                } else {
+                    DEFAULT_CELLS.contains(&kind.as_str())
+                };
+                let label = format!(
+                    "{name}: {edit:?} of {} of {part}",
+                    row_name(&lines, i, &keys)
+                );
+                let known = KNOWN_FAILURES.contains(&label.as_str());
+                let first_of_kind = is_stated && sampled && kinds.insert(kind.clone());
+                if !first_of_kind && !(every_case() && (deep || known)) {
+                    continue;
+                }
+                let Some(changed) = edited_line(&text, i, edit) else {
+                    continue;
+                };
+                let bad = reissued(
+                    &fixture.files,
+                    |_| {},
+                    |n, t| {
+                        if n == part {
+                            changed.clone()
+                        } else {
+                            t.to_owned()
+                        }
+                    },
+                );
+                let got = restored_as(&bad, &fixture.log);
+                edited += 1;
+                let held = held(&got, (&part, &lines, i, edit), &unedited);
+                if known {
+                    known_reached.insert(label.clone());
+                }
+                match (held, known) {
+                    (false, false) => failed.push(format!("{label}, {kind}: {got:?}")),
+                    (true, true) => passed_known.push(label),
+                    _ => {}
+                }
+                if is_stated {
+                    reached.insert(kind);
                 }
             }
-            assert_reached(&format!("{fixture}: an edit of {part}"), edited, 1);
         }
+        assert_reached(&format!("{name}: an edit of {part}"), edited, 1);
     }
+    assert_reached(&format!("{name}: a text part edited"), edited_parts, 1);
     assert!(failed.is_empty(), "against the contract: {failed:#?}");
     assert!(
         passed_known.is_empty(),
@@ -1519,6 +1566,10 @@ fn every_edit_of_a_dump_text_part_is_refused_naming_it_or_restores_the_same() {
     if every_case() {
         let unreached: Vec<&&str> = KNOWN_FAILURES
             .iter()
+            .filter(|l| {
+                let (fixture, part) = known_failure_part(l);
+                fixture == name && parts.selects(part)
+            })
             .filter(|l| !known_reached.contains(**l))
             .collect();
         assert!(
@@ -1526,12 +1577,112 @@ fn every_edit_of_a_dump_text_part_is_refused_naming_it_or_restores_the_same() {
             "known failures never edited: {unreached:#?}"
         );
     }
-    let reached: Vec<_> = reached.iter().map(|(f, k)| (*f, k.as_str())).collect();
-    assert_eq!(
-        FIXTURE_CELLS.to_vec(),
-        reached,
-        "the cells each fixture reaches"
+    reached.into_iter().collect()
+}
+
+/// Assert `reached`, the kinds of stated cell an edit search of `fixture` edited, hold `default`,
+/// and under the profile `deep` also `deep`.
+#[track_caller]
+fn assert_cells(fixture: &str, reached: &[String], default: &[&str], deep: &[&str]) {
+    let deep = if every_case() { deep } else { &[] };
+    let missed: Vec<&&str> = default
+        .iter()
+        .chain(deep)
+        .filter(|kind| !reached.iter().any(|r| r == **kind))
+        .collect();
+    assert!(
+        missed.is_empty(),
+        "{fixture}: kinds of stated cell never edited: {missed:#?}"
     );
+}
+
+/// The kinds of stated cell of a first line the profile `deep` edits beside `DEFAULT_CELLS`; a first
+/// line holds no key and no text value to rekey, revalue or copy.
+const FIRSTS: &[&str] = &["Duplicate first", "Garble first", "SwapNext first"];
+
+/// Edit `ids` of a dump and of a dump whose log grants to a role, as [`edit_text_parts`] does. By
+/// default at least each kind of `DEFAULT_CELLS` the dump's `ids` states is edited, and under the
+/// profile `deep` also those of [`FIRSTS`]. The log of the dump of `FILE` determines the key of
+/// every row its `ids` holds, so that `ids` has no `Rekey data`, `Revalue row` or `Copy row`.
+#[test]
+fn a_text_edit_of_ids_is_refused_naming_it_or_restores_as_stated() {
+    let dumped = edit_text_parts(&dumped_fixture(), Parts::Ids);
+    let dumped_default = [
+        "Drop first",
+        "Drop row",
+        "Garble row",
+        "Rekey determined",
+        "SwapNext row",
+    ];
+    assert_cells("dumped", &dumped, &dumped_default, FIRSTS);
+    let granted = edit_text_parts(&granted_fixture(), Parts::Ids);
+    let granted_default = [
+        "Copy row",
+        "Drop first",
+        "Drop row",
+        "Garble row",
+        "Rekey data",
+        "Rekey determined",
+        "Revalue row",
+        "SwapNext row",
+    ];
+    assert_cells("granted", &granted, &granted_default, FIRSTS);
+}
+
+/// Edit each text part of a dump other than `ids` and its `data/` texts, the log and `generators`
+/// among them, as [`edit_text_parts`] does. By default at least each kind of `DEFAULT_CELLS` the
+/// parts state is edited, and under the profile `deep` also those of [`FIRSTS`].
+#[test]
+fn a_text_edit_of_a_part_other_than_ids_and_data_is_refused_naming_it_or_restores_the_same() {
+    let reached = edit_text_parts(&dumped_fixture(), Parts::Others);
+    assert_cells("dumped", &reached, &["Drop first", "Garble row"], FIRSTS);
+}
+
+/// Edit each `data/` text of a dump, which is for review and never read, as [`edit_text_parts`]
+/// does. By default only a duplicated row of each is edited, and under the profile `deep` every
+/// edit of a row and those of [`FIRSTS`].
+#[test]
+fn a_text_edit_of_a_data_part_restores_the_same() {
+    let reached = edit_text_parts(&dumped_fixture(), Parts::Data);
+    let deep = [
+        "Copy row",
+        "Drop first",
+        "Drop row",
+        "Garble row",
+        "Rekey row",
+        "Revalue row",
+        "SwapNext row",
+    ];
+    assert_cells(
+        "dumped",
+        &reached,
+        &["Duplicate row"],
+        &[FIRSTS, &deep].concat(),
+    );
+}
+
+/// Assert the fixture and part of each known failure is one a text edit search edits.
+#[test]
+fn every_known_failure_is_of_a_searched_part() {
+    let unsearched: Vec<&&str> = KNOWN_FAILURES
+        .iter()
+        .filter(|l| {
+            let (fixture, part) = known_failure_part(l);
+            !SEARCHES
+                .iter()
+                .any(|&(f, parts)| f == fixture && parts.selects(part))
+        })
+        .collect();
+    assert!(
+        unsearched.is_empty(),
+        "known failures no search edits: {unsearched:#?}"
+    );
+}
+
+/// Plant in a dump parts the schema has no relation for and a part of another constructor's rows.
+#[test]
+fn a_planted_part_is_refused_naming_it() {
+    let (files, _) = dump_only();
     let entry = |name: &str| {
         let (_, len) = parts(&files).into_iter().find(|(n, _)| n == name).unwrap();
         files[&format!("{DUMP}/{name}")][..len as usize].to_vec()
