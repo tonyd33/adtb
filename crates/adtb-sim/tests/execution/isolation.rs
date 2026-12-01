@@ -268,7 +268,7 @@ fn history(seed: u64) -> Searched {
 }
 
 #[test]
-fn no_seed_of_random_clients_with_crashes_shows_an_anomaly() {
+fn no_seed_of_random_clients_with_crashes_shows_an_anomaly_and_a_seed_replays_its_history() {
     let (mut crashed, mut committed, mut in_doubt, mut reads) = (0, 0, 0, 0);
     let floor = reads_lost_floor();
     let swept = sweep(SEEDS).end;
@@ -281,6 +281,9 @@ fn no_seed_of_random_clients_with_crashes_shows_an_anomaly() {
         );
         let s = history(seed);
         assert_eq!(Ok(vec![]), iso::check(&s.txns), "seed {seed}");
+        if seed == SEEDS.start {
+            assert_eq!(s, history(seed), "seed {seed} replayed");
+        }
         if seed < swept {
             crashed += s.crashed;
             committed += s
@@ -305,11 +308,6 @@ fn no_seed_of_random_clients_with_crashes_shows_an_anomaly() {
     assert_reached("a crashed process", crashed, share(SEEDS, 12));
     assert_reached("a commit", committed, share(SEEDS, 300));
     assert_reached("a crash interrupting a commit", in_doubt, share(SEEDS, 20));
-}
-
-#[test]
-fn a_seed_replays_the_same_history() {
-    assert_eq!(history(7), history(7));
 }
 
 /// Write out `e`'s log, then hold every later force of it. No record appended before the call

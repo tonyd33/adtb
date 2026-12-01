@@ -9,6 +9,7 @@ use adtb::{
 };
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::load;
+use adtb_testkit::profile::sweep;
 use adtb_testkit::refused_as;
 
 /// Run `body` over a new database of the declarations `src` in a simulation of `seed`, and
@@ -164,7 +165,7 @@ fn serial(
     report: &Val,
 ) {
     for order in ["abAB", "abBA", "aAbB", "baAB", "baBA", "bBaA"] {
-        for seed in 0..2 {
+        for seed in sweep(0..1) {
             let ([ta, tb], ra, rb, left) = with_engine(seed, src, |db| {
                 run(db, setup, &format!("{name}, seed {seed}: the setup"));
                 let (ids, ra, rb) = interleave(db, a, b, order);
@@ -281,7 +282,7 @@ fn deleting_a_referenced_row_reads_its_referrers_through_the_implied_index() {
                         select { id: accounts.key(10), owner: users.key(1) })
   insert notes { id: notes.key(10), about: users.key(3) }";
     for order in ["abAB", "abBA", "aAbB", "baAB", "baBA", "bBaA"] {
-        for seed in 0..2 {
+        for seed in sweep(0..1) {
             let (ra, rb, notes) = with_engine(seed, OWNED, |db| {
                 run(db, setup, &format!("seed {seed}: the setup"));
                 let (_, ra, rb) = interleave(db, a, b, order);

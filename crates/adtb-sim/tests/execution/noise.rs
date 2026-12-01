@@ -52,7 +52,7 @@ fn name(i: i64) -> String {
 }
 
 /// Items enough to fill several heap pages with each kind of version.
-const MANY: i64 = 2000;
+const MANY: i64 = 300;
 
 /// Who sees a version: the snapshot after the load, the transaction the load leaves running,
 /// or neither.

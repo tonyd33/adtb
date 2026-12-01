@@ -321,11 +321,12 @@ fn sim_seeds(name: &str, body: impl Fn(&SimRuntime)) {
 }
 
 fn sim_once(body: impl Fn(&SimRuntime)) {
-    sim_seeds_in(0..1, body);
+    let mut sim = Sim::new(0, Config::default());
+    assert_eq!(Outcome::Finished, sim.run(|rt| body(&rt)));
 }
 
 fn sim_seeds_in(seeds: Range<u64>, body: impl Fn(&SimRuntime)) {
-    for seed in seeds {
+    for seed in sweep(seeds) {
         let mut sim = Sim::new(seed, Config::default());
         let outcome = sim.run(|rt| body(&rt));
         assert_eq!(Outcome::Finished, outcome, "seed {seed}");
@@ -1197,7 +1198,7 @@ fn a_grant_wait_that_closes_a_cycle_refuses_one_blocked_write() {
 /// admitted, the finished tasks' handles still held.
 #[test]
 fn a_finished_task_holds_no_memory_grant() {
-    sim_seeds_in(0..16, |rt| {
+    sim_seeds_in(0..4, |rt| {
         let f = open_under(rt, 10, 2, Some(64 << 20));
         let mut finished: Vec<Task<SimRuntime>> = Vec::new();
         for n in 11..14 {

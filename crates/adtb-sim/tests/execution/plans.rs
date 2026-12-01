@@ -4,7 +4,7 @@ use std::time::Duration;
 use adtb::runtime::{AlignedBuf, Clock, Done, Faults, Io, IoError, Op, OpKind, Runtime, Threads};
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Planned, Sim};
 use adtb_testkit::common::{self, complete, open, run, sector, sleep, write};
-use adtb_testkit::profile::assert_reached;
+use adtb_testkit::profile::{assert_reached, deep, sweep};
 
 fn held_writes() -> Plan {
     Plan::new().rule(Match::kind(OpKind::Write), Action::Hold)
@@ -82,7 +82,7 @@ fn a_crash_takes_a_held_write_as_in_flight() {
         ..Config::default()
     };
     let (mut landed, mut lost) = (0, 0);
-    for seed in 0..16 {
+    for seed in 0..deep(16) {
         let mut sim = Sim::new(seed, config.clone());
         common::run_then_crash(
             &mut sim,
@@ -105,8 +105,12 @@ fn a_crash_takes_a_held_write_as_in_flight() {
             lost += 1;
         }
     }
-    assert_reached("a held write landing at the crash", landed, 1);
-    assert_reached("a held write lost at the crash", lost, 1);
+    assert_reached(
+        "a held write landing at the crash",
+        landed,
+        deep(2) as usize,
+    );
+    assert_reached("a held write lost at the crash", lost, deep(3) as usize);
 }
 
 #[test]
@@ -224,7 +228,7 @@ fn a_crash_lands_no_planned_write_still_queued() {
         latency: (Duration::from_millis(1), Duration::from_millis(1)),
         ..Config::default()
     };
-    for seed in 0..16 {
+    for seed in sweep(0..16) {
         let mut sim = Sim::new(seed, config.clone());
         run(&mut sim, |rt, io| {
             let (file, _) = open(rt, io, "f", true).unwrap();

@@ -16,7 +16,7 @@ use adtb_simkit::open;
 use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::process::finished;
-use adtb_testkit::profile::{assert_reached, every_case, share, sweep};
+use adtb_testkit::profile::{assert_reached, deep, every_case, sweep};
 
 const FILE: &str = "truncated_open.adt";
 const PAGE: usize = 8192;
@@ -221,23 +221,28 @@ fn a_write_to_a_zeroed_page_of_a_relation_is_refused() {
 }
 
 #[test]
-fn open_returns_on_a_file_cut_at_every_sector_of_its_first_pages() {
+fn open_returns_on_a_file_cut_at_sectors_across_each_of_its_first_pages() {
     let s = seeded();
+    let per_page = PAGE / SECTOR;
+    let cuts: Vec<usize> = (1..=4 * per_page)
+        .filter(|n| every_case() || [0, 1, per_page / 2, per_page - 1].contains(&(n % per_page)))
+        .collect();
     let mut opens = 0;
-    for sectors in sweep(1..65) {
-        let len = sectors as usize * SECTOR;
+    for sectors in &cuts {
+        let len = sectors * SECTOR;
         let what = format!("cut at {len} bytes");
         let got = opened(changed(&s.files, |f| DATA.cut(f, len)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
     }
-    assert_reached("a cut file that opened", opens, share(1..65, 30));
+    let floor = if every_case() { 28 } else { 7 };
+    assert_reached("a cut file that opened", opens, floor);
 }
 
 #[test]
 fn open_returns_on_a_file_cut_at_pages_across_it() {
     let s = seeded();
     let pages = s.files[FILE].len() / PAGE;
-    let lengths = sweep(0..64);
+    let lengths = 0..deep(64);
     let stride = pages.div_ceil(lengths.end as usize);
     let mut opens = 0;
     for i in lengths {
@@ -247,7 +252,7 @@ fn open_returns_on_a_file_cut_at_pages_across_it() {
         let got = opened(changed(&s.files, |f| DATA.cut(f, len)), 1);
         opens += usize::from(assert_nothing_silently_lost(&got[0], &what));
     }
-    assert_reached("a cut file that opened", opens, share(0..64, 32));
+    assert_reached("a cut file that opened", opens, deep(32) as usize);
 }
 
 #[test]

@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use adtb_sim::{Config, FindingKind, Ledger, Outcome, Sim, Violation, check};
 use adtb_sys::runtime::Faults;
+use adtb_testkit::profile::deep;
 use common::{Durability, commit_all, recover, run, sleep};
-use seeds::{share, sweep};
+use seeds::{assert_reached, share, sweep};
 
 fn sim(seed: u64, faults: Faults) -> Sim {
     Sim::new(
@@ -74,7 +75,7 @@ fn clean_run_reports_exactly_the_acknowledged_commits() {
 
 #[test]
 fn acknowledging_before_the_force_is_caught() {
-    let caught = (0..64).any(|seed| {
+    let caught = (0..deep(64)).any(|seed| {
         crash_and_check(seed, Durability::Unforced, Faults::none(512))
             .0
             .iter()
@@ -135,8 +136,8 @@ fn rotted_record_is_a_structure_finding() {
 
 #[test]
 fn in_doubt_commits_may_go_either_way() {
-    let (mut present, mut absent) = (false, false);
-    for seed in 0..64 {
+    let (mut present, mut absent) = (0, 0);
+    for seed in 0..deep(64) {
         let mut sim = sim(seed, Faults::none(512));
         let ledger = Ledger::new();
         sim.crash_at(sim.now() + Duration::from_millis(5));
@@ -154,10 +155,20 @@ fn in_doubt_commits_may_go_either_way() {
         let store = run(&mut sim, |rt, _| recover(rt));
         assert!(check(&ledger, &store).is_empty(), "seed {seed}");
         if store.ids.contains(&0) {
-            present = true;
+            present += 1;
         } else {
-            absent = true;
+            absent += 1;
         }
     }
-    assert!(present && absent);
+    let floor = |n| deep(n) as usize;
+    assert_reached(
+        "an in-doubt commit present after the crash",
+        present,
+        floor(14),
+    );
+    assert_reached(
+        "an in-doubt commit absent after the crash",
+        absent,
+        floor(15),
+    );
 }

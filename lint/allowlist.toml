@@ -114,12 +114,6 @@
 "crates/adtb-heap/src/heap/heap_tests.rs" = 2
 "crates/adtb-heap/src/heap/heap_threads_tests.rs" = 4
 "crates/adtb-lang/src/evolve_ids_tests.rs" = 1
-"crates/adtb-sim/tests/execution/checks.rs" = 2
-"crates/adtb-sim/tests/execution/constraints.rs" = 2
-"crates/adtb-sim/tests/execution/derived_index.rs" = 5
-"crates/adtb-sim/tests/execution/plans.rs" = 2
-"crates/adtb-sim/tests/execution/ssi.rs" = 9
-"crates/adtb-sim/tests/execution/tasks.rs" = 2
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 1
 "crates/adtb-sim/tests/maintenance/scrub.rs" = 1
 "crates/adtb-sim/tests/server/api.rs" = 9

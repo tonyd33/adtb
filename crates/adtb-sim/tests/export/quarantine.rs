@@ -1,6 +1,6 @@
 use adtb::testing::{Damage, Failed, Object, Pid, Plant, Quarantine, page::HEADER_LEN};
-use adtb_testkit::process;
 use adtb_testkit::scratch::Scratch;
+use adtb_testkit::{process, profile};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -2263,10 +2263,14 @@ fn a_commit_whose_record_of_the_retention_window_is_damaged_is_refused_naming_th
     });
 }
 
+/// The steps of the nap before another thread records damage, each its square times 40
+/// microseconds.
+const NAP_STEPS: [u64; 9] = [0, 10, 20, 30, 40, 45, 50, 55, 56];
+
 #[test]
 fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its_index() {
     let mut during = 0;
-    for step in [0u64, 10, 20, 30, 40, 45, 50, 55, 56] {
+    for step in profile::spread(&NAP_STEPS, profile::deep(3)) {
         let mut sim = Sim::new(0, Config::default());
         process::run(&mut sim, |rt| {
             let db = open_app(rt.clone());
@@ -2319,7 +2323,6 @@ fn damage_another_thread_records_on_a_page_the_commits_walk_reads_marks_only_its
             );
         });
     }
-    println!("{during} of 9 runs recorded the damage during the commit's walk");
     adtb_testkit::seeds::assert_reached("a record appended during the commit's walk", during, 1);
 }
 

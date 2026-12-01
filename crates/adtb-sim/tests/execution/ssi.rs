@@ -1,7 +1,8 @@
 use adtb_simkit::elle::{self, Elems, Kind, Reply, Req, Worker, simulate, simulate_with};
-use adtb_testkit::seeds;
+use adtb_testkit::{profile, seeds};
 use std::ops::Range;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use adtb::runtime::{Entropy, ThreadId, Threads};
@@ -34,7 +35,7 @@ fn outcome(history: &[iso::Txn], t: u64) -> Ended {
 #[test]
 fn every_scenario_runs_without_anomaly() {
     for scenario in SCENARIOS {
-        for seed in 0..4 {
+        for seed in sweep(0..2) {
             let history = simulate(seed, Box::new(|_, e| script(e, scenario.steps)));
             assert_eq!(
                 Ok(vec![]),
@@ -62,7 +63,7 @@ fn lost_update_by_appends_aborts_one_side() {
 }
 
 use Step::{Append, Begin, Commit, Read};
-use seeds::{share, sweep};
+use seeds::{assert_reached, share, sweep};
 
 /// Fekete, O'Neil and O'Neil's read-only anomaly over keys 1 (X) and 2 (Y): 2 reads both and
 /// appends to X; 1 appends to Y and commits; 3 reads both after 1 commits and before 2 does.
@@ -88,7 +89,7 @@ const FEKETE: &[Step] = &[
 
 #[test]
 fn feketes_read_only_anomaly_aborts_one_transaction() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let history = simulate(seed, Box::new(|_, e| script(e, FEKETE)));
         assert_eq!(Ok(vec![]), iso::check(&history), "seed {seed}");
         let ends = [1, 2, 3].map(|t| outcome(&history, t));
@@ -109,7 +110,7 @@ fn markers(elems: &Elems) -> Vec<(Position, Snapshot)> {
 
 #[test]
 fn a_deferrable_reader_waits_for_a_safe_snapshot_and_never_fails() {
-    for seed in 0..8 {
+    for seed in sweep(0..4) {
         let (ends, seen) = simulate(
             seed,
             Box::new(|rt, e| {
@@ -198,7 +199,7 @@ fn settle(rt: &SimRuntime, w: &Worker) -> Option<Reply> {
 
 #[test]
 fn an_insert_of_a_key_a_running_transaction_inserted_waits_and_fails_if_it_commits() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let (r, t2) = simulate(
             seed,
             Box::new(|rt, e| {
@@ -224,7 +225,7 @@ fn an_insert_of_a_key_a_running_transaction_inserted_waits_and_fails_if_it_commi
 
 #[test]
 fn an_insert_that_waited_proceeds_if_the_other_transaction_aborts() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let read = simulate(
             seed,
             Box::new(|rt, e| {
@@ -294,7 +295,7 @@ fn an_insert_of_a_key_committed_after_the_snapshot_fails() {
 
 #[test]
 fn two_inserts_waiting_on_each_other_abort_one() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let (r1, r2, t2) = simulate(
             seed,
             Box::new(|rt, e| {
@@ -344,7 +345,7 @@ fn increment(id: i64) -> Req {
 
 #[test]
 fn a_lost_update_fails_the_second_writer() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let (r, n, t2) = simulate(
             seed,
             Box::new(|rt, e| {
@@ -372,7 +373,7 @@ fn a_lost_update_fails_the_second_writer() {
 
 #[test]
 fn a_write_of_a_row_another_transaction_is_writing_waits_for_it() {
-    for seed in 0..4 {
+    for seed in sweep(0..2) {
         let (committed, aborted, n) = simulate(
             seed,
             Box::new(|rt, e| {
@@ -419,23 +420,29 @@ fn a_write_of_a_row_another_transaction_is_writing_waits_for_it() {
 
 const KEYS: i64 = 3;
 
-/// Clients running random transactions of reads and appends over a few keys. Returns the
-/// history and how many transactions the serializer still tracks after they end.
-fn random_history(
-    seed: u64,
-    options: &OpenOptions,
-    clients: usize,
-    per_client: usize,
-) -> (Vec<iso::Txn>, usize) {
+/// What clients running random transactions left.
+struct Random {
+    history: Vec<iso::Txn>,
+    /// The transactions the serializer still tracks after they end.
+    tracked: usize,
+    /// The transactions that held an index lock before they committed, which only a promotion
+    /// of their range locks takes.
+    promoted: usize,
+}
+
+/// Clients running random transactions of reads and appends over a few keys.
+fn random_history(seed: u64, options: &OpenOptions, clients: usize, per_client: usize) -> Random {
     simulate_with(
         seed,
         options,
         Box::new(move |rt, e| {
             let history = Arc::new(Mutex::new(Vec::new()));
             let next = Arc::new(Mutex::new(0_u64));
+            let promoted = Arc::new(AtomicUsize::new(0));
             let threads: Vec<ThreadId> = (0..clients)
                 .map(|_| {
                     let (e, history, next) = (e.clone(), history.clone(), next.clone());
+                    let promoted = promoted.clone();
                     let rt2 = rt.clone();
                     rt.spawn("client", move || {
                         for _ in 0..per_client {
@@ -444,7 +451,7 @@ fn random_history(
                                 *n += 1;
                                 *n
                             };
-                            let txn = random_txn(&e, &rt2, id);
+                            let txn = random_txn(&e, &rt2, id, &promoted);
                             history.lock().unwrap().push(txn);
                         }
                     })
@@ -459,12 +466,16 @@ fn random_history(
                 .collect();
             let mut history = std::mem::take(&mut *history.lock().unwrap());
             history.push(iso::Txn::new(0, Ended::Committed, ops));
-            (history, e.database().testing().tracked())
+            Random {
+                history,
+                tracked: e.database().testing().tracked(),
+                promoted: promoted.load(Ordering::Relaxed),
+            }
         }),
     )
 }
 
-fn random_txn(e: &Elems, rt: &SimRuntime, id: u64) -> iso::Txn {
+fn random_txn(e: &Elems, rt: &SimRuntime, id: u64, promoted: &AtomicUsize) -> iso::Txn {
     let kind = match rt.next_u64() % 10 {
         0 => Kind::Deferrable,
         1 => Kind::ReadOnly,
@@ -493,6 +504,10 @@ fn random_txn(e: &Elems, rt: &SimRuntime, id: u64) -> iso::Txn {
         }
     }
     rt.yield_now();
+    let locks = e.database().testing().locks(&tx);
+    if locks.iter().any(|l| l.starts_with("index ")) {
+        promoted.fetch_add(1, Ordering::Relaxed);
+    }
     let txn = tx.id();
     let outcome = match tx.commit(None) {
         Ok(_) => Ended::Committed,
@@ -510,7 +525,9 @@ fn every_committed_history_of_random_clients_is_serializable() {
     const SEEDS: Range<u64> = 0..24;
     let (mut committed, mut aborted) = (0, 0);
     for seed in sweep(SEEDS) {
-        let (history, tracked) = random_history(seed, &elle::options(), 4, 6);
+        let Random {
+            history, tracked, ..
+        } = random_history(seed, &elle::options(), 4, 6);
         assert_eq!(Ok(vec![]), iso::check(&history), "seed {seed}");
         assert_eq!(0, tracked, "seed {seed} left transactions tracked");
         for t in &history {
@@ -532,7 +549,7 @@ fn every_committed_history_of_random_clients_is_serializable() {
 
 #[test]
 fn a_seed_replays_the_same_history() {
-    let run = || random_history(5, &elle::options(), 4, 4).0;
+    let run = || random_history(5, &elle::options(), 4, 4).history;
     assert_eq!(run(), run());
 }
 
@@ -547,10 +564,14 @@ fn histories_stay_serializable_when_every_lock_promotes() {
         }),
         ..elle::options()
     };
-    for seed in 0..12 {
-        let (history, _) = random_history(seed, &options, 4, 6);
-        assert_eq!(Ok(vec![]), iso::check(&history), "seed {seed}");
+    let mut promoted = 0;
+    for seed in 0..profile::deep(4) {
+        let r = random_history(seed, &options, 4, 6);
+        assert_eq!(Ok(vec![]), iso::check(&r.history), "seed {seed}");
+        promoted += r.promoted;
     }
+    let floor = profile::deep(20) as usize;
+    assert_reached("a transaction holding a promoted lock", promoted, floor);
 }
 
 #[test]

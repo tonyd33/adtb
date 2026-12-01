@@ -5,6 +5,7 @@
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_testkit::process::{once, run};
+use adtb_testkit::profile::{assert_reached, sweep};
 
 use std::sync::{Arc, Mutex};
 
@@ -80,7 +81,7 @@ fn by_ref(db: &Database<SimRuntime>, r: &str) -> Vec<String> {
 
 #[test]
 fn an_expression_index_finds_every_row_whose_expression_equals_the_value() {
-    for seed in SEEDS {
+    for seed in sweep(SEEDS) {
         once(seed, |rt| {
             let db = open::opened(
                 &rt,
@@ -266,6 +267,7 @@ fn expression_and_path_indexes_hold_every_committed_row_after_a_crash() {
         std::mem::forget(db);
     });
     let recording = sim.recording();
+    let mut kept = [0; 4];
     for at in 0..=recording.len() {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
         let mut sim = Sim::with_files(seed + at as u64, Config::default(), files);
@@ -277,6 +279,7 @@ fn expression_and_path_indexes_hold_every_committed_row_after_a_crash() {
                 &options(2),
             );
             let held = query(&db, EMAILS);
+            kept[held.len()] += 1;
             for (i, e) in ["Ann@X", "bo@x", "cy@x"].into_iter().enumerate() {
                 let quoted = format!("{e:?}");
                 let r = format!("r{i}");
@@ -300,11 +303,14 @@ fn expression_and_path_indexes_hold_every_committed_row_after_a_crash() {
             db.close().expect("close");
         });
     }
+    assert_reached("a crash image holding every committed row", kept[3], 1);
+    let missing = kept[..3].iter().sum();
+    assert_reached("a crash image missing a committed row", missing, 8);
 }
 
 #[test]
 fn a_writer_of_a_path_unique_value_committed_after_its_snapshot_fails_to_serialize() {
-    for seed in SEEDS {
+    for seed in sweep(SEEDS) {
         once(seed, |rt| {
             let db = open::opened(
                 &rt,
@@ -331,7 +337,7 @@ fn a_writer_of_a_path_unique_value_committed_after_its_snapshot_fails_to_seriali
 
 #[test]
 fn an_upsert_on_a_path_unique_against_a_row_committed_after_its_snapshot_fails_to_serialize() {
-    for seed in SEEDS {
+    for seed in sweep(SEEDS) {
         once(seed, |rt| {
             let db = open::opened(
                 &rt,
@@ -368,7 +374,7 @@ fn an_upsert_on_a_path_unique_against_a_row_committed_after_its_snapshot_fails_t
 
 #[test]
 fn a_writer_of_a_path_unique_value_another_is_writing_waits_and_fails_if_it_commits() {
-    for seed in SEEDS {
+    for seed in sweep(SEEDS) {
         once(seed, |rt| {
             let db = open::opened(
                 &rt,
@@ -417,7 +423,7 @@ fn a_writer_of_a_path_unique_value_another_is_writing_waits_and_fails_if_it_comm
 
 #[test]
 fn a_writer_of_a_path_unique_value_another_is_writing_proceeds_if_it_aborts() {
-    for seed in SEEDS {
+    for seed in sweep(SEEDS) {
         once(seed, |rt| {
             let db = open::opened(
                 &rt,

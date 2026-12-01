@@ -2,16 +2,14 @@
 //! and each stored reference to it, with its values under the new names.
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 use adtb::Log;
 use adtb_sim::{Config, Sim};
 use adtb_simkit::api;
 use adtb_simkit::open;
+use adtb_testkit::entropy;
 use adtb_testkit::process;
-use adtb_testkit::{entropy, seeds};
-
-const SEEDS: Range<u64> = 0..3;
+use adtb_testkit::profile::{assert_reached, deep};
 
 /// The key field names, in sorted order.
 const NAMES: [&str; 4] = ["c", "f", "i", "l"];
@@ -128,11 +126,10 @@ fn renamed(seed: u64, types: &[&str], files: &Files, at: usize, to: &str) {
 
 #[test]
 fn a_rename_of_a_composite_key_field_keeps_every_stored_row_and_reference() {
-    let (mut reordered, mut kept, mut same_types) = (0, 0, 0);
+    let (mut other_types, mut same_types) = (0, 0);
     let same = ["Text", "Text"];
-    renamed(SEEDS.end, &same, &stored(SEEDS.end, &same), 0, GAPS[2]);
-    same_types += 1;
-    for seed in seeds::sweep(SEEDS) {
+    renamed(0, &same, &stored(0, &same), 0, GAPS[2]);
+    for seed in 0..deep(1) {
         let types: Vec<&str> = process::once(seed, |rt| {
             let len = 2 + entropy::below(&rt, 3);
             (0..len)
@@ -141,21 +138,24 @@ fn a_rename_of_a_composite_key_field_keeps_every_stored_row_and_reference() {
         });
         let files = stored(seed, &types);
         renamed(seed, &types, &files, 0, GAPS[0]);
-        kept += 1;
         for at in 0..types.len() {
             for gap in (0..=types.len()).filter(|&j| j != at && j != at + 1) {
                 renamed(seed, &types, &files, at, GAPS[gap]);
-                reordered += 1;
                 let mut moved = types.clone();
                 let ty = moved.remove(at);
                 moved.insert(if gap < at { gap } else { gap - 1 }, ty);
                 if moved == types {
                     same_types += 1;
+                } else {
+                    other_types += 1;
                 }
             }
         }
     }
-    seeds::assert_reached("a rename that keeps the key's order", kept, 1);
-    seeds::assert_reached("a rename that reorders the key", reordered, 1);
-    seeds::assert_reached("a reorder that keeps the key's field types", same_types, 1);
+    assert_reached(
+        "a reorder that changes the key's field types",
+        other_types,
+        4,
+    );
+    assert_reached("a reorder that keeps the key's field types", same_types, 2);
 }
