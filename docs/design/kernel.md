@@ -229,6 +229,12 @@ Preconditions:
 - Every user aggregate the program of `compiled` declares has its
   init, step, merge and finish checked; `of` panics on one it follows
   that has not.
+- A `Source::branch` source is the arm of a `match` a function of one
+  row begins with, directly or under a `let` binding its row to another
+  variable, with the `match`'s scrutinee that row; `branch` returns
+  `None` for any other shape and its caller reads the whole function.
+- The checker keeps the one-arm `match` of a settled pattern only on a
+  scrutinee it can copy; nothing checks it.
 
 Postconditions:
 
@@ -256,7 +262,12 @@ Postconditions:
   value that becomes part of its parent's value (a branch of an `if`
   or a `match`, the body of a `let`, `let!`, `for`, `fix`, `at`, block,
   transaction or lambda, the operand of `Singleton`, `Restrict`, `Only`
-  and `Try`) is used whole when its parent's value is. Each operand of
+  and `Try`) is used whole when its parent's value is. The body of a
+  `for`, or of the innermost of a chain of `for`s each the body of the
+  one before, is used whole when an element it yields can be other than
+  the value of a variable the chain binds: the `for` merges its
+  iterations' elements by comparing them whole, and rows of one
+  relation a generator binds are distinct by key. Each operand of
   a `Union`, and so each element of a set literal of two or more
   elements, is used whole whatever its parent: removing duplicates
   compares values whole. The root of each body read is used whole.
@@ -271,7 +282,14 @@ Postconditions:
   the term builds whose value decides nothing, where the choice is of
   that field's value and the use is `value`; `distinguishes` when such
   a choice can go more than one way, every one but a `match` whose arms
-  all have one body. A field a `let` binds to a variable that no
+  all have one body. A value used whole where it decides, such as a
+  row compared whole in an `if` condition or passed whole to a function
+  there, decides by every field of each declared type `rows` gets from
+  it. An argument of a call of a function decides as the function's body
+  decides by the parameter it binds, the input of a user aggregate as
+  its step, merge and finish decide by any of their parameters, and the
+  argument a function value is applied to decides whole. A field a
+  `let` binds to a variable that no
   occurrence uses is held with no use set: the check that enables a
   constructor counts it read, and grant carry does not. An access reads the field in each
   constructor its base's type admits. A field `with`
@@ -283,7 +301,10 @@ Postconditions:
   the access reads through, each reference a dereference follows
   included, at each of its occurrences; the binding itself is no use,
   so `match v.w | ...`, which binds `v.w` before its `case`, decides
-  `w`. Any other value a `let` binds is used as the `let` is.
+  `w`. Any other value a `let` binds is bound, a field it reads held
+  with no use set, and is used again at each occurrence of the variable
+  as that occurrence is, so a `match` on a value the term builds decides
+  by the fields the value reads.
   The checker keeps the `match` of a pattern naming every constructor
   of a field's type where the match is settled, so the field is read.
 - `reached` holds each relation the term ranges over or reads a

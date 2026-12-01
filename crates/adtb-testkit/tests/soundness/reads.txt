@@ -1,0 +1,25 @@
+# Queries over the fuzz schema whose reads the read set once missed, judged on every run.
+# A `for` selecting a row other than its own variable merges rows whole.
+from v1 in items select count(0 for v2 in (from v3 in items select v1))
+from v1 in items select (exists v2 in (from v3 in items select v1) where true)
+# A row compared whole where it decides decides by every field.
+from v1 in items where (v1 == v1) select 0
+from v1 in items where (exists v2 in [v1, v1] where true) select 0
+# A row reaching a function whole where it decides decides by the fields the function reads.
+from v1 in items where (label(v1.status) == "x") select 0
+# A match on a value the query builds decides by the fields the value reads.
+from v1 in items select (match as_opt(Some { value: v1.n }) | None -> 0 | Some v2 -> 1)
+# A parameter that decides decides by the fields its argument reads, through a call, a function
+# value and a user aggregate.
+from v1 in items select label(v1.status)
+from v1 in items select on(fn s -> match s | Draft -> "d" | Sent _ -> "s" | Paid p -> p.by, v1.status)
+from v1 in items select drafts(v2.status for v2 in items where v2.n > v1.n)
+# A `for` over several generators yielding one of their variables merges no rows.
+count(0 for b in (from c in items, d in items select c))
+count(0 for b in (from c in items, d in items select d))
+# Rows read through a reference, a constructor set and a group.
+from t in tags where t.item.n > 1 select t.item.name
+from t in tags.Small select t.size
+from t in items group t by t.status into g select { key: g.key, n: count(0 for m in g) }
+# A row compared whole inside a field argument of a product the query builds decides nothing.
+from v1 in items select { a: if v1 == v1 then 1 else 0 }

@@ -52,7 +52,7 @@ fn migration() -> String {
     for line in SCHEMA.lines() {
         if let Some(rest) = line.strip_prefix("module ") {
             out.push_str(&format!("module {rest}\nadd module {rest}\n"));
-        } else if line.starts_with("fn ") {
+        } else if line.starts_with("fn ") || line.starts_with("aggregate ") {
             out.push_str(&format!("define {line}\n"));
         } else if !line.is_empty() {
             out.push_str(&format!("add {line}\n"));

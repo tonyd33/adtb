@@ -1,0 +1,19 @@
+# A value constructor's enable applies beside a live bundle pinned before it that selects, in a `for`
+# over two generators, a row one of them binds: rows of one relation are distinct by key, so no
+# merge compares them whole.
+seed 62
+use states
+log
+  module auth
+  add constructor Provider.Okta
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> I64 = count(0 for b in (from c in accounts, d in accounts select c))
+reopen
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import auth
+  query q () -> I64 = count(0 for b in (from c in accounts, d in accounts select c))
+migrate
+  module auth
+  enable Provider.Okta

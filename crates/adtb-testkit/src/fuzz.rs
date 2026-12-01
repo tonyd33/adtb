@@ -30,6 +30,8 @@ fn twice (x: I64) -> I64 = x * 2
 fn label (s: Status) -> Text = match s | Draft -> "draft" | Sent _ -> "sent" | Paid p -> p.by
 fn as_status (s: Status) -> Status = s
 fn as_opt (o: Option I64) -> Option I64 = o
+fn on (f: Status -> Text, s: Status) -> Text = f(s)
+aggregate drafts (s: Status) -> I64 = state { n: I64 } init { n: 0 } step (st, s) -> match s | Draft -> { n: st.n + 1 } | Sent _ -> st | Paid _ -> st merge (a, b) -> { n: a.n + b.n } finish st -> st.n
 "#;
 
 /// Which front-end entry points a case drives.
@@ -315,6 +317,9 @@ struct Gen<'w> {
     next: usize,
     /// Whether the expression is ad hoc text, where anonymous sums may be written.
     adhoc: bool,
+    /// Whether the expression also selects, compares, merges and ranges over rows, and matches
+    /// values it builds.
+    reads: bool,
 }
 
 impl Gen<'_> {
@@ -389,6 +394,7 @@ impl Gen<'_> {
                 1 => format!("as_opt(Some {{ value: {} }})", self.expr(rng, &G::Int, d)),
                 _ => self.conditional(rng, g, d),
             },
+            G::Row(_) if self.reads => self.row(rng, g, d),
             G::Row(_) => self.leaf(rng, g),
             G::Set(elem) => self.set(rng, elem, d),
         }
@@ -435,6 +441,9 @@ impl Gen<'_> {
     }
 
     fn int(&mut self, rng: &mut Rng, d: u32) -> String {
+        if self.reads && rng.below(2) == 0 {
+            return self.read_int(rng, d);
+        }
         match rng.below(12) {
             0..=2 => format!(
                 "({} {} {})",
@@ -498,6 +507,9 @@ impl Gen<'_> {
     }
 
     fn boolean(&mut self, rng: &mut Rng, d: u32) -> String {
+        if self.reads && rng.below(3) == 0 {
+            return self.read_bool(rng, d);
+        }
         match rng.below(8) {
             0 | 1 => format!(
                 "({} {} {})",
@@ -560,7 +572,11 @@ impl Gen<'_> {
     }
 
     fn set(&mut self, rng: &mut Rng, elem: &G, d: u32) -> String {
-        match rng.below(4) {
+        let draw = match rng.below(4) {
+            3 if self.reads && matches!(elem, G::Row(_)) => 1,
+            n => n,
+        };
+        match draw {
             0 => format!(
                 "[{}]",
                 (0..=rng.below(3))
@@ -580,6 +596,12 @@ impl Gen<'_> {
     fn comprehension(&mut self, rng: &mut Rng, elem: &G, d: u32) -> String {
         let (rel, y) = (self.rel(rng), self.fresh());
         let r = self.rel_index(&rel);
+        let rel = if self.reads && rng.below(4) == 0 {
+            let other = self.expr(rng, &G::Set(Box::new(G::Row(r))), d);
+            format!("({rel} union {other})")
+        } else {
+            rel
+        };
         self.with(&y, G::Row(r), |s| {
             let filter = if rng.below(2) == 0 {
                 format!(" where {}", s.expr(rng, &G::Bool, d))
@@ -589,6 +611,118 @@ impl Gen<'_> {
             let select = s.expr(rng, elem, d);
             format!("(from {y} in {rel}{filter} select {select})")
         })
+    }
+}
+
+impl Gen<'_> {
+    /// Returns an expression of row type `g`.
+    fn row(&mut self, rng: &mut Rng, g: &G, d: u32) -> String {
+        match rng.below(4) {
+            0 => self.leaf(rng, g),
+            1 => self.conditional(rng, g, d),
+            2 => self.on_option(rng, g, d),
+            _ => {
+                let s = self.expr(rng, &G::Status, d);
+                let arms: Vec<String> = ["Draft", "Sent _", "Paid _"]
+                    .iter()
+                    .map(|p| format!("{p} -> {}", self.expr(rng, g, d)))
+                    .collect();
+                format!("(match {s} | {})", arms.join(" | "))
+            }
+        }
+    }
+
+    /// Returns a `match` of type `g` on an option the expression builds, whose arms differ.
+    fn on_option(&mut self, rng: &mut Rng, g: &G, d: u32) -> String {
+        let value = self.expr(rng, &G::Int, d);
+        let (none, some) = (self.expr(rng, g, d), self.expr(rng, g, d));
+        format!("(match as_opt(Some {{ value: {value} }}) | None -> {none} | Some _ -> {some})")
+    }
+
+    /// Returns an integer that reads a row whole or in part, through a reference, a constructor
+    /// set, a group, a function value or a user aggregate, or matches a value it builds.
+    fn read_int(&mut self, rng: &mut Rng, d: u32) -> String {
+        let row = G::Row(0);
+        match rng.below(18) {
+            0 => self.on_option(rng, &G::Int, d),
+            1 => {
+                let (y, rows) = (self.fresh(), G::Set(Box::new(row)));
+                let (a, b) = (self.expr(rng, &rows, d), self.expr(rng, &rows, d));
+                format!("count(0 for {y} in ({a} union {b}))")
+            }
+            4 | 10 | 15 => {
+                let (t, n) = (self.fresh(), self.expr(rng, &G::Int, d));
+                let read = rng.pick(&["n", "status", "name"]);
+                let test = match *read {
+                    "n" => format!("{t}.item.n > {n}"),
+                    "status" => format!("label({t}.item.status) == \"sent\""),
+                    _ => format!("scalar_len({t}.item.name) == {n}"),
+                };
+                format!("count(0 for {t} in tags where {test})")
+            }
+            5 | 11 | 16 => {
+                let t = self.fresh();
+                if rng.below(2) == 0 {
+                    let n = self.expr(rng, &G::Int, d);
+                    format!("sum(({t}.size + {n}) for {t} in tags.Small)")
+                } else {
+                    let label = self.expr(rng, &G::Text, d);
+                    format!("count(0 for {t} in tags.Large where {t}.label == {label})")
+                }
+            }
+            6 | 8 | 17 => {
+                let (t, g, k, m) = (self.fresh(), self.fresh(), self.fresh(), self.fresh());
+                let by = self.with(&t, row.clone(), |s| match rng.below(4) {
+                    0 => s.expr(rng, &G::Int, d),
+                    1 => s.expr(rng, &G::Status, d),
+                    2 => s.expr(rng, &G::Text, d),
+                    _ => s.expr(rng, &row, d),
+                });
+                format!(
+                    "count(0 for {k} in (from {t} in items group {t} by {by} into {g} select {{ key: {g}.key, n: count(0 for {m} in {g}) }}))"
+                )
+            }
+            12..=14 => {
+                let (t, o, none) = (self.fresh(), self.fresh(), self.expr(rng, &G::Int, d));
+                let s = self.with(&t, row.clone(), |s| s.expr(rng, &G::Status, d));
+                format!(
+                    "(match drafts({s} for {t} in items) | None -> {none} | Some {o} -> {o}.value)"
+                )
+            }
+            7 | 9 => {
+                let (x, p) = (self.fresh(), self.fresh());
+                let status = self.expr(rng, &G::Status, d);
+                let (a, b) = (self.expr(rng, &G::Text, d), self.expr(rng, &G::Text, d));
+                format!(
+                    "scalar_len(on(fn {x} -> match {x} | Draft -> {a} | Sent _ -> {b} | Paid {p} -> {p}.by, {status}))"
+                )
+            }
+            2 => format!(
+                "{{ a: {}, b: {} }}.b",
+                self.expr(rng, &row, d),
+                self.expr(rng, &G::Int, d)
+            ),
+            _ => format!("({}).n", self.expr(rng, &row, d)),
+        }
+    }
+
+    /// Returns a boolean that compares rows whole, ranges over rows or matches a value it builds.
+    fn read_bool(&mut self, rng: &mut Rng, d: u32) -> String {
+        let row = G::Row(0);
+        match rng.below(4) {
+            0 => self.on_option(rng, &G::Bool, d),
+            3 => {
+                let (y, rows) = (self.fresh(), self.expr(rng, &G::Set(Box::new(row)), d));
+                let filter = self.with(&y, G::Row(0), |s| s.expr(rng, &G::Bool, d));
+                format!("(exists {y} in {rows} where {filter})")
+            }
+            n => format!(
+                "({} {} {})",
+                self.expr(rng, &row, d),
+                if n == 1 { "==" } else { "!=" },
+                self.expr(rng, &row, d)
+            ),
+        }
     }
 }
 
@@ -671,6 +805,7 @@ pub fn long_case(seed: u64) -> Case {
         env: Vec::new(),
         next: 0,
         adhoc: true,
+        reads: false,
     };
     Case {
         kind: Kind::Adhoc,
@@ -692,6 +827,7 @@ fn adhoc(rng: &mut Rng) -> String {
         env: Vec::new(),
         next: 0,
         adhoc: true,
+        reads: false,
     };
     let depth = 1 + rng.below(4) as u32;
     match rng.below(12) {
@@ -759,6 +895,27 @@ fn adhoc(rng: &mut Rng) -> String {
     }
 }
 
+/// Returns the query over [`SCHEMA`] of `seed`, drawn to read rows and fields in every way a read
+/// set judges: rows selected, compared, merged and ranged over, and values matched that the
+/// query builds.
+pub fn reads_text(seed: u64) -> String {
+    let rng = &mut Rng::new(seed);
+    let world = World::fixed();
+    let mut g = Gen {
+        world: &world,
+        env: Vec::new(),
+        next: 0,
+        adhoc: true,
+        reads: true,
+    };
+    let depth = 1 + rng.below(4) as u32;
+    let t = rng
+        .pick(&[G::Int, G::Text, G::Bool, G::Status, G::OptInt, G::Row(0)])
+        .clone();
+    let q = g.comprehension(rng, &t, depth);
+    q[1..q.len() - 1].to_string()
+}
+
 /// Returns the schema file of `seed`, unmutated.
 pub fn schema_file(seed: u64) -> String {
     schema_text(&mut Rng::new(seed))
@@ -813,6 +970,7 @@ fn schema_text(rng: &mut Rng) -> String {
         env: Vec::new(),
         next: 0,
         adhoc: false,
+        reads: false,
     };
     for k in 0..rng.below(3) {
         let ret = scalar(rng);

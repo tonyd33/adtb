@@ -1,5 +1,6 @@
 //! Evaluate kernel terms over a database of constructor relations.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty, TypeId};
 
 use crate::big::Big;
 use crate::num::{digits38, in_range};
+use crate::observe::{Observe, Whole};
 use crate::prim;
 use crate::stmt::{Rejection, Stage, Stmt};
 use crate::unicode::Compiled;
@@ -216,6 +218,22 @@ impl std::fmt::Debug for Measure<'_> {
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a>(pub(crate) &'a dyn Files);
 
+/// An observer, with the elements the generators of a `for` bound before the one under way.
+#[derive(Clone, Copy)]
+pub(crate) struct Observer<'a> {
+    observe: &'a dyn Observe,
+    generators: &'a RefCell<Vec<Value>>,
+}
+
+/// Tells an observer that a parameter is bound.
+type Bind = fn(&dyn Observe, &Terms, Var);
+
+impl std::fmt::Debug for Observer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Observer")
+    }
+}
+
 impl std::fmt::Debug for Source<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Source")
@@ -319,6 +337,7 @@ impl<'a> Interpreter<'a> {
             it: self,
             query: terms,
             stmt: None,
+            observer: None,
         };
         let env = params
             .iter()
@@ -333,6 +352,29 @@ impl<'a> Interpreter<'a> {
             it: self,
             query: terms,
             stmt: None,
+            observer: None,
+        };
+        let f = run.eval(&run.here(Arena::Query), t, &Env::default())?;
+        run.apply_all(f, args)
+    }
+
+    /// Apply term `t` to `args` as [`Interpreter::apply`] does, telling `observer` each step.
+    pub fn apply_observed(
+        &self,
+        terms: &Terms,
+        t: Tm,
+        args: Vec<Value>,
+        observer: &dyn Observe,
+    ) -> R<Value> {
+        let generators = RefCell::default();
+        let run = Run {
+            it: self,
+            query: terms,
+            stmt: None,
+            observer: Some(Observer {
+                observe: observer,
+                generators: &generators,
+            }),
         };
         let f = run.eval(&run.here(Arena::Query), t, &Env::default())?;
         run.apply_all(f, args)
@@ -343,6 +385,7 @@ impl<'a> Interpreter<'a> {
             it: self,
             query: &self.program.terms,
             stmt: None,
+            observer: None,
         };
         run.call(f, Rc::from(Vec::new()), args)
     }
@@ -413,6 +456,20 @@ pub(crate) struct Run<'r, 'a> {
     pub(crate) it: &'r Interpreter<'a>,
     pub(crate) query: &'r Terms,
     pub(crate) stmt: Option<&'r Stmt>,
+    observer: Option<Observer<'r>>,
+}
+
+impl<'r, 'a> Run<'r, 'a> {
+    /// Returns a run of `query` by `it`, inside statement `stmt` when there is one, with no
+    /// observer.
+    pub(crate) fn new(it: &'r Interpreter<'a>, query: &'r Terms, stmt: Option<&'r Stmt>) -> Self {
+        Run {
+            it,
+            query,
+            stmt,
+            observer: None,
+        }
+    }
 }
 
 fn int(v: &Value) -> R<i64> {
@@ -521,11 +578,12 @@ impl Run<'_, '_> {
         };
         let mut state = self.eval(&h, parts.init, &Env::default())?;
         let step = self.eval(&h, parts.step, &Env::default())?;
+        let accumulator: Bind = |o, terms, v| o.accumulator(terms, v);
         for m in ms {
-            state = self.apply_all(step.clone(), vec![state, m])?;
+            state = self.apply_each(step.clone(), vec![state, m], accumulator)?;
         }
         let finish = self.eval(&h, parts.finish, &Env::default())?;
-        let v = self.apply(finish, state)?;
+        let v = self.apply_each(finish, vec![state], accumulator)?;
         Ok(if direct { v } else { Value::some(v) })
     }
 
@@ -541,35 +599,114 @@ impl Run<'_, '_> {
             targs,
         };
         let g = self.eval(&h, tm, &Env::default())?;
-        self.apply_all(g, args)
+        if args.is_empty() {
+            return self.apply(g, Value::unit());
+        }
+        self.apply_each(g, args, |o, terms, v| o.parameter(terms, v))
+    }
+
+    /// Apply `f` to each of `args` in turn, telling the observer each parameter bound by `bind`.
+    fn apply_each(&self, f: Value, args: Vec<Value>, bind: Bind) -> R<Value> {
+        args.into_iter().try_fold(f, |g, a| {
+            if let Value::Fn(c) = &g {
+                self.note(|o| bind(o, self.terms(c.here.arena), c.var));
+            }
+            self.apply(g, a)
+        })
+    }
+
+    /// Returns the set `for` term `t` yields under `env`, telling `observer` each step. Unless its
+    /// body is a `for`, tell it that it merged rows when two iterations yield and one yields an
+    /// element other than each its generators bound: its own and those of the `for`s it is the
+    /// body of, each the body of the one before.
+    fn for_observed(&self, h: &Here, t: Tm, env: &Env, observer: Observer) -> R<Value> {
+        let Kind::For(x, src, body) = self.terms(h.arena).kind(t) else {
+            return internal("an observed `for` is a `for`");
+        };
+        let outer = observer.generators.take();
+        let source = self.set(h, *src, env)?;
+        self.note(|o| o.bound(self.terms(h.arena), *x));
+        let nested = matches!(self.terms(h.arena).kind(*body), Kind::For(..));
+        let (mut out, mut other, mut yielding) = (BTreeSet::new(), false, 0);
+        for v in source {
+            if nested {
+                let mut bound = outer.clone();
+                bound.push(v.clone());
+                *observer.generators.borrow_mut() = bound;
+            }
+            let ys = self.set(h, *body, &env.bind(*x, v.clone()))?;
+            other |= !nested && ys.iter().any(|y| *y != v && !outer.contains(y));
+            yielding += usize::from(!ys.is_empty());
+            out.extend(ys);
+        }
+        if other && yielding > 1 {
+            self.note(|o| o.whole(&self.ty(h, t), Whole::Select));
+        }
+        Ok(Value::Set(out))
+    }
+
+    /// Tell the observer, when there is one, what `note` tells it.
+    fn note(&self, note: impl FnOnce(&dyn Observe)) {
+        if let Some(o) = self.observer {
+            note(o.observe);
+        }
     }
 
     /// Returns the value of term `t` under `env`. Follow the taken branch of each `case`, `if`
     /// and `let` in a loop: the stack grows only with the nesting of other terms.
     pub(crate) fn eval(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
+        let terms = self.terms(h.arena);
+        let root = t;
+        self.note(|o| o.enter(terms, root));
         let (mut t, mut env) = (t, env.clone());
-        loop {
-            t = match self.terms(h.arena).kind(t) {
+        let v = loop {
+            t = match terms.kind(t) {
                 Kind::Case { scrutinee, arms } => {
-                    let v = self.eval(h, *scrutinee, &env)?;
-                    let (x, body) = case_arm(arms, &v)?;
+                    let v = match self.eval(h, *scrutinee, &env) {
+                        Ok(v) => v,
+                        Err(e) => break Err(e),
+                    };
+                    self.note(|o| o.chose(terms, t));
+                    let (x, body) = match case_arm(arms, &v) {
+                        Ok(a) => a,
+                        Err(e) => break Err(e),
+                    };
+                    self.note(|o| o.bound(terms, x));
                     env = env.bind(x, v);
                     body
                 }
                 Kind::If(c, a, b) => {
-                    if bool_of(&self.eval(h, *c, &env)?)? {
-                        *a
-                    } else {
-                        *b
+                    let v = match self.eval(h, *c, &env) {
+                        Ok(v) => v,
+                        Err(e) => break Err(e),
+                    };
+                    self.note(|o| o.chose(terms, t));
+                    match bool_of(&v) {
+                        Ok(true) => *a,
+                        Ok(false) => *b,
+                        Err(e) => break Err(e),
                     }
                 }
                 Kind::Let(x, e, b) => {
-                    let v = self.eval(h, *e, &env)?;
+                    let v = match self.eval(h, *e, &env) {
+                        Ok(v) => v,
+                        Err(e) => break Err(e),
+                    };
+                    self.note(|o| o.bound(terms, *x));
                     env = env.bind(*x, v);
                     *b
                 }
-                _ => return self.step(h, t, &env),
+                _ => break self.step(h, t, &env),
             };
+        };
+        self.note(|o| o.leave(terms, root));
+        v
+    }
+
+    /// Tell the observer the declared types of each operand of `args` it looks at whole.
+    fn operands(&self, h: &Here, args: &[Tm]) {
+        for a in args {
+            self.note(|o| o.whole(&self.ty(h, *a), Whole::Operand));
         }
     }
 
@@ -585,6 +722,7 @@ impl Run<'_, '_> {
             Kind::Const(c) => constant(c, &self.ty(h, t)),
             Kind::Prim(p, args) => {
                 let vs = self.eval_all(h, args, env)?;
+                self.operands(h, args);
                 let tys: Vec<Ty> = args.iter().map(|a| self.ty(h, *a)).collect();
                 prim::apply(it, p.clone(), vs, &self.ty(h, t), &tys)
             }
@@ -597,6 +735,7 @@ impl Run<'_, '_> {
             }
             Kind::Field(x, name) => {
                 let v = self.eval(h, *x, env)?;
+                self.note(|o| o.field(terms, t, &self.ty(h, *x), v.tag()));
                 match v.field(name) {
                     Some(f) => Ok(f.clone()),
                     None => internal(format!("{v:?} has no field `{name}`")),
@@ -631,6 +770,9 @@ impl Run<'_, '_> {
             Kind::App(f, a) => {
                 let g = self.eval(h, *f, env)?;
                 let x = self.eval(h, *a, env)?;
+                if let Value::Fn(c) = &g {
+                    self.note(|o| o.bound(self.terms(c.here.arena), c.var));
+                }
                 self.apply(g, x)
             }
             Kind::Call {
@@ -639,7 +781,11 @@ impl Run<'_, '_> {
                 args,
                 ..
             } => {
-                let vs = self.eval_all(h, args, env)?;
+                let mut vs = Vec::with_capacity(args.len());
+                for a in args {
+                    vs.push(self.eval(h, *a, env)?);
+                    self.note(|o| o.argument());
+                }
                 let targs: Vec<Ty> = type_args.iter().map(|a| a.subst(&h.targs)).collect();
                 self.call(*func, Rc::from(targs), vs)
             }
@@ -716,16 +862,23 @@ impl Run<'_, '_> {
             Kind::Singleton(x) => Ok(Value::set([self.eval(h, *x, env)?])),
             Kind::Union(a, b) => {
                 let mut x = self.set(h, *a, env)?;
-                x.extend(self.set(h, *b, env)?);
+                let y = self.set(h, *b, env)?;
+                if !x.is_empty() && !y.is_empty() {
+                    self.note(|o| o.whole(&self.ty(h, t), Whole::Union));
+                }
+                x.extend(y);
                 Ok(Value::Set(x))
             }
-            Kind::For(x, src, body) => {
-                let mut out = BTreeSet::new();
-                for v in self.set(h, *src, env)? {
-                    out.extend(self.set(h, *body, &env.bind(*x, v))?);
+            Kind::For(x, src, body) => match self.observer {
+                Some(o) => self.for_observed(h, t, env, o),
+                None => {
+                    let mut out = BTreeSet::new();
+                    for v in self.set(h, *src, env)? {
+                        out.extend(self.set(h, *body, &env.bind(*x, v))?);
+                    }
+                    Ok(Value::Set(out))
                 }
-                Ok(Value::Set(out))
-            }
+            },
             Kind::IsEmpty(x) => Ok(Value::bool(self.set(h, *x, env)?.is_empty())),
             Kind::Exists(x) => Ok(Value::bool(!self.set(h, *x, env)?.is_empty())),
             Kind::Agg {
@@ -735,9 +888,14 @@ impl Run<'_, '_> {
                 body,
             } => {
                 let a = self.set(h, *source, env)?;
+                self.note(|o| o.bound(terms, *var));
                 let mut ms = Vec::with_capacity(a.len());
                 for v in a {
                     ms.push(self.eval(h, *body, &env.bind(*var, v))?);
+                    self.note(|o| o.argument());
+                }
+                if matches!(op, Agg::Min | Agg::Max) && ms.len() > 1 {
+                    self.note(|o| o.whole(&self.ty(h, *body), Whole::Compared));
                 }
                 match op {
                     Agg::User(i) => self.user_aggregate(*i, ms, &self.ty(h, t)),
@@ -746,7 +904,12 @@ impl Run<'_, '_> {
             }
             Kind::Group { var, source, by } => {
                 let mut groups: BTreeMap<Value, BTreeSet<Value>> = BTreeMap::new();
-                for v in self.set(h, *source, env)? {
+                let a = self.set(h, *source, env)?;
+                self.note(|o| o.bound(terms, *var));
+                if a.len() > 1 {
+                    self.note(|o| o.whole(&self.ty(h, *by), Whole::Compared));
+                }
+                for v in a {
                     let k = self.eval(h, *by, &env.bind(*var, v.clone()))?;
                     groups.entry(k).or_default().insert(v);
                 }
@@ -826,8 +989,15 @@ impl Run<'_, '_> {
                         .fold(env.clone(), |e, ((x, _), s)| e.bind(*x, s.clone()));
                     let next: Vec<Value> = binds
                         .iter()
-                        .map(|(_, q)| self.eval(h, *q, &inner))
+                        .map(|(x, q)| {
+                            let v = self.eval(h, *q, &inner);
+                            self.note(|o| o.bound(terms, *x));
+                            v
+                        })
                         .collect::<R<_>>()?;
+                    for (_, q) in binds {
+                        self.note(|o| o.whole(&self.ty(h, *q), Whole::Compared));
+                    }
                     if next == cur {
                         return self.eval(h, *body, &inner);
                     }
@@ -895,6 +1065,12 @@ impl Run<'_, '_> {
         var: Var,
         env: &Env,
     ) -> R<Vec<(Vec<Value>, Value)>> {
+        self.note(|o| o.bound(self.terms(h.arena), var));
+        if a.len() > 1 {
+            for (k, _) in keys {
+                self.note(|o| o.whole(&self.ty(h, *k), Whole::Compared));
+            }
+        }
         let mut out = Vec::with_capacity(a.len());
         for v in a {
             let inner = env.bind(var, v.clone());

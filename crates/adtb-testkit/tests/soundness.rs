@@ -31,6 +31,9 @@ use adtb_testkit::spec::{
 };
 use adtb_testkit::{Rng, profile, running};
 
+#[path = "soundness/reads.rs"]
+mod reads;
+
 /// The rounds a `fix` may take before the statement is rejected.
 const FIX_ROUNDS: usize = 200;
 

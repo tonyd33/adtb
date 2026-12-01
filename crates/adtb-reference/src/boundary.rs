@@ -494,11 +494,7 @@ impl Interpreter<'_> {
             .with_change(change)
             .with_fix_limit(self.fix_limit);
         after.compiled = Rc::clone(&self.compiled);
-        let run = Run {
-            it: &after,
-            query: &self.program.terms,
-            stmt: None,
-        };
+        let run = Run::new(&after, &self.program.terms, None);
         let schema = self.schema;
         let mut out = BTreeMap::new();
         let mut found = |name: String, kind: Constraint, report: BTreeSet<Value>| {

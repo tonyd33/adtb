@@ -1,0 +1,26 @@
+# A merge in a migration whose schema checks only once a later operator redefines a function
+# applies, a check over the merged constructors carried.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A1 | A2
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  add check pos on ts.(A | B) (x > 0)
+  define fn f (t: T) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+
+migrate
+  module app
+  split constructor T.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x } -> if x > 1 then A1 { x: x } else A2 { x: x }
+  merge constructor T.(A1 | A2) into M { k: K, x: I64 }
+  redefine fn f (t: T) -> I64 = match t | M _ -> 1 | B _ -> 2 | C _ -> 3
+
+reopen
+
+error Violated { constraint: "app::pos", report: 1 rows, redacted: 0 }
+  insert ts.M { k: A1, x: 0 }

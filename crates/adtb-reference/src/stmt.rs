@@ -260,11 +260,7 @@ impl<'a> Interpreter<'a> {
             supply: RefCell::new(std::mem::take(supply)),
             load: Cell::new(None),
         };
-        let run = Run {
-            it: self,
-            query: terms,
-            stmt: Some(&stmt),
-        };
+        let run = Run::new(self, terms, Some(&stmt));
         let out = run.statement(t, &env);
         *supply = stmt.supply.into_inner();
         out
