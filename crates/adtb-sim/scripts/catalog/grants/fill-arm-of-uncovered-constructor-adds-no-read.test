@@ -1,0 +1,26 @@
+# A move to the header carries a read grant by the fill's arm for each constructor the grant covers:
+# C's arm tests the header field h, which the grant does not cover, and C is outside the grant, so
+# the grant still covers the moved field.
+seed 1
+use empty
+
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts, h: Text } = A { x: Text } | C { x: Text } | B { g: Text }
+  add relation ts : T key id generate sequence
+  grant read ts.(A | B) (A.x, B.g) to web
+
+migrate
+  module ts
+  move field T.B.g to T fill match
+    | A { x } -> x
+    | C { x, h: "" } -> x
+    | C { x } -> x
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select { privilege: g.privilege, target: g.target }
+----
+{ privilege: "read", target: Some { value: "ts::ts.(A | B) (A.x, g)" } }

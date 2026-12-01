@@ -1,0 +1,45 @@
+# A routing subpattern of the one constructor of a field's type matches every value of the field
+# and reads nothing of it: across splits by `w: M _` and by `w: M m`, binding the value whole, a
+# retag grant keeps its pairs for a role holding update on the field the routing tests by literal,
+# and excepts them for a role that does not.
+seed 1
+use empty
+
+role web
+role ops
+
+migrate
+  module ts
+  add module ts
+  add type W = M { n: Text }
+  add type T { id: Key ts } = A { x: Text, w: W } | Z { x: Text }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us } = C { x: Text, w: W } | Y { x: Text }
+  add relation us : U key id generate sequence
+  grant update ts.A (x) to web
+  grant retag ts.A -> ts.(A | Z) to web
+  grant update ts.A (w) to ops
+  grant retag ts.A -> ts.(A | Z) to ops
+  grant update us.C (x) to web
+  grant retag us.C -> us.(C | Y) to web
+  grant update us.C (w) to ops
+  grant retag us.C -> us.(C | Y) to ops
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text }
+    by match
+      | A { x: "q", w: M _ } -> Q { x: "q" }
+      | A { x, w: M _ } -> P { x: x }
+  split constructor U.C into R { x: Text } | S { x: Text }
+    by match
+      | C { x: "q", w: M m } -> S { x: "q" }
+      | C { x, w: M _ } -> R { x: x }
+
+query rowsort
+  from g in catalog::grants where g.privilege == "retag" select g.grantee ++ " " ++ print(g.target)
+----
+"ops Some { value: \"ts::ts.(P | Q) -> ts::ts.(Z | P | Q) except (P -> Q, Q -> P)\" }"
+"ops Some { value: \"ts::us.(R | S) -> ts::us.(Y | R | S) except (R -> S, S -> R)\" }"
+"web Some { value: \"ts::ts.(P | Q) -> ts::ts.(Z | P | Q)\" }"
+"web Some { value: \"ts::us.(R | S) -> ts::us.(Y | R | S)\" }"

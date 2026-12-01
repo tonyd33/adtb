@@ -5,7 +5,7 @@ use crate::check::{self, RowBody};
 use crate::evolve::RowFn;
 use crate::evolve::carry::ctor_fields;
 use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::{Carries, arm_images, element_head, matched_fields};
+use crate::evolve::ctor::{Carries, arm_images, deciding, element_head, matched_fields};
 use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
 use crate::evolve::model::defaults::Taken;
@@ -227,6 +227,7 @@ impl Model {
             RootKind::Routing,
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
+        let reads = crate::reads::of(&compiled, q.source());
         let query = crate::norm::registered(&compiled, q.terms(), q.term(), RootKind::Query)
             .map_err(|e| Fail::Broken(format!("a routing does not normalise: {e:?}")))?;
         Ok(Routing {
@@ -234,6 +235,7 @@ impl Model {
                 schema: schema.clone(),
                 query,
             },
+            reads,
             text,
         })
     }
@@ -437,13 +439,20 @@ impl Model {
                 )
             }
         };
+        let routed_schema = &routing.rows.schema;
+        let decided = deciding(
+            routed_schema,
+            def_in(routed_schema, t),
+            &[ctor_in(routed_schema, c)],
+            &routing.reads,
+        );
         self.settle_ids(run);
         self.carry_grants(
             t,
             plan,
             (&routed.0, &routed.1),
             &[],
-            &matched_fields(arms, &header, &source),
+            &matched_fields(arms, &header, &source, &decided),
         );
         Ok((
             Resolved::Split {

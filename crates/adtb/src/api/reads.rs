@@ -39,8 +39,7 @@ impl Reads {
     /// Add what `src` reads by occurrence, through the functions of the program of `compiled` it
     /// calls.
     pub(super) fn add_source(&mut self, compiled: &Compiled, src: Source<'_>) {
-        let (schema, program) = (compiled.committed(), compiled.program());
-        self.source.union(reads::of(schema, program, src));
+        self.source.union(reads::of(compiled, src));
     }
 
     /// Record the writes `t` makes itself.

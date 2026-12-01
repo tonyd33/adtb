@@ -826,6 +826,29 @@ impl<'a> Source<'a> {
     pub(crate) fn root(self) -> Tm {
         self.root
     }
+
+    /// Returns the arm for constructor `ctor` of the `match` on its parameter that this source,
+    /// a function of one row, begins with, directly or under a `let` binding the parameter to
+    /// another variable; `None` when it begins with no such `match` or the `match` has no arm
+    /// for `ctor`.
+    pub fn branch(self, ctor: u32) -> Option<Source<'a>> {
+        let Kind::Lam(row, body) = self.terms.kind(self.root) else {
+            return None;
+        };
+        let (row, body) = match self.terms.kind(*body) {
+            Kind::Let(x, e, k) if matches!(self.terms.kind(*e), Kind::Var(v) if v == row) => (x, k),
+            _ => (row, body),
+        };
+        let Kind::Case { scrutinee, arms } = self.terms.kind(*body) else {
+            return None;
+        };
+        if !matches!(self.terms.kind(*scrutinee), Kind::Var(v) if v == row) {
+            return None;
+        }
+        arms.iter()
+            .find(|&&(c, _, _)| c == ctor)
+            .map(|&(_, _, b)| Source::new(self.terms, b))
+    }
 }
 
 /// Type checks a registered query of a bundle that reads `module`, against `program`, the checked `schema`.

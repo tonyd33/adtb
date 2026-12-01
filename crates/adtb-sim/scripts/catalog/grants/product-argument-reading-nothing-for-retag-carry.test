@@ -1,0 +1,36 @@
+# A routing that tests a literal under the one constructor of w's type reads w, and one whose
+# product arguments test nothing reads only the fields its patterns constrain.
+seed 1
+use empty
+
+role web
+
+migrate
+  module ts
+  add module ts
+  add type W = M { n: Text }
+  add type T { id: Key ts } = A { x: Text, w: W, y: Text } | Z { x: Text }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us } = C { x: Text, w: W, y: Text } | Y { x: Text }
+  add relation us : U key id generate sequence
+  grant update ts.A (x) to web
+  grant retag ts.A -> ts.(A | Z) to web
+  grant update us.C (x, w) to web
+  grant retag us.C -> us.(C | Y) to web
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text }
+    by match
+      | A { x, w: M { n: "q" } } -> Q { x: x }
+      | A { x, w: M _ } -> P { x: x }
+  split constructor U.C into R { x: Text } | S { x: Text }
+    by match
+      | C { x: "q" } -> S { x: "q" }
+      | C { x, y } -> R { x: x }
+
+query rowsort
+  from g in catalog::grants where g.privilege == "retag" select g.grantee ++ " " ++ print(g.target)
+----
+"web Some { value: \"ts::ts.(P | Q) -> ts::ts.(Z | P | Q) except (P -> Q, Q -> P)\" }"
+"web Some { value: \"ts::us.(R | S) -> ts::us.(Y | R | S)\" }"

@@ -7,10 +7,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::{AggregateTerms, Program, Source};
+use crate::check::{AggregateTerms, AsSchema, Compiled, Source};
 use crate::kernel::{Agg, Kind, Prim, Search, Terms, Tm, Var};
-use crate::schema::{Committed, FieldRef, Schema};
-use crate::types::{CtorSet, FnId, RelId, Ty, TypeId};
+use crate::schema::{FieldRef, Schema};
+use crate::types::{CtorSet, FnId, RelId, RelRef, Ty, TypeId};
 
 /// What some checked terms read by occurrence.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -82,8 +82,8 @@ impl Uses {
         self.decides
     }
 
-    /// Returns whether a choice the field's value makes can go more than one way: a match of
-    /// more than one constructor, a literal test or an `if` condition.
+    /// Returns whether a choice the field's value makes can go more than one way: a match whose
+    /// arms do not all have one body, a literal test or an `if` condition.
     pub fn distinguishes(self) -> bool {
         self.distinguishes
     }
@@ -96,6 +96,7 @@ impl Uses {
 
     fn add(&mut self, used: Use) {
         match used {
+            Use::Bound => {}
             Use::Value => self.value = true,
             Use::Decides { distinguishes } => {
                 self.decides = true;
@@ -105,12 +106,23 @@ impl Uses {
     }
 }
 
-/// How a term's value is used: whole or in part, as it becomes or affects the result, or to
-/// choose between outcomes.
+/// How a term's value is used: whole or in part, as it becomes or affects the result, to
+/// choose between outcomes, or bound to a variable whose occurrences use it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Use {
+    Bound,
     Value,
     Decides { distinguishes: bool },
+}
+
+/// A term reached by occurrence: whether its value is used whole, how it is used, and whether it
+/// lies within a field of a constructor or record a term builds whose value decides nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Occurrence {
+    t: Tm,
+    whole: bool,
+    used: Use,
+    built: bool,
 }
 
 /// A body a term reaches.
@@ -122,12 +134,13 @@ enum Callee {
 }
 
 /// Returns what `src` reads by occurrence, and what the functions and user-defined aggregates of
-/// `program` it calls read.
+/// the program of `compiled` it calls read.
 ///
 /// Preconditions:
-/// - `src` and `program` are checked against `schema`.
-/// - Every user aggregate `program` declares has its init, step, merge and finish checked.
-pub fn of(schema: &Committed, program: &Program, src: Source<'_>) -> ReadSet {
+/// - `src` is checked against `compiled`.
+/// - Every user aggregate the program declares has its init, step, merge and finish checked.
+pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> ReadSet {
+    let (schema, program) = (compiled.schema(), compiled.program());
     let mut reads = ReadSet::default();
     let mut calls = reads.occurrences(schema, src.terms(), [src.root()]);
     let mut followed = BTreeSet::new();
@@ -168,22 +181,29 @@ impl ReadSet {
     /// bodies they call.
     fn occurrences(
         &mut self,
-        schema: &Committed,
+        schema: &Schema,
         terms: &Terms,
         roots: impl IntoIterator<Item = Tm>,
     ) -> BTreeSet<Callee> {
         let mut calls = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut aliases = BTreeMap::new();
-        let mut stack: Vec<(Tm, bool, Use)> =
-            roots.into_iter().map(|t| (t, true, Use::Value)).collect();
-        while let Some((t, whole, used)) = stack.pop() {
-            if seen.insert((t, whole, used)) {
-                if whole && !matches!(terms.kind(t), Kind::Lam(..)) {
-                    rows_in(terms.ty(t), &mut self.rows);
+        let mut stack: Vec<Occurrence> = roots
+            .into_iter()
+            .map(|t| Occurrence {
+                t,
+                whole: true,
+                used: Use::Value,
+                built: false,
+            })
+            .collect();
+        while let Some(o) = stack.pop() {
+            if seen.insert(o) {
+                if o.whole && !matches!(terms.kind(o.t), Kind::Lam(..)) {
+                    rows_in(terms.ty(o.t), &mut self.rows);
                 }
-                self.reads_of(schema, terms, (t, used), &mut aliases, &mut calls);
-                stack.extend(operands(terms, t, whole, used));
+                self.reads_of(schema, terms, (o.t, o.used), &mut aliases, &mut calls);
+                stack.extend(operands(terms, o));
             }
         }
         calls
@@ -196,7 +216,7 @@ impl ReadSet {
     /// Preconditions: a variable's binder is visited before its occurrences.
     fn reads_of(
         &mut self,
-        schema: &Committed,
+        schema: &Schema,
         terms: &Terms,
         (t, used): (Tm, Use),
         aliases: &mut BTreeMap<Var, BTreeSet<FieldRef>>,
@@ -211,10 +231,14 @@ impl ReadSet {
             }
             Kind::Deref { key, admits, .. } => {
                 if let Ty::Key { rel, .. } = terms.ty(*key) {
-                    let rel = &schema.declared(*rel);
-                    self.reached.insert(*rel);
-                    let admits = admits.clone().filter(|s| !covers(schema, *rel, s));
-                    self.references.insert((*rel, admits));
+                    match declared(schema, *rel) {
+                        Some(rel) => {
+                            self.reached.insert(rel);
+                            let admits = admits.clone().filter(|s| !covers(schema, rel, s));
+                            self.references.insert((rel, admits));
+                        }
+                        None => rows_in(terms.ty(t), &mut self.rows),
+                    }
                 }
             }
             Kind::Field(x, name) if !terms.is_transport(t) => {
@@ -340,6 +364,10 @@ fn stored_field(schema: &Schema, terms: &Terms, mut base: Tm, name: &str) -> Vec
         .filter(|(_, d)| d.name == name)
         .map(|(f, _)| f)
         .collect();
+    assert!(
+        !named.is_empty(),
+        "a checked field access names a field of its base's type: `{name}`"
+    );
     let admitted: Vec<FieldRef> = named
         .iter()
         .copied()
@@ -351,8 +379,9 @@ fn stored_field(schema: &Schema, terms: &Terms, mut base: Tm, name: &str) -> Vec
     if admitted.is_empty() { named } else { admitted }
 }
 
-/// Returns the fields of stored rows whose value `t` is: those of a field access, or those a
-/// variable in `aliases` holds.
+/// Returns the fields of stored rows whose value `t` is or is read through: those of a field
+/// access and of its base, those of the key a dereference follows, or those a variable in
+/// `aliases` holds.
 fn held_fields(
     schema: &Schema,
     terms: &Terms,
@@ -362,10 +391,15 @@ fn held_fields(
     if let Kind::Var(v) = terms.kind(t) {
         return aliases.get(v).cloned().unwrap_or_default();
     }
+    if let Kind::Deref { key, .. } = terms.kind(t) {
+        return held_fields(schema, terms, *key, aliases);
+    }
     if let Kind::Field(x, name) = terms.kind(t)
         && !terms.is_transport(t)
     {
-        return stored_field(schema, terms, *x, name).into_iter().collect();
+        let mut out = held_fields(schema, terms, *x, aliases);
+        out.extend(stored_field(schema, terms, *x, name));
+        return out;
     }
     BTreeSet::new()
 }
@@ -453,6 +487,35 @@ fn names_row(terms: &Terms, t: Tm, row: Var) -> bool {
     })
 }
 
+/// Returns the relation `rel` names in `schema`: a relation a later operator adds once it is
+/// declared under its name, else `None`.
+fn declared(schema: &Schema, rel: RelRef) -> Option<RelId> {
+    match rel {
+        RelRef::Declared(id) => Some(id),
+        RelRef::Ahead(a) => {
+            let (module, name) = schema.ahead_relation(a);
+            let at = schema
+                .relations
+                .iter()
+                .position(|r| r.module == module && r.name == name)?;
+            Some(RelId(u32::try_from(at).expect("fewer than 2^32 relations")))
+        }
+    }
+}
+
+/// Returns whether `e` is a variable or a stored field's access through field accesses and
+/// dereferences of a variable, whose fields a variable bound to it uses at each of its
+/// occurrences.
+fn binds_alias(terms: &Terms, e: Tm) -> bool {
+    if let Kind::Deref { key, .. } = terms.kind(e) {
+        return binds_alias(terms, *key);
+    }
+    if let Kind::Field(x, _) = terms.kind(e) {
+        return !terms.is_transport(e) && binds_alias(terms, *x);
+    }
+    matches!(terms.kind(e), Kind::Var(..))
+}
+
 /// Returns whether `set` holds every constructor of `r`.
 fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
     let n = schema.ty(schema.relation(r).elem_def).ctors().len();
@@ -466,12 +529,28 @@ fn covers(schema: &Schema, r: RelId, set: &CtorSet) -> bool {
 /// value of `t` is used as `t` is; one only read in part, bound to a variable whose occurrences
 /// are judged, ranged over, tested for emptiness or written is not; any other is. The condition
 /// of an `if`, the scrutinee of a `match` and each operand of an equality with a constant
-/// decide; any other child is used as `t` is.
-fn operands(terms: &Terms, t: Tm, whole: bool, used: Use) -> Vec<(Tm, bool, Use)> {
+/// decide, except within a field of a constructor or record a term builds whose value decides
+/// nothing, where the choice is of that field's value and they are used as values. A variable or
+/// a field access a `let` binds is bound, its uses those of the variable's occurrences. Any other
+/// child is used as `t` is.
+fn operands(terms: &Terms, o: Occurrence) -> Vec<Occurrence> {
+    let Occurrence {
+        t,
+        whole,
+        used,
+        built,
+    } = o;
     let kind = terms.kind(t);
-    let tests = Use::Decides {
-        distinguishes: true,
+    let built = !matches!(used, Use::Decides { .. })
+        && (built || matches!(kind, Kind::Ctor { .. } | Kind::Record(..)));
+    let decides = |distinguishes| {
+        if built {
+            Use::Value
+        } else {
+            Use::Decides { distinguishes }
+        }
     };
+    let tests = decides(true);
     let all = |whole: bool| {
         kind.children()
             .into_iter()
@@ -479,7 +558,7 @@ fn operands(terms: &Terms, t: Tm, whole: bool, used: Use) -> Vec<(Tm, bool, Use)
             .collect()
     };
     let with = |cs: Vec<(Tm, bool)>| cs.into_iter().map(|(c, w)| (c, w, used)).collect();
-    match kind {
+    let children: Vec<(Tm, bool, Use)> = match kind {
         Kind::Field(..)
         | Kind::Key(..)
         | Kind::KeyOf(..)
@@ -503,15 +582,16 @@ fn operands(terms: &Terms, t: Tm, whole: bool, used: Use) -> Vec<(Tm, bool, Use)
         {
             xs.iter().map(|&x| (x, true, tests)).collect()
         }
+        Kind::Let(_, e, body) if binds_alias(terms, *e) => {
+            vec![(*e, false, Use::Bound), (*body, whole, used)]
+        }
         Kind::Let(_, e, body) | Kind::For(_, e, body) | Kind::LetBang(_, e, body) => {
             with(vec![(*e, false), (*body, whole)])
         }
         Kind::Block(w, body) => with(vec![(*w, true), (*body, whole)]),
         Kind::At { point, body, .. } => with(vec![(*point, true), (*body, whole)]),
         Kind::Case { scrutinee, arms } => {
-            let matched = Use::Decides {
-                distinguishes: arms.len() > 1,
-            };
+            let matched = decides(arms.iter().any(|&(_, _, b)| b != arms[0].2));
             let mut out = vec![(
                 *scrutinee,
                 !arms_bind_rows(terms, *scrutinee, arms),
@@ -571,7 +651,16 @@ fn operands(terms: &Terms, t: Tm, whole: bool, used: Use) -> Vec<(Tm, bool, Use)
         | Kind::Par(..)
         | Kind::Fail(..)
         | Kind::Union(..) => all(true),
-    }
+    };
+    children
+        .into_iter()
+        .map(|(t, whole, used)| Occurrence {
+            t,
+            whole,
+            used,
+            built,
+        })
+        .collect()
 }
 
 /// Returns whether every arm of a `match` on `scrutinee` binds a row of the scrutinee's type, so

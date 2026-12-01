@@ -109,64 +109,52 @@ impl ArmBinding {
     }
 }
 
-/// Returns the fields of the matched row that arm `a` reads to be chosen: each field its pattern
-/// constrains, and with a guard every field of the source, of `source`, and of the header, of
-/// `header`.
-fn arm_reads(a: &ast::Arm, header: &[String], source: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    if a.guard.is_some() {
-        out.extend(header.iter().chain(source).cloned());
-    }
-    for p in &a.patterns {
-        if let ast::PatternKind::Ctor {
-            payload: Some(ast::Payload::Record(fs)),
-            ..
-        } = &p.kind
-        {
-            out.extend(
-                fs.iter()
-                    .filter(|f| f.usage().constrains())
-                    .map(|f| f.field.text.clone()),
-            );
-        }
-    }
-    out
+/// Returns the names of the fields of type `def` in `schema`, of its header and of the
+/// constructors `ctors`, whose value `reads` uses to choose between outcomes that differ.
+pub(super) fn deciding(
+    schema: &Schema,
+    def: TypeId,
+    ctors: &[u32],
+    reads: &crate::reads::ReadSet,
+) -> BTreeSet<String> {
+    reads
+        .fields()
+        .iter()
+        .filter(|(f, u)| {
+            f.def() == def
+                && f.ctor().is_none_or(|c| ctors.contains(&c))
+                && u.decides()
+                && u.distinguishes()
+        })
+        .map(|(&f, _)| schema.ty(def).field_def(f).name.clone())
+        .collect()
 }
 
 /// Returns the fields of the matched row that routing arms `arms` read to choose a product:
-/// those [`arm_reads`] returns of each arm, and every field of `header` and `source` when an arm
-/// has a body that is not one product written out.
+/// `decided`, the fields the checked routing decides by, and every field of `header` and
+/// `source` when an arm has a guard or a body that is not one product written out.
 pub(super) fn matched_fields(
     arms: &[ast::Arm],
     header: &[String],
     source: &[String],
+    decided: &BTreeSet<String>,
 ) -> Vec<String> {
-    let mut out = BTreeSet::new();
+    let mut out = decided.clone();
     for a in arms {
         let images = arm_images(a);
-        if images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
+        if a.guard.is_some() || images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
             out.extend(header.iter().chain(source).cloned());
         }
-        out.extend(arm_reads(a, header, source));
     }
     out.into_iter().collect()
 }
 
-/// Returns the constructor fill arm `a` matches, and the fields a grant covers when the arm
-/// carries it: the field of the source or the header its value is whole, and those
-/// [`arm_reads`] returns of `header` and `source`. `None` when its value is no field whole.
-pub(super) fn fill_image(
-    a: &ast::Arm,
-    header: &[String],
-    source: &[String],
-) -> (Option<String>, Option<Vec<String>>) {
+/// Returns the constructor fill arm `a` matches, and the field of the source or the header its
+/// value is whole, `None` when its value is no field whole.
+pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
     let b = ArmBinding::of(a);
-    let covered = b.carried(&a.body).map(|g| {
-        let mut covered = vec![g];
-        covered.extend(arm_reads(a, header, source));
-        covered
-    });
-    (b.from, covered)
+    let carried = b.carried(&a.body);
+    (b.from, carried)
 }
 
 /// Returns what routing arm `a` matches, and each product it makes with what it carries whole:

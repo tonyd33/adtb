@@ -17,6 +17,9 @@ pub(super) type Applied = (Resolved, Vec<Clause>, Maps);
 /// The row maps of an operator's one step, or why they cannot be stated.
 pub(super) type Maps = Result<Vec<RowMap>, String>;
 
+/// What a fill reads as checked of the rows of each constructor it fills, by position.
+pub(super) type FillReads = BTreeMap<u32, crate::reads::ReadSet>;
+
 impl Model {
     /// Returns whether a field named `name` may join `ctor` of type `t`, the header when `None`.
     fn field_free(&self, t: u64, ctor: Option<u64>, name: &str) -> bool {
@@ -122,7 +125,9 @@ impl Model {
     }
 
     /// Check fill `fill` of field `field_ty` over the rows of constructors `ctors` of `t` in the
-    /// declarations now, the whole sum when `None`. Returns its row function and canonical form.
+    /// declarations now, the whole sum when `None`. Returns its row function, its canonical form
+    /// and what it reads as checked of the rows of each of those constructors: the arm of a
+    /// `match` for that constructor alone when the fill begins with one on the row.
     pub(super) fn fill(
         &self,
         run: &mut Run,
@@ -130,7 +135,7 @@ impl Model {
         ctors: Option<Vec<u32>>,
         field_ty: &Ty,
         fill: &Fill,
-    ) -> Res<(RowFn, String)> {
+    ) -> Res<(RowFn, String, FillReads)> {
         let compiled = self.checked(run)?;
         let schema = compiled.schema();
         let def = self.def_in(schema, t).expect("a type the model holds");
@@ -138,6 +143,9 @@ impl Model {
             .module_named(self.module_of((Space::Shared, t)).expect("a declared type"))
             .expect("the type's module");
         let td = schema.ty(def);
+        let filled: Vec<u32> = ctors
+            .clone()
+            .unwrap_or_else(|| (0..td.ctors().len() as u32).collect());
         let row = Ty::Data {
             def,
             args: (0..td.params.len() as u32).map(Ty::Param).collect(),
@@ -180,10 +188,18 @@ impl Model {
             RootKind::Fill,
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
+        let src = q.source();
+        let reads = filled
+            .into_iter()
+            .map(|k| {
+                let read = crate::reads::of(&compiled, src.branch(k).unwrap_or(src));
+                (k, read)
+            })
+            .collect();
         let query = crate::norm::registered(&compiled, q.terms(), q.term(), RootKind::Query)
             .map_err(|e| Fail::Broken(format!("a fill does not normalise: {e:?}")))?;
         let schema = schema.clone();
-        Ok((RowFn { schema, query }, text))
+        Ok((RowFn { schema, query }, text, reads))
     }
 
     /// Add field `field` of type `ty` and delete action `action` to the part `(t, ctor)`,
@@ -252,7 +268,7 @@ impl Model {
                     .expect("a held constructor"),
             ]
         });
-        let (_, fill_text) = self.fill(run, t, at.clone(), &fty, fill)?;
+        let (_, fill_text, _) = self.fill(run, t, at.clone(), &fty, fill)?;
         let mut before = self.clone();
         before.remove_field(id);
         let maps = match before.fill_map(run, t, at, &fty, fill, id) {
@@ -286,7 +302,7 @@ impl Model {
         let before = checked.schema();
         let def = self.def_in(before, t).expect("a type the model holds");
         let all: Vec<u32> = (0..before.ty(def).ctors().len() as u32).collect();
-        let (row_fn, _) = self.fill(run, t, at.clone(), fty, fill)?;
+        let (row_fn, ..) = self.fill(run, t, at.clone(), fty, fill)?;
         Ok(RowMap::Fill {
             def,
             ctors: at.unwrap_or(all),

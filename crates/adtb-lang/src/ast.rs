@@ -347,17 +347,10 @@ pub enum FieldUse<'a> {
     Binds(&'a Ident),
     /// A pattern matching exactly one value.
     Fixes(&'a Pattern),
-    /// A pattern matching some values of the field and not others.
+    /// Any other pattern.
     Constrains,
     /// `_`, matching every value and binding nothing.
     Ignores,
-}
-
-impl FieldUse<'_> {
-    /// Returns whether a row's value of the field decides whether the pattern matches it.
-    pub fn constrains(self) -> bool {
-        matches!(self, FieldUse::Fixes(_) | FieldUse::Constrains)
-    }
 }
 
 impl FieldPat {
@@ -372,23 +365,23 @@ impl FieldPat {
                 kind: PatternKind::Wildcard,
                 ..
             }) => FieldUse::Ignores,
-            Some(p) if p.denotes_one_value() => FieldUse::Fixes(p),
+            Some(
+                p @ Pattern {
+                    kind: PatternKind::Lit { .. } | PatternKind::Ctor { payload: None, .. },
+                    ..
+                },
+            ) => FieldUse::Fixes(p),
+            Some(
+                p @ Pattern {
+                    kind:
+                        PatternKind::Ctor {
+                            payload: Some(Payload::Record(fs)),
+                            ..
+                        },
+                    ..
+                },
+            ) if fs.iter().all(|f| matches!(f.usage(), FieldUse::Fixes(_))) => FieldUse::Fixes(p),
             Some(_) => FieldUse::Constrains,
-        }
-    }
-}
-
-impl Pattern {
-    /// Returns whether the pattern matches exactly one value: a literal, a nullary constructor,
-    /// or a constructor whose every field subpattern fixes its field.
-    fn denotes_one_value(&self) -> bool {
-        match &self.kind {
-            PatternKind::Lit { .. } | PatternKind::Ctor { payload: None, .. } => true,
-            PatternKind::Ctor {
-                payload: Some(Payload::Record(fs)),
-                ..
-            } => fs.iter().all(|f| matches!(f.usage(), FieldUse::Fixes(_))),
-            _ => false,
         }
     }
 }

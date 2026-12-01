@@ -1,10 +1,10 @@
-use super::field::{Applied, Maps};
+use super::field::{Applied, FillReads, Maps};
 use super::op::{Fail, Res, Resolving, broken, refuse, refuse_at};
 use super::run::Run;
 use super::*;
 use crate::ast::{self, CtorSel, Fill};
 use crate::canon::{Names, canonical_term};
-use crate::evolve::ctor::fill_image;
+use crate::evolve::ctor::{deciding, fill_image};
 use crate::evolve::field::{carried_fields, path_text};
 use crate::evolve::{Clause, Granted, Resolved, RowMap};
 use crate::ids::CatFieldId;
@@ -214,8 +214,8 @@ impl Model {
         else {
             return refuse("the moved field does not resolve");
         };
-        let (_, text) = self.fill(run, t, Some(ks), &fty, fill)?;
-        self.lift_grants(built.schema(), t, c, f, fill);
+        let (filled, text, reads) = self.fill(run, t, Some(ks), &fty, fill)?;
+        self.lift_grants((built.schema(), &filled.schema), t, (c, f), (fill, &reads));
         let maps = before.up_maps(run, t, &[(c, f)], f, &others, Some(fill));
         Ok((
             Resolved::MoveField {
@@ -276,9 +276,16 @@ impl Model {
 
     /// Take header field `f`, moved up from constructor `c` of `t`, from each grant covering a
     /// constructor other than `c` whose value `fill` does not carry whole from a field the
-    /// grant covers, or carries by an arm whose pattern constrains a field, or whose guard reads
-    /// a field, the grant does not cover.
-    fn lift_grants(&mut self, schema: &Schema, t: u64, c: u64, f: u64, fill: &Fill) {
+    /// grant covers, or carries where a field the grant does not cover decides between outcomes
+    /// that differ for that constructor's rows, as `reads` gives them, or is read by a guard.
+    /// `schema` resolves the grants and `filled` the fields of `reads`.
+    fn lift_grants(
+        &mut self,
+        (schema, filled): (&Schema, &Schema),
+        t: u64,
+        (c, f): (u64, u64),
+        (fill, reads): (&Fill, &FillReads),
+    ) {
         let names = |fs: Vec<u64>| -> Vec<String> {
             fs.iter().map(|x| self.fields[x].name.clone()).collect()
         };
@@ -287,15 +294,27 @@ impl Model {
             self.field_of(t, Some(d), g)
                 .or_else(|| self.field_of(t, None, g))
         };
+        let def = self.def_in(filled, t);
         let reaching = |d: u64| -> Vec<Option<Vec<u64>>> {
             let Fill::Match(arms) = fill else {
                 return vec![None];
             };
             let (dn, source) = (&self.ctors[&d].name, names(self.own_fields(t, Some(d))));
+            let k = self.ctor_index(filled, d);
+            let decided = match (def, k.and_then(|k| Some((k, reads.get(&k)?)))) {
+                (Some(def), Some((k, read))) => deciding(filled, def, &[k], read),
+                _ => header.iter().chain(&source).cloned().collect(),
+            };
             arms.iter()
-                .map(|a| fill_image(a, &header, &source))
-                .filter(|(from, _)| from.as_ref().is_none_or(|x| x == dn))
-                .map(|(_, covered)| covered?.iter().map(|g| field_id(d, g)).collect())
+                .filter(|a| fill_image(a).0.as_ref().is_none_or(|x| x == dn))
+                .map(|a| {
+                    let mut covered = vec![fill_image(a).1?];
+                    covered.extend(decided.iter().cloned());
+                    if a.guard.is_some() {
+                        covered.extend(header.iter().chain(&source).cloned());
+                    }
+                    covered.iter().map(|g| field_id(d, g)).collect()
+                })
                 .collect()
         };
         let mut lost = Vec::new();

@@ -1,0 +1,24 @@
+# A move to the header whose fill tests no field keeps a read grant covering the moved field, when
+# the fill carries whole a field the grant covers on every other constructor it covers.
+seed 1
+use empty
+
+role web
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts, h: Text } = A { x: Text } | C { x: Text } | B { g: Text }
+  add relation ts : T key id generate sequence
+  grant read ts.(A | B) (A.x, B.g) to web
+
+migrate
+  module ts
+  move field T.B.g to T fill match
+    | A { x } -> x
+    | C { x } -> x
+
+query rowsort
+  from g in catalog::grants where g.grantee == "web" select { privilege: g.privilege, target: g.target }
+----
+{ privilege: "read", target: Some { value: "ts::ts.(A | B) (A.x, g)" } }

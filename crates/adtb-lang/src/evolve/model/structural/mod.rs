@@ -517,9 +517,10 @@ struct Scoped {
     rescoped: Option<Vec<Part>>,
 }
 
-/// What a routing gives: its function of a row and its canonical form.
+/// What a routing gives: its function of a row, what it reads as checked and its canonical form.
 pub(super) struct Routing {
     rows: RowFn,
+    reads: crate::reads::ReadSet,
     text: String,
 }
 

@@ -213,19 +213,22 @@ functions require the separate call and definer policy of their adapter.
 
 ### 1.2 Read sets
 
-`reads::of(schema, program, source)` returns the read set of a checked
-term as written. A `Source` comes only from `Query::source`,
-`Txn::source` and `Program::function_source(f)`; no crate outside
-`adtb-lang` can build a `Query`, a `Txn` or a `Program`, so a
-`Source` it receives never holds a normalised term.
+`reads::of(compiled, source)` returns the read set of a checked term
+as written, over the schema and program of `compiled`, committed or
+one a migration is building. A `Source` comes only from
+`Query::source`, `Txn::source`, `Program::function_source(f)` and
+`Source::branch`, the arm of one constructor of the `match` a function
+of one row begins with on its row; no crate outside `adtb-lang` can
+build a `Query`, a `Txn` or a `Program`, so a `Source` it receives
+never holds a normalised term.
 
 Preconditions:
 
-- `source` and `program` are checked against `schema`.
-- `program` is the one `source` was checked against; the caller holds
-  this, and nothing checks it.
-- Every user aggregate `program` declares has its init, step, merge
-  and finish checked; `of` panics on one it follows that has not.
+- `source` is checked against `compiled`; the caller holds this, and
+  nothing checks it.
+- Every user aggregate the program of `compiled` declares has its
+  init, step, merge and finish checked; `of` panics on one it follows
+  that has not.
 
 Postconditions:
 
@@ -264,17 +267,41 @@ Postconditions:
   `FieldRef`, with its `Uses`: `value` when its value is used other
   than to choose between outcomes; `decides` when it is the scrutinee of
   a `match`, an operand of an equality with a constant, or read by the
-  condition of an `if`; `distinguishes` when such a choice can go more
-  than one way, every one but a `match` of one arm. An access reads the
-  field in each constructor its base's type admits. A field `with`
+  condition of an `if`, except within a field of a constructor or record
+  the term builds whose value decides nothing, where the choice is of
+  that field's value and the use is `value`; `distinguishes` when such
+  a choice can go more than one way, every one but a `match` whose arms
+  all have one body. A field a `let` binds to a variable that no
+  occurrence uses is held with no use set: the check that enables a
+  constructor counts it read, and grant carry does not. An access reads the field in each
+  constructor its base's type admits. A field `with`
   carries unchanged is no access, and an access of a value the term
   builds reads the field the value copies through `with`, else nothing
-  of a stored row. A variable a `let` binds to a field, or a `match` on
-  a field binds in an arm, uses that field at each of its occurrences.
+  of a stored row. A variable a `let` binds to a variable, or to a
+  field access through field accesses and dereferences of a variable,
+  or a `match` on one binds in an arm, uses that field and each field
+  the access reads through, each reference a dereference follows
+  included, at each of its occurrences; the binding itself is no use,
+  so `match v.w | ...`, which binds `v.w` before its `case`, decides
+  `w`. Any other value a `let` binds is used as the `let` is.
   The checker keeps the `match` of a pattern naming every constructor
   of a field's type where the match is settled, so the field is read.
 - `reached` holds each relation the term ranges over or reads a
   transition of, follows a reference into, or upserts.
+- A reference into a relation a later operator of the migration adds
+  is followed into that relation once it is declared under its name;
+  before, the referenced row is used whole, in `rows`.
+
+Grant carry across a split's routing, and across the fill of a move
+to the header for the rows of each constructor, the arm of the fill's
+`match` on the row for that constructor alone when it begins with one,
+counts a field of the source or the header read when its `Uses` has
+`decides` and `distinguishes`. A literal test inside a product's field
+argument chooses that field's value, not the product, and is not
+counted. A `value` use, such as a pattern binder flowing into a
+product's field, is a carried pair, not a read. An arm with a guard,
+or a routing arm whose body is other than one product with its fields
+listed, reads every field of the source and the header.
 
 ## 2. Variables and sharing
 
