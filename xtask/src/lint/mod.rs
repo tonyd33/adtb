@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::step;
+use crate::{ratchet, step};
 use allowlist::Counts;
 
 pub(crate) const STEP: &str = "lint";
@@ -498,55 +498,22 @@ fn ratchet(rules: &[Rule], counts: &Counts, listed: &Counts) -> Vec<Problem> {
 /// Returns a line for each entry of `listed` above the one of `base`, an absent entry counting
 /// as 0.
 fn rises(listed: &Counts, base: &Counts, revision: &str) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    for (row, files) in listed {
-        for (file, &count) in files {
-            let before = base
-                .get(row)
-                .and_then(|b| b.get(file))
-                .copied()
-                .unwrap_or(0);
-            if count > before {
-                problems.push(Problem::of(
-                    row,
-                    format!(
-                        "{file}: {row} allows {count}, the allowlist at {revision} allows {before}: a rise is a maintainer's act on main"
-                    ),
-                ));
-            }
-        }
-    }
-    problems
+    ratchet::rises(listed, base, "the allowlist", revision)
+        .into_iter()
+        .map(|(row, line)| Problem::of(row, line))
+        .collect()
 }
 
 /// Returns the allowlist at `revision`, empty when `revision` has none.
 fn base(root: &Path, revision: &str) -> Result<Counts, String> {
-    let jj = |subcommand: &str| {
-        let mut jj = Command::new("jj");
-        jj.arg("-R")
-            .arg(root)
-            .args([
-                "--ignore-working-copy",
-                "--color=never",
-                "file",
-                subcommand,
-                "-r",
-                revision,
-            ])
-            .arg(format!("root:{:?}", allowlist::PATH));
-        jj
-    };
-    let listed = step::output(STEP, &mut jj("list"))?;
-    if listed.is_empty() {
-        step::say(format_args!(
-            "{STEP}: {revision} has no {}, so each entry counts as a rise from 0",
-            allowlist::PATH
-        ))?;
-        return Ok(Counts::new());
+    if let Some(base) = ratchet::at(STEP, root, revision, allowlist::PATH)? {
+        return Ok(base);
     }
-    let text = String::from_utf8(step::output(STEP, &mut jj("show"))?)
-        .map_err(|e| format!("{STEP}: {} at {revision} is no UTF-8: {e}", allowlist::PATH))?;
-    allowlist::parse(&text).map_err(|e| format!("{} at {revision}: {e}", allowlist::PATH))
+    step::say(format_args!(
+        "{STEP}: {revision} has no {}, so each entry counts as a rise from 0",
+        allowlist::PATH
+    ))?;
+    Ok(Counts::new())
 }
 
 fn read(root: &Path, path: &str) -> Result<String, String> {

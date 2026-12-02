@@ -24,3 +24,9 @@ exclude globs, `*` within a path component and `**` across, and its rows, zero o
 Test a query on a fixture under `xtask/src/lint/fixtures/` with a test in
 `xtask/src/lint/tests.rs`: `cargo nextest run -p xtask -E 'test(/^lint::/)'`. Run every rule
 with `cargo xtask lint`.
+
+`size.toml` is the budget of the size stage of `cargo xtask check`: each member's production and
+test tokens, each source past 10000 tokens, each source's bytes under nodes
+`rust-code-analysis-cli` cannot parse and each site the stage cannot resolve. It ratchets as the allowlist does, except that a member
+below its budget and a source below its entry under `[over]` pass, and a base revision without
+the file sets no bound. `cargo xtask size --counts` prints it for the tree.

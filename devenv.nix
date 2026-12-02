@@ -41,6 +41,7 @@ in
     pkgs.cargo-deny
     pkgs.cargo-nextest
     pkgs.cargo-shear
+    pkgs.rust-code-analysis
     quandary
     tix
     tql

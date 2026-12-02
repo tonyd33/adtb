@@ -48,7 +48,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   holding an em dash or bold, or naming a path, word, package, test target or nextest profile the
   tracked tree lacks, and on a page under `docs/manual`, `docs/spec` or `docs/design` that
   `docs/SUMMARY.md` omits or a path it lists that is no tracked file. With REVSET it
-  also checks the lint and structure allowlists against those of the parent of REVSET's root.
+  also checks the lint and structure allowlists and the size budget against those of the parent
+  of REVSET's root.
   Every stage starts at once. Clippy lints the workspace with every target, then, with `-p`, every
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
@@ -121,7 +122,29 @@ The `xtask` crate's commands and the conformance runner:
   unit tests under Miri with the nightly toolchain in `ADTB_NIGHTLY_BIN`, which the dev shell
   sets; the stable one stays the default. Warm and alone, Loom takes about 2 s and Miri about 30 s
   on one core; beside the suite, Miri's one core is shared and it takes about three times as long.
-- `cargo xtask check` fails when a non-test source under `crates/` passes 1500 lines.
+- `cargo xtask check` counts the tokens of every Rust source of the workspace as
+  `rust-code-analysis-cli`, which the dev shell puts on PATH, counts its Halstead length, its
+  operators and operands: layout, comments and name lengths do not count, and code inside a
+  macro's token tree counts about a fifth less. It counts each `.rs` file git tracks or would
+  track and each file a member's module tree reaches through `mod`, a literal `#[path]` or a
+  literal `include!`. A literal `#[path]` or `include!` naming a file outside its member or no `.rs`
+  file fails it, as do a `#[path]` naming no string literal and a source in no workspace member.
+  A site the stage cannot resolve fails it unless `[unresolved]` in `lint/size.toml` lists it, and
+  the file it reaches is not counted: an `include!` of anything but a string literal, such as build
+  output under `OUT_DIR`, a `#[path]` under `cfg_attr`, a `use` of `include`, a macro call whose
+  tokens hold `mod` or `include`, and a `macro_rules!` body holding `mod`, `include`,
+  `include_str`, `include_bytes` or `path`. A build script emitting `rustc-cfg=test`, which
+  compiles `#[cfg(test)]` code into production, is held by review. Each member has a budget of
+  production tokens and one of test tokens in `lint/size.toml`, a test-support crate only the test
+  one. A source is test code when only a test target or a module under `#[cfg(test)]` reaches it,
+  or when nothing reaches it and it lies under its member's `tests` directory, whatever its name.
+  The stage fails on a member past either budget, on a source past 10000 tokens without an entry
+  under `[over]` or past its entry, and on a source whose bytes under nodes the tool cannot parse,
+  whose tokens may go uncounted, differ from its entry. With REVSET it also fails on an entry
+  above the one at the parent of REVSET's root, so a budget rises only as a maintainer's act on
+  main; without REVSET, as in CI, a raised entry passes, as a raised lint allowlist entry does.
+  `cargo xtask size [--against REV] [--counts]` runs the stage alone; `--counts` prints the budget
+  for the tree.
 - `cargo xtask check` runs the damage search under `--profile damage`: one case of each page
   kind and fault, unsteered, with its pairs and its concurrent tier. `--profile deep` runs 32
   cases of each, steers write-outs toward rows still unasked, and alone fails on a row of the

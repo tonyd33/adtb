@@ -1835,8 +1835,10 @@ dependencies = [
  "adtb-heap-cap",
  "clap",
  "libc",
+ "proc-macro2",
  "serde",
  "serde_json",
+ "syn 3.0.9",
  "toml",
 ]
 

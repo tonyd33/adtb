@@ -1,6 +1,6 @@
 # xtask
 
-The `cargo xtask` commands: `check`, `test`, `lint` and their stages.
+The `cargo xtask` commands: `check`, `test`, `lint`, `size` and their stages.
 
 - Build every cargo call with `Workspace::cargo`, or `Workspace::cargo_of` for another cargo
   such as the nightly one Miri runs under. Both pass `--locked`, so a stale `Cargo.lock` fails

@@ -20,7 +20,8 @@ What a call holds of its grant is the memory section of
 - The ratchet row `write_collections` of `lint/rules.toml` counts each plain collection built in
   the write path's files; its counts only fall.
 - Which refusal wins for a statement over its grant and violating a key is undecided.
-- A non-test source past 1500 lines, counted after merging with main, fails the check.
+- A source past 10000 tokens without an entry in `lint/size.toml` or past its entry, or a
+  member past either of its budgets there, counted after merging with main, fails the check.
 
 Tests: the scripts under `crates/adtb-sim/scripts/execution/` of each write form past its grant;
 the search `crates/adtb-sim/tests/execution/write_grant.rs`, each write form fitting n rows in a

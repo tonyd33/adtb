@@ -1,0 +1,83 @@
+# The size stage of `cargo xtask check` counts the tokens of each Rust source git tracks, and of
+# each one a module tree reaches, as rust-code-analysis-cli counts its Halstead length, operators
+# and operands. [prod] and [test] hold each member's budget for its production and its test
+# sources: the stage fails when a member holds more. [over] holds each source past 10000 tokens:
+# the stage fails on a source past 10000 that holds more than its entry. [unparsed] holds each
+# source's bytes under nodes the tool cannot parse, whose tokens may go uncounted: the stage fails
+# when a source has more (none without an entry) and when it has fewer. [unresolved] holds each
+# site the stage cannot resolve, a non-literal include!, a #[path] under cfg_attr, a use of include
+# or macro tokens that may declare a module or read a file, with how many its source holds: the
+# stage fails when the tree holds more or fewer. Entries only fall: `cargo
+# xtask size --against REV` fails when an entry is above the one this file holds at REV, so a rise
+# is a maintainer's act on main. `cargo xtask size --counts` prints this file for the tree.
+
+[over]
+"crates/adtb-lang/src/evolve_law_tests.rs" = 10092
+"crates/adtb-lang/src/evolve_tests.rs" = 15108
+"crates/adtb-sim/tests/export/quarantine.rs" = 13056
+"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14763
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10296
+"crates/adtb-sim/tests/maintenance/verify.rs" = 10262
+"crates/adtb-sim/tests/server/bundles.rs" = 15092
+"crates/adtb-store/src/storage/pager_tests.rs" = 11300
+"crates/adtb-testkit/tests/differential.rs" = 10762
+"crates/adtb/src/storage/backup_tests.rs" = 14975
+"crates/adtb/src/storage/dump_tests.rs" = 10892
+
+[prod]
+"crates/adtb" = 249359
+"crates/adtb-codegen" = 4974
+"crates/adtb-exec" = 105006
+"crates/adtb-file" = 6048
+"crates/adtb-heap" = 55083
+"crates/adtb-lang" = 369054
+"crates/adtb-server" = 3223
+"crates/adtb-shell" = 3622
+"crates/adtb-store" = 112362
+"crates/adtb-sys" = 20951
+"crates/adtb-tree-sitter" = 107
+"xtask" = 18949
+
+[test]
+"crates/adtb" = 182941
+"crates/adtb-codegen" = 775
+"crates/adtb-codegen-tests" = 4440
+"crates/adtb-conformance" = 44775
+"crates/adtb-exec" = 11568
+"crates/adtb-heap" = 59274
+"crates/adtb-heap-cap" = 4988
+"crates/adtb-lang" = 133869
+"crates/adtb-reference" = 47423
+"crates/adtb-script" = 1442
+"crates/adtb-server" = 3532
+"crates/adtb-shell" = 6111
+"crates/adtb-sim" = 305573
+"crates/adtb-simkit" = 6764
+"crates/adtb-store" = 58165
+"crates/adtb-sys" = 5102
+"crates/adtb-testkit" = 147416
+"crates/adtb-tree-sitter" = 1237
+"xtask" = 4948
+
+[unparsed]
+"crates/adtb-heap-cap/src/lib.rs" = 15
+"crates/adtb-heap-cap/tests/cap.rs" = 12
+"crates/adtb-sim/tests/export/arrow_ipc.rs" = 1
+"crates/adtb-sim/tests/server/server_adhoc.rs" = 2
+"crates/adtb-sim/tests/storage/truncated_open.rs" = 2
+"crates/adtb-sys/src/os/mod.rs" = 3
+"crates/adtb-sys/src/os/tests.rs" = 9
+"crates/adtb-sys/src/os/uring.rs" = 2
+"crates/adtb-tree-sitter/src/lib.rs" = 2
+"xtask/src/main.rs" = 12
+"xtask/src/tree.rs" = 3
+
+[unresolved]
+"crates/adtb-codegen-tests/src/lib.rs: include!(concat ! (env ! (\"OUT_DIR\") , \"/shop.rs\"))" = 1
+"crates/adtb-codegen-tests/tests/pages.rs: include!(concat ! (env ! (\"OUT_DIR\") , \"/reference/errors.md/src/examples.rs\"))" = 1
+"crates/adtb-codegen-tests/tests/pages.rs: include!(concat ! (env ! (\"OUT_DIR\") , \"/reference/rust-api.md/src/examples.rs\"))" = 1
+"crates/adtb-sim/tests/storage/io_contract.rs: macro_rules! contract holds mod" = 1
+"crates/adtb-sim/tests/storage/io_contract/faults.rs: macro_rules! cases holds mod" = 1
+"crates/adtb/src/catalog/codec/mod.rs: macro_rules! coded holds mod" = 1
+"crates/adtb/src/catalog/operators.rs: macro_rules! payloads holds path" = 1
+"crates/adtb/src/storage/real_file_tests.rs: macro_rules! on_both_backends holds mod" = 1

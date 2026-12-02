@@ -20,7 +20,8 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    /// Returns the files `git ls-files` lists in the checkout at `root`.
+    /// Returns the files `git ls-files` lists in the checkout at `root`, without those the working
+    /// copy deleted, which jj leaves in the index.
     pub(crate) fn tracked(root: &Path) -> Result<Self, String> {
         let listed = step::output(
             STEP,
@@ -33,6 +34,7 @@ impl Tree {
             .split(|&byte| byte == 0)
             .filter(|path| !path.is_empty())
             .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+            .filter(|path| root.join(path).symlink_metadata().is_ok())
             .collect();
         let dirs = files
             .iter()
@@ -84,7 +86,7 @@ impl Tree {
 
 /// Returns `dir` joined with `relative` with each `.` and `..` resolved by name, or `None` when
 /// the result is absolute or leaves the checkout.
-fn join(dir: &Path, relative: &str) -> Option<PathBuf> {
+pub(crate) fn join(dir: &Path, relative: &str) -> Option<PathBuf> {
     let mut out = dir.to_path_buf();
     for component in Path::new(relative).components() {
         match component {

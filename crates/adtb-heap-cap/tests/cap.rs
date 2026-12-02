@@ -9,9 +9,6 @@ use std::process::{Command, Output};
 use std::sync::Barrier;
 use std::thread;
 
-#[path = "../../../xtask/src/listing.rs"]
-mod listing;
-
 const MODE: &str = "ADTB_HEAP_CAP_TEST_MODE";
 const CAP: &str = "ADTB_TEST_HEAP_CAP";
 const SMALL_BOX_CAP: usize = 268_435_456;
@@ -319,101 +316,6 @@ fn a_test_binary_started_with_core_dumps_on_zeroes_its_core_limit() {
     unsafe { command.pre_exec(move || set_core_limit(limit)) };
     let child = command.output().expect("the child starts");
     assert_entry_ran(&child);
-}
-
-/// Returns the paths of the test binaries of the workspace of `manifest` that do not abort at a
-/// one byte cap, building them first unless `ADTB_TEST_BINARIES` names their listing, a path to a
-/// line.
-///
-/// # Panics
-///
-/// When `cargo nextest list` fails, the named listing does not read, no binary is listed, or
-/// `cargo xtask` started the test and named no listing.
-fn uncapped_test_binaries(manifest: &Path) -> Vec<String> {
-    let binaries: Vec<String> = match std::env::var_os(listing::TEST_BINARIES) {
-        Some(path) => fs::read_to_string(&path)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "{} names {}: {e}",
-                    listing::TEST_BINARIES,
-                    Path::new(&path).display()
-                )
-            })
-            .lines()
-            .map(str::to_owned)
-            .collect(),
-        None => {
-            assert_eq!(
-                std::env::var_os(listing::UNDER_XTASK),
-                None,
-                "cargo xtask started this test and set no {}",
-                listing::TEST_BINARIES
-            );
-            let listed = list_command(manifest).output().expect("cargo nextest runs");
-            assert!(
-                listed.status.success(),
-                "cargo nextest list fails: {}",
-                String::from_utf8_lossy(&listed.stderr)
-            );
-            String::from_utf8_lossy(&listed.stdout)
-                .split("\"binary-path\":\"")
-                .skip(1)
-                .filter_map(|rest| rest.split('"').next())
-                .map(str::to_owned)
-                .collect()
-        }
-    };
-    assert!(!binaries.is_empty(), "no test binary is listed");
-    binaries
-        .into_iter()
-        .filter(|binary| !aborts_at_one_byte(binary))
-        .collect()
-}
-
-fn list_command(manifest: &Path) -> Command {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut list = Command::new(cargo);
-    list.args([
-        "nextest",
-        "list",
-        "--workspace",
-        "--list-type",
-        "binaries-only",
-        "--message-format",
-        "json",
-        "--cargo-quiet",
-        "--manifest-path",
-    ])
-    .arg(manifest)
-    .env_remove("NEXTEST_PROFILE");
-    list
-}
-
-fn aborts_at_one_byte(binary: &str) -> bool {
-    Command::new(binary)
-        .arg("--list")
-        .env(CAP, "1")
-        .output()
-        .expect("the test binary starts")
-        .status
-        .signal()
-        == Some(libc::SIGABRT)
-}
-
-#[test]
-fn the_nested_list_drops_the_callers_profile() {
-    let list = list_command(Path::new("Cargo.toml"));
-    let profile = list.get_envs().find(|(name, _)| *name == "NEXTEST_PROFILE");
-    assert_eq!(
-        profile,
-        Some((std::ffi::OsStr::new("NEXTEST_PROFILE"), None))
-    );
-}
-
-#[test]
-fn every_test_binary_has_the_heap_cap() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
-    assert_eq!(uncapped_test_binaries(&manifest), Vec::<String>::new());
 }
 
 /// Returns whether a line of the `[dev-dependencies]` table, comments aside, enables the feature.

@@ -1,5 +1,6 @@
-//! `cargo xtask test [NEXTEST ARGS]`, `cargo xtask lint` and `cargo xtask check [REVSET]`: the
-//! workspace's test run under a memory limit, its TQL rules and its full set of checks.
+//! `cargo xtask test [NEXTEST ARGS]`, `cargo xtask lint`, `cargo xtask size` and
+//! `cargo xtask check [REVSET]`: the workspace's test run under a memory limit, its TQL rules, its
+//! source-size limits and its full set of checks.
 
 #[cfg(test)]
 extern crate adtb_heap_cap as _;
@@ -8,6 +9,7 @@ mod check;
 mod grammar;
 mod lint;
 mod listing;
+mod ratchet;
 mod repo;
 mod scope;
 mod size;
@@ -69,7 +71,7 @@ enum Task {
     /// the tests and the damage profile run and report them stopped, and the others as did not
     /// run. Otherwise run clippy, then, once it passes, the build, then, once it passes, the
     /// tests, then the damage profile. Beside them run rustfmt,
-    /// the TQL rules, cargo-deny, cargo-shear, the source-size limit, the rules of the nested
+    /// the TQL rules, cargo-deny, cargo-shear, the source-size limits, the rules of the nested
     /// `AGENTS.md` files and `docs/SUMMARY.md` over the files git tracks, the documentation build
     /// and its link check, the editor grammar's generated sources and its corpus and highlight
     /// tests, the Loom models and Miri.
@@ -77,7 +79,8 @@ enum Task {
     /// stage's wall time as it ends, with the whole output of one that failed, and fail when any
     /// stage fails. Miri needs `ADTB_NIGHTLY_BIN`, which the dev shell sets.
     Check {
-        /// Also check the lint allowlist against that of the parent of the revset's root.
+        /// Also check the lint allowlist and the size budget against those of the parent of the
+        /// revset's root.
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
     },
@@ -86,7 +89,7 @@ enum Task {
     Stage {
         #[arg(value_parser = check::Stage::parse)]
         stage: check::Stage,
-        /// Check the lint allowlist against the one at this revision.
+        /// Check the lint allowlist or the size budget against the one at this revision.
         #[arg(long, value_name = "REV")]
         base: Option<String>,
         /// Run the tests or the damage search on this many test threads.
@@ -107,6 +110,22 @@ enum Task {
         #[arg(long, value_name = "REV")]
         against: Option<String>,
         /// Print the allowlist for the tree instead of checking it.
+        #[arg(long, conflicts_with = "against")]
+        counts: bool,
+    },
+    /// Count the tokens of each Rust source git tracks or would track, and of each one a member's
+    /// module tree reaches, with `rust-code-analysis-cli` from PATH, as its Halstead length.
+    ///
+    /// Print each member holding more production or test tokens than its budget in
+    /// `lint/size.toml`, a missing entry counting as 0, each source past 10000 tokens beyond its
+    /// entry, each source whose bytes under nodes the tool cannot parse differ from its entry, and
+    /// each `#[path]` or `include!` naming a file outside its member or no `.rs` file. Fails when it
+    /// prints.
+    Size {
+        /// Also fail when an entry of the budget is above the one of the budget at REV.
+        #[arg(long, value_name = "REV")]
+        against: Option<String>,
+        /// Print the budget for the tree instead of checking it.
         #[arg(long, conflicts_with = "against")]
         counts: bool,
     },
@@ -140,6 +159,9 @@ fn main() -> ExitCode {
             against.as_deref(),
             counts,
         ),
+        Task::Size { against, counts } => {
+            size::run(&workspace::Workspace::find()?, against.as_deref(), counts)
+        }
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
