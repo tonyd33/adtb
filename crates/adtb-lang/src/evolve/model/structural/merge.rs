@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::split::kind_word;
+use super::split::{Pruned, kind_word};
 use super::{carried, ctor_in, def_in, sel_idents};
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
@@ -15,9 +15,9 @@ use crate::evolve::model::run::{Built, Late, Run};
 use crate::evolve::model::*;
 use crate::evolve::{Clause, Merged, Resolved, RowMap};
 use crate::ids::{CatCtorId, CatFieldId};
-use crate::schema::{FieldDef, Schema, TypeDef, TypeDefKind};
-use crate::span::{FileId, Span};
-use crate::types::Ty;
+use crate::schema::{FieldDef, FieldRef, Schema, TypeDef, TypeDefKind};
+use crate::span::{DiagKind, FileId, Span};
+use crate::types::{CheckIdx, Ty};
 
 /// What a merge replaces and makes, for rewriting what ranges over its sources.
 struct Image<'a> {
@@ -318,7 +318,7 @@ impl Model {
             src_ix: &src_ix,
             carries: &carries,
         };
-        edits.extend(self.merged_checks(&built, t, &image)?);
+        edits.extend(self.merged_checks(run, &built, t, &image)?);
         edits.extend(self.reselect_rows(&built, t, (&sources, &[c]), "the merge", true)?);
         let rewrites = self.merged_clauses(&built, t, &sources, c, &image)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&sources, &sources), given)?;
@@ -619,7 +619,7 @@ impl Model {
     /// Returns the edits that carry each check over the merged constructors to the merged one,
     /// as `built` resolves the declarations. A check over some but not all of them becomes a
     /// check matching on the discriminator, with `true` for the others.
-    fn merged_checks(&self, built: &Built, t: u64, image: &Image) -> Res<Vec<Edit>> {
+    fn merged_checks(&self, run: &mut Run, built: &Built, t: u64, image: &Image) -> Res<Vec<Edit>> {
         let schema = built.schema();
         let def = def_in(schema, t);
         let td = schema.ty(def);
@@ -632,6 +632,7 @@ impl Model {
             .iter()
             .flat_map(|&r| schema.relation(r).sets.iter().map(|x| x.name.as_str()))
             .collect();
+        let mut pruned: Option<Pruned> = None;
         let mut edits = Vec::new();
         for chk in &schema.checks {
             let Some(cs) = &chk.ctors else { continue };
@@ -658,8 +659,22 @@ impl Model {
             let p = cd.predicate.span;
             let pred = p.start as usize - h..p.end as usize - h;
             let text = &built.text(chk.file)[h..];
-            let body =
-                self.carried_predicate((def, td), &refs, image, chk, (text, pred.clone(), h))?;
+            let pruned = pruned.get_or_insert_with(|| self.clone().without_dependents(run));
+            let read = self.check_reads(pruned, (schema, &refs), chk.file, t);
+            let named = Named {
+                td,
+                refs: &refs,
+                text,
+                pred: pred.clone(),
+                h,
+            };
+            let body = carried_predicate(
+                def,
+                image,
+                chk,
+                read.as_ref().map_err(String::as_str),
+                named,
+            )?;
             let idents: Vec<ast::Ident> = sel_idents(sel).into_iter().cloned().collect();
             if !idents.iter().any(|x| sets.contains(x.text.as_str())) {
                 let mut names: Vec<String> = Vec::new();
@@ -719,83 +734,208 @@ impl Model {
         Ok(edits)
     }
 
-    /// Returns the predicate `pred` of check `chk`, in `text` whose header is `h` long, with each
-    /// field of a merged constructor renamed to the field the routing carries it to whole.
-    fn carried_predicate(
+    /// Returns the fields of type `t` that the check declared in `file` reads in its predicate,
+    /// through the functions it calls, every field of `t` when it uses a row of `t` whole; else
+    /// why its reads could not be judged in `pruned`, this model without what does not check.
+    /// `schema` and `refs` are what this model builds and the names its declarations resolve.
+    fn check_reads(
         &self,
-        (def, td): (crate::types::TypeId, &TypeDef),
-        refs: &[(FileId, Span, Ref)],
-        image: &Image,
-        chk: &crate::schema::CheckDef,
-        (text, pred, h): (&str, Range<usize>, usize),
-    ) -> Res<String> {
-        let refused = |why: String| {
-            refuse(format!(
-                "check `{}` has no image under the merge: {why}",
-                chk.name
-            ))
+        (model, removed, compiled): &Pruned,
+        (schema, refs): (&Schema, &[(FileId, Span, Ref)]),
+        file: FileId,
+        t: u64,
+    ) -> Result<BTreeSet<FieldRef>, String> {
+        let unchecked = |shown: String| format!("{shown} does not check here");
+        let compiled = match compiled {
+            Ok(c) => c,
+            Err(ds) => {
+                let at = ds
+                    .iter()
+                    .filter(|d| d.diag.kind != DiagKind::Poisoned)
+                    .map(|d| d.file.0 as usize)
+                    .find(|&i| i < model.decls.len());
+                return Err(unchecked(
+                    at.map_or_else(|| "the schema".to_string(), |i| model.shown_decl(i)),
+                ));
+            }
         };
-        let cs = chk.ctors.as_deref().unwrap_or_default();
-        let mut renames: Vec<(Range<usize>, String)> = Vec::new();
-        for (file, span, r) in refs {
-            let Ref::Field {
-                def: d, name, pun, ..
-            } = r
-            else {
-                continue;
+        let j = file.0 as usize;
+        let Some(at) = model.decl_at(self.decls[j].item) else {
+            let used = used_files(schema, refs, file);
+            let gone = removed.iter().find_map(|&i| {
+                let k = self.decl_at(i)?;
+                used.contains(&FileId(u32::try_from(k).ok()?))
+                    .then(|| self.shown_decl(k))
+            });
+            return Err(unchecked(gone.unwrap_or_else(|| self.shown_decl(j))));
+        };
+        let in_pruned = FileId(u32::try_from(at).expect("fewer than 2^32 declarations"));
+        let compiled_schema = compiled.schema();
+        let Some(pred) = compiled_schema
+            .checks
+            .iter()
+            .position(|c| c.file == in_pruned)
+            .and_then(|i| compiled.program().check_predicate(CheckIdx::at(i)))
+        else {
+            return Err(unchecked(self.shown_decl(j)));
+        };
+        let read = crate::reads::of(compiled, pred)
+            .map_err(|_| "judging them passes this build's limits".to_string())?;
+        let def = def_in(compiled_schema, t);
+        let fields = compiled_schema.ty(def).field_refs().map(|(f, _)| f);
+        Ok(if read.rows().contains(&def) {
+            fields.collect()
+        } else {
+            fields.filter(|f| read.fields().contains_key(f)).collect()
+        })
+    }
+}
+
+/// Returns the declaration file `from` and the files of the functions and aggregates it calls,
+/// through their bodies, as `refs` resolves the names of `schema`.
+fn used_files(schema: &Schema, refs: &[(FileId, Span, Ref)], from: FileId) -> BTreeSet<FileId> {
+    let mut seen = BTreeSet::from([from]);
+    let mut todo = vec![from];
+    while let Some(f) = todo.pop() {
+        for (_, _, r) in refs.iter().filter(|(x, _, _)| *x == f) {
+            let next = match r {
+                Ref::Function(id) => schema.function(*id).file,
+                Ref::Aggregate(a) => schema.aggregates[*a as usize].file,
+                _ => continue,
             };
-            if *file != chk.file || td.field(None, name).is_some() {
-                continue;
+            if seen.insert(next) {
+                todo.push(next);
             }
-            let at = span.start as usize - h..span.end as usize - h;
-            if !(pred.start <= at.start && at.end <= pred.end) || *d != def {
-                continue;
+        }
+    }
+    seen
+}
+
+/// A check's predicate as written: the type it ranges over, the names the checker resolved in
+/// the declarations, the check's text without its header, the predicate's range in it and the
+/// header's length.
+struct Named<'a> {
+    td: &'a TypeDef,
+    refs: &'a [(FileId, Span, Ref)],
+    text: &'a str,
+    pred: Range<usize>,
+    h: usize,
+}
+
+/// Returns the predicate `pred` of check `chk` over type `def`, in `text` whose header is `h`
+/// long, with each field of a merged constructor it names renamed to the field the routing
+/// carries it to whole. Refuse when the routing does not carry whole a field of a merged
+/// constructor the predicate names or `read` holds, or carries the fields one name in the
+/// predicate names to different fields, or the predicate names a merged constructor; when `read`
+/// is why the check's reads could not be judged, refuse with it unless the routing carries every
+/// field of every merged constructor whole.
+fn carried_predicate(
+    def: crate::types::TypeId,
+    image: &Image,
+    chk: &crate::schema::CheckDef,
+    read: Result<&BTreeSet<FieldRef>, &str>,
+    Named {
+        td,
+        refs,
+        text,
+        pred,
+        h,
+    }: Named,
+) -> Res<String> {
+    let refused = |why: String| {
+        refuse(format!(
+            "check `{}` has no image under the merge: {why}",
+            chk.name
+        ))
+    };
+    let carried_to = |c: u32, name: &str| -> Res<String> {
+        let s = &td.ctors()[c as usize].name;
+        if !image.src_ix.contains(&c) {
+            return Ok(name.to_string());
+        }
+        match image
+            .carries
+            .iter()
+            .find(|(x, y, _, _)| x == s && y == name)
+        {
+            Some((_, _, _, g)) => Ok(g.clone()),
+            None => refused(format!("the routing does not carry `{s}.{name}` whole")),
+        }
+    };
+    let mut spans: BTreeMap<(usize, usize), (Option<String>, &str, bool)> = BTreeMap::new();
+    for (file, span, r) in refs {
+        let Ref::Field {
+            def: d,
+            ctor: Some(c),
+            name,
+            pun,
+        } = r
+        else {
+            continue;
+        };
+        let at = span.start as usize - h..span.end as usize - h;
+        if *file != chk.file || *d != def || !(pred.start <= at.start && at.end <= pred.end) {
+            continue;
+        }
+        let g = carried_to(*c, name)?;
+        let seen = spans
+            .entry((at.start, at.end))
+            .or_insert((None, name, *pun));
+        match &seen.0 {
+            Some(prev) if *prev != g => {
+                return refused(format!(
+                    "its constructors' field `{name}` goes to different fields"
+                ));
             }
-            let mut to: Option<&str> = None;
-            for &c in cs {
-                let s = &td.ctors()[c as usize].name;
-                let carried = if image.src_ix.contains(&c) {
-                    image
-                        .carries
-                        .iter()
-                        .find(|(x, y, _, _)| x == s && y == name)
-                        .map(|(_, _, _, g)| g.as_str())
-                } else {
-                    Some(name.as_str())
-                };
-                match (carried, to) {
-                    (None, _) => {
-                        return refused(format!("the routing does not carry `{s}.{name}` whole"));
-                    }
-                    (Some(g), Some(prev)) if g != prev => {
-                        return refused(format!(
-                            "its constructors' field `{name}` goes to different fields"
-                        ));
-                    }
-                    (Some(g), _) => to = Some(g),
+            _ => seen.0 = Some(g),
+        }
+    }
+    for (f, d) in td.field_refs() {
+        let Some(c) = f.ctor().filter(|c| image.src_ix.contains(c)) else {
+            continue;
+        };
+        match read {
+            Ok(r) if r.contains(&f) => {
+                carried_to(c, &d.name)?;
+            }
+            Ok(_) => {}
+            Err(why) => {
+                if carried_to(c, &d.name).is_err() {
+                    return refused(format!("its reads could not be judged, as {why}"));
                 }
             }
-            if let Some(to) = to
-                && to != name
-            {
-                let new = if *pun {
-                    format!("{name}: {to}")
-                } else {
-                    to.to_string()
-                };
-                renames.push((at.start - pred.start..at.end - pred.start, new));
-            }
         }
-        renames.sort_by_key(|(r, _)| r.start);
-        let old = &text[pred];
-        let mut body = String::new();
-        let mut from = 0;
-        for (r, new) in &renames {
-            body.push_str(&old[from..r.start]);
-            body.push_str(new);
-            from = r.end;
-        }
-        body.push_str(&old[from..]);
-        Ok(body)
     }
+    for (file, span, r) in refs {
+        let Ref::Ctor(d, c) = r else { continue };
+        let at = span.start as usize - h..span.end as usize - h;
+        if *file == chk.file
+            && *d == def
+            && image.src_ix.contains(c)
+            && pred.start <= at.start
+            && at.end <= pred.end
+        {
+            return refused(format!(
+                "its predicate names the merged constructor `{}`",
+                td.ctors()[*c as usize].name
+            ));
+        }
+    }
+    let old = &text[pred.clone()];
+    let mut body = String::new();
+    let mut from = 0;
+    for (&(start, end), (to, name, pun)) in &spans {
+        let Some(to) = to.as_deref().filter(|to| to != name) else {
+            continue;
+        };
+        body.push_str(&old[from..start - pred.start]);
+        if *pun {
+            body.push_str(name);
+            body.push_str(": ");
+        }
+        body.push_str(to);
+        from = end - pred.start;
+    }
+    body.push_str(&old[from..]);
+    Ok(body)
 }

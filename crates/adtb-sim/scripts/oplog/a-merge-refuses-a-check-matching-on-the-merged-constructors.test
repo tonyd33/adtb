@@ -1,0 +1,16 @@
+# A merge refuses a check over the merged constructors whose predicate matches on them, naming
+# the check and a merged constructor its predicate names.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  add check pos on ts.(A | B) (x > 0 or (exists t in ts where t.id == id and (match t | C c -> c.y > 0 | A a -> true | B b -> true)))
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "check `pos` has no image under the merge: its predicate names the merged constructor `A`" } } }
+  module app
+  merge constructor T.(A | B) into M { k: K, x: I64 }

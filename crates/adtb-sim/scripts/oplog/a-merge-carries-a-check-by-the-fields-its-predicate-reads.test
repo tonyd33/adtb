@@ -1,0 +1,48 @@
+# A merge carries a check over the merged constructors by the fields of those constructors its
+# predicate reads: a field of a kept constructor read through another row, a check that reads
+# no field the routing drops, and one passing another row to a function, each apply and keep
+# checking the merged rows. A check reading a field only one merged constructor has, which the
+# routing drops, is refused naming that constructor's field.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64, z: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  define fn f (t: T) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+  add check kept on ts.(A | B) (x != 3 or exists t in ts.C where t.id == id and t.y > 0)
+  add check plain on ts.(A | B) (x != 4)
+  add check called on ts.(A | B) (x != 5 or exists t in ts where t.id == id and f(t) == 3)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "check `dropped` has no image under the merge: the routing does not carry `B.z` whole" } } }
+  module app
+  add check dropped on ts.(A | B) (x > 0 or exists t in ts.B where t.id == id and t.z > 0)
+  merge constructor T.(A | B) into M { k: K, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  redefine fn f (t: T) -> I64 = match t | M _ -> 1 | C _ -> 3
+
+reopen
+
+run
+  insert ts.M { k: A, x: 1 }
+
+error Violated { constraint: "app::kept", report: 1 rows, redacted: 0 }
+  insert ts.M { k: B, x: 3 }
+
+error Violated { constraint: "app::plain", report: 1 rows, redacted: 0 }
+  insert ts.M { k: B, x: 4 }
+
+error Violated { constraint: "app::called", report: 1 rows, redacted: 0 }
+  insert ts.M { k: A, x: 5 }

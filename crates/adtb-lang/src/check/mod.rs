@@ -173,6 +173,19 @@ impl Program {
         self.check(c).map(|t| Source::new(&self.terms, t))
     }
 
+    /// Returns the predicate of row check `c` as checked, a term over the row the check's `for`
+    /// binds, free in it; `None` when the check did not check.
+    pub fn check_predicate(&self, c: CheckIdx) -> Option<Source<'_>> {
+        let t = self.check(c)?;
+        let Kind::For(_, _, body) = self.terms.kind(t) else {
+            panic!("a row check is a `for` over its rows");
+        };
+        let Kind::If(p, _, _) = self.terms.kind(*body) else {
+            panic!("a row check's `for` yields by an `if` on its predicate");
+        };
+        Some(Source::new(&self.terms, *p))
+    }
+
     /// Returns the expression of the default at position `i` among the defaults of `rel` as
     /// checked; `None` when it has none.
     pub fn default_source(&self, rel: RelId, i: usize) -> Option<Source<'_>> {

@@ -17,8 +17,16 @@ use crate::evolve::model::run::{Built, Late, Run, checked_in_migration};
 use crate::evolve::model::*;
 use crate::evolve::{Clause, Cx, Resolved, RowMap};
 use crate::schema::Schema;
-use crate::span::FileId;
+use crate::span::{FileDiag, FileId};
 use crate::types::{KeyCtors, RelRef, Ty, TypeId};
+
+/// A model without the declarations that do not check, each declaration removed, and the schema
+/// the rest builds with its program, or the failures of another declaration.
+pub(super) type Pruned = (
+    Model,
+    Vec<Item>,
+    Result<check::Compiled<Schema>, Vec<FileDiag>>,
+);
 
 /// Returns how a unique or index of kind `kind` is written.
 pub(super) fn kind_word(kind: IndexKind) -> &'static str {
@@ -241,10 +249,22 @@ impl Model {
     /// Returns the schema the model builds now and its program, without each function,
     /// aggregate, constraint and check that does not check, refusing the operator with the
     /// first failure of any other declaration.
-    fn checked_without_dependents(mut self, run: &mut Run) -> Res<check::Compiled<Schema>> {
+    fn checked_without_dependents(self, run: &mut Run) -> Res<check::Compiled<Schema>> {
+        match self.without_dependents(run).2 {
+            Ok(c) => Ok(c),
+            Err(ds) => refuse_first(&ds, str::to_string),
+        }
+    }
+
+    /// Returns the model without each function, aggregate, constraint and check that does not
+    /// check, each declaration it removed, in the order removed, and the schema the model builds with its program; the failures when any other
+    /// declaration fails, each failure's file the position of its declaration in the returned
+    /// model.
+    pub(super) fn without_dependents(mut self, run: &mut Run) -> Pruned {
+        let mut removed: Vec<Item> = Vec::new();
         loop {
             let ds = match self.schema(&run.ahead(&self)).map(checked_in_migration) {
-                Ok(Ok(c)) => return Ok(c),
+                Ok(Ok(c)) => return (self, removed, Ok(c)),
                 Ok(Err(ds)) | Err(ds) => ds,
             };
             let failing: Vec<Item> = ds
@@ -259,10 +279,11 @@ impl Model {
                 })
                 .collect();
             if failing.is_empty() {
-                return refuse_first(&ds, str::to_string);
+                return (self, removed, Err(ds));
             }
             for item in failing {
                 self.remove(item);
+                removed.push(item);
             }
         }
     }

@@ -1,0 +1,25 @@
+# A merge dropping a field of a merged constructor refuses a check over the merged constructors
+# whose reads cannot be judged, since a function it calls does not check after an earlier split,
+# naming the check and that function.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64, z: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  define fn g (t: T) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+  add check c on ts.(A | B) (x != 5 or exists t in ts where t.id == id and g(t) == 3)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, x: I64 }", detail: "check `c` has no image under the merge: its reads could not be judged, as fn `g` does not check here\n`M` is not a constructor of T\n`C` is not a constructor of T" } } }
+  module app
+  split constructor T.C into C1 { y: I64 } | C2 { y: I64 }
+    by match
+      | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
+  merge constructor T.(A | B) into M { k: K, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  redefine fn g (t: T) -> I64 = match t | M _ -> 1 | C1 _ -> 3 | C2 _ -> 3

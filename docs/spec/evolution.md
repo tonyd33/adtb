@@ -839,8 +839,10 @@ rows it covered, or the merge is refused naming it:
   becomes `check sub_present on identities.Social (match provider |
   Google -> true | Apple -> sub != "")`. It is refused when no one
   field of the new constructor tells the merged constructors apart.
-- A check that names a field the routing does not carry whole into one
-  field, a check whose scope names some but not all of the merged
+- A check that reads, in its predicate or in a function it calls, a
+  field of a merged constructor the routing does not carry whole into
+  one field (reading as [security.md §3.3](security.md#33-field-lists)
+  defines it), a check whose scope names some but not all of the merged
   constructors and another constructor, and a constraint whose row
   selection names some but not all of them are refused.
 
