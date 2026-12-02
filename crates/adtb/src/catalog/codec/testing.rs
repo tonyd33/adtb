@@ -11,7 +11,7 @@ use crate::key::{F64, Scalar, Value};
 
 use super::super::ids::{ctor_index, stored};
 use super::super::{engine_schema, layout, row_type};
-use super::{Codec, Ctor, Decode, Field, Kind, Nested, Payload, Sum, coded};
+use super::{Codec, Ctor, Decode, Field, Fields, Kind, Nested, Payload, Sum, coded};
 
 /// A row's constructor id, the fields its reader reads by name, and the typed row it reads as.
 pub(crate) type Sample<T> = (CatCtorId, Vec<(&'static str, Value)>, T);
@@ -258,10 +258,30 @@ fn distinct(t: &FieldType, n: usize, name: &str) -> Value {
 
 /// Returns each handle of a constructor of `T`'s codec whose stored type the codec gives otherwise
 /// than the catalog declares the field of its name in that constructor, under the shipped catalog
-/// and both reversed ones.
+/// and both reversed ones, and each constructor id two of the codec's field lists share: those of
+/// its constructors and of the payloads its sum fields list, at every level.
 pub(crate) fn types_by_handle<T: Decode>() -> Vec<String> {
     let name = format!("{:?}", coded::<T>());
     let mut out = Vec::new();
+    let mut lists: Vec<Fields> = Vec::new();
+    for k in T::CTORS {
+        lists.push(k.fields);
+        for s in k.sums {
+            payload_lists(s.ctors, &mut lists);
+        }
+    }
+    lists.sort_unstable_by_key(|f| (f.ctor(), f.names()));
+    lists.dedup();
+    for pair in lists.windows(2) {
+        if pair[0].ctor() == pair[1].ctor() {
+            out.push(format!(
+                "{name}: constructor {} has the field lists {:?} and {:?}",
+                pair[0].ctor(),
+                pair[0].names(),
+                pair[1].names()
+            ));
+        }
+    }
     let mut handles = 0;
     let (shipped, ctors, fields) = (engine_schema(), reversed(), fields_reversed());
     for (catalog, schema) in [
@@ -294,6 +314,19 @@ pub(crate) fn types_by_handle<T: Decode>() -> Vec<String> {
         out.push(format!("{name}: no handle checked"));
     }
     out
+}
+
+/// Add the field list of each of `payloads` and of each payload its sum fields list, at every
+/// level, to `out`.
+fn payload_lists(payloads: &[Payload], out: &mut Vec<Fields>) {
+    for p in payloads {
+        out.push(p.fields);
+        for k in p.kinds {
+            if let Kind::Sum(sub) = k {
+                payload_lists(sub, out);
+            }
+        }
+    }
 }
 
 /// Returns each way `codec` writes a constructor's fields, each given a value distinct from the

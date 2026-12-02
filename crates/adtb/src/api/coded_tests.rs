@@ -80,7 +80,8 @@ fn every_codec_writes_and_reads_its_samples_under_the_shipped_and_both_reversed_
 }
 
 #[test]
-fn every_field_handle_of_every_codec_has_its_own_constructors_declared_type() {
+fn every_field_handle_of_every_codec_has_its_own_constructors_declared_type_and_each_constructor_id_one_field_list()
+ {
     let failed: Vec<String> = (Coded::ALL.iter()).flat_map(|&c| each(c, &Types)).collect();
     assert_eq!(Vec::<String>::new(), failed);
 }
