@@ -10,9 +10,12 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   `crates/adtb-testkit/tests/differential/migration_searches.rs`.
 - Under deep, `Reached::floors` fails unless every kind of `Kind::ALL` is drawn, committed and
   refused as the broken operator, every shape of `Reach::ALL` is reached, and each kind of
-  `TAGGED` and `UNIMAGED` is refused for its reason; the default run needs one commit and one
-  refusal. In every profile the search fails unless `kept` judges a catalog row after a committed
-  migration and a committed migration sets `dropped` on one. Nothing checks that `Reach::ALL`
+  `TAGGED` and `UNIMAGED` is refused for its reason; the default run needs one operator committed
+  and one refused as the broken operator outside the shape `EveryCtorCheck`. In every profile the
+  search fails unless `kept` judges a catalog row after a committed migration and a committed
+  migration sets `dropped` on one, and it draws each kind of `EVERY_CTOR`, a check over every
+  constructor under each structural kind, in the last slots of each case and fails unless each
+  is committed or refused as the broken operator. Nothing checks that `Reach::ALL`
   and `Reach::STRUCTURAL` together list every variant: add a new shape to one.
 - `each_structural_shape_applies_as_predicted`, in
   `crates/adtb-testkit/tests/differential/migration_searches/structural.rs`, draws each shape of

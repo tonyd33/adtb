@@ -1,0 +1,94 @@
+# A split or an unnest of a constructor a check over every constructor ranges over, by a
+# selection naming each, puts the products in the selection: the rows route to the products and
+# the check holds over each product and each constructor it ranged over, for a type of one
+# constructor, two and three.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = P { x: I64 } | Q { x: I64 }
+  add type One { id: Key ones, n: I64 } = A { x: I64 }
+  add type Two { id: Key twos, n: I64 } = A { x: I64 } | B { x: I64 }
+  add type Three { id: Key threes, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+  add type Nested { id: Key nesteds, n: I64 } = N { inner: K } | B { x: I64 }
+  add relation ones : One key id generate sequence
+  add relation twos : Two key id generate sequence
+  add relation threes : Three key id generate sequence
+  add relation nesteds : Nested key id generate sequence
+  add check one on ones.A (n > 0)
+  add check two on twos.(A | B) (n > 0)
+  add check three on threes.(A | B | C) (n > 0)
+  add check nested on nesteds.(N | B) (n > 0)
+
+run
+  insert ones.A { n: 1, x: 2 }
+  insert ones.A { n: 2, x: 0 }
+  insert twos.A { n: 3, x: 5 }
+  insert twos.B { n: 4, x: 0 }
+  insert threes.A { n: 5, x: 0 }
+  insert threes.C { n: 6, x: 0 }
+  insert nesteds.N { n: 7, inner: K.Q { x: 1 } }
+  insert nesteds.B { n: 8, x: 0 }
+
+migrate
+  module app
+  split constructor One.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x } if x > 1 -> A1 { x: x }
+      | A { x } -> A2 { x: x }
+  split constructor Two.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x } if x > 1 -> A1 { x: x }
+      | A { x } -> A2 { x: x }
+  split constructor Three.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x } if x > 1 -> A1 { x: x }
+      | A { x } -> A2 { x: x }
+  unnest constructor Nested.N
+
+query rowsort
+  from t in ones select match t | A1 a -> { c: "A1", n: a.n } | A2 a -> { c: "A2", n: a.n }
+----
+{ c: "A1", n: 1 }
+{ c: "A2", n: 2 }
+
+query rowsort
+  from t in twos select match t | A1 a -> { c: "A1", n: a.n } | A2 a -> { c: "A2", n: a.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "A1", n: 3 }
+{ c: "B", n: 4 }
+
+query rowsort
+  from t in threes select match t | A1 a -> { c: "A1", n: a.n } | A2 a -> { c: "A2", n: a.n } | B b -> { c: "B", n: b.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "A2", n: 5 }
+{ c: "C", n: 6 }
+
+query rowsort
+  from t in nesteds select match t | P p -> { c: "P", n: p.n } | Q q -> { c: "Q", n: q.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "B", n: 8 }
+{ c: "Q", n: 7 }
+
+error Violated { constraint: "app::one", report: 1 rows, redacted: 0 }
+  insert ones.A2 { n: 0, x: 0 }
+
+error Violated { constraint: "app::two", report: 1 rows, redacted: 0 }
+  insert twos.A1 { n: 0, x: 2 }
+
+error Violated { constraint: "app::two", report: 1 rows, redacted: 0 }
+  insert twos.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.A2 { n: 0, x: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::nested", report: 1 rows, redacted: 0 }
+  insert nesteds.P { n: 0, x: 0 }
+
+error Violated { constraint: "app::nested", report: 1 rows, redacted: 0 }
+  insert nesteds.B { n: 0, x: 0 }

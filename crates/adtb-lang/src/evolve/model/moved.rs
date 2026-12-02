@@ -10,13 +10,6 @@ use crate::evolve::{Clause, Granted, Resolved, RowMap};
 use crate::ids::CatFieldId;
 use crate::schema::Schema;
 
-fn sel_names(sel: &CtorSel) -> Vec<&ast::Ident> {
-    match sel {
-        CtorSel::One(c) => vec![c],
-        CtorSel::Many(cs) => cs.iter().collect(),
-    }
-}
-
 impl Model {
     pub(super) fn move_field(
         &mut self,
@@ -40,7 +33,7 @@ impl Model {
                     return refuse("a move from the header down to constructors takes no fill");
                 }
                 let mut targets = Vec::new();
-                for x in sel_names(sel) {
+                for x in sel.idents() {
                     let Some(c) = ctors.iter().copied().find(|c| self.ctors[c].name == x.text)
                     else {
                         return refuse_at(

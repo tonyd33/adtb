@@ -31,6 +31,16 @@ pub enum CtorSel {
     Many(Vec<Ident>),
 }
 
+impl CtorSel {
+    /// Returns the names the selection lists.
+    pub fn idents(&self) -> &[Ident] {
+        match self {
+            CtorSel::One(c) => std::slice::from_ref(c),
+            CtorSel::Many(cs) => cs,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelationRef {
     pub relation: QName,

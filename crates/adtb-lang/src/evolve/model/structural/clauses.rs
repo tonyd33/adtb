@@ -4,7 +4,7 @@ use super::{Scoped, sel_text};
 use crate::evolve::carry::Structural;
 use crate::evolve::ctor::element_head;
 use crate::evolve::model::indexes::{ImageIdentity, NewIndex, Part};
-use crate::evolve::model::op::{Res, refuse};
+use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::run::Built;
 use crate::evolve::model::*;
 
@@ -276,9 +276,9 @@ impl Model {
             None => return unnamed(),
         };
         for js in apart {
-            let elems = r
-                .held(self, &js, &[])
-                .expect("a product holding each element");
+            let Some(elems) = r.held(self, &js, &[]) else {
+                return broken("a product holds each field the routing carries to it");
+            };
             let parts: Vec<Part> = js.iter().map(|&j| self.part(made[j])).collect();
             let was = cl.id.into_iter().collect::<Vec<u64>>();
             let held = ones.entry(cl.relation).or_default();
@@ -342,9 +342,9 @@ impl Model {
             let ([one], 1) = (r.inside.as_slice(), reached.len()) else {
                 return partial();
             };
-            let held = r
-                .held(self, &[0], &[])
-                .expect("a merged constructor holding each element");
+            let Some(held) = r.held(self, &[0], &[]) else {
+                return broken("the merged constructor holds each field the routing carries to it");
+            };
             let Some(x) = self.image_identity(at, &held, vec![self.part(c)]) else {
                 return partial();
             };
@@ -361,9 +361,9 @@ impl Model {
         let kept: Vec<u64> = (reached.iter().copied())
             .filter(|x| !sources.contains(x))
             .collect();
-        let elems = r
-            .held(self, &[0], &kept)
-            .expect("a merged constructor holding each element");
+        let Some(elems) = r.held(self, &[0], &kept) else {
+            return broken("the merged constructor holds each field the routing carries to it");
+        };
         match &cl.rescoped {
             None => rw.edit(at, false, elems, cl.parts.clone().expect("a scoped clause")),
             Some(parts) if fields == cl.elems => rw.edit(at, true, cl.terms.clone(), parts.clone()),
@@ -382,7 +382,7 @@ impl Model {
     fn merge_alone(&self, image: &Image, mut alone: Vec<Alike>, rw: &mut Rewrite) -> Res<()> {
         let (sources, c) = (image.sources(), image.products().first());
         alone.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        for (r, kind, fields, held, _, clauses) in alone {
+        for (r, kind, _, held, _, clauses) in alone {
             let each = sources
                 .iter()
                 .all(|s| clauses.iter().any(|(_, one, _, _)| one == s));
@@ -395,9 +395,8 @@ impl Model {
             let mut elems = held;
             if kind == IndexKind::Unique {
                 for &f in image.told().iter().rev() {
-                    let name = &self.fields[&f].name;
-                    if !fields.contains(name) {
-                        elems.insert(0, Term::name((Space::Field, f), name));
+                    if !elems.iter().any(|e| e.is_name_of((Space::Field, f))) {
+                        elems.insert(0, Term::name((Space::Field, f), &self.fields[&f].name));
                     }
                 }
             }

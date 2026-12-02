@@ -319,7 +319,7 @@ impl Cx<'_> {
                 ),
             )]
         };
-        let sources: Vec<String> = sel_idents(sel).iter().map(|x| x.text.clone()).collect();
+        let sources: Vec<String> = sel.idents().iter().map(|x| x.text.clone()).collect();
         let schema = before
             .schema()
             .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
@@ -487,7 +487,7 @@ impl Cx<'_> {
         else {
             return Err(missing().into());
         };
-        let names: Vec<String> = sel_idents(sel).iter().map(|x| x.text.clone()).collect();
+        let names: Vec<String> = sel.idents().iter().map(|x| x.text.clone()).collect();
         let mut arms = at.restored_arms(clauses, ty, &names)?;
         let mut products = Vec::new();
         for c in &names {
@@ -587,7 +587,7 @@ impl Cx<'_> {
                 Ok(out)
             }
             (None, Some(sel)) => {
-                let names: Vec<String> = sel_idents(sel).iter().map(|x| x.text.clone()).collect();
+                let names: Vec<String> = sel.idents().iter().map(|x| x.text.clone()).collect();
                 let first = &names[0];
                 let header = before.field_key_id(&m, t, None, f);
                 let holder = names

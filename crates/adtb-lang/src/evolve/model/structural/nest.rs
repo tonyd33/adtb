@@ -1,9 +1,9 @@
-use super::{ctor_in, def_in, sel_idents};
+use super::{ctor_in, def_in};
 use crate::ast::{self, CtorSel};
 use crate::evolve::carry::Structural;
 use crate::evolve::model::field::Applied;
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at};
-use crate::evolve::model::reselect::{Edit, Mode, sel_range};
+use crate::evolve::model::reselect::Mode;
 use crate::evolve::model::run::{Built, Late, Run};
 use crate::evolve::model::*;
 use crate::evolve::{Clause, Resolved, RowMap};
@@ -74,16 +74,6 @@ fn holds_sources(
 }
 
 impl Model {
-    /// Returns the names of the header fields of type `t`.
-    pub(super) fn header_names(&self, t: u64) -> Vec<String> {
-        self.types[&t]
-            .header
-            .iter()
-            .flatten()
-            .map(|f| self.fields[f].name.clone())
-            .collect()
-    }
-
     /// Returns whether constructor `c` has a field named `name`.
     pub(super) fn has_field(&self, c: u64, name: &str) -> bool {
         self.ctors[&c]
@@ -189,9 +179,7 @@ impl Model {
         let image = self.nest_image(t, (&sources, c), sum)?;
         self.defaults_image(&built, &image, "the nest")?;
         let plan = self.carry_plan(run, &built, Structural::Nest, t, (&sources, &[c]));
-        let mut edits = Vec::new();
-        let f = field.name.text.clone();
-        edits.extend(self.nested_checks(&built, t, &sources, (&n, &f))?);
+        let mut edits = self.carried_checks(run, &built, &image)?;
         let rewrite = self.clause_images(&built, &image, false)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&sources, &sources), arms)?;
         edits.extend(arm_edits);
@@ -201,14 +189,15 @@ impl Model {
             t,
             &sources,
             &[c],
-            Mode::structural("the nest", true, false),
+            Mode::structural("the nest", true),
         )?);
         let maps = vec![RowMap::Nest {
             def,
             into: cat_ctor(c),
             from: tags,
         }];
-        let members: Vec<Clause> = sel_idents(sel)
+        let members: Vec<Clause> = sel
+            .idents()
             .iter()
             .filter_map(|x| self.ctor_named(t, &x.text))
             .map(|ctor| Clause::Member { ctor })
@@ -320,7 +309,7 @@ impl Model {
         let image = self.unnest_image(t, (c, &made), &inner_ctors)?;
         self.defaults_image(&built, &image, "the unnest")?;
         let plan = self.carry_plan(run, &built, Structural::Unnest, t, (&[c], &made));
-        let mut edits = Vec::new();
+        let mut edits = self.carried_checks(run, &built, &image)?;
         let rewrite = self.clause_images(&built, &image, false)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&[c], &[c]), arms)?;
         edits.extend(arm_edits);
@@ -330,7 +319,7 @@ impl Model {
             t,
             &[c],
             &made,
-            Mode::structural("the unnest", false, true),
+            Mode::structural("the unnest", false),
         )?);
         let stages = self.restated(&built, t, &[c], false)?;
         let before = self.clone();
@@ -353,86 +342,5 @@ impl Model {
                 products: unnested,
             }]),
         ))
-    }
-
-    /// Returns the edits that carry each check over the nested `sources` of type `t` to
-    /// constructor `n`, whose one field is `f`, as `built` resolves the declarations: its
-    /// predicate under a match on `f` that binds each nested constructor's fields by name, with
-    /// `true` for those it does not range over. Refuse a check that also ranges over a
-    /// constructor the nest keeps.
-    fn nested_checks(
-        &self,
-        built: &Built,
-        t: u64,
-        sources: &[u64],
-        (n, f): (&str, &str),
-    ) -> Res<Vec<Edit>> {
-        let schema = built.schema();
-        let def = def_in(schema, t);
-        let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
-        let rels: Vec<crate::types::RelId> = crate::evolve::Cx::relations_of(schema, def)
-            .into_iter()
-            .map(|(r, _, _)| r)
-            .collect();
-        let mut edits = Vec::new();
-        for chk in &schema.checks {
-            let Some(cs) = &chk.ctors else { continue };
-            if !rels.contains(&chk.relation) {
-                continue;
-            }
-            let inside = cs.iter().filter(|c| src_ix.contains(c)).count();
-            if inside == 0 {
-                continue;
-            }
-            if inside < cs.len() {
-                return refuse(format!(
-                    "check `{}` has no image under the nest: it ranges over a constructor the nest keeps",
-                    chk.name
-                ));
-            }
-            let j = chk.file.0 as usize;
-            let Some(ast::Decl::Check(cd)) = built.decl(chk.file) else {
-                continue;
-            };
-            let h = format!("module {}\n", self.decls[j].module).len();
-            if let Some(sel) = &cd.on.sel {
-                let idents: Vec<ast::Ident> = sel_idents(sel).into_iter().cloned().collect();
-                let r = sel_range(built.text(chk.file), &idents);
-                edits.push(Edit::new(j, r.start - h..r.end - h, Term::text(n)));
-            }
-            let p = cd.predicate.span;
-            let pred = p.start as usize - h..p.end as usize - h;
-            let body = &built.text(chk.file)[h..][pred.clone()];
-            let arms: Vec<String> = sources
-                .iter()
-                .zip(&src_ix)
-                .map(|(s, c)| {
-                    let ctor = &self.ctors[s];
-                    let fields: Vec<&str> = ctor
-                        .fields
-                        .iter()
-                        .flatten()
-                        .map(|x| self.fields[x].name.as_str())
-                        .collect();
-                    let pattern = if fields.is_empty() {
-                        ctor.name.clone()
-                    } else {
-                        format!("{} {{ {} }}", ctor.name, fields.join(", "))
-                    };
-                    let e = if cs.contains(c) {
-                        format!("({body})")
-                    } else {
-                        "true".to_string()
-                    };
-                    format!("{pattern} -> {e}")
-                })
-                .collect();
-            edits.push(Edit::new(
-                j,
-                pred,
-                Term::text(&format!("match {f} | {}", arms.join(" | "))),
-            ));
-        }
-        Ok(edits)
     }
 }

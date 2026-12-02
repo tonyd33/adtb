@@ -19,21 +19,20 @@ use crate::types::TypeId;
 pub(super) struct Mode {
     /// Whether a selection holding only some of the constructors replaced is refused.
     whole: bool,
-    /// Whether the scopes of the relation variables' uniques and indexes are rewritten.
+    /// Whether the scopes of the relation variables' uniques and indexes and the selections of
+    /// checks are rewritten.
     clauses: bool,
-    /// Whether the selections of checks are rewritten.
-    checks: bool,
     what: &'static str,
 }
 
 impl Mode {
     /// Returns the reselection of a structural operator named `what`, which leaves the scopes
-    /// of uniques and indexes to the operator; `whole` and `checks` as [`Mode`] states.
-    pub(super) fn structural(what: &'static str, whole: bool, checks: bool) -> Mode {
+    /// of uniques and indexes and the selections of checks to the operator; `whole` as [`Mode`]
+    /// states.
+    pub(super) fn structural(what: &'static str, whole: bool) -> Mode {
         Mode {
             whole,
             clauses: false,
-            checks,
             what,
         }
     }
@@ -99,13 +98,6 @@ pub(super) fn sel_range(text: &str, idents: &[ast::Ident]) -> Range<usize> {
         open..close
     } else {
         from..to
-    }
-}
-
-fn sel_idents(sel: &ast::CtorSel) -> Vec<ast::Ident> {
-    match sel {
-        ast::CtorSel::One(c) => vec![c.clone()],
-        ast::CtorSel::Many(cs) => cs.clone(),
     }
 }
 
@@ -246,28 +238,28 @@ impl Model {
                 let names_rel = |qn: &QName| {
                     qn.name.text == rname && qn.module.as_ref().map_or(home == m, |x| x.text == m)
                 };
-                let mut sels: Vec<Vec<ast::Ident>> = Vec::new();
+                let mut sels: Vec<&[ast::Ident]> = Vec::new();
                 each_type(d, &mut |ty| {
                     if let ast::TypeKind::Key(_, rr) = &ty.kind
                         && names_rel(&rr.relation)
                         && let Some(sel) = &rr.sel
                     {
-                        sels.push(sel_idents(sel));
+                        sels.push(sel.idents());
                     }
                 });
                 if let AstDecl::Check(c) = d
-                    && mode.checks
+                    && mode.clauses
                     && names_rel(&c.on.relation)
                     && let Some(sel) = &c.on.sel
                 {
-                    sels.push(sel_idents(sel));
+                    sels.push(sel.idents());
                 }
                 let h = format!("module {home}\n").len();
                 for idents in sels {
                     if idents.iter().any(|x| sets.contains(&x.text)) {
                         continue;
                     }
-                    let Some(names) = ctor_ids(&idents) else {
+                    let Some(names) = ctor_ids(idents) else {
                         continue;
                     };
                     match reselected(&names, gone, by, mode.whole) {
@@ -286,7 +278,7 @@ impl Model {
                         }
                         Some(Some(out)) if out.is_empty() => {}
                         Some(Some(out)) => {
-                            let range = sel_range(built.text(file), &idents);
+                            let range = sel_range(built.text(file), idents);
                             edits.push(Edit {
                                 decl: j,
                                 range: range.start - h..range.end - h,
@@ -454,7 +446,6 @@ impl Model {
         let mode = Mode {
             whole: false,
             clauses: true,
-            checks: true,
             what: "the remove",
         };
         let mut edits = self.reselect(&built, t, &[c], &[], mode)?;

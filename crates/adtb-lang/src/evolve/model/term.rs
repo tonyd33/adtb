@@ -373,6 +373,11 @@ impl Term {
             .collect()
     }
 
+    /// Returns whether the term is one name holding `obj`.
+    pub(super) fn is_name_of(&self, obj: Obj) -> bool {
+        matches!(self.0.as_slice(), [Piece::Name { ids, .. }] if ids.contains(&obj))
+    }
+
     /// Returns the objects each name of the path the term starts with holds: names joined by
     /// `.`, each followed by the term's end or by text starting with `.`.
     pub(super) fn path(&self) -> Vec<&[Obj]> {

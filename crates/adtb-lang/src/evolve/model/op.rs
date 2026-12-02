@@ -1149,7 +1149,7 @@ impl Resolving<'_> {
     }
 
     /// Ties each of `names`, a constructor of type `ty` or a named set of relation variable `rel`.
-    fn found_sel(&self, rel: Option<u64>, ty: Option<u64>, names: &[&ast::Ident]) {
+    fn found_sel(&self, rel: Option<u64>, ty: Option<u64>, names: &[ast::Ident]) {
         for n in names {
             if self.found_ctor(ty, n).is_some() {
                 continue;
@@ -1168,7 +1168,7 @@ impl Resolving<'_> {
         let rel = self.found_relation(&r.relation);
         let ty = rel.and_then(|r| self.model.relation_type(r));
         if let Some(sel) = &r.sel {
-            self.found_sel(rel, ty, &crate::evolve::sel_idents(sel));
+            self.found_sel(rel, ty, sel.idents());
         }
     }
 
@@ -1260,13 +1260,13 @@ impl Resolving<'_> {
             OperatorKind::MergeConstructor { ty, sel, .. }
             | OperatorKind::NestConstructor { ty, sel, .. } => {
                 let t = self.found_ty(ty);
-                self.found_sel(None, t, &crate::evolve::sel_idents(sel));
+                self.found_sel(None, t, sel.idents());
                 self.found_arm_targets(op.arm_clauses());
             }
             OperatorKind::MoveField { to, sel, .. } => {
                 let ty = self.found_ty(to);
                 if let Some(sel) = sel {
-                    self.found_sel(None, ty, &crate::evolve::sel_idents(sel));
+                    self.found_sel(None, ty, sel.idents());
                 }
             }
             OperatorKind::AddUnique(_, on)

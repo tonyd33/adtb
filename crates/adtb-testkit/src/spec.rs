@@ -216,22 +216,16 @@ fn context(b: &Block) -> Vec<Entry> {
 
 /// The source of the declarations `entries`, declaration `i` holding entry `i`.
 fn source_of(entries: &[Entry]) -> Result<Source, Vec<String>> {
-    let decls = entries
+    let decls: Vec<SourceDecl> = entries
         .iter()
         .map(|e| SourceDecl {
             module: e.module.clone(),
             text: e.text.clone(),
         })
         .collect();
-    Source::new(decls).map_err(|ds| {
+    Source::new(decls.clone()).map_err(|ds| {
         let mut src = Source::default();
-        src.decls = entries
-            .iter()
-            .map(|e| SourceDecl {
-                module: e.module.clone(),
-                text: e.text.clone(),
-            })
-            .collect();
+        src.decls = decls;
         ds.iter()
             .map(|d| render_in(&src, entries, None, d))
             .collect()

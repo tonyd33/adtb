@@ -179,7 +179,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn record_sel(&self, def: TypeId, rel: Option<RelId>, sel: &ast::CtorSel) {
-        for n in sel_names(sel) {
+        for n in sel.idents() {
             if self.declared_ctor(n.span, def, &n.text).is_none() {
                 self.set_named(rel, n);
             }
@@ -248,12 +248,5 @@ impl Checker<'_> {
             }
         }
         found
-    }
-}
-
-fn sel_names(sel: &ast::CtorSel) -> &[ast::Ident] {
-    match sel {
-        ast::CtorSel::One(c) => std::slice::from_ref(c),
-        ast::CtorSel::Many(cs) => cs,
     }
 }

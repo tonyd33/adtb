@@ -14,9 +14,7 @@ pub(in crate::evolve::model) struct Image {
     /// The constructors made, in the order the operator writes them.
     products: Vec<u64>,
     routes: Vec<Route>,
-    /// The product fields that tell the sources apart, in the order a unique keyed by them lists
-    /// them.
-    told: Vec<u64>,
+    tags: Vec<Tag>,
     /// The source fields the routes read whole to choose a row's product.
     read: Vec<u64>,
 }
@@ -29,6 +27,10 @@ struct Route {
     /// Each source path the branch gives whole to a product path, in the order it gives them.
     carried: Vec<(Path, Path)>,
 }
+
+/// A source, a product field that tells the sources apart, and the value the source's rows give
+/// it.
+pub(super) type Tag = (u64, u64, Term);
 
 /// A field, and within its value one field of a value constructor.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,8 +83,16 @@ impl Image {
         &self.products
     }
 
-    pub(super) fn told(&self) -> &[u64] {
-        &self.told
+    /// Returns the product fields that tell the sources apart, in the order a unique keyed by
+    /// them lists them.
+    pub(super) fn told(&self) -> Vec<u64> {
+        let mut out = Vec::new();
+        for &(_, f, _) in &self.tags {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
     }
 
     /// Returns the product field of `product` the first route from the owner of source field `f`
@@ -162,20 +172,20 @@ impl Image {
         })
     }
 
-    /// Returns the name of the field of the first product the first route from `source` gives
-    /// its field named `name` whole; `name` itself for a field of the header.
-    pub(in crate::evolve::model) fn carried_name(
-        &self,
-        model: &Model,
-        source: u64,
-        name: &str,
-    ) -> Option<String> {
-        if model.header_names(self.ty).iter().any(|h| h == name) {
-            return Some(name.to_string());
-        }
-        let f = model.field_of(self.ty, Some(source), name)?;
-        let g = self.carried_to(model, f, *self.products.first()?)?;
-        Some(model.fields[&g].name.clone())
+    /// Returns the one product field that tells the sources apart and the value each source's
+    /// rows give it, in source order; `None` unless one field tells them apart and each source
+    /// gives it a value.
+    pub(super) fn tag(&self) -> Option<(u64, Vec<&Term>)> {
+        let &[f] = self.told().as_slice() else {
+            return None;
+        };
+        let value = |s: &u64| {
+            self.tags
+                .iter()
+                .find(|x| x.0 == *s && x.1 == f)
+                .map(|x| &x.2)
+        };
+        Some((f, self.sources.iter().map(value).collect::<Option<_>>()?))
     }
 
     /// Returns each product field of the name of source field `f`: where an unnest takes the
@@ -209,13 +219,13 @@ impl Model {
     }
 
     /// Returns the image of operator `op` replacing `sources` of type `t` with `products`, routed
-    /// by `arms`, its products told apart by `told`.
+    /// by `arms`, its products told apart by `tags`.
     pub(super) fn routed_image(
         &self,
         (op, t): (Structural, u64),
         (sources, products): (&[u64], &[u64]),
         arms: &[ast::Arm],
-        told: Vec<u64>,
+        tags: Vec<Tag>,
     ) -> Image {
         let mut routes = Vec::new();
         let mut guarded = false;
@@ -267,24 +277,27 @@ impl Model {
             sources: sources.to_vec(),
             products: products.to_vec(),
             routes,
-            told,
+            tags,
             read,
         }
     }
 
     /// Returns the image of a merge without routing of `sources` of type `t` into `c`, whose
-    /// fields `mfields` gives, `disc` its discriminator: each source field given whole to the
-    /// field of `c` of its name. Refuse a field of a source or of `c` with no counterpart of its
-    /// name and type, as `td`, the type before the merge, declares the sources.
+    /// fields `mfields` gives, told apart by `tags`: each source field given whole to the field of
+    /// `c` of its name. Refuse a field of a source or of `c` with no counterpart of its name and
+    /// type, as `td`, the type before the merge, declares the sources.
     pub(super) fn by_name_image(
         &self,
         (t, td): (u64, &TypeDef),
         (sources, c): (&[u64], u64),
         mfields: &[FieldDef],
-        disc: &[u64],
+        tags: Vec<Tag>,
     ) -> Res<Image> {
         let m = &self.ctors[&c].name;
-        let discs: Vec<&str> = disc.iter().map(|f| self.fields[f].name.as_str()).collect();
+        let discs: Vec<&str> = tags
+            .iter()
+            .map(|x| self.fields[&x.1].name.as_str())
+            .collect();
         let mut routes = Vec::new();
         for &s in sources {
             let name = &self.ctors[&s].name;
@@ -328,7 +341,7 @@ impl Model {
             sources: sources.to_vec(),
             products: vec![c],
             routes,
-            told: disc.to_vec(),
+            tags,
             read: Vec::new(),
         })
     }
@@ -364,7 +377,7 @@ impl Model {
             sources: sources.to_vec(),
             products: vec![c],
             routes,
-            told: Vec::new(),
+            tags: Vec::new(),
             read: Vec::new(),
         })
     }
@@ -398,7 +411,7 @@ impl Model {
             sources: vec![c],
             products: made.to_vec(),
             routes,
-            told: Vec::new(),
+            tags: Vec::new(),
             read: vec![field],
         })
     }

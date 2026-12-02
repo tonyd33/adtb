@@ -270,6 +270,9 @@ pub enum Reach {
     /// A broken unnest of a constructor whose nesting field has a default while a product holds
     /// a field of that name.
     UnnestDefaultByName,
+    /// A split, merge, nest or unnest of constructors a check whose selection names every
+    /// constructor ranges over; the merge and nest refused, naming a source as no constructor.
+    EveryCtorCheck,
 }
 
 impl Reach {
@@ -306,7 +309,7 @@ impl Reach {
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.
-    pub const STRUCTURAL: [Reach; 18] = [
+    pub const STRUCTURAL: [Reach; 19] = [
         Reach::MergeBy,
         Reach::MergeByConstant,
         Reach::SplitGuarded,
@@ -325,6 +328,7 @@ impl Reach {
         Reach::WiderSelection,
         Reach::UnnestRevertChecked,
         Reach::UnnestDefaultByName,
+        Reach::EveryCtorCheck,
     ];
 
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
@@ -340,9 +344,10 @@ impl Reach {
         }
     }
 
-    /// Returns whether the shape's routing has no inverse, so that a revert of it is refused.
+    /// Returns whether the shape's routing has no inverse, or a switch holds off a revert of it.
     fn lossy(self) -> bool {
         self == Reach::SplitIfRouted
+            || self == Reach::EveryCtorCheck && !super::SEARCH_REVERT_EVERY_CTOR_CHECK
     }
 
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a

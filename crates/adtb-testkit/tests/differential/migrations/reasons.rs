@@ -26,6 +26,9 @@ fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
         (Kind::Unnest, Some(Reach::UnnestDefaultUnimaged | Reach::UnnestDefaultByName)) => {
             &["the unnest is refused: the default of `*` has no image under it"]
         }
+        (Kind::Merge | Kind::Nest, Some(Reach::EveryCtorCheck)) => {
+            &["`*` is not a constructor of `*`"]
+        }
         (kind, _) => broken_kind(kind),
     }
 }

@@ -110,7 +110,7 @@ impl Model {
             t,
             sources,
             made,
-            Mode::structural("the routing", false, false),
+            Mode::structural("the routing", false),
         )?;
         edits.extend(probe.reselect_rows(built, t, (sources, made), "the routing", whole)?);
         edits.extend(probe.arm_writes(run, built, t, (sources, &[]), given)?.0);
@@ -240,13 +240,7 @@ impl Model {
         if !names_source {
             return Ok(());
         }
-        let edits = probe.reselect(
-            &pre,
-            t,
-            sources,
-            made,
-            Mode::structural("the split", false, false),
-        )?;
+        let edits = probe.reselect(&pre, t, sources, made, Mode::structural("the split", false))?;
         probe.edit_decls(edits)?;
         for &p in made {
             for f in self.ctors[&p].fields.clone().unwrap_or_default() {
@@ -281,7 +275,7 @@ impl Model {
         self.defaults_image(&built, &image, "the split")?;
         self.reselect_products(run, t, &[c], &made)?;
         let plan = self.carry_plan(run, &built, Structural::Split, t, (&[c], &made));
-        let mut edits = Vec::new();
+        let mut edits = self.carried_checks(run, &built, &image)?;
         edits.extend(self.reselect_rows(&built, t, (&[c], &made), "the split", false)?);
         let mut rewrite = self.clause_images(&built, &image, !replacements.is_empty())?;
         let first = self
@@ -322,7 +316,7 @@ impl Model {
             t,
             &[c],
             &made,
-            Mode::structural("the split", false, true),
+            Mode::structural("the split", false),
         )?);
         let stages = self.restated(&built, t, &[c], false)?;
         let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;

@@ -324,13 +324,6 @@ fn tokens(text: &str) -> Vec<(Tok, Range<usize>)> {
         .collect()
 }
 
-fn sel_idents(sel: &CtorSel) -> Vec<&ast::Ident> {
-    match sel {
-        CtorSel::One(c) => vec![c],
-        CtorSel::Many(cs) => cs.iter().collect(),
-    }
-}
-
 /// Call `f` on `t` and every type expression nested in it.
 fn walk_type<'a>(t: &'a ast::Type, f: &mut dyn FnMut(&'a ast::Type)) {
     f(t);

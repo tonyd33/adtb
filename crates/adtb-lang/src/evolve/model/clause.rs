@@ -138,12 +138,8 @@ impl Model {
                 if let Err(e) = built.schema().relation_sel(rel, sel) {
                     return refuse_at(on.span, e);
                 }
-                let names = crate::evolve::sel_idents(sel);
-                let found = scope_objects(
-                    built.schema(),
-                    rel,
-                    &names.iter().map(|&c| c.clone()).collect::<Vec<_>>(),
-                );
+                let names = sel.idents();
+                let found = scope_objects(built.schema(), rel, names);
                 let Some(parts) = names
                     .iter()
                     .zip(found)
@@ -249,11 +245,8 @@ impl Model {
         };
         let rel = Self::rel_in(&schema, r)?;
         let scope = on.sel.as_ref().map(|sel| {
-            let idents: Vec<ast::Ident> = crate::evolve::sel_idents(sel)
-                .into_iter()
-                .cloned()
-                .collect();
-            let found = scope_objects(&schema, rel, &idents);
+            let idents = sel.idents();
+            let found = scope_objects(&schema, rel, idents);
             idents
                 .iter()
                 .zip(found)

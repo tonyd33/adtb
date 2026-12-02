@@ -65,6 +65,11 @@ const SEARCH_UNNEST_DEFAULT_TEXT: bool = false;
 /// the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
 const SEARCH_DROP_UNNESTED_TYPE: bool = false;
 
+/// Whether a migration reverts a split or unnest of constructors a check whose selection names
+/// every constructor ranges over. The revert is refused: its inverse merge or nest leaves the
+/// check naming the products it replaces.
+const SEARCH_REVERT_EVERY_CTOR_CHECK: bool = false;
+
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.
 pub const BOUND: &str = "wv";

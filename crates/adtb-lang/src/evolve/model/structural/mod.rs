@@ -1,3 +1,4 @@
+mod checks;
 mod clauses;
 mod image;
 mod merge;
@@ -45,14 +46,6 @@ pub(super) fn sel_text(names: &[String]) -> String {
     match names {
         [one] => one.clone(),
         many => format!("({})", many.join(" | ")),
-    }
-}
-
-/// Returns the names of a constructor selection.
-pub(super) fn sel_idents(sel: &CtorSel) -> Vec<&ast::Ident> {
-    match sel {
-        CtorSel::One(c) => vec![c],
-        CtorSel::Many(cs) => cs.iter().collect(),
     }
 }
 
@@ -115,7 +108,7 @@ impl Model {
     pub(super) fn sources(&self, t: u64, sel: &CtorSel) -> Res<Vec<u64>> {
         let all = self.ctors_of(t);
         let mut at = Vec::new();
-        for x in sel_idents(sel) {
+        for x in sel.idents() {
             match all.iter().position(|c| self.ctors[c].name == x.text) {
                 Some(k) => at.push(k),
                 None => {
@@ -351,7 +344,7 @@ impl Model {
             .map(|&p| (self.ctors[&p].name.clone(), p))
             .collect();
         let routed = image.given(self);
-        let carry = Carry::new(&plan, routed, image.told(), image.matched(decided));
+        let carry = Carry::new(&plan, routed, &image.told(), image.matched(decided));
         assert!(
             plan.carries(&self.grants),
             "a structural operator changes no grant between its plan and its carry"
@@ -411,15 +404,16 @@ impl Model {
                 continue;
             };
             let home = &self.decls[j].module;
-            let mut sels: Vec<Vec<ast::Ident>> = Vec::new();
+            let mut sels: Vec<&[ast::Ident]> = Vec::new();
             for e in crate::evolve::text::decl_exprs(d) {
                 crate::visit::each_expr(e, &mut |x| {
                     if let ast::ExprKind::Select(_, sel) = &x.kind
-                        && sel_idents(sel)
+                        && sel
+                            .idents()
                             .iter()
                             .any(|i| noted.contains(&(file, i.span.start)))
                     {
-                        sels.push(sel_idents(sel).into_iter().cloned().collect());
+                        sels.push(sel.idents());
                     }
                 });
             }
@@ -435,7 +429,7 @@ impl Model {
                         .as_ref()
                         .map_or(home == tmodule, |m| m.text == tmodule)
                 {
-                    sels.push(sel_idents(sel).into_iter().cloned().collect());
+                    sels.push(sel.idents());
                 }
             });
             let h = format!("module {home}\n").len();
@@ -457,7 +451,7 @@ impl Model {
                         ));
                     }
                     Some(Some(sel)) if !sel.is_empty() => {
-                        let range = sel_range(built.text(file), &idents);
+                        let range = sel_range(built.text(file), idents);
                         let edit =
                             Edit::new(j, range.start - h..range.end - h, self.selection(&sel));
                         if !out.iter().any(|e| e.same_place(&edit)) {

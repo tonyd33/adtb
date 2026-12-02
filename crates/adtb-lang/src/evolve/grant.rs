@@ -451,7 +451,8 @@ impl Resolving<'_> {
                         GrantSel::Set(ids.set_id(rel, &x.text).expect(USER_IDS).raw())
                     }
                     _ => {
-                        let out = sel_idents(sel)
+                        let out = sel
+                            .idents()
                             .iter()
                             .map(|x| self.ctor_id(rel, x))
                             .collect::<R<Vec<u64>>>()?;

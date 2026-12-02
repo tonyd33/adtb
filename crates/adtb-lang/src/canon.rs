@@ -175,7 +175,7 @@ impl Names {
 }
 
 /// Returns the catalog id of the object `r` names, `None` for one with no id.
-fn catalog_id(schema: &Schema, r: &Ref) -> Option<(Space, u64)> {
+pub(crate) fn catalog_id(schema: &Schema, r: &Ref) -> Option<(Space, u64)> {
     let ids = &schema.ids();
     Some(match r {
         Ref::Type(d) => (Space::Shared, ids.type_id(*d)?.raw()),
@@ -375,13 +375,6 @@ pub fn type_refs(schema: &Schema, module: ModuleId, t: &ast::Type, out: &mut Vec
     }
 }
 
-fn sel_idents(sel: &CtorSel) -> &[ast::Ident] {
-    match sel {
-        CtorSel::One(c) => std::slice::from_ref(c),
-        CtorSel::Many(cs) => cs,
-    }
-}
-
 fn scope_idents(s: &CtorScope) -> &[ast::Ident] {
     match s {
         CtorScope::One(c) => std::slice::from_ref(c),
@@ -391,7 +384,7 @@ fn scope_idents(s: &CtorScope) -> &[ast::Ident] {
 
 /// Append the constructors and named sets a type-level selection over `def` names.
 fn type_sel_refs(schema: &Schema, def: TypeId, sel: &CtorSel, out: &mut Vec<(Span, Ref)>) {
-    for c in sel_idents(sel) {
+    for c in sel.idents() {
         if let Some(i) = schema.ty(def).ctor_index(&c.text) {
             out.push((c.span, Ref::Ctor(def, i)));
         } else if let Some(r) = schema
@@ -458,7 +451,7 @@ fn relation_ref_refs(
     };
     out.push((r.relation.name.span, Ref::Relation(rel)));
     if let Some(sel) = &r.sel {
-        rel_sel_refs(schema, rel, sel_idents(sel), out);
+        rel_sel_refs(schema, rel, sel.idents(), out);
     }
 }
 

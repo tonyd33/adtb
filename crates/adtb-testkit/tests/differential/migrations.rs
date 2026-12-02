@@ -16,12 +16,14 @@ use adtb_lang::ast::{BinOp, Expr, ExprKind, FnBody, Lit, UnOp};
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::{ObjectKey, Space};
 use adtb_lang::parse::{Options, parse_migration};
+use adtb_lang::sampled;
 use adtb_lang::schema::{DefaultValue, OnDelete, Schema, Stage, TypeDefKind};
 use adtb_lang::types::{ModuleId, RelId};
 use adtb_reference::Value;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::corpus;
 use adtb_testkit::fixture::Fixture;
+use adtb_testkit::profile::{assert_reached, every_case};
 use adtb_testkit::schemas::{self, Kind, Migration, Reach, Rows};
 
 use super::schemas::{Reached as Written, statements};
@@ -43,16 +45,12 @@ const CASES: u64 = 1;
 /// the slots [`WANTED`] leaves it, and by default those [`scheduled`] names and then
 /// [`DROPPED_LAST`].
 fn migrations() -> u64 {
-    if adtb_testkit::profile::every_case() {
-        44
-    } else {
-        4
-    }
+    if every_case() { 44 } else { 4 }
 }
 
 /// Returns how many migrations of each case [`scheduled`] names.
 fn kinds_drawn() -> u64 {
-    if adtb_testkit::profile::every_case() {
+    if every_case() {
         migrations() - migrations() / WANTED_EVERY
     } else {
         migrations() - 1
@@ -66,7 +64,7 @@ const DROPPED_LAST: (Kind, bool, Option<Reach>) = (Kind::DropField, false, None)
 /// Returns whether migration `k` of a case is [`DROPPED_LAST`], drawn before any migration
 /// pending from earlier slots and run as its first step alone.
 fn dropped_last(k: u64) -> bool {
-    !adtb_testkit::profile::every_case() && k == migrations() - 1
+    !every_case() && k == migrations() - 1
 }
 
 /// The period of the slots of a case that take one of [`WANTED`] under the profile `deep`.
@@ -131,13 +129,13 @@ const STRUCTURAL: [(Kind, bool, Option<Reach>); 11] = [
     (Kind::Merge, false, Some(Reach::MergeCheckWhole)),
 ];
 
+/// The kinds of the shape of a check whose selection names every constructor that every profile
+/// draws in the last slots of a case, the merge and nest broken.
+const EVERY_CTOR: [Kind; 4] = [Kind::Split, Kind::Merge, Kind::Nest, Kind::Unnest];
+
 /// Returns how many slots of a case take one of [`STRUCTURAL`]: four under the profile `deep`.
 fn structural() -> u64 {
-    if adtb_testkit::profile::every_case() {
-        4
-    } else {
-        0
-    }
+    if every_case() { 4 } else { 0 }
 }
 
 /// The cases that run at once, each worker thread taking the next seed no worker has taken. The
@@ -171,6 +169,11 @@ struct Reached {
     unimaged: BTreeMap<Kind, usize>,
     /// Each shape committed, or refused as the broken operator.
     shapes: BTreeMap<Reach, usize>,
+    /// Each kind of [`EVERY_CTOR`] committed, or refused as the broken operator, in its shape.
+    every_ctor: BTreeSet<Kind>,
+    /// The operators committed, and those refused as the broken operator, outside the shape of
+    /// [`EVERY_CTOR`].
+    unsteered: (usize, usize),
     /// Each kind of [`EARLIER`] a committed revert of an earlier migration undid, a `drop field`
     /// or `remove constructor` only when the defaults it was predicted to leave were not none.
     earlier: BTreeMap<Kind, usize>,
@@ -198,6 +201,9 @@ impl Reached {
         }
         self.kept.0 += other.kept.0;
         self.kept.1 += other.kept.1;
+        self.every_ctor.extend(other.every_ctor);
+        self.unsteered.0 += other.unsteered.0;
+        self.unsteered.1 += other.unsteered.1;
     }
 
     /// Assert every operator kind was drawn, committed and refused as the broken one, and every
@@ -1559,12 +1565,21 @@ pub(super) fn held(fx: &Fixture, case: &schemas::Case) -> Result<Rows, Finding> 
 /// Returns the kind, brokenness and steered shape of migration `k` of the case of `seed`: under
 /// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn and each past the
 /// [`migrations`] of the others one of [`STRUCTURAL`] in turn, by default the last
-/// [`DROPPED_LAST`], the others as [`scheduled`] names them.
+/// [`DROPPED_LAST`], the others as [`scheduled`] names them; in every profile each of
+/// [`EVERY_CTOR`] after them all, each drawn before any migration pending from earlier slots.
 fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
+    if let Some(at) = k.checked_sub(migrations() + structural()) {
+        let kind = EVERY_CTOR[at as usize];
+        return (
+            kind,
+            matches!(kind, Kind::Merge | Kind::Nest),
+            Some(Reach::EveryCtorCheck),
+        );
+    }
     if let Some(at) = k.checked_sub(migrations()) {
         return STRUCTURAL[((seed * structural() + at) % STRUCTURAL.len() as u64) as usize];
     }
-    if adtb_testkit::profile::every_case() {
+    if every_case() {
         if k % WANTED_EVERY == WANTED_EVERY - 1 {
             let at = seed * (migrations() / WANTED_EVERY) + k / WANTED_EVERY;
             return WANTED[at as usize % WANTED.len()];
@@ -1582,7 +1597,7 @@ fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
 fn scheduled(seed: u64, k: u64) -> (Kind, bool) {
     let at = seed * kinds_drawn() + k;
     let n = Kind::ALL.len() as u64;
-    let kind = if adtb_testkit::profile::every_case() {
+    let kind = if every_case() {
         at / 2 % n
     } else {
         at * 19 % n
@@ -1592,6 +1607,7 @@ fn scheduled(seed: u64, k: u64) -> (Kind, bool) {
 
 /// What one case found: the migration that broke an invariant, its position and the log
 /// before it, and the finding.
+#[derive(Clone)]
 struct Failed {
     k: u64,
     log: Vec<String>,
@@ -1612,7 +1628,7 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
         let mut pending = Vec::new();
         for k in 0..=last {
             let alone = dropped_last(k);
-            if alone {
+            if alone || k >= migrations() + structural() {
                 pending.insert(0, slot(seed, k));
             } else {
                 pending.push(slot(seed, k));
@@ -1661,12 +1677,17 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
                     }
                     for o in m.ops() {
                         *reached.drawn.entry(o.kind()).or_default() += 1;
-                        let to = match (ended, o.broken()) {
-                            (Ended::Committed, _) => &mut reached.committed,
-                            (Ended::Refused | Ended::Tagged(_), true) => &mut reached.refused,
+                        let (to, unsteered) = match (ended, o.broken()) {
+                            (Ended::Committed, _) => {
+                                (&mut reached.committed, &mut reached.unsteered.0)
+                            }
+                            (Ended::Refused | Ended::Tagged(_), true) => {
+                                (&mut reached.refused, &mut reached.unsteered.1)
+                            }
                             (Ended::Refused | Ended::Tagged(_), false) => continue,
                         };
                         *to.entry(o.kind()).or_default() += 1;
+                        *unsteered += usize::from(o.reach() != Some(Reach::EveryCtorCheck));
                         if ended != Ended::Committed && o.unimaged() {
                             *reached.unimaged.entry(o.kind()).or_default() += 1;
                         }
@@ -1676,6 +1697,8 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
                             && judged(r)
                         {
                             *reached.shapes.entry(r).or_default() += 1;
+                            (reached.every_ctor)
+                                .extend((r == Reach::EveryCtorCheck).then_some(o.kind()));
                         }
                     }
                 }
@@ -1742,7 +1765,7 @@ fn run_all(seeds: &[u64], workers: usize, last: u64) -> Vec<(u64, Reached, Optio
         let pool: Vec<_> = (0..workers.min(seeds.len()))
             .map(|_| {
                 scope.spawn(|| {
-                    adtb_lang::sampled::checking_every_hit(|| {
+                    sampled::checking_every_hit(|| {
                         let mut ran = Vec::new();
                         while let Some(&seed) = seeds.get(next.fetch_add(1, Relaxed)) {
                             let mut reached = Reached::default();
@@ -1763,14 +1786,13 @@ fn run_all(seeds: &[u64], workers: usize, last: u64) -> Vec<(u64, Reached, Optio
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn generated_migrations_keep_their_invariants() {
-    if adtb_testkit::profile::every_case() {
+    if every_case() {
         // About twice the measured peak of eight seeds at once, 1.56 GB.
         adtb_heap_cap::raise_cap(3 << 30);
     }
     let seeds = seeds_of(CASES);
-    let last = migrations() + structural() - 1;
+    let last = migrations() + structural() + EVERY_CTOR.len() as u64 - 1;
     let all: Vec<u64> = seeds.clone().collect();
     let ran = run_all(&all, AT_ONCE, last);
     let mut reached = Reached::default();
@@ -1779,12 +1801,8 @@ fn generated_migrations_keep_their_invariants() {
         reached.add(r);
         failures.extend(failed.map(|f| (seed, f)));
     }
-    let profile = if adtb_testkit::profile::every_case() {
-        "deep"
-    } else {
-        "default"
-    };
-    if adtb_testkit::profile::every_case() {
+    let profile = if every_case() { "deep" } else { "default" };
+    if every_case() {
         eprintln!(
             "shapes reached: {:?}\nkinds undone by an earlier revert: {:?}",
             reached.shapes, reached.earlier
@@ -1795,15 +1813,7 @@ fn generated_migrations_keep_their_invariants() {
         reached.kept.0, reached.kept.1
     );
     if let Some((seed, first)) = failures.first() {
-        let small = shrink(
-            *seed,
-            Failed {
-                k: first.k,
-                log: first.log.clone(),
-                migration: first.migration.clone(),
-                finding: first.finding.clone(),
-            },
-        );
+        let small = shrink(*seed, first.clone());
         let text = |f: &Failed| {
             f.migration
                 .as_ref()
@@ -1830,46 +1840,49 @@ fn generated_migrations_keep_their_invariants() {
         }
         panic!("{report}");
     }
-    adtb_testkit::profile::assert_reached(
-        "a source's build memo hit checked against an uncached build",
-        adtb_lang::sampled::BUILDS.checked() as usize,
-        1,
-    );
-    adtb_testkit::profile::assert_reached(
-        "a model's build memo hit checked against an uncached build",
-        adtb_lang::sampled::MODEL_BUILDS.checked() as usize,
-        1,
-    );
-    adtb_testkit::profile::assert_reached(
-        "a use of the shared engine ids checked against ids computed again",
-        adtb_lang::sampled::ENGINE_IDS.checked() as usize,
-        1,
-    );
-    adtb_testkit::profile::assert_reached(
-        "a held check of a build checked against its schema checked again",
-        adtb_lang::sampled::CHECKS.checked() as usize,
-        1,
-    );
-    adtb_testkit::profile::assert_reached(
-        "a held replay of a logged migration checked against the migration applied again",
-        adtb_lang::sampled::REPLAYS.checked() as usize,
-        1,
-    );
-    adtb_testkit::profile::assert_reached(
+    for (what, held) in [
+        (
+            "a source's build memo hit checked against an uncached build",
+            &sampled::BUILDS,
+        ),
+        (
+            "a model's build memo hit checked against an uncached build",
+            &sampled::MODEL_BUILDS,
+        ),
+        (
+            "a use of the shared engine ids checked against ids computed again",
+            &sampled::ENGINE_IDS,
+        ),
+        (
+            "a held check of a build checked against its schema checked again",
+            &sampled::CHECKS,
+        ),
+        (
+            "a held replay of a logged migration checked against the migration applied again",
+            &sampled::REPLAYS,
+        ),
+    ] {
+        assert_reached(what, held.checked() as usize, 1);
+    }
+    assert_reached(
         "a catalog row of an object judged after a committed migration",
         reached.kept.0,
         1,
     );
-    adtb_testkit::profile::assert_reached(
+    assert_reached(
         "a catalog row a committed migration set its dropped version on",
         reached.kept.1,
         1,
     );
-    if adtb_testkit::profile::every_case() {
+    assert_eq!(
+        reached.every_ctor,
+        BTreeSet::from(EVERY_CTOR),
+        "kinds judged under a check over every constructor"
+    );
+    if every_case() {
         reached.floors();
     } else {
-        let all = |m: &BTreeMap<Kind, usize>| m.values().sum::<usize>();
-        adtb_testkit::profile::assert_reached("a commit", all(&reached.committed), 1);
-        adtb_testkit::profile::assert_reached("a refusal", all(&reached.refused), 1);
+        assert_reached("a commit", reached.unsteered.0, 1);
+        assert_reached("a refusal", reached.unsteered.1, 1);
     }
 }

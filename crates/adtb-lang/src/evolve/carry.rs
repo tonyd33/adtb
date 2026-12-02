@@ -40,7 +40,7 @@ pub(super) enum Structural {
 }
 
 impl Structural {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Structural::Split => "split",
             Structural::Merge => "merge",
