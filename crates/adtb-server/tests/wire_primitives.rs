@@ -150,6 +150,7 @@ fn invalid_text_option_and_trailing_bytes() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn bounded_lengths_and_composite_atomicity() {
     let limits = Limits { bytes: 2, items: 1 };
     let mut bytes = Writer::new();

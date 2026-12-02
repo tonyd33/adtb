@@ -782,6 +782,8 @@ impl Compiler<'_> {
 
     /// Returns `q` restricted to the bindings of its top level that a changed row of the nested
     /// read `o` can affect, and the input of those rows.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn nested_delta(
         &mut self,
         q: Tm,

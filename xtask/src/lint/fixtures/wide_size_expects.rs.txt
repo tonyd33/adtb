@@ -1,0 +1,29 @@
+#![expect(clippy::too_many_arguments, reason = "group its arguments")]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+// a comment between
+#[inline]
+fn f() {}
+#[expect(clippy::cognitive_complexity, clippy::too_many_lines, reason = "split it")]
+impl S {
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    fn g() {}
+    #[cfg_attr(test, expect(clippy::too_many_lines, reason = "split it"))]
+    const C: u8 = 0;
+}
+#[cfg_attr(test, expect(clippy::fn_params_excessive_bools, reason = "use enums for its flags"))]
+fn h(a: bool, b: bool, c: bool, d: bool) {}
+#[allow(clippy::too_many_lines)]
+mod m {}
+trait T {
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    fn s(&self);
+}
+#[deny(clippy::too_many_lines)]
+mod n {}
+#[expect(clippy::type_complexity, reason = "name the type")]
+mod o {}
+fn k() {
+    #![allow(clippy::too_many_lines)]
+    #[expect(clippy::cognitive_complexity, reason = "split it")]
+    let x = 0;
+}

@@ -89,6 +89,8 @@ fn pick(rng: &mut Rng, set: &BTreeSet<Xid>) -> Xid {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn visibility_through_the_commit_log_matches_a_model() {
     let mut sim = Sim::new(21, Config::default());
     let (root, _) = setup(&mut sim, 0);
@@ -644,6 +646,7 @@ impl Histories<'_> {
 
     /// Judge every version of heap `heap` under `Current`, `Moving` and `Past` with `cutoff`, and
     /// by the horizon on-access pruning takes now, and check each verdict against the model.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn check(
         &self,
         pager: &Pager<SimRuntime>,
@@ -723,6 +726,8 @@ fn name(f: Verdict) -> &'static str {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn fate_matches_a_model_of_random_histories() {
     let mut sim = Sim::new(23, Config::default());
     let (root, _) = setup(&mut sim, 0);

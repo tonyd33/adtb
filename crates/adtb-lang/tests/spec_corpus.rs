@@ -195,6 +195,7 @@ fn engine_source_declares_every_fixed_id() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn engine_ids_are_the_fixed_ids_of_the_spec() {
     let catalog = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec/catalog.md"),

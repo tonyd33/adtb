@@ -78,6 +78,7 @@ pub(crate) fn filled<T: Decode>(
 /// constructors list written at another position than declared; stored by the shipped catalog and
 /// read by the one with its constructors reversed; or where a reversal leaves a constructor off
 /// its mirror position, or a constructor's header fields or own fields unreversed.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
     let shipped = engine_schema();
     let ctors = reversed();

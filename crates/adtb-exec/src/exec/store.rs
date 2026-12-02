@@ -598,6 +598,7 @@ impl<R: Runtime> Store<R> {
     /// Pass the visible rows on the pages of `listing`, a listing of heap `id`, to `each` as
     /// batches of at most `rows` rows each, as [`Store::scan_pages`] does, and then those of its
     /// history heap when the store reads the past.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn scan(
         &self,
         id: HeapId,
@@ -910,6 +911,7 @@ impl<R: Runtime> Store<R> {
     /// it is included, to `each` as [`Store::probe_each`] does.
     ///
     /// Preconditions: the index has a field after `prefix`, and the field's type is ordered.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn range_each(
         &self,
         id: IndexId,

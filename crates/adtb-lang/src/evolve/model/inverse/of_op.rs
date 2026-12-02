@@ -481,6 +481,7 @@ fn apply(text: Term, of: String) -> R<Vec<Inverse>> {
 
 impl Cx<'_> {
     /// Returns the inverse of the operator `at` inverts.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn inverse(&self, at: &Inverting) -> R<Vec<Inverse>> {
         let at = *at;
         let of = at.of();

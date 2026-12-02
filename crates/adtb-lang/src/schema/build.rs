@@ -423,6 +423,8 @@ impl Builder<'_> {
     }
 
     /// References are direct fields, `Key r.S` or `Option (Key r.S)`, of types used only as relation element types.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn check_references(&mut self) {
         let mut errs = Vec::new();
         let has_refs: Vec<bool> = self

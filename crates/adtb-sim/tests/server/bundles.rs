@@ -373,6 +373,7 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
     once(61, |rt| {
         let db = opened(
@@ -826,6 +827,7 @@ fn outcome_classes(cases: &str) -> BTreeSet<(bool, bool, &str)> {
 /// every case under the plain header and one case per added constructor under the hiding header,
 /// where every case ends the same; the deep profile takes every case under both.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_conflict_branch_naming_old_reads_the_relation_unless_new_constructors_are_hidden() {
     let refused = "`enable notes.Link` is refused: bundle web-1.0, pinned at version 3, reads notes whole; a bundle stops blocking only when it is released";
     const ADD_REJECTED: &str =
@@ -1907,6 +1909,7 @@ fn ctor_position(migrations: &[&str], ty: &str, ctor: &str) -> usize {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_stored_value_keeps_its_constructor_when_a_removal_moves_its_position() {
     for (seed, removed) in (960..).zip(&STORED[..2]) {
         let (deprecate, remove) = (stored_deprecate(removed.c), stored_remove(removed.c));
@@ -2970,6 +2973,7 @@ fn committed(called: Result<Called, Error>, case: &str) -> Vec<String> {
 /// transaction inserting into `p{i}` and returning the key, one inserting into every `n{i}` a
 /// row keyed by a key of `p{i}` it builds, the reads of `key_reads`, and, across a rename that keeps
 /// the key's order, a query comparing keys ordered.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn key_order_search(renames: &[KeyRename]) -> usize {
     let n = renames.len();
     let mut schema = String::from("module auth\nadd module auth\n");

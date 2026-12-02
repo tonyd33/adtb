@@ -194,6 +194,8 @@ impl Model {
     /// as `built` resolves the declarations. Returns the edits of declarations' terms.
     ///
     /// Fail with each selection that holds only some of `gone` when `mode` asks for all or none.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn reselect(
         &mut self,
         built: &Built,
@@ -336,6 +338,7 @@ impl Model {
 
     /// Returns the edits that remove, from the match at `at` of declaration `j` over a value of
     /// type `def`, each arm whose pattern names a constructor of `replaced`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn arm_removals(
         &self,
         built: &Built,

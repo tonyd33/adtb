@@ -529,6 +529,7 @@ fn ctor_of(v: &Val) -> u32 {
 /// Restore the dump at `source`, encrypted under `phrase` when given, as the new database file
 /// `path` of runtime `rt`, which opens with `options`. Returns the dump's manifest and each
 /// dormant grant of the restored file.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(super) fn restore_dump<R: Runtime>(
     rt: &R,
     (source, phrase): (&str, Option<&Passphrase>),

@@ -1075,6 +1075,7 @@ impl<'a> Normaliser<'a> {
     }
 
     /// Normalise a call of `func` written at `site`, inlining a function of the program.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn call_step(
         &mut self,
         func: FnId,
@@ -1124,6 +1125,7 @@ impl<'a> Normaliser<'a> {
         Ok(f)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn agg_step(
         &mut self,
         op: Agg,
@@ -1150,6 +1152,7 @@ impl<'a> Normaliser<'a> {
         Ok(Val::Tm(self.b().kept(Kind::Group { var, source, by }, ty)))
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn top_step(
         &mut self,
         count: Tm,

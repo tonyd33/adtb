@@ -491,6 +491,7 @@ mod tests {
 
     /// Check that generated sequences of the table's operations answer as its model does.
     #[test]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn the_table_answers_as_its_model_over_plain_collections() {
         let mut reached = Reached::default();
         let replaying = replaying_for_test();

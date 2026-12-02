@@ -241,6 +241,7 @@ fn is_expected_failure(e: &str) -> bool {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn concurrent_writers_keep_keys_and_uniques_and_lose_no_update() {
     const SEEDS: Range<u64> = 0..4;
     let f = shop();
@@ -350,6 +351,7 @@ fn concurrent_writers_keep_keys_and_uniques_and_lose_no_update() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn committed_writes_survive_a_crash_and_sequences_never_reissue() {
     use crate::runtime::Threads;
     let f = Fixture::new(SHOP);
@@ -741,6 +743,7 @@ fn a_crash_at_every_event_keeps_each_acknowledged_user_and_catalog_commit_at_its
 }
 
 /// Reopen `image`, a crash at event `at`, and check what `s` saw survives it.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn check_gate_image(
     f: &Fixture,
     seed: u64,

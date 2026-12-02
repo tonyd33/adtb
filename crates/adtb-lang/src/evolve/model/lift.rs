@@ -320,6 +320,7 @@ impl<'a> Lifting<'a> {
         Ok(Part::held((Space::Shared, found.raw()), &name.text))
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn relation(&self, m: &mut Model, found: &Found, r: &ast::RelationDecl) -> Result<u64, String> {
         let rel = found
             .relation()

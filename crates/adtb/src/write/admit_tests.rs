@@ -299,6 +299,7 @@ impl Case<'_> {
 
     /// Run `at`, a row at `limit`, then the row one byte past it, `grow` adding the byte, which
     /// must be refused with `refusal`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn both_sides(
         &mut self,
         limit: Limit,
@@ -333,6 +334,7 @@ impl Case<'_> {
 /// heap write, whatever rows the statement writes beside it and in whatever order, by insert or
 /// update, over drawn record types.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_row_past_each_limit_is_refused_before_any_heap_write_and_one_at_it_is_written() {
     const CASES: std::ops::Range<u64> = 0..4;
     let reached: Arc<Mutex<BTreeMap<(Limit, Side), usize>>> = Arc::default();

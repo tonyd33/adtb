@@ -434,6 +434,7 @@ fn found(lsn: Lsn, problem: LogProblem) -> LogFinding {
 /// an unreadable segment, each scanned for recovery, and for verify but the last two. Verify
 /// resumes past a gap at the next batch's first block.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     use LogProblem::{Damaged, Gap, Stale, Unreadable};
     let mut got = Vec::new();

@@ -486,6 +486,7 @@ impl Checker<'_> {
     }
 
     /// `after c` for a compound ordering: `c` is an `Option` of a record whose fields, in order, have the keys' types.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn after_record(
         &mut self,
         o: Out,
@@ -588,6 +589,7 @@ impl Checker<'_> {
         out
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn fix_nested(
         &mut self,
         binds: &[(ast::Ident, Expr)],
@@ -794,6 +796,7 @@ impl Checker<'_> {
     }
 
     /// `agg α (x in Q . e)` for one generator over a set; otherwise `agg α (ξ in B . e)` with `B` the records of the generators' bindings, a generator over a group ranging over its rows.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn aggregate_in(
         &mut self,
         op: Agg,

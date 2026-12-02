@@ -14,6 +14,7 @@ impl Analyzer<'_> {
         value
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn eval_step(&mut self, arena: Arena, tm: Tm, env: &Env) -> Result<Value, Error> {
         let node = self.terms(arena).node(tm).clone();
         match node.kind {

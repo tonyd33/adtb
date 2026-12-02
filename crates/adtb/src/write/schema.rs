@@ -139,6 +139,7 @@ fn qualified(schema: &Schema, rel: RelId) -> String {
 
 /// Returns what the engine derives from every relation variable `catalog` describes, whose
 /// declared indexes are `specs`, by index id.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(super) fn rels(
     schema: &Committed,
     normal: &NormalProgram,

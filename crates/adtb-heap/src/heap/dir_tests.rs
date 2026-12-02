@@ -362,6 +362,7 @@ fn vacating_a_page_reads_no_directory_page_ranked_before_the_level_0_page_it_lat
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     let scratch = Scratch::new("heap-dir", "placeholder");
     let pager = pager(&scratch);

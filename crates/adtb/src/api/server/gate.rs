@@ -40,6 +40,7 @@ impl Judged {
 impl<R: Runtime> RoleSession<R> {
     /// Admit ad hoc `text` of the session, each free name typed and bound by `params`, to run as
     /// a task under `opts`. Returns the admitted program, its call and the engine held open.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn admit_text<'e>(
         &self,
         e: &'e Handle<R>,
@@ -310,6 +311,7 @@ impl<R: Runtime> RoleAuthority<R> {
     /// them and they hold no statement of management, with `Denied` recorded in the audit, before
     /// the checker reads them. Returns the issuer of a role but the schema owner;
     /// [`RoleAuthority::admit_prepared`] decides its queries and writes once they are checked.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn admit_items(
         &self,
         session: &RoleSession<R>,
@@ -395,6 +397,7 @@ impl<R: Runtime> RoleAuthority<R> {
     /// Refuse text `p` of `session` unless the role now holds all it reads and writes, with
     /// `Denied` recorded in the audit, and name what it lacks only to a role that may read the
     /// schema. Returns what the role holds.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn admit_prepared(
         &self,
         session: &RoleSession<R>,

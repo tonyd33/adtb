@@ -231,6 +231,7 @@ impl Model {
     /// Returns the maps of a move of field `f` of each `(c, f)` of `moved`, a constructor of `t`
     /// and its field, to header field `holder` over the declarations now, the constructors
     /// `others` taking `fill`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn up_maps(
         &self,
         run: &mut Run,

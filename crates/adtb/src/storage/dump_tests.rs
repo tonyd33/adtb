@@ -1477,6 +1477,7 @@ fn known_failure_part(label: &str) -> (&str, &str) {
 /// every relation as the unedited dump's restore does; a stated cell answers as the contract
 /// states, a rekeyed row of `ids` whose key the log determines refused naming `ids` and one whose
 /// key it does not restoring that key. Returns the kinds of stated cell edited.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Vec<String> {
     let name = fixture.name;
     assert!(

@@ -260,6 +260,8 @@ type Alike = (u64, IndexKind, Vec<String>, ImageIdentity, Vec<Alone>);
 impl Model {
     /// Merge constructors `sel` of `ty` into `into`. With `derived`, the values the routing's arms
     /// fix tell the merged constructors apart, and no field need be a discriminator.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(in crate::evolve::model) fn merge(
         &mut self,
         run: &mut Run,
@@ -472,6 +474,7 @@ impl Model {
     /// its sources to range over merged constructor `c`: a clause over every source keeps its
     /// rows; clauses alike over each source alone become one over `c` keyed by the
     /// discriminator; any other clause over some sources refuses.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn merged_clauses(
         &self,
         built: &Built,
@@ -619,6 +622,7 @@ impl Model {
     /// Returns the edits that carry each check over the merged constructors to the merged one,
     /// as `built` resolves the declarations. A check over some but not all of them becomes a
     /// check matching on the discriminator, with `true` for the others.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn merged_checks(&self, run: &mut Run, built: &Built, t: u64, image: &Image) -> Res<Vec<Edit>> {
         let schema = built.schema();
         let def = def_in(schema, t);

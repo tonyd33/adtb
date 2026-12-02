@@ -256,6 +256,7 @@ store labels
     }
 
     /// Every rename and move operator that applies to the schema, each with its renaming.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn ops(self) -> Vec<Op> {
         let op = |text: &str, rename: fn(&Desc) -> Desc| Op {
             text: format!("module auth\n{text}"),
@@ -1005,6 +1006,7 @@ set S of ts = {set}"
     /// Every structural operator that applies to the shape, after the migration it needs first
     /// if any, with the constructors it replaces, how it changes the names of the objects it
     /// does not create and where it takes the rows a clause covers.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn ops(self) -> Vec<ScopedOp> {
         let b = self.b();
         let op = |first: Option<&str>, text: String, replaced: &[&str], rename, rows| ScopedOp {

@@ -38,6 +38,7 @@ const SET_ROWS: f64 = 10.0;
 ///   term rewritten from one, reachable from the roots `terms` was validated at.
 /// - `normal` is the normal program of `schema`.
 /// - `catalog` describes every relation variable `root` reads.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub fn plan(
     schema: &Schema,
     normal: &NormalProgram,
@@ -649,6 +650,7 @@ impl Planner<'_> {
         out
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn eval(&mut self, t: Tm) -> Result<Eval, Error> {
         self.refuse(t)?;
         if self.scalar(t) {

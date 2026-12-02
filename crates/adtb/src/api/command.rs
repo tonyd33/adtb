@@ -664,6 +664,7 @@ impl<R: Runtime> Engine<R> {
     /// fields of `value`, a term of `p`, in a transaction of its own. Returns the new row.
     ///
     /// A lease setting first latches every bundle expired under the old values.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn set_setting(
         &self,
         tx: &Txn,

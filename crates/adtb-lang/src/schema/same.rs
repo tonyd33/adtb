@@ -257,6 +257,8 @@ impl<N> Walk<'_, N> {
         )));
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn expr(&mut self, e: &Expr) -> Option<()> {
         if let Some(v) = self.visit.as_mut()
             && !v(e)

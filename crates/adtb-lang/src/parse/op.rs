@@ -335,6 +335,7 @@ impl Parser<'_> {
         Ok(OperatorKind::Revert { migration, fills })
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn add_op(&mut self) -> PResult<OperatorKind> {
         match self.tok().tok {
             Tok::Kw(Kw::Module) => {

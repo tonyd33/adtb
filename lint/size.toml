@@ -12,52 +12,52 @@
 # is a maintainer's act on main. `cargo xtask size --counts` prints this file for the tree.
 
 [over]
-"crates/adtb-lang/src/evolve_law_tests.rs" = 10092
+"crates/adtb-lang/src/evolve_law_tests.rs" = 10141
 "crates/adtb-lang/src/evolve_tests.rs" = 15108
-"crates/adtb-sim/tests/export/quarantine.rs" = 13056
-"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14763
-"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10296
+"crates/adtb-sim/tests/export/quarantine.rs" = 13063
+"crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14777
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10303
 "crates/adtb-sim/tests/maintenance/verify.rs" = 10262
-"crates/adtb-sim/tests/server/bundles.rs" = 15092
+"crates/adtb-sim/tests/server/bundles.rs" = 15120
 "crates/adtb-store/src/storage/pager_tests.rs" = 11300
 "crates/adtb-testkit/tests/differential.rs" = 10762
 "crates/adtb/src/storage/backup_tests.rs" = 14975
-"crates/adtb/src/storage/dump_tests.rs" = 10892
+"crates/adtb/src/storage/dump_tests.rs" = 10899
 
 [prod]
-"crates/adtb" = 249359
+"crates/adtb" = 249632
 "crates/adtb-codegen" = 4974
-"crates/adtb-exec" = 105006
+"crates/adtb-exec" = 105174
 "crates/adtb-file" = 6048
-"crates/adtb-heap" = 55083
-"crates/adtb-lang" = 369054
+"crates/adtb-heap" = 55209
+"crates/adtb-lang" = 369768
 "crates/adtb-server" = 3223
 "crates/adtb-shell" = 3622
-"crates/adtb-store" = 112362
+"crates/adtb-store" = 112432
 "crates/adtb-sys" = 20951
 "crates/adtb-tree-sitter" = 107
-"xtask" = 18949
+"xtask" = 18956
 
 [test]
-"crates/adtb" = 182941
+"crates/adtb" = 183067
 "crates/adtb-codegen" = 775
 "crates/adtb-codegen-tests" = 4440
-"crates/adtb-conformance" = 44775
-"crates/adtb-exec" = 11568
-"crates/adtb-heap" = 59274
+"crates/adtb-conformance" = 44789
+"crates/adtb-exec" = 11575
+"crates/adtb-heap" = 59344
 "crates/adtb-heap-cap" = 4988
-"crates/adtb-lang" = 133869
-"crates/adtb-reference" = 47423
+"crates/adtb-lang" = 134009
+"crates/adtb-reference" = 47465
 "crates/adtb-script" = 1442
-"crates/adtb-server" = 3532
+"crates/adtb-server" = 3539
 "crates/adtb-shell" = 6111
-"crates/adtb-sim" = 305573
+"crates/adtb-sim" = 305741
 "crates/adtb-simkit" = 6764
-"crates/adtb-store" = 58165
+"crates/adtb-store" = 58207
 "crates/adtb-sys" = 5102
-"crates/adtb-testkit" = 147416
+"crates/adtb-testkit" = 147654
 "crates/adtb-tree-sitter" = 1237
-"xtask" = 4948
+"xtask" = 5077
 
 [unparsed]
 "crates/adtb-heap-cap/src/lib.rs" = 15

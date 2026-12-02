@@ -413,6 +413,7 @@ mod tests {
 
     /// Returns `text` with comments and literals blanked and each `#[cfg(test)]` item or field
     /// removed.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn code(text: &str) -> Vec<char> {
         let mut c: Vec<char> = text.chars().collect();
         let mut i = 0;

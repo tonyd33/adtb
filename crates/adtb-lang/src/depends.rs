@@ -185,6 +185,7 @@ impl Positions {
 
     /// Returns `k` with each object it names by position taken to its image; `None` when one
     /// has none.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn kind(&self, k: &Kind) -> Option<Kind> {
         let rel = |r: &RelId| self.relations.get(r).copied();
         Some(match k {

@@ -45,6 +45,7 @@ pub(super) fn back(versions: &Versions<'_>, ty: &Ty, v: &Val) -> Val {
     recode(versions, ty, v, false)
 }
 
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn recode(versions: &Versions<'_>, ty: &Ty, v: &Val, forward: bool) -> Val {
     let (map, from) = (&versions.map, versions.from);
     let ty = repr(from, ty);

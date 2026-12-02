@@ -108,6 +108,7 @@ impl Run<'_> {
 
     /// Run `items` of `terms` in order, each named by `names`, and judge each that succeeds.
     /// Returns the state after the last when every item succeeds.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn items(
         &self,
         terms: &Terms,
@@ -163,6 +164,7 @@ struct Given {
 /// Run the ad hoc `items` of `source` in `fx`, in order and in their normal forms, over `given`,
 /// a file scan reading `files`, and judge every outcome. When `keep`, the state after the last
 /// item becomes the fixture's database. Returns whether the items check.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn statements(
     fx: &mut Fixture,
     source: &str,

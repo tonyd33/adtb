@@ -94,6 +94,7 @@ impl Stage {
 /// Run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
 /// whole output of one that failed. With `revset`, also check the lint allowlist and the size budget against those of its base. Fails when any stage fails.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
         Some(revset) => {

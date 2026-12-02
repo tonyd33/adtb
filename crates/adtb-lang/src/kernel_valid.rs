@@ -550,6 +550,7 @@ impl Validator<'_> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn node(&self, t: Tm) -> Checked {
         let ty = self.ty(t);
         self.well_formed(ty)?;
@@ -896,6 +897,7 @@ impl Validator<'_> {
         self.same("the write", ty, &Ty::Change)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn upsert(&self, rel: RelId, rows: Tm, old: Var, new: Var, otherwise: Tm, ty: &Ty) -> Checked {
         let el = self.rows(rel, rows)?;
         self.within("a proposed row", el, &self.terms.var_info(new).ty)?;

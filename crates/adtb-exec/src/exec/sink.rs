@@ -316,6 +316,7 @@ impl<R: Runtime> Ctx<R> {
 
     /// Returns the records of a `Group` sink. The elements of `set` pass through a set of key
     /// and element pairs, which spills, and come back one group at a time.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn group(
         self: &Arc<Self>,
         set: Distinct,
@@ -385,6 +386,7 @@ impl<R: Runtime> Ctx<R> {
 
     /// Returns the elements of `set` whose keys `keep` admits, ordered by `keys` over `var` and
     /// then by the element, at most the first `n` of them. Holds at most `n` elements.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn ranked(
         self: &Arc<Self>,
         set: Distinct,

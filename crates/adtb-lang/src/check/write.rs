@@ -617,6 +617,7 @@ impl Checker<'_> {
 
     /// The value of field `f` of constructor `c` that a constructor at `site`, written at `span`,
     /// omits, if the row or the relation supplies one.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn fill(
         &mut self,
         site: &Site,

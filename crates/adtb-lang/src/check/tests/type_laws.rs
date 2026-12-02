@@ -169,6 +169,7 @@ pub(super) fn table(s: &Schema, a: &Ty, b: &Ty) -> bool {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn subtype_is_the_subtyping_table_and_join_and_meet_are_its_bounds() {
     let s = schema(PHANTOM).expect("the running schema builds");
     let tys = universe(&s);

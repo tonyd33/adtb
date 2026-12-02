@@ -211,6 +211,7 @@ fn restored<R: Runtime>(rt: &R, archive: &str, path: &str, version: u8) -> Resul
 /// of `pid` failing when `lasting`, the log holding the migrations up to `version`, and `keys`
 /// read by key from each relation, then walk the structures for each of `damaged`. Under
 /// `lasting`, open the file again after with `pid` readable.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub(super) fn run(
     seed: u64,
     ran: &Ran,

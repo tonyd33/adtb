@@ -175,6 +175,7 @@ fn is_ident_char(c: u8) -> bool {
 }
 
 /// Split source text into tokens, ending with one `Eof` token.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub fn lex(src: &str) -> (Vec<Token>, Vec<Diag>) {
     let bytes = src.as_bytes();
     let mut toks = Vec::new();

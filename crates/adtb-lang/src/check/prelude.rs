@@ -368,6 +368,7 @@ impl Checker<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn convert_call(&mut self, f: ConvertFn, es: &[Expr], span: Span) -> R<Out> {
         let name = f.name();
         let i64t = Ty::Base(Base::I64);

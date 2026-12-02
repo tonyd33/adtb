@@ -729,6 +729,7 @@ impl Catalog {
 
     /// Returns the catalog the file header names and its commit log, reading no row of a heap but
     /// the roots heap's. Leaves what a crashed schema change allocated, and every grant untagged.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(crate) fn load<R: Runtime>(
         rt: R,
         pager: &Pager<R>,

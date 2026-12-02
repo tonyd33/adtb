@@ -193,6 +193,7 @@ impl<R: Runtime> Ctx<R> {
 
     /// Evaluate `e` at the rows of `sel`, removing rows that fault when `catch` is on. `par`
     /// lets a query it evaluates run on the scheduler.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn eval_rows(
         self: &Arc<Self>,
         e: &Eval,
@@ -722,6 +723,7 @@ impl<R: Runtime> Ctx<R> {
     /// Pass the rows of `sel` through the steps of `c` from step `from` on, then its end.
     ///
     /// Precondition: `f` holds at most `morsel_rows` rows.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn chain(
         self: &Arc<Self>,
         run: &Run,
@@ -781,6 +783,7 @@ impl<R: Runtime> Ctx<R> {
         self.end(run, &c.end, f, sel, out)
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn end(
         self: &Arc<Self>,
         run: &Run,
@@ -900,6 +903,7 @@ impl<R: Runtime> Ctx<R> {
 
     /// Fetch the rows of the entries `found` returns for each row of `sel` and its key prefix,
     /// and pass each to the chain of its constructor's route, a morsel at a time.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn routed(
         self: &Arc<Self>,
         run: &Run,

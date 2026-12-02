@@ -130,6 +130,7 @@ impl fmt::Debug for Broken {
 }
 
 impl fmt::Display for Broken {
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Broken::Mistyped { want, found } => write!(f, "expected {want}, found {found:?}"),

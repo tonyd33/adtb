@@ -362,6 +362,7 @@ impl Catalog {
     ///
     /// Fail with [`Error::Refused`], having drawn no id, when `mode` refuses and a role of
     /// `named` or of an active grant to insert is one `m.x` does not see.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn write_grants<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,

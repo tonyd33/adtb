@@ -663,6 +663,7 @@ pub fn declared(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Catalog
     ids
 }
 
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 pub(crate) fn engine(schema: &Schema) -> CatalogIds {
     let mut ids = CatalogIds::default();
     for (i, t) in schema.types.iter().enumerate() {

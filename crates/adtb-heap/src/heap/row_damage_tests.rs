@@ -164,6 +164,7 @@ fn domain_cases() -> Vec<Case> {
 
 /// Returns one case for each stored kind. A row of one variable-width field holds a two-byte end
 /// offset and a one-byte bitmap before it, after a split sum's tag padded to two bytes.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn row_cases() -> Vec<Case> {
     vec![
         Case {

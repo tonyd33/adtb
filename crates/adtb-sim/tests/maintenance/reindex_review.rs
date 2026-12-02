@@ -392,6 +392,7 @@ const REINDEX_RUNS: usize = 20;
 
 /// Run every form of reindex beside three writers and a verifier, each until a writer's commit
 /// lands while it runs, and check every row reads back as the writers left it.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn stress(name: &str) {
     let (_dir, p) = path(name);
     let db = Database::open(&p, &Log::new([APP]), &open::options(4)).unwrap();

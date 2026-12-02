@@ -111,6 +111,7 @@ impl Planted {
 
 impl<R: Runtime> Testing<'_, R> {
     /// Plant `plant`.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub fn plant(self, plant: Plant) -> Result<Planted, Failed> {
         let pager = self.db.tested_pager();
         match plant {

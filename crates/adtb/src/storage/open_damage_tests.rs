@@ -1195,6 +1195,7 @@ fn first_segment(files: &mut Files) -> &mut Vec<u8> {
 /// LSN when it holds none: their log as long as ours, longer, shorter, or ending a segment before
 /// our checkpoint; a torn block at the checkpoint or redo LSN; their block at the redo LSN.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed() {
     use crate::storage::{LogFinding, LogProblem};
     let ours = with_users(7, 8);

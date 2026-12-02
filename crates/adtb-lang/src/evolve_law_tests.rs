@@ -136,6 +136,7 @@ add constructor P.E"
     }
 
     /// Every case of every invertible operator kind over the shape.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn cases(self) -> Vec<Case> {
         let d = |arm: &'static str| self.d_arm(arm);
         let (merge, nest) = (self.merge(), self.nest());
@@ -287,6 +288,7 @@ add relation ws : W
 
     /// The cases whose revert inverts a structural operator after a later migration renames an
     /// object its inverse names, or reuses the name of one.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn structural(self) -> Vec<Case> {
         let renamed = |text: &str, then: &str, expect: &str| {
             Case::new(text).then(then, Some(expect)).labelled(NAMED)
@@ -528,6 +530,7 @@ rename type W to W2",
 
 /// The cases of renames and set operators whose revert follows a later migration that renames
 /// the object or what holds it, reuses a name, or drops the object.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn between() -> Vec<Case> {
     vec![
         Case::new("rename type P to P2")
@@ -658,6 +661,7 @@ deprecate ms.M2",
 
 /// The cases whose revert restores a text naming an object a later migration renames, takes the
 /// name of, or drops.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn restoring() -> Vec<Case> {
     let renamed = |text: &str, then: &str| Case::new(text).then(then, Some(then)).labelled(NAMED);
     vec![
@@ -1338,6 +1342,7 @@ fn grants(s: &Source, objects: &BTreeMap<Object, u64>) -> Vec<Held> {
 /// `cased`, the source after the case, and `base` do not. Twins, clauses of one text, are
 /// compared as a sequence in written order: those of `now` that `base` lacks against those of
 /// `mid` a later migration gave.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn id_changes(
     was: &Source,
     mid: &Source,
@@ -2259,6 +2264,8 @@ const COMBINED: u64 = 60;
 /// declaration's own text. At most one added declaration whose refusal poisons its name is
 /// among them, at any position, and no operator naming a constructor a merge before it replaces.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
     let shape = Shape::of(SHAPES[0]);
     let start = migrate(

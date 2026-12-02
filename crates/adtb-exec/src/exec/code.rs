@@ -318,6 +318,7 @@ impl Code {
         clippy::too_many_lines,
         reason = "one arm per instruction; each arm would have to be a function"
     )]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn run(
         &self,
         b: &Block,

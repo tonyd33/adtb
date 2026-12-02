@@ -22,6 +22,7 @@ impl Heap {
     ///
     /// Postcondition: a row is taken from `rows` only once every row before it is encoded, and the
     /// encoded versions waiting to be put are shorter than a page but for the last one encoded.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn insert_all_pruning<R: Runtime, V: AsRef<[Value]>, E: From<Error>>(
         &self,
         pager: &Pager<R>,

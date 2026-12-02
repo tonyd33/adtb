@@ -167,6 +167,7 @@ fn missing_files_are_not_found<R: Runtime>(rt: &R) {
     assert_eq!(Err(IoError::NotFound), create_dir(rt, &mut io, "d/e"));
 }
 
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn directories_hold_files<R: Runtime>(rt: &R) {
     let mut io = rt.io();
     assert_eq!(Ok(Done::Created), create_dir(rt, &mut io, "d"));

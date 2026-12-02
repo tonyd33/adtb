@@ -62,6 +62,7 @@ type Held = BTreeMap<Vec<Value>, (String, BTreeSet<String>)>;
 /// Returns every covering object of the relations of module `app` of `schema`, `names` the
 /// names of each declaration of its source, `rows` the rows of `case` that declares it, and the
 /// rows of each relation by its catalog id.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn covers(
     schema: &Schema,
     names: &[Names],
@@ -382,6 +383,7 @@ fn re_scoped(obj: Obj) -> &'static str {
 /// each side with the rows of each relation by its catalog id. A delete action's field is found
 /// on the `now` side by its id, else by the name `field` gives it; one `field` fails to name
 /// is uncovered.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn uncovered(
     (was, rows_was): &Covered,
     (now, rows_now): &Covered,
@@ -733,6 +735,8 @@ fn reverted(
 }
 
 /// Run the coverage search over the case of `seed`.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Option<Failed> {
     let failed = |k, log: &[String], text: &str, finding: String| {
         Some(Failed {

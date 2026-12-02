@@ -874,6 +874,7 @@ pub(super) fn lapsed(stored: &Stored, header: &Header, now: i64, s: &Settings) -
 /// Make each bundle of `regs`, given to an open, live as [`claim`] does for the schema owner, as
 /// one durable transaction, at `now` under the file settings `s`. Returns the rows as they
 /// then stand.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub(super) fn register<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,

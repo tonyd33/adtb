@@ -384,6 +384,7 @@ impl<'t> Flows<'t> {
     }
 
     /// Returns what the value of `t` holds, before its type limits it.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn raw(&mut self, bodies: &mut Bodies, t: Tm) -> Flow {
         let terms = self.terms;
         let schema = bodies.schema;

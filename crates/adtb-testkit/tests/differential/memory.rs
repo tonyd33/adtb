@@ -186,6 +186,7 @@ fn grid(seed: u64, case: &Case) -> Grid {
 }
 
 /// Returns the first disagreement of `grid`.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn disagreement(grid: &Grid, reached: &mut Reached) -> Option<String> {
     for (i, t) in grid.texts.iter().enumerate() {
         let past = i % 2 == 1;

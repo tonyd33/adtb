@@ -401,6 +401,7 @@ fn convert_op(schema: &Schema, checked: bool, x: Option<Base>, ty: &Ty) -> Resul
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn other_op(
     schema: &Schema,
     p: Prim,

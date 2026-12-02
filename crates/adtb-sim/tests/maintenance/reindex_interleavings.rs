@@ -334,6 +334,7 @@ fn allocate(db: &Database<SimRuntime>, alloc: Alloc, old: &[Pid]) -> Vec<Pid> {
 
 /// Run `search` with the rebuild stopped at its `i`th boundary and `racer` at its `j`th, the side
 /// `first` names stopped first.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn run(seed: u64, (search, racer, first): (Search, Racer, First), (i, j): (usize, usize)) -> Ran {
     process::run(&mut built(seed, search), |rt| {
         let e = Arc::new(Elems::open(&rt, &options()).expect("the workload opens"));

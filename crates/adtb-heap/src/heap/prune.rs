@@ -63,6 +63,7 @@ pub(super) fn judge<E>(
 ///
 /// Panics:
 /// - A slot `cleaned` accepts still leads to a live version.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 pub(super) fn plan(
     page: HeapPage<'_>,
     pid: u64,

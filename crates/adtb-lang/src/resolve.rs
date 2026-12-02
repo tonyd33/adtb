@@ -581,6 +581,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Lit(_) | ExprKind::Unit | ExprKind::Elided => {}
@@ -770,6 +771,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn write(&mut self, w: &Write) {
         match &w.kind {
             WriteKind::Insert {

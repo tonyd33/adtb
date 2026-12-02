@@ -305,6 +305,7 @@ pub struct Prepared {
 }
 
 /// Build the schema of block `b` over the running schema `part`, applying the migrations it shows.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub fn prepare(b: &Block, part: &[Entry], prelude: &[Entry]) -> Result<Prepared, Vec<String>> {
     let items = parse_example(&b.text, Options { elisions: true })
         .ok()

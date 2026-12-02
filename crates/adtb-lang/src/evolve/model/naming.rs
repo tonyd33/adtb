@@ -183,6 +183,7 @@ impl Naming {
 ///
 /// A name of `migration` of a constructor `split` replaced may stand where `text` holds its
 /// products, one or several between `|`, parenthesized or not; it names them all.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn copy_tokens(
     (out, missing): (&mut Names, &mut Vec<Diag>),
     names: &Names,
@@ -497,6 +498,7 @@ impl Model {
 
     /// Returns the file and span the copy at `at` takes in `built`, which the model's
     /// declarations built.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn span_of(&self, built: &impl Decls, at: At) -> Option<(FileId, Span)> {
         match at {
             At::Decl(item) => {
@@ -604,6 +606,7 @@ impl Model {
     /// Returns each copy of the migration's text operator `op`, resolved as `resolved`, made: the
     /// range it copies and where it is. Push onto `missing` a refusal of each copy whose place is
     /// unknown.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn copies_of(
         &self,
         run: &mut Run,

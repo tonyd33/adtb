@@ -522,6 +522,8 @@ fn accept<S: LogSource>(
 ///
 /// Each accepted batch goes to `visit` as it is read, with whether it is the first after a gap,
 /// so the scan holds one batch at a time.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 pub(super) fn scan<S: LogSource>(
     img: &mut LogImage<S>,
     from: Lsn,

@@ -934,6 +934,7 @@ fn listed(step: Step) -> usize {
 /// exactly when the change is durable, unless the search fails every step of the case, unless a
 /// failed cleanup of a refused change keeps its mark exactly when the case is refused, and unless
 /// a failed read of a leaked page leaves a head for the open to lower when the case lowers.
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn fails_each_step(case: &Case) {
     let name = case.name;
     let settled = Findings {
@@ -1708,6 +1709,7 @@ fn searched_of(runs: &[Run], steps: &[Step]) -> BTreeSet<(Site, usize)> {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_heap_entry_failing_a_release_or_settle_after_its_update_fails_and_skips_no_other_step() {
     let mut retain_settles = 0;
     for case in HEAP_CASES {

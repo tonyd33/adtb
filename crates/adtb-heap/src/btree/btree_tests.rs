@@ -119,6 +119,7 @@ const WINDOW: usize = 2000;
 ///
 /// Every window of operations must average at most one page read per level,
 /// with the pool far smaller than the tree.
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn model_run(seed: u64, ops: usize, expected_height: u16) {
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt| {

@@ -34,6 +34,9 @@ impl Checker<'_> {
         solved
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn solve_args_with(
         &mut self,
         callee: (&str, &[String]),
@@ -192,6 +195,7 @@ impl Checker<'_> {
     /// Bound each type parameter `pty` mentions by the parts of literal `e` that have a type
     /// without an expected one, and add to `deferred` each constructor at a bare parameter that
     /// has none.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn literal_parts<'e>(
         &mut self,
         e: &'e Expr,

@@ -265,6 +265,7 @@ impl<'a> Judge<'a> {
         self.fields(path, &step, value, ty, fs, &want)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn fields(
         &self,
         path: &mut String,
@@ -294,6 +295,7 @@ impl<'a> Judge<'a> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn key(
         &self,
         path: &mut String,

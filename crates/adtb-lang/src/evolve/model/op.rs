@@ -1236,6 +1236,7 @@ impl Resolving<'_> {
 
     /// Tie each name of `op` that names an object of the model and that resolving it leaves
     /// untied. Refuse nothing.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn tie_rest(&self, op: &OperatorKind) {
         match op {
             OperatorKind::AddConstructor {

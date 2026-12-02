@@ -422,6 +422,7 @@ impl Sampled for MigrationRow {
 }
 
 impl Sampled for SettingRow {
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn samples(_: &schema::Schema) -> Vec<Sample<SettingRow>> {
         use SettingRow as S;
         let d = |n: i64| Value::Duration(n * SECOND);

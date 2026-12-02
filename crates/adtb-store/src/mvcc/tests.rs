@@ -136,6 +136,7 @@ fn a_version_precedes_only_a_successor_its_deleter_inserted() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn visibility_matches_a_model_of_random_histories() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let (mut on_inserter, mut on_deleter) = (0, 0);

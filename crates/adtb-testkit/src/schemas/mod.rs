@@ -461,6 +461,7 @@ impl Schema {
     }
 
     /// Draw the uniques, indexes, checks, defaults and constraints of relation `i`.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn clauses(&mut self, rng: &mut Rng, i: usize) {
         let mut constraints = Vec::new();
         let rel = &mut self.rels[i];

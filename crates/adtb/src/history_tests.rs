@@ -982,6 +982,7 @@ fn store_scan_sees_history_pages_created_during_its_current_walk() {
 /// Scan a heap of 1000 rows under a grant of `grant` bytes while two of its deleted versions are
 /// copied to the history heap, one of them then pruned. Under 256 bytes the deleted versions the
 /// scan holds spill before the copies are read.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn scan_beside_a_move(grant: usize) {
     let mut sim = Sim::new(19, Config::default());
     finished(&mut sim, |rt| {
@@ -1137,6 +1138,7 @@ fn rows<R: Runtime>(
 /// holds reads it: the version reached from an entry of `index`, the current key index, through
 /// `current` and the other heaps of `sum`, the heaps of its relation, or else the version an
 /// entry of `into`'s history key index names.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn probe<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
@@ -1246,6 +1248,7 @@ impl crate::exec::Reads for VacuumOnFetch {
 /// fetch key 1 at the mark through a store whose reads run `vacuum_keeping` between each fetch's
 /// walk and its return. Returns the lengths of the out-of-line values the current heap held before
 /// the fetches, the versions vacuum moved and the rows the fetches returned.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn fetch_beside_vacuum(
     rt: SimRuntime,
     fields: Vec<FieldType>,

@@ -3,6 +3,7 @@ use crate::ast::*;
 use crate::lex::{Kw, Tok};
 
 impl Parser<'_> {
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(crate) fn adhoc_item(&mut self) -> PResult<AdhocItem> {
         let start = self.tok().span;
         match self.tok().tok {
@@ -126,6 +127,8 @@ impl Parser<'_> {
     }
 
     /// A command, recognised by its leading words; `None` when the text is not one.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn command(&mut self) -> PResult<Option<Command>> {
         if self.tok().tok != Tok::Lower {
             return Ok(None);

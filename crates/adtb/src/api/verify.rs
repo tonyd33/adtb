@@ -586,6 +586,7 @@ impl<R: Runtime> Verifier<R> {
     /// Make `found` the findings of `group`, of run `run` at instant `at`, and drop those of
     /// relations `schema` no longer has, in the file too when `keep`. Returns the rows, with one
     /// saying so when the file could not keep them.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn replace_findings(
         &self,
         schema: &Schema,
@@ -648,6 +649,7 @@ impl<R: Runtime> Verifier<R> {
         vals
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn keep_findings(
         &self,
         held: &Findings,

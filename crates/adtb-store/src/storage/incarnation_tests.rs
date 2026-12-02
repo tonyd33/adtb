@@ -168,6 +168,7 @@ struct Case {
 
 /// Run `case`, asserting the new incarnation is judged by its own operations alone: in the open
 /// that allocates it, after a crash, and after a close that folds the damage records.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn run(case: Case) {
     let Case {
         evidence,

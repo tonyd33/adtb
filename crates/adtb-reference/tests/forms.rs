@@ -312,6 +312,7 @@ fn decimal_overflow_is_past_38_digits() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn conversions_fault_or_round() {
     let f = fixture();
     assert_eq!(fault(Fault::OutOfRange), f.eval("i8(300)"));

@@ -191,6 +191,7 @@ impl Checker<'_> {
         joined
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn joined(&mut self, a: &Ty, b: &Ty, span: Span) -> R<Option<Ty>> {
         let (a, b) = (self.current(a), self.current(b));
         if !mentions_open(&a) && !mentions_open(&b) {

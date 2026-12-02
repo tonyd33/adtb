@@ -890,6 +890,7 @@ impl<R: Runtime> Database<R> {
     /// before the first and after each. A failure of `between` fails the call as a failure of
     /// the next item does; a refusal of it stops the call with every item before it taken back,
     /// or fails it as a taken back item does when taking them back fails.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(crate) fn statements_with<E>(
         &self,
         leave: &Leave,
@@ -1049,6 +1050,7 @@ impl<R: Runtime> Database<R> {
     /// Returns term `t`, item `item` of `text`, as a statement of `tx` bounded by `bounds`,
     /// holding the rows it touches in `rows`, else in its grant, in a run of the statements that
     /// started at `started`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn stmt<'a>(
         &'a self,
         tx: &'a Txn,

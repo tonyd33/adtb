@@ -295,6 +295,7 @@ impl RetryReason {
 }
 
 impl RejectReason {
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn part(&self) -> Part<'_> {
         use Part::{Int, Text};
         use RejectReason as R;

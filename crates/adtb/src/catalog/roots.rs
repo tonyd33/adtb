@@ -198,6 +198,7 @@ impl RootsRow {
     }
 
     /// Returns the constructor id and the fields of this row.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn parts(&self) -> (u32, Vec<Value>) {
         match self {
             RootsRow::HeapRoot {
@@ -326,6 +327,7 @@ impl RootsRow {
     ///
     /// Fail when `row` is not one value of a constructor of the roots heap, or a field holds a
     /// value its constructor refuses.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn decode(row: &[Value]) -> Result<RootsRow, Rot> {
         let [Value::Sum { ctor, fields }] = row else {
             return Err(Rot::RootsRow(row.to_vec()));

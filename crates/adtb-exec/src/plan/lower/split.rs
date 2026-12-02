@@ -118,6 +118,7 @@ impl Planner<'_> {
     /// Add to `out`, after `from`, the constructor value the path `path` holds when the
     /// equalities from `from` on fix every field of constructor `ctor` at that path, with
     /// `scrutinee` the term reading the path.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn whole_ctor(
         &mut self,
         of: &Moved,

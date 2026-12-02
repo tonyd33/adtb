@@ -107,6 +107,8 @@ impl Checker<'_> {
     }
 
     /// Resolve a constructor expression against the expected type, else by its name in scope, then build it.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn ctor(
         &mut self,
         path: &ast::QName,

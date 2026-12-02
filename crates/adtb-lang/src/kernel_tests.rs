@@ -239,6 +239,7 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
 }
 
 /// Returns the refusals of records, fields, constructors and cases.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn data_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the record's fields are not sorted by name", |_, terms| {
@@ -346,6 +347,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
 }
 
 /// Returns the refusals of constants, primitives, sets, keys and writes.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn value_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the constant is typed `I64`", |_, terms| {
@@ -626,6 +628,7 @@ fn kind_refusals() -> Vec<(&'static str, Build)> {
 }
 
 /// Returns the refusals of groupings.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn group_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("a grouping of a term that is not a set", |_, terms| {
@@ -819,6 +822,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
 }
 
 /// Returns the refusals of writes and blocks.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn write_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the rows of a write are not a set", |fx, terms| {

@@ -257,6 +257,7 @@ impl Effect {
     }
 
     /// Apply the effect to `rows`. Fails on an effect the model does not follow.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn apply(&self, rows: &mut Rows) -> Result<(), String> {
         match self {
             Effect::None => {}

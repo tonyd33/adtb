@@ -66,6 +66,7 @@ pub(super) fn reads_probed(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> bool 
 
 /// Returns the probed row a set of rows `t` updates or deletes holds at most, as `update old`
 /// makes it.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option<Var> {
     match terms.kind(t) {
         Kind::Singleton(x) => match terms.kind(*x) {

@@ -358,6 +358,7 @@ impl<'s> Tables<'s> {
             .collect()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn grant_value(
         &self,
         id: i64,

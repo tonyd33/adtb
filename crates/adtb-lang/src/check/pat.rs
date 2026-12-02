@@ -226,6 +226,7 @@ impl Checker<'_> {
     }
 
     /// Check a match's scrutinee, the patterns of each arm given with whether it has a guard, and coverage.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn match_patterns(
         &mut self,
         scrutinee: &Expr,
@@ -485,6 +486,7 @@ impl Checker<'_> {
     }
 
     /// Elaborate `p` against a value of `ty`; `origin` is where that value came from when `p` is at the top.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn pattern(&mut self, p: &Pattern, ty: &Ty, origin: RowOrigin, out: &mut Vec<Bound>) -> R<Pat> {
         let bind = |name: &ast::Ident, ty: Ty, origin: RowOrigin, out: &mut Vec<Bound>| -> R<()> {
             if out.iter().any(|b| b.name == name.text) {
@@ -815,6 +817,7 @@ impl Checker<'_> {
 
     /// Returns the subproblems `task` is useful exactly when one of them is, in the order they are
     /// tried, recording in `trail` how each one's witness becomes the task's.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn useful_children<'r>(
         &self,
         task: Task<'r>,
@@ -1133,6 +1136,7 @@ impl Checker<'_> {
     /// Compile the arms that can match constructor `c` of the scrutinee, every arm when `c` is `None`, to tests tried in order and ending in `Unreachable`.
     /// Each arm is `If(test, body, rest)`: `test` holds its pattern's tests and then its guard, and `body` matches the pattern again to bind its names.
     /// An arm with a `selected` entry takes its guard and body from it and binds nothing in `test`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn chain(
         &mut self,
         c: Option<u32>,
@@ -1201,6 +1205,7 @@ impl Checker<'_> {
     }
 
     /// Match `y` against the alternatives `alts` in order, continuing with `cont.k` under the binders of the first that matches.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn alts(&mut self, c: Option<u32>, y: Tm, y_ty: &Ty, alts: &[&Pat], cx: &Cx, cont: Cont) -> Tm {
         let mut f = cont.f;
         for p in alts.iter().rev() {
@@ -1246,6 +1251,7 @@ impl Checker<'_> {
     }
 
     /// Wrap `k` in a `Let` for each of `binds` whose value is selected from `xi` by the alternatives of `p`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn select_binds(
         &mut self,
         xi: Var,
@@ -1294,6 +1300,7 @@ impl Checker<'_> {
     /// Returns the value `name` takes in the first of `alts` that matches `y`, binding no variable;
     /// the last is taken untested, and an alternative that selects the same value as those after
     /// it is not tested.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn select_chain(
         &mut self,
         c: Option<u32>,
@@ -1408,6 +1415,7 @@ impl Checker<'_> {
     }
 
     /// Match the binder and field patterns of `p` against `y`, a value known to have constructor `c`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn compile_fields(&mut self, y: Tm, y_ty: &Ty, c: u32, p: &Pat, cx: &Cx, cont: Cont) -> Tm {
         let Pat::Ctor { binder, fields, .. } = p else {
             unreachable!("compile_fields takes a constructor pattern")

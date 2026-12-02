@@ -404,6 +404,7 @@ impl<R: Runtime> Transactions<R> {
 
     /// Commit as [`Transactions::commit_with`] does, a writer's commit record logged in one batch
     /// with the change `also` makes to its pages.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn commit_also<E: From<Error>>(
         &self,
         pager: &Pager<R>,

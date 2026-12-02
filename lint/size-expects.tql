@@ -1,0 +1,50 @@
+-- size_expects: each name of `too_many_lines`, `cognitive_complexity`, `too_many_arguments` or
+-- `fn_params_excessive_bools` in an `expect`, `allow` or `cfg_attr` attribute, outer or inner,
+-- once per name. Not seen: a lint level set in a manifest's `[lints]` table, a flag or
+-- `clippy.toml`, and an attribute a macro emits.
+--
+-- wide_size_expects: each such name in an `expect` or `allow`, or a `cfg_attr` holding one, that
+-- does not mark a function or a trait's method signature: an inner attribute, and an outer one
+-- whose next sibling past attributes and comments is any other item, statement, field or
+-- expression. Not seen: an attribute inside a macro's token tree, and one a macro emits.
+
+size_lint = r"^(too_many_lines|cognitive_complexity|too_many_arguments|fn_params_excessive_bools)$";
+
+-- Returns whether the first of the siblings `ns` that is neither an attribute nor an extra is a
+-- function or a method signature.
+fn_next ns = case ns of {
+  [] -> False;
+  n : rest -> if (is_kind :attribute_item n) `or` (is_extra n) then fn_next rest
+    else (is_kind :function_item n) `or` (is_kind :function_signature_item n);
+};
+
+-- Returns whether the item `i` among the siblings `ns` marks a function.
+marks_fn i ns = case ns of {
+  [] -> False;
+  n : rest -> if range n == range i then fn_next rest else marks_fn i rest;
+};
+
+on_fn a = has (parent | of_kind :attribute_item | keep (\i -> has (parent | keep (\p -> marks_fn i (run children p))) i)) a;
+
+levels a = has (children_of_kind :identifier | keep (\n -> text n ~ r"^(expect|allow)$")) a
+  `or` (has (children_of_kind :identifier | keep (\n -> text n == "cfg_attr")) a `and` (text a ~ r"\b(expect|allow)\s*\("));
+
+counted = do {
+  a <- descendants_of_kind :attribute;
+  n <- pure a | children_of_kind :identifier;
+  guard $ text n ~ r"^(expect|allow|cfg_attr)$";
+  l <- pure a | #arguments | descendants_of_kind :identifier;
+  guard $ text l ~ size_lint;
+  return ("size_expects", range l);
+};
+
+wide = do {
+  a <- descendants_of_kind :attribute;
+  guard $ levels a;
+  guard $ not (on_fn a);
+  l <- pure a | #arguments | descendants_of_kind :identifier;
+  guard $ text l ~ size_lint;
+  return ("wide_size_expects", range l);
+};
+
+main = counted `alt` wide;

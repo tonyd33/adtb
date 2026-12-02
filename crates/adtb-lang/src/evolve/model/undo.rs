@@ -168,6 +168,8 @@ impl Model {
     /// Put back constructor `name` of type `ty` as `text`, which held id `ctor`, after the first
     /// constructor of `after` the type holds, else first; as a member of each set of `joins`; and with its
     /// arms in each constraint of `arms`.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn readd(
         &mut self,
         run: &mut Run,

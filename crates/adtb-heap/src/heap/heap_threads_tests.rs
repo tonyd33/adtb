@@ -499,6 +499,7 @@ fn prune_deleted(db: &Db, pid: Pid) {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
     let mut raced = 0;
     for seed in 0..VACATE_SEEDS {

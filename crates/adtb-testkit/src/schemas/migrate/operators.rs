@@ -428,6 +428,7 @@ impl Model {
         ])
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn rename_field(&mut self, rng: &mut Rng, broke: bool) -> Option<Vec<Op>> {
         let fields = self.own_fields();
         let at = |(i, c, f): &(usize, usize, Field)| {
@@ -1150,6 +1151,7 @@ impl Model {
         ])
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn func(&mut self, rng: &mut Rng, kind: Kind, broke: bool) -> Option<Vec<Op>> {
         let fns = self.s.extra.fns.clone();
         let pick = |rng: &mut Rng, keep: &dyn Fn(&Func) -> bool| -> Option<usize> {

@@ -557,3 +557,17 @@ include = ["crates/**/*.rs"]
 kind = "ratchet"
 why = "A seed or case loop whose bounds the source fixes runs as many cases in the default run as in the deep profile, so it either slows every run or never widens, and nothing checks that it reached the cases it is for."
 fix = "Size the loop with `adtb_testkit::profile::sweep`, `count` or `deep` and check its reach with `profile::assert_reached`, with a floor of at least 1 in every profile; binding the range to a variable first, renaming the loop variable or listing the seeds in an array does not count."
+
+[[rule]]
+query = "size-expects.tql"
+include = ["crates/**/*.rs", "xtask/**/*.rs"]
+
+[rule.rows.size_expects]
+kind = "ratchet"
+why = "A function over the line, complexity, argument or bool parameter threshold of `clippy.toml` is harder to read, test and change, and each `#[expect]` of those lints lets one stay that way."
+fix = "Split the function, or group its arguments or replace its bool parameters, until clippy passes without the `#[expect]`; moving the `#[expect]` to an impl, a module or the crate, or raising a threshold in `clippy.toml`, does not count."
+
+[rule.rows.wide_size_expects]
+kind = "zero"
+why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the crate or anything but one function covers every function inside it, so a new function over the threshold passes unseen and folding several expects into one lowers the `size_expects` count."
+fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, or split the function so it needs none."

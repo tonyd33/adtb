@@ -371,6 +371,8 @@ impl BTree {
     /// Returns the descent [`BTree::descend`] makes, or for `Side::Before`
     /// the one to the keys just below `key`, and what `f` makes of the page
     /// it ends at, from the same read.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn descend_to<R: Runtime, T>(
         &self,
         pager: &Pager<R>,
@@ -983,6 +985,7 @@ impl BTree {
     }
 
     /// Returns [`Error::Malformed`] naming `parent` for a fault judged under its latch.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn unlink_under<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
@@ -1227,6 +1230,7 @@ impl BTree {
     /// change. Returns the separator and the new right page, which is marked
     /// until its downlink is added, or `None` when `g` is the root, whose
     /// halves move to two new pages under it.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn split_page<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,

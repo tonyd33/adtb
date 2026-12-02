@@ -254,6 +254,7 @@ impl Catalog {
     /// writes it: the rows of every relation `rewritten` names mapped through `stepped`, the
     /// steps of each of the migration's operators in turn, from the rows the snapshot of `m.hold`
     /// sees, and the `Log` rows of its grants; and returns too each dormant grant row written.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn mapped<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -452,6 +453,7 @@ impl Catalog {
 
     /// Returns why constructor `c` of type `def` of `schema` cannot be `verb`: each relation a
     /// field of whose rows holds a value of it.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn stored_in<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -523,6 +525,7 @@ impl Catalog {
     /// kept, the roots rows of the replaced structures deleted and those of the new ones
     /// written, and every catalog row that `b.old` holds and the new version does not deleted
     /// and every other one written.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn build<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,

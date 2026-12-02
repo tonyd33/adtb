@@ -378,6 +378,8 @@ fn admission_cases() -> Vec<AdmissionCase> {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn admission_validates_all_representations_at_each_public_call_boundary() {
     once(31, |rt| {
         let db = Database::open_in(

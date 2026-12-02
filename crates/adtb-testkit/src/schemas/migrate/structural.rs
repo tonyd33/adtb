@@ -7,6 +7,7 @@ use crate::Rng;
 type Pair = (usize, usize, usize);
 
 impl Model {
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn split(&mut self, rng: &mut Rng, broke: bool) -> Option<Vec<Op>> {
         let can = self.replaceable();
         let mut before = Vec::new();
@@ -385,6 +386,8 @@ impl Model {
         (pairs, shapes)
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn merge(&mut self, rng: &mut Rng, kind: Kind, broke: bool) -> Option<Vec<Op>> {
         let (pairs, shapes) = self.mergeable(kind);
         let mut out = Vec::new();

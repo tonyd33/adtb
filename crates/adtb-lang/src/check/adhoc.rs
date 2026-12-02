@@ -393,6 +393,7 @@ impl Checker<'_> {
 
     /// Returns the row and key fields of a temp relation, `taken` holding the names of the temp
     /// relations declared before it.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn temp_decl(&self, t: &TempDecl, taken: &[String]) -> R<(TempRow, Vec<String>)> {
         if taken.contains(&t.name.text) {
             return Err(diag(

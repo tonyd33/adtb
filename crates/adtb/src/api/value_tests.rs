@@ -92,6 +92,7 @@ fn scalar_representations_and_boundaries_are_checked_without_narrowing() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn exact_fields_constructor_restrictions_and_nonempty_sets_are_enforced() {
     let schema = crate::catalog::engine_schema();
     let boolean = Ty::Data {

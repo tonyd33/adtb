@@ -153,6 +153,7 @@ impl Model {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve::model) fn nest(
         &mut self,
         run: &mut Run,
@@ -276,6 +277,7 @@ impl Model {
         Ok((Resolved::Nest { ctor: c, decl }, clauses, Ok(maps)))
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve::model) fn unnest(
         &mut self,
         run: &mut Run,

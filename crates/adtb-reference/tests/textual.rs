@@ -201,6 +201,7 @@ fn constructors_records_keys_and_sets_print_as_the_spec_states() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_reader_accepts_what_the_printer_does_not_emit() {
     let f = fixture();
     let at = days_from_civil(2026, 10, 25) * DAY + 9 * 3_600_000_000 + 30 * 60_000_000;

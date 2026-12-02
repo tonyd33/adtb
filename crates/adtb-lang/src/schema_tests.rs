@@ -792,6 +792,7 @@ fn rel_id(s: &Schema, module: &str, name: &str) -> RelId {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn declarations_take_ids_in_declaration_order_from_1024() {
     let s = build_src(&[RUNNING]).unwrap();
     let user = type_id(&s, "User");
@@ -1115,6 +1116,7 @@ fn key_too_large_appends_fields_without_renumbering_engine_fields() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn engine_fields_and_keys_take_their_fixed_ids() {
     let s = build_src(&[]).unwrap();
     let field = |t, c, f: &str| {

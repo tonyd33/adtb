@@ -305,6 +305,7 @@ pub(super) enum Reached {
 
 impl ResolvedOp {
     /// Returns every object the operator names as an operand or in a clause.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn operands(&self) -> Vec<Reached> {
         use Reached::{Module, Object};
         let shared = |id: &u64| Object(Space::Shared, *id);

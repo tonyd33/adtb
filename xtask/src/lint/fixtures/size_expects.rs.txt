@@ -1,0 +1,11 @@
+#![expect(clippy::too_many_arguments, reason = "group its arguments")]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, clippy::too_many_arguments, reason = "split it")]
+#[cfg_attr(test, expect(clippy::fn_params_excessive_bools, reason = "use enums for its flags"))]
+#[allow(clippy::too_many_lines)]
+#[expect(clippy::type_complexity, reason = "name the type")]
+#[deny(clippy::too_many_lines)]
+/// too_many_lines in a doc comment
+#[doc = "expect(clippy::too_many_lines)"]
+#[expect(clippy::too_many_lines, reason = "too_many_arguments in its reason")]
+fn f() {}

@@ -83,6 +83,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn mark(&mut self) -> R<()> {
         let bound: HashSet<Var> = self
             .src
@@ -402,6 +403,8 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn kind(&mut self, out: &mut Terms, t: Tm, site: Option<Site>) -> R<Tm> {
         let kind = self.src.kind(t).clone();
         let src_ty = self.src.ty(t).clone();
@@ -560,6 +563,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn generic(&mut self, out: &mut Terms, kind: &Kind, site: Option<Site>) -> R<Kind> {
         let carried = carries(kind);
         let bound = if let Kind::Let(v, ..) = kind {
@@ -776,6 +780,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn compared(&self, kind: &Kind, ty: &Ty) -> R<()> {
         let check = |t: Tm, ordered: bool| {
             self.map

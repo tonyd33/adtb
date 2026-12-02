@@ -1917,6 +1917,7 @@ fn transact_fails_once_when_a_mark_lands_before_its_commit() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_mark_lsn_follows_every_commit_kept_before_it_and_refuses_every_commit_after() {
     let seeds = adtb_testkit::seeds::sweep(0..2);
     let mut refusing = 0;

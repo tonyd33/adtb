@@ -1056,6 +1056,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Open the catalog of the recovered `pager`, apply the migrations of `log` past the file's,
     /// and bind the write path. Once the catalog is read, leave the first unapplied in `unapplied`.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn on(
         rt: R,
         pager: Pager<R>,

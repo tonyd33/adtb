@@ -510,6 +510,7 @@ fn across_a_gap<T, U>(
 /// page it read unchecked, folds a damage list it read unchecked, or releases a mark by a swap;
 /// then the open after the gap is filled.
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list_it_read_unchecked()
 {
     let database = BTreeSet::from([Quarantine::Database]);

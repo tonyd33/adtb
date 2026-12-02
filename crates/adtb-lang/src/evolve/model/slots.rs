@@ -75,6 +75,7 @@ impl Model {
 
     /// Returns each object of `schema` that a declaration of the model declares, with the id the
     /// model holds for it.
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     pub(super) fn placed(&self, schema: &Schema) -> Vec<(Slot, u64)> {
         let mut out = Vec::new();
         let mut fields: BTreeMap<FieldRef, u64> = BTreeMap::new();

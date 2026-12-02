@@ -336,6 +336,7 @@ struct Script {
 impl Script {
     /// Run one process: the open the next step states, then each step up to the next open.
     /// A next step that sets an option or needs an open database runs alone.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn session(&mut self, rt: &SimRuntime) {
         let first = self.steps[self.next].clone();
         self.next += 1;
@@ -547,6 +548,7 @@ impl Script {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn step<'a>(
         &mut self,
         rt: &SimRuntime,

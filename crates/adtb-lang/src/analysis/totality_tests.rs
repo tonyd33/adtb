@@ -290,6 +290,8 @@ fn judge(case: &Case, text: &str) -> Result<(bool, Vec<Prim>), String> {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn every_operator_and_partial_form_the_spec_lists_is_judged_as_listed_alone_and_under_try() {
     let rows = prelude_rows();
     let forms = partial_forms();

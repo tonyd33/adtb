@@ -174,6 +174,7 @@ impl Prepared {
 
     /// Returns `parsed` checked as [`Prepared::of_items`] does, its names finding only what
     /// `scope` holds when given.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn naming(
         compiled: &Compiled,
         hash: &Hashes,

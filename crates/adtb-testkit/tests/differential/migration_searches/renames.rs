@@ -293,6 +293,8 @@ fn declared(s: &Source) -> Result<Declared, String> {
 /// Returns each token of the declarations of `before` the rename `t` that left `after` rewrites
 /// other than to its new name where it resolves to the renamed object, and keeps where it does
 /// not, counting in `reached` the kinds of token it judged.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn misrewritten(
     before: &Source,
     after: &Source,
@@ -532,6 +534,7 @@ fn migrated(s: &Source, text: &str) -> Result<Source, String> {
 }
 
 /// Run the rename search over the case of `seed`.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn search(
     seed: u64,
     at: &mut Option<Failed>,

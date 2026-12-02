@@ -250,6 +250,7 @@ const JUDGES: usize = 11;
 type Row = (Result<(Lsn, Verdict), Damage>, [Judged; JUDGES]);
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach() {
     use Judged::{Bad, Orphan, Sound};
     let (unreadable, rot) = (Bad(Damage::Unreadable), Bad(Damage::Checksum));

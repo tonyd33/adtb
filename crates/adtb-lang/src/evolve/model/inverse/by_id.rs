@@ -92,6 +92,7 @@ impl Source {
 impl Inverse {
     /// Returns the step with each id an earlier step of the revert created again replaced by
     /// the id `again` maps it to.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve) fn mapped(mut self, again: &Recreated) -> Inverse {
         let id = |space: Space, x: &mut u64| *x = again_id(again, space, *x);
         let shared = |x: &mut u64| id(Space::Shared, x);

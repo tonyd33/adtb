@@ -198,6 +198,7 @@ impl<'a> Build<'a> {
 
     /// Returns the type `kind`'s children give it, or `None` when its typing rule leaves the
     /// type open.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn computed(&self, kind: &Kind) -> Result<Option<Ty>, String> {
         let ty = |t: &Tm| self.terms.ty(*t);
         let show = |t: &Ty| self.schema.show_ty(t);
@@ -643,6 +644,7 @@ impl<'a> Build<'a> {
         )
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn present(
         &mut self,
         var: Var,
@@ -688,6 +690,7 @@ impl<'a> Build<'a> {
         self.typed(Kind::Replace(r, rows, f))
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn upsert(
         &mut self,
         rel: RelId,

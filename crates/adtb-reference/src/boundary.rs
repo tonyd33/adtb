@@ -354,6 +354,7 @@ impl Interpreter<'_> {
 impl Run<'_, '_> {
     /// Derive the delete actions of the written effects, form the statement's change set, and
     /// test it at the statement boundary.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(crate) fn boundary(&self, written: Effects, result: Value) -> R<Outcome> {
         let it = self.it;
         let d = it.db;
@@ -489,6 +490,8 @@ impl Run<'_, '_> {
 impl Interpreter<'_> {
     /// Returns every constraint of the schema that transition `change` into `db` violates, by
     /// name, each with its report.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn violations(&self, db: &Database, change: &Change) -> R<BTreeMap<String, Violation>> {
         let mut after = Interpreter::new(self.schema, self.program, db)
             .with_change(change)

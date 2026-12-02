@@ -531,6 +531,7 @@ impl Manifest {
             && h.history.windows(2).all(|w| w[0].0 < w[1].0)
     }
 
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn read_lines(lines: &str) -> Option<Manifest> {
         let found = |key: &str| {
             lines
@@ -1160,6 +1161,7 @@ pub fn restore_file<R: Runtime>(
 }
 
 /// Write the file and log aside, check the log, then write the header and close the file.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn build_restored<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,

@@ -1141,6 +1141,7 @@ impl Space {
     /// `stage`, each kept as it is when `None`. An entry that names another page is left alone.
     ///
     /// Precondition: `stage` holds `page` and no directory page.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn set_entry<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,

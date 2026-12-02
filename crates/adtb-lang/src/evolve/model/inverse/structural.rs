@@ -178,6 +178,7 @@ impl Inverting<'_> {
 }
 
 impl Cx<'_> {
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn split_inverse(
         &self,
         at: &Inverting,
@@ -298,6 +299,7 @@ impl Cx<'_> {
         at.restructure(&path.ty, op, Undo::Derived, Vec::new())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn merge_inverse(
         &self,
         at: &Inverting,

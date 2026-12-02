@@ -528,6 +528,7 @@ impl Model {
     }
 
     /// Draw a relation operator of `kind`, as [`Model::draw`] does.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn relation(&mut self, rng: &mut Rng, kind: Kind, broke: bool) -> Option<Vec<Op>> {
         match kind {
             Kind::AddRelation => {
@@ -874,6 +875,8 @@ impl Model {
     }
 
     /// Draw a constructor operator of `kind`, as [`Model::draw`] does.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn constructor(&mut self, rng: &mut Rng, kind: Kind, broke: bool) -> Option<Vec<Op>> {
         match kind {
             Kind::AddConstructor => {

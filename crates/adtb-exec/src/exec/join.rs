@@ -150,6 +150,7 @@ impl<R: Runtime> Ctx<R> {
 
     /// Pass each row of `sel`, once per element of `table` its key matches, on from the probe
     /// at step `at` of `c`; a row of a partitioned table waits for its partition.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn probe(
         self: &Arc<Self>,
         run: &Run,
@@ -189,6 +190,7 @@ impl<R: Runtime> Ctx<R> {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn matches(
         self: &Arc<Self>,
         run: &Run,

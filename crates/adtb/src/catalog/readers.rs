@@ -617,6 +617,7 @@ impl Catalog {
     /// Fail with [`Error::RefusedBy`] when a live reader refuses the migration, naming the
     /// reader, or when the migration leaves a pending-dropped object without an image, naming
     /// the object; each names the first operator whose step it refuses.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn held(
         &self,
         file: &MigrationFile,

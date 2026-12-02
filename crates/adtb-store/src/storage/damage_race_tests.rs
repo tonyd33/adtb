@@ -200,6 +200,7 @@ struct Raced {
 
 /// Open `files` under `seed`'s interleaving, run `before` on the open pager, then `refuse` on this
 /// thread while a second thread reads `pid`, its window open while `refuse` runs.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn race(
     seed: u64,
     files: &Files,

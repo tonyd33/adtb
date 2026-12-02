@@ -614,14 +614,22 @@ fn union_fields_and_the_fields_a_macro_declares_count_once_per_definition() {
 
 /// Returns `FILE:LINE` of each site `query` finds for `row` in fixture `name`, sorted.
 fn sites_of(query_file: &str, row: &str, name: &str) -> Vec<String> {
-    let found = rule(query_file, &[(row, Kind::Zero)]);
+    sites_among(query_file, &[row], row, name)
+}
+
+/// Returns `FILE:LINE` of each site `query`, whose rows are `rows`, finds for `row` in fixture
+/// `name`, sorted.
+fn sites_among(query_file: &str, rows: &[&str], row: &str, name: &str) -> Vec<String> {
+    let declared: Vec<(&str, Kind)> = rows.iter().map(|&row| (row, Kind::Zero)).collect();
+    let found = rule(query_file, &declared);
     let files = fixture_paths(&[name]);
     let output = query(repository(), query_file, &files, 1).expect("tql exits 0");
     let mut tally = Tally::default();
     apply(&found, &BTreeSet::new(), &output, &mut tally).expect("the fixture parses");
+    let suffix = format!(": {row}");
     let mut sites: Vec<String> = lines(&tally.findings)
         .into_iter()
-        .map(|line| line.trim_end_matches(&format!(": {row}")).to_owned())
+        .filter_map(|line| line.strip_suffix(&suffix).map(str::to_owned))
         .collect();
     sites.sort();
     sites
@@ -805,4 +813,32 @@ fn every_house_row_reads_block_comments_doc_attributes_and_the_other_spellings()
     .collect();
     expected.sort();
     assert_eq!(sorted_lines(&tally.findings), expected);
+}
+
+const SIZE_ROWS: &[&str] = &["size_expects", "wide_size_expects"];
+
+#[test]
+fn each_size_lint_named_in_an_expect_allow_or_cfg_attr_is_a_site_once_per_name() {
+    assert_eq!(
+        sites_among(
+            "size-expects.tql",
+            SIZE_ROWS,
+            "size_expects",
+            "size_expects.rs.txt"
+        ),
+        lines_of("size_expects.rs.txt", &[1, 2, 3, 3, 4, 5, 10])
+    );
+}
+
+#[test]
+fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_is_a_wide_site() {
+    assert_eq!(
+        sites_among(
+            "size-expects.tql",
+            SIZE_ROWS,
+            "wide_size_expects",
+            "wide_size_expects.rs.txt"
+        ),
+        lines_of("wide_size_expects.rs.txt", &[1, 6, 6, 10, 15, 26, 27])
+    );
 }

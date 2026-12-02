@@ -57,6 +57,7 @@ fn bool_value(v: &str) -> Option<bool> {
 /// Read collation name `name`, `tag@version`, where `tag` is a language, an optional script and
 /// region, and an optional `-u-` extension of the keywords `ks`, `ka`, `kc`, `kf`, `kn` and `kv`,
 /// each once.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub fn parse(name: &str) -> Result<Collation, String> {
     let Some((tag, version)) = name.split_once('@') else {
         return Err(format!(

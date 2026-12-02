@@ -110,6 +110,7 @@ impl Builder<'_> {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn relation_body(
         &mut self,
         file: FileId,

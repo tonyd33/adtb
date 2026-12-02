@@ -1252,6 +1252,7 @@ fn every_command_keeps_the_terms_of_its_expressions() {
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn commands_with_no_expression_keep_what_they_name() {
     let (s, _, c) = command_of(&[], "vacuum users");
     assert_eq!(Command::Vacuum(rel_id(&s, "users")), c);

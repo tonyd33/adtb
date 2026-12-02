@@ -180,6 +180,7 @@ fn dictionary(
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn record_batch(
     r: Reader<'_>,
     header: Tab,

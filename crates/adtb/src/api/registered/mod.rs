@@ -636,6 +636,7 @@ pub(super) fn registration(
 /// Returns the refusal of registering `h`, whose callable `query` of bundle `name` has no
 /// translation for `u`, at `now` under the file settings `s`: `BundleExpired` for a bundle whose
 /// lease ran out or that is superseded, else `Untranslatable`.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn untranslatable(
     stored: &Stored,
     h: &Header,

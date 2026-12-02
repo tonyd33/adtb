@@ -449,6 +449,7 @@ impl Planner<'_> {
     }
 
     /// Returns the pipelines reading the rows `x` of `ctors` of `r` at the start of a query.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn scan(
         &mut self,
         r: RelId,
@@ -522,6 +523,7 @@ impl Planner<'_> {
     }
 
     /// Returns one route per constructor an index probe reaches, each continuing with `then`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn routes(
         &mut self,
         r: RelId,
@@ -604,6 +606,9 @@ impl Planner<'_> {
     }
 
     /// Returns the chain reading the rows `y` of `ctors` of `r` for each row reaching it, then `body`.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn join(
         &mut self,
         r: RelId,
@@ -762,6 +767,7 @@ impl Planner<'_> {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn build(
         &mut self,
         r: RelId,

@@ -32,6 +32,7 @@ impl NormalProgram {
     /// typing invariant, is not closed over its body's variables, is not in normal form or sits
     /// where its kind may not, or with the first broken node of `p`'s arena or of the normal
     /// forms', charged to the first body.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn normalised(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
         let (schema, p) = (c.schema(), c.program());
         let mut n = Normaliser::new(c, &p.terms);

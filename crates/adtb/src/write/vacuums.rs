@@ -321,6 +321,7 @@ impl<R: Runtime> Database<R> {
     /// Record a vacuum of `rel` that began at `began` under watermark `horizon`, freed `freed`
     /// versions of each heap, left `pages` pages in its heaps, and left versions in history if
     /// `kept`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn vacuumed(
         &self,
         rel: RelId,

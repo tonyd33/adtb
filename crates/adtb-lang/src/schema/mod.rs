@@ -885,6 +885,7 @@ impl Schema {
         self.shown(ty, &[], true)
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn shown(&self, ty: &Ty, params: &[String], qualified: bool) -> String {
         let atom = |t: &Ty| {
             let s = self.shown(t, params, qualified);

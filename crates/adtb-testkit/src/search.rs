@@ -213,6 +213,7 @@ pub fn each_fatal_failure_at_every_name<T>(
     );
 }
 
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn failure_runs<T>(
     files: &Files,
     seed: u64,
@@ -296,6 +297,7 @@ fn failure_runs<T>(
 /// Run `workload` once and give `check` each image a crash at each chosen device event after it arms
 /// the search can leave, up to `images` for each event, with the event's number. Fail unless the
 /// images include one `published` accepts and one it does not.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub fn each_crash<T>(
     files: &Files,
     seed: u64,
@@ -355,6 +357,7 @@ pub fn each_crash_image(
 }
 
 /// Search as [`each_crash_image`] does, running `workload` under `config`.
+#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub fn each_crash_image_under(
     config: Config,
     files: &Files,

@@ -336,6 +336,8 @@ impl Model {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(in crate::evolve::model) fn split(
         &mut self,
         run: &mut Run,
@@ -490,6 +492,7 @@ impl Model {
 
     /// Returns how a split rewrites each unique and index clause over its source, as `built`
     /// resolves the declarations before it; `made` are its products.
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn split_clauses(
         &self,
         built: &Built,

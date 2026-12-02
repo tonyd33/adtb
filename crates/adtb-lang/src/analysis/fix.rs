@@ -282,6 +282,7 @@ impl Bounds<'_> {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn compute(&mut self, t: Tm) -> Taint {
         let terms = self.terms;
         match terms.kind(t) {

@@ -143,6 +143,7 @@ const SHAPES: [Shape; 12] = adtb_testkit::every![Shape;
     Shape::Row(Undecoded::Domain),
 ];
 
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn sites() -> Vec<Site> {
     let (files, pages) = created(false);
     let (atomic, apages) = created(true);

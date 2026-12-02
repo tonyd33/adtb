@@ -723,6 +723,7 @@ impl Run<'_, '_> {
         clippy::too_many_lines,
         reason = "goes if each term kind's arm becomes its own function"
     )]
+    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn step(&self, h: &Here, t: Tm, env: &Env) -> R<Value> {
         let terms = self.terms(h.arena);
         let it = self.it;

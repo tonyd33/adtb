@@ -514,6 +514,7 @@ impl<R: Runtime> Entered<'_, R> {
 
     /// Run `c` when it is `backup` or `restore`, whose refusals name their own reasons. Returns its
     /// rows, `None` for any other command.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn file_command(
         &self,
         id: TxnId,
@@ -563,6 +564,7 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the passphrase `term` evaluates to, if any.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn passphrase(
         &self,
         id: TxnId,
@@ -585,6 +587,7 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Returns the point a `restore` names. An instant answers a version no backup reaches.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn point_of(
         &self,
         id: TxnId,

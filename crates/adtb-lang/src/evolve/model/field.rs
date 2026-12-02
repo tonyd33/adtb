@@ -204,6 +204,7 @@ impl Model {
 
     /// Add field `field` of type `ty` and delete action `action` to the part `(t, ctor)`,
     /// every existing row taking `fill`.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn add_field(
         &mut self,
         run: &mut Run,
@@ -289,6 +290,7 @@ impl Model {
 
     /// Returns the map that gives field `field` of the rows of constructors `at` of `t`, the
     /// whole sum when `None`, their fill, over the declarations now.
+    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn fill_map(
         &self,
         run: &mut Run,
