@@ -95,7 +95,7 @@ impl Requirements {
     /// nothing.
     ///
     /// Preconditions: `schema` is committed, or gives `rel`, `c` and the key's fields catalog ids.
-    pub fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
+    fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
         let Some(target) = target_of(schema, rel, c) else {
             return;
         };
@@ -115,12 +115,48 @@ impl Requirements {
     /// relation requires nothing.
     ///
     /// Preconditions: as [`Requirements::range`], and `f` has a catalog id.
-    pub fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
+    fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
         self.range(schema, rel, c);
         if let Some(target) = target_of(schema, rel, c) {
             let id = held_id(schema.ids().field_id(f));
             self.required.insert(Requirement::ReadField(target, id));
         }
+    }
+}
+
+/// The requirements of reading what some read sets read. Only [`reads`] and the translation of a
+/// pinned query's read set build one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadNeeds(Requirements);
+
+impl ReadNeeds {
+    pub(crate) fn none() -> ReadNeeds {
+        ReadNeeds(Requirements::default())
+    }
+
+    pub fn requirements(&self) -> &Requirements {
+        &self.0
+    }
+
+    /// Add every requirement of `other`.
+    pub(crate) fn union(&mut self, other: ReadNeeds) {
+        self.0.union(other.0);
+    }
+
+    /// Add reading the rows of constructor `c` of `rel`, with their key; a temp relation requires
+    /// nothing.
+    ///
+    /// Preconditions: `schema` is committed, or gives `rel`, `c` and the key's fields catalog ids.
+    pub(crate) fn range(&mut self, schema: &Schema, rel: RelId, c: u32) {
+        self.0.range(schema, rel, c);
+    }
+
+    /// Add reading field `f` of the rows of constructor `c` of `rel`, and ranging them; a temp
+    /// relation requires nothing.
+    ///
+    /// Preconditions: as [`ReadNeeds::range`], and `f` has a catalog id.
+    pub(crate) fn read_field(&mut self, schema: &Schema, rel: RelId, c: u32, f: FieldRef) {
+        self.0.read_field(schema, rel, c, f);
     }
 }
 
@@ -144,8 +180,8 @@ fn target_of(schema: &Schema, rel: RelId, c: u32) -> Option<Target> {
 /// field read of the rows of each constructor of each relation.
 ///
 /// Preconditions: `schema` is committed.
-pub fn reads(schema: &Schema, reads: &ReadSet) -> Requirements {
-    let mut out = Requirements::default();
+pub fn reads(schema: &Schema, reads: &ReadSet) -> ReadNeeds {
+    let mut out = ReadNeeds::none();
     for (&r, cs) in reads.ranged() {
         for &c in cs {
             out.range(schema, r, c);
@@ -184,18 +220,21 @@ impl From<crate::reads::TooLarge> for Error {
     }
 }
 
-/// Returns `reads`, the requirements of what some checked terms read, joined with those of what
-/// each of `roots`, their normal terms of `terms` over `params`, writes, with the functions of
-/// `program`, the normal program of `schema`.
+/// Returns each of `reads`, the requirements of what some checked terms read, joined with those
+/// of what each of `roots`, their normal terms of `terms` over `params`, writes, with the
+/// functions of `program`, the normal program of `schema`.
 pub fn needs(
     schema: &Committed,
     program: &NormalProgram,
     terms: &Terms,
     roots: impl IntoIterator<Item = Tm>,
     params: &[Var],
-    reads: Requirements,
+    reads: impl IntoIterator<Item = ReadNeeds>,
 ) -> Result<Requirements, Error> {
-    let mut out = reads;
+    let mut out = Requirements::default();
+    for read in reads {
+        out.union(read.0);
+    }
     for root in roots {
         out.union(writes(schema, program, terms, root, params)?);
     }

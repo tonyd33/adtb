@@ -9,7 +9,7 @@ use crate::schema::Schema;
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};
-use crate::permission::Requirements;
+use crate::permission::ReadNeeds;
 
 #[path = "walk_fill.rs"]
 mod fill;
@@ -49,7 +49,7 @@ pub(super) struct Walk<'p, 'a> {
     /// can reach, and what those rows bind.
     probed: HashSet<Var>,
     /// What the defaults and fills the translation splices read.
-    spliced: Requirements,
+    spliced: ReadNeeds,
     fresh: Fresh,
     projected: Projected,
 }
@@ -57,7 +57,7 @@ pub(super) struct Walk<'p, 'a> {
 impl<'p, 'a> Walk<'p, 'a> {
     /// Returns what the spliced defaults and fills read, the new constructors reached, and the
     /// header fields projected of rows that may hold a new constructor.
-    pub(super) fn spliced(self) -> (Requirements, Fresh, Projected) {
+    pub(super) fn spliced(self) -> (ReadNeeds, Fresh, Projected) {
         (self.spliced, self.fresh, self.projected)
     }
 
@@ -71,7 +71,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             rows: HashMap::new(),
             stored: HashMap::new(),
             probed: HashSet::new(),
-            spliced: Requirements::default(),
+            spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
             projected: Projected::new(),
         }

@@ -11,7 +11,7 @@ use crate::evolve::{Clause, Code, Failed, Logged, Resolved, ResolvedOp, RowFn, R
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
-use crate::permission::Requirements;
+use crate::permission::ReadNeeds;
 use crate::reads::ReadSet;
 use crate::schema::{Adder, CtorRef, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
@@ -235,7 +235,7 @@ impl<'a> Pinned<'a> {
         &self,
         q: &NormalQuery,
         reads: &ReadSet,
-    ) -> Result<(NormalQuery, Requirements), Refused> {
+    ) -> Result<(NormalQuery, ReadNeeds), Refused> {
         self.uncrossed(q.terms())?;
         let mut out = Terms::default();
         let mut w = walk::Walk::new(self, q.terms());
@@ -289,7 +289,7 @@ impl<'a> Pinned<'a> {
 
     /// Returns the requirements of reading what the default at position `i` among those of `rel`,
     /// the default of field `name`, reads at the later version.
-    fn default_reads(&self, rel: RelId, i: usize, name: &str) -> R<Requirements> {
+    fn default_reads(&self, rel: RelId, i: usize, name: &str) -> R<ReadNeeds> {
         let src =
             self.to.program().default_source(rel, i).ok_or_else(|| {
                 refused(None, format!("the default of `{name}` has no checked term"))
@@ -312,9 +312,9 @@ impl<'a> Pinned<'a> {
     ///
     /// Fail when a relation `reads` reaches is gone, or a field it charges of a kept constructor
     /// has no image.
-    fn read_set(&self, reads: &ReadSet, fresh: &Fresh, projected: &Projected) -> R<Requirements> {
+    fn read_set(&self, reads: &ReadSet, fresh: &Fresh, projected: &Projected) -> R<ReadNeeds> {
         let (from, to) = (self.map.from, self.map.to);
-        let mut out = Requirements::default();
+        let mut out = ReadNeeds::none();
         let referenced = reads.references().iter().map(|(r, admits)| {
             let all = || (0..from.ty(from.relation(*r).elem_def).ctors().len() as u32).collect();
             (*r, admits.clone().unwrap_or_else(all))

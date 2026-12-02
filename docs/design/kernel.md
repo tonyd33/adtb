@@ -159,6 +159,9 @@ of each of its normal roots. Commands require their own admission
 policy. A consumer holding normal forms keeps the read set of each
 checked term it admits and passes its requirements to
 `permission::needs`; only `reads::of` analyses what a term reads.
+`permission::needs` takes read requirements only as `ReadNeeds`, which
+only `permission::reads` and the translation of a pinned query's read
+set build.
 
 Preconditions: the checked input and `Program` refer to the supplied
 schema and its catalog identities. The effective grants supplied to

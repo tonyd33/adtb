@@ -200,7 +200,7 @@ impl Holds {
             return Ok(false);
         };
         let needs = permission::reads(e.schema(), &read);
-        Ok(self.lacking(e.schema(), &needs).is_empty())
+        Ok(self.lacking(e.schema(), needs.requirements()).is_empty())
     }
 
     /// Returns `err` with what the role may not read taken out of a violation's report, the

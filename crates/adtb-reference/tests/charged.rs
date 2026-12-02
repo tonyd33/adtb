@@ -404,7 +404,7 @@ fn analysed(w: &World, text: &str) -> Option<(Adhoc, Requirements)> {
         normal.terms(),
         normal.items().iter().copied(),
         &params,
-        read,
+        [read],
     )
     .ok()?;
     Some((adhoc, reqs))

@@ -415,7 +415,7 @@ fn a_hiding_pin_dereferences_a_whole_key_admitting_the_pinned_constructors_only(
 /// Returns the requirements of reading what the one query of `body`, checked at the version the
 /// first `pin` migrations of `log` leave, reads at the version `log` leaves: its read set mapped,
 /// with what its translation reads beyond it.
-fn translated_reads(log: &[&str], pin: usize, body: &str, hide_new: bool) -> Requirements {
+fn translated_reads(log: &[&str], pin: usize, body: &str, hide_new: bool) -> ReadNeeds {
     let (from_source, from) = &checked(&log[..pin]);
     let (to_source, to) = &checked(log);
     let text = format!("import auth\n{body}");
@@ -452,6 +452,7 @@ fn a_pin_dereference_requires_each_constructor_its_translation_follows_with_the_
     let to = Committed::new(to_compiled.schema().clone()).expect("a replayed log settles");
     let got = |hide_new| -> BTreeSet<Requirement> {
         translated_reads(&log, 2, body, hide_new)
+            .requirements()
             .iter()
             .cloned()
             .collect()

@@ -53,7 +53,7 @@ pub(crate) fn first_needs(
         normal.terms(),
         [normal.items()[0]],
         &params,
-        read,
+        [read],
     )
 }
 
@@ -514,19 +514,16 @@ fn checked(
     normal: &crate::norm::NormalQuery,
 ) -> Requirements {
     let read = crate::reads::of(program, src).expect("the read set is within its limit");
-    let mut out = super::reads(program.committed(), &read);
     let normal_program = crate::norm::program(program).expect("the program normalises");
-    out.union(
-        writes(
-            program.committed(),
-            &normal_program,
-            normal.terms(),
-            normal.body(),
-            normal.params(),
-        )
-        .expect("requirements analyze"),
-    );
-    out
+    needs(
+        program.committed(),
+        &normal_program,
+        normal.terms(),
+        [normal.body()],
+        normal.params(),
+        [super::reads(program.committed(), &read)],
+    )
+    .expect("requirements analyze")
 }
 
 #[test]

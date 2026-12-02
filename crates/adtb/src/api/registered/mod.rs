@@ -14,7 +14,7 @@ use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
-use adtb_lang::permission::{self, EffectiveGrants, Mode, Requirement, Requirements};
+use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::Schema;
@@ -184,7 +184,7 @@ struct Served {
     params: Vec<Option<Var>>,
     unit: Option<Var>,
     /// The requirements of what it reads.
-    reads: Requirements,
+    reads: ReadNeeds,
 }
 
 /// A registration whose every callable checked.
@@ -408,7 +408,7 @@ struct Run<'a> {
     params: &'a [Option<Var>],
     unit: Option<Var>,
     /// The requirements of what it reads.
-    reads: Requirements,
+    reads: ReadNeeds,
 }
 
 impl Served {
@@ -442,7 +442,7 @@ fn requirements(run: &Run<'_>, program: &NormalProgram) -> Result<Requirements, 
         run.terms,
         [run.body],
         &params,
-        run.reads.clone(),
+        [run.reads.clone()],
     )
     .map_err(|e| Error::unanalysed(e, Broken::NoRequirements))
 }

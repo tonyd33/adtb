@@ -135,12 +135,13 @@ impl Witness {
                 let (required, w) = work(|| {
                     let read = adtb_lang::reads::of(f.compiled(), adhoc.sources()[0])
                         .expect("its read set is within its limit");
-                    let mut out = permission::reads(f.schema(), &read);
-                    permission::writes(f.schema(), &f.normal, normal.terms(), *root, &[]).map(
-                        |writes| {
-                            out.union(writes);
-                            out
-                        },
+                    permission::needs(
+                        f.schema(),
+                        &f.normal,
+                        normal.terms(),
+                        [*root],
+                        &[],
+                        [permission::reads(f.schema(), &read)],
                     )
                 });
                 out.insert(Pass::Permission, w);

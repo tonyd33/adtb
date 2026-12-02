@@ -7,7 +7,7 @@ use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref,
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{Options, parse_adhoc};
-use adtb_lang::permission::{self, Requirements};
+use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
@@ -63,7 +63,7 @@ impl Iterator for DynRows {
 pub(super) struct Normal {
     items: Vec<Tm>,
     kind: RootKind,
-    reads: Option<Result<Vec<Requirements>, permission::Error>>,
+    reads: Option<Result<Vec<ReadNeeds>, permission::Error>>,
 }
 
 impl Normal {
@@ -313,17 +313,21 @@ impl Prepared {
                 "a call of a registered callable carries no requirements",
             ));
         };
-        let mut out = Requirements::default();
-        for read in reads.as_ref().map_err(Clone::clone)? {
-            out.union(read.clone());
-        }
+        let reads = reads.as_ref().map_err(Clone::clone)?;
         let params: Vec<_> = self.params.iter().map(|(v, _)| *v).collect();
         let roots = self
             .items()
             .iter()
             .copied()
             .chain(self.commands.iter().flat_map(|c| c.command.terms()));
-        permission::needs(self.schema(), normal, &self.terms, roots, &params, out)
+        permission::needs(
+            self.schema(),
+            normal,
+            &self.terms,
+            roots,
+            &params,
+            reads.iter().cloned(),
+        )
     }
 
     pub(super) fn roots(&self) -> Items<'_> {
