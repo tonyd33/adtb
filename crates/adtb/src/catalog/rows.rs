@@ -1032,7 +1032,7 @@ impl Builder<'_> {
                 ),
                 Code::Wasm { module, .. } => {
                     panic!(
-                        "function `{}` names Wasm module `{module}`: the engine does not run Wasm functions yet",
+                        "function `{}` names Wasm module `{module}`: a migration holding a Wasm function is refused before its log is kept",
                         f.name
                     )
                 }

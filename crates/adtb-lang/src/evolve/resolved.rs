@@ -426,7 +426,7 @@ impl ResolvedOp {
 }
 
 /// A function or aggregate of a source, as the catalog records it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Function {
     pub id: u64,
     pub module: String,
@@ -439,7 +439,8 @@ pub struct Function {
     pub code: Code,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub enum Code {
     /// `body` as written, and `canonical` its canonical token form.
     Language {
@@ -459,6 +460,37 @@ pub enum Code {
         symbol: String,
         version: String,
     },
+}
+
+impl Code {
+    /// Returns whether `self` and `other` are the same code. Two Wasm codes never are: the source
+    /// holds no hash of a module's bytes.
+    pub fn same(&self, other: &Code) -> bool {
+        match (self, other) {
+            (
+                Code::Language { body, canonical },
+                Code::Language {
+                    body: b,
+                    canonical: c,
+                },
+            )
+            | (
+                Code::Aggregate { body, canonical },
+                Code::Aggregate {
+                    body: b,
+                    canonical: c,
+                },
+            ) => body == b && canonical == c,
+            (
+                Code::Host { symbol, version },
+                Code::Host {
+                    symbol: s,
+                    version: v,
+                },
+            ) => symbol == s && version == v,
+            _ => false,
+        }
+    }
 }
 
 impl Source {

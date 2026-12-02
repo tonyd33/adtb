@@ -63,7 +63,7 @@ fn calls(terms: &Terms, t: Tm) -> BTreeSet<Root> {
 /// Returns each body of `new`, the program of schema `b`, whose meaning may differ from that of
 /// the same catalog object in `old`, the program of schema `a`: one with no counterpart in `old`,
 /// one whose own body differs from its counterpart's, and one that reaches such a function or
-/// aggregate. A host or Wasm function differs when its code or signature does.
+/// aggregate. A host function differs when its code or signature does, and a Wasm function always.
 ///
 /// Bodies are compared up to the names of their variables, each object an old body names by
 /// position taken to the position of the same object in `b`.
@@ -330,16 +330,10 @@ impl Positions {
     }
 }
 
-/// Returns whether host or Wasm body `x` names the same code as `y`.
+/// Returns whether host or Wasm body `x` names the same code as `y`. Two Wasm bodies never do:
+/// the schema holds no hash of a module's bytes.
 fn same_code(x: &FnBody, y: &FnBody) -> bool {
     match (x, y) {
-        (
-            FnBody::Wasm { module, export },
-            FnBody::Wasm {
-                module: m,
-                export: e,
-            },
-        ) => module == m && export == e,
         (
             FnBody::Host {
                 name,

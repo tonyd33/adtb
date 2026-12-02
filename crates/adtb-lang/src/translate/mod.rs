@@ -773,10 +773,11 @@ impl<'a> Pinned<'a> {
     /// Returns whether function or aggregate `id` has its current code at the pin and, in a
     /// fill's terms, where the fill was written.
     fn same_code(&self, id: u64) -> bool {
-        let now = code_of(self.to_source, id);
-        now.is_some()
-            && code_of(self.from_source, id) == now
-            && self.fill_source.is_none_or(|s| code_of(s, id) == now)
+        let Some(now) = code_of(self.to_source, id) else {
+            return false;
+        };
+        let same = |s: &Source| code_of(s, id).is_some_and(|c| c.same(&now));
+        same(self.from_source) && self.fill_source.is_none_or(same)
     }
 }
 
@@ -850,7 +851,7 @@ pub fn host_conflict(
             return false;
         };
         let outside = runs_outside(&f.code) || runs_outside(was) || runs_outside(held);
-        *was != f.code && *held != f.code && outside
+        !was.same(&f.code) && !held.same(&f.code) && outside
     });
     Ok(functions.find_map(|f| blamed(next, f.id).map(|op| (op, f.name))))
 }
@@ -861,7 +862,7 @@ pub fn held_other_code(pin: &Source, now: &Source) -> Result<Option<String>, Vec
     let held = pin.functions()?;
     let other = now.functions()?.into_iter().find(|f| {
         held.iter()
-            .any(|h| h.id == f.id && runs_outside(&h.code) && h.code != f.code)
+            .any(|h| h.id == f.id && runs_outside(&h.code) && !h.code.same(&f.code))
     });
     Ok(other.map(|f| f.name))
 }

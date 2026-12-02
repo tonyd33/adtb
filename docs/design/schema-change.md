@@ -731,6 +731,10 @@ Postconditions of `Source::functions()`:
   `Code::Aggregate` with everything after the `=` of its declaration;
   `wasm` and `host` bodies give their module and export, or their
   symbol and version.
+- `Code::same` is the only comparison of two codes: language and
+  aggregate codes are the same when both their texts are equal, host
+  codes when their symbol and version are. Two Wasm codes are never
+  the same, since the source holds no hash of a module's bytes.
 - A function is deterministic when it is not a host function declared
   without `deterministic` and every function it names, transitively,
   is deterministic; an aggregate when every function it names is.

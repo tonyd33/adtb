@@ -234,3 +234,41 @@ add constraint big =
         assert_eq!(want, changed(&old_compiled, &new_compiled), "{text}");
     }
 }
+
+#[test]
+fn a_wasm_function_redefined_with_its_module_and_export_is_a_change_and_a_host_one_is_not() {
+    let before = migrated(
+        &Source::default(),
+        "module app
+add module app
+define fn w (x: I64) -> I64 = wasm \"m\" export \"e\"
+define fn h (x: I64) -> I64 = host \"s\" version \"1\" deterministic
+define fn g (x: I64) -> I64 = w(x)
+define fn k (x: I64) -> I64 = h(x)
+",
+    );
+    let old_compiled = checked(&before);
+    let after = migrated(
+        &before,
+        "module app
+redefine fn w (x: I64) -> I64 = wasm \"m\" export \"e\"
+redefine fn h (x: I64) -> I64 = host \"s\" version \"1\" deterministic
+",
+    );
+    let new_compiled = checked(&after);
+    let b = new_compiled.schema();
+    let want = BTreeSet::from([Root::Function(function(b, "g"))]);
+    assert_eq!(want, changed(&old_compiled, &new_compiled));
+    let code = |s: &Source, name: &str| {
+        let fs = s.functions().expect("the functions resolve");
+        let f = fs.into_iter().find(|f| f.name == name);
+        f.unwrap_or_else(|| panic!("a function `{name}`")).code
+    };
+    assert_eq!(
+        (false, true),
+        (
+            code(&before, "w").same(&code(&after, "w")),
+            code(&before, "h").same(&code(&after, "h"))
+        )
+    );
+}
