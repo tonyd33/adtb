@@ -31,6 +31,36 @@ const SET: &str = "Pair";
 /// order its clause writes them.
 const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
 
+/// Whether a migration renames a product field a merge carried a check onto earlier in it. The
+/// checker refuses the rename, naming the field as not in scope.
+const SEARCH_RENAME_AFTER_CARRY: bool = false;
+
+/// Whether a migration unnests a constructor a check matching on its nesting field ranges over.
+/// The checker refuses the unnest, naming the nesting field as not in scope.
+const SEARCH_UNNEST_CHECKED: bool = false;
+
+/// Whether a split carries a field a check reads into a product field of another name. The
+/// checker refuses the split, naming the field as not in scope.
+const SEARCH_SPLIT_RENAMED_CHECK: bool = false;
+
+/// Whether a merge's product field references its relation by a selection naming the merged
+/// constructors. The checker refuses the merge: without `by` for a field with no counterpart,
+/// with `by` for a source no longer a constructor.
+const SEARCH_WIDER_SELECTION: bool = false;
+
+/// Whether a migration reverts an unnest of a constructor a check over the header ranges over.
+/// The revert leaves the check matching on the nesting field, not as it was written.
+const SEARCH_UNNEST_REVERT_CHECK: bool = false;
+
+/// Whether a `remove constructor` narrows a check over the constructor and another. A revert of
+/// the remove leaves the check narrowed.
+const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
+
+/// Whether a migration unnests a constructor whose nesting field has a default while a product
+/// holds a field of that name. The checker refuses the unnest typing the default against that
+/// field, not for the default having no image.
+const SEARCH_UNNEST_DEFAULT_TEXT: bool = false;
+
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.
 pub const BOUND: &str = "wv";

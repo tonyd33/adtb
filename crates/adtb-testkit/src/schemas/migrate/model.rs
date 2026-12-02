@@ -393,6 +393,9 @@ impl Model {
     /// Draw one operator of `kind`, broken when `broken`, with the operators it needs before
     /// it. Returns `None` when the model holds nothing it can apply to.
     pub(super) fn draw(&mut self, rng: &mut Rng, kind: Kind, broke: bool) -> Option<Vec<Op>> {
+        if let Some(r) = self.want.filter(|r| super::Reach::STRUCTURAL.contains(r)) {
+            return self.shape(rng, kind, r);
+        }
         match kind {
             Kind::AddModule
             | Kind::DropModule

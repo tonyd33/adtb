@@ -1,0 +1,19 @@
+# A merge is refused while a check over its sources reads a field the routing carries into a
+# different product field from each source: the check has no image under it.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  add check c on ts.(A | B) (x > 0)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, u: I64, v: I64 }", detail: "check `c` has no image under the merge: its constructors' field `x` goes to different fields" } } }
+  module app
+  merge constructor T.(A | B) into M { k: K, u: I64, v: I64 }
+    by match
+      | A a -> M { k: A, u: a.x, v: 0 }
+      | B b -> M { k: B, u: 0, v: b.x }

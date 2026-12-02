@@ -34,6 +34,8 @@ mod coverage;
 mod grants;
 #[path = "migration_searches/renames.rs"]
 mod renames;
+#[path = "migration_searches/structural.rs"]
+mod structural;
 
 /// Cases per default run, times [`profile::DEEP`] under the profile `deep`, unless
 /// `ADTB_DIFF_CASES` says otherwise.

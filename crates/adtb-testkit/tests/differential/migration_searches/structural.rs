@@ -1,0 +1,143 @@
+//! The shapes of structural operators the generator draws over a relation of their own, each
+//! applied as the log records it with no engine and judged against what its model predicts: the
+//! refusal and its reason, or the declarations it leaves, then each migration that follows it.
+
+use std::collections::BTreeMap;
+
+use adtb_lang::evolve::{Failed as Judged, Source};
+use adtb_lang::parse::{Options, parse_migration};
+use adtb_testkit::schemas::{self, Kind, Migration, Op, Reach};
+use adtb_testkit::{corpus, profile};
+
+use super::super::migrations::{decls, diff, reasons, schema_shape};
+use super::super::seeds_of;
+
+/// How many seeds a shape and kind may draw for each time its floor asks it.
+const TRIES: usize = 8;
+
+/// Returns how many times each shape and kind must be judged: once, eight times under deep.
+fn wanted() -> usize {
+    profile::count(1) as usize
+}
+
+/// Returns the source migration `text` leaves over `source`, or the messages it is refused for.
+fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
+    let file = parse_migration(text, Options::default())
+        .ok()
+        .map_err(|ds| format!("the migration does not parse: {ds:?}"))?;
+    match source.accept(&file, text) {
+        Ok(next) => Ok(Ok(next)),
+        Err(Judged::Refused(r)) => Ok(Err(r
+            .operators
+            .iter()
+            .map(|d| d.message.clone())
+            .chain(r.recheck.iter().map(|d| d.diag.message.clone()))
+            .collect())),
+        Err(Judged::Broken(d)) => Err(format!("the migration model fails: {}", d.message)),
+    }
+}
+
+/// Returns why migration `m`, drawn over `source`, or a migration following it in its shape, is
+/// not judged as predicted.
+fn judged(source: &Source, m: &Migration) -> Result<(), String> {
+    let mut held = vec![source.clone()];
+    match (m.broken(), applied(source, &m.text())?) {
+        (Some(b), Err(why)) => {
+            let why: Vec<&str> = why.iter().map(String::as_str).collect();
+            return reasons::stated(&m.ops()[b], &why, &[]).map_err(|want| {
+                format!("refused for another reason: wants {want}, gives {why:?}")
+            });
+        }
+        (Some(b), Ok(_)) => return Err(format!("admits broken `{}`", m.ops()[b].text())),
+        (None, Err(why)) => {
+            return Err(format!(
+                "refuses a migration meeting its preconditions: {why:?}"
+            ));
+        }
+        (None, Ok(next)) => {
+            let schema = next
+                .check()
+                .map_err(|ds| format!("does not check: {ds:?}"))?;
+            let (want, got) = (m.applied(0, 0).shape(), schema_shape(schema.schema()));
+            if want != got {
+                return Err(format!("leaves other declarations:\n{}", diff(&want, &got)));
+            }
+            held.push(next);
+        }
+    }
+    for (text, refused) in m.ops().iter().flat_map(Op::then) {
+        let now = held.last().expect("the source the shape was drawn over");
+        match (applied(now, &text)?, refused) {
+            (Err(why), true) => {
+                let depends = reasons::DEPENDS.map(String::from);
+                if !why.iter().any(|w| reasons::reverted(w, &depends)) {
+                    return Err(format!("`{text}` is refused for another reason: {why:?}"));
+                }
+                return Ok(());
+            }
+            (Ok(next), false) => {
+                if let Some(v) = text.strip_prefix("module app\nrevert ") {
+                    let v: u64 = v.trim().parse().map_err(|e| format!("`{text}`: {e}"))?;
+                    let lines =
+                        |s: &Source| decls(s).into_iter().map(|(m, t)| format!("[{m}] {t}"));
+                    let was = held.iter().find(|s| s.version() == v - 1);
+                    let was: Vec<String> = was.into_iter().flat_map(lines).collect();
+                    let now: Vec<String> = lines(&next).collect();
+                    if was != now {
+                        return Err(format!("`{text}` does not restore:\n{}", diff(&was, &now)));
+                    }
+                }
+                held.push(next);
+            }
+            (Err(why), false) => return Err(format!("`{text}` is refused: {why:?}")),
+            (Ok(_), true) => return Err(format!("`{text}` commits")),
+        }
+    }
+    Ok(())
+}
+
+/// Returns the migration of shape `reach` drawn as `kind` over the schema of the case of `seed`,
+/// the first step alone, with the source of that schema.
+fn drawn(seed: u64, reach: Reach, kind: Kind) -> Result<Option<(Source, Migration)>, String> {
+    let case = schemas::case(seed, 0);
+    let source = applied(&Source::default(), &corpus::migration(&case.decls())?)?
+        .map_err(|why| format!("the checker refuses the schema: {why:?}"))?;
+    let m = case.migration(seed, (kind, false, Some(reach)), 2);
+    let m = m.and_then(|m| m.prefix(1));
+    Ok(
+        m.filter(|m| m.ops().iter().any(|o| o.reach() == Some(reach)))
+            .map(|m| (source, m)),
+    )
+}
+
+#[test]
+fn each_structural_shape_applies_as_predicted() {
+    let first = seeds_of(1).start;
+    let mut reached: BTreeMap<String, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    for reach in Reach::STRUCTURAL.into_iter().filter(|r| r.drawn()) {
+        for kind in reach.kinds() {
+            let name = format!("{reach:?} as {kind:?}");
+            let mut hits = 0;
+            for seed in (first..).take(wanted() * TRIES) {
+                if hits == wanted() {
+                    break;
+                }
+                match drawn(seed, reach, kind) {
+                    Ok(Some((source, m))) => match judged(&source, &m) {
+                        Ok(()) => hits += 1,
+                        Err(e) => failures.push(format!("seed {seed}, {name}: {e}\n{}", m.text())),
+                    },
+                    Ok(None) => {}
+                    Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
+                }
+            }
+            reached.insert(name, hits);
+        }
+    }
+    eprintln!("structural shapes judged: {reached:?}");
+    assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
+    for (name, hits) in reached {
+        profile::assert_reached(&name, hits, wanted());
+    }
+}

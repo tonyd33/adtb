@@ -13,7 +13,15 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   `TAGGED` and `UNIMAGED` is refused for its reason; the default run needs one commit and one
   refusal. In every profile the search fails unless `kept` judges a catalog row after a committed
   migration and a committed migration sets `dropped` on one. Nothing checks that `Reach::ALL`
-  lists every variant: add a new shape to it.
+  and `Reach::STRUCTURAL` together list every variant: add a new shape to one.
+- `each_structural_shape_applies_as_predicted`, in
+  `crates/adtb-testkit/tests/differential/migration_searches/structural.rs`, draws each shape of
+  `Reach::STRUCTURAL` no switch holds off over a relation its migration adds, as each kind
+  `Reach::kinds` gives it, applies it with no engine, and fails unless each is refused for the
+  reason its shape states, or leaves the declarations its model predicts and each migration
+  after it in its shape commits or is refused as stated: once a shape and kind by default, eight
+  times under deep. Under deep the engine search draws those of them its `STRUCTURAL` lists, in
+  four slots after each case's others.
 - A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right

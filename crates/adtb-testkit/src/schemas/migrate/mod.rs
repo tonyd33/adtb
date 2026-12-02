@@ -12,6 +12,7 @@ use crate::Rng;
 mod model;
 mod operators;
 mod rows;
+mod shapes;
 mod structural;
 
 use rows::Effect;
@@ -227,6 +228,48 @@ pub enum Reach {
     DropUnknownName,
     /// A broken drop of a unique or index whose names resolve, of a clause its relation lacks.
     DropAbsentClause,
+
+    /// A merge routed `by match`, each arm carrying the source's field.
+    MergeBy,
+    /// A merge routed `by match` giving a product field the same constant in each arm.
+    MergeByConstant,
+    /// A split routed by an arm with a guard.
+    SplitGuarded,
+    /// A split routed by an arm whose body is an `if`.
+    SplitIfRouted,
+    /// A broken merge of the constructors a check reads a field of, carrying that field into
+    /// different product fields.
+    MergeCheckSplitField,
+    /// A broken nest or merge of some of the constructors a check ranges over beside a
+    /// constructor it keeps.
+    CheckBesideKept,
+    /// A merge of the constructors a check ranges over beside a kept constructor.
+    MergeCheckWhole,
+    /// A nest and an unnest of a constructor a unique names alone.
+    NestUnnestUnique,
+    /// An unnest, then a `rename field` of a product's field and a revert of the unnest, which
+    /// is refused for that rename.
+    RevertAfterProductRename,
+    /// An unnest of a constructor a check over the header ranges over.
+    UnnestHeaderCheck,
+    /// A broken merge of the constructors a check ranges over, the check calling a function an
+    /// earlier operator of the migration leaves unchecked.
+    ReadsUnjudged,
+    /// A broken unnest of a constructor whose nesting field has a default no product holds.
+    UnnestDefaultUnimaged,
+    /// A merge carrying a check, then a `rename field` of the product field the check reads.
+    RenameAfterCarry,
+    /// An unnest of a constructor a check matching on its nesting field ranges over.
+    UnnestChecked,
+    /// A split carrying a field a check reads into a product field of another name.
+    SplitRenamedCheck,
+    /// A merge whose product field references the relation by a selection naming the sources.
+    WiderSelection,
+    /// A check over a nesting constructor, then an unnest of it and a revert of the unnest.
+    UnnestRevertChecked,
+    /// A broken unnest of a constructor whose nesting field has a default while a product holds
+    /// a field of that name.
+    UnnestDefaultByName,
 }
 
 impl Reach {
@@ -262,6 +305,46 @@ impl Reach {
         Reach::DropAbsentClause,
     ];
 
+    /// The shapes of structural operators each drawn over a relation of its own.
+    pub const STRUCTURAL: [Reach; 18] = [
+        Reach::MergeBy,
+        Reach::MergeByConstant,
+        Reach::SplitGuarded,
+        Reach::SplitIfRouted,
+        Reach::MergeCheckSplitField,
+        Reach::CheckBesideKept,
+        Reach::MergeCheckWhole,
+        Reach::NestUnnestUnique,
+        Reach::RevertAfterProductRename,
+        Reach::UnnestHeaderCheck,
+        Reach::ReadsUnjudged,
+        Reach::UnnestDefaultUnimaged,
+        Reach::RenameAfterCarry,
+        Reach::UnnestChecked,
+        Reach::SplitRenamedCheck,
+        Reach::WiderSelection,
+        Reach::UnnestRevertChecked,
+        Reach::UnnestDefaultByName,
+    ];
+
+    /// Returns whether a migration may be drawn in the shape: no switch holds it off.
+    pub fn drawn(self) -> bool {
+        match self {
+            Reach::RenameAfterCarry => super::SEARCH_RENAME_AFTER_CARRY,
+            Reach::UnnestChecked => super::SEARCH_UNNEST_CHECKED,
+            Reach::SplitRenamedCheck => super::SEARCH_SPLIT_RENAMED_CHECK,
+            Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,
+            Reach::UnnestRevertChecked => super::SEARCH_UNNEST_REVERT_CHECK,
+            Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,
+            _ => true,
+        }
+    }
+
+    /// Returns whether the shape's routing has no inverse, so that a revert of it is refused.
+    fn lossy(self) -> bool {
+        self == Reach::SplitIfRouted
+    }
+
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a
     /// type the migration adds and drops.
     pub fn transient(self) -> bool {
@@ -295,6 +378,9 @@ pub struct Op {
     reach: Option<Reach>,
     /// A literal of the type of the field a `drop field` drops, for a revert to fill it with.
     fill: Option<String>,
+    /// The migrations that follow the operator's, each without its `module` line and with
+    /// whether it is refused.
+    then: Vec<(String, bool)>,
 }
 
 impl Op {
@@ -338,6 +424,13 @@ impl Op {
     /// Returns a literal of the type of the field a `drop field` drops, when its type has one.
     pub fn fill(&self) -> Option<&str> {
         self.fill.as_deref()
+    }
+
+    /// Returns the migrations that follow the operator's in its shape, each with its `module`
+    /// line and whether it is refused, the one before a refused one committing.
+    pub fn then(&self) -> Vec<(String, bool)> {
+        let text = |t: &String| format!("module app\n{t}\n");
+        self.then.iter().map(|(t, r)| (text(t), *r)).collect()
     }
 }
 
@@ -416,17 +509,21 @@ impl Migration {
     /// Returns whether a `revert` of the migration, right after it, restores the data and
     /// schema before it, each operator drawn where no switch steers a known finding.
     pub fn exact(&self) -> bool {
-        self.ops
-            .iter()
-            .all(|o| !o.broken && (o.kind.exact() || o.reach.is_some_and(Reach::transient)))
+        self.ops.iter().all(|o| {
+            !o.broken
+                && (o.kind.exact() || o.reach.is_some_and(Reach::transient))
+                && !o.reach.is_some_and(Reach::lossy)
+        })
     }
 
     /// Returns whether a `revert` of the migration after later ones has what it needs to commit:
     /// each operator unbroken and exact, or a `drop field` with a fill.
     pub fn revertible(&self) -> bool {
-        self.ops
-            .iter()
-            .all(|o| !o.broken && (o.kind.exact() || o.kind == Kind::DropField && o.fill.is_some()))
+        self.ops.iter().all(|o| {
+            !o.broken
+                && (o.kind.exact() || o.kind == Kind::DropField && o.fill.is_some())
+                && !o.reach.is_some_and(Reach::lossy)
+        })
     }
 
     /// Returns the rows the migration leaves of `rows`, those of the case it was drawn over, or
@@ -699,6 +796,7 @@ fn op(kind: Kind, text: String) -> Op {
         effect: Effect::None,
         reach: None,
         fill: None,
+        then: Vec::new(),
     }
 }
 
@@ -1009,7 +1107,11 @@ impl Extra {
             }
         }
         for (t, cs) in &self.types {
-            out.push(format!("type {t} = {}", cs.join(" | ")));
+            let names: Vec<&str> = cs
+                .iter()
+                .filter_map(|c| c.split_whitespace().next())
+                .collect();
+            out.push(format!("type {t} = {}", names.join(" | ")));
         }
         for (i, name, n) in &self.computed {
             out.push(format!("computed {}.{name}: I64 = {n}", s.rels[*i].name));

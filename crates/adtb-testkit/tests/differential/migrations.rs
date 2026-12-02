@@ -32,7 +32,7 @@ mod earlier;
 #[path = "migrations/kept.rs"]
 mod kept;
 #[path = "migrations/reasons.rs"]
-mod reasons;
+pub(super) mod reasons;
 
 /// Cases per default run, times [`adtb_testkit::profile::DEEP`] under the profile `deep`, unless
 /// `ADTB_DIFF_CASES` says otherwise.
@@ -115,6 +115,31 @@ const WANTED: [(Kind, bool, Option<Reach>); 33] = [
     (Kind::Disable, true, Some(Reach::DisableRetagTarget)),
 ];
 
+/// The structural shapes the profile `deep` draws in turn in the slots of a case after the
+/// [`migrations`] of the others, so that no other slot moves.
+const STRUCTURAL: [(Kind, bool, Option<Reach>); 11] = [
+    (Kind::Merge, false, Some(Reach::MergeBy)),
+    (Kind::Split, false, Some(Reach::SplitGuarded)),
+    (Kind::Merge, true, Some(Reach::MergeCheckSplitField)),
+    (Kind::Unnest, false, Some(Reach::NestUnnestUnique)),
+    (Kind::Nest, true, Some(Reach::CheckBesideKept)),
+    (Kind::Merge, false, Some(Reach::MergeByConstant)),
+    (Kind::Unnest, false, Some(Reach::UnnestHeaderCheck)),
+    (Kind::Split, false, Some(Reach::SplitIfRouted)),
+    (Kind::Merge, true, Some(Reach::CheckBesideKept)),
+    (Kind::Unnest, true, Some(Reach::UnnestDefaultUnimaged)),
+    (Kind::Merge, false, Some(Reach::MergeCheckWhole)),
+];
+
+/// Returns how many slots of a case take one of [`STRUCTURAL`]: four under the profile `deep`.
+fn structural() -> u64 {
+    if adtb_testkit::profile::every_case() {
+        4
+    } else {
+        0
+    }
+}
+
 /// The cases that run at once, each worker thread taking the next seed no worker has taken. The
 /// search's override under the profile `deep` holds as many test threads.
 const AT_ONCE: usize = 8;
@@ -176,7 +201,8 @@ impl Reached {
     }
 
     /// Assert every operator kind was drawn, committed and refused as the broken one, and every
-    /// shape committed, or refused as the broken operator.
+    /// shape of [`Reach::ALL`], [`WANTED`] and [`STRUCTURAL`] committed, or refused as the broken
+    /// operator.
     fn floors(&self) {
         let n = |m: &BTreeMap<Kind, usize>, kind| m.get(&kind).copied().unwrap_or(0);
         let missed: Vec<String> = Kind::ALL
@@ -195,6 +221,9 @@ impl Reached {
             })
             .chain(
                 Reach::ALL
+                    .into_iter()
+                    .chain(WANTED.iter().chain(&STRUCTURAL).filter_map(|w| w.2))
+                    .collect::<BTreeSet<Reach>>()
                     .into_iter()
                     .filter(|r| !self.shapes.contains_key(r))
                     .map(|r| format!("{r:?} reached")),
@@ -465,7 +494,25 @@ fn expr_text(e: &Expr) -> String {
 /// Returns each line of the shape of module `app` on `db`, as [`schemas::Case::shape`] writes
 /// it.
 fn shape(db: &Database<SimRuntime>) -> Vec<String> {
-    let schema = db.schema();
+    let mut out = schema_shape(db.schema());
+    let grants = engine_eval(
+        db,
+        &format!(
+            "from g in catalog::grants where g.grantee == \"{}\" select {{ p: g.privilege, t: g.target }}",
+            schemas::ROLE
+        ),
+    );
+    match grants {
+        Got::Rows(rows) => out.extend(rows.iter().map(grant_line)),
+        other => out.push(format!("grants do not read: {other:?}")),
+    }
+    out.sort();
+    out
+}
+
+/// Returns each line of the shape of module `app` of `schema` but its grants, as
+/// [`schemas::Case::shape`] writes it, in line order.
+pub(super) fn schema_shape(schema: &Schema) -> Vec<String> {
     let Some(app) = schema.module_named("app") else {
         return vec!["no module `app`".into()];
     };
@@ -499,17 +546,6 @@ fn shape(db: &Database<SimRuntime>) -> Vec<String> {
         if !m.engine && m.name != "app" {
             out.push(format!("module {}", m.name));
         }
-    }
-    let grants = engine_eval(
-        db,
-        &format!(
-            "from g in catalog::grants where g.grantee == \"{}\" select {{ p: g.privilege, t: g.target }}",
-            schemas::ROLE
-        ),
-    );
-    match grants {
-        Got::Rows(rows) => out.extend(rows.iter().map(grant_line)),
-        other => out.push(format!("grants do not read: {other:?}")),
     }
     out.sort();
     out
@@ -633,7 +669,7 @@ fn relations_shape(schema: &Schema, app: ModuleId) -> Vec<String> {
 
 /// Returns, in line order, each copy of a line `a` holds more often than `b` marked `-`, and each
 /// copy of one `b` holds more often marked `+`.
-fn diff(a: &[String], b: &[String]) -> String {
+pub(super) fn diff(a: &[String], b: &[String]) -> String {
     let count = |xs: &[String]| {
         let mut n: BTreeMap<String, i64> = BTreeMap::new();
         for x in xs {
@@ -691,7 +727,7 @@ fn sorted_scopes(line: &str) -> String {
 /// Returns the declarations of `s` by module, white space collapsed, `on delete restrict` left
 /// implicit, constructor sets and named sets' members in name order, the lines of a declaration
 /// other than a type's sorted.
-fn decls(s: &Source) -> BTreeSet<(String, String)> {
+pub(super) fn decls(s: &Source) -> BTreeSet<(String, String)> {
     s.decls
         .iter()
         .map(|d| {
@@ -1521,9 +1557,13 @@ pub(super) fn held(fx: &Fixture, case: &schemas::Case) -> Result<Rows, Finding> 
 }
 
 /// Returns the kind, brokenness and steered shape of migration `k` of the case of `seed`: under
-/// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn, by default the last
+/// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn and each past the
+/// [`migrations`] of the others one of [`STRUCTURAL`] in turn, by default the last
 /// [`DROPPED_LAST`], the others as [`scheduled`] names them.
 fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
+    if let Some(at) = k.checked_sub(migrations()) {
+        return STRUCTURAL[((seed * structural() + at) % STRUCTURAL.len() as u64) as usize];
+    }
     if adtb_testkit::profile::every_case() {
         if k % WANTED_EVERY == WANTED_EVERY - 1 {
             let at = seed * (migrations() / WANTED_EVERY) + k / WANTED_EVERY;
@@ -1730,7 +1770,7 @@ fn generated_migrations_keep_their_invariants() {
         adtb_heap_cap::raise_cap(3 << 30);
     }
     let seeds = seeds_of(CASES);
-    let last = migrations() - 1;
+    let last = migrations() + structural() - 1;
     let all: Vec<u64> = seeds.clone().collect();
     let ran = run_all(&all, AT_ONCE, last);
     let mut reached = Reached::default();

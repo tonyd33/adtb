@@ -1,0 +1,57 @@
+# A merge routed by match that carries each source field whole and gives a product field the same
+# constant in each arm is exact: its revert keeps every row, a row written after the merge among
+# them, across a reopen and a restored dump.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { x: 1 }
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, x: I64, v: I64 }
+    by match
+      | A a -> M { k: A, x: a.x, v: 0 }
+      | B b -> M { k: B, x: b.x, v: 0 }
+
+run
+  insert ts.M { k: B, x: 2, v: 7 }
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", x: a.x } | B b -> { c: "B", x: b.x } | C c -> { c: "C", x: c.y }
+----
+{ c: "A", x: 1 }
+{ c: "B", x: 2 }
+
+reopen
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", x: a.x } | B b -> { c: "B", x: b.x } | C c -> { c: "C", x: c.y }
+----
+{ c: "A", x: 1 }
+{ c: "B", x: 2 }
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", x: a.x } | B b -> { c: "B", x: b.x } | C c -> { c: "C", x: c.y }
+----
+{ c: "A", x: 1 }
+{ c: "B", x: 2 }

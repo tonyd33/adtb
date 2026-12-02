@@ -1,0 +1,186 @@
+# The shapes of structural operators the migration generator draws, each over a relation, its
+# type and a second sum its migration adds. The format is the doc comment of `shapes.rs`.
+
+shape MergeBy Merge commits M k x | C y
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
+  by match
+    | A a -> M { k: A, x: a.x }
+    | B b -> M { k: B, x: b.x }
+
+shape MergeByConstant Merge commits M k x v | C y
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, x: I64, v: I64 }
+  by match
+    | A a -> M { k: A, x: a.x, v: 0 }
+    | B b -> M { k: B, x: b.x, v: 0 }
+
+shape SplitGuarded Split commits P x | Q x | B y
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { y: I64 }
+add relation {r} : {t} key id generate sequence
+split constructor {t}.A into P { x: I64 } | Q { x: I64 }
+  by match
+    | A { x } if x > 0 -> P { x: x }
+    | A { x } -> Q { x: x }
+
+shape SplitIfRouted Split commits P x | Q x | B y
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { y: I64 }
+add relation {r} : {t} key id generate sequence
+split constructor {t}.A into P { x: I64 } | Q { x: I64 }
+  by match
+    | A { x } -> if x > 0 then P { x: x } else Q { x: x }
+
+shape MergeCheckSplitField Merge refused
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.(A | B) (x >= (-2))
+merge constructor {t}.(A | B) into M { k: {k}, u: I64, v: I64 }
+  by match
+    | A a -> M { k: A, u: a.x, v: 0 }
+    | B b -> M { k: B, u: 0, v: b.x }
+
+shape CheckBesideKept Nest refused
+add type {k} = B { x: I64 } | C { x: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.(A | B) (x >= (-2))
+nest constructor {t}.(B | C) into N { inner: {k} }
+
+shape CheckBesideKept Merge refused
+add type {k} = B | C
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.(A | B) (x >= (-2))
+merge constructor {t}.(B | C) into M { k: {k}, x: I64 }
+  by match
+    | B b -> M { k: B, x: b.x }
+    | C c -> M { k: C, x: c.x }
+
+shape MergeCheckWhole Merge commits M k x | C x | D y; check x 0 1
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 } | D { y: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.(A | B | C) (x >= (-2))
+merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
+  by match
+    | A a -> M { k: A, x: a.x }
+    | B b -> M { k: B, x: b.x }
+
+shape NestUnnestUnique Unnest commits A x | B x | C y; unique x 1
+add type {k} = B { x: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add unique (x) in {r}.B
+nest constructor {t}.(B | C) into N { inner: {k} }
+unnest constructor {t}.N
+
+shape RevertAfterProductRename Unnest commits A z | B x | C y
+add type {k} = B { x: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { z: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+unnest constructor {t}.N
+then
+rename field {t}.B.x to w
+refused
+revert {v}
+
+shape UnnestHeaderCheck Unnest commits A x | B x | C y; check n 1 2
+add type {k} = B { x: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.N (n >= (-2))
+unnest constructor {t}.N
+
+shape ReadsUnjudged Merge refused
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64, z: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+define fn {g} (t: {t}) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+add check {c} on {r}.(A | B) (x != 5 or exists t in {r} where t.id == id and {g}(t) == 3)
+split constructor {t}.C into C1 { y: I64 } | C2 { y: I64 }
+  by match
+    | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
+merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
+  by match
+    | A a -> M { k: A, x: a.x }
+    | B b -> M { k: B, x: b.x }
+redefine fn {g} (t: {t}) -> I64 = match t | M _ -> 1 | C1 _ -> 3 | C2 _ -> 3
+
+shape UnnestDefaultUnimaged Unnest refused
+add type {k} = B { x: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+add default {r}.N.inner = {k}.C { y: 1 }
+unnest constructor {t}.N
+
+shape RenameAfterCarry Merge commits M k w | C y; check w 0
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.(A | B) (x >= (-2))
+merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
+  by match
+    | A a -> M { k: A, x: a.x }
+    | B b -> M { k: B, x: b.x }
+rename field {t}.M.x to w
+
+shape UnnestChecked Unnest commits A x | B x | C x; check x 1 2
+add type {k} = B { x: I64 } | C { x: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.N (match inner | B { x } -> x >= (-2) | C { x } -> x >= (-2))
+unnest constructor {t}.N
+
+shape SplitRenamedCheck Split commits G gid | F gid | E e; check gid 0 1
+add type {k} = G | F
+add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.S (sub >= (-2))
+split constructor {t}.S into G { gid: I64 } | F { gid: I64 }
+  by match
+    | S { p: G, sub } -> G { gid: sub }
+    | S { p: F, sub } -> F { gid: sub }
+
+shape WiderSelection Merge commits M k q | C y
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(A | B | C)) on delete clear }
+
+shape WiderSelection Merge commits M k q | C y
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(M | C)) on delete clear }
+
+shape WiderSelection Merge commits M k q | C y
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(A | B | C)) on delete clear }
+  by match
+    | A a -> M { k: A, q: a.q }
+    | B b -> M { k: B, q: b.q }
+
+shape UnnestRevertChecked Unnest commits
+add type {k} = B { x: I64 } | C { y: I64 }
+then
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.N (n >= (-2))
+then
+unnest constructor {t}.N
+then
+revert {w}
+
+shape UnnestDefaultByName Unnest refused
+add type {k} = B { inner: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
+add relation {r} : {t} key id generate sequence
+add default {r}.N.inner = {k}.C { y: 1 }
+unnest constructor {t}.N

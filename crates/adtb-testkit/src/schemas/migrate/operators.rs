@@ -84,12 +84,15 @@ impl Model {
         let r = self.rel(i);
         let set_left = r.set.as_ref().is_none_or(|s| s.len() > 1 || s[0] != c);
         let alone = |k: &Clause| k.ctors.as_deref() == Some(&[c][..]);
+        let narrowed = |k: &Clause| k.ctors.as_ref().is_some_and(|cs| cs.contains(&c));
+        let held =
+            |k: &Clause| alone(k) || !super::super::SEARCH_REMOVE_NARROWED_CHECK && narrowed(k);
         r.sum
             && r.ctors.len() > 1
             && set_left
             && !self.selected(i, c)
             && !self.retag_target(i, c)
-            && !r.checks.iter().any(alone)
+            && !r.checks.iter().any(held)
             && !self
                 .s
                 .constraints

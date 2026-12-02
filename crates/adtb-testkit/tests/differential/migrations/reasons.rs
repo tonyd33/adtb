@@ -11,6 +11,21 @@ fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
         (Kind::DropUnique | Kind::DropIndex, Some(Reach::DropUnknownName)) => &["no `zz` in scope"],
         (Kind::DropUnique, Some(Reach::DropAbsentClause)) => &["`*` has no unique (*)"],
         (Kind::DropIndex, Some(Reach::DropAbsentClause)) => &["`*` has no index (*)"],
+        (Kind::Merge, Some(Reach::MergeCheckSplitField)) => &[
+            "check `*` has no image under the merge: its constructors' field `*` goes to different fields",
+        ],
+        (Kind::Nest, Some(Reach::CheckBesideKept)) => {
+            &["check `*` has no image under the nest: it ranges over a constructor the nest keeps"]
+        }
+        (Kind::Merge, Some(Reach::CheckBesideKept)) => &[
+            "check `*` has no image under the merge; drop or rewrite it in this or an earlier migration",
+        ],
+        (Kind::Merge, Some(Reach::ReadsUnjudged)) => &[
+            "check `*` has no image under the merge: its reads could not be judged, as fn `*` does not check here",
+        ],
+        (Kind::Unnest, Some(Reach::UnnestDefaultUnimaged | Reach::UnnestDefaultByName)) => {
+            &["the unnest is refused: the default of `*` has no image under it"]
+        }
         (kind, _) => broken_kind(kind),
     }
 }
@@ -197,7 +212,7 @@ fn stated_in(reasons: &[&str], text: &str) -> bool {
 /// of `own`, the messages at the operator itself, is one; else the reasons it may be refused for.
 /// An unimaged operator is refused only for an object with no exact image, and one reaching
 /// [`Reach::UncarriedDefault`] only for the default its routing does not carry.
-pub(super) fn stated(op: &Op, messages: &[&str], own: &[&str]) -> Result<(), String> {
+pub(in super::super) fn stated(op: &Op, messages: &[&str], own: &[&str]) -> Result<(), String> {
     let reasons: &[&str] = if op.reach() == Some(Reach::UncarriedDefault) {
         &[UNCARRIED]
     } else if op.unimaged() {
@@ -240,7 +255,7 @@ pub(super) const RENAMED_APART: &str =
     "in the inverse of `*`, the name `*` stood for objects a later migration renamed apart";
 
 /// The refusals of a revert of a migration a later one names an object of.
-pub(super) const DEPENDS: [&str; 2] = [
+pub(in super::super) const DEPENDS: [&str; 2] = [
     "`revert *` is refused while migration * depends on it: it names *",
     "`revert *` is refused while migration * depends on it: it names * `*`",
 ];
@@ -264,6 +279,6 @@ pub(super) fn taken(kind: Kind) -> Vec<String> {
 
 /// Returns whether `detail` is one of the refusals `predicted` of a revert of an earlier
 /// migration.
-pub(super) fn reverted(detail: &str, predicted: &[String]) -> bool {
+pub(in super::super) fn reverted(detail: &str, predicted: &[String]) -> bool {
     predicted.iter().any(|p| matches(p, detail))
 }
