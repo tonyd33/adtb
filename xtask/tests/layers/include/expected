@@ -1,0 +1,2 @@
+app/src/low.rs: include!("inc.rs"): the layers stage does not read the code it includes: write it as a module, or list the site under [unresolved] in lint/size.toml
+app/src/low.rs: use of include as grab: the layers stage does not read the code it includes: write it as a module, or list the site under [unresolved] in lint/size.toml

@@ -1,6 +1,6 @@
 # xtask
 
-The `cargo xtask` commands: `check`, `test`, `lint`, `size` and their stages.
+The `cargo xtask` commands: `check`, `test`, `lint`, `size`, `layers` and their stages.
 
 - Build every cargo call with `Workspace::cargo`, or `Workspace::cargo_of` for another cargo
   such as the nightly one Miri runs under. Both pass `--locked`, so a stale `Cargo.lock` fails
@@ -12,3 +12,5 @@ The `cargo xtask` commands: `check`, `test`, `lint`, `size` and their stages.
   program written as the word `cargo`, a literal or a variable so named; review catches any other
   spelling.
 - The `xtask` and `conformance` aliases in `.cargo/config.toml` pass `--locked` too.
+- Each case of the layers stage is a workspace under `xtask/tests/layers`, its `expected` the
+  problems the stage prints for it, one a line, written by hand.

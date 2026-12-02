@@ -1,0 +1,6 @@
+[order]
+app = ["low", "middle", "high"]
+
+[upward.app]
+"low to high" = 3
+"middle to high" = 1

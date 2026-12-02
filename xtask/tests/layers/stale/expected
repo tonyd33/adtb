@@ -1,0 +1,2 @@
+app: low to high: 2 upward references, allowed 3: stale, lower the entry to 2
+app: middle to high: 0 upward references, allowed 1: stale, delete the entry

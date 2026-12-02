@@ -1,0 +1,139 @@
+# The layers stage of `cargo xtask check` reads the module tree of each crate of a package without
+# `test-support = true`, its code compiled for tests left out. [order] lists, lowest first, the
+# top-level modules of each crate with more than two, a library by its package's name and a binary
+# by its package's name, or PACKAGE/BINARY beside a library. The crate root's own items form the
+# layer `crate`, above every top-level module. A path the code writes, through `use`, in place or
+# as a macro, is resolved through the crate's imports, re-exports and globs to the module defining
+# what it names; a glob import also names the module it reaches into. Each distinct pair of a
+# module and an item or module it names counts once, so splitting a module into submodules can
+# raise a count. A method call names no path and counts nothing. [upward.CRATE] holds, for each
+# pair of layers FROM and TO with TO above FROM, the references of FROM to TO: the stage fails when
+# a pair holds more or fewer, and on a module the order lacks or names that is gone. Entries only
+# fall: `cargo xtask layers --against REV` fails when an entry is above the one this file holds at
+# REV, so a rise is a maintainer's act on main. `cargo xtask layers --counts` prints this file for
+# the tree.
+
+[order]
+adtb = [
+  "exec",
+  "storage",
+  "verify",
+  "catalog",
+  "write",
+  "api",
+]
+adtb-exec = [
+  "batch",
+  "plan",
+  "exec",
+]
+adtb-heap = [
+  "btree",
+  "consumed",
+  "mvcc",
+  "storage",
+  "heap",
+  "history",
+  "vacuum",
+  "verify",
+]
+adtb-lang = [
+  "span",
+  "lex",
+  "calendar",
+  "limit",
+  "privilege",
+  "ast",
+  "visit",
+  "pattern",
+  "collation",
+  "types",
+  "parse",
+  "schema",
+  "ids",
+  "canon",
+  "resolve",
+  "textual",
+  "kernel",
+  "capability",
+  "check",
+  "norm",
+  "analysis",
+  "depends",
+  "reads",
+  "evolve",
+  "signature",
+  "permission",
+  "translate",
+]
+adtb-shell = [
+  "schema",
+  "session",
+  "text",
+]
+adtb-store = [
+  "key",
+  "ranks",
+  "steps",
+  "storage",
+  "btree",
+  "faults",
+  "mvcc",
+]
+adtb-sys = [
+  "buf",
+  "crc32c",
+  "fatal",
+  "panics",
+  "gated",
+  "runtime",
+  "lock",
+  "os",
+  "pages",
+  "sync",
+]
+xtask = [
+  "listing",
+  "step",
+  "workspace",
+  "grammar",
+  "ratchet",
+  "repo",
+  "layers",
+  "lint",
+  "scope",
+  "size",
+  "test",
+  "tree",
+  "check",
+]
+
+[upward.adtb]
+"catalog to write" = 13
+
+[upward.adtb-exec]
+"batch to exec" = 1
+"plan to exec" = 1
+
+[upward.adtb-lang]
+"canon to check" = 1
+"capability to check" = 3
+"capability to norm" = 1
+"check to analysis" = 4
+"check to evolve" = 1
+"check to norm" = 2
+"evolve to signature" = 1
+"ids to check" = 3
+"kernel to check" = 17
+"norm to analysis" = 1
+"reads to permission" = 1
+"schema to check" = 3
+"schema to ids" = 13
+"schema to resolve" = 2
+"types to ids" = 1
+
+[upward.adtb-store]
+"storage to mvcc" = 3
+
+[upward.adtb-sys]
+"fatal to runtime" = 1

@@ -1,0 +1,8 @@
+app: its default build links the test-support crate kit through app, named, kit: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+app: its default build enables the feature testing of named through app, named: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+dflt: its default build enables the feature testing of dflt: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+dflt: its default build links the test-support crate kit through dflt, kit: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+direct: its default build links the test-support crate kit through direct, kit: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+extra: the feature extra enables the feature testing of extra: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+extra: the feature extra links the test-support crate kit through extra, kit: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency
+named: the feature extra links the test-support crate kit through named, kit: enable a test-support crate or a test feature only from the feature testing or test-heap-cap, or from a development dependency

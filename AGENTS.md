@@ -41,15 +41,15 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo xtask check [REVSET]`: run every check, including the Loom models,
   Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
   warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
-  it is linked), source-size limits, the repository stage, the documentation build with
+  it is linked), source-size limits, the module layering, the repository stage, the documentation build with
   its link check, `cargo xtask lint` and the editor grammar's generated sources and tests. The
   repository stage, `repo`, reads only the files `git ls-files` lists, never an ignored or untracked one,
   and fails on a nested `AGENTS.md` without a `CLAUDE.md` beside it holding only `@AGENTS.md`, or
   holding an em dash or bold, or naming a path, word, package, test target or nextest profile the
   tracked tree lacks, and on a page under `docs/manual`, `docs/spec` or `docs/design` that
   `docs/SUMMARY.md` omits or a path it lists that is no tracked file. With REVSET it
-  also checks the lint and structure allowlists and the size budget against those of the parent
-  of REVSET's root.
+  also checks the lint and structure allowlists, the size budget and the upward references against
+  those of the parent of REVSET's root.
   Every stage starts at once. Clippy lints the workspace with every target, then, with `-p`, every
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
@@ -145,6 +145,29 @@ The `xtask` crate's commands and the conformance runner:
   main; without REVSET, as in CI, a raised entry passes, as a raised lint allowlist entry does.
   `cargo xtask size [--against REV] [--counts]` runs the stage alone; `--counts` prints the budget
   for the tree.
+- `cargo xtask check` reads with syn the module tree of each library and binary of every package
+  whose manifest lacks `test-support = true`, leaving out code under a `cfg` that implies `test` or
+  the feature `testing`. Each crate with more than two top-level modules lists them, lowest first,
+  under `[order]` in `lint/layers.toml`; the stage fails on a top-level module the order lacks and
+  on one it lists that is gone. The crate root's own items form the layer `crate`, above every
+  top-level module. Each path the code writes, in a `use`, in place, in a macro's tokens or as a
+  macro's name, resolves through the crate's imports, re-exports, glob imports, `extern crate self`
+  aliases, `#[macro_export]` and the textual scope of `#[macro_use]` modules to the module that
+  defines what it names, so a re-export charges the defining module, never the one passing the
+  name on; a glob import also names the module it reaches into. A method call writes no path and
+  counts nothing: a call on a value of a type from a module above counts only where that type or
+  its trait is named. Each distinct pair of a module and an item or module it names counts once,
+  and `[upward.CRATE]` holds, for each pair of layers FROM and TO with TO above FROM, how many of
+  FROM's references reach TO: the stage fails when a pair holds more or fewer. A macro it cannot
+  place that is no standard macro or path into a dependency, an `include!` or `use` of `include`
+  that `[unresolved]` in `lint/size.toml` does not list, a `#[path]` on or inside an inline module
+  and a module declared in a block fail it. It also fails when the build of a package without
+  `test-support = true`, with its default features or any other feature but `testing` and
+  `test-heap-cap`, reaches through its dependencies other than development ones a test-support
+  package or a feature `testing` or `test-heap-cap` of any package, read from
+  `cargo metadata --offline`. With REVSET it also fails on an entry above the one at the parent of
+  REVSET's root. `cargo xtask layers [--against REV] [--counts]` runs the stage alone; `--counts`
+  prints the file for the tree.
 - `cargo xtask check` runs the damage search under `--profile damage`: one case of each page
   kind and fault, unsteered, with its pairs and its concurrent tier. `--profile deep` runs 32
   cases of each, steers write-outs toward rows still unasked, and alone fails on a row of the

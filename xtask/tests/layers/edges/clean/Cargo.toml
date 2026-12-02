@@ -1,0 +1,14 @@
+[package]
+name = "clean"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+extra = ["kit?/x"]
+testing = ["dep:kit"]
+
+[dependencies]
+kit = { path = "../kit", optional = true }
+
+[dev-dependencies]
+kit = { path = "../kit" }

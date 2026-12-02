@@ -1,0 +1,11 @@
+[package]
+name = "dflt"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["testing"]
+testing = ["dep:kit"]
+
+[dependencies]
+kit = { path = "../kit", optional = true }

@@ -1,0 +1,11 @@
+[package]
+name = "named"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+extra = ["dep:kit"]
+testing = ["dep:kit"]
+
+[dependencies]
+kit = { path = "../kit", optional = true }

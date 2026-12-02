@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::step::{self, say};
 use crate::tree::{self, Pidfd};
 use crate::workspace::Workspace;
-use crate::{grammar, lint, repo, scope, size, test};
+use crate::{grammar, layers, lint, repo, scope, size, test};
 
 /// The variable naming the directory of a nightly toolchain with Miri.
 const NIGHTLY: &str = "ADTB_NIGHTLY_BIN";
@@ -23,6 +23,7 @@ pub(crate) enum Stage {
     Deny,
     Shear,
     Size,
+    Layers,
     Repo,
     Docs,
     TreeSitter,
@@ -35,12 +36,13 @@ pub(crate) enum Stage {
 }
 
 /// The stages that share no build with the tests, each run at once.
-const FREE: [Stage; 10] = [
+const FREE: [Stage; 11] = [
     Stage::Fmt,
     Stage::Lint,
     Stage::Deny,
     Stage::Shear,
     Stage::Size,
+    Stage::Layers,
     Stage::Repo,
     Stage::Docs,
     Stage::TreeSitter,
@@ -69,6 +71,7 @@ impl Stage {
             Self::Deny => "deny",
             Self::Shear => "shear",
             Self::Size => size::STEP,
+            Self::Layers => layers::STEP,
             Self::Repo => repo::STEP,
             Self::Docs => "docs",
             Self::TreeSitter => grammar::STEP,
@@ -93,7 +96,7 @@ impl Stage {
 
 /// Run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
-/// whole output of one that failed. With `revset`, also check the lint allowlist and the size budget against those of its base. Fails when any stage fails.
+/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when any stage fails.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
@@ -232,7 +235,8 @@ fn overlap() -> Option<usize> {
 }
 
 /// Run `stage` of `workspace` with the standard streams of this process. With `base`, the lint
-/// stage checks the allowlist, and the size stage the budget, against the one at that revision.
+/// stage checks the allowlist, the size stage the budget and the layers stage the upward
+/// references, against those at that revision.
 /// With `threads`, the tests and the damage search run that many test threads. With `own_target`,
 /// clippy builds into `clippy` under the target directory.
 pub(crate) fn stage(
@@ -283,6 +287,7 @@ pub(crate) fn stage(
                 .args(&threads),
         ),
         Stage::Size => size::run(workspace, base, false),
+        Stage::Layers => layers::run(workspace, base, false),
         Stage::Repo => repo::run(&workspace.root),
         Stage::Docs => docs(workspace, name),
         Stage::TreeSitter => grammar::run(workspace),
