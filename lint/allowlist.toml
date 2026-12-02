@@ -237,6 +237,44 @@
 "crates/adtb/src/api/server/task.rs" = 1
 "crates/adtb/src/api/txn.rs" = 1
 
+[pub_expects]
+"crates/adtb-codegen-tests/tests/pages.rs" = 1
+"crates/adtb-exec/src/exec/reads.rs" = 1
+"crates/adtb-exec/src/exec/sched.rs" = 1
+"crates/adtb-heap/src/heap/large.rs" = 1
+"crates/adtb-heap/src/heap/page.rs" = 1
+"crates/adtb-heap/src/heap/row.rs" = 15
+"crates/adtb-heap/src/vacuum/pace.rs" = 1
+"crates/adtb-lang/src/norm/limit.rs" = 2
+"crates/adtb-store/src/mvcc/clog.rs" = 8
+"crates/adtb-store/src/storage/backup.rs" = 2
+"crates/adtb-store/src/storage/backup_proof.rs" = 1
+"crates/adtb-store/src/storage/block.rs" = 14
+"crates/adtb-store/src/storage/crc.rs" = 4
+"crates/adtb-store/src/storage/create.rs" = 3
+"crates/adtb-store/src/storage/evidence.rs" = 1
+"crates/adtb-store/src/storage/header.rs" = 2
+"crates/adtb-store/src/storage/log.rs" = 3
+"crates/adtb-store/src/storage/page.rs" = 1
+"crates/adtb-store/src/storage/quarantine.rs" = 1
+"crates/adtb-store/src/storage/record.rs" = 6
+"crates/adtb-store/src/storage/recovery.rs" = 2
+"crates/adtb/src/catalog/arrows.rs" = 4
+"crates/adtb/src/catalog/broken.rs" = 1
+"crates/adtb/src/catalog/hosts.rs" = 3
+"crates/adtb/src/catalog/mod.rs" = 1
+"crates/adtb/src/catalog/root.rs" = 2
+"crates/adtb/src/catalog/rot.rs" = 2
+"crates/adtb/src/write/broken.rs" = 2
+"crates/adtb/src/write/class.rs" = 4
+"crates/adtb/src/write/error.rs" = 4
+"crates/adtb/src/write/mod.rs" = 2
+"crates/adtb/src/write/quarantine.rs" = 4
+"crates/adtb/src/write/rot.rs" = 1
+"crates/adtb/src/write/sequence.rs" = 1
+"crates/adtb/src/write/verify.rs" = 3
+"crates/adtb/src/write/violation.rs" = 3
+
 [pub_fields]
 "crates/adtb-codegen/src/lib.rs" = 3
 "crates/adtb-conformance/src/lib.rs" = 3
