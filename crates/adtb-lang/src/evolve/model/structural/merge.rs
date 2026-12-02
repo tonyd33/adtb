@@ -1,16 +1,15 @@
+use super::Restructured;
 use super::image::Tag;
+use super::restructure::Restructure;
 use super::{ctor_in, def_in};
 use crate::ast::{self, CtorSel};
 use crate::evolve::carry::Structural;
-use crate::evolve::model::field::Applied;
-use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at};
-use crate::evolve::model::reselect::Mode;
-use crate::evolve::model::run::{Late, Run};
+use crate::evolve::model::op::{Fail, Res, broken, refuse_at};
+use crate::evolve::model::run::Run;
 use crate::evolve::model::*;
-use crate::evolve::{Clause, Merged, Resolved, RowMap};
+use crate::evolve::{Merged, RowMap};
 use crate::ids::{CatCtorId, CatFieldId};
 use crate::schema::{FieldDef, Schema, TypeDefKind};
-use crate::span::FileId;
 use crate::types::Ty;
 
 /// Returns the constructor routing arm `a` matches and the fields its body gives, when it
@@ -116,7 +115,6 @@ fn own_names(arms: &[ast::Arm], disc: &str) -> Res<()> {
 impl Model {
     /// Merge constructors `sel` of `ty` into `into`. With `derived`, the values the routing's arms
     /// fix tell the merged constructors apart, and no field need be a discriminator.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(in crate::evolve::model) fn merge(
         &mut self,
@@ -126,17 +124,18 @@ impl Model {
         arms: Option<&[ast::Arm]>,
         given: &[ast::ArmClause],
         derived: bool,
-    ) -> Res<Applied> {
+    ) -> Res<Restructured> {
         let built = self.schema_now(run)?;
         let schema = built.schema();
-        let sources = self.sources(t, sel)?;
+        let (sources, named) = self.sources(t, sel)?;
         self.fresh_ctor(t, into)?;
         let m = into.name.text.clone();
         let names: Vec<String> = sources.iter().map(|c| self.ctors[c].name.clone()).collect();
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
         self.paths_image(t, &sources, "the merge")?;
-        let (mfields, disc) = self.merged_shape(run, t, into, &names)?;
+        let (probed, mfields) = self.probed(run, t, into)?;
+        let disc = named_disc(probed.schema(), &mfields, into, &names);
         let disc = match arms {
             Some(_) if derived => None,
             _ => Some(disc?),
@@ -157,9 +156,6 @@ impl Model {
             }
             (None, a) => self.fixed_tags(run.text(), a.unwrap_or_default(), t, (&sources, c)),
         };
-        let named: Vec<u64> = (sel.idents().iter())
-            .filter_map(|x| self.ctor_named(t, &x.text))
-            .collect();
         let image = match arms {
             Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), &named, a, tags),
             None => {
@@ -167,102 +163,20 @@ impl Model {
                 self.by_name_image((t, td), (&sources, c), &named, &mfields, tags)?
             }
         };
-        let stages = self.restated(&built, t, &sources, true)?;
-        self.defaults_image(&built, &image, "the merge")?;
-        let merged = match (arms, &disc) {
-            (None, Some((d, tags))) => Some(self.merged_rows(c, &sources, &src_ix, d, tags)?),
+        let map = match (arms, &disc) {
+            (None, Some((d, tags))) => {
+                let (discriminator, rows) = self.merged_rows(c, &sources, &src_ix, d, tags)?;
+                Some(RowMap::Merge {
+                    def,
+                    into: cat_ctor(c),
+                    discriminator,
+                    rows,
+                })
+            }
             _ => None,
         };
-        let plan = self.carry_plan(run, &built, Structural::Merge, t, (&sources, &[c]));
-        let mut edits = self.carried_checks(run, &built, &image)?;
-        edits.extend(self.reselect_rows(&built, t, (&sources, &[c]), "the merge", true)?);
-        let rewrite = self.clause_images(&built, &image, false)?;
-        let (arm_edits, written) = self.arm_writes(run, &built, t, (&sources, &sources), given)?;
-        edits.extend(arm_edits);
-        edits.extend(self.reselect(
-            &built,
-            t,
-            &sources,
-            &[c],
-            Mode::structural("the merge", true),
-        )?);
-        let routing = match arms {
-            Some(a) => Some(self.routing(run, &built, (t, &sources, &[c]), (a, given), true)?),
-            None => None,
-        };
-        let members: Vec<Clause> = named.iter().map(|&ctor| Clause::Member { ctor }).collect();
-        let before = self.clone();
-        self.edit_decls(edits)?;
-        let (rels, _) = self.rewrite_clauses(rewrite);
-        self.replace_ctors(t, &sources, &[c]);
-        self.rebind(&before);
-        self.indexes_hold(&before)?;
-        self.restate(&[c], &stages);
-        let file = FileId(self.decl_at(Item::Type(t)).expect("the type") as u32);
-        let mut clauses = members;
-        let after = self.rebuilt(run, t, &rels)?;
-        clauses.extend(self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)?);
-        let after = after.ok();
-        let record = into.record.is_some();
-        let decl = match &after {
-            Some(after) => self.ctor_canonical(after, run, file, c, record)?,
-            None => run.late(Late::Ctor { ctor: c, record }),
-        };
-        self.settle_ids(run);
-        self.carry_grants(plan, &image, &[]);
-        self.restructured = Some(Arc::new(image));
-        let map = merged.map(|(discriminator, rows)| RowMap::Merge {
-            def,
-            into: cat_ctor(c),
-            discriminator,
-            rows,
-        });
-        let (routing_text, map) = match routing {
-            Some(r) => (
-                Some(r.text),
-                RowMap::Route {
-                    def,
-                    from: src_ix,
-                    routing: r.rows,
-                },
-            ),
-            None => (None, map.expect("a merge without routing")),
-        };
-        Ok((
-            Resolved::Merge {
-                ctor: c,
-                decl,
-                routing: routing_text,
-            },
-            clauses,
-            Ok(vec![map]),
-        ))
-    }
-
-    /// Returns the fields merged constructor `into` of type `t` declares, merging constructors
-    /// `names`, and its discriminator.
-    fn merged_shape(
-        &self,
-        run: &mut Run,
-        t: u64,
-        into: &ast::CtorDef,
-        names: &[String],
-    ) -> Res<(Vec<FieldDef>, Res<Discriminator>)> {
-        let mut probe = self.clone();
-        let pc = probe.new_ctor(run, t, &into.name.text, into.record.as_deref());
-        if let TypeBody::Ctors(cs) = &mut probe.types.get_mut(&t).expect("the type").body {
-            cs.push(pc);
-        }
-        let probed = match probe.built(&[], &run.ahead(&probe)) {
-            Ok((b, _)) => b,
-            Err(ds) => return refuse(ds[0].diag.message.clone()),
-        };
-        let ps = probed.schema();
-        let mfields: Vec<FieldDef> = ps.ty(def_in(ps, t)).ctors()[ctor_in(ps, pc) as usize]
-            .fields
-            .clone();
-        let disc = named_disc(ps, &mfields, into, names);
-        Ok((mfields, disc))
+        let r = Restructure::new(built, image, (arms, given), map);
+        self.apply_structural(run, r)
     }
 
     /// Returns the discriminator field `disc` of merged constructor `c` and how the rows of each

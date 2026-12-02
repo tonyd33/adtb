@@ -87,9 +87,9 @@ impl Model {
             };
             if !unkept.is_empty() {
                 return refuse(format!(
-                    "check `{}` has no image under the {}{unkept}",
+                    "check `{}` has no image under {}{unkept}",
                     chk.name,
-                    op.name()
+                    op.the()
                 ));
             }
             let Some((cd, idents, w)) = self.written(built, chk) else {

@@ -526,9 +526,7 @@
 "crates/adtb-lang/src/evolve/model/reselect.rs" = 3
 "crates/adtb-lang/src/evolve/model/revert.rs" = 2
 "crates/adtb-lang/src/evolve/model/slots.rs" = 1
-"crates/adtb-lang/src/evolve/model/structural/merge.rs" = 2
-"crates/adtb-lang/src/evolve/model/structural/nest.rs" = 1
-"crates/adtb-lang/src/evolve/model/structural/split.rs" = 1
+"crates/adtb-lang/src/evolve/model/structural/merge.rs" = 1
 "crates/adtb-lang/src/evolve/model/undo.rs" = 2
 "crates/adtb-lang/src/evolve/resolved.rs" = 1
 "crates/adtb-lang/src/evolve_ids_tests.rs" = 2

@@ -3,6 +3,7 @@ mod clauses;
 mod image;
 mod merge;
 mod nest;
+mod restructure;
 mod split;
 
 pub(super) use image::{Fixed, Image};
@@ -16,9 +17,12 @@ use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::{self, Carry, Plan, Structural};
 use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
-use crate::schema::{Schema, Stage};
+use crate::schema::{FieldDef, Schema, Stage};
 use crate::span::FileId;
 use crate::types::TypeId;
+
+/// What a structural operator gives: what any operator gives, and the image it leaves.
+pub(in crate::evolve::model) type Restructured = (field::Applied, Image);
 
 /// The write state each relation variable of a type, by id, and the type itself, as `None`,
 /// give the constructors a structural operator makes.
@@ -42,10 +46,16 @@ pub(super) fn ctor_in(schema: &Schema, c: u64) -> u32 {
 }
 
 /// Returns a selection of `names` as written: `C`, or `(C | D)`.
-pub(super) fn sel_text(names: &[String]) -> String {
+pub(super) fn sel_text<S: AsRef<str>>(names: &[S]) -> String {
     match names {
-        [one] => one.clone(),
-        many => format!("({})", many.join(" | ")),
+        [one] => one.as_ref().to_string(),
+        many => format!(
+            "({})",
+            many.iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ),
     }
 }
 
@@ -87,7 +97,7 @@ impl Model {
                 if let Some((e, s)) = through {
                     return refuse(format!(
                         "{what} is refused: `{} ({})` of `{}` names `{}.{}` in its element `{}`, which has no image under it",
-                        split::kind_word(h.kind()),
+                        h.kind().word(),
                         elems
                             .iter()
                             .map(|x| x.print(self))
@@ -104,8 +114,9 @@ impl Model {
         Ok(())
     }
 
-    /// Returns the constructors of type `t` that `sel` names, in declaration order.
-    pub(super) fn sources(&self, t: u64, sel: &CtorSel) -> Res<Vec<u64>> {
+    /// Returns the constructors of type `t` that `sel` names, in declaration order, and as `sel`
+    /// names them.
+    pub(super) fn sources(&self, t: u64, sel: &CtorSel) -> Res<(Vec<u64>, Vec<u64>)> {
         let all = self.ctors_of(t);
         let mut at = Vec::new();
         for x in sel.idents() {
@@ -122,9 +133,10 @@ impl Model {
                 }
             }
         }
+        let named = at.iter().map(|&k| all[k]).collect();
         at.sort_unstable();
         at.dedup();
-        Ok(at.into_iter().map(|k| all[k]).collect())
+        Ok((at.into_iter().map(|k| all[k]).collect(), named))
     }
 
     /// Refuse a constructor named `d`'s name that type `t` already has.
@@ -277,6 +289,25 @@ impl Model {
         c
     }
 
+    /// Returns the declarations built with constructor `into` added to type `t`, and its fields
+    /// as they build.
+    fn probed(&self, run: &mut Run, t: u64, into: &ast::CtorDef) -> Res<(Built, Vec<FieldDef>)> {
+        let mut probe = self.clone();
+        let pc = probe.new_ctor(run, t, &into.name.text, into.record.as_deref());
+        if let TypeBody::Ctors(cs) = &mut probe.types.get_mut(&t).expect("the type").body {
+            cs.push(pc);
+        }
+        let probed = match probe.built(&[], &run.ahead(&probe)) {
+            Ok((b, _)) => b,
+            Err(ds) => return refuse(ds[0].diag.message.clone()),
+        };
+        let ps = probed.schema();
+        let fields = ps.ty(def_in(ps, t)).ctors()[ctor_in(ps, pc) as usize]
+            .fields
+            .clone();
+        Ok((probed, fields))
+    }
+
     /// Returns how a structural operator `what` replacing `sources` of type `t` with `products`
     /// carries grants, as `built`, before it, resolves the declarations.
     pub(super) fn carry_plan(
@@ -359,11 +390,7 @@ impl Model {
                         .filter_map(|c| self.ctors.get(c))
                         .map(|c| c.name.as_str())
                         .collect();
-                    match names.as_slice() {
-                        [] => None,
-                        [one] => Some(format!("{rel}.{one}")),
-                        _ => Some(format!("{rel}.({})", names.join(" | "))),
-                    }
+                    (!names.is_empty()).then(|| format!("{rel}.{}", sel_text(&names)))
                 }
                 GrantSel::Set(s) => Some(format!("{rel}.{}", self.sets[s].name)),
             }
@@ -480,11 +507,13 @@ struct Scoped {
     rescoped: Option<Vec<Part>>,
 }
 
-/// What a routing gives: its function of a row, what it reads as checked and its canonical form.
+/// What a routing gives: its function of a row, what it reads as checked, its canonical form and
+/// the names its check resolved, by span.
 pub(super) struct Routing {
     rows: RowFn,
     reads: crate::reads::ReadSet,
     text: String,
+    names: crate::canon::Names,
 }
 
 /// The names of a model, as a grant before the operator being applied writes them.

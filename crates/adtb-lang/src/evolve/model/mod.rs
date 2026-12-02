@@ -105,8 +105,6 @@ pub(super) struct Model {
     /// Each unique and index the operator being applied gave a new id as the image of others,
     /// with their ids.
     images: BTreeMap<u64, Vec<u64>>,
-    /// The image of the structural operator being applied, which its inverse inverts.
-    restructured: Option<Arc<structural::Image>>,
     /// The log as the source the model was lifted from holds it, with the source before each
     /// migration.
     logged: Vec<super::Logged>,
@@ -282,6 +280,17 @@ enum IndexKind {
     Unique,
     Plain,
     Interval,
+}
+
+impl IndexKind {
+    /// Returns how a unique or index of this kind is written.
+    fn word(self) -> &'static str {
+        match self {
+            IndexKind::Unique => "unique",
+            IndexKind::Plain => "index",
+            IndexKind::Interval => "interval index",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -1,5 +1,4 @@
 use super::image::{Image, Path};
-use super::split::kind_word;
 use super::{Scoped, sel_text};
 use crate::evolve::carry::Structural;
 use crate::evolve::ctor::element_head;
@@ -224,7 +223,10 @@ impl Model {
                 .filter(|(_, h)| !**h)
                 .find_map(|((f, e), _)| {
                     let head = element_head(f).0;
-                    let keeps = |p: u64| self.has_field(p, head) && !image.renames(self, (c, p), e);
+                    let keeps = |p: u64| {
+                        self.field_of(image.ty(), Some(p), head).is_some()
+                            && !image.renames(self, (c, p), e)
+                    };
                     Some((f, *made.iter().find(|&&p| !keeps(p))?))
                 });
             match (unkept, &cl.rescoped) {
@@ -469,6 +471,6 @@ impl Model {
 impl Scoped {
     /// Returns the clause as a refusal names it: its kind and elements.
     fn shown(&self) -> String {
-        format!("{} ({})", kind_word(self.kind), self.elems.join(", "))
+        format!("{} ({})", self.kind.word(), self.elems.join(", "))
     }
 }

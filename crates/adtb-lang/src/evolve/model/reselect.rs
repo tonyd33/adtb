@@ -266,10 +266,7 @@ impl Model {
                         None => {}
                         Some(None) => {
                             let shown: Vec<&str> = idents.iter().map(|x| x.text.as_str()).collect();
-                            let shown = match shown.as_slice() {
-                                [one] => one.to_string(),
-                                many => format!("({})", many.join(" | ")),
-                            };
+                            let shown = structural::sel_text(&shown);
                             errs.push(format!(
                                 "{} is refused: {} selects `{rname}.{shown}`, some but not all of its constructors",
                                 mode.what,
@@ -301,10 +298,7 @@ impl Model {
                         Some(None) => {
                             let shown: Vec<&str> =
                                 names.iter().map(|c| ctors[c].name.as_str()).collect();
-                            let shown = match shown.as_slice() {
-                                [one] => one.to_string(),
-                                many => format!("({})", many.join(" | ")),
-                            };
+                            let shown = structural::sel_text(&shown);
                             errs.push(format!(
                                 "{} is refused: `{rname}.{shown}` names some but not all of its constructors",
                                 mode.what

@@ -2,7 +2,7 @@ use super::of_op::Inverting;
 use super::*;
 use crate::evolve::carry::Structural;
 use crate::evolve::model::structural::{Fixed, Image};
-use crate::evolve::model::{cat_ctor, cat_type, fault};
+use crate::evolve::model::{CtorM, cat_ctor, cat_type, fault};
 use crate::ids::{KeyKind, Owner, Space};
 use crate::schema::CtorRef;
 
@@ -33,6 +33,41 @@ fn ctor_spelled(src: &Source, m: &str, t: &str, c: &str) -> Term {
     let mut out = Term::default();
     out.push_name(c, Space::Shared, src.ctor_key_id(m, t, c));
     out
+}
+
+/// The model before an operator or the one after it.
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+
+use Side::{After, Before};
+
+impl Side {
+    fn of<'a>(self, at: &Inverting<'a>) -> &'a Model {
+        match self {
+            Before => at.before_m(),
+            After => at.after_m(),
+        }
+    }
+
+    /// Returns the fault of the model on this side lacking the `what` of id `id`.
+    fn lacks(self, what: &str, id: u64) -> Failed<Vec<Diag>> {
+        let side = match self {
+            Before => "before",
+            After => "after",
+        };
+        Failed::Broken(fault(format!(
+            "the model {side} the operator holds no {what} {id}"
+        )))
+    }
+}
+
+/// Returns the first of `ids`, the `what` of the image of `op`.
+fn first(ids: &[u64], op: Structural, what: &str) -> R<u64> {
+    let none = || Failed::Broken(fault(format!("the image of {} holds no {what}", op.the())));
+    ids.first().copied().ok_or_else(none)
 }
 
 impl Inverting<'_> {
@@ -130,19 +165,32 @@ impl Inverting<'_> {
         Ok(out)
     }
 
-    /// Returns the text of constructor `c` as `before` declares it, with its fields.
+    /// Returns constructor `c` as the model on `side` of the operator holds it.
+    fn ctor(&self, side: Side, c: u64) -> R<&CtorM> {
+        let m = side.of(self);
+        m.ctors.get(&c).ok_or_else(|| side.lacks("constructor", c))
+    }
+
+    /// Returns the name the model on `side` of the operator gives constructor `c`.
+    fn ctor_name(&self, side: Side, c: u64) -> R<&str> {
+        Ok(&self.ctor(side, c)?.name)
+    }
+
+    /// Returns the name the model on `side` of the operator gives field `f`.
+    fn field_name(&self, side: Side, f: u64) -> R<&str> {
+        let m = side.of(self);
+        Ok(&m.fields.get(&f).ok_or_else(|| side.lacks("field", f))?.name)
+    }
+
+    /// Returns the text of constructor `c` as the source before the operator declares it, with
+    /// its fields.
     fn before_ctor(&self, c: u64) -> R<(Term, Vec<u64>)> {
         let (before, m) = (self.before(), self.before_m());
-        let missing = || {
-            vec![Diag::new(
-                self.op().span,
-                "the log does not hold the constructor",
-            )]
-        };
-        let ctor = m.ctors.get(&c).ok_or_else(missing)?;
-        let i = m.decl_at(Item::Type(ctor.ty)).ok_or_else(missing)?;
+        let ctor = self.ctor(Before, c)?;
+        let unparsed = || Before.lacks("declaration of constructor", c);
+        let i = m.decl_at(Item::Type(ctor.ty)).ok_or_else(unparsed)?;
         let Some(Decl::Type(t)) = before.parsed(i) else {
-            return Err(missing().into());
+            return Err(unparsed());
         };
         let ctors = ctor_extents(
             &before.decls[i].text,
@@ -150,7 +198,7 @@ impl Inverting<'_> {
             &t,
         );
         let k = m.ctors_of(ctor.ty).iter().position(|&x| x == c);
-        let (_, name, end) = k.and_then(|k| ctors.get(k)).ok_or_else(missing)?;
+        let (_, name, end) = k.and_then(|k| ctors.get(k)).ok_or_else(unparsed)?;
         let text = self.decl_range(i, name.start..*end)?;
         Ok((text, ctor.fields.clone().unwrap_or_default()))
     }
@@ -181,23 +229,16 @@ impl Inverting<'_> {
 
 impl Cx<'_> {
     /// Returns the inverse of the structural operator `at` inverts, of kind `op`, from the image
-    /// it left, with the arms of `clauses` put back.
+    /// it left, with the arms of `clauses` put back. Fails as broken when `at` holds no image of
+    /// an operator of kind `op`.
     pub(super) fn restructure_inverse(
         &self,
         at: &Inverting,
         op: Structural,
         clauses: &[ast::ArmClause],
     ) -> R<Vec<Inverse>> {
-        let Some(image) = at
-            .after_m()
-            .restructured
-            .as_deref()
-            .filter(|i| i.op() == op)
-        else {
-            return Err(Failed::Broken(fault(format!(
-                "a {} without its image",
-                op.name()
-            ))));
+        let Some(image) = at.image().filter(|i| i.op() == op) else {
+            return Err(Failed::Broken(fault(format!("{} left no image", op.the()))));
         };
         let ty = at.type_qname(image.ty())?;
         let mut typed = Term::from(format!("{}::", at.module_of(&ty)));
@@ -229,9 +270,8 @@ impl Cx<'_> {
 
     /// Returns the derived merge undoing the split of `image`, without its restored arms.
     fn split_back(&self, at: &Inverting, image: &Image, typed: Term) -> R<Term> {
-        let (before, after) = (at.before_m(), at.after_m());
-        let source = image.sources()[0];
-        let a = &before.ctors[&source].name;
+        let source = first(image.sources(), image.op(), "source")?;
+        let a = at.ctor_name(Before, source)?;
         let lossy = || {
             vec![Diag::new(
                 self.span,
@@ -246,16 +286,16 @@ impl Cx<'_> {
         if let Some(p) = products.iter().find(unrouted) {
             return self.err(format!(
                 "the split of `{a}` routes no row to `{}`, so it is lossy and has no inverse",
-                after.ctors[p].name
+                at.ctor_name(After, *p)?
             ));
         }
         let (text, fields) = at.before_ctor(source)?;
         let mut arms = Term::default();
         for r in routes {
             let p = r.alone().ok_or_else(lossy)?;
-            arms.push(format!("\n    | {} r -> {a} {{ ", after.ctors[&p].name));
+            arms.push(format!("\n    | {} r -> {a} {{ ", at.ctor_name(After, p)?));
             for (k, f) in fields.iter().enumerate() {
-                let name = &before.fields[f].name;
+                let name = at.field_name(Before, *f)?;
                 if k > 0 {
                     arms.push(", ");
                 }
@@ -265,14 +305,13 @@ impl Cx<'_> {
                     continue;
                 }
                 let g = r.carries(*f).ok_or_else(lossy)?;
-                arms.push(format!("{name}: r.{}", after.fields[&g].name));
+                arms.push(format!("{name}: r.{}", at.field_name(After, g)?));
             }
             arms.push(" }");
         }
-        let names: Vec<&str> = products
-            .iter()
-            .map(|p| after.ctors[p].name.as_str())
-            .collect();
+        let names: Vec<&str> = (products.iter())
+            .map(|&p| at.ctor_name(After, p))
+            .collect::<R<_>>()?;
         let mut op = Term::from("merge constructor ");
         op.append(typed);
         op.push(format!(".({}) into ", names.join(" | ")));
@@ -284,9 +323,8 @@ impl Cx<'_> {
 
     /// Returns the split undoing the merge of `image`, without its restored arms.
     fn merge_back(&self, at: &Inverting, image: &Image, typed: Term) -> R<Term> {
-        let (before, after) = (at.before_m(), at.after_m());
-        let c = image.products()[0];
-        let m = &after.ctors[&c].name;
+        let c = first(image.products(), image.op(), "product")?;
+        let m = at.ctor_name(After, c)?;
         let lossy = || {
             vec![Diag::new(
                 self.span,
@@ -294,10 +332,10 @@ impl Cx<'_> {
             )]
         };
         let (disc, _) = image.tag().ok_or_else(lossy)?;
-        let others: Vec<&str> = (after.ctors[&c].fields.iter().flatten())
+        let others: Vec<&str> = (at.ctor(After, c)?.fields.iter().flatten())
             .filter(|&&g| g != disc)
-            .map(|g| after.fields[g].name.as_str())
-            .collect();
+            .map(|&g| at.field_name(After, g))
+            .collect::<R<_>>()?;
         let mut arms = Term::default();
         let mut products = Term::default();
         for (k, &s) in image.named().iter().enumerate() {
@@ -314,17 +352,18 @@ impl Cx<'_> {
                     .ok_or_else(lossy)?;
                 given.push(format!(
                     "{}: {}",
-                    before.fields[f].name, after.fields[&g].name
+                    at.field_name(Before, *f)?,
+                    at.field_name(After, g)?
                 ));
             }
-            arms.push(format!("\n    | {m} {{ {}: ", after.fields[&disc].name));
+            arms.push(format!("\n    | {m} {{ {}: ", at.field_name(After, disc)?));
             arms.append(image.tag_of(s).ok_or_else(lossy)?.clone());
             for f in &others {
                 arms.push(format!(", {f}"));
             }
             arms.push(format!(
                 " }} -> {} {{ {} }}",
-                before.ctors[&s].name,
+                at.ctor_name(Before, s)?,
                 given.join(", ")
             ));
         }
@@ -720,34 +759,33 @@ fn nest_back(
     typed: Term,
     clauses: &[ast::ArmClause],
 ) -> R<(Term, Vec<(u64, String)>)> {
-    let (before, after) = (at.before_m(), at.after_m());
     let mut arms = at.restored_arms(clauses, image.ty(), image.named())?;
     let mut products = Vec::new();
     for &s in image.named() {
         let Some(v) = image.held(s) else {
-            return Err(vec![Diag::new(
-                at.op().span,
-                "the log does not hold the constructor",
-            )]
-            .into());
+            return Err(Failed::Broken(fault(format!(
+                "the image of a nest holds no value constructor of source {s}"
+            ))));
         };
         arms = arms.aliased(Space::Shared, s, v);
-        products.push((v, before.ctors[&s].name.clone()));
+        products.push((v, at.ctor_name(Before, s)?.to_string()));
     }
     let mut op = Term::from("unnest constructor ");
     op.append(typed);
-    op.push(format!(".{}", after.ctors[&image.products()[0]].name));
+    op.push(format!(
+        ".{}",
+        at.ctor_name(After, first(image.products(), image.op(), "product")?)?
+    ));
     op.append(arms);
     Ok((op, products))
 }
 
 /// Returns the nest undoing the unnest of `image`, without its restored arms.
 fn unnest_back(at: &Inverting, image: &Image, typed: Term) -> R<Term> {
-    let after = at.after_m();
-    let (text, _) = at.before_ctor(image.sources()[0])?;
+    let (text, _) = at.before_ctor(first(image.sources(), image.op(), "source")?)?;
     let names: Vec<&str> = (image.products().iter())
-        .map(|p| after.ctors[p].name.as_str())
-        .collect();
+        .map(|&p| at.ctor_name(After, p))
+        .collect::<R<_>>()?;
     let mut op = Term::from("nest constructor ");
     op.append(typed);
     op.push(format!(".({}) into ", names.join(" | ")));
@@ -760,8 +798,9 @@ fn fixed_text(at: &Inverting, v: &Fixed) -> R<Term> {
     let mut out = at.op_text(v.at().range())?;
     if let Some(fs) = v.fields() {
         out.push(" {");
-        for (k, (f, x)) in fs.iter().enumerate() {
-            out.push(format!("{} {f}: ", if k > 0 { "," } else { "" }));
+        for (k, (_, name, x)) in fs.iter().enumerate() {
+            let sep = if k > 0 { "," } else { "" };
+            out.push(format!("{sep} {}: ", at.text(*name)));
             out.append(fixed_text(at, x)?);
         }
         out.push(" }");

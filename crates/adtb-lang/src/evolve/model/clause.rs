@@ -225,11 +225,7 @@ impl Model {
         fields: &[Expr],
         on: &ast::RelationRef,
     ) -> Res<Applied> {
-        let word = match kind {
-            IndexKind::Unique => "unique",
-            IndexKind::Plain => "index",
-            IndexKind::Interval => "interval index",
-        };
+        let word = kind.word();
         let rname = self.relations[&r].name.clone();
         let want: Vec<&str> = fields.iter().map(|e| &run.text()[e.span.range()]).collect();
         let missing = format!(

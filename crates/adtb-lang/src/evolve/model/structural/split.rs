@@ -1,19 +1,21 @@
+use super::Restructured;
+use super::clauses::Rewrite;
+use super::restructure::Restructure;
 use super::{Routing, ctor_in, def_in, sel_text};
 use crate::ast::{self, CtorScope, SplitClause};
+use crate::canon::Names;
 use crate::capability::RootKind;
 use crate::check::{self, RowBody};
 use crate::evolve::RowFn;
 use crate::evolve::carry::Structural;
-use crate::evolve::ctor::deciding;
 use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
-use crate::evolve::model::field::Applied;
 use crate::evolve::model::indexes::{Held, NewIndex, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at, refuse_first};
 use crate::evolve::model::reselect::Mode;
-use crate::evolve::model::run::{Built, Late, Run, checked_in_migration};
+use crate::evolve::model::run::{Built, Run, checked_in_migration};
 use crate::evolve::model::*;
-use crate::evolve::{Clause, Cx, Resolved, RowMap};
+use crate::evolve::{Clause, Cx};
 use crate::schema::Schema;
 use crate::span::{FileDiag, FileId};
 use crate::types::{KeyCtors, RelRef, Ty, TypeId};
@@ -26,15 +28,6 @@ pub(super) type Pruned = (
     Result<check::Compiled<Schema>, Vec<FileDiag>>,
 );
 
-/// Returns how a unique or index of kind `kind` is written.
-pub(super) fn kind_word(kind: IndexKind) -> &'static str {
-    match kind {
-        IndexKind::Unique => "unique",
-        IndexKind::Plain => "index",
-        IndexKind::Interval => "interval index",
-    }
-}
-
 /// Returns the names of scope `s`.
 fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
     match s {
@@ -45,10 +38,13 @@ fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
 
 /// A unique or index a split states: its text, its kind, its elements as written, and the
 /// names of its scope.
-type Stated = (String, IndexKind, String, Vec<ast::Ident>);
+pub(super) type Stated = (String, IndexKind, String, Vec<ast::Ident>);
 
 /// Returns the replacements `given` states, each with its text, and its arms.
-fn replacements(run: &mut Run, given: &[SplitClause]) -> (Vec<Stated>, Vec<ast::ArmClause>) {
+pub(super) fn replacements(
+    run: &mut Run,
+    given: &[SplitClause],
+) -> (Vec<Stated>, Vec<ast::ArmClause>) {
     let mut out = Vec::new();
     let mut arms = Vec::new();
     for cl in given {
@@ -71,7 +67,7 @@ fn replacements(run: &mut Run, given: &[SplitClause]) -> (Vec<Stated>, Vec<ast::
         out.push((
             format!(
                 "{} ({elems}) in {}",
-                kind_word(kind),
+                kind.word(),
                 sel_text(&names.iter().map(|n| n.text.clone()).collect::<Vec<_>>())
             ),
             kind,
@@ -122,7 +118,10 @@ impl Model {
                 .expect("a relation variable")
                 .drop_indexes();
         }
-        let compiled = probe.checked_without_dependents(run)?;
+        let compiled = match probe.without_dependents(run).2 {
+            Ok(c) => c,
+            Err(ds) => return refuse_first(&ds, str::to_string),
+        };
         let schema = compiled.schema();
         let def = def_in(schema, t);
         let module = schema
@@ -143,6 +142,10 @@ impl Model {
             RootKind::Routing,
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
+        let mut names = Names::default();
+        for (s, r) in &refs {
+            names.note(schema, *s, r);
+        }
         let text = match (arms.first(), arms.last()) {
             (Some(a), Some(z)) => canonical(run, schema, &refs, a.patterns[0].span.to(z.body.span)),
             _ => String::new(),
@@ -164,17 +167,8 @@ impl Model {
             reads: rows.reads().clone(),
             rows,
             text,
+            names,
         })
-    }
-
-    /// Returns the schema the model builds now and its program, without each function,
-    /// aggregate, constraint and check that does not check, refusing the operator with the
-    /// first failure of any other declaration.
-    fn checked_without_dependents(self, run: &mut Run) -> Res<check::Compiled<Schema>> {
-        match self.without_dependents(run).2 {
-            Ok(c) => Ok(c),
-            Err(ds) => refuse_first(&ds, str::to_string),
-        }
     }
 
     /// Returns the model without each function, aggregate, constraint and check that does not
@@ -251,7 +245,6 @@ impl Model {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve::model) fn split(
         &mut self,
         run: &mut Run,
@@ -259,14 +252,12 @@ impl Model {
         into: &[ast::CtorDef],
         arms: &[ast::Arm],
         given: &[SplitClause],
-    ) -> Res<Applied> {
+    ) -> Res<Restructured> {
         let built = self.schema_now(run)?;
-        let schema = built.schema();
         for d in into {
             self.fresh_ctor(t, d)?;
         }
         self.paths_image(t, &[c], "the split")?;
-        let (replacements, arm_clauses) = replacements(run, given);
         let made: Vec<u64> = into
             .iter()
             .map(|d| self.new_ctor(run, t, &d.name.text, d.record.as_deref()))
@@ -278,21 +269,30 @@ impl Model {
             arms,
             Vec::new(),
         );
-        self.defaults_image(&built, &image, "the split")?;
-        self.reselect_products(run, t, &[c], &made)?;
-        let plan = self.carry_plan(run, &built, Structural::Split, t, (&[c], &made));
-        let mut edits = self.carried_checks(run, &built, &image)?;
-        edits.extend(self.reselect_rows(&built, t, (&[c], &made), "the split", false)?);
-        let mut rewrite = self.clause_images(&built, &image, !replacements.is_empty())?;
+        let r = Restructure::split(run, built, image, arms, given);
+        self.apply_structural(run, r)
+    }
+
+    /// Append to `rewrite` each unique and index of `stated`, over the products `made` of type
+    /// `t` and the named sets `built` resolves, on each relation variable it appends to. Returns
+    /// the first such relation variable of `t` and the places of the stated clauses among those
+    /// appended to it.
+    pub(super) fn stated_clauses(
+        &self,
+        built: &Built,
+        (t, made): (u64, &[u64]),
+        stated: &[Stated],
+        rewrite: &mut Rewrite,
+    ) -> Res<(Option<u64>, Vec<usize>)> {
         let first = self
-            .rels_of(&built, t)
+            .rels_of(built, t)
             .into_iter()
             .map(|r| r.0)
             .find(|r| rewrite.appending().contains(r));
         let mut replaced_at = Vec::new();
         for r in rewrite.appending() {
             let rel = Self::rel_in(built.schema(), r)?;
-            for (_, kind, elems, names) in &replacements {
+            for (_, kind, elems, names) in stated {
                 let found = scope_objects(built.schema(), rel, names);
                 let parts = names
                     .iter()
@@ -315,87 +315,12 @@ impl Model {
                 }
             }
         }
-        let (arm_edits, written) = self.arm_writes(run, &built, t, (&[c], &[c]), &arm_clauses)?;
-        edits.extend(arm_edits);
-        edits.extend(self.reselect(
-            &built,
-            t,
-            &[c],
-            &made,
-            Mode::structural("the split", false),
-        )?);
-        let stages = self.restated(&built, t, &[c], false)?;
-        let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;
-        let before = self.clone();
-        self.edit_decls(edits)?;
-        let (rels, base) = self.rewrite_clauses(rewrite);
-        let replaced_at: Vec<usize> = first
-            .and_then(|r| base.get(&r))
-            .map(|b| replaced_at.iter().map(|k| b + k).collect())
-            .unwrap_or_default();
-        self.identify();
-        self.replace_ctors(t, &[c], &made);
-        self.rebind(&before);
-        self.indexes_hold(&before)?;
-        self.restate(&made, &stages);
-        let after = self.rebuilt(run, t, &rels)?;
-        let armed = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)?;
-        let after = after.ok();
-        let record = into.last().is_some_and(|d| d.record.is_some());
-        let (decl, clauses) = match &after {
-            Some(after) => (
-                self.products_canonical(after, run, t, &made, record)?,
-                self.split_resolved(run, after, armed, given, (first, replaced_at))?,
-            ),
-            None => {
-                if !replaced_at.is_empty() {
-                    run.late(Late::Unresolved);
-                }
-                (
-                    run.late(Late::Ctors {
-                        first: made[0],
-                        last: made[made.len() - 1],
-                        record,
-                    }),
-                    armed,
-                )
-            }
-        };
-        let routed_schema = &routing.rows.schema;
-        let decided: Vec<u64> = deciding(
-            routed_schema,
-            def_in(routed_schema, t),
-            &[ctor_in(routed_schema, c)],
-            &routing.reads,
-        )
-        .iter()
-        .filter_map(|n| {
-            before
-                .field_of(t, None, n)
-                .or(before.field_of(t, Some(c), n))
-        })
-        .collect();
-        self.settle_ids(run);
-        self.carry_grants(plan, &image, &decided);
-        self.restructured = Some(Arc::new(image));
-        Ok((
-            Resolved::Split {
-                ctor: c,
-                decl,
-                routing: routing.text,
-            },
-            clauses,
-            Ok(vec![RowMap::Route {
-                def: def_in(schema, t),
-                from: vec![ctor_in(schema, c)],
-                routing: routing.rows,
-            }]),
-        ))
+        Ok((first, replaced_at))
     }
 
     /// Returns the clauses of a split's resolved form, in the order `given` states them: each
     /// replacement with its index, as `after` the split writes it, and each of `arms`.
-    fn split_resolved(
+    pub(super) fn split_resolved(
         &mut self,
         run: &mut Run,
         after: &Built,
@@ -429,22 +354,6 @@ impl Model {
             });
         }
         Ok(out)
-    }
-
-    /// Returns the canonical form of the constructors `made` of type `t` as `built` declares
-    /// them, from the first's name through the last's record when `record`.
-    fn products_canonical(
-        &self,
-        built: &Built,
-        run: &mut Run,
-        t: u64,
-        made: &[u64],
-        record: bool,
-    ) -> Res<String> {
-        let file = FileId(self.decl_at(Item::Type(t)).expect("the type") as u32);
-        Ok(self
-            .ctors_written(built, file, (made[0], made[made.len() - 1]), record)?
-            .unwrap_or_else(|| run.late(Late::Unresolved)))
     }
 
     /// Returns the canonical form of the elements of clause `at` of relation variable `r` as

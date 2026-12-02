@@ -135,35 +135,7 @@ impl Model {
                 joined.push(resolving.set(set, &j.relation)?);
             }
         }
-        let c = self.fresh(Space::Shared);
-        let fields = record.map(|fs| {
-            fs.iter()
-                .map(|f| {
-                    let id = self.fresh(Space::Field);
-                    self.fields.insert(
-                        id,
-                        FieldM {
-                            owner: c,
-                            name: f.name.text.clone(),
-                            ty: Term::text(&run.text()[f.ty.span.range()]),
-                            action: f
-                                .on_delete
-                                .as_ref()
-                                .map(|a| Term::text(&run.text()[a.span.range()])),
-                        },
-                    );
-                    id
-                })
-                .collect::<Vec<u64>>()
-        });
-        self.ctors.insert(
-            c,
-            CtorM {
-                ty: t,
-                name: name.clone(),
-                fields,
-            },
-        );
+        let c = self.new_ctor(run, t, &name, record);
         if let TypeBody::Ctors(cs) = &mut self.types.get_mut(&t).expect("the type").body {
             cs.insert(at, c);
         }

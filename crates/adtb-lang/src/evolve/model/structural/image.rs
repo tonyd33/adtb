@@ -1,9 +1,11 @@
 use crate::ast;
+use crate::canon::Names;
+use crate::evolve::RowMap;
 use crate::evolve::carry::{Given, Reaches, Structural};
 use crate::evolve::ctor::arm_branches;
 use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::*;
-use crate::schema::{FieldDef, TypeDef};
+use crate::schema::{FieldDef, Schema, TypeDef};
 use crate::span::Span;
 
 /// What a structural operator replaces and makes in one type, by catalog id.
@@ -41,19 +43,23 @@ pub(in crate::evolve::model) struct Route {
     /// The value constructor of the nesting field holding the source's rows: the one a nest
     /// wraps them in, or the one an unnest takes them from.
     held: Option<u64>,
+    /// The position of the routing arm the route follows.
+    arm: Option<usize>,
 }
 
 /// A value a routing pattern fixes a field to: the span of its literal or constructor, and, for
-/// a constructor pattern with a record, each field it fixes in turn, by name as written.
+/// a constructor pattern with a record, each field it fixes in turn, by the id the routing's
+/// check resolved it to and the span of its name.
 #[derive(Debug)]
 pub(in crate::evolve::model) struct Fixed {
     at: Span,
-    fields: Option<Vec<(String, Fixed)>>,
+    fields: Option<Vec<(u64, Span, Fixed)>>,
 }
 
 impl Fixed {
-    /// Returns the value pattern `p` fixes, when it fixes one.
-    fn of(p: &ast::Pattern) -> Option<Fixed> {
+    /// Returns the value pattern `p` fixes, when it fixes one and `names` resolves each field it
+    /// fixes to one field.
+    fn of(names: &Names, p: &ast::Pattern) -> Option<Fixed> {
         match &p.kind {
             ast::PatternKind::Lit { .. } => Some(Fixed {
                 at: p.span,
@@ -65,8 +71,11 @@ impl Fixed {
                 payload,
             } => {
                 let end = ctor.as_ref().map_or(path.span().end, |c| c.span.end);
-                let fixes = |f: &ast::FieldPat| match f.usage() {
-                    ast::FieldUse::Fixes(v) => Some((f.field.text.clone(), Fixed::of(v)?)),
+                let fixes = |x: &ast::FieldPat| match x.usage() {
+                    ast::FieldUse::Fixes(v) => {
+                        let at = x.field.span;
+                        Some((field_at(names, at)?, at, Fixed::of(names, v)?))
+                    }
                     _ => None,
                 };
                 let fields = match payload {
@@ -92,9 +101,9 @@ impl Fixed {
         self.at
     }
 
-    /// Returns each field a constructor pattern with a record fixes, by name as written, with
-    /// its value.
-    pub(in crate::evolve::model) fn fields(&self) -> Option<&[(String, Fixed)]> {
+    /// Returns each field a constructor pattern with a record fixes, with the span of its name
+    /// and its value.
+    pub(in crate::evolve::model) fn fields(&self) -> Option<&[(u64, Span, Fixed)]> {
         self.fields.as_deref()
     }
 }
@@ -109,6 +118,7 @@ impl Route {
             written: product,
             by_ctor: true,
             held: None,
+            arm: None,
         }
     }
 
@@ -178,6 +188,63 @@ impl Path {
 }
 
 impl Image {
+    /// Returns the image of `op` replacing `sources` of type `t` with `products` by `routes`,
+    /// named in the order of `named`, with no tags and no fields read.
+    fn new(
+        (op, t): (Structural, u64),
+        (sources, products): (&[u64], &[u64]),
+        routes: Vec<Route>,
+        named: &[u64],
+    ) -> Image {
+        Image {
+            op,
+            ty: t,
+            sources: sources.to_vec(),
+            products: products.to_vec(),
+            routes,
+            tags: Vec::new(),
+            read: Vec::new(),
+            named: named.to_vec(),
+        }
+    }
+
+    /// Resolve the fields the arm of `arms` each route follows fixes through `names`, the names
+    /// the check of the routing `arms` resolved.
+    pub(super) fn fix(&mut self, arms: &[ast::Arm], names: &Names) {
+        for r in &mut self.routes {
+            if let Some(a) = r.arm.and_then(|k| arms.get(k)) {
+                r.fixed = fixed_fields(a, names);
+            }
+        }
+    }
+
+    /// Returns how a nest or an unnest of this image takes each row, by the constructors'
+    /// places in `schema`, the schema before it.
+    pub(super) fn held_map(&self, schema: &Schema) -> Res<RowMap> {
+        let def = super::def_in(schema, self.ty);
+        let held = |r: &Route| Some((r.source, r.held?, r.product?));
+        let Some(routes) = self.routes.iter().map(held).collect::<Option<Vec<_>>>() else {
+            return broken("a route of a nest or an unnest without its value constructor");
+        };
+        match (self.op, self.sources.as_slice(), self.products.as_slice()) {
+            (Structural::Nest, _, &[c]) => Ok(RowMap::Nest {
+                def,
+                into: cat_ctor(c),
+                from: (routes.iter())
+                    .map(|&(s, v, _)| (super::ctor_in(schema, s), cat_ctor(v)))
+                    .collect(),
+            }),
+            (Structural::Unnest, &[c], _) => Ok(RowMap::Unnest {
+                def,
+                from: super::ctor_in(schema, c),
+                products: (routes.iter())
+                    .map(|&(_, v, p)| (cat_ctor(v), cat_ctor(p)))
+                    .collect(),
+            }),
+            _ => broken("a row map of an image routed by match"),
+        }
+    }
+
     pub(in crate::evolve::model) fn op(&self) -> Structural {
         self.op
     }
@@ -366,7 +433,7 @@ impl Model {
         let mut routes = Vec::new();
         let mut guarded = false;
         let product_named = |n: &str| products.iter().copied().find(|p| self.ctors[p].name == n);
-        for a in arms {
+        for (k, a) in arms.iter().enumerate() {
             let (from, branches) = arm_branches(a);
             guarded |= a.guard.is_some()
                 || branches.len() > 1
@@ -399,7 +466,7 @@ impl Model {
                     let mut route = Route::new(s, product, carried);
                     route.written = written;
                     route.by_ctor = from.is_some();
-                    route.fixed = fixed_fields(a, &source_field);
+                    route.arm = Some(k);
                     routes.push(route);
                 }
             }
@@ -412,14 +479,9 @@ impl Model {
             }
         }
         Image {
-            op,
-            ty: t,
-            sources: sources.to_vec(),
-            products: products.to_vec(),
-            routes,
             tags,
             read,
-            named: named.to_vec(),
+            ..Image::new((op, t), (sources, products), routes, named)
         }
     }
 
@@ -473,16 +535,8 @@ impl Model {
             }
             routes.push(Route::new(s, Some(c), carried));
         }
-        Ok(Image {
-            op: Structural::Merge,
-            ty: t,
-            sources: sources.to_vec(),
-            products: vec![c],
-            routes,
-            tags,
-            read: Vec::new(),
-            named: named.to_vec(),
-        })
+        let image = Image::new((Structural::Merge, t), (sources, &[c]), routes, named);
+        Ok(Image { tags, ..image })
     }
 
     /// Returns the image of a nest of `sources` of type `t`, named in the order of `named`, into
@@ -514,16 +568,12 @@ impl Model {
             route.held = Some(v);
             routes.push(route);
         }
-        Ok(Image {
-            op: Structural::Nest,
-            ty: t,
-            sources: sources.to_vec(),
-            products: vec![c],
+        Ok(Image::new(
+            (Structural::Nest, t),
+            (sources, &[c]),
             routes,
-            tags: Vec::new(),
-            read: Vec::new(),
-            named: named.to_vec(),
-        })
+            named,
+        ))
     }
 
     /// Returns the image of an unnest of `c` of type `t` into `made`, each the product of the
@@ -547,22 +597,26 @@ impl Model {
             route.held = Some(v);
             routes.push(route);
         }
+        let image = Image::new((Structural::Unnest, t), (&[c], made), routes, &[c]);
         Ok(Image {
-            op: Structural::Unnest,
-            ty: t,
-            sources: vec![c],
-            products: made.to_vec(),
-            routes,
-            tags: Vec::new(),
             read: vec![field],
-            named: vec![c],
+            ..image
         })
     }
 }
 
-/// Returns each field of the source that the pattern of routing arm `a` fixes, by
-/// `source_field`, with the value it fixes it to.
-fn fixed_fields(a: &ast::Arm, source_field: &dyn Fn(&str) -> Option<u64>) -> Vec<(u64, Fixed)> {
+/// Returns the one field `names` resolves the name at `at` to.
+fn field_at(names: &Names, at: Span) -> Option<u64> {
+    let (_, ids, _) = (names.ids_within(at.range())).find(|n| n.0 == at.range())?;
+    match ids.iter().collect::<Vec<_>>().as_slice() {
+        [(Space::Field, f)] => Some(*f),
+        _ => None,
+    }
+}
+
+/// Returns each field of the source that the pattern of routing arm `a` fixes, by the field
+/// `names` resolves it to, with the value it fixes it to.
+fn fixed_fields(a: &ast::Arm, names: &Names) -> Vec<(u64, Fixed)> {
     let Some(ast::Pattern {
         kind:
             ast::PatternKind::Ctor {
@@ -575,7 +629,7 @@ fn fixed_fields(a: &ast::Arm, source_field: &dyn Fn(&str) -> Option<u64>) -> Vec
         return Vec::new();
     };
     let fixes = |f: &ast::FieldPat| match f.usage() {
-        ast::FieldUse::Fixes(v) => Some((source_field(&f.field.text)?, Fixed::of(v)?)),
+        ast::FieldUse::Fixes(v) => Some((field_at(names, f.field.span)?, Fixed::of(names, v)?)),
         _ => None,
     };
     fs.iter().filter_map(fixes).collect()

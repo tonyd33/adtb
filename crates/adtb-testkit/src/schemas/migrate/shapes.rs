@@ -172,14 +172,19 @@ impl Model {
     /// declare unless they drop it, and the relation `kept` states with its check or unique.
     fn keep(&mut self, ops: &[Op], kept: &str, n: &str) {
         let k = format!("Ks{n}");
-        let declared = format!("add type {k} = ");
-        let sum: Vec<String> = ops
+        let declared = format!("add type {k}");
+        let (head, sum) = ops
             .iter()
-            .find_map(|o| o.text.strip_prefix(&declared))
-            .map(|cs| cs.split(" | ").map(str::to_owned).collect())
+            .find_map(|o| {
+                let (params, cs) = o.text.strip_prefix(&declared)?.split_once(" = ")?;
+                Some((
+                    format!("{k}{params}"),
+                    cs.split(" | ").map(str::to_owned).collect::<Vec<_>>(),
+                ))
+            })
             .unwrap_or_default();
         if !sum.is_empty() && !ops.iter().any(|o| o.text == format!("drop type {k}")) {
-            self.s.extra.types.push((k.clone(), sum.clone()));
+            self.s.extra.types.push((head, sum.clone()));
             if !super::super::SEARCH_DROP_UNNESTED_TYPE
                 && ops.iter().any(|o| o.kind == Kind::Unnest)
             {

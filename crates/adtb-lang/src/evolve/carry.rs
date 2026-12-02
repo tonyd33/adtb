@@ -40,12 +40,13 @@ pub(super) enum Structural {
 }
 
 impl Structural {
-    pub(super) fn name(self) -> &'static str {
+    /// Returns how a refusal names the operator.
+    pub(super) fn the(self) -> &'static str {
         match self {
-            Structural::Split => "split",
-            Structural::Merge => "merge",
-            Structural::Nest => "nest",
-            Structural::Unnest => "unnest",
+            Structural::Split => "the split",
+            Structural::Merge => "the merge",
+            Structural::Nest => "the nest",
+            Structural::Unnest => "the unnest",
         }
     }
 }
@@ -655,8 +656,8 @@ impl Carry {
             stated: BTreeSet::new(),
             span: self.span,
             refusal: format!(
-                "the {} of {} into `{}` cannot carry the `{k}` grant of `{role}` on `{rel}`, which does not cover each of them alike",
-                self.what.name(),
+                "{} of {} into `{}` cannot carry the `{k}` grant of `{role}` on `{rel}`, which does not cover each of them alike",
+                self.what.the(),
                 sources.join(", "),
                 product.1,
             ),

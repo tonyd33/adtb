@@ -273,6 +273,10 @@ pub enum Reach {
     /// A split, merge, nest or unnest of constructors a check whose selection names every
     /// constructor ranges over, then a revert of it.
     EveryCtorCheck,
+    /// A split routed by arms fixing a field to a constructor with a record held in `Some`, and
+    /// a split routed by arms fixing a field to `Some` values a field of a type's parameter
+    /// holds, then a revert of them.
+    SplitFixedNested,
 }
 
 impl Reach {
@@ -309,7 +313,7 @@ impl Reach {
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.
-    pub const STRUCTURAL: [Reach; 19] = [
+    pub const STRUCTURAL: [Reach; 20] = [
         Reach::MergeBy,
         Reach::MergeByConstant,
         Reach::SplitGuarded,
@@ -329,6 +333,7 @@ impl Reach {
         Reach::UnnestRevertChecked,
         Reach::UnnestDefaultByName,
         Reach::EveryCtorCheck,
+        Reach::SplitFixedNested,
     ];
 
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
@@ -726,7 +731,7 @@ fn resumed(schema: &Schema, keys: &Keys, seed: u64, n: usize) -> Case {
 pub(super) struct Extra {
     /// The modules added, each empty.
     modules: Vec<String>,
-    /// The sums of nullary constructors added: name and constructors.
+    /// The sums added: name with its parameters, and constructors.
     types: Vec<(String, Vec<String>)>,
     fns: Vec<Func>,
     /// Each computed field: its relation, name and the integer it gives.
@@ -1113,7 +1118,7 @@ impl Extra {
                 .iter()
                 .filter_map(|c| c.split_whitespace().next())
                 .collect();
-            out.push(format!("type {t} = {}", names.join(" | ")));
+            out.push(format!("type {} = {}", type_name(t), names.join(" | ")));
         }
         for (i, name, n) in &self.computed {
             out.push(format!("computed {}.{name}: I64 = {n}", s.rels[*i].name));
@@ -1177,6 +1182,11 @@ fn fn_decl(s: &Schema, verb: &str, name: &str, reads: Option<usize>, n: u64) -> 
         ),
         None => format!("{verb} {name} (x: I64) -> I64 = x + {n}"),
     }
+}
+
+/// Returns the name of type `t` written with its parameters, without them.
+fn type_name(t: &str) -> &str {
+    t.split(' ').next().unwrap_or(t)
 }
 
 impl Schema {

@@ -507,7 +507,7 @@ impl Model {
                 }
                 let k = *rng.pick(&unused(self));
                 let (t, _) = self.s.extra.types.remove(k);
-                out.push(op(kind, format!("drop type {t}")));
+                out.push(op(kind, format!("drop type {}", super::type_name(&t))));
                 Some(out)
             }
             Kind::RenameType => {

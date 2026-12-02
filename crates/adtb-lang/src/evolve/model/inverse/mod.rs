@@ -1,6 +1,7 @@
 use crate::evolve::*;
 use crate::ids::{KeyKind, Owner, Space, is_named};
 
+use super::apply::Input;
 use super::op::{Kind as OpKind, Op, StateKey};
 use super::{IndexKind, Item, Model, Obj, TypeBody};
 
@@ -426,7 +427,7 @@ impl<'a> Spelling<'a> {
 pub(in crate::evolve::model) struct Replayed {
     states: Vec<Source>,
     models: Vec<Model>,
-    ops: Vec<Op>,
+    ops: Vec<Input>,
     spelling: Option<Replaying<Names>>,
 }
 
@@ -435,7 +436,7 @@ impl Replayed {
     /// `spelling` the names of its text.
     pub(in crate::evolve::model) fn new(
         (states, models): (Vec<Source>, Vec<Model>),
-        ops: Vec<Op>,
+        ops: Vec<Input>,
         spelling: Option<Replaying<Names>>,
     ) -> Replayed {
         Replayed {

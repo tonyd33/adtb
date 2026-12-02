@@ -567,7 +567,9 @@ impl Model {
                     .and_then(|t| {
                         self.merge(&mut sub, (t, sel), into, arms.as_deref(), clauses, true)
                     })
-                    .map(|(op, clauses, maps)| (crate::evolve::ResolvedOp { op, clauses }, maps)),
+                    .map(|((op, clauses, maps), _)| {
+                        (crate::evolve::ResolvedOp { op, clauses }, maps)
+                    }),
                 (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => self
                     .move_up_from(&mut sub, path, from, fill.as_ref())
                     .map(|(op, clauses, maps)| (crate::evolve::ResolvedOp { op, clauses }, maps)),

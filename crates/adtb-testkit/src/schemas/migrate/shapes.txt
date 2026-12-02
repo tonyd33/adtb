@@ -241,3 +241,22 @@ unnest constructor {t}.N
 drop type {k}
 then
 revert {v}
+
+shape SplitFixedNested Split commits P x | Q x | R x | U x | D x | E x | F x | G x
+add type {k} a = J { v: a } | L
+add type {t} { id: Key {r}, n: I64 } = A { x: I64, w: Option ({k} Bool) } | C { x: I64, u: {k} (Option Bool) }
+add relation {r} : {t} key id generate sequence
+split constructor {t}.A into P { x: I64 } | Q { x: I64 } | R { x: I64 } | U { x: I64 }
+  by match
+    | A { x, w: Some { value: J { v: true } } } -> P { x: x }
+    | A { x, w: Some { value: J { v: false } } } -> Q { x: x }
+    | A { x, w: Some { value: L } } -> R { x: x }
+    | A { x, w: None } -> U { x: x }
+split constructor {t}.C into D { x: I64 } | E { x: I64 } | F { x: I64 } | G { x: I64 }
+  by match
+    | C { x, u: J { v: Some { value: true } } } -> D { x: x }
+    | C { x, u: J { v: Some { value: false } } } -> E { x: x }
+    | C { x, u: J { v: None } } -> F { x: x }
+    | C { x, u: L } -> G { x: x }
+then
+revert {v}

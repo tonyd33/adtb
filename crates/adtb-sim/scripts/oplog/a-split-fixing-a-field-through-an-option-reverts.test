@@ -1,0 +1,46 @@
+# A routing arm whose pattern fixes a field through a prelude sum, here
+# `w: Some { value: M { b: true } }`, is invertible: a revert puts each row back with that value.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type W = M { b: Bool } | N
+  add type T { id: Key ts } = A { x: Text, w: Option W } | Z { x: Text }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { x: "a", w: Some { value: M { b: true } } }
+  insert ts.A { x: "b", w: Some { value: M { b: false } } }
+  insert ts.A { x: "c", w: Some { value: N } }
+  insert ts.A { x: "d", w: None }
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text } | R { x: Text } | S { x: Text }
+    by match
+      | A { x, w: Some { value: M { b: true } } } -> Q { x: x }
+      | A { x, w: Some { value: M { b: false } } } -> R { x: x }
+      | A { x, w: Some { value: N } } -> S { x: x }
+      | A { x, w: None } -> P { x: x }
+
+query rowsort
+  from t in ts select match t | P p -> { c: "P", x: p.x } | Q q -> { c: "Q", x: q.x } | R r -> { c: "R", x: r.x } | S s -> { c: "S", x: s.x } | Z z -> { c: "Z", x: z.x }
+----
+{ c: "P", x: "d" }
+{ c: "Q", x: "a" }
+{ c: "R", x: "b" }
+{ c: "S", x: "c" }
+
+migrate
+  module ts
+  revert 0002
+
+query rowsort
+  from t in ts.A select { x: t.x, w: t.w }
+----
+{ x: "a", w: Some { value: M { b: true } } }
+{ x: "b", w: Some { value: M { b: false } } }
+{ x: "c", w: Some { value: N } }
+{ x: "d", w: None }

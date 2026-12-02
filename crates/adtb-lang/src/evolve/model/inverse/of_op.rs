@@ -2,6 +2,7 @@ use std::cell::OnceCell;
 
 use super::*;
 use crate::evolve::carry::Structural;
+use crate::evolve::model::structural::Image;
 
 /// The names of a migration's text, each operand naming an object tied to its id, computed once.
 pub(super) type Spelling = OnceCell<Replaying<Names>>;
@@ -20,6 +21,7 @@ pub(super) struct Inverting<'a> {
     spelling: &'a Spelling,
     op: &'a Operator,
     resolved: &'a Op,
+    image: Option<&'a Image>,
     fills: &'a Fills<'a>,
 }
 
@@ -50,7 +52,7 @@ impl<'a> Run<'a> {
         (before, after): (Modelled<'a>, Modelled<'a>),
         start: &'a Source,
         op: &'a Operator,
-        resolved: &'a Op,
+        (resolved, image): &'a Input,
     ) -> Inverting<'a> {
         Inverting {
             before: before.0,
@@ -62,6 +64,7 @@ impl<'a> Run<'a> {
             spelling: self.spelling,
             op,
             resolved,
+            image: image.as_deref(),
             fills: self.fills,
         }
     }
@@ -97,6 +100,11 @@ impl<'a> Inverting<'a> {
 
     pub(super) fn after_m(&self) -> &'a Model {
         self.after_m
+    }
+
+    /// Returns the image the operator left when it is structural.
+    pub(super) fn image(&self) -> Option<&'a Image> {
+        self.image
     }
 }
 
@@ -395,7 +403,7 @@ impl Inverting<'_> {
             .map_or(self.logged.module().to_string(), |m| m.text.clone())
     }
 
-    fn text(&self, s: Span) -> String {
+    pub(super) fn text(&self, s: Span) -> String {
         self.logged.text()[s.range()].to_string()
     }
 

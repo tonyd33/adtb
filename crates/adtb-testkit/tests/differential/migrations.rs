@@ -172,8 +172,8 @@ struct Reached {
     shapes: BTreeMap<Reach, usize>,
     /// Each kind of [`EVERY_CTOR`] committed in its shape, the revert law then judged.
     every_ctor: BTreeSet<Kind>,
-    /// The operators committed, and those refused as the broken operator, outside the shape of
-    /// [`EVERY_CTOR`].
+    /// The operators committed, and those refused as the broken operator, outside the last slots
+    /// of [`slot`].
     unsteered: (usize, usize),
     /// Each kind of [`EARLIER`] a committed revert of an earlier migration undid, a `drop field`
     /// or `remove constructor` only when the defaults it was predicted to leave were not none.
@@ -211,18 +211,18 @@ impl Reached {
     /// shape of [`Reach::ALL`], [`WANTED`] and [`STRUCTURAL`] committed, or refused as the broken
     /// operator.
     fn floors(&self) {
-        let n = |m: &BTreeMap<Kind, usize>, kind| m.get(&kind).copied().unwrap_or(0);
         let missed: Vec<String> = Kind::ALL
             .into_iter()
             .flat_map(|kind| {
                 [
-                    ("drawn", n(&self.drawn, kind)),
-                    ("committed", n(&self.committed, kind)),
-                    ("refused", n(&self.refused, kind)),
+                    ("drawn", &self.drawn),
+                    ("committed", &self.committed),
+                    ("refused", &self.refused),
                 ]
                 .into_iter()
-                .filter(move |(what, n)| {
-                    *n == 0 && (SCRIPT_COMMITS || (kind, *what) != (Kind::Script, "committed"))
+                .filter(move |(what, m)| {
+                    !m.contains_key(&kind)
+                        && (SCRIPT_COMMITS || (kind, *what) != (Kind::Script, "committed"))
                 })
                 .map(move |(what, _)| format!("{kind:?} {what}"))
             })
@@ -236,22 +236,26 @@ impl Reached {
                     .map(|r| format!("{r:?} reached")),
             )
             .chain(
-                TAGGED
-                    .into_iter()
-                    .filter(|k| !self.tagged.contains_key(k))
-                    .map(|k| format!("{k:?} refused for a stored tag")),
-            )
-            .chain(
-                UNIMAGED
-                    .into_iter()
-                    .filter(|k| !self.unimaged.contains_key(k))
-                    .map(|k| format!("{k:?} refused for an object with no exact image")),
-            )
-            .chain(
-                EARLIER
-                    .into_iter()
-                    .filter(|k| !self.earlier.contains_key(k))
-                    .map(|k| format!("{k:?} undone by a revert after later migrations")),
+                [
+                    (&TAGGED[..], &self.tagged, "refused for a stored tag"),
+                    (
+                        &UNIMAGED,
+                        &self.unimaged,
+                        "refused for an object with no exact image",
+                    ),
+                    (
+                        &EARLIER,
+                        &self.earlier,
+                        "undone by a revert after later migrations",
+                    ),
+                ]
+                .into_iter()
+                .flat_map(|(kinds, seen, what)| {
+                    kinds
+                        .iter()
+                        .filter(|k| !seen.contains_key(k))
+                        .map(move |k| format!("{k:?} {what}"))
+                }),
             )
             .collect();
         assert_eq!(missed, Vec::<String>::new(), "kinds under their floor of 1");
@@ -1567,8 +1571,11 @@ pub(super) fn held(fx: &Fixture, case: &schemas::Case) -> Result<Rows, Finding> 
 /// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn and each past the
 /// [`migrations`] of the others one of [`STRUCTURAL`] in turn, by default the last
 /// [`DROPPED_LAST`], the others as [`scheduled`] names them; in every profile each of
-/// [`EVERY_CTOR`] after them all.
+/// [`EVERY_CTOR`] after them all, then the shape `SplitFixedNested`.
 fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
+    if k == migrations() + structural() + EVERY_CTOR.len() as u64 {
+        return (Kind::Split, false, Some(Reach::SplitFixedNested));
+    }
     if let Some(at) = k.checked_sub(migrations() + structural()) {
         return (EVERY_CTOR[at as usize], false, Some(Reach::EveryCtorCheck));
     }
@@ -1683,7 +1690,7 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
                             (Ended::Refused | Ended::Tagged(_), false) => continue,
                         };
                         *to.entry(o.kind()).or_default() += 1;
-                        *unsteered += usize::from(o.reach() != Some(Reach::EveryCtorCheck));
+                        *unsteered += usize::from(k < migrations() + structural());
                         if ended != Ended::Committed && o.unimaged() {
                             *reached.unimaged.entry(o.kind()).or_default() += 1;
                         }
@@ -1702,14 +1709,12 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
                 Err(finding) => return Some((run.log.clone(), Some(m), finding)),
             }
         }
-        for (k, n) in &run.earlier {
-            *reached.earlier.entry(*k).or_default() += n;
-        }
-        for (r, n) in &run.shapes {
-            *reached.shapes.entry(*r).or_default() += n;
-        }
-        reached.kept.0 += run.kept.0;
-        reached.kept.1 += run.kept.1;
+        reached.add(Reached {
+            earlier: run.earlier,
+            shapes: run.shapes,
+            kept: run.kept,
+            ..Reached::default()
+        });
         None
     }));
     let (k, log, migration) = at;
@@ -1789,7 +1794,7 @@ fn generated_migrations_keep_their_invariants() {
         adtb_heap_cap::raise_cap(3 << 30);
     }
     let seeds = seeds_of(CASES);
-    let last = migrations() + structural() + EVERY_CTOR.len() as u64 - 1;
+    let last = migrations() + structural() + EVERY_CTOR.len() as u64;
     let all: Vec<u64> = seeds.clone().collect();
     let ran = run_all(&all, AT_ONCE, last);
     let mut reached = Reached::default();
@@ -1872,9 +1877,12 @@ fn generated_migrations_keep_their_invariants() {
         1,
     );
     assert_eq!(
-        reached.every_ctor,
-        BTreeSet::from(EVERY_CTOR),
-        "kinds committed and reverted under a check over every constructor"
+        (
+            &reached.every_ctor,
+            reached.shapes.contains_key(&Reach::SplitFixedNested)
+        ),
+        (&BTreeSet::from(EVERY_CTOR), true),
+        "each kind of EVERY_CTOR committed and reverted, and SplitFixedNested committed"
     );
     if every_case() {
         reached.floors();

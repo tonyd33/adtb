@@ -2,6 +2,7 @@ use super::field::Maps;
 use super::lift::Lifting;
 use super::op::{Fail, Op, Refused, Res, Resolving, broken, refuse};
 use super::run::{Built, Gave, Late, Run, checked_in_migration};
+use super::structural::Restructured;
 use super::*;
 use crate::ast::{MigrationFile, OperatorKind};
 use crate::canon::Names;
@@ -10,6 +11,10 @@ use crate::evolve::source::rekey_leaves_no_old_reference;
 use crate::evolve::{Clause, Kept, Resolved, ResolvedOp};
 use crate::span::{Diag, FileDiag, FileId, Span};
 
+/// An operator as it was resolved before it applied, with the image it left when it is
+/// structural.
+pub(super) type Input = (Op, Option<Arc<structural::Image>>);
+
 /// A migration applied to a model.
 pub(in crate::evolve) struct Migrated {
     /// The model before the migration's first operator.
@@ -17,9 +22,9 @@ pub(in crate::evolve) struct Migrated {
     model: Model,
     /// For each operator applied, its resolved form, or why it was refused.
     ops: Vec<Result<ResolvedOp, Refused>>,
-    /// For each operator applied, the operator as it was resolved before it applied, when it
-    /// applied.
-    inputs: Vec<Option<Op>>,
+    /// For each operator applied, the operator as it was resolved before it applied, with the
+    /// image it left when it is structural, when it applied.
+    inputs: Vec<Option<Input>>,
     /// For each operator applied, the row maps of its one step, or why they fail.
     maps: Vec<Maps>,
     /// For each operator applied, its steps when it is a `revert`.
@@ -56,8 +61,8 @@ impl Migrated {
     }
 
     /// Returns, for each operator applied, the operator as it was resolved before it applied,
-    /// when it applied.
-    pub(super) fn inputs(&self) -> &[Option<Op>] {
+    /// with the image it left when it is structural, when it applied.
+    pub(super) fn inputs(&self) -> &[Option<Input>] {
         &self.inputs
     }
 
@@ -279,7 +284,6 @@ impl Model {
             run.begin(k, op.span);
             let mut next = model.clone();
             next.images.clear();
-            next.restructured = None;
             let renames = matches!(
                 op.kind,
                 OperatorKind::RenameType(..)
@@ -648,7 +652,7 @@ impl Model {
     }
 
     /// Resolve operator `op` and apply it. Returns it as resolved before and after applying it.
-    fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(Op, ResolvedOp, Maps)> {
+    fn operator_as(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(Input, ResolvedOp, Maps)> {
         if matches!(
             op,
             OperatorKind::RenameConstructor(..)
@@ -662,7 +666,7 @@ impl Model {
         let resolved = resolving.op(op)?;
         resolving.tie_rest(op);
         let ties = resolving.into_ties();
-        let (r, m) = self.apply(run, resolved.clone())?;
+        let (r, m, image) = self.apply(run, resolved.clone())?;
         if run.is_copying() {
             let after = Resolving::of(self, run.module(), run.text());
             after.tie_declared(op);
@@ -670,13 +674,22 @@ impl Model {
             ties.extend(after.into_ties());
             run.note_names(ties);
         }
-        Ok((resolved, r, m))
+        Ok(((resolved, image.map(Arc::new)), r, m))
     }
 
-    /// Apply operator `op`. Returns it resolved.
+    /// Apply operator `op`. Returns it resolved, and the image it leaves when it is structural.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    pub(super) fn apply(&mut self, run: &mut Run, op: Op) -> Res<(ResolvedOp, Maps)> {
+    pub(super) fn apply(
+        &mut self,
+        run: &mut Run,
+        op: Op,
+    ) -> Res<(ResolvedOp, Maps, Option<structural::Image>)> {
         let plain = |(op, clauses): (Resolved, Vec<Clause>)| (op, clauses, Ok(Vec::new()));
+        let mut image = None;
+        let mut left = |(applied, i): Restructured| {
+            image = Some(i);
+            applied
+        };
         let (out, clauses, maps) = match op {
             Op::AddModule(m) => plain(self.add_module(&m)?),
             Op::DropModule(m) => plain(self.drop_module(&m)?),
@@ -767,26 +780,26 @@ impl Model {
                 into,
                 arms,
                 clauses,
-            } => self.split(run, (ty, ctor), &into, &arms, &clauses)?,
+            } => left(self.split(run, (ty, ctor), &into, &arms, &clauses)?),
             Op::Merge {
                 ty,
                 sel,
                 into,
                 arms,
                 clauses,
-            } => self.merge(run, (ty, &sel), &into, arms.as_deref(), &clauses, false)?,
+            } => left(self.merge(run, (ty, &sel), &into, arms.as_deref(), &clauses, false)?),
             Op::Nest {
                 ty,
                 sel,
                 into,
                 clauses,
-            } => self.nest(run, ty, &sel, &into, &clauses)?,
+            } => left(self.nest(run, ty, &sel, &into, &clauses)?),
             Op::Unnest {
                 ty,
                 ctor,
                 path,
                 clauses,
-            } => self.unnest(run, (ty, ctor), &path, &clauses)?,
+            } => left(self.unnest(run, (ty, ctor), &path, &clauses)?),
             Op::MoveField {
                 field,
                 part,
@@ -812,7 +825,7 @@ impl Model {
             Op::Revert { migration, fills } => self.revert(run, &migration, &fills)?,
         };
         self.settle();
-        Ok((ResolvedOp { op: out, clauses }, maps))
+        Ok((ResolvedOp { op: out, clauses }, maps, image))
     }
 
     /// Forget the write states and grants of objects that are gone.
