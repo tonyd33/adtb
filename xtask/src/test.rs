@@ -83,8 +83,7 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         let out = workspace.target.join("test.txt");
         let mut text = listed.stderr.clone();
         text.extend(format!("xtask test: the build failed: {}\n", listed.status).bytes());
-        std::fs::write(&out, text)
-            .map_err(|e| format!("{STEP}: writing {}: {e}", out.display()))?;
+        write(&out, text)?;
         say(String::from_utf8_lossy(&listed.stderr).trim_end())?;
         say(format_args!("output in {}", out.display()))?;
     }
@@ -108,8 +107,7 @@ pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
         (&built.binaries, &listed.stdout),
         (&built.metadata, &cargo_metadata),
     ] {
-        std::fs::write(path, bytes)
-            .map_err(|e| format!("{STEP}: writing {}: {e}", path.display()))?;
+        write(path, bytes)?;
     }
     Ok(listed.stderr)
 }
@@ -147,8 +145,11 @@ fn write_listing(workspace: &Workspace, binaries: &[String]) -> Result<(), Strin
         .iter()
         .map(|binary| format!("{binary}\n"))
         .collect();
-    std::fs::write(&listing, text)
-        .map_err(|e| format!("{STEP}: writing {}: {e}", listing.display()))
+    write(&listing, text)
+}
+
+fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| format!("{STEP}: writing {}: {e}", path.display()))
 }
 
 /// Create `target/test.txt`, and return its path and the file.

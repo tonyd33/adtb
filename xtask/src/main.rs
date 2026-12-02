@@ -25,6 +25,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+use crate::workspace::Workspace;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cargo xtask",
@@ -43,8 +45,8 @@ enum Task {
     /// First build the test binaries ARGS select with `cargo nextest run --no-run ARGS` and write
     /// their listing, which the test of every test binary's heap cap reads in place of building. The full output goes to
     /// `target/test.txt`, the build's when it fails. Prints the build errors, the summary with every
-    /// failed, killed and timed out test, the scope's peak memory and that path, and fails when
-    /// nextest does.
+    /// failed, killed and timed out test and each failed test's output, the scope's peak memory
+    /// and that path, and fails when nextest does.
     ///
     /// The scope is a systemd user scope of its own under `adtb.slice`, holding at most 14G.
     /// `adtb.slice`, every run together, is throttled past 60% of the machine's memory and holds
@@ -158,32 +160,31 @@ fn main() -> ExitCode {
     };
     let result = zero_core_limit().and_then(|()| match args.task {
         Task::Test { args } => {
-            scope::enter("test").and_then(|()| test::run(&workspace::Workspace::find()?, &args))
+            scope::enter("test").and_then(|()| test::run(&Workspace::find()?, &args))
         }
-        Task::Check { revset } => scope::enter("check")
-            .and_then(|()| check::run(&workspace::Workspace::find()?, revset.as_deref())),
+        Task::Check { revset } => {
+            scope::enter("check").and_then(|()| check::run(&Workspace::find()?, revset.as_deref()))
+        }
         Task::Stage {
             stage,
             base,
             test_threads,
             own_target,
         } => check::stage(
-            &workspace::Workspace::find()?,
+            &Workspace::find()?,
             stage,
             base.as_deref(),
             test_threads,
             own_target,
         ),
-        Task::Lint { against, counts } => lint::run(
-            &workspace::Workspace::find()?.root,
-            against.as_deref(),
-            counts,
-        ),
+        Task::Lint { against, counts } => {
+            lint::run(&Workspace::find()?.root, against.as_deref(), counts)
+        }
         Task::Size { against, counts } => {
-            size::run(&workspace::Workspace::find()?, against.as_deref(), counts)
+            size::run(&Workspace::find()?, against.as_deref(), counts)
         }
         Task::Layers { against, counts } => {
-            layers::run(&workspace::Workspace::find()?, against.as_deref(), counts)
+            layers::run(&Workspace::find()?, against.as_deref(), counts)
         }
     });
     match result {

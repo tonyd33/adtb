@@ -1015,13 +1015,16 @@ fn deep_answer(
 const PAST_LIMITS: &str = "the text expands past this build's limits";
 const TYPE_TOO_LARGE: &str = "the type of this expression is too large";
 
-/// The stack the deepening tests run on, in bytes. Stands for under 2 MiB in a dev build, where a
-/// path through planning and running takes up to 11.4 times what it takes in the test profile.
-const REDUCED_STACK: &str = "174080";
+/// The stack the deepening tests run on, in bytes. Stands for 2 MiB, a spawned thread's stack, in
+/// a dev build: 2 MiB over 6.24 raised by a tenth, rounded down to 4 KiB, where 6.24 is the
+/// largest ratio among these tests of the stack one needs in a dev build to what it needs in the
+/// test profile, both built incrementally.
+const REDUCED_STACK: &str = "303104";
 
 /// The stack of a chain of functions, a nesting of fixpoints or fused loops, in bytes. Stands for
-/// under 2 MiB in a dev build, where each takes up to 5.7 times what it takes in the test profile.
-const FUNCTION_CHAIN_STACK: &str = "368640";
+/// 2 MiB in a dev build: 2 MiB over 5.97 raised by a tenth, rounded down to 4 KiB, where 5.97 is
+/// the ratio of the stack its test needs in a dev build to what it needs in the test profile.
+const FUNCTION_CHAIN_STACK: &str = "315392";
 
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_ulong = 9;

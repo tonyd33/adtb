@@ -93,8 +93,8 @@ change before reporting completion.
 The `xtask` crate's commands and the conformance runner:
 
 - `cargo xtask test [ARGS]`: the full nextest run, output in `target/test.txt`; prints failures,
-  the summary and the run's peak memory. It first builds the test binaries ARGS select with
-  `cargo nextest run --no-run ARGS` and writes their listing, which the heap cap test reads in place
+  the summary with each failed test's output and the run's peak memory. It first builds the test
+  binaries ARGS select with `cargo nextest run --no-run ARGS` and writes their listing, which the heap cap test reads in place
   of building, so no build runs beside a test; a build failure's output goes to `target/test.txt`. `cargo xtask test` and `cargo xtask check` each run in a
   systemd user scope of at most 14G, inside `adtb.slice`, which every run shares, throttled past
   60% of the machine's memory and capped at 75%, no swap. Past a limit the kernel kills a process,
@@ -102,6 +102,14 @@ The `xtask` crate's commands and the conformance runner:
   `cargo nextest run` or `cargo test`, the other tools and CI, which has no systemd user manager,
   run without this limit. A test is reported slow at 20 s and killed as hung at 300 s; no test
   may depend on the machine being idle. Never set `RUST_MIN_STACK` where cargo or rustc can see it: it reached rustc and crashed it. Set it only on a spawned test child.
+- `cargo xtask` refuses to run while the environment sets a variable that changes how cargo
+  compiles: one whose name ends in `RUSTFLAGS` or `INCREMENTAL` or starts with `CARGO_PROFILE_`.
+  The local check and CI so build the test profile alike, incremental as the dev shell leaves it,
+  and a stack margin that passes one passes the other.
+- `xtask/stack-ratio.sh TEST...`, in the dev shell: for each named test of adtb-sim's `server`
+  binary that runs its body in a child on a stack it sets, binary-searches the least
+  `RUST_MIN_STACK` the child passes on in the test and the dev profile and prints both and their
+  ratio. The stand-in stacks in `server_adhoc.rs` are 2 MiB over that ratio with a margin.
 - A test binary caps its own heap: `crates/adtb-heap-cap`, a counting global allocator that the `test-heap-cap` feature links through dev-dependencies, aborts the process past 1.5 GiB of live heap, charging each allocation its malloc chunk. A test that needs more calls `adtb_heap_cap::raise_cap(BYTES)` first and declares `threads-required` in `.config/nextest.toml` of at least the cap over the default rounded up; `every_raised_test_holds_its_slots` fails otherwise. `ADTB_TEST_HEAP_CAP` overrides everything, in bytes. It holds for a test binary run directly and for the binaries tests spawn. The cap is per process and assumes nextest: plain `cargo test` shares a process across a binary's tests and can abort falsely, so set `RUST_TEST_THREADS=1` for a direct run. `cargo build --workspace` has no cap, but any build with `--all-targets` or `--all-features` does: a `target/debug/adtb` it leaves aborts at the cap and obeys the variable until rebuilt. Miri has none. Page memory, C allocations and freed memory malloc retains are not counted. A new test binary that links neither `adtb-lang` nor `adtb-sys` needs `extern crate adtb_lang as _;`; `every_test_binary_has_the_heap_cap` fails otherwise.
 - `cargo conformance [ARGS]`, from the workspace root: the snapshot runner (an alias in
   `.cargo/config.toml` for the `adtb-conformance` binary in the test profile, heap capped, with the `scripts` feature). With no ARGS it runs every conformance file under

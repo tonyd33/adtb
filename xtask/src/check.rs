@@ -501,16 +501,11 @@ impl Ran {
 /// Lint adtb-sys under `--cfg adtb_loom`, then run the Loom models of the page state word, each
 /// built into `loom` under the target directory.
 fn loom(workspace: &Workspace, name: &str) -> Result<(), String> {
-    let mut flags = OsString::from("--cfg adtb_loom");
-    if let Some(outer) = std::env::var_os("RUSTFLAGS") {
-        flags.push(" ");
-        flags.push(outer);
-    }
     let target = workspace.target.join("loom");
     let loom_cargo = |subcommand: &[&str]| {
         let mut cargo = workspace.cargo(subcommand);
         cargo
-            .env("RUSTFLAGS", &flags)
+            .env("RUSTFLAGS", "--cfg adtb_loom")
             .env("CARGO_TARGET_DIR", &target);
         cargo
     };
