@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::split::Pruned;
-use super::{Image, ctor_in, def_in, sel_idents, sel_text};
+use super::{ctor_in, def_in, sel_idents, sel_text};
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::Structural;
@@ -25,8 +25,9 @@ struct Merging<'a> {
     src_ix: &'a [u32],
     /// The sources' ids, in declaration order.
     ids: &'a [u64],
-    image: &'a Image,
-    model: &'a Model,
+    /// Returns the name of the field of the merged constructor the routing gives a source's
+    /// field of a name whole.
+    carried: &'a dyn Fn(u64, &str) -> Option<String>,
 }
 
 /// The fields of a merged row that tell which merged constructor it came from, with each
@@ -240,8 +241,7 @@ impl Model {
             disc: &disc,
             src_ix: &src_ix,
             ids: &sources,
-            image: &image,
-            model: self,
+            carried: &|s, name| image.carried_name(self, s, name),
         };
         edits.extend(self.merged_checks(run, &built, t, &merging)?);
         edits.extend(self.reselect_rows(&built, t, (&sources, &[c]), "the merge", true)?);
@@ -266,8 +266,7 @@ impl Model {
             .collect();
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels = rewrite.relations();
-        self.rewrite_clauses(rewrite);
+        let (rels, _) = self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &sources, &[c]);
         self.rebind(&before);
         self.indexes_hold(&before)?;
@@ -617,9 +616,7 @@ fn carried_predicate(
         let Some(at) = image.src_ix.iter().position(|x| *x == c) else {
             return Ok(name.to_string());
         };
-        let to = image.image.from(image.ids[at]);
-        let g = image.image.take(image.model, &to, name);
-        g.map_or_else(
+        (image.carried)(image.ids[at], name).map_or_else(
             || refused(format!("the routing does not carry `{s}.{name}` whole")),
             Ok,
         )

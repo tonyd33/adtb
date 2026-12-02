@@ -1,6 +1,6 @@
 use crate::ast;
 use crate::evolve::carry::{Given, Reaches, Structural};
-use crate::evolve::ctor::{arm_branches, element_head};
+use crate::evolve::ctor::arm_branches;
 use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::*;
 use crate::schema::{FieldDef, TypeDef};
@@ -22,7 +22,7 @@ pub(in crate::evolve::model) struct Image {
 }
 
 /// Rows of `source` that one branch of a routing arm sends on.
-pub(super) struct Route {
+struct Route {
     source: u64,
     /// The product the branch writes out, `None` for a body that writes out no one product.
     product: Option<u64>,
@@ -32,7 +32,7 @@ pub(super) struct Route {
 
 /// A field, and within its value one field of a value constructor.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Path {
+pub(super) struct Path {
     field: u64,
     inner: Option<(u64, u64)>,
 }
@@ -49,14 +49,18 @@ impl Path {
         }
     }
 
-    /// Returns the names `model` gives the path's steps.
-    fn names<'m>(&self, model: &'m Model) -> Vec<&'m str> {
-        let mut out = vec![model.fields[&self.field].name.as_str()];
-        if let Some((c, f)) = self.inner {
-            out.push(model.ctors[&c].name.as_str());
-            out.push(model.fields[&f].name.as_str());
-        }
-        out
+    /// Returns how many names the path takes in a clause element.
+    fn steps(&self) -> usize {
+        if self.inner.is_some() { 3 } else { 1 }
+    }
+
+    /// Returns whether the element path whose names hold `names` starts with this path.
+    fn starts(&self, names: &[&[Obj]]) -> bool {
+        let holds = |k: usize, o: Obj| names.get(k).is_some_and(|n| n.contains(&o));
+        holds(0, (Space::Field, self.field))
+            && self
+                .inner
+                .is_none_or(|(v, g)| holds(1, (Space::Shared, v)) && holds(2, (Space::Field, g)))
     }
 }
 
@@ -124,70 +128,86 @@ impl Image {
         decided.iter().chain(&self.read).copied().collect()
     }
 
-    /// Returns clause element `e`, as written, as the first of `routes` carrying its head gives it
-    /// whole, the rest of it kept; itself when its head is a field of the header; `None` when no
-    /// route carries it.
-    pub(super) fn take(&self, model: &Model, routes: &[&Route], e: &str) -> Option<String> {
-        if self.is_header(model, e) {
-            return Some(e.to_string());
-        }
-        let parts: Vec<&str> = e.split('.').map(str::trim).collect();
-        routes
-            .iter()
-            .flat_map(|r| &r.carried)
-            .find_map(|(from, to)| {
-                let from = from.names(model);
-                if parts.len() < from.len() || parts[..from.len()] != from[..] {
-                    return None;
-                }
-                let rest = e
-                    .match_indices('.')
-                    .nth(from.len() - 1)
-                    .map_or("", |(at, _)| &e[at..]);
-                Some(format!("{}{rest}", to.names(model).join(".")))
-            })
+    /// Returns the source and product paths of the first route from `source` to `product` whose
+    /// source path clause element `e` starts with.
+    pub(super) fn take(&self, (source, product): (u64, u64), e: &Term) -> Option<&(Path, Path)> {
+        let names = e.path();
+        self.between(source, product)
+            .find(|(from, _)| from.starts(&names))
     }
 
-    /// Returns whether clause element `e`, as written, starts at a field of the header.
-    pub(super) fn is_header(&self, model: &Model, e: &str) -> bool {
-        model
-            .header_names(self.ty)
-            .iter()
-            .any(|h| h == element_head(e).0)
+    /// Returns whether clause element `e` starts at a field of the header.
+    pub(super) fn is_header(&self, model: &Model, e: &Term) -> bool {
+        let mut header = model.types[&self.ty].header.iter().flatten();
+        e.path()
+            .first()
+            .is_some_and(|n| header.any(|&h| n.contains(&(Space::Field, h))))
     }
 
     fn between(&self, source: u64, product: u64) -> impl Iterator<Item = &(Path, Path)> {
-        self.to(product)
-            .into_iter()
-            .filter(move |r| r.source == source)
+        self.routes
+            .iter()
+            .filter(move |r| r.source == source && r.product == Some(product))
             .flat_map(|r| &r.carried)
     }
 
-    /// Returns the routes from `source`.
-    pub(super) fn from(&self, source: u64) -> Vec<&Route> {
-        self.routes.iter().filter(|r| r.source == source).collect()
-    }
-
-    /// Returns the routes to `product`.
-    pub(super) fn to(&self, product: u64) -> Vec<&Route> {
-        self.routes
-            .iter()
-            .filter(|r| r.product == Some(product))
-            .collect()
-    }
-
-    /// Returns whether a route from `source` to `product` gives the source field named `name` to
-    /// a field of another name.
-    pub(super) fn renames(&self, model: &Model, (source, product): (u64, u64), name: &str) -> bool {
+    /// Returns whether a route from `source` to `product` gives the source field clause element
+    /// `e` starts with to a field of another name.
+    pub(super) fn renames(&self, model: &Model, (source, product): (u64, u64), e: &Term) -> bool {
+        let names = e.path();
         self.between(source, product).any(|(from, to)| {
             from.inner.is_none()
-                && model.fields[&from.field].name == name
-                && model.fields[&to.field].name != name
+                && from.starts(&names)
+                && model.fields[&from.field].name != model.fields[&to.field].name
         })
+    }
+
+    /// Returns the name of the field of the first product the first route from `source` gives
+    /// its field named `name` whole; `name` itself for a field of the header.
+    pub(in crate::evolve::model) fn carried_name(
+        &self,
+        model: &Model,
+        source: u64,
+        name: &str,
+    ) -> Option<String> {
+        if model.header_names(self.ty).iter().any(|h| h == name) {
+            return Some(name.to_string());
+        }
+        let f = model.field_of(self.ty, Some(source), name)?;
+        let g = self.carried_to(model, f, *self.products.first()?)?;
+        Some(model.fields[&g].name.clone())
+    }
+
+    /// Returns each product field of the name of source field `f`: where an unnest takes the
+    /// default of its nesting field.
+    pub(in crate::evolve::model) fn named_as(&self, model: &Model, f: u64) -> Vec<u64> {
+        let name = &model.fields[&f].name;
+        let held = |p: &u64| model.field_of(self.ty, Some(*p), name);
+        self.products.iter().filter_map(held).collect()
     }
 }
 
 impl Model {
+    /// Returns clause element `e`, which starts with source path `from`, with `from` replaced by
+    /// product path `to[0]`, its head held by the head field of each of `to` and by each field
+    /// of a constructor of `kept` it held.
+    pub(super) fn element(&self, e: &Term, (from, to): (&Path, &[&Path]), kept: &[u64]) -> Term {
+        let mut ids: Vec<Obj> = to.iter().map(|p| (Space::Field, p.field)).collect();
+        let held = e.path().first().copied().unwrap_or_default();
+        ids.extend(held.iter().filter(|o| {
+            o.0 == Space::Field && (self.fields.get(&o.1)).is_some_and(|f| kept.contains(&f.owner))
+        }));
+        let mut out = Term::names(ids, &self.fields[&to[0].field].name);
+        if let Some((v, g)) = to[0].inner {
+            out.push(".");
+            out.append(Term::name((Space::Shared, v), &self.ctors[&v].name));
+            out.push(".");
+            out.append(Term::name((Space::Field, g), &self.fields[&g].name));
+        }
+        out.append(e.after(from.steps()));
+        out
+    }
+
     /// Returns the image of operator `op` replacing `sources` of type `t` with `products`, routed
     /// by `arms`, its products told apart by `told`.
     pub(super) fn routed_image(

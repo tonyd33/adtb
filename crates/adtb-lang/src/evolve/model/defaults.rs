@@ -495,13 +495,10 @@ impl Model {
     /// with `Unlike` when it has no other image: under a merge, a source lacks a default of the
     /// same value on the field a route gives the image.
     fn default_images(&self, r: u64, f: u64, image: &Image) -> Result<Vec<u64>, Unimaged> {
-        let (t, made) = (image.ty(), image.products());
+        let made = image.products();
         let images: Vec<u64> = match image.op() {
             Structural::Nest => Vec::new(),
-            Structural::Unnest => made
-                .iter()
-                .filter_map(|&p| self.field_of(t, Some(p), &self.fields[&f].name))
-                .collect(),
+            Structural::Unnest => image.named_as(self, f),
             Structural::Split => {
                 let images: Vec<u64> = made
                     .iter()

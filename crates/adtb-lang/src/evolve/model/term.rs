@@ -373,6 +373,38 @@ impl Term {
             .collect()
     }
 
+    /// Returns the objects each name of the path the term starts with holds: names joined by
+    /// `.`, each followed by the term's end or by text starting with `.`.
+    pub(super) fn path(&self) -> Vec<&[Obj]> {
+        let mut out = Vec::new();
+        for pair in self.0.chunks(2) {
+            let Piece::Name { ids, .. } = &pair[0] else {
+                break;
+            };
+            match pair.get(1) {
+                None => out.push(ids.as_slice()),
+                Some(Piece::Text(s)) if s.trim_start().starts_with('.') => {
+                    out.push(ids.as_slice());
+                    if s.trim() != "." {
+                        break;
+                    }
+                }
+                Some(_) => break,
+            }
+        }
+        out
+    }
+
+    /// Returns the pieces after the first `k` names of the path the term starts with.
+    pub(super) fn after(&self, k: usize) -> Term {
+        Term(
+            self.0
+                .get((2 * k).saturating_sub(1)..)
+                .unwrap_or_default()
+                .to_vec(),
+        )
+    }
+
     /// Hold each name of an object `map` maps by the object it maps it to.
     pub(super) fn remap(&mut self, map: &BTreeMap<Obj, Obj>) {
         for p in &mut self.0 {
@@ -503,21 +535,6 @@ impl Term {
         if from < range.end {
             self.0.push(Piece::Text(text[from..range.end].to_string()));
         }
-    }
-
-    /// Returns the term with its first name held by `ids` and written `written`, `None` when it
-    /// holds no name.
-    pub(in crate::evolve) fn with_head(mut self, ids: Vec<Obj>, written: &str) -> Option<Term> {
-        let head = self
-            .0
-            .iter_mut()
-            .find(|p| matches!(p, Piece::Name { .. }))?;
-        *head = Piece::Name {
-            ids,
-            written: written.to_string(),
-            pun: false,
-        };
-        Some(self)
     }
 
     /// Returns the term with each name held by id `id` of `space` also held by id `also` of it.

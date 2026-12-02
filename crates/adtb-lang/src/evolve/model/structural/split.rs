@@ -328,8 +328,7 @@ impl Model {
         let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels = rewrite.relations();
-        let base = self.rewrite_clauses(rewrite);
+        let (rels, base) = self.rewrite_clauses(rewrite);
         let replaced_at: Vec<usize> = first
             .and_then(|r| base.get(&r))
             .map(|b| replaced_at.iter().map(|k| b + k).collect())

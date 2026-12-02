@@ -215,8 +215,7 @@ impl Model {
             .collect();
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels = rewrite.relations();
-        self.rewrite_clauses(rewrite);
+        let (rels, _) = self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &sources, &[c]);
         self.rebind(&before);
         self.indexes_hold(&before)?;
@@ -336,8 +335,7 @@ impl Model {
         let stages = self.restated(&built, t, &[c], false)?;
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels = rewrite.relations();
-        self.rewrite_clauses(rewrite);
+        let (rels, _) = self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &[c], &made);
         self.rebind(&before);
         self.indexes_hold(&before)?;
