@@ -84,6 +84,8 @@ For a fresh clone, host prerequisites and optional editor setup, read
   `adtb_testkit::refused_as`, its value and whole reason. Two ratchet rows count structure to
   remove: `From` impls in `adtb` of adtb-store types, which carry a storage error without naming
   what failed, and `match` or `matches!` on adtb-lang's kernel `Kind` outside the kernel module.
+  The workspace denies `unreachable_pub`, so a `pub` item is reachable from outside its crate;
+  the ratchet row `pub_expects` counts each `expect` or `allow` of it, per file.
 
 Use targeted checks while working and run the checks appropriate to the
 change before reporting completion.

@@ -1,0 +1,12 @@
+-- pub_expects: each name of `unreachable_pub` in an `expect`, `allow` or `cfg_attr` attribute,
+-- outer or inner, once per name. Not seen: a lint level set in a manifest's `[lints]` table or a
+-- flag, an attribute a macro emits, and a group holding the lint.
+
+main = do {
+  a <- descendants_of_kind :attribute;
+  n <- pure a | children_of_kind :identifier;
+  guard $ text n ~ r"^(expect|allow|cfg_attr)$";
+  l <- pure a | #arguments | descendants_of_kind :identifier;
+  guard $ text l == "unreachable_pub";
+  return ("pub_expects", range l);
+};

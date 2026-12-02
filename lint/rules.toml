@@ -573,6 +573,15 @@ why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the cra
 fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, or split the function so it needs none."
 
 [[rule]]
+query = "pub-expects.tql"
+include = ["crates/**/*.rs", "xtask/**/*.rs"]
+
+[rule.rows.pub_expects]
+kind = "ratchet"
+why = "The workspace denies `unreachable_pub`, so an item's `pub` says it is reachable from outside its crate; each `#[expect]` of it keeps a `pub` that the crate's own API does not reach, which reads as a wider promise than the item makes."
+fix = "Narrow the item to `pub(crate)` or less, or reach it through the crate's public API; an `#[allow]`, a `cfg_attr` holding the level or moving the `#[expect]` to a module does not count."
+
+[[rule]]
 query = "store-froms.tql"
 include = ["crates/adtb/**/*.rs"]
 
