@@ -151,13 +151,12 @@ merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
     | B b -> M { k: B, x: b.z }
 rename field {t}.M.x to w
 
-shape UnnestChecked Unnest commits A x | B x | C x; check x 1 2
+shape UnnestChecked Unnest refused
 add type {k} = B { x: I64 } | C { x: I64 }
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
 add relation {r} : {t} key id generate sequence
 add check {c} on {r}.N (match inner | B { x } -> x >= (-2) | C { x } -> x >= (-2))
 unnest constructor {t}.N
-drop type {k}
 
 shape SplitRenamedCheck Split commits G gid | F gid | E e; check gid 0 1
 add type {k} = G | F

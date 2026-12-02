@@ -23,6 +23,9 @@ fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
         (Kind::Merge, Some(Reach::ReadsUnjudged)) => &[
             "check `*` has no image under the merge: its reads could not be judged, as fn `*` does not check here",
         ],
+        (Kind::Unnest, Some(Reach::UnnestChecked)) => {
+            &["check `*` has no image under the unnest: it reads field `*`"]
+        }
         (Kind::Unnest, Some(Reach::UnnestDefaultUnimaged | Reach::UnnestDefaultByName)) => {
             &["the unnest is refused: the default of `*` has no image under it"]
         }

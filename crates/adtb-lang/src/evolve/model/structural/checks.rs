@@ -61,7 +61,7 @@ impl Model {
     /// under a match on the nesting field. Either match has `true` for the sources the check does
     /// not range over.
     ///
-    /// Refuse a check a merge or nest has no image of.
+    /// Refuse a check a merge, nest or unnest has no image of.
     pub(super) fn carried_checks(
         &self,
         run: &mut Run,
@@ -104,6 +104,18 @@ impl Model {
                     op.the()
                 ));
             }
+            let refs = &*refs.get_or_insert_with(|| check::schema_refs(schema));
+            for (file, _, r) in refs.iter().filter(|_| op == Structural::Unnest) {
+                if *file == chk.file
+                    && let Some((Space::Field, f)) = catalog_id(schema, r)
+                    && sources.contains(&self.fields[&f].owner)
+                {
+                    return refuse(format!(
+                        "check `{}` has no image under the unnest: it reads field `{}`",
+                        chk.name, self.fields[&f].name
+                    ));
+                }
+            }
             let Some((cd, idents, w)) = self.written(built, chk) else {
                 continue;
             };
@@ -115,12 +127,10 @@ impl Model {
             let in_place = |c: u64| -> Res<Option<Term>> {
                 let mut ids = Vec::new();
                 for &k in cs {
-                    let id = match src_ix.contains(&k) {
-                        true => Some(c),
-                        false => self.ctor_named(t, &schema.ty(def).ctors()[k as usize].name),
-                    };
-                    let Some(id) = id else {
-                        return broken("a constructor a check ranges over without an id");
+                    let id = match catalog_id(schema, &Ref::Ctor(def, k)) {
+                        _ if src_ix.contains(&k) => c,
+                        Some((Space::Shared, id)) => id,
+                        _ => return broken("a constructor a check ranges over without an id"),
                     };
                     if !ids.contains(&id) {
                         ids.push(id);
@@ -135,7 +145,6 @@ impl Model {
                 }
                 (Structural::Merge, Some(c)) => {
                     let pruned = pruned.get_or_insert_with(|| self.clone().without_dependents(run));
-                    let refs = refs.get_or_insert_with(|| check::schema_refs(schema));
                     let read = self.check_reads(pruned, (schema, refs), chk.file, t);
                     let read = read.as_ref().map_err(String::as_str);
                     let renamed = self.carried_reads(schema, (image, c), (chk, &w), refs, read)?;
@@ -145,7 +154,6 @@ impl Model {
                 }
                 (Structural::Nest, Some(c)) if all => (in_place(c)?, None),
                 (Structural::Nest, Some(c)) => {
-                    let refs = refs.get_or_insert_with(|| check::schema_refs(schema));
                     let nested = self.nested(schema, (image, c), (chk, &w), refs, inside)?;
                     (Some(self.selection(&[c])), Some(nested))
                 }

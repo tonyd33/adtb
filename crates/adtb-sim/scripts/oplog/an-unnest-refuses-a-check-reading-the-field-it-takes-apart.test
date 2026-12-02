@@ -1,0 +1,75 @@
+# An unnest is refused, naming the check and the field, while a check whose scope names the
+# unnested constructor reads its field: through a match, as a value, with no selection over a
+# type whose only constructor it is, and beside another constructor. A check a nest carried into
+# a match on the field refuses a later unnest the same way, and a revert of the nest restores it.
+# A check over the unnested constructor that reads only the header carries to the products.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = B { x: I64 } | C { x: I64 }
+  add type T { id: Key ts, n: I64 } = A { inner: K } | N { inner: K } | D { z: I64 }
+  add relation ts : T key id generate sequence
+  add check matched on ts.N (match inner | B { x } -> x > 0 | C { x } -> x > 1)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor T.N", detail: "check `matched` has no image under the unnest: it reads field `inner`" } } }
+  module app
+  unnest constructor T.N
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor T.N", detail: "check `value` has no image under the unnest: it reads field `inner`" } } }
+  module app
+  drop check matched
+  add check value on ts.N (inner != K.B { x: n })
+  unnest constructor T.N
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor T.N", detail: "check `beside` has no image under the unnest: it reads field `inner`" } } }
+  module app
+  drop check matched
+  add check beside on ts.(A | N) (inner != K.B { x: 0 })
+  unnest constructor T.N
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor U.N", detail: "check `whole` has no image under the unnest: it reads field `inner`" } } }
+  module app
+  add type U { id: Key us, n: I64 } = N { inner: K }
+  add relation us : U key id generate sequence
+  add check whole on us (match inner | B { x } -> x > n | C { x } -> x > n)
+  unnest constructor U.N
+
+migrate
+  module app
+  add type L = P { x: I64 } | Q { y: I64 }
+  add type V { id: Key vs, n: I64 } = O { x: I64 } | P { x: I64 } | Q { y: I64 }
+  add relation vs : V key id generate sequence
+  add check kept on vs.P (x > 0)
+
+migrate
+  module app
+  nest constructor V.(P | Q) into W { inner: L }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor V.W", detail: "check `kept` has no image under the unnest: it reads field `inner`" } } }
+  module app
+  unnest constructor V.W
+
+migrate
+  module app
+  revert 0003
+
+migrate
+  module app
+  drop check matched
+  add check header on ts.N (n >= 0)
+  unnest constructor T.N
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check header on ts.(B | C) (n >= 0)"
+"check kept on vs.P (x > 0)"
+
+run
+  insert ts.B { n: 0, x: 1 }
+
+error Violated { constraint: "app::header", report: 1 rows, redacted: 0 }
+  insert ts.C { n: -1, x: 1 }

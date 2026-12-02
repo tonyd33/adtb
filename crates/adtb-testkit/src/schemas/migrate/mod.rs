@@ -260,7 +260,7 @@ pub enum Reach {
     /// A merge or nest carrying a check, then a `rename field` of the field the carried check
     /// reads.
     RenameAfterCarry,
-    /// An unnest of a constructor a check matching on its nesting field ranges over.
+    /// A broken unnest of a constructor a check matching on its nesting field ranges over.
     UnnestChecked,
     /// A split carrying a field a check reads into a product field of another name.
     SplitRenamedCheck,
@@ -340,7 +340,6 @@ impl Reach {
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
     pub fn drawn(self) -> bool {
         match self {
-            Reach::UnnestChecked => super::SEARCH_UNNEST_CHECKED,
             Reach::SplitRenamedCheck => super::SEARCH_SPLIT_RENAMED_CHECK,
             Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,
             Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,

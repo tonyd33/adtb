@@ -31,10 +31,6 @@ const SET: &str = "Pair";
 /// order its clause writes them.
 const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
 
-/// Whether a migration unnests a constructor a check matching on its nesting field ranges over.
-/// The checker refuses the unnest, naming the nesting field as not in scope.
-const SEARCH_UNNEST_CHECKED: bool = false;
-
 /// Whether a split carries a field a check reads into a product field of another name. The
 /// checker refuses the split, naming the field as not in scope.
 const SEARCH_SPLIT_RENAMED_CHECK: bool = false;
