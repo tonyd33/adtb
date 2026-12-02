@@ -36,7 +36,7 @@
 "crates/adtb-store" = 112432
 "crates/adtb-sys" = 20951
 "crates/adtb-tree-sitter" = 107
-"xtask" = 27194
+"xtask" = 27318
 
 [test]
 "crates/adtb" = 183195
