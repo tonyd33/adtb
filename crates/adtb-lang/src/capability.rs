@@ -296,7 +296,7 @@ impl<'a> Judge<'a> {
                 _ => continue,
             };
             let terms: Vec<Tm> = body.terms().into_iter().map(|(t, _)| t).collect();
-            scans.insert(callee, scan(schema, &program.terms, &terms));
+            scans.insert(callee, scan(schema, program.terms(), &terms));
         }
         let mut closed: HashMap<Callee, BTreeSet<Reach>> =
             scans.iter().map(|(c, s)| (*c, s.reaches.clone())).collect();

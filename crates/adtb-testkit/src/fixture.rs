@@ -198,14 +198,14 @@ impl Fixture {
             .collect();
         let adhoc = check_adhoc(&self.compiled, &items, &tys)
             .unwrap_or_else(|ds| panic!("`{text}` does not check: {ds:?}"));
-        let [item] = adhoc.items.as_slice() else {
+        let [item] = adhoc.items() else {
             panic!("`{text}` holds one statement")
         };
         let bound: Vec<_> = params
             .iter()
-            .map(|(n, _, v)| (adhoc.params[*n], v.clone()))
+            .map(|(n, _, v)| (adhoc.params()[*n], v.clone()))
             .collect();
-        self.interp().eval(&adhoc.terms, *item, &bound)
+        self.interp().eval(adhoc.terms(), *item, &bound)
     }
 
     /// Returns whether ad hoc text `text` parses and checks as one expression.
@@ -233,12 +233,12 @@ impl Fixture {
             .collect();
         let adhoc = check_adhoc(&self.compiled, &items, &tys)
             .unwrap_or_else(|ds| panic!("`{text}` does not check: {ds:?}"));
-        let [item] = adhoc.items.as_slice() else {
+        let [item] = adhoc.items() else {
             panic!("`{text}` holds one statement")
         };
         let bound: Vec<_> = params
             .iter()
-            .map(|(n, _, v)| (adhoc.params[*n], v.clone()))
+            .map(|(n, _, v)| (adhoc.params()[*n], v.clone()))
             .collect();
         let normal = adtb_lang::norm::adhoc(&self.compiled, &adhoc)
             .unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"));
@@ -254,7 +254,7 @@ impl Fixture {
             &mut normal_supply,
         );
         let mut supply = std::mem::take(&mut self.supply);
-        let out = self.interp().run(&adhoc.terms, *item, &bound, &mut supply);
+        let out = self.interp().run(adhoc.terms(), *item, &bound, &mut supply);
         self.supply = supply;
         assert_eq!(out, normal_out, "`{text}` and its normal form agree");
         if let Ok(o) = &out {
@@ -294,14 +294,14 @@ impl Fixture {
         let mut normal_supply = self.supply.clone();
         let mut out = Vec::new();
         let mut failed = None;
-        for (i, (&item, &normal_item)) in adhoc.items.iter().zip(normal.items()).enumerate() {
+        for (i, (&item, &normal_item)) in adhoc.items().iter().zip(normal.items()).enumerate() {
             let run = |db: &Database, terms, item, supply: &mut Supply| {
                 Interpreter::new(schema, program, db)
                     .with_closed(self.closed.clone())
                     .with_files(&self.files)
                     .run(terms, item, &[], supply)
             };
-            let got = run(&db, &adhoc.terms, item, &mut self.supply);
+            let got = run(&db, adhoc.terms(), item, &mut self.supply);
             let normal_got = run(&normal_db, normal.terms(), normal_item, &mut normal_supply);
             assert_eq!(
                 got,

@@ -240,7 +240,7 @@ impl BuiltMemo {
 fn sited(check: &SchemaCheck) -> (&SchemaCheck, Option<Vec<Span>>) {
     (
         check,
-        check.as_ref().ok().map(|c| c.program().terms.sites()),
+        check.as_ref().ok().map(|c| c.program().terms().sites()),
     )
 }
 

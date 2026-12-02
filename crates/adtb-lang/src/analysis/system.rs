@@ -37,7 +37,7 @@ pub(super) fn program(
         if !visited.insert((function, term)) {
             continue;
         }
-        let arena = if function { &program.terms } else { terms };
+        let arena = if function { program.terms() } else { terms };
         let kind = arena.kind(term);
         if let Some(target) = written(kind) {
             writable_relation(schema, target).map_err(|mut diag| {
@@ -46,7 +46,7 @@ pub(super) fn program(
             })?;
         }
         if let Kind::Call { func, .. } = kind
-            && let Some(body) = program.functions[func.0 as usize]
+            && let Some(body) = program.functions()[func.0 as usize]
         {
             pending.push((true, body));
         }

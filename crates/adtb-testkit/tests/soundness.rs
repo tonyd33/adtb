@@ -223,10 +223,10 @@ fn statements(
     }
     let mut supply = std::mem::take(&mut fx.supply);
     let after = run.items(
-        &adhoc.terms,
-        &adhoc.items,
+        adhoc.terms(),
+        adhoc.items(),
         &names,
-        &bind(&adhoc.params),
+        &bind(adhoc.params()),
         &mut supply,
         out,
     );

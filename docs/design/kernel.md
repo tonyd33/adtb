@@ -67,8 +67,8 @@ Postconditions on a `Program`:
 
 Postconditions on an `Adhoc`:
 
-- `Adhoc.commands` holds one `AdhocCommand` per command, in the
-  order of the text. Its `at` is the number of terms of `Adhoc.items`
+- `Adhoc::commands` holds one `AdhocCommand` per command, in the
+  order of the text. Its `at` is the number of terms of `Adhoc::items`
   the text holds before it, and its `command` holds a term in the
   `Adhoc` arena for each expression of the command, which
   `Command::terms` lists: the statement `explain` explains, as the
@@ -98,7 +98,7 @@ Postconditions on an `Adhoc`:
   parameter types, which the caller gives in the types of `schema`.
   The checked form names the bundle and the query, with one term per
   argument.
-- When the text declares temp relations, `Adhoc.temps` is the schema
+- When the text declares temp relations, `Adhoc::temps` is the schema
   its terms name declarations of: `schema` with one `RelationDef` per
   temp relation appended to `schema.relations`, in declaration order,
   in a module named `temp`, which no schema module can be named. A
@@ -115,8 +115,8 @@ terms of an arena it extends first; each node has a `kind` and a `ty`. `Terms::e
 shares `base` without copying it: it holds every term and variable of
 `base` under the same `Tm` and `Var`, and numbers the ones it adds
 after them. A `Call` names a function by `FnId`, and the
-function's term is `Program.functions[f]`, in the `Program` arena,
-whichever arena the call is in. `Program.functions[f]` is `None` for a
+function's term is `Program::functions()[f]`, in the `Program` arena,
+whichever arena the call is in. `Program::functions()[f]` is `None` for a
 Wasm or host function.
 
 Postconditions on every term `adtb-lang` returns:
@@ -124,7 +124,7 @@ Postconditions on every term `adtb-lang` returns:
 - It is well typed: each node's `ty` is the type of its kind under §3,
   given its children's types.
 - It is closed. Its free variables are the parameters of an `Adhoc`,
-  listed in `Adhoc.params`, each of a first-order type. A function or
+  listed in `Adhoc::params`, each of a first-order type. A function or
   registered query is a closed chain of one `Lam` per parameter, or
   of one `Lam` over a `Unit` variable when it has none.
 - Its constructor sets are listed: every `Rel`, `Transition`,
@@ -223,8 +223,8 @@ of terms, those of the bodies it follows included. A
 `Program::default_source` and `Source::branch`, the arm of one
 constructor of the `match` a function of one row begins with on its
 row; no crate outside `adtb-lang` can
-build a `Query`, a `Txn`, an `Adhoc` or a `Program`, so a `Source` it
-receives never holds a normalised term.
+build or change a `Query`, a `Txn`, an `Adhoc` or a `Program`, so a
+`Source` it receives never holds a normalised term.
 
 Preconditions:
 
@@ -575,7 +575,7 @@ and `Replace` then derive nothing for it, as the table states.
 
 ### 4.6 Delete actions
 
-`Program.retags` maps each relation whose type declares an `on delete
+`Program::retags` maps each relation whose type declares an `on delete
 retag D { ... }` to `Lam(x, D { ... })`: the new value of a referrer
 `x` that the action retags, its key and header fields `Field(x, f)`,
 the payload's literals, and the other own fields of `D` filled as an
@@ -727,7 +727,7 @@ one of its parts is not first-order. `NormalQuery` is a
 registered query's or transaction's body over its parameter variables;
 one with no parameters has one variable of type `()`. `NormalAdhoc`
 holds the normal form of each item and, in `commands`, each command of
-`Adhoc.commands` at the same place, its terms replaced by their normal
+`Adhoc::commands` at the same place, its terms replaced by their normal
 forms. `Error` is never returned for a body the checker accepted, except
 one whose `broken()` names a term of the arena, or of a checked arena
 it was built from, that breaks an invariant of §3, §5 or this section.

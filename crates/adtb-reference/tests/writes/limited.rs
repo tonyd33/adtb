@@ -35,7 +35,7 @@ impl Step {
             .expect("the limited statement parses");
         let checked = check_adhoc(fixture.compiled(), &items, &Default::default())
             .expect("the limited statement checks");
-        let [item] = checked.items.as_slice() else {
+        let [item] = checked.items() else {
             panic!("a row-limit case holds exactly one statement")
         };
         let normal = adtb_lang::norm::adhoc(fixture.compiled(), &checked)
@@ -51,7 +51,7 @@ impl Step {
         };
         let before = fixture.db.clone();
         let out = fixture.interp().with_row_limit(&measure).run(
-            &checked.terms,
+            checked.terms(),
             *item,
             &[],
             &mut fixture.supply.clone(),

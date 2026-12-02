@@ -335,7 +335,7 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
     let named = &r.indexes[i];
     let fields = |j: usize| {
         (0..named.fields.len())
-            .map(|k| program.index_fields.get(&(rel, j, k)))
+            .map(|k| program.index_fields().get(&(rel, j, k)))
             .collect::<Option<Vec<_>>>()
     };
     let Some(want) = fields(i) else {
@@ -350,7 +350,7 @@ pub(super) fn reindexed(compiled: &Compiled, rel: RelId, index: Option<usize>) -
                     && fields(j).is_some_and(|got| {
                         got.iter().zip(&want).all(|(a, b)| {
                             a.path == b.path
-                                && alpha_equal(&program.terms, a.value, &program.terms, b.value)
+                                && alpha_equal(program.terms(), a.value, program.terms(), b.value)
                         })
                     })
         })

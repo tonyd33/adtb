@@ -172,19 +172,19 @@ pub fn adhoc(c: &Compiled<impl AsCommitted>, a: &Adhoc) -> Result<NormalAdhoc, E
 /// Preconditions: `c` is the pair `a` was checked against, its temp relations included.
 pub(crate) fn adhoc_over(c: &Compiled<impl AsSchema>, a: &Adhoc) -> Result<NormalAdhoc, Error> {
     let (schema, p) = (c.schema(), c.program());
-    let mut n = Normaliser::new(c, &a.terms);
+    let mut n = Normaliser::new(c, a.terms());
     n.text = a.kind();
     let params = a
-        .params
+        .params()
         .iter()
         .map(|(name, v)| (name.clone(), n.free_var(MAIN, *v)))
         .collect();
-    let mut items = Vec::with_capacity(a.items.len());
-    for (i, t) in a.items.iter().enumerate() {
+    let mut items = Vec::with_capacity(a.items().len());
+    for (i, t) in a.items().iter().enumerate() {
         items.push(n.root(Root::Item(i), *t)?);
     }
-    let mut commands = Vec::with_capacity(a.commands.len());
-    for (i, c) in a.commands.iter().enumerate() {
+    let mut commands = Vec::with_capacity(a.commands().len());
+    for (i, c) in a.commands().iter().enumerate() {
         let terms = c
             .command
             .terms()
@@ -206,7 +206,7 @@ pub(crate) fn adhoc_over(c: &Compiled<impl AsSchema>, a: &Adhoc) -> Result<Norma
     within_run_bound(&n.out, items_at.chain(commands_at))?;
     NormalAdhoc::validated(
         schema,
-        &[&a.terms, &p.terms],
+        &[a.terms(), p.terms()],
         (n.out, items, commands, params),
     )
 }
@@ -397,8 +397,8 @@ impl<'a> Normaliser<'a> {
     /// Returns the normaliser of `terms` over `c`, inlining the functions of its program.
     fn new(c: &'a Compiled<impl AsSchema>, terms: &'a Terms) -> Self {
         let (schema, p) = (c.schema(), c.program());
-        let src = [terms, &p.terms];
-        let fns = &p.functions;
+        let src = [terms, p.terms()];
+        let fns = p.functions();
         Normaliser {
             schema,
             src,
@@ -407,7 +407,7 @@ impl<'a> Normaliser<'a> {
             out: Terms::default(),
             out_frees: Frees::default(),
             tot: Totality::new(schema, RootKind::Adhoc)
-                .with_aggregates(&p.terms, p.aggregate_parts()),
+                .with_aggregates(p.terms(), p.aggregate_parts()),
             free: HashMap::new(),
             fv: [HashMap::new(), HashMap::new()],
             memo: HashMap::new(),
@@ -435,7 +435,7 @@ impl<'a> Normaliser<'a> {
         let hiding = |k| capability::entry(k).hiding();
         if hiding(root) != hiding(self.root) {
             self.tot = Totality::new(self.schema, root)
-                .with_aggregates(&self.program.terms, self.program.aggregate_parts());
+                .with_aggregates(self.program.terms(), self.program.aggregate_parts());
             self.memo.clear();
         }
         self.root = root;

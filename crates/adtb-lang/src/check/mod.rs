@@ -23,6 +23,7 @@ mod body;
 mod call;
 mod compiled;
 mod expr;
+mod fields;
 mod names;
 mod order;
 mod pat;
@@ -108,28 +109,28 @@ impl Out {
 #[derive(Debug)]
 #[cfg_attr(any(test, feature = "testing"), derive(PartialEq))]
 pub struct Program {
-    pub terms: Terms,
+    terms: Terms,
     /// Each function's term, a `Lam` over its parameters; `None` for Wasm and host functions.
-    pub functions: Vec<Option<Tm>>,
+    functions: Vec<Option<Tm>>,
     constraints: BTreeMap<ConstraintIdx, Tm>,
     checks: BTreeMap<CheckIdx, Tm>,
     /// Each newtype's domain predicate over its `self` variable.
-    pub domains: BTreeMap<TypeId, (Var, Tm)>,
+    domains: BTreeMap<TypeId, (Var, Tm)>,
     /// Each relation's `on delete retag` new value, a `Lam` over the referrer's row.
-    pub retags: BTreeMap<RelId, Tm>,
+    retags: BTreeMap<RelId, Tm>,
     /// Each default expression, keyed by relation and position among its defaults.
-    pub defaults: BTreeMap<(RelId, usize), Tm>,
+    defaults: BTreeMap<(RelId, usize), Tm>,
     /// Each computed field's expression over its `self` variable, keyed by relation and position.
-    pub computed: BTreeMap<(RelId, usize), (Var, Tm)>,
+    computed: BTreeMap<(RelId, usize), (Var, Tm)>,
     /// Each index field, its value a `Lam` over the row, keyed by relation, index position and field position.
-    pub index_fields: BTreeMap<(RelId, usize, usize), IndexField>,
+    index_fields: BTreeMap<(RelId, usize, usize), IndexField>,
     /// Each index field of a stored view, its value a `Lam` over the row, keyed by function,
     /// index position and field position.
     view_index_fields: BTreeMap<(FnId, usize, usize), IndexField>,
     /// Each user-defined aggregate's parts, by position among `Schema::aggregates`.
-    pub aggregates: Vec<Option<AggregateTerms>>,
+    aggregates: Vec<Option<AggregateTerms>>,
     /// The relation whose rows each function returns, for `key` over a view's rows.
-    pub fn_rows: Vec<Option<RelId>>,
+    fn_rows: Vec<Option<RelId>>,
 }
 
 impl Program {
@@ -623,15 +624,15 @@ pub fn schema_refs(schema: &Schema) -> Vec<(FileId, Span, Ref)> {
 /// Checked ad hoc text: one kernel term per statement and one checked form per command.
 #[derive(Debug)]
 pub struct Adhoc {
-    pub terms: Terms,
+    terms: Terms,
     /// The term of each query, write and `transact` block, in the order of the text.
-    pub items: Vec<Tm>,
+    items: Vec<Tm>,
     /// Each command, in the order of the text.
-    pub commands: Vec<AdhocCommand>,
-    pub params: BTreeMap<String, Var>,
+    commands: Vec<AdhocCommand>,
+    params: BTreeMap<String, Var>,
     /// The schema the terms were checked against when the text declares temp relations: the given
     /// schema with each temp relation appended to its relations in module [`TEMP_MODULE`].
-    pub temps: Option<Committed>,
+    temps: Option<Committed>,
     kind: RootKind,
 }
 

@@ -687,7 +687,7 @@ impl Run<'_, '_> {
         let h = self.here(Arena::Program);
         let mut out = Vec::with_capacity(n);
         for k in 0..n {
-            let field = &it.program.index_fields[&(rel, i, k)];
+            let field = &it.program.index_fields()[&(rel, i, k)];
             if !holds_path(row, &field.path) {
                 return Ok(None);
             }

@@ -35,8 +35,8 @@ impl NormalProgram {
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn normalised(c: &Compiled<impl AsSchema>) -> Result<NormalProgram, Error> {
         let (schema, p) = (c.schema(), c.program());
-        let mut n = Normaliser::new(c, &p.terms);
-        let mut functions = vec![None; p.functions.len()];
+        let mut n = Normaliser::new(c, p.terms());
+        let mut functions = vec![None; p.functions().len()];
         let mut constraints = BTreeMap::new();
         let mut checks = BTreeMap::new();
         let mut domains = BTreeMap::new();
@@ -45,7 +45,7 @@ impl NormalProgram {
         let mut computed = BTreeMap::new();
         let mut index_fields = BTreeMap::new();
         let mut aggregates: Vec<Option<NormalAggregate>> = std::iter::repeat_with(|| None)
-            .take(p.aggregates.len())
+            .take(p.aggregates().len())
             .collect();
         let mut bodies = Vec::new();
         for body in p.roots() {
@@ -138,7 +138,7 @@ impl NormalProgram {
             normal(schema, &program.terms, *root, &[(*t, free.clone())])?;
         }
         if let Some((root, ..)) = program.bodies.first() {
-            unbroken(schema, *root, &[&p.terms, &program.terms])?;
+            unbroken(schema, *root, &[p.terms(), &program.terms])?;
         }
         Ok(program)
     }

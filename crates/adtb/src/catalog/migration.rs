@@ -220,7 +220,7 @@ impl Catalog {
             norm::Cause::TooLarge => Error::Refused(vec![e.to_string()]),
             norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => Error::from(Broken::NotNormal(e)),
         })?;
-        kernel::validate(schema, &program.terms, &program.body_terms())
+        kernel::validate(schema, program.terms(), &program.body_terms())
             .and_then(|()| kernel::validate(schema, normal.terms(), &normal.roots()))
             .and_then(|()| kernel::validate_normal(schema, normal.terms(), &normal.roots()))
             .map_err(|e| Error::from(Broken::IllTyped(e)))?;

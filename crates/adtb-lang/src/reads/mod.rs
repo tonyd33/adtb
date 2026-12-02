@@ -326,7 +326,7 @@ impl ReadSet {
                     merge,
                     finish,
                 } = program
-                    .aggregates
+                    .aggregates()
                     .get(a as usize)
                     .copied()
                     .flatten()
@@ -334,10 +334,10 @@ impl ReadSet {
                         panic!("a checked program holds the parts of aggregate {a}")
                     });
                 let roots = [init, step, merge, finish].map(|r| (r, how));
-                let uses = self.occurrences(bodies, &program.terms, roots, &key.2);
+                let uses = self.occurrences(bodies, program.terms(), roots, &key.2);
                 let every: BTreeSet<How> = [step, merge, finish]
                     .into_iter()
-                    .flat_map(|p| parameters(&program.terms, p))
+                    .flat_map(|p| parameters(program.terms(), p))
                     .flat_map(|p| uses.get(&p).cloned().unwrap_or_default())
                     .filter(|&(_, used, _)| matches!(used, Use::Decides { .. }))
                     .map(|(whole, used, _)| (whole, used, false))

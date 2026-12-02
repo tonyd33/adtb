@@ -820,10 +820,10 @@ fn query_bundles(log: &[String], case: &Case) -> Result<Vec<(usize, Registration
         let Some(adhoc) = adhoc_checked(&committed, &body, &items)? else {
             continue;
         };
-        let [item] = adhoc.items.as_slice() else {
+        let [item] = adhoc.items() else {
             continue;
         };
-        let ty = schema.show_ty(adhoc.terms.ty(*item));
+        let ty = schema.show_ty(adhoc.terms().ty(*item));
         let text = format!(
             "bundle q{i}-1.0 pins {} ({hash}) edition \"2026-10\"\nimport app\nquery q () -> {ty} =\n  {}\n",
             log.len(),
@@ -1369,10 +1369,10 @@ fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>
         let Some(adhoc) = adhoc_checked(&committed, &body, &items)? else {
             continue;
         };
-        let [item] = adhoc.items.as_slice() else {
+        let [item] = adhoc.items() else {
             continue;
         };
-        let ty = schema.show_ty(adhoc.terms.ty(*item));
+        let ty = schema.show_ty(adhoc.terms().ty(*item));
         let indented = body.replace('\n', "\n  ");
         let item = format!("query q () -> {ty} =\n  {indented}\n");
         if !translates(&item) {

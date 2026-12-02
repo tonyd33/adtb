@@ -54,7 +54,7 @@ fn schema(extra: &str) -> Committed {
 fn program(extra: &str) -> Result<Compiled, Vec<String>> {
     match check_schema(schema(extra)) {
         Ok(c) => {
-            assert_one_binding_site("checked", &c.program().terms, &program_roots(c.program()));
+            assert_one_binding_site("checked", c.program().terms(), &program_roots(c.program()));
             Ok(c)
         }
         Err(ds) => Err(ds.into_iter().map(|d| d.diag.message).collect()),
@@ -117,7 +117,7 @@ pub(super) fn adhoc(
     let program = check_schema(&s).expect("the schema checks");
     match check_adhoc(&program, &items, &tys) {
         Ok(a) => {
-            assert_one_binding_site("checked", &a.terms, &adhoc_roots(&a.items, &a.commands));
+            assert_one_binding_site("checked", a.terms(), &adhoc_roots(a.items(), a.commands()));
             Ok((s, a))
         }
         Err(ds) => Err(ds.into_iter().map(|d| d.message).collect()),

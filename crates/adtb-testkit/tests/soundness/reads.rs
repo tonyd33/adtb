@@ -475,10 +475,10 @@ fn registered(fx: &Fixture, module: ModuleId, text: &str) -> Result<Query, Strin
         .map_err(|ds| format!("it does not parse: {ds:?}"))?;
     let adhoc = adtb_lang::check::check_adhoc(fx.compiled(), &items, &BTreeMap::new())
         .map_err(|ds| format!("it does not check: {ds:?}"))?;
-    let [item] = adhoc.items.as_slice() else {
-        return Err(format!("it is {} items, not one", adhoc.items.len()));
+    let [item] = adhoc.items() else {
+        return Err(format!("it is {} items, not one", adhoc.items().len()));
     };
-    let ty = fx.schema().show_ty(adhoc.terms.ty(*item));
+    let ty = fx.schema().show_ty(adhoc.terms().ty(*item));
     let body = text.trim().replace('\n', "\n  ");
     let decl = format!("import app\nquery q () -> {ty} =\n  {body}\n");
     let (_, items) = parse_bundle_body(&decl, Options::default())

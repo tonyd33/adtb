@@ -114,7 +114,7 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
         .bodies()
         .into_iter()
         .filter_map(|(root, t, _)| {
-            let r = judge.judge(capability::kind_of(schema, root), &p.terms, t);
+            let r = judge.judge(capability::kind_of(schema, root), p.terms(), t);
             r.err().map(|r| site(root, r.to_string()))
         })
         .collect();
@@ -147,28 +147,28 @@ pub(crate) fn adhoc_normal(
     spans: &[Span],
 ) -> Result<norm::NormalAdhoc, Vec<Diag>> {
     let schema = c.schema();
-    let items = a.items.iter().zip(spans).map(|(t, span)| (*t, *span));
+    let items = a.items().iter().zip(spans).map(|(t, span)| (*t, *span));
     let commands = a
-        .commands
+        .commands()
         .iter()
         .flat_map(|c| c.command.terms().into_iter().map(|t| (t, c.span)));
     let denied: Vec<_> = items
         .chain(commands)
-        .filter_map(|(term, span)| system::program(c, &a.terms, [term], span).err())
+        .filter_map(|(term, span)| system::program(c, a.terms(), [term], span).err())
         .collect();
     if !denied.is_empty() {
         return Err(denied);
     }
     let judge = Judge::new(c);
-    let items = a.items.iter().zip(spans).map(|(t, span)| (*t, *span));
+    let items = a.items().iter().zip(spans).map(|(t, span)| (*t, *span));
     let commands = a
-        .commands
+        .commands()
         .iter()
         .flat_map(|c| c.command.terms().into_iter().map(|t| (t, c.span)));
     let refused: Vec<Diag> = items
         .chain(commands)
         .filter_map(|(t, span)| {
-            let r = judged(schema, &judge, a.kind(), &a.terms, t);
+            let r = judged(schema, &judge, a.kind(), a.terms(), t);
             r.err().map(|m| Diag::new(span, m))
         })
         .collect();
@@ -180,7 +180,7 @@ pub(crate) fn adhoc_normal(
         Err(e) => {
             let span = match e.root {
                 Root::Item(i) => spans[i],
-                Root::Command(i) => a.commands[i].span,
+                Root::Command(i) => a.commands()[i].span,
                 _ => unreachable!("ad hoc errors are at items or commands"),
             };
             return Err(vec![diag(schema, span, e)]);

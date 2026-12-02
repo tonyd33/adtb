@@ -18,7 +18,7 @@ mod tests;
 pub fn reached(p: &Program) -> BTreeMap<Root, BTreeSet<Root>> {
     let mut direct: BTreeMap<Root, BTreeSet<Root>> = BTreeMap::new();
     for (root, t, _) in p.bodies() {
-        direct.entry(root).or_default().extend(calls(&p.terms, t));
+        direct.entry(root).or_default().extend(calls(p.terms(), t));
     }
     direct
         .keys()
@@ -89,7 +89,7 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
                 .is_some_and(|us| {
                     us.len() == ts.len()
                         && us.iter().zip(ts).all(|(&u, &t)| {
-                            alpha_equal_under(&old.terms, u, &new.terms, t, &kind, &ty)
+                            alpha_equal_under(old.terms(), u, new.terms(), t, &kind, &ty)
                         })
                 });
             !same

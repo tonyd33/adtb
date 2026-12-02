@@ -1200,10 +1200,10 @@ impl Checked {
         let (schema, program) = (compiled.schema(), compiled.program());
         let texts = ElementTexts::of(&source, schema)?;
         let sets: Vec<String> = program
-            .index_fields
+            .index_fields()
             .iter()
             .filter(|(_, f)| {
-                matches!(program.terms.ty(f.value), Ty::Fn(_, t) if t.key_form() == Some(KeyForm::Entries))
+                matches!(program.terms().ty(f.value), Ty::Fn(_, t) if t.key_form() == Some(KeyForm::Entries))
             })
             .map(|(&(r, i, j), _)| {
                 format!(

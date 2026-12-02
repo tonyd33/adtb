@@ -330,15 +330,15 @@ impl Run {
         };
         let schema = adhoc.schema(self.compiled.committed());
         let mut out = Vec::new();
-        for &item in &adhoc.items {
-            let ty = match adhoc.terms.ty(item) {
+        for &item in adhoc.items() {
+            let ty = match adhoc.terms().ty(item) {
                 Ty::Change => Ty::Unit,
                 t => t.clone(),
             };
             let it = Interpreter::new(schema, self.compiled.program(), &self.db)
                 .with_fix_limit(FIX_ROUNDS)
                 .with_files(&self.files);
-            match it.run(&adhoc.terms, item, &[], &mut self.supply) {
+            match it.run(adhoc.terms(), item, &[], &mut self.supply) {
                 Ok(o) => {
                     let changed = !o.change.inserted.is_empty() || !o.change.deleted.is_empty();
                     if changed && !keep {
@@ -358,7 +358,7 @@ impl Run {
         }
         let declared = self.compiled.committed().relations.len();
         self.db.retain(|(r, _), _| (r.0 as usize) < declared);
-        Ok((out, adhoc.items.len()))
+        Ok((out, adhoc.items().len()))
     }
 
     fn compare(

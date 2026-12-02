@@ -52,10 +52,10 @@ impl Step {
         let items = parse_adhoc(&self.source, Options::default())
             .ok()
             .expect("the upsert parses");
-        let mut checked =
+        let checked =
             check_adhoc(fixture.compiled(), &items, &BTreeMap::new()).expect("the upsert checks");
         let olds: Vec<_> = checked
-            .terms
+            .terms()
             .iter()
             .filter_map(|node| match node.kind {
                 Kind::Upsert { old, .. } => Some(old),
@@ -65,42 +65,41 @@ impl Step {
         let [old] = olds.as_slice() else {
             panic!("exactly one upsert old variable")
         };
-        let [item] = checked.items.as_slice() else {
+        let [item] = checked.items() else {
             panic!("exactly one restricted-old statement")
         };
-        let narrowed = checked.terms.var("old", self.old_type);
+        let mut terms = checked.terms().clone();
+        let narrowed = terms.var("old", self.old_type);
         let schema = &fixture.schema();
         let mut upserts = 0;
-        let item = checked
-            .terms
-            .substitute(schema, *item, |terms, t, children| {
-                match terms.kind(t).with_children(children) {
-                    Kind::Upsert {
+        let item = terms.substitute(schema, *item, |terms, t, children| {
+            match terms.kind(t).with_children(children) {
+                Kind::Upsert {
+                    rel,
+                    rows,
+                    on,
+                    new,
+                    otherwise,
+                    single,
+                    ..
+                } => {
+                    upserts += 1;
+                    Some(Build::new(schema, terms).upsert(
                         rel,
                         rows,
                         on,
-                        new,
+                        (narrowed, new),
                         otherwise,
                         single,
-                        ..
-                    } => {
-                        upserts += 1;
-                        Some(Build::new(schema, terms).upsert(
-                            rel,
-                            rows,
-                            on,
-                            (narrowed, new),
-                            otherwise,
-                            single,
-                        ))
-                    }
-                    Kind::Var(v) if v == *old => Some(Build::new(schema, terms).var(narrowed)),
-                    _ => None,
+                    ))
                 }
-            });
+                Kind::Var(v) if v == *old => Some(Build::new(schema, terms).var(narrowed)),
+                _ => None,
+            }
+        });
         assert_eq!(upserts, 1, "exactly one upsert");
         let mut supply = fixture.supply.clone();
-        let actual = fixture.interp().run(&checked.terms, item, &[], &mut supply);
+        let actual = fixture.interp().run(&terms, item, &[], &mut supply);
         assert_eq!(Err(self.expected), actual, "exact restricted-old abort");
     }
 }

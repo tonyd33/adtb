@@ -383,7 +383,7 @@ impl<'a> Interpreter<'a> {
     pub fn call(&self, f: FnId, args: Vec<Value>) -> R<Value> {
         let run = Run {
             it: self,
-            query: &self.program.terms,
+            query: self.program.terms(),
             stmt: None,
             observer: None,
         };
@@ -526,7 +526,7 @@ impl Run<'_, '_> {
 
     pub(crate) fn terms(&self, a: Arena) -> &Terms {
         match a {
-            Arena::Program => &self.it.program.terms,
+            Arena::Program => self.it.program.terms(),
             Arena::Query => self.query,
         }
     }
@@ -567,7 +567,7 @@ impl Run<'_, '_> {
     /// declared result.
     fn user_aggregate(&self, i: u32, ms: Vec<Value>, ty: &Ty) -> R<Value> {
         let def = &self.it.schema.aggregates[i as usize];
-        let parts = self.it.program.aggregates[i as usize].expect("a checked aggregate");
+        let parts = self.it.program.aggregates()[i as usize].expect("a checked aggregate");
         let direct = *ty == def.result;
         if ms.is_empty() && !direct {
             return Ok(Value::none());
@@ -588,7 +588,7 @@ impl Run<'_, '_> {
     }
 
     fn call(&self, f: FnId, targs: Rc<[Ty]>, args: Vec<Value>) -> R<Value> {
-        let Some(tm) = self.it.program.functions[f.0 as usize] else {
+        let Some(tm) = self.it.program.functions()[f.0 as usize] else {
             return not_yet(&format!(
                 "`{}` is a Wasm or host function",
                 self.it.schema.function(f).name

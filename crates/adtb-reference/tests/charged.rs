@@ -224,8 +224,8 @@ impl World {
         Interpreter::new(schema, self.f.program(), db)
             .with_fix_limit(FIX_STEPS)
             .run(
-                &adhoc.terms,
-                adhoc.items[0],
+                adhoc.terms(),
+                adhoc.items()[0],
                 &[],
                 &mut self.f.supply.clone(),
             )
@@ -389,7 +389,7 @@ fn violated(out: &Result<Outcome, Abort>) -> bool {
 fn analysed(w: &World, text: &str) -> Option<(Adhoc, Requirements)> {
     let items = parse_adhoc(text, Options::default()).ok().ok()?;
     let adhoc = check_adhoc(w.f.compiled(), &items, &BTreeMap::new()).ok()?;
-    if adhoc.items.len() != 1 || !adhoc.commands.is_empty() {
+    if adhoc.items().len() != 1 || !adhoc.commands().is_empty() {
         return None;
     }
     let normal = adtb_lang::norm::adhoc(w.f.compiled(), &adhoc).ok()?;

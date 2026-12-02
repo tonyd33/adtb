@@ -409,7 +409,7 @@ impl Run<'_, '_> {
                     .iter()
                     .any(|f| matches!(f.action, OnDelete::Retag(..)))
                 {
-                    let lam = it.program.retags[r];
+                    let lam = it.program.retags()[r];
                     let f = self.eval(&self.here(Arena::Program), lam, &Env::default())?;
                     let retagged = self.apply(f, u.clone())?;
                     clears
@@ -497,7 +497,7 @@ impl Interpreter<'_> {
             .with_change(change)
             .with_fix_limit(self.fix_limit);
         after.compiled = Rc::clone(&self.compiled);
-        let run = Run::new(&after, &self.program.terms, None);
+        let run = Run::new(&after, self.program.terms(), None);
         let schema = self.schema;
         let mut out = BTreeMap::new();
         let mut found = |name: String, kind: Constraint, report: BTreeSet<Value>| {
@@ -589,7 +589,7 @@ impl Interpreter<'_> {
                 found(field, Constraint::Other, report);
             }
         }
-        for (n, (var, p)) in &self.program.domains {
+        for (n, (var, p)) in self.program.domains() {
             let h = run.here(Arena::Program);
             let mut report = BTreeSet::new();
             for ((r, _), rows) in db {

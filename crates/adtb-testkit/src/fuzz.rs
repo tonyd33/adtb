@@ -143,11 +143,11 @@ impl Front {
             }
         };
         let reached = reached(norm::adhoc(&self.compiled, &adhoc).map(|_| ()));
-        if let [item] = adhoc.items.as_slice()
-            && adhoc.commands.is_empty()
-            && adhoc.temps.is_none()
+        if let [item] = adhoc.items()
+            && adhoc.commands().is_empty()
+            && adhoc.temps().is_none()
         {
-            self.registered(text, &adhoc.terms, *item);
+            self.registered(text, adhoc.terms(), *item);
         }
         reached
     }

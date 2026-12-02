@@ -360,11 +360,11 @@ impl<'a> Judge<'a> {
         else {
             return Ok(());
         };
-        let Some((var, p)) = program.domains.get(def) else {
+        let Some((var, p)) = program.domains().get(def) else {
             return Ok(());
         };
         let held = Interpreter::new(self.schema, program, db).eval(
-            &program.terms,
+            program.terms(),
             *p,
             &[(*var, value.clone())],
         );
