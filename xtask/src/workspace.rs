@@ -12,14 +12,18 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     /// Returns the workspace `cargo metadata` reports. Fails when the environment sets a variable
-    /// that changes how cargo compiles: one whose name ends in `RUSTFLAGS` or `INCREMENTAL` or
-    /// starts with `CARGO_PROFILE_`.
+    /// that changes how cargo or rustc compiles: one whose name ends in `RUSTFLAGS` or
+    /// `INCREMENTAL`, among them `CARGO_ENCODED_RUSTFLAGS` and `CARGO_TARGET_*_RUSTFLAGS`, or
+    /// starts with `CARGO_PROFILE_`, `CARGO_BUILD_` or `RUSTC`, among them `RUSTC_WRAPPER` and
+    /// `RUSTC_WORKSPACE_WRAPPER`.
     pub(crate) fn find() -> Result<Self, String> {
         for (name, _) in std::env::vars_os() {
             let name = name.to_string_lossy();
             if name.ends_with("RUSTFLAGS")
                 || name.ends_with("INCREMENTAL")
                 || name.starts_with("CARGO_PROFILE_")
+                || name.starts_with("CARGO_BUILD_")
+                || name.starts_with("RUSTC")
             {
                 return Err(format!(
                     "{name} is set; unset it to build as the dev shell does"

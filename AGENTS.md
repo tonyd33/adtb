@@ -104,8 +104,11 @@ The `xtask` crate's commands and the conformance runner:
   `cargo nextest run` or `cargo test`, the other tools and CI, which has no systemd user manager,
   run without this limit. A test is reported slow at 20 s and killed as hung at 300 s; no test
   may depend on the machine being idle. Never set `RUST_MIN_STACK` where cargo or rustc can see it: it reached rustc and crashed it. Set it only on a spawned test child.
-- `cargo xtask` refuses to run while the environment sets a variable that changes how cargo
-  compiles: one whose name ends in `RUSTFLAGS` or `INCREMENTAL` or starts with `CARGO_PROFILE_`.
+- `cargo xtask` refuses to run while the environment sets a variable that changes how cargo or
+  rustc compiles: one whose name ends in `RUSTFLAGS` or `INCREMENTAL`, among them
+  `CARGO_ENCODED_RUSTFLAGS` and `CARGO_TARGET_*_RUSTFLAGS`, or starts with `CARGO_PROFILE_`,
+  `CARGO_BUILD_` or `RUSTC`, among them `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`. The dev
+  shell's `CARGO_TARGET_*_LINKER` and a `CARGO_TARGET_DIR` pass.
   The local check and CI so build the test profile alike, incremental as the dev shell leaves it,
   and a stack margin that passes one passes the other.
 - `xtask/stack-ratio.sh TEST...`, in the dev shell: for each named test of adtb-sim's `server`
