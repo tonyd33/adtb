@@ -279,6 +279,7 @@ impl Model {
             run.begin(k, op.span);
             let mut next = model.clone();
             next.images.clear();
+            next.restructured = None;
             let renames = matches!(
                 op.kind,
                 OperatorKind::RenameType(..)
@@ -763,7 +764,6 @@ impl Model {
             Op::Split {
                 ty,
                 ctor,
-                path: _,
                 into,
                 arms,
                 clauses,

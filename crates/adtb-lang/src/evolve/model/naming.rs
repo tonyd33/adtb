@@ -22,7 +22,7 @@ pub(super) struct Naming {
     /// The copies a later operator rewrote before they were named.
     missing: Vec<Diag>,
     /// The migration's text.
-    text: std::sync::Arc<str>,
+    text: Arc<str>,
     /// Each constructor a split of the migration replaced, by name, with the names of its
     /// products.
     split: Vec<(String, Vec<String>)>,

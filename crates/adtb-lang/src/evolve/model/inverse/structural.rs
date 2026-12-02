@@ -1,6 +1,10 @@
 use super::of_op::Inverting;
 use super::*;
+use crate::evolve::carry::Structural;
+use crate::evolve::model::structural::{Fixed, Image};
+use crate::evolve::model::{cat_ctor, cat_type, fault};
 use crate::ids::{KeyKind, Owner, Space};
+use crate::schema::CtorRef;
 
 /// How a structural operator's inverse applies its operator.
 #[derive(Clone, Debug)]
@@ -71,9 +75,8 @@ impl Inverting<'_> {
     }
 
     /// Returns the `arm` clauses that put back, for each declaration an `arm` of `clauses`
-    /// names, its arms over a constructor of type `ty` named in `ctors` as `before` declares
-    /// them.
-    fn restored_arms(&self, clauses: &[ast::ArmClause], ty: &QName, ctors: &[String]) -> R<Term> {
+    /// names, its arms over a constructor of type `t` of `ctors` as `before` declares them.
+    fn restored_arms(&self, clauses: &[ast::ArmClause], t: u64, ctors: &[u64]) -> R<Term> {
         let before = self.before();
         let mut out = Term::default();
         if clauses.is_empty() {
@@ -83,12 +86,12 @@ impl Inverting<'_> {
             .schema()
             .map_err(|_| vec![Diag::new(self.op().span, "the log does not replay")])?;
         let def = schema
-            .module_named(&self.module_of(ty))
-            .and_then(|mid| schema.module(mid).types.get(&ty.name.text).copied())
+            .ids()
+            .type_of(cat_type(t))
             .ok_or_else(|| vec![Diag::new(self.op().span, "the log does not hold the type")])?;
         let cs: Vec<u32> = ctors
             .iter()
-            .filter_map(|c| schema.ty(def).ctor_index(c))
+            .filter_map(|&c| schema.ids().ctor_of(cat_ctor(c)).map(CtorRef::index))
             .collect();
         let refs = check::schema_refs(&schema);
         let mut seen = BTreeSet::new();
@@ -127,30 +130,29 @@ impl Inverting<'_> {
         Ok(out)
     }
 
-    /// Returns the text of constructor `c` of type `ty` as `before` declares it, with its field
-    /// names.
-    fn before_ctor(&self, ty: &QName, c: &str) -> R<(Term, Vec<String>)> {
-        let before = self.before();
-        let m = self.module_of(ty);
+    /// Returns the text of constructor `c` as `before` declares it, with its fields.
+    fn before_ctor(&self, c: u64) -> R<(Term, Vec<u64>)> {
+        let (before, m) = (self.before(), self.before_m());
         let missing = || {
             vec![Diag::new(
                 self.op().span,
                 "the log does not hold the constructor",
             )]
         };
-        let i = before.find("type", &m, &ty.name.text).ok_or_else(missing)?;
+        let ctor = m.ctors.get(&c).ok_or_else(missing)?;
+        let i = m.decl_at(Item::Type(ctor.ty)).ok_or_else(missing)?;
         let Some(Decl::Type(t)) = before.parsed(i) else {
             return Err(missing().into());
         };
-        let ctors = ctor_extents(&before.decls[i].text, header(&m).len(), &t);
-        let k = ctors.iter().position(|x| x.0 == c).ok_or_else(missing)?;
-        let text = self.decl_range(i, ctors[k].1.start..ctors[k].2)?;
-        let fields = decl_fields(&t)
-            .into_iter()
-            .filter(|(x, _)| *x == Some(c))
-            .map(|(_, f)| f.name.text.clone())
-            .collect();
-        Ok((text, fields))
+        let ctors = ctor_extents(
+            &before.decls[i].text,
+            header(&before.decls[i].module).len(),
+            &t,
+        );
+        let k = m.ctors_of(ctor.ty).iter().position(|&x| x == c);
+        let (_, name, end) = k.and_then(|k| ctors.get(k)).ok_or_else(missing)?;
+        let text = self.decl_range(i, name.start..*end)?;
+        Ok((text, ctor.fields.clone().unwrap_or_default()))
     }
 
     /// Returns the step applying `op`, the inverse operator, as `how` says, after dropping the
@@ -178,266 +180,202 @@ impl Inverting<'_> {
 }
 
 impl Cx<'_> {
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    pub(super) fn split_inverse(
+    /// Returns the inverse of the structural operator `at` inverts, of kind `op`, from the image
+    /// it left, with the arms of `clauses` put back.
+    pub(super) fn restructure_inverse(
         &self,
         at: &Inverting,
-        path: &ast::CtorPath,
-        into: &[ast::CtorDef],
-        arms: &[ast::Arm],
+        op: Structural,
         clauses: &[ast::ArmClause],
     ) -> R<Vec<Inverse>> {
-        let lossy = || {
-            vec![Diag::new(
-                self.span,
-                format!(
-                    "the split of `{}` routes rows by a routing that is not invertible, so it has no inverse",
-                    path.ctor.text
-                ),
-            )]
+        let Some(image) = at
+            .after_m()
+            .restructured
+            .as_deref()
+            .filter(|i| i.op() == op)
+        else {
+            return Err(Failed::Broken(fault(format!(
+                "a {} without its image",
+                op.name()
+            ))));
         };
-        let reached: BTreeSet<&str> = arms
-            .iter()
-            .filter_map(|a| match &a.body.kind {
-                ast::ExprKind::Ctor { path, ctor, .. } => {
-                    Some(ctor.as_ref().unwrap_or(&path.name).text.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        if let Some(d) = into
-            .iter()
-            .find(|d| !reached.contains(d.name.text.as_str()))
-        {
-            return self.err(format!(
-                "the split of `{}` routes no row to `{}`, so it is lossy and has no inverse",
-                path.ctor.text, d.name.text
-            ));
-        }
-        let (c_text, c_fields) = at.before_ctor(&path.ty, &path.ctor.text)?;
-        let mut inverse_arms = Term::default();
-        for a in arms {
-            let Some(ast::Pattern {
-                kind: ast::PatternKind::Ctor { payload, .. },
-                ..
-            }) = a.patterns.first()
-            else {
-                return Err(lossy().into());
-            };
-            let ast::ExprKind::Ctor {
-                path: bp,
-                ctor: bc,
-                record,
-            } = &a.body.kind
-            else {
-                return Err(lossy().into());
-            };
-            let product = bc.as_ref().unwrap_or(&bp.name).text.clone();
-            let given: Vec<(String, &Expr)> = match record {
-                Some(ast::RecordExpr::Fields(fs, _)) => {
-                    fs.iter().map(|(g, e)| (g.text.clone(), e)).collect()
-                }
-                None => Vec::new(),
-                _ => return Err(lossy().into()),
-            };
-            let mut vars: BTreeMap<String, String> = BTreeMap::new();
-            let mut fixed: BTreeMap<String, &ast::Pattern> = BTreeMap::new();
-            let mut binder = None;
-            match payload {
-                Some(ast::Payload::Record(fs)) => {
-                    for f in fs {
-                        match f.usage() {
-                            ast::FieldUse::Binds(x) => {
-                                vars.insert(f.field.text.clone(), x.text.clone());
-                            }
-                            ast::FieldUse::Fixes(p) => {
-                                fixed.insert(f.field.text.clone(), p);
-                            }
-                            ast::FieldUse::Constrains | ast::FieldUse::Ignores => {}
-                        }
-                    }
-                }
-                Some(ast::Payload::Bind(x)) => binder = Some(x.text.clone()),
-                _ => {}
+        let ty = at.type_qname(image.ty())?;
+        let mut typed = Term::from(format!("{}::", at.module_of(&ty)));
+        typed.push_name(&ty.name.text, Space::Shared, Some(image.ty()));
+        let named = image.named();
+        let (mut text, how) = match op {
+            Structural::Split => (self.split_back(at, image, typed)?, Undo::Derived),
+            Structural::Merge => (self.merge_back(at, image, typed)?, Undo::Written),
+            Structural::Nest => {
+                let (text, products) = nest_back(at, image, typed, clauses)?;
+                (text, Undo::Unnest(image.ty(), products))
             }
-            inverse_arms.push(format!("\n    | {product} r -> {} {{ ", path.ctor.text));
-            for (k, f) in c_fields.iter().enumerate() {
-                if k > 0 {
-                    inverse_arms.push(", ");
-                }
-                if let Some(v) = fixed.get(f) {
-                    inverse_arms.push(format!("{f}: "));
-                    inverse_arms.append(fixed_value(at, v)?);
-                    continue;
-                }
-                let target = given.iter().find_map(|(g, e)| match &e.kind {
-                    ast::ExprKind::Name(q) if vars.get(f) == Some(&q.name.text) => Some(g.clone()),
-                    ast::ExprKind::Field(x, ff) if ff.text == *f => match &x.kind {
-                        ast::ExprKind::Name(q) if Some(&q.name.text) == binder.as_ref() => {
-                            Some(g.clone())
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                });
-                match target {
-                    Some(g) => inverse_arms.push(format!("{f}: r.{g}")),
-                    None => return Err(lossy().into()),
-                }
-            }
-            inverse_arms.push(" }");
+            Structural::Unnest => (unnest_back(at, image, typed)?, Undo::Written),
+        };
+        if op != Structural::Nest {
+            text.append(at.restored_arms(clauses, image.ty(), named)?);
         }
-        let m = at.module_of(&path.ty);
-        let products: Vec<String> = into.iter().map(|d| d.name.text.clone()).collect();
-        let mut op = Term::from("merge constructor ");
-        op.append(type_spelled(at.before(), &m, &path.ty.name.text));
-        op.push(format!(".({}) into ", products.join(" | ")));
-        op.append(c_text);
-        op.push("\n  by match");
-        op.append(inverse_arms);
-        op.append(at.restored_arms(clauses, &path.ty, std::slice::from_ref(&path.ctor.text))?);
-        at.restructure(&path.ty, op, Undo::Derived, Vec::new())
+        let checks = if op == Structural::Split {
+            Vec::new()
+        } else {
+            self.carried_checks_back(at, image.ty(), named)?
+        };
+        let mut out = at.restructure(&ty, text, how, checks)?;
+        if matches!(op, Structural::Merge | Structural::Nest) {
+            out.push(self.placed_back(at, image.ty(), named)?);
+        }
+        Ok(out)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    pub(super) fn merge_inverse(
-        &self,
-        at: &Inverting,
-        ty: &QName,
-        sel: &CtorSel,
-        into: &ast::CtorDef,
-        arms: Option<&[ast::Arm]>,
-        clauses: &[ast::ArmClause],
-    ) -> R<Vec<Inverse>> {
-        let before = at.before();
+    /// Returns the derived merge undoing the split of `image`, without its restored arms.
+    fn split_back(&self, at: &Inverting, image: &Image, typed: Term) -> R<Term> {
+        let (before, after) = (at.before_m(), at.after_m());
+        let source = image.sources()[0];
+        let a = &before.ctors[&source].name;
         let lossy = || {
             vec![Diag::new(
                 self.span,
                 format!(
-                    "the merge into `{}` computes or drops fields, so it has no inverse",
-                    into.name.text
+                    "the split of `{a}` routes rows by a routing that is not invertible, so it has no inverse"
                 ),
             )]
         };
-        let sources: Vec<String> = sel.idents().iter().map(|x| x.text.clone()).collect();
-        let schema = before
-            .schema()
-            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let module = schema
-            .module_named(&at.module_of(ty))
-            .unwrap_or(schema::PRELUDE);
-        let wanted: BTreeSet<&str> = sources.iter().map(String::as_str).collect();
-        let fields = into.record.as_deref().unwrap_or_default();
-        let (disc, disc_def) = fields
+        let routes = image.routes();
+        let products = image.products();
+        let unrouted = |p: &&u64| !routes.iter().any(|r| r.written() == Some(**p));
+        if let Some(p) = products.iter().find(unrouted) {
+            return self.err(format!(
+                "the split of `{a}` routes no row to `{}`, so it is lossy and has no inverse",
+                after.ctors[p].name
+            ));
+        }
+        let (text, fields) = at.before_ctor(source)?;
+        let mut arms = Term::default();
+        for r in routes {
+            let p = r.alone().ok_or_else(lossy)?;
+            arms.push(format!("\n    | {} r -> {a} {{ ", after.ctors[&p].name));
+            for (k, f) in fields.iter().enumerate() {
+                let name = &before.fields[f].name;
+                if k > 0 {
+                    arms.push(", ");
+                }
+                if let Some(v) = r.fixed(*f) {
+                    arms.push(format!("{name}: "));
+                    arms.append(fixed_text(at, v)?);
+                    continue;
+                }
+                let g = r.carries(*f).ok_or_else(lossy)?;
+                arms.push(format!("{name}: r.{}", after.fields[&g].name));
+            }
+            arms.push(" }");
+        }
+        let names: Vec<&str> = products
             .iter()
-            .find_map(|f| match &f.ty.kind {
-                ast::TypeKind::Named {
-                    name,
-                    sel: None,
-                    args,
-                } if args.is_empty() => match schema.lookup_type(module, name) {
-                    Ok(schema::TypeName::Decl(d)) => {
-                        let st = schema.ty(d);
-                        let named: BTreeSet<&str> =
-                            st.ctors().iter().map(|c| c.name.as_str()).collect();
-                        (st.ctors().iter().all(|c| c.fields.is_empty()) && named == wanted)
-                            .then(|| (f.name.text.clone(), d))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            })
-            .ok_or_else(lossy)?;
-        let m_fields: Vec<String> = fields
-            .iter()
-            .map(|f| f.name.text.clone())
-            .filter(|f| *f != disc)
+            .map(|p| after.ctors[p].name.as_str())
             .collect();
-        let mut out_arms = Term::default();
+        let mut op = Term::from("merge constructor ");
+        op.append(typed);
+        op.push(format!(".({}) into ", names.join(" | ")));
+        op.append(text);
+        op.push("\n  by match");
+        op.append(arms);
+        Ok(op)
+    }
+
+    /// Returns the split undoing the merge of `image`, without its restored arms.
+    fn merge_back(&self, at: &Inverting, image: &Image, typed: Term) -> R<Term> {
+        let (before, after) = (at.before_m(), at.after_m());
+        let c = image.products()[0];
+        let m = &after.ctors[&c].name;
+        let lossy = || {
+            vec![Diag::new(
+                self.span,
+                format!("the merge into `{m}` computes or drops fields, so it has no inverse"),
+            )]
+        };
+        let (disc, _) = image.tag().ok_or_else(lossy)?;
+        let others: Vec<&str> = (after.ctors[&c].fields.iter().flatten())
+            .filter(|&&g| g != disc)
+            .map(|g| after.fields[g].name.as_str())
+            .collect();
+        let mut arms = Term::default();
         let mut products = Term::default();
-        for (k, src) in sources.iter().enumerate() {
-            let (text, src_fields) = at.before_ctor(ty, src)?;
+        for (k, &s) in image.named().iter().enumerate() {
+            let (text, fields) = at.before_ctor(s)?;
             if k > 0 {
                 products.push(" | ");
             }
             products.append(text);
             let mut given = Vec::new();
-            for f in &src_fields {
-                let g = match arms {
-                    None => m_fields.contains(f).then(|| f.clone()),
-                    Some(arms) => routed_from(arms, src, f),
-                };
-                match g {
-                    Some(g) => given.push(format!("{f}: {g}")),
-                    None => return Err(lossy().into()),
-                }
+            for f in &fields {
+                let mut from = image.routes().iter().filter(|r| r.source() == s);
+                let g = from
+                    .find_map(|r| r.alone().and(r.carries(*f)))
+                    .ok_or_else(lossy)?;
+                given.push(format!(
+                    "{}: {}",
+                    before.fields[f].name, after.fields[&g].name
+                ));
             }
-            let value = schema
-                .ty(disc_def)
-                .ctor_named(src)
-                .and_then(|c| schema.ids().ctor_id(c))
-                .map(CatCtorId::raw);
-            out_arms.push(format!("\n    | {} {{ {disc}: ", into.name.text));
-            out_arms.push_name(src, Space::Shared, value);
-            for f in &m_fields {
-                out_arms.push(format!(", {f}"));
+            arms.push(format!("\n    | {m} {{ {}: ", after.fields[&disc].name));
+            arms.append(image.tag_of(s).ok_or_else(lossy)?.clone());
+            for f in &others {
+                arms.push(format!(", {f}"));
             }
-            out_arms.push(format!(" }} -> {src} {{ {} }}", given.join(", ")));
+            arms.push(format!(
+                " }} -> {} {{ {} }}",
+                before.ctors[&s].name,
+                given.join(", ")
+            ));
         }
-        let m = at.module_of(ty);
         let mut op = Term::from("split constructor ");
-        op.append(type_spelled(before, &m, &ty.name.text));
-        op.push(format!(".{} into ", into.name.text));
+        op.append(typed);
+        op.push(format!(".{m} into "));
         op.append(products);
         op.push("\n  by match");
-        op.append(out_arms);
-        op.append(at.restored_arms(clauses, ty, &sources)?);
-        let checks = self.carried_checks_back(at, &schema, ty, &sources)?;
-        let mut out = at.restructure(ty, op, Undo::Written, checks)?;
-        out.push(self.placed_back(at, ty, &sources)?);
-        Ok(out)
+        op.append(arms);
+        Ok(op)
     }
 
-    /// Returns the step that puts constructors `ctors` of type `ty` back each at its place in
-    /// the source before the operator.
-    fn placed_back(&self, at: &Inverting, ty: &QName, ctors: &[String]) -> R<Inverse> {
+    /// Returns the step that puts constructors `ctors` of type `t` back each at its place in the
+    /// source before the operator.
+    fn placed_back(&self, at: &Inverting, t: u64, ctors: &[u64]) -> R<Inverse> {
         let schema = at
             .before()
             .schema()
             .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let def = self.type_id(&schema, ty)?;
-        let td = schema.ty(def);
         let ids = schema.ids();
         let missing = || vec![Diag::new(self.span, "the log does not hold the type")];
+        let def = ids.type_of(cat_type(t)).ok_or_else(missing)?;
         Ok(Inverse::PlaceCtors {
-            ty: ids.type_id(def).ok_or_else(missing)?.raw(),
-            order: td
-                .ctor_refs()
+            ty: t,
+            order: (schema.ty(def).ctor_refs())
                 .filter_map(|c| ids.ctor_id(c))
                 .map(CatCtorId::raw)
                 .collect(),
-            placed: ctors
-                .iter()
-                .filter_map(|c| td.ctor_named(c).and_then(|c| ids.ctor_id(c)))
-                .map(CatCtorId::raw)
+            placed: (ctors.iter())
+                .filter(|&&c| ids.ctor_of(cat_ctor(c)).is_some())
+                .copied()
                 .collect(),
             of: at.of(),
         })
     }
 
-    /// Returns each check over some of `sources` of type `ty`, by id, with its text in the source
-    /// before the operator, whose schema is `schema`.
-    fn carried_checks_back(
-        &self,
-        at: &Inverting,
-        schema: &Schema,
-        ty: &QName,
-        sources: &[String],
-    ) -> R<Vec<(u64, Term)>> {
-        let def = self.type_id(schema, ty)?;
-        let td = schema.ty(def);
-        let src_ix: Vec<u32> = sources.iter().filter_map(|s| td.ctor_index(s)).collect();
-        let rels: Vec<RelId> = Self::relations_of(schema, def)
+    /// Returns each check over some of constructors `sources` of type `t`, by id, with its text
+    /// in the source before the operator.
+    fn carried_checks_back(&self, at: &Inverting, t: u64, sources: &[u64]) -> R<Vec<(u64, Term)>> {
+        let schema = at
+            .before()
+            .schema()
+            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
+        let ids = schema.ids();
+        let Some(def) = ids.type_of(cat_type(t)) else {
+            return self.err("the log does not hold the type");
+        };
+        let src_ix: Vec<u32> = (sources.iter())
+            .filter_map(|&c| ids.ctor_of(cat_ctor(c)).map(CtorRef::index))
+            .collect();
+        let rels: Vec<RelId> = Self::relations_of(&schema, def)
             .into_iter()
             .map(|(r, _, _)| r)
             .collect();
@@ -451,112 +389,12 @@ impl Cx<'_> {
             if !over {
                 continue;
             }
-            let Some(id) = schema.ids().check_id(k) else {
+            let Some(id) = ids.check_id(k) else {
                 return self.err("the log does not hold the check the operator rewrites");
             };
             out.push((id.raw(), at.decl(chk.file.0 as usize)?));
         }
         Ok(out)
-    }
-
-    pub(super) fn nest_inverse(
-        &self,
-        at: &Inverting,
-        ty: &QName,
-        sel: &CtorSel,
-        into: &ast::CtorDef,
-        clauses: &[ast::ArmClause],
-    ) -> R<Vec<Inverse>> {
-        let (before, after) = (at.before(), at.after());
-        let m = at.module_of(ty);
-        let t = &ty.name.text;
-        let missing = || {
-            vec![Diag::new(
-                self.span,
-                "the log does not hold the constructor",
-            )]
-        };
-        let schema = after
-            .schema()
-            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let td = schema.ty(self.type_id(&schema, ty)?);
-        let Some(Ty::Data { def: inner, .. }) = td
-            .ctor_named(&into.name.text)
-            .and_then(|c| td.ctor_def(c).fields.first())
-            .map(|f| &f.ty)
-        else {
-            return Err(missing().into());
-        };
-        let names: Vec<String> = sel.idents().iter().map(|x| x.text.clone()).collect();
-        let mut arms = at.restored_arms(clauses, ty, &names)?;
-        let mut products = Vec::new();
-        for c in &names {
-            let product = schema
-                .ty(*inner)
-                .ctor_named(c)
-                .and_then(|p| schema.ids().ctor_id(p))
-                .ok_or_else(missing)?;
-            let was = before.ctor_key_id(&m, t, c).ok_or_else(missing)?;
-            arms = arms.aliased(Space::Shared, was, product.raw());
-            products.push((product.raw(), c.clone()));
-        }
-        let ty_id = before
-            .ids
-            .get(&ObjectKey::named(
-                KeyKind::Type,
-                Owner::Module(m.clone()),
-                t,
-            ))
-            .copied()
-            .ok_or_else(missing)?;
-        let mut op = Term::from("unnest constructor ");
-        op.append(type_spelled(before, &m, t));
-        op.push(format!(".{}", into.name.text));
-        op.append(arms);
-        let was = before
-            .schema()
-            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let checks = self.carried_checks_back(at, &was, ty, &names)?;
-        let mut out = at.restructure(ty, op, Undo::Unnest(ty_id, products), checks)?;
-        out.push(self.placed_back(at, ty, &names)?);
-        Ok(out)
-    }
-
-    pub(super) fn unnest_inverse(
-        &self,
-        at: &Inverting,
-        path: &ast::CtorPath,
-        clauses: &[ast::ArmClause],
-    ) -> R<Vec<Inverse>> {
-        let before = at.before();
-        let (ctext, _) = at.before_ctor(&path.ty, &path.ctor.text)?;
-        let schema = before
-            .schema()
-            .map_err(|_| vec![Diag::new(self.span, "the log does not replay")])?;
-        let td = schema.ty(self.type_id(&schema, &path.ty)?);
-        let products: Vec<String> = td
-            .ctor_index(&path.ctor.text)
-            .and_then(|c| match &td.ctors()[c as usize].fields.first()?.ty {
-                Ty::Data { def: sd, .. } => Some(
-                    schema
-                        .ty(*sd)
-                        .ctors()
-                        .iter()
-                        .map(|x| x.name.clone())
-                        .collect(),
-                ),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let m = at.module_of(&path.ty);
-        let mut op = Term::from("nest constructor ");
-        op.append(type_spelled(before, &m, &path.ty.name.text));
-        op.push(format!(".({}) into ", products.join(" | ")));
-        op.append(ctext);
-        let source = std::slice::from_ref(&path.ctor.text);
-        op.append(at.restored_arms(clauses, &path.ty, source)?);
-        let checks = self.carried_checks_back(at, &schema, &path.ty, source)?;
-        at.restructure(&path.ty, op, Undo::Written, checks)
     }
 
     /// Returns the inverse of `move field path to to`, moving a field of constructor `path.ctor`
@@ -874,97 +712,61 @@ fn over(schema: &Schema, ty: &Ty, def: TypeId) -> bool {
     }
 }
 
-/// Returns the expression of the one value pattern `p` matches.
-///
-/// Preconditions: `p` is a pattern a field subpattern fixes its field to.
-fn fixed_value(at: &Inverting, p: &ast::Pattern) -> R<Term> {
-    match &p.kind {
-        ast::PatternKind::Lit { .. } => at.op_text(p.span.range()),
-        ast::PatternKind::Ctor {
-            path,
-            ctor,
-            payload,
-        } => {
-            let end = ctor.as_ref().map_or(path.span().end, |c| c.span.end);
-            let mut out = at.op_text(path.span().start as usize..end as usize)?;
-            if let Some(ast::Payload::Record(fs)) = payload {
-                out.push(" {");
-                for (k, f) in fs.iter().enumerate() {
-                    let ast::FieldUse::Fixes(v) = f.usage() else {
-                        unreachable!("a fixed constructor pattern fixes each of its fields");
-                    };
-                    out.push(format!(
-                        "{} {}: ",
-                        if k > 0 { "," } else { "" },
-                        f.field.text
-                    ));
-                    out.append(fixed_value(at, v)?);
-                }
-                out.push(" }");
-            }
-            Ok(out)
-        }
-        _ => unreachable!("a pattern that fixes a field is a literal or a constructor"),
+/// Returns the unnest undoing the nest of `image`, with the arms of `clauses` put back, and each
+/// value constructor it brings up with the name of the source it was.
+fn nest_back(
+    at: &Inverting,
+    image: &Image,
+    typed: Term,
+    clauses: &[ast::ArmClause],
+) -> R<(Term, Vec<(u64, String)>)> {
+    let (before, after) = (at.before_m(), at.after_m());
+    let mut arms = at.restored_arms(clauses, image.ty(), image.named())?;
+    let mut products = Vec::new();
+    for &s in image.named() {
+        let Some(v) = image.held(s) else {
+            return Err(vec![Diag::new(
+                at.op().span,
+                "the log does not hold the constructor",
+            )]
+            .into());
+        };
+        arms = arms.aliased(Space::Shared, s, v);
+        products.push((v, before.ctors[&s].name.clone()));
     }
+    let mut op = Term::from("unnest constructor ");
+    op.append(typed);
+    op.push(format!(".{}", after.ctors[&image.products()[0]].name));
+    op.append(arms);
+    Ok((op, products))
 }
 
-/// Returns the field of the merged constructor that the routing `arms` gives field `f` of source
-/// constructor `src`, when an arm carries it whole.
-fn routed_from(arms: &[ast::Arm], src: &str, f: &str) -> Option<String> {
-    arms.iter().find_map(|a| {
-        let Some(ast::Pattern {
-            kind:
-                ast::PatternKind::Ctor {
-                    path,
-                    ctor,
-                    payload,
-                },
-            ..
-        }) = a.patterns.first()
-        else {
-            return None;
-        };
-        if ctor.as_ref().unwrap_or(&path.name).text != *src {
-            return None;
+/// Returns the nest undoing the unnest of `image`, without its restored arms.
+fn unnest_back(at: &Inverting, image: &Image, typed: Term) -> R<Term> {
+    let after = at.after_m();
+    let (text, _) = at.before_ctor(image.sources()[0])?;
+    let names: Vec<&str> = (image.products().iter())
+        .map(|p| after.ctors[p].name.as_str())
+        .collect();
+    let mut op = Term::from("nest constructor ");
+    op.append(typed);
+    op.push(format!(".({}) into ", names.join(" | ")));
+    op.append(text);
+    Ok(op)
+}
+
+/// Returns the text of value `v`, which a routing pattern fixes a field to.
+fn fixed_text(at: &Inverting, v: &Fixed) -> R<Term> {
+    let mut out = at.op_text(v.at().range())?;
+    if let Some(fs) = v.fields() {
+        out.push(" {");
+        for (k, (f, x)) in fs.iter().enumerate() {
+            out.push(format!("{} {f}: ", if k > 0 { "," } else { "" }));
+            out.append(fixed_text(at, x)?);
         }
-        let binder = match payload {
-            Some(ast::Payload::Bind(x)) => Some(x.text.clone()),
-            _ => None,
-        };
-        let bound: BTreeMap<String, String> = match payload {
-            Some(ast::Payload::Record(fs)) => fs
-                .iter()
-                .filter_map(|p| match &p.pattern {
-                    None => Some((p.field.text.clone(), p.field.text.clone())),
-                    Some(ast::Pattern {
-                        kind: ast::PatternKind::Bind(x),
-                        ..
-                    }) => Some((x.text.clone(), p.field.text.clone())),
-                    _ => None,
-                })
-                .collect(),
-            _ => BTreeMap::new(),
-        };
-        let ast::ExprKind::Ctor {
-            record: Some(ast::RecordExpr::Fields(fs, _)),
-            ..
-        } = &a.body.kind
-        else {
-            return None;
-        };
-        fs.iter().find_map(|(g, e)| match &e.kind {
-            ast::ExprKind::Field(x, ff) if ff.text == *f => match &x.kind {
-                ast::ExprKind::Name(q) if Some(&q.name.text) == binder.as_ref() => {
-                    Some(g.text.clone())
-                }
-                _ => None,
-            },
-            ast::ExprKind::Name(q) if bound.get(&q.name.text).map(String::as_str) == Some(f) => {
-                Some(g.text.clone())
-            }
-            _ => None,
-        })
-    })
+        out.push(" }");
+    }
+    Ok(out)
 }
 
 /// Arms of a constructor an inverse puts back in a match of a constraint: the constraint's id,

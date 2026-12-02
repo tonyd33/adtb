@@ -271,7 +271,13 @@ impl Model {
             .iter()
             .map(|d| self.new_ctor(run, t, &d.name.text, d.record.as_deref()))
             .collect();
-        let image = self.routed_image((Structural::Split, t), (&[c], &made), arms, Vec::new());
+        let image = self.routed_image(
+            (Structural::Split, t),
+            (&[c], &made),
+            &[c],
+            arms,
+            Vec::new(),
+        );
         self.defaults_image(&built, &image, "the split")?;
         self.reselect_products(run, t, &[c], &made)?;
         let plan = self.carry_plan(run, &built, Structural::Split, t, (&[c], &made));
@@ -371,6 +377,7 @@ impl Model {
         .collect();
         self.settle_ids(run);
         self.carry_grants(plan, &image, &decided);
+        self.restructured = Some(Arc::new(image));
         Ok((
             Resolved::Split {
                 ctor: c,

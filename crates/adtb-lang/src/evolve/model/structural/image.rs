@@ -4,8 +4,10 @@ use crate::evolve::ctor::arm_branches;
 use crate::evolve::model::op::{Res, broken, refuse};
 use crate::evolve::model::*;
 use crate::schema::{FieldDef, TypeDef};
+use crate::span::Span;
 
 /// What a structural operator replaces and makes in one type, by catalog id.
+#[derive(Debug)]
 pub(in crate::evolve::model) struct Image {
     op: Structural,
     ty: u64,
@@ -17,15 +19,124 @@ pub(in crate::evolve::model) struct Image {
     tags: Vec<Tag>,
     /// The source fields the routes read whole to choose a row's product.
     read: Vec<u64>,
+    /// The sources in the order the operator names them.
+    named: Vec<u64>,
 }
 
 /// Rows of `source` that one branch of a routing arm sends on.
-struct Route {
+#[derive(Debug)]
+pub(in crate::evolve::model) struct Route {
     source: u64,
     /// The product the branch writes out, `None` for a body that writes out no one product.
     product: Option<u64>,
     /// Each source path the branch gives whole to a product path, in the order it gives them.
     carried: Vec<(Path, Path)>,
+    /// Each source field the arm's pattern fixes, with the value it fixes it to.
+    fixed: Vec<(u64, Fixed)>,
+    /// The product the arm's body writes as one constructor in any record form, `None` for a
+    /// conditional or any other body.
+    written: Option<u64>,
+    /// Whether the arm's pattern is a constructor pattern.
+    by_ctor: bool,
+    /// The value constructor of the nesting field holding the source's rows: the one a nest
+    /// wraps them in, or the one an unnest takes them from.
+    held: Option<u64>,
+}
+
+/// A value a routing pattern fixes a field to: the span of its literal or constructor, and, for
+/// a constructor pattern with a record, each field it fixes in turn, by name as written.
+#[derive(Debug)]
+pub(in crate::evolve::model) struct Fixed {
+    at: Span,
+    fields: Option<Vec<(String, Fixed)>>,
+}
+
+impl Fixed {
+    /// Returns the value pattern `p` fixes, when it fixes one.
+    fn of(p: &ast::Pattern) -> Option<Fixed> {
+        match &p.kind {
+            ast::PatternKind::Lit { .. } => Some(Fixed {
+                at: p.span,
+                fields: None,
+            }),
+            ast::PatternKind::Ctor {
+                path,
+                ctor,
+                payload,
+            } => {
+                let end = ctor.as_ref().map_or(path.span().end, |c| c.span.end);
+                let fixes = |f: &ast::FieldPat| match f.usage() {
+                    ast::FieldUse::Fixes(v) => Some((f.field.text.clone(), Fixed::of(v)?)),
+                    _ => None,
+                };
+                let fields = match payload {
+                    Some(ast::Payload::Record(fs)) => {
+                        Some(fs.iter().map(fixes).collect::<Option<_>>()?)
+                    }
+                    _ => None,
+                };
+                Some(Fixed {
+                    at: Span {
+                        start: path.span().start,
+                        end,
+                    },
+                    fields,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the span of the literal or constructor.
+    pub(in crate::evolve::model) fn at(&self) -> Span {
+        self.at
+    }
+
+    /// Returns each field a constructor pattern with a record fixes, by name as written, with
+    /// its value.
+    pub(in crate::evolve::model) fn fields(&self) -> Option<&[(String, Fixed)]> {
+        self.fields.as_deref()
+    }
+}
+
+impl Route {
+    fn new(source: u64, product: Option<u64>, carried: Vec<(Path, Path)>) -> Route {
+        Route {
+            source,
+            product,
+            carried,
+            fixed: Vec::new(),
+            written: product,
+            by_ctor: true,
+            held: None,
+        }
+    }
+
+    pub(in crate::evolve::model) fn source(&self) -> u64 {
+        self.source
+    }
+
+    pub(in crate::evolve::model) fn written(&self) -> Option<u64> {
+        self.written
+    }
+
+    /// Returns the product this route alone writes out when an inverse can read it back: its arm
+    /// matches a constructor and its body writes out that product, giving its fields or none.
+    pub(in crate::evolve::model) fn alone(&self) -> Option<u64> {
+        self.product
+            .filter(|p| self.by_ctor && self.written == Some(*p))
+    }
+
+    /// Returns the value the route's pattern fixes source field `f` to.
+    pub(in crate::evolve::model) fn fixed(&self, f: u64) -> Option<&Fixed> {
+        self.fixed.iter().find(|x| x.0 == f).map(|x| &x.1)
+    }
+
+    /// Returns the product field the route gives source field `f` whole.
+    pub(in crate::evolve::model) fn carries(&self, f: u64) -> Option<u64> {
+        let whole = |(from, to): &&(Path, Path)| *from == Path::whole(f) && to.inner.is_none();
+        self.carried.iter().find(whole).map(|(_, to)| to.field)
+    }
 }
 
 /// A source, a product field that tells the sources apart, and the value the source's rows give
@@ -33,7 +144,7 @@ struct Route {
 pub(super) type Tag = (u64, u64, Term);
 
 /// A field, and within its value one field of a value constructor.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Path {
     field: u64,
     inner: Option<(u64, u64)>,
@@ -81,6 +192,30 @@ impl Image {
 
     pub(in crate::evolve::model) fn products(&self) -> &[u64] {
         &self.products
+    }
+
+    pub(in crate::evolve::model) fn routes(&self) -> &[Route] {
+        &self.routes
+    }
+
+    /// Returns the sources in the order the operator names them.
+    pub(in crate::evolve::model) fn named(&self) -> &[u64] {
+        &self.named
+    }
+
+    /// Returns the value constructor of the nesting field holding the rows of `source`.
+    pub(in crate::evolve::model) fn held(&self, source: u64) -> Option<u64> {
+        self.routes.iter().find(|r| r.source == source)?.held
+    }
+
+    /// Returns the value the rows of `source` give the one product field that tells the sources
+    /// apart.
+    pub(in crate::evolve::model) fn tag_of(&self, source: u64) -> Option<&Term> {
+        let (f, _) = self.tag()?;
+        self.tags
+            .iter()
+            .find(|x| x.0 == source && x.1 == f)
+            .map(|x| &x.2)
     }
 
     /// Returns the product fields that tell the sources apart, in the order a unique keyed by
@@ -175,7 +310,7 @@ impl Image {
     /// Returns the one product field that tells the sources apart and the value each source's
     /// rows give it, in source order; `None` unless one field tells them apart and each source
     /// gives it a value.
-    pub(super) fn tag(&self) -> Option<(u64, Vec<&Term>)> {
+    pub(in crate::evolve::model) fn tag(&self) -> Option<(u64, Vec<&Term>)> {
         let &[f] = self.told().as_slice() else {
             return None;
         };
@@ -218,22 +353,30 @@ impl Model {
         out
     }
 
-    /// Returns the image of operator `op` replacing `sources` of type `t` with `products`, routed
-    /// by `arms`, its products told apart by `tags`.
+    /// Returns the image of operator `op` replacing `sources` of type `t`, named in the order of
+    /// `named`, with `products`, routed by `arms`, its products told apart by `tags`.
     pub(super) fn routed_image(
         &self,
         (op, t): (Structural, u64),
         (sources, products): (&[u64], &[u64]),
+        named: &[u64],
         arms: &[ast::Arm],
         tags: Vec<Tag>,
     ) -> Image {
         let mut routes = Vec::new();
         let mut guarded = false;
+        let product_named = |n: &str| products.iter().copied().find(|p| self.ctors[p].name == n);
         for a in arms {
             let (from, branches) = arm_branches(a);
             guarded |= a.guard.is_some()
                 || branches.len() > 1
                 || branches.iter().any(|(to, _)| to.is_none());
+            let written = match &a.body.kind {
+                ast::ExprKind::Ctor { path, ctor, .. } => {
+                    product_named(&ctor.as_ref().unwrap_or(&path.name).text)
+                }
+                _ => None,
+            };
             let froms = sources
                 .iter()
                 .filter(|s| from.as_ref().is_none_or(|n| self.ctors[s].name == *n));
@@ -241,10 +384,7 @@ impl Model {
                 let source_field =
                     |n: &str| self.field_of(t, Some(s), n).or(self.field_of(t, None, n));
                 for (to, given) in &branches {
-                    let product = products
-                        .iter()
-                        .copied()
-                        .find(|p| Some(&self.ctors[p].name) == to.as_ref());
+                    let product = to.as_deref().and_then(product_named);
                     if to.is_some() && product.is_none() {
                         continue;
                     }
@@ -256,11 +396,11 @@ impl Model {
                             Some((Path::whole(from), Path::whole(to)))
                         })
                         .collect();
-                    routes.push(Route {
-                        source: s,
-                        product,
-                        carried,
-                    });
+                    let mut route = Route::new(s, product, carried);
+                    route.written = written;
+                    route.by_ctor = from.is_some();
+                    route.fixed = fixed_fields(a, &source_field);
+                    routes.push(route);
                 }
             }
         }
@@ -279,17 +419,19 @@ impl Model {
             routes,
             tags,
             read,
+            named: named.to_vec(),
         }
     }
 
-    /// Returns the image of a merge without routing of `sources` of type `t` into `c`, whose
-    /// fields `mfields` gives, told apart by `tags`: each source field given whole to the field of
-    /// `c` of its name. Refuse a field of a source or of `c` with no counterpart of its name and
-    /// type, as `td`, the type before the merge, declares the sources.
+    /// Returns the image of a merge without routing of `sources` of type `t`, named in the order
+    /// of `named`, into `c`, whose fields `mfields` gives, told apart by `tags`: each source field
+    /// given whole to the field of `c` of its name. Refuse a field of a source or of `c` with no
+    /// counterpart of its name and type, as `td`, the type before the merge, declares the sources.
     pub(super) fn by_name_image(
         &self,
         (t, td): (u64, &TypeDef),
         (sources, c): (&[u64], u64),
+        named: &[u64],
         mfields: &[FieldDef],
         tags: Vec<Tag>,
     ) -> Res<Image> {
@@ -329,11 +471,7 @@ impl Model {
                     ));
                 }
             }
-            routes.push(Route {
-                source: s,
-                product: Some(c),
-                carried,
-            });
+            routes.push(Route::new(s, Some(c), carried));
         }
         Ok(Image {
             op: Structural::Merge,
@@ -343,13 +481,20 @@ impl Model {
             routes,
             tags,
             read: Vec::new(),
+            named: named.to_vec(),
         })
     }
 
-    /// Returns the image of a nest of `sources` of type `t` into `c`, whose one field holds the
-    /// sum `inner`: each source's row to the value constructor of `inner` of its name, each field
-    /// whole to that constructor's field of its name.
-    pub(super) fn nest_image(&self, t: u64, (sources, c): (&[u64], u64), inner: u64) -> Res<Image> {
+    /// Returns the image of a nest of `sources` of type `t`, named in the order of `named`, into
+    /// `c`, whose one field holds the sum `inner`: each source's row to the value constructor of
+    /// `inner` of its name, each field whole to that constructor's field of its name.
+    pub(super) fn nest_image(
+        &self,
+        t: u64,
+        (sources, c): (&[u64], u64),
+        named: &[u64],
+        inner: u64,
+    ) -> Res<Image> {
         let Some(&[field]) = self.ctors[&c].fields.as_deref() else {
             return broken("a nesting constructor without one field");
         };
@@ -365,11 +510,9 @@ impl Model {
                 };
                 carried.push((Path::whole(f), Path::within(field, v, g)));
             }
-            routes.push(Route {
-                source: s,
-                product: Some(c),
-                carried,
-            });
+            let mut route = Route::new(s, Some(c), carried);
+            route.held = Some(v);
+            routes.push(route);
         }
         Ok(Image {
             op: Structural::Nest,
@@ -379,6 +522,7 @@ impl Model {
             routes,
             tags: Vec::new(),
             read: Vec::new(),
+            named: named.to_vec(),
         })
     }
 
@@ -399,11 +543,9 @@ impl Model {
             let carried = (self.ctors[&v].fields.iter().flatten().zip(own))
                 .map(|(&g, &f)| (Path::within(field, v, g), Path::whole(f)))
                 .collect();
-            routes.push(Route {
-                source: c,
-                product: Some(p),
-                carried,
-            });
+            let mut route = Route::new(c, Some(p), carried);
+            route.held = Some(v);
+            routes.push(route);
         }
         Ok(Image {
             op: Structural::Unnest,
@@ -413,6 +555,28 @@ impl Model {
             routes,
             tags: Vec::new(),
             read: vec![field],
+            named: vec![c],
         })
     }
+}
+
+/// Returns each field of the source that the pattern of routing arm `a` fixes, by
+/// `source_field`, with the value it fixes it to.
+fn fixed_fields(a: &ast::Arm, source_field: &dyn Fn(&str) -> Option<u64>) -> Vec<(u64, Fixed)> {
+    let Some(ast::Pattern {
+        kind:
+            ast::PatternKind::Ctor {
+                payload: Some(ast::Payload::Record(fs)),
+                ..
+            },
+        ..
+    }) = a.patterns.first()
+    else {
+        return Vec::new();
+    };
+    let fixes = |f: &ast::FieldPat| match f.usage() {
+        ast::FieldUse::Fixes(v) => Some((source_field(&f.field.text)?, Fixed::of(v)?)),
+        _ => None,
+    };
+    fs.iter().filter_map(fixes).collect()
 }

@@ -176,7 +176,10 @@ impl Model {
         self.paths_image(t, &sources, "the nest")?;
         let stages = self.restated(&built, t, &sources, true)?;
         let c = self.new_ctor(run, t, &n, Some(fields));
-        let image = self.nest_image(t, (&sources, c), sum)?;
+        let named: Vec<u64> = (sel.idents().iter())
+            .filter_map(|x| self.ctor_named(t, &x.text))
+            .collect();
+        let image = self.nest_image(t, (&sources, c), &named, sum)?;
         self.defaults_image(&built, &image, "the nest")?;
         let plan = self.carry_plan(run, &built, Structural::Nest, t, (&sources, &[c]));
         let mut edits = self.carried_checks(run, &built, &image)?;
@@ -196,12 +199,7 @@ impl Model {
             into: cat_ctor(c),
             from: tags,
         }];
-        let members: Vec<Clause> = sel
-            .idents()
-            .iter()
-            .filter_map(|x| self.ctor_named(t, &x.text))
-            .map(|ctor| Clause::Member { ctor })
-            .collect();
+        let members: Vec<Clause> = named.iter().map(|&ctor| Clause::Member { ctor }).collect();
         let before = self.clone();
         self.edit_decls(edits)?;
         let (rels, _) = self.rewrite_clauses(rewrite);
@@ -223,6 +221,7 @@ impl Model {
         };
         self.settle_ids(run);
         self.carry_grants(plan, &image, &[]);
+        self.restructured = Some(Arc::new(image));
         Ok((Resolved::Nest { ctor: c, decl }, clauses, Ok(maps)))
     }
 
@@ -333,6 +332,7 @@ impl Model {
         let clauses = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)?;
         self.settle_ids(run);
         self.carry_grants(plan, &image, &[]);
+        self.restructured = Some(Arc::new(image));
         Ok((
             Resolved::Unnest { ctor: c },
             clauses,

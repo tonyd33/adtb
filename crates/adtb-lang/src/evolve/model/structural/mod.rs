@@ -5,7 +5,7 @@ mod merge;
 mod nest;
 mod split;
 
-pub(super) use image::Image;
+pub(super) use image::{Fixed, Image};
 
 use super::indexes::Part;
 use super::op::{Res, refuse, refuse_at};

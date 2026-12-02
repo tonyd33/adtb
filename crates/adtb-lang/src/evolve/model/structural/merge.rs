@@ -157,9 +157,15 @@ impl Model {
             }
             (None, a) => self.fixed_tags(run.text(), a.unwrap_or_default(), t, (&sources, c)),
         };
+        let named: Vec<u64> = (sel.idents().iter())
+            .filter_map(|x| self.ctor_named(t, &x.text))
+            .collect();
         let image = match arms {
-            Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), a, tags),
-            None => self.by_name_image((t, schema.ty(def)), (&sources, c), &mfields, tags)?,
+            Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), &named, a, tags),
+            None => {
+                let td = schema.ty(def);
+                self.by_name_image((t, td), (&sources, c), &named, &mfields, tags)?
+            }
         };
         let stages = self.restated(&built, t, &sources, true)?;
         self.defaults_image(&built, &image, "the merge")?;
@@ -184,12 +190,7 @@ impl Model {
             Some(a) => Some(self.routing(run, &built, (t, &sources, &[c]), (a, given), true)?),
             None => None,
         };
-        let members: Vec<Clause> = sel
-            .idents()
-            .iter()
-            .filter_map(|x| self.ctor_named(t, &x.text))
-            .map(|ctor| Clause::Member { ctor })
-            .collect();
+        let members: Vec<Clause> = named.iter().map(|&ctor| Clause::Member { ctor }).collect();
         let before = self.clone();
         self.edit_decls(edits)?;
         let (rels, _) = self.rewrite_clauses(rewrite);
@@ -209,6 +210,7 @@ impl Model {
         };
         self.settle_ids(run);
         self.carry_grants(plan, &image, &[]);
+        self.restructured = Some(Arc::new(image));
         let map = merged.map(|(discriminator, rows)| RowMap::Merge {
             def,
             into: cat_ctor(c),

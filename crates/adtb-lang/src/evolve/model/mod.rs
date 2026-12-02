@@ -2,6 +2,7 @@
 //! functions of that model.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{LogGrant, Source, State};
 use crate::ast::{self, MigrationFile, OperatorKind};
@@ -104,6 +105,8 @@ pub(super) struct Model {
     /// Each unique and index the operator being applied gave a new id as the image of others,
     /// with their ids.
     images: BTreeMap<u64, Vec<u64>>,
+    /// The image of the structural operator being applied, which its inverse inverts.
+    restructured: Option<Arc<structural::Image>>,
     /// The log as the source the model was lifted from holds it, with the source before each
     /// migration.
     logged: Vec<super::Logged>,

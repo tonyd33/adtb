@@ -1,6 +1,7 @@
 use std::cell::OnceCell;
 
 use super::*;
+use crate::evolve::carry::Structural;
 
 /// The names of a migration's text, each operand naming an object tied to its id, computed once.
 pub(super) type Spelling = OnceCell<Replaying<Names>>;
@@ -574,13 +575,7 @@ impl Cx<'_> {
             | Op::DropComputed { relation, field } => self.computed_inverse(at, *relation, field),
             Op::AddConstructor { ty, .. } => self.added_ctor_inverse(&at, *ty),
             Op::RemoveConstructor { ty, ctor } => self.removed_ctor_inverse(&at, *ty, *ctor),
-            Op::Split {
-                path,
-                into,
-                arms,
-                clauses,
-                ..
-            } => {
+            Op::Split { clauses, .. } => {
                 let arms_of: Vec<ast::ArmClause> = clauses
                     .iter()
                     .filter_map(|c| match c {
@@ -588,29 +583,13 @@ impl Cx<'_> {
                         _ => None,
                     })
                     .collect();
-                self.split_inverse(&at, path, into, arms, &arms_of)
+                self.restructure_inverse(&at, Structural::Split, &arms_of)
             }
-            Op::Merge {
-                ty,
-                sel,
-                into,
-                arms,
-                clauses,
-            } => self.merge_inverse(
-                &at,
-                &at.type_qname(*ty)?,
-                sel,
-                into,
-                arms.as_deref(),
-                clauses,
-            ),
-            Op::Nest {
-                ty,
-                sel,
-                into,
-                clauses,
-            } => self.nest_inverse(&at, &at.type_qname(*ty)?, sel, into, clauses),
-            Op::Unnest { path, clauses, .. } => self.unnest_inverse(&at, path, clauses),
+            Op::Merge { clauses, .. } => self.restructure_inverse(&at, Structural::Merge, clauses),
+            Op::Nest { clauses, .. } => self.restructure_inverse(&at, Structural::Nest, clauses),
+            Op::Unnest { clauses, .. } => {
+                self.restructure_inverse(&at, Structural::Unnest, clauses)
+            }
             Op::MoveField {
                 field, path, sel, ..
             } => self.move_inverse(&at, (*field, path), sel.as_ref()),

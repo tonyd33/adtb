@@ -185,7 +185,6 @@ pub(super) enum Op {
     Split {
         ty: u64,
         ctor: u64,
-        path: ast::CtorPath,
         into: Vec<ast::CtorDef>,
         arms: Vec<ast::Arm>,
         clauses: Vec<ast::SplitClause>,
@@ -1002,7 +1001,6 @@ impl<'a> Resolving<'a> {
                 Ok(Op::Split {
                     ty,
                     ctor,
-                    path: path.clone(),
                     into: into.clone(),
                     arms: arms.clone(),
                     clauses: clauses.clone(),

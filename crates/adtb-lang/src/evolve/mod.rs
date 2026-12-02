@@ -385,27 +385,6 @@ fn each_type<'a>(d: &'a Decl, f: &mut dyn FnMut(&'a ast::Type)) {
     }
 }
 
-/// The field declarations of a type declaration: the header's, then each constructor's, by constructor name.
-fn decl_fields(t: &ast::TypeDecl) -> Vec<(Option<&str>, &ast::FieldType)> {
-    let mut out: Vec<(Option<&str>, &ast::FieldType)> =
-        t.header.iter().flatten().map(|f| (None, f)).collect();
-    match &t.body {
-        ast::TypeBody::Record(fs) => out.extend(fs.iter().map(|f| (Some(t.name.text.as_str()), f))),
-        ast::TypeBody::Ctors(cs) => {
-            for c in cs {
-                out.extend(
-                    c.record
-                        .iter()
-                        .flatten()
-                        .map(|f| (Some(c.name.text.as_str()), f)),
-                );
-            }
-        }
-        ast::TypeBody::New(..) => {}
-    }
-    out
-}
-
 /// A `revert` whose inverse is being computed: the source it applies to, its migration's module
 /// and text, and its span there.
 struct Cx<'a> {
