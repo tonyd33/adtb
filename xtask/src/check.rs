@@ -94,9 +94,9 @@ impl Stage {
     }
 }
 
-/// Run every stage of the check, each a process of this program with its output in
+/// Download what the stages read from the network, then run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
-/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when any stage fails.
+/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when the download or any stage fails.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
@@ -123,6 +123,21 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     let suite = workspace.target.join("test.txt");
     std::fs::write(&suite, "xtask check: the suite did not run\n")
         .map_err(|e| format!("xtask check: writing {}: {e}", suite.display()))?;
+    let fetched = fetch(workspace);
+    let mut rows = format!(
+        "fetch\t{}\t{:.1}\n",
+        if fetched.is_ok() { "passed" } else { "failed" },
+        started.elapsed().as_secs_f64()
+    );
+    if let Err(e) = fetched {
+        rows.push_str(&format!(
+            "total\t\t{:.1}\n",
+            started.elapsed().as_secs_f64()
+        ));
+        std::fs::write(&times, rows)
+            .map_err(|e| format!("xtask check: writing {}: {e}", times.display()))?;
+        return Err(e);
+    }
     let program =
         std::env::current_exe().map_err(|e| format!("xtask check: no path to xtask: {e}"))?;
     tree::adopt_orphans().map_err(|e| format!("xtask check: {e}"))?;
@@ -185,7 +200,6 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
         drop(sender);
         let mut ended_stages = Vec::new();
         let mut failed = Vec::new();
-        let mut rows = String::new();
         for ran in ended {
             ran.report()?;
             rows.push_str(&format!(
@@ -222,6 +236,17 @@ pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), Str
     } else {
         Err(format!("check failed in {}", failed.join(", ")))
     }
+}
+
+/// Download the locked dependencies and cargo-deny's advisory database and crate index, so no
+/// stage downloads or waits on another's download.
+fn fetch(workspace: &Workspace) -> Result<(), String> {
+    let name = "xtask check: fetch";
+    step::run(name, &mut workspace.cargo(&["fetch"]))?;
+    step::run(
+        name,
+        workspace.cargo(&["deny"]).args(["fetch", "db", "index"]),
+    )
 }
 
 /// Returns the test threads of the damage search when it runs at once with the suite: in a scope
@@ -278,7 +303,7 @@ pub(crate) fn stage(
         Stage::Tests => test::run_built(workspace, &threads),
         Stage::Loom => loom(workspace, name),
         Stage::Miri => miri(workspace, name),
-        Stage::Deny => step::run(name, workspace.cargo(&["deny"]).arg("check")),
+        Stage::Deny => step::run(name, workspace.cargo(&["deny", "--offline"]).arg("check")),
         Stage::Shear => step::run(name, &mut workspace.shear()),
         Stage::Damage => step::run(
             name,

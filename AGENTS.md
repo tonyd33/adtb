@@ -50,7 +50,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   `docs/SUMMARY.md` omits or a path it lists that is no tracked file. With REVSET it
   also checks the lint and structure allowlists, the size budget and the upward references against
   those of the parent of REVSET's root.
-  Every stage starts at once. Clippy lints the workspace with every target, then, with `-p`, every
+  First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and
+  crate index, failing with their output when either fails; then every stage starts at once, and
+  the dependency policy stage runs offline. Clippy lints the workspace with every target, then, with `-p`, every
   member whose manifest lacks `test-support = true` under `[package.metadata.adtb]`, without test
   targets, so a shipped crate that compiles or lints clean only with test features fails it; mark
   a new test-support crate so. One build stage builds the test binaries; the suite and the damage
@@ -64,7 +66,7 @@ For a fresh clone, host prerequisites and optional editor setup, read
   build, then the suite, then the damage profile; a failed stage of clippy or the build leaves
   those after it as did not run. `target/test.txt` holds the suite's output, or the build's
   output marked as a build failure, or a line that the suite did not run. Each stage's output goes to
-  `target/check/STAGE.log`, and each stage's outcome and wall time, with the whole check's, to
+  `target/check/STAGE.log`, and the fetch's and each stage's outcome and wall time, with the whole check's, to
   `target/check/times.tsv`; the check prints each stage's wall time as it ends and the whole
   log of each that failed, and fails when any stage fails.
 - `cargo xtask lint [--against REV] [--counts]`: run the TQL rules under `lint/` with `tql`,
