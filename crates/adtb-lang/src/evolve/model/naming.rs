@@ -252,7 +252,8 @@ fn copy_tokens(
 }
 
 /// Returns the range of each product name `toks` starts with, as `P`, `P | Q` or `(P | Q)` with
-/// every name one of `products`, and the number of tokens they take.
+/// every name one of `products`, and the number of tokens they take. Unparenthesized, the
+/// products end before a `|` followed by a name not among them.
 fn products_at(
     toks: &[(String, Range<usize>)],
     products: &[String],
@@ -268,6 +269,13 @@ fn products_at(
         spans.push(span.clone());
         at += 1;
         if toks.get(at).is_none_or(|(t, _)| t != "|") {
+            break;
+        }
+        if !open
+            && toks
+                .get(at + 1)
+                .is_none_or(|(next, _)| !products.contains(next))
+        {
             break;
         }
         at += 1;

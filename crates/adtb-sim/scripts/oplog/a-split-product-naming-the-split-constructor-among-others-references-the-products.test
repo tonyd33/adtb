@@ -1,0 +1,61 @@
+# A split of a constructor whose field references a selection naming it beside another
+# constructor retypes that field of each product to the selection with the products in its
+# place, unparenthesized among the selection's other names.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type T { id: Key ts }
+    = A { n: I64 }
+    | B { u: Option (Key ts.(B | C)) on delete clear, b: Bool }
+    | C { k: Text }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { n: 1 }
+  insert ts.C { k: "c" }
+
+run
+  insert ts from (from x in ts.C select B { u: Some { value: key x }, b: true })
+
+run
+  insert ts from (from x in ts.B select B { u: Some { value: key x }, b: false })
+
+migrate
+  module app
+  split constructor T.B into E { u: Option (Key ts.(B | C)) on delete clear, b: Bool }
+    by match
+      | B c -> E { u: c.u, b: c.b }
+
+query rowsort
+  from x in ts.E select { id: x.id, u: x.u, b: x.b }
+----
+{ b: false, id: ts.key(4), u: Some { value: ts.key(3) } }
+{ b: true, id: ts.key(3), u: Some { value: ts.key(2) } }
+
+error Invalid { detail: "expected Key ts.(E | C), found Key ts.A" }
+  insert ts from (from x in ts.A select E { u: Some { value: key x }, b: true })
+
+run
+  insert ts from (from x in ts.E where x.b select E { u: Some { value: key x }, b: false })
+
+migrate
+  module app
+  split constructor T.E
+    into F { u: Option (Key ts.(E | C)) on delete clear }
+       | G { u: Option (Key ts.(E | C)) on delete clear }
+    by match
+      | E { u, b: true } -> F { u: u }
+      | E { u, b: false } -> G { u: u }
+
+error Invalid { detail: "expected Key ts.(F | G | C), found Key ts.A" }
+  insert ts from (from x in ts.A select G { u: Some { value: key x } })
+
+run
+  insert ts from (from x in ts.C select F { u: Some { value: key x } })
+
+query
+  count(x for x in ts.(F | G))
+----
+4
