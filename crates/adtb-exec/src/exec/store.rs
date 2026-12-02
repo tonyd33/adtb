@@ -52,7 +52,7 @@ impl Footprint for Found {
 }
 
 /// One end of a range of an index field: its value and whether it is included, if it has one.
-pub type Edge = Option<(Value, bool)>;
+pub(super) type Edge = Option<(Value, bool)>;
 
 /// The heap of each constructor position an index probe reads, by position.
 pub type Routes = BTreeMap<u32, HeapId>;

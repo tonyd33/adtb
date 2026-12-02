@@ -20,7 +20,7 @@ use super::root::Root;
 use super::{Catalog, roots};
 
 /// Returns the holder of the pages of a heap or tree of relation `r`, named `object`.
-pub fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
+pub(crate) fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
     Holder::Relation {
         object,
         engine_module: schema.module(schema.relation(r).module).engine,
@@ -28,7 +28,7 @@ pub fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder 
 }
 
 /// Returns the holder of the pages of the index tree with owner `owner` of relation `r`.
-pub fn index_holder(schema: &Schema, r: RelId, owner: u32) -> Holder {
+pub(crate) fn index_holder(schema: &Schema, r: RelId, owner: u32) -> Holder {
     relation_holder(schema, r, Quarantine::Index(owner))
 }
 
@@ -55,7 +55,7 @@ impl Listed {
 /// index, current or history, the large-value stores they name and the commit times tree. The
 /// commit log and the retired pages are read from the pager and transactions when asked.
 #[derive(Clone, Debug)]
-pub struct Structures {
+pub(crate) struct Structures {
     root: Pid,
     counters: Option<Pid>,
     rows: Option<Arc<Heap>>,
@@ -66,7 +66,7 @@ pub struct Structures {
 impl Catalog {
     /// Returns every structure of the file this catalog describes. A catalog that could not be
     /// read lists its root and counters pages alone.
-    pub fn structures(&self) -> Structures {
+    pub(crate) fn structures(&self) -> Structures {
         let mut out = Structures {
             root: self.root,
             counters: self.sequences(),
@@ -110,7 +110,7 @@ impl Catalog {
 impl Structures {
     /// Returns the catalog's root, its rows heap and the commit log, as far as the root page names
     /// them, for a catalog that does not open.
-    pub fn unopened<R: Runtime>(pager: &Pager<R>) -> Unopened {
+    pub(crate) fn unopened<R: Runtime>(pager: &Pager<R>) -> Unopened {
         let root = pager.catalog_root();
         let named = pager.read(root).map(|page| {
             let read = Root::read(&page);
@@ -123,7 +123,7 @@ impl Structures {
 
     /// Returns the heap or index each relation's heap and index holders name, current or
     /// history.
-    pub fn objects(&self) -> BTreeSet<Quarantine> {
+    pub(crate) fn objects(&self) -> BTreeSet<Quarantine> {
         let holders = self.sums.iter().flat_map(|s| {
             let heaps = s.heaps.iter().map(|(_, holder, _)| holder);
             heaps.chain(s.indexes.iter().map(|(holder, _)| holder))
@@ -137,19 +137,19 @@ impl Structures {
     }
 
     /// Returns the page of the database's generated counters.
-    pub fn counters(&self) -> Option<Pid> {
+    pub(crate) fn counters(&self) -> Option<Pid> {
         self.counters
     }
 
     /// Returns the heap of the catalog's rows, which also holds the kept rows.
     #[cfg(any(test, feature = "testing"))]
-    pub fn rows(&self) -> Option<Arc<Heap>> {
+    pub(crate) fn rows(&self) -> Option<Arc<Heap>> {
         self.rows.clone()
     }
 
     /// Returns what holds the damaged page `pid` during `phase`, `None` when the mapping is
     /// incomplete and found no holder, as [`Pager::holders_meeting`] does.
-    pub fn holders<R: Runtime>(
+    pub(crate) fn holders<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -196,7 +196,7 @@ impl Structures {
     }
 
     /// Returns every structure for `verify`, with `transactions` when given.
-    pub fn inventory<'a, R: Runtime>(
+    pub(crate) fn inventory<'a, R: Runtime>(
         &'a self,
         transactions: Option<&'a Transactions<R>>,
     ) -> Inventory<'a, R> {
@@ -219,7 +219,7 @@ impl Structures {
 
 /// The structures a catalog that does not open is read from, as far as its root page names them.
 #[derive(Debug)]
-pub struct Unopened {
+pub(crate) struct Unopened {
     root: Pid,
     /// The rows heap, `None` when its row does not fit the file's page size, and the commit log's
     /// root, or the failure reading the root page.
@@ -230,7 +230,11 @@ impl Unopened {
     /// Returns what holds the damaged page `pid` during an open, `None` when the mapping is
     /// incomplete and found no holder, as [`Pager::holders_walked`] does from the walks of the
     /// catalog's root, its rows heap and the commit log.
-    pub fn holders<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Option<BTreeSet<Holder>> {
+    pub(crate) fn holders<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        pid: Pid,
+    ) -> Option<BTreeSet<Holder>> {
         let named = self.named.as_ref().map_err(|e| Stopped::from(*e));
         pager.holders_walked(pid, Phase::Opening, |h| {
             h.walk(Holder::CatalogRoot, || Ok(vec![self.root]));

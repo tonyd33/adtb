@@ -26,7 +26,7 @@ use super::{Broken, Database, Error, Items, Local, Rows, Stop, Text, Txn};
 
 /// The database a restore fills.
 #[derive(Debug)]
-pub struct Restoring<'d, R: Runtime> {
+pub(crate) struct Restoring<'d, R: Runtime> {
     db: &'d Database<R>,
 }
 
@@ -45,7 +45,7 @@ impl<R: Runtime> Abandons for Restoring<'_, R> {}
 impl<R: Runtime> Restoring<'_, R> {
     /// Write `rows` into their heaps as one committed transaction, checking only their sizes and
     /// entering no index entry.
-    pub fn write(&self, rows: Rows) -> Result<(), Error> {
+    pub(crate) fn write(&self, rows: Rows) -> Result<(), Error> {
         let tx = self.db.begin()?;
         let written = self
             .db
@@ -101,7 +101,7 @@ impl<R: Runtime> Restoring<'_, R> {
     ///
     /// Fail with the violation of least name, as a statement does. A constraint reads the change
     /// as empty: `inserted` and `deleted` are empty and `prior` is the relation.
-    pub fn validate(self, rels: &[RelId]) -> Result<(), Error> {
+    pub(crate) fn validate(self, rels: &[RelId]) -> Result<(), Error> {
         let db = self.db;
         let mut duplicated = Vec::new();
         for r in rels {

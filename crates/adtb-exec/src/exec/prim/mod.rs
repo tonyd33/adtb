@@ -37,7 +37,7 @@ use time::MICROS_PER_DAY;
 use unicode::{Case, Collator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Width {
+pub(super) enum Width {
     I8,
     I16,
     I32,
@@ -72,7 +72,7 @@ impl Width {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arith {
+pub(super) enum Arith {
     Add,
     Sub,
     Mul,
@@ -82,7 +82,7 @@ pub enum Arith {
 
 /// A primitive operation, chosen for its operand types when the plan is compiled.
 #[derive(Clone, Debug)]
-pub enum Op {
+pub(super) enum Op {
     Int(Arith, Width),
     IntNeg(Width),
     IntAbs(Width),
@@ -220,7 +220,7 @@ fn unsupported<T>(what: impl std::fmt::Display) -> Result<T, Error> {
 ///
 /// Preconditions:
 /// - The primitive's node satisfies its kind's typing rule.
-pub fn choose(
+pub(super) fn choose(
     schema: &Schema,
     p: Prim,
     args: &[Ty],
@@ -607,7 +607,7 @@ fn length(n: usize) -> Val {
     clippy::too_many_lines,
     reason = "one arm per operation; each family of operations would have to be a function"
 )]
-pub fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
+pub(super) fn apply(op: &Op, xs: &[&Val]) -> Result<Result<Val, Fault>, Error> {
     let x = || xs[0];
     let y = || xs[1];
     let v = match op {

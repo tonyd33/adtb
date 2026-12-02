@@ -243,7 +243,7 @@ impl Catalog {
     }
 
     /// Returns the name of each role of the latest commit, by id.
-    pub fn committed_roles<R: Runtime>(
+    pub(crate) fn committed_roles<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -255,7 +255,7 @@ impl Catalog {
     }
 
     /// Returns each `Deployment` row of `catalog::grants` of the latest commit.
-    pub fn committed_deployed<R: Runtime>(
+    pub(crate) fn committed_deployed<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -306,7 +306,7 @@ impl Catalog {
     /// once the transaction is durable.
     ///
     /// Precondition: no `write::Database` holds the page of id counters.
-    pub fn record_grants<R: Runtime>(
+    pub(crate) fn record_grants<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

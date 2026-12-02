@@ -23,6 +23,13 @@ use super::{Database, Error, Text};
 
 /// What made a call fail as quarantined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum By {
     /// The call met damage.
     Met,
@@ -36,13 +43,34 @@ pub enum By {
 
 /// A failure of the write path that [`Mapping::fail`] has mapped.
 #[derive(Debug)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Mapped(Error);
 
 impl Mapped {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn error(&self) -> &Error {
         &self.0
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn into_error(self) -> Error {
         self.0
     }
@@ -141,7 +169,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the guard of an API call or a background pass, which maps the damage recorded and
     /// not yet mapped when it drops, whatever the call or pass returned.
-    pub fn mapping(&self) -> Mapping<'_, R> {
+    pub(crate) fn mapping(&self) -> Mapping<'_, R> {
         Mapping {
             db: self,
             at: MapPoint::pass(),
@@ -241,7 +269,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns `e` as [`detail`](super::detail) reads it, a quarantined failure naming its
     /// objects as a client sees them.
-    pub fn detail(&self, e: &Error) -> String {
+    pub(crate) fn detail(&self, e: &Error) -> String {
         super::broken::detail_naming(e, |object| self.quarantined_name(object))
     }
 
@@ -255,7 +283,7 @@ impl<R: Runtime> Database<R> {
 
     /// Fail if the open is unarmed or the database is quarantined, attempting the failed read of
     /// an unarmed open once more first.
-    pub fn admit_database(&self) -> Result<(), Error> {
+    pub(crate) fn admit_database(&self) -> Result<(), Error> {
         self.admit_armed()?;
         if self.pager.database_marked() {
             return Err(Error::admitted(Quarantine::Database));
@@ -301,7 +329,7 @@ impl<R: Runtime> Database<R> {
 
     /// Fail if a row of `rel` cannot be written: the database, a constructor heap or an index of
     /// `rel` is quarantined. A key spans the sum, so a mark on any constructor counts.
-    pub fn admit_relation(&self, rel: RelId) -> Result<(), Error> {
+    pub(crate) fn admit_relation(&self, rel: RelId) -> Result<(), Error> {
         self.admit_vacuum(&self.rels[&rel])
     }
 
@@ -578,7 +606,7 @@ impl<R: Runtime> Database<R> {
 /// mid-session and builds a [`Mapped`] failure. Dropping it ends the call or pass.
 ///
 /// Precondition: the thread that drops it holds no page latch and not the serialization lock.
-pub struct Mapping<'d, R: Runtime> {
+pub(crate) struct Mapping<'d, R: Runtime> {
     db: &'d Database<R>,
     at: MapPoint,
 }
@@ -592,7 +620,7 @@ impl<R: Runtime> Mapping<'_, R> {
     /// I/O failure stays as it is. A `Blocked` maps nothing.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
-    pub fn fail(&self, e: Error) -> Mapped {
+    pub(crate) fn fail(&self, e: Error) -> Mapped {
         if let Error::Blocked { .. } = e {
             return Mapped(e);
         }
@@ -656,7 +684,7 @@ impl<R: Runtime> Mapping<'_, R> {
     /// Returns a finding for each mark that holds only in memory.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
-    pub fn orphaned(&self, owner: u32) -> Vec<Found> {
+    pub(crate) fn orphaned(&self, owner: u32) -> Vec<Found> {
         let mut failed = BTreeMap::new();
         if let Some(holder) = self.db.tree_holder(owner) {
             self.db
@@ -669,7 +697,7 @@ impl<R: Runtime> Mapping<'_, R> {
     /// finding for each mark that holds only in memory.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
-    pub fn findings(&self, found: &BTreeSet<Found>) -> Vec<Found> {
+    pub(crate) fn findings(&self, found: &BTreeSet<Found>) -> Vec<Found> {
         self.db.unlocked();
         let mut failed = BTreeMap::new();
         for f in found {
@@ -689,7 +717,7 @@ impl<R: Runtime> Mapping<'_, R> {
     /// each mark that holds only in memory.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
-    pub fn end(&self) -> Vec<Found> {
+    pub(crate) fn end(&self) -> Vec<Found> {
         self.only_in_memory(self.db.map_damage(&self.at))
     }
 
@@ -708,7 +736,7 @@ impl<R: Runtime> Mapping<'_, R> {
     /// Returns the refusal [`admit_database`](Database::admit_database) gives, as
     /// [`fail`](Mapping::fail) maps it, without mapping the damage recorded. `None` when the
     /// database is not quarantined.
-    pub fn refusal(&self) -> Option<Mapped> {
+    pub(crate) fn refusal(&self) -> Option<Mapped> {
         self.db.admit_database().err().map(Mapped)
     }
 }

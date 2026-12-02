@@ -21,7 +21,7 @@ use super::{Tree, join};
 const EXTENSIONS: [&str; 7] = ["rs", "md", "toml", "tql", "test", "fixture", "differs"];
 
 /// Returns each claim of a nested `AGENTS.md` the tracked tree does not bear out.
-pub fn problems(tree: &Tree) -> Result<Vec<String>, String> {
+pub(super) fn problems(tree: &Tree) -> Result<Vec<String>, String> {
     let files: Vec<&Path> = tree
         .files
         .iter()

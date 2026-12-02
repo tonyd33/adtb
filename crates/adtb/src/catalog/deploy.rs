@@ -25,7 +25,7 @@ const DEPLOYED: [EngineRel; 4] = [
 /// The rows of one relation [`Catalog::deploy`] deletes and inserts, each a constructor and its
 /// stored fields.
 #[derive(Clone, Debug)]
-pub struct Rewrite {
+pub(crate) struct Rewrite {
     pub relation: RelId,
     pub deleted: Vec<(u32, Vec<Value>)>,
     pub inserted: Vec<(u32, Vec<Value>)>,
@@ -46,7 +46,7 @@ impl Catalog {
     }
 
     /// Returns the rows of `codec`'s relation the latest commit holds, each read by `codec`.
-    pub fn committed<T: Decode, R: Runtime>(
+    pub(crate) fn committed<T: Decode, R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -66,7 +66,7 @@ impl Catalog {
     /// deployment grant.
     ///
     /// Precondition: every deleted row is a row the latest commit holds.
-    pub fn deploy<R: Runtime>(
+    pub(crate) fn deploy<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -78,7 +78,7 @@ impl Catalog {
     /// Delete and insert the rows of `writes` and write the deployment facts `facts` as one
     /// transaction, under the preconditions of [`Catalog::deploy`]. Returns its commit position,
     /// once it is durable.
-    pub fn deploy_with<R: Runtime>(
+    pub(crate) fn deploy_with<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

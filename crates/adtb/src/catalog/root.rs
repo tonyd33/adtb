@@ -3,7 +3,7 @@ use crate::runtime::Runtime;
 use crate::storage::{HEADER_LEN, Lsn, PageError, Pager, Pid};
 
 /// The format of the catalog's root page.
-pub const FORMAT: u16 = 2;
+pub(super) const FORMAT: u16 = 2;
 
 /// The stored `changing` of a root page whose catalog is naming its page of generated counters;
 /// no transaction has this id.
@@ -15,6 +15,13 @@ const REINDEXING: u64 = Xid::SENTINELS[0].0;
 
 /// What a catalog is in the middle of changing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Changing {
     None,
     /// The schema change of this transaction is in progress.
@@ -47,7 +54,7 @@ impl Changing {
 
 /// What the catalog's root page names: the structures found before any catalog row is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Root {
+pub(super) struct Root {
     pub commit_log: Pid,
     /// The large-value store of every heap, by heap id and root.
     pub large: (u32, Pid),
@@ -88,7 +95,7 @@ fn u64_at(page: &[u8], at: usize) -> u64 {
 
 impl Root {
     /// Returns the root page of a catalog whose create has not committed.
-    pub fn created(commit_log: Pid, next_heap: u32) -> Root {
+    pub(super) fn created(commit_log: Pid, next_heap: u32) -> Root {
         Root {
             commit_log,
             large: (0, Pid(0)),
@@ -101,11 +108,11 @@ impl Root {
         }
     }
 
-    pub fn changing(&self) -> Changing {
+    pub(super) fn changing(&self) -> Changing {
         self.changing
     }
 
-    pub fn write(&self, page: &mut [u8]) {
+    pub(super) fn write(&self, page: &mut [u8]) {
         page[COMMIT_LOG..LARGE_ID].copy_from_slice(&self.commit_log.0.to_le_bytes());
         page[LARGE_ID..ROOTS_ID].copy_from_slice(&self.large.0.to_le_bytes());
         page[ROOTS_ID..LARGE_ROOT].copy_from_slice(&self.roots.0.to_le_bytes());
@@ -122,7 +129,7 @@ impl Root {
         page[RECORD_ROOT..RECORD_ROOT + 8].copy_from_slice(&self.record.1.0.to_le_bytes());
     }
 
-    pub fn read(page: &[u8]) -> Root {
+    pub(super) fn read(page: &[u8]) -> Root {
         Root {
             commit_log: Pid(u64_at(page, COMMIT_LOG)),
             large: (u32_at(page, LARGE_ID), Pid(u64_at(page, LARGE_ROOT))),
@@ -142,14 +149,14 @@ impl Root {
 /// A change of a catalog begun on its root page.
 #[must_use = "a change dropped unended stays on the root page for the next open to free"]
 #[derive(Debug)]
-pub struct Begun {
+pub(crate) struct Begun {
     root: Pid,
     kind: Changing,
 }
 
 /// Why a change of a catalog did not begin.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Unbegun {
+pub(crate) enum Unbegun {
     Page(PageError),
     /// The root page records this other change in progress.
     Kept(Changing),
@@ -157,6 +164,13 @@ pub enum Unbegun {
 
 /// Why a change of a catalog did not end.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Unended {
     Page(PageError),
     /// The root page records this other change in progress.
@@ -167,7 +181,11 @@ pub enum Unended {
 ///
 /// Fail with [`Unbegun::Kept`] and the change found, writing nothing, when the page records a
 /// change in progress.
-pub fn begin<R: Runtime>(pager: &Pager<R>, root: Pid, kind: Changing) -> Result<Begun, Unbegun> {
+pub(super) fn begin<R: Runtime>(
+    pager: &Pager<R>,
+    root: Pid,
+    kind: Changing,
+) -> Result<Begun, Unbegun> {
     assert_ne!(Changing::None, kind, "a change begun is in progress");
     let mut found = Changing::None;
     pager
@@ -186,7 +204,7 @@ pub fn begin<R: Runtime>(pager: &Pager<R>, root: Pid, kind: Changing) -> Result<
 
 /// Record `kind` in progress as [`begin`] does. Returns `None`, writing nothing, when the page
 /// holds a change in progress already: the caller runs under that change.
-pub fn begin_or_join<R: Runtime>(
+pub(super) fn begin_or_join<R: Runtime>(
     pager: &Pager<R>,
     root: Pid,
     kind: Changing,
@@ -204,7 +222,7 @@ pub fn begin_or_join<R: Runtime>(
 /// Fail as [`end`] does.
 ///
 /// Precondition: every page no structure of the catalog names is freed.
-pub fn end_freed<R: Runtime>(
+pub(super) fn end_freed<R: Runtime>(
     pager: &Pager<R>,
     root: Pid,
     marked: Option<Begun>,
@@ -220,7 +238,7 @@ pub fn end_freed<R: Runtime>(
 ///
 /// Fail with [`Unended::Moved`] and the change found, writing nothing, when the page records
 /// another change in progress than `begun`.
-pub fn end<R: Runtime>(
+pub(super) fn end<R: Runtime>(
     pager: &Pager<R>,
     begun: Begun,
     also: impl FnOnce(&mut Root),
@@ -246,7 +264,7 @@ pub fn end<R: Runtime>(
 
 /// End the change a crashed run left on the catalog root page `root`, once an open has freed
 /// every page it allocated. Returns the LSN of the write.
-pub fn end_found<R: Runtime>(pager: &Pager<R>, root: Pid) -> Result<Lsn, PageError> {
+pub(super) fn end_found<R: Runtime>(pager: &Pager<R>, root: Pid) -> Result<Lsn, PageError> {
     pager.update(&[root], |p| {
         p[0][CHANGING..SEQUENCES].copy_from_slice(&Changing::None.encoded().to_le_bytes());
     })

@@ -18,7 +18,7 @@ use super::operators::{
 use super::{Broken, Error};
 
 /// A BLAKE3-256 hash.
-pub type Hash = [u8; 32];
+pub(crate) type Hash = [u8; 32];
 
 /// A reader of the hash each migration of a file's log stores in its row of
 /// `catalog::migrations`.
@@ -45,7 +45,7 @@ impl StoredHashes for Unmigrated {
 
 /// The hash of each version of a log up to one, read at most once and shared by every clone.
 #[derive(Clone)]
-pub struct VersionHash {
+pub(crate) struct VersionHash {
     version: u64,
     hash: Arc<OnceLock<Hash>>,
     /// The hash of each version from 1, once read.
@@ -103,7 +103,7 @@ impl VersionHash {
     /// Returns the hashes of this log up to version `v`.
     ///
     /// Preconditions: `v` is at most [`VersionHash::version`].
-    pub fn upto(&self, v: u64) -> VersionHash {
+    pub(crate) fn upto(&self, v: u64) -> VersionHash {
         assert!(v <= self.version, "a log holds the versions up to its own");
         if v == self.version {
             return self.clone();
@@ -117,7 +117,7 @@ impl VersionHash {
     }
 
     /// Returns the hash of the version.
-    pub fn get(&self) -> Result<Hash, Error> {
+    pub(crate) fn get(&self) -> Result<Hash, Error> {
         if let Some(h) = self.hash.get() {
             return Ok(*h);
         }
@@ -127,7 +127,7 @@ impl VersionHash {
 
     /// Read the hash of every version, so that no later [`VersionHash::get`] or
     /// [`VersionHash::at`] fails.
-    pub fn read(&self) -> Result<(), Error> {
+    pub(crate) fn read(&self) -> Result<(), Error> {
         for v in 1..=self.version {
             self.at(v)?;
         }
@@ -135,12 +135,12 @@ impl VersionHash {
     }
 
     /// Returns the version the log is at.
-    pub fn version(&self) -> u64 {
+    pub(crate) fn version(&self) -> u64 {
         self.version
     }
 
     /// Returns the hash of version `v` of the log, `None` for a version after its own.
-    pub fn at(&self, v: u64) -> Result<Option<Hash>, Error> {
+    pub(crate) fn at(&self, v: u64) -> Result<Option<Hash>, Error> {
         if v > self.version {
             return Ok(None);
         }
@@ -170,17 +170,17 @@ impl VersionHash {
 ///
 /// Only [`Log::rows`] builds one, from values its codecs store.
 #[derive(Clone, Debug)]
-pub struct OperatorRow {
+pub(super) struct OperatorRow {
     op: Value,
     clauses: Vec<Value>,
 }
 
 impl OperatorRow {
-    pub fn op(&self) -> &Value {
+    pub(super) fn op(&self) -> &Value {
         &self.op
     }
 
-    pub fn clauses(&self) -> &[Value] {
+    pub(super) fn clauses(&self) -> &[Value] {
         &self.clauses
     }
 }
@@ -196,7 +196,7 @@ pub fn version_hash(source: &Source) -> Replaying<Hash> {
 
 /// Returns the hash [`version_hash`] returns, giving `each` the version each migration of the
 /// log leaves, in order, with its operators and its hash.
-pub fn chain(
+pub(super) fn chain(
     schema: &Schema,
     source: &Source,
     mut each: impl FnMut(u64, &[OperatorRow], Hash),
@@ -215,7 +215,7 @@ pub fn chain(
 /// version before it.
 ///
 /// Fail as [`version_hash`] does on the last migration of the log.
-pub fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
+pub(crate) fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
     let log = Log::new(super::engine_declarations());
     let ops = log.rows(&source.resolved(source.version())?);
     Ok(log.chained(previous, &ops))
@@ -225,7 +225,7 @@ pub fn chained_last(previous: Hash, source: &Source) -> Replaying<Hash> {
 /// the one [`version_hash`] chains to, with the stored hash and the chained one, in version order.
 ///
 /// Fail as [`version_hash`] does.
-pub fn unchained(
+pub(crate) fn unchained(
     source: &Source,
     stored: &BTreeMap<u64, Hash>,
 ) -> Replaying<Vec<(u64, Option<Hash>, Hash)>> {
@@ -251,7 +251,7 @@ pub fn chained(schema: &Schema, previous: Hash, ops: &[ResolvedOp]) -> Hash {
 /// Panics:
 /// - The migration does not resolve.
 #[cfg(test)]
-pub fn operators(log: &Log, source: &Source, number: u64) -> Vec<OperatorRow> {
+pub(super) fn operators(log: &Log, source: &Source, number: u64) -> Vec<OperatorRow> {
     let ops = source
         .resolved(number)
         .unwrap_or_else(|ds| panic!("logged migration {number} resolves: {ds:?}"));
@@ -259,7 +259,7 @@ pub fn operators(log: &Log, source: &Source, number: u64) -> Vec<OperatorRow> {
 }
 
 /// The codecs of the rows of `migration_ops` and `migration_clauses`.
-pub struct Log {
+pub(super) struct Log {
     ops: Codec<MigrationOpRow>,
     clauses: Codec<OpClauseRow>,
 }
@@ -267,7 +267,7 @@ pub struct Log {
 impl Log {
     /// Preconditions: no field the codecs encode is of type `ZonedDateTime`, whose encoding the
     /// hash does not define.
-    pub fn new(schema: &Schema) -> Log {
+    pub(super) fn new(schema: &Schema) -> Log {
         let log = Log {
             ops: Codec::new(schema),
             clauses: Codec::new(schema),
@@ -281,16 +281,16 @@ impl Log {
         log
     }
 
-    pub fn ops(&self) -> &Codec<MigrationOpRow> {
+    pub(super) fn ops(&self) -> &Codec<MigrationOpRow> {
         &self.ops
     }
 
-    pub fn clauses(&self) -> &Codec<OpClauseRow> {
+    pub(super) fn clauses(&self) -> &Codec<OpClauseRow> {
         &self.clauses
     }
 
     /// Returns `ops` as stored values of `catalog::Operator` with their clauses.
-    pub fn rows(&self, ops: &[ResolvedOp]) -> Vec<OperatorRow> {
+    pub(super) fn rows(&self, ops: &[ResolvedOp]) -> Vec<OperatorRow> {
         ops.iter()
             .map(|op| {
                 let clauses = op
@@ -306,7 +306,7 @@ impl Log {
     }
 
     /// Returns the hash of `previous` followed by the encoding of `ops`.
-    pub fn chained(&self, previous: Hash, ops: &[OperatorRow]) -> Hash {
+    pub(super) fn chained(&self, previous: Hash, ops: &[OperatorRow]) -> Hash {
         let mut hasher = blake3::Hasher::new();
         hasher.update(&previous);
         hasher.update(&self.encoded(ops));
@@ -315,7 +315,7 @@ impl Log {
 
     /// Returns the encoding of a migration's operators: their count, then each operator, the
     /// count of its clauses and each clause, in the wire value encoding.
-    pub fn encoded(&self, ops: &[OperatorRow]) -> Vec<u8> {
+    pub(super) fn encoded(&self, ops: &[OperatorRow]) -> Vec<u8> {
         let op_ty = self.ops.field_type(MIGRATION_OP_OP.field());
         let clause_ty = self.clauses.field_type(OP_CLAUSE_BODY.field());
         let mut out = Vec::new();

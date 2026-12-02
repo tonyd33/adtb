@@ -69,11 +69,25 @@ pub fn creating(name: &str) -> String {
 }
 
 /// Returns the path of the marker naming the create that owns [`creating`].
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn marker(name: &str) -> String {
     format!("{}/id", creating(name))
 }
 
 /// Returns the path a create whose id is `id` builds the file `name` at.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn aside(name: &str, id: &[u8; 16]) -> String {
     let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
     format!("{}/{hex}", creating(name))
@@ -84,6 +98,13 @@ fn log_of(path: &str) -> String {
 }
 
 /// Returns the bytes of a marker naming `id`.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn marker_bytes(id: &[u8; 16]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(id);

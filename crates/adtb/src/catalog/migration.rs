@@ -67,7 +67,7 @@ impl Catalog {
     /// Postcondition: [`Catalog::open`] after a crash finds either the whole migration or
     /// nothing of it, and no page of the structures the migration replaced or created but did not
     /// commit.
-    pub fn migrate<R: Runtime>(
+    pub(crate) fn migrate<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -82,7 +82,7 @@ impl Catalog {
     /// written, those of the grants of the source that had no row first among them.
     ///
     /// Precondition: no `write::Database` holds the page of id counters.
-    pub fn replay<R: Runtime>(
+    pub(crate) fn replay<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -93,7 +93,7 @@ impl Catalog {
 
     /// Replay `text` as [`Catalog::replay`] does, a grant of `held`, by grantee, privilege and
     /// target, applied with a dormant row whether or not its role exists.
-    pub fn replay_holding<R: Runtime>(
+    pub(crate) fn replay_holding<R: Runtime>(
         &mut self,
         (pager, txns): (&Pager<R>, &Transactions<R>),
         text: &str,

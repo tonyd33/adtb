@@ -24,11 +24,11 @@ use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
 use super::{Broken, Counts, Database, Done, Error, Rejection, TermKind, Txn};
 
-pub type Env = BTreeMap<Var, Val>;
+pub(super) type Env = BTreeMap<Var, Val>;
 
 /// One effect of a write.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Eff {
+pub(crate) enum Eff {
     Ins(RelId, Val),
     Del(RelId, Val),
     Rep(RelId, Val, Val),
@@ -52,14 +52,14 @@ impl Footprint for Eff {
 }
 
 /// The effects of a statement's writes, held in the grant of its rows.
-pub type Effects = Held<BTreeSet<Eff>>;
+pub(super) type Effects = Held<BTreeSet<Eff>>;
 
 /// Rows of a relation by key, each with its constructor, held in a statement's grant.
-pub type Referring = Held<BTreeMap<Val, (u32, Val)>>;
+pub(super) type Referring = Held<BTreeMap<Val, (u32, Val)>>;
 
 /// The arena a term belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Arena {
+pub(super) enum Arena {
     Statement,
     /// The normal program, in a root of the kind given.
     Program(RootKind),
@@ -75,7 +75,7 @@ impl Footprint for Arena {
 type PlanKey = (Arena, Tm, Vec<Var>);
 
 /// One statement of a transaction.
-pub struct Stmt<'a, R: Runtime> {
+pub(super) struct Stmt<'a, R: Runtime> {
     pub db: &'a Database<R>,
     pub tx: &'a Txn,
     /// The database's schema, or one extending it with the transaction's temp relations.
@@ -111,7 +111,7 @@ pub struct Stmt<'a, R: Runtime> {
 }
 
 impl<'a, R: Runtime> Stmt<'a, R> {
-    pub fn new(
+    pub(super) fn new(
         db: &'a Database<R>,
         tx: &'a Txn,
         text: super::Text<'a>,
@@ -175,7 +175,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns a statement that only reads, under `grant`.
-    pub fn reader(db: &'a Database<R>, tx: &'a Txn, grant: Arc<exec::Grant>) -> Self {
+    pub(super) fn reader(db: &'a Database<R>, tx: &'a Txn, grant: Arc<exec::Grant>) -> Self {
         let (terms, root) = ValidTerms::unit(&db.schema);
         Stmt {
             db,
@@ -204,7 +204,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         }
     }
 
-    pub fn rel(&self, r: RelId) -> &'a Rel {
+    pub(super) fn rel(&self, r: RelId) -> &'a Rel {
         self.db
             .rels
             .get(&r)
@@ -351,7 +351,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Returns the value of term `t` of arena `a` in `env`, its placeholders filled, held in the
     /// statement's grant.
-    pub fn eval(&self, a: Arena, t: Tm, env: &Env) -> Result<Held<Val>, Error> {
+    pub(super) fn eval(&self, a: Arena, t: Tm, env: &Env) -> Result<Held<Val>, Error> {
         if a == Arena::Statement {
             let unconverted = self.unconverted.borrow();
             let mut facts = crate::plan::Facts::default();
@@ -389,20 +389,20 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns the plan of term `t` of the statement.
-    pub fn plan_of(&self, t: Tm) -> Result<crate::plan::Plan, Error> {
+    pub(super) fn plan_of(&self, t: Tm) -> Result<crate::plan::Plan, Error> {
         self.db
             .plan(self.schema, self.arena(Arena::Statement), (t, self.kind))
     }
 
-    pub fn schema(&self) -> &'a Committed {
+    pub(super) fn schema(&self) -> &'a Committed {
         self.schema
     }
 
-    pub fn terms(&self) -> &Terms {
+    pub(super) fn terms(&self) -> &Terms {
         &self.terms
     }
 
-    pub fn root(&self) -> Tm {
+    pub(super) fn root(&self) -> Tm {
         self.root
     }
 
@@ -585,7 +585,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns the key of `row`, a row of `rel`.
-    pub fn key_of(&self, rel: RelId, row: &Val) -> Result<Val, Error> {
+    pub(super) fn key_of(&self, rel: RelId, row: &Val) -> Result<Val, Error> {
         if is_temp(self.schema, rel) {
             return temp_key(self.schema, rel, row);
         }
@@ -600,7 +600,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns stored row `stored` of constructor `c` of `rel`.
-    pub fn row(
+    pub(super) fn row(
         &self,
         rel: RelId,
         c: u32,
@@ -631,7 +631,11 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Returns every row of `rel` the statement's reads see, of the constructors `of`, or all,
     /// held in the statement's grant.
-    pub fn rows(&self, rel: RelId, of: Option<&[u32]>) -> Result<Held<Vec<(u32, Val)>>, Error> {
+    pub(super) fn rows(
+        &self,
+        rel: RelId,
+        of: Option<&[u32]>,
+    ) -> Result<Held<Vec<(u32, Val)>>, Error> {
         let r = self.rel(rel);
         let mut out: Held<Vec<(u32, Val)>> = self.grant.held();
         for (c, ctor) in r.ctors.iter().enumerate() {
@@ -662,7 +666,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     }
 
     /// Returns the key a reference field of `row` names, if any.
-    pub fn names(f: &RefField, row: &Val) -> Result<Option<Val>, Error> {
+    pub(super) fn names(f: &RefField, row: &Val) -> Result<Option<Val>, Error> {
         let v = &row.fields()?[f.at];
         if !f.optional {
             return Ok(Some(v.clone()));
@@ -675,7 +679,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Returns the relations with a reference field into one of `targets`, with those fields
     /// by constructor.
-    pub fn referrers(&self, targets: &BTreeSet<RelId>) -> Vec<(RelId, Vec<Vec<&'a RefField>>)> {
+    pub(super) fn referrers(
+        &self,
+        targets: &BTreeSet<RelId>,
+    ) -> Vec<(RelId, Vec<Vec<&'a RefField>>)> {
         self.db
             .rels
             .values()
@@ -701,7 +708,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
     /// Returns each row of `rel` the statement's reads see in which a field of `fields`, by
     /// constructor, names a key of `keys`, each with its target, found by probing the field's
     /// index. The rows are held in the statement's grant, by key.
-    pub fn referring(
+    pub(super) fn referring(
         &self,
         rel: RelId,
         fields: &[Vec<&RefField>],
@@ -858,7 +865,7 @@ fn at<'v>(v: &'v Val, path: &[usize]) -> Option<&'v Val> {
     })
 }
 
-pub fn bind(env: &Env, x: Var, v: Val) -> Env {
+pub(super) fn bind(env: &Env, x: Var, v: Val) -> Env {
     let mut e = env.clone();
     e.insert(x, v);
     e

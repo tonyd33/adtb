@@ -121,7 +121,7 @@ impl Catalog {
 impl Catalog {
     /// Returns what the denial query of each constraint and check of this catalog found over
     /// `store`, over the empty change, for those `keep` accepts by the relations they read.
-    pub fn denied<R: Runtime>(
+    pub(crate) fn denied<R: Runtime>(
         &self,
         store: &Arc<Store<R>>,
         keep: impl Fn(&BTreeSet<RelId>) -> bool,
@@ -172,7 +172,7 @@ impl Catalog {
 
 /// What a whole run of one denial query found.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Denial {
+pub(crate) enum Denial {
     /// The constraint of catalog id `id` is violated; `witness` is its first row, printed.
     Violated { id: u64, witness: String },
     /// The query read a damaged page.

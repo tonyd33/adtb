@@ -29,17 +29,17 @@ fn undo_failure(e: heap::Error) -> Error {
 }
 
 /// A heap change a failed statement takes back, with the heap it changed.
-pub type Undo = (HeapId, heap::Undo);
+pub(super) type Undo = (HeapId, heap::Undo);
 
 /// The heap changes a statement takes back if it fails, charged to a grant.
 #[derive(Debug)]
-pub struct UndoLog {
+pub(super) struct UndoLog {
     list: Vec<Undo>,
     arena: Arena,
 }
 
 impl UndoLog {
-    pub fn new(grant: &Arc<Grant>) -> UndoLog {
+    pub(super) fn new(grant: &Arc<Grant>) -> UndoLog {
         UndoLog {
             list: Vec::new(),
             arena: grant.arena(),
@@ -49,12 +49,12 @@ impl UndoLog {
     /// Charge room for `n` more changes. Returns the list a heap write records them in.
     ///
     /// Preconditions: the heap write whose changes the list records has not been made.
-    pub fn room(&mut self, n: usize) -> Result<&mut Vec<Undo>, Error> {
+    pub(super) fn room(&mut self, n: usize) -> Result<&mut Vec<Undo>, Error> {
         self.arena.grow(n * size_of::<Undo>())?;
         Ok(&mut self.list)
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Undo> {
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, Undo> {
         self.list.iter()
     }
 
@@ -221,7 +221,7 @@ impl<R: Runtime> Stmt<'_, R> {
     ///
     /// Postconditions: the statement's reads see every row `set` inserts, two rows of one key
     /// included, and none it deletes.
-    pub fn apply(&self, set: &Admitted, viol: &mut Violations) -> Result<(), Error> {
+    pub(super) fn apply(&self, set: &Admitted, viol: &mut Violations) -> Result<(), Error> {
         let (plus, minus) = (set.plus(), set.minus());
         if plus.is_empty() && minus.is_empty() {
             return Ok(());
@@ -364,7 +364,7 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Errors:
     /// - A refusal of the page of a version the statement wrote that is not there as the
     ///   statement's.
-    pub fn undo(&self) -> Result<(), Error> {
+    pub(super) fn undo(&self) -> Result<(), Error> {
         for (heap, u) in self.undo.borrow_mut().drain_newest() {
             self.db.session.steps.at(Step::TakeBack);
             (self.heap(heap).take_back(&self.db.pager, u)).map_err(undo_failure)?;

@@ -54,13 +54,17 @@ pub use alloc::Reservation;
 pub use archive::Status as ArchiveStatus;
 pub use archive::{Archiver, recycle_at_open};
 pub use arming::Unarmed;
+#[cfg(any(test, feature = "testing"))]
+pub use backup::proof::PROOF;
+pub use backup::proof::{
+    Proved, make_scratch, read_proof, remove_scratch, scratch_file, withdraw_proof, write_proof,
+};
 pub use backup::{
-    BackupError, BackupRun, Envelope, Manifest, Proved, check_backup, make_scratch, manifest_hash,
-    read_manifest, read_proof, remove_scratch, restore_file, scratch_file, withdraw_proof,
-    write_proof,
+    BackupError, BackupRun, Envelope, Manifest, check_backup, manifest_hash, read_manifest,
+    restore_file,
 };
 #[cfg(any(test, feature = "testing"))]
-pub use backup::{MANIFEST, PROOF, Part};
+pub use backup::{MANIFEST, Part};
 pub use block::{LogFinding, LogProblem, Resolutions, Unsettled};
 #[cfg(any(test, feature = "testing"))]
 pub use crc::Crc32c;

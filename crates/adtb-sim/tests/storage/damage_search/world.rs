@@ -20,12 +20,12 @@ use adtb_testkit::{common, crash};
 use super::ledger::{self, Evidence, LogWrite};
 use super::stated::{self, Class, Held, Holding, Phase};
 
-pub const FILE: &str = "search.adt";
-pub const PAGE: usize = 8192;
-pub const DATA: DataFile = DataFile::new(FILE, PAGE);
-pub const SEGMENT: u64 = 64 * 1024;
+pub(super) const FILE: &str = "search.adt";
+pub(super) const PAGE: usize = 8192;
+pub(super) const DATA: DataFile = DataFile::new(FILE, PAGE);
+pub(super) const SEGMENT: u64 = 64 * 1024;
 /// The bytes the simulated device writes atomically.
-pub const UNIT: usize = 512;
+pub(super) const UNIT: usize = 512;
 const _: () = assert!(PAGE / UNIT == u16::BITS as usize);
 
 const APP: &str = r"module app
@@ -47,22 +47,22 @@ const UNTAG: &str = "module app\ndrop relation tags\ndrop type Label\n";
 
 /// The highest schema version past the first: the one that adds `tags`, then the one that drops
 /// it.
-pub const LAST: u8 = 2;
+pub(super) const LAST: u8 = 2;
 
 /// The relations a sequence writes, by the name a text gives them. The model holds the rows of
 /// each but `scraps`, whose page [`Op::Damage`] damages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Rel {
+pub(super) enum Rel {
     Users,
     Docs,
     Tags,
     Scraps,
 }
 
-pub const RELS: [Rel; 4] = [Rel::Users, Rel::Docs, Rel::Tags, Rel::Scraps];
+pub(super) const RELS: [Rel; 4] = [Rel::Users, Rel::Docs, Rel::Tags, Rel::Scraps];
 
 impl Rel {
-    pub fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Rel::Users => "users",
             Rel::Docs => "docs",
@@ -71,11 +71,11 @@ impl Rel {
         }
     }
 
-    pub fn qualified(self) -> String {
+    pub(super) fn qualified(self) -> String {
         format!("app::{}", self.name())
     }
 
-    pub fn ctor(self) -> &'static str {
+    pub(super) fn ctor(self) -> &'static str {
         match self {
             Rel::Users => "User",
             Rel::Docs => "Doc",
@@ -94,12 +94,12 @@ impl Rel {
     }
 
     /// Returns the text reading every row's value.
-    pub fn read(self) -> String {
+    pub(super) fn read(self) -> String {
         format!("from r in {} select r.{}", self.name(), self.field())
     }
 
     /// Returns the text reading the value of the row with key `id`.
-    pub fn lookup(self, id: i64) -> String {
+    pub(super) fn lookup(self, id: i64) -> String {
         let n = self.name();
         format!(
             "from r in {n} where r.id == {n}.key({id}) select r.{}",
@@ -110,7 +110,7 @@ impl Rel {
 
 /// Returns the value row `id` of `rel` holds at its version `v`. A document's body is larger than
 /// a heap page and lives in the large-value store.
-pub fn value(rel: Rel, id: i64, v: u32) -> String {
+pub(super) fn value(rel: Rel, id: i64, v: u32) -> String {
     let head = format!("{}{id}v{v}", rel.name());
     match rel {
         Rel::Docs => format!("{head}{}", "x".repeat(3 * PAGE)),
@@ -120,7 +120,7 @@ pub fn value(rel: Rel, id: i64, v: u32) -> String {
 
 /// One step of a sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Op {
+pub(super) enum Op {
     /// Insert rows `ids` of `rel` in one transaction.
     Insert(Rel, Vec<i64>),
     /// Give rows `ids` of `rel` a new version in one transaction.
@@ -147,12 +147,12 @@ pub enum Op {
 }
 
 /// The value of each row of each relation, from the operations the test ran.
-pub type Rows = BTreeMap<Rel, BTreeMap<i64, u32>>;
+pub(super) type Rows = BTreeMap<Rel, BTreeMap<i64, u32>>;
 
 /// What the run of a sequence acknowledged: the rows after each commit that returned, in order,
 /// from the rows before the first.
 #[derive(Clone, Debug, Default)]
-pub struct Acked {
+pub(super) struct Acked {
     pub states: Vec<Rows>,
     /// The writes of the run's log of writes submitted before each state after the first was
     /// acknowledged.
@@ -162,7 +162,7 @@ pub struct Acked {
 }
 
 impl Acked {
-    pub fn last(&self) -> &Rows {
+    pub(super) fn last(&self) -> &Rows {
         self.states.last().expect("the empty state is the first")
     }
 
@@ -173,7 +173,7 @@ impl Acked {
 }
 
 /// Returns `rows` after `op` commits.
-pub fn applied(mut rows: Rows, op: &Op) -> Rows {
+pub(super) fn applied(mut rows: Rows, op: &Op) -> Rows {
     match op {
         Op::Insert(rel, ids) => {
             let of = rows.entry(*rel).or_default();
@@ -232,7 +232,7 @@ fn statement(op: &Op, id: i64, after: &Rows) -> String {
 
 /// One page of a write to the data file, as the device saw the write submitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WriteOut {
+pub(super) struct WriteOut {
     /// The number of the write among the writes of whole pages to the data file.
     pub op: u64,
     pub pid: Pid,
@@ -247,7 +247,7 @@ pub struct WriteOut {
 
 /// The operation running when a write-out was submitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum During {
+pub(super) enum During {
     /// The create of the file.
     Creating,
     /// The operation of this index in the sequence: the sequence's length for the close that ends
@@ -257,14 +257,14 @@ pub enum During {
 
 /// The pages of the writes a run numbered, in order.
 #[derive(Clone, Debug, Default)]
-pub struct Trace {
+pub(super) struct Trace {
     pub writes: Vec<WriteOut>,
     /// The image each write-out of a commit log page wrote, by its index in `writes`.
     pub images: BTreeMap<usize, Vec<u8>>,
 }
 
 /// Returns the bytes the data file of `files` holds for page `pid`, zeros past its end.
-pub fn page(files: &Files, pid: Pid) -> Vec<u8> {
+pub(super) fn page(files: &Files, pid: Pid) -> Vec<u8> {
     let data = DATA.bytes(files);
     let range = DATA.range(pid);
     let mut out = vec![0; PAGE];
@@ -276,12 +276,12 @@ pub fn page(files: &Files, pid: Pid) -> Vec<u8> {
 }
 
 /// Returns `ops` limited to those on the data file, under its name or as its create builds it.
-pub fn on_data(ops: Match) -> Match {
+pub(super) fn on_data(ops: Match) -> Match {
     ops.prefixed(FILE).except(Match::any().containing("-"))
 }
 
 /// Returns the match of the writes of whole pages to the data file.
-pub fn write_outs() -> Match {
+pub(super) fn write_outs() -> Match {
     on_data(Match::kind(OpKind::Write)).whole(PAGE as u64)
 }
 
@@ -329,7 +329,7 @@ fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
     trace
 }
 
-pub fn options() -> OpenOptions {
+pub(super) fn options() -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
         workers: Some(2),
@@ -340,13 +340,13 @@ pub fn options() -> OpenOptions {
 }
 
 /// Returns the log of the migrations up to `version` past the first.
-pub fn log(version: u8) -> Log {
+pub(super) fn log(version: u8) -> Log {
     Log::new([APP, TAGS, UNTAG].into_iter().take(1 + version as usize))
 }
 
 /// Returns the version of the file's own log when `e` is a mark refusing the migration past it:
 /// the whole database's, or that of a constructor relation the migration reads.
-pub fn refused_marked(e: &OpenError) -> Option<u8> {
+pub(super) fn refused_marked(e: &OpenError) -> Option<u8> {
     match e {
         OpenError::MigrationRefused {
             version,
@@ -363,7 +363,7 @@ pub fn refused_marked(e: &OpenError) -> Option<u8> {
 /// with the file's own log. Under `retry`, do so once more when that open fails,
 /// as an operator would after a failure that may have cleared. Returns the open and the version of
 /// its log.
-pub fn open_own<R: Runtime>(
+pub(super) fn open_own<R: Runtime>(
     rt: &R,
     version: u8,
     options: &OpenOptions,
@@ -401,20 +401,20 @@ fn write<R: Runtime>(db: &Database<R>, op: &Op, rows: &Rows) -> Result<(), Error
 /// Where a page is placed: its holder; the user relation it belongs to for a page of a
 /// relation's heap, history heap, key index or history index; and the owner the pages of the
 /// listed structure carry, for a structure listed by its object.
-pub type Placed = (Holding, Option<Rel>, Option<u32>);
+pub(super) type Placed = (Holding, Option<Rel>, Option<u32>);
 
 /// Where each allocated page was placed after an operation, by the structure listings of the
 /// observing run; free pages are absent.
-pub type Holdings = BTreeMap<Pid, Placed>;
+pub(super) type Holdings = BTreeMap<Pid, Placed>;
 
 /// Where a free page is placed.
-pub const FREE: Placed = ((Held::Free, None), None, None);
+pub(super) const FREE: Placed = ((Held::Free, None), None, None);
 
 /// The owner each user relation's pages carry: its heap's and its history heap's, which their
 /// directory and visibility map pages carry too, its key index's and history index's, and its
 /// large-value store's; the marks a page of each takes; and the commit log's status pages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ids {
+pub(super) struct Ids {
     pub heaps: BTreeMap<u32, Rel>,
     pub indexes: BTreeMap<u32, Rel>,
     pub large: BTreeSet<u32>,
@@ -469,7 +469,7 @@ fn marked_whole<R: Runtime>(db: &Database<R>) -> bool {
 }
 
 /// Returns whether `rel` exists at schema `version`.
-pub fn present(rel: Rel, version: u8) -> bool {
+pub(super) fn present(rel: Rel, version: u8) -> bool {
     rel != Rel::Tags || version == 1
 }
 
@@ -586,7 +586,7 @@ fn ids<R: Runtime>(db: &Database<R>, version: u8, out: &mut Ids) {
 /// What a run of a sequence observed: what it acknowledged, the write-outs it numbered and the
 /// relation holding each page after each operation, and how the run ended.
 #[derive(Debug)]
-pub struct Ran {
+pub(super) struct Ran {
     pub acked: Acked,
     /// The writes of the run's log of writes and the write-outs submitted when each process
     /// began.
@@ -637,7 +637,7 @@ pub struct Ran {
 
 /// The faults a run plans at numbered write-outs, set in its first process and kept by the
 /// simulation for the later ones.
-pub type Arm<'a> = &'a dyn Fn(&SimRuntime);
+pub(super) type Arm<'a> = &'a dyn Fn(&SimRuntime);
 
 /// The state one run carries across its processes.
 struct Runner<'a> {
@@ -905,7 +905,7 @@ impl Runner<'_> {
 /// process shares, observing the holdings after each operation when `observe`,
 /// vacuuming a write's relation on a second thread during the write when `concurrent`, and
 /// reading the file's evidence after each process when `watched`.
-pub fn run(
+pub(super) fn run(
     seed: u64,
     ops: &[Op],
     arm: Arm<'_>,
@@ -1044,7 +1044,7 @@ pub fn run(
 /// Returns the class of the page whose header names `kind` and `owner`: a heap, directory,
 /// visibility map or index page of a user relation by its kind, any other page of a relation as
 /// an engine page, and a page of no kind the search counts as `None`.
-pub fn class(kind: u16, owner: u32, ids: &Ids) -> Option<Kind> {
+pub(super) fn class(kind: u16, owner: u32, ids: &Ids) -> Option<Kind> {
     let k = PageKind::from_u16(kind)?;
     let heap = ids.heaps.contains_key(&owner);
     Some(match k {
@@ -1076,7 +1076,7 @@ pub fn class(kind: u16, owner: u32, ids: &Ids) -> Option<Kind> {
 /// The kinds of page that hold data or evidence. The first four are pages of a user relation;
 /// `Engine` is any page of a relation of an engine module, the catalog's included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Kind {
+pub(super) enum Kind {
     Heap,
     Directory,
     Index,
@@ -1090,7 +1090,7 @@ pub enum Kind {
     Marks,
 }
 
-pub const KINDS: [Kind; 11] = adtb_testkit::every![Kind;
+pub(super) const KINDS: [Kind; 11] = adtb_testkit::every![Kind;
     Kind::Heap,
     Kind::Directory,
     Kind::Index,
@@ -1107,7 +1107,7 @@ pub const KINDS: [Kind; 11] = adtb_testkit::every![Kind;
 impl Kind {
     /// Returns the one structure that holds every page of this kind, `None` for a kind more than
     /// one structure holds.
-    pub fn sole_holder(self) -> Option<Held> {
+    pub(super) fn sole_holder(self) -> Option<Held> {
         match self {
             Kind::Heap
             | Kind::Directory
@@ -1124,7 +1124,7 @@ impl Kind {
     }
 
     /// Returns whether `held` is a structure listed by no object that holds pages of this kind.
-    pub fn holds_unlisted(self, held: Held) -> bool {
+    pub(super) fn holds_unlisted(self, held: Held) -> bool {
         match self {
             Kind::Heap | Kind::Directory | Kind::Index | Kind::VisibilityMap | Kind::Large => false,
             Kind::Engine => matches!(held, Held::CatalogRoot | Held::Counters),

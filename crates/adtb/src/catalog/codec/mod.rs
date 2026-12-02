@@ -20,7 +20,7 @@ use super::{Broken, Error, Rot};
 
 mod encode;
 
-pub use encode::{field, listed, payload};
+pub(crate) use encode::{field, listed, payload};
 
 #[cfg(test)]
 mod tests;
@@ -29,29 +29,29 @@ mod tests;
 pub(crate) mod testing;
 
 /// The names of all the fields of one constructor, the header's included.
-pub type Fields = &'static [&'static str];
+pub(crate) type Fields = &'static [&'static str];
 
 /// One field of a constructor's [`Fields`].
 #[derive(Clone, Copy, Debug)]
-pub struct Field {
+pub(crate) struct Field {
     fields: Fields,
     at: usize,
 }
 
 impl Field {
     /// Returns the fields this is one of.
-    pub fn fields(self) -> Fields {
+    pub(crate) fn fields(self) -> Fields {
         self.fields
     }
 
     /// Returns the position of this field among [`Field::fields`].
-    pub fn at(self) -> usize {
+    pub(crate) fn at(self) -> usize {
         self.at
     }
 }
 
 /// A field of a constructor that stores catalog ids of kind `K`.
-pub struct IdField<K> {
+pub(crate) struct IdField<K> {
     field: Field,
     kind: PhantomData<K>,
 }
@@ -66,7 +66,7 @@ impl<K> Copy for IdField<K> {}
 
 impl<K> IdField<K> {
     /// Returns field `field`, declared to store ids of kind `K`.
-    pub const fn new(field: Field) -> IdField<K> {
+    pub(crate) const fn new(field: Field) -> IdField<K> {
         IdField {
             field,
             kind: PhantomData,
@@ -75,7 +75,7 @@ impl<K> IdField<K> {
 }
 
 /// The declared position and type of each field one constructor's [`Fields`] lists.
-pub struct Listed {
+pub(crate) struct Listed {
     fields: Fields,
     positions: Vec<usize>,
     types: Vec<Ty>,
@@ -83,27 +83,27 @@ pub struct Listed {
 
 /// What a field of a sum constructor's payload holds: a scalar, or a sum by its constructors.
 #[derive(Clone, Copy, Debug)]
-pub enum Kind {
+pub(crate) enum Kind {
     Scalar(Scalar),
     Sum(&'static [Payload]),
 }
 
 /// A constructor of a sum: its fixed id, the names of its fields and what each holds.
 #[derive(Clone, Copy, Debug)]
-pub struct Payload {
+pub(crate) struct Payload {
     id: CatCtorId,
     fields: Fields,
     kinds: &'static [Kind],
 }
 
 impl Payload {
-    pub const fn fields(self) -> Fields {
+    pub(crate) const fn fields(self) -> Fields {
         self.fields
     }
 }
 
 /// Returns constructor `id` of no fields.
-pub const fn nullary(id: CatCtorId) -> Payload {
+pub(crate) const fn nullary(id: CatCtorId) -> Payload {
     Payload {
         id,
         fields: &[],
@@ -113,14 +113,14 @@ pub const fn nullary(id: CatCtorId) -> Payload {
 
 /// A field of a constructor whose type is a sum, with each of its constructors.
 #[derive(Clone, Copy, Debug)]
-pub struct Sum {
+pub(crate) struct Sum {
     field: Field,
     ctors: &'static [Payload],
 }
 
 /// A value of a sum field, each constructor at every level by its fixed id.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Nested {
+pub(crate) enum Nested {
     Scalar(Value),
     /// A constructor and its fields' values, in the order its [`Payload`] lists them.
     Ctor {
@@ -170,19 +170,19 @@ impl Table {
 }
 
 impl Sum {
-    pub fn field(self) -> Field {
+    pub(crate) fn field(self) -> Field {
         self.field
     }
 }
 
 /// Returns sum field `field`, whose type's constructors are `ctors` in any order.
-pub const fn sum(field: Field, ctors: &'static [Payload]) -> Sum {
+pub(crate) const fn sum(field: Field, ctors: &'static [Payload]) -> Sum {
     Sum { field, ctors }
 }
 
 /// One constructor a codec reads: its fixed id, its fields, the sum fields it reads, and how a
 /// row of it reads.
-pub struct Ctor<T> {
+pub(crate) struct Ctor<T> {
     id: CatCtorId,
     fields: Fields,
     sums: &'static [Sum],
@@ -190,7 +190,11 @@ pub struct Ctor<T> {
 }
 
 impl<T> Ctor<T> {
-    pub const fn new(id: CatCtorId, fields: Fields, read: fn(&Row<'_>) -> Result<T, Rot>) -> Self {
+    pub(crate) const fn new(
+        id: CatCtorId,
+        fields: Fields,
+        read: fn(&Row<'_>) -> Result<T, Rot>,
+    ) -> Self {
         Ctor {
             id,
             fields,
@@ -200,7 +204,7 @@ impl<T> Ctor<T> {
     }
 
     /// Returns this constructor reading the sum fields `sums` by [`Row::ctor`].
-    pub const fn with_sums(self, sums: &'static [Sum]) -> Self {
+    pub(crate) const fn with_sums(self, sums: &'static [Sum]) -> Self {
         Ctor { sums, ..self }
     }
 }
@@ -215,16 +219,16 @@ macro_rules! coded {
     ($($variant:ident => $id:ident),* $(,)?) => {
         /// A catalog relation a codec reads.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Coded {
+        pub(crate) enum Coded {
             $($variant),*
         }
 
         impl Coded {
             #[cfg(test)]
-            pub const ALL: &'static [Coded] = &[$(Coded::$variant),*];
+            pub(crate) const ALL: &'static [Coded] = &[$(Coded::$variant),*];
 
             /// Returns the fixed id of the relation.
-            pub const fn id(self) -> EngineRel {
+            pub(crate) const fn id(self) -> EngineRel {
                 match self {
                     $(Coded::$variant => engine_rel::$id),*
                 }
@@ -290,12 +294,12 @@ pub(crate) trait Decode: Sized + 'static {
 }
 
 /// Returns the relation `T` reads.
-pub const fn coded<T: Decode>() -> Coded {
+pub(crate) const fn coded<T: Decode>() -> Coded {
     <T::Relation as relation::Coding>::CODED
 }
 
 /// The constructors and fields of the rows of the relation `T` reads in one schema.
-pub struct Codec<T: 'static> {
+pub(crate) struct Codec<T: 'static> {
     relation: RelId,
     name: String,
     ctors: Vec<Shape<T>>,
@@ -313,7 +317,7 @@ struct Shape<T: 'static> {
 }
 
 impl<T: Decode> Codec<T> {
-    pub fn relation(&self) -> RelId {
+    pub(crate) fn relation(&self) -> RelId {
         self.relation
     }
 
@@ -331,7 +335,7 @@ impl<T: Decode> Codec<T> {
     /// Fail with [`Rot::CatalogRow`] when the relation has no constructor at `ctor`, `values`
     /// holds another count of fields than its constructor, a field holds a value not of its
     /// declared type, or the constructor's reader refuses a value.
-    pub fn decode(&self, ctor: u32, values: &[Value]) -> Result<T, Rot> {
+    pub(crate) fn decode(&self, ctor: u32, values: &[Value]) -> Result<T, Rot> {
         let shape = self.shape(ctor)?;
         let row = Row {
             relation: &self.name,
@@ -361,7 +365,7 @@ impl<T: Decode> Codec<T> {
     ///
     /// Fail as [`Codec::decode`] does, and when `v` is not a constructor's value, holds another
     /// count of fields than its constructor, or a field of it has no stored form of its type.
-    pub fn decode_val(&self, schema: &Schema, v: &Val) -> Result<T, Rot> {
+    pub(crate) fn decode_val(&self, schema: &Schema, v: &Val) -> Result<T, Rot> {
         let Val::Ctor(c, fields) = v else {
             return Err(Rot::CatalogRow {
                 row: self.name.clone(),
@@ -435,7 +439,7 @@ fn scalar_fits(s: Scalar, v: &Value) -> bool {
 }
 
 /// One stored row of a catalog relation, its fields read by [`Field`].
-pub struct Row<'a> {
+pub(crate) struct Row<'a> {
     relation: &'a str,
     name: &'a str,
     ctor: CatCtorId,
@@ -447,7 +451,7 @@ pub struct Row<'a> {
 
 impl Row<'_> {
     /// Returns the refusal of this row as damage, `detail` saying why.
-    pub fn refused(&self, detail: String) -> Rot {
+    pub(crate) fn refused(&self, detail: String) -> Rot {
         Rot::CatalogRow {
             row: format!("{}.{}", self.relation, self.name),
             detail,
@@ -465,12 +469,12 @@ impl Row<'_> {
     }
 
     /// Returns the fixed id of the row's constructor.
-    pub fn ctor_id(&self) -> CatCtorId {
+    pub(crate) fn ctor_id(&self) -> CatCtorId {
         self.ctor
     }
 
     /// Returns the refusal of the value field `f` holds.
-    pub fn bad(&self, f: Field) -> Rot {
+    pub(crate) fn bad(&self, f: Field) -> Rot {
         match self.get(f) {
             Ok(v) => self.refused(format!("holds {} in field `{}`", v, f.fields[f.at])),
             Err(e) => e,
@@ -484,13 +488,13 @@ impl Row<'_> {
     }
 
     /// Returns the catalog id field `f` stores, of the kind the field is declared to store.
-    pub fn id<K: CatalogId>(&self, f: IdField<K>) -> Result<K, Rot> {
+    pub(crate) fn id<K: CatalogId>(&self, f: IdField<K>) -> Result<K, Rot> {
         let n = self.int(f.field)?;
         let raw = u64::try_from(n).map_err(|_| self.bad(f.field))?;
         Ok(Stored::new(raw).id())
     }
 
-    pub fn int(&self, f: Field) -> Result<i64, Rot> {
+    pub(crate) fn int(&self, f: Field) -> Result<i64, Rot> {
         self.read(f, |v| match v {
             Value::I64(n) => Some(*n),
             _ => None,
@@ -498,14 +502,14 @@ impl Row<'_> {
     }
 
     /// Returns the integer in field `f`, an `I32` widened.
-    pub fn int32(&self, f: Field) -> Result<i64, Rot> {
+    pub(crate) fn int32(&self, f: Field) -> Result<i64, Rot> {
         self.read(f, |v| match v {
             Value::I32(n) => Some(i64::from(*n)),
             _ => None,
         })
     }
 
-    pub fn bytes(&self, f: Field) -> Result<&[u8], Rot> {
+    pub(crate) fn bytes(&self, f: Field) -> Result<&[u8], Rot> {
         self.read(f, |v| match v {
             Value::Bytes(b) => Some(b.as_slice()),
             _ => None,
@@ -513,7 +517,7 @@ impl Row<'_> {
     }
 
     /// Returns the truth of the `Bool` in field `f`.
-    pub fn flag(&self, f: Field) -> Result<bool, Rot> {
+    pub(crate) fn flag(&self, f: Field) -> Result<bool, Rot> {
         self.read(f, |v| match v {
             Value::Sum { ctor, .. } => Some(*ctor == ctor::TRUE),
             _ => None,
@@ -522,7 +526,7 @@ impl Row<'_> {
 
     /// Returns the fixed id of the constructor sum field `s` holds, with that constructor's
     /// fields, of the types `s` lists for it.
-    pub fn ctor(&self, s: Sum) -> Result<(CatCtorId, &[Value]), Rot> {
+    pub(crate) fn ctor(&self, s: Sum) -> Result<(CatCtorId, &[Value]), Rot> {
         let table = self.table(s)?;
         self.read(s.field, |v| match v {
             Value::Sum { ctor, fields } => table
@@ -534,13 +538,13 @@ impl Row<'_> {
     }
 
     /// Returns the value sum field `s` holds, by the fixed ids of its constructors.
-    pub fn nested(&self, s: Sum) -> Result<Nested, Rot> {
+    pub(crate) fn nested(&self, s: Sum) -> Result<Nested, Rot> {
         let table = self.table(s)?;
         self.read(s.field, |v| table.nested(v))
     }
 
     /// Returns the refusal of sum field `s` holding constructor `id`, which it does not list.
-    pub fn unlisted(&self, s: Sum, id: CatCtorId) -> Rot {
+    pub(crate) fn unlisted(&self, s: Sum, id: CatCtorId) -> Rot {
         self.refused(format!(
             "holds constructor {id} in field `{}`, which does not list it",
             s.field.fields[s.field.at]
@@ -549,7 +553,7 @@ impl Row<'_> {
 
     /// Returns the instant of `payload`, the fields sum field `s` holds, which its constructor
     /// lists as one `Instant`.
-    pub fn payload_instant(&self, s: Sum, payload: &[Value]) -> Result<i64, Rot> {
+    pub(crate) fn payload_instant(&self, s: Sum, payload: &[Value]) -> Result<i64, Rot> {
         match payload {
             [Value::Instant(t)] => Ok(*t),
             _ => Err(self.bad(s.field)),
@@ -569,14 +573,14 @@ impl Row<'_> {
             })
     }
 
-    pub fn text(&self, f: Field) -> Result<&str, Rot> {
+    pub(crate) fn text(&self, f: Field) -> Result<&str, Rot> {
         self.read(f, |v| match v {
             Value::Text(t) => Some(t.as_str()),
             _ => None,
         })
     }
 
-    pub fn instant(&self, f: Field) -> Result<i64, Rot> {
+    pub(crate) fn instant(&self, f: Field) -> Result<i64, Rot> {
         self.read(f, |v| match v {
             Value::Instant(t) => Some(*t),
             _ => None,
@@ -584,14 +588,14 @@ impl Row<'_> {
     }
 
     /// Returns the duration in field `f`, in microseconds.
-    pub fn duration(&self, f: Field) -> Result<i64, Rot> {
+    pub(crate) fn duration(&self, f: Field) -> Result<i64, Rot> {
         self.read(f, |v| match v {
             Value::Duration(d) => Some(*d),
             _ => None,
         })
     }
 
-    pub fn float(&self, f: Field) -> Result<F64, Rot> {
+    pub(crate) fn float(&self, f: Field) -> Result<F64, Rot> {
         self.read(f, |v| match v {
             Value::F64(x) => Some(*x),
             _ => None,
@@ -599,25 +603,25 @@ impl Row<'_> {
     }
 
     /// Returns the count in `I64` field `f`, refusing one below 0 as out of range.
-    pub fn count(&self, f: Field) -> Result<NonNegative, Rot> {
+    pub(crate) fn count(&self, f: Field) -> Result<NonNegative, Rot> {
         NonNegative::new(self.int(f)?).ok_or_else(|| self.out_of_range(f))
     }
 
     /// Returns the duration in field `f`, refusing one below 0 as out of range.
-    pub fn length(&self, f: Field) -> Result<NonNegative, Rot> {
+    pub(crate) fn length(&self, f: Field) -> Result<NonNegative, Rot> {
         NonNegative::new(self.duration(f)?).ok_or_else(|| self.out_of_range(f))
     }
 
     /// Returns the duration an `Option Duration` field `f` holds, refusing one below 0 as out of
     /// range.
-    pub fn optional_length(&self, f: Field) -> Result<Option<NonNegative>, Rot> {
+    pub(crate) fn optional_length(&self, f: Field) -> Result<Option<NonNegative>, Rot> {
         self.optional_duration(f)?
             .map(|d| NonNegative::new(d).ok_or_else(|| self.out_of_range(f)))
             .transpose()
     }
 
     /// Returns the fraction in `F64` field `f`, refusing one outside 0 to 1 as out of range.
-    pub fn fraction(&self, f: Field) -> Result<F64, Rot> {
+    pub(crate) fn fraction(&self, f: Field) -> Result<F64, Rot> {
         let x = self.float(f)?;
         if (0.0..=1.0).contains(&x.get()) {
             Ok(x)
@@ -634,7 +638,7 @@ impl Row<'_> {
     }
 
     /// Returns the duration an `Option Duration` field holds, in microseconds.
-    pub fn optional_duration(&self, f: Field) -> Result<Option<i64>, Rot> {
+    pub(crate) fn optional_duration(&self, f: Field) -> Result<Option<i64>, Rot> {
         self.optional(f, |v| match v {
             Value::Duration(d) => Some(*d),
             _ => None,
@@ -642,7 +646,7 @@ impl Row<'_> {
     }
 
     /// Returns the integer an `Option I64` field holds.
-    pub fn optional_int(&self, f: Field) -> Result<Option<i64>, Rot> {
+    pub(crate) fn optional_int(&self, f: Field) -> Result<Option<i64>, Rot> {
         self.optional(f, |v| match v {
             Value::I64(n) => Some(*n),
             _ => None,
@@ -650,7 +654,7 @@ impl Row<'_> {
     }
 
     /// Returns the text an `Option Text` field holds.
-    pub fn optional_text(&self, f: Field) -> Result<Option<&str>, Rot> {
+    pub(crate) fn optional_text(&self, f: Field) -> Result<Option<&str>, Rot> {
         self.optional(f, |v| match v {
             Value::Text(t) => Some(t.as_str()),
             _ => None,
@@ -675,7 +679,7 @@ impl Row<'_> {
 
 /// A row of `catalog::roles`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoleRow {
+pub(crate) struct RoleRow {
     id: i64,
     name: String,
     created: i64,
@@ -683,15 +687,15 @@ pub struct RoleRow {
 
 impl RoleRow {
     /// Returns the role's id, name and creation instant.
-    pub fn into_parts(self) -> (i64, String, i64) {
+    pub(crate) fn into_parts(self) -> (i64, String, i64) {
         (self.id, self.name, self.created)
     }
 }
 
 const ROLE: Fields = &["id", "name", "created"];
-pub const ROLE_ID: Field = field(ROLE, "id");
-pub const ROLE_NAME: Field = field(ROLE, "name");
-pub const ROLE_CREATED: Field = field(ROLE, "created");
+pub(crate) const ROLE_ID: Field = field(ROLE, "id");
+pub(crate) const ROLE_NAME: Field = field(ROLE, "name");
+pub(crate) const ROLE_CREATED: Field = field(ROLE, "created");
 
 impl Relation for relation::Roles {
     type Row = RoleRow;
@@ -720,14 +724,14 @@ fn privilege(name: &str) -> Result<Privilege, Rot> {
 
 /// What wrote a row of `catalog::grants`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GrantKind {
+pub(crate) enum GrantKind {
     Log,
     Deployment,
 }
 
 /// A row of `catalog::grants`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoleGrant {
+pub(crate) struct RoleGrant {
     id: i64,
     kind: GrantKind,
     privilege: Privilege,
@@ -739,36 +743,36 @@ pub struct RoleGrant {
 }
 
 impl RoleGrant {
-    pub fn id(&self) -> i64 {
+    pub(crate) fn id(&self) -> i64 {
         self.id
     }
 
-    pub fn kind(&self) -> GrantKind {
+    pub(crate) fn kind(&self) -> GrantKind {
         self.kind
     }
 
-    pub fn grantee(&self) -> &str {
+    pub(crate) fn grantee(&self) -> &str {
         &self.grantee
     }
 
-    pub fn grantor(&self) -> &str {
+    pub(crate) fn grantor(&self) -> &str {
         &self.grantor
     }
 
-    pub fn privilege(&self) -> Privilege {
+    pub(crate) fn privilege(&self) -> Privilege {
         self.privilege
     }
 
     /// Returns the target text the row stores, as `catalog::grants` prints it.
-    pub fn printed_target(&self) -> Option<&str> {
+    pub(crate) fn printed_target(&self) -> Option<&str> {
         self.target.as_deref()
     }
 
-    pub fn grant_option(&self) -> bool {
+    pub(crate) fn grant_option(&self) -> bool {
         self.grant_option
     }
 
-    pub fn dormant(&self) -> bool {
+    pub(crate) fn dormant(&self) -> bool {
         self.dormant
     }
 
@@ -780,7 +784,11 @@ impl RoleGrant {
     /// Errors:
     /// - [`Broken::UntaggedGrant`] when no grant of `log` records a `Log` row.
     /// - [`Rot::UnreadGrant`] when a `Deployment` row's target does not read as its privilege's.
-    pub fn target(&self, schema: &Schema, log: &[LogGrant]) -> Result<Option<RowTarget>, Error> {
+    pub(crate) fn target(
+        &self,
+        schema: &Schema,
+        log: &[LogGrant],
+    ) -> Result<Option<RowTarget>, Error> {
         match self.kind {
             GrantKind::Log => {
                 let untagged = log.iter().all(|g| g.row.is_none());
@@ -812,7 +820,7 @@ impl RoleGrant {
 
     /// Returns the fields of the row that decide what its grant option supports, granted on
     /// `target`.
-    pub fn row<'a>(&'a self, target: Option<&'a RowTarget>) -> GrantRow<'a> {
+    pub(crate) fn row<'a>(&'a self, target: Option<&'a RowTarget>) -> GrantRow<'a> {
         GrantRow {
             grantor: &self.grantor,
             grantee: &self.grantee,
@@ -824,7 +832,7 @@ impl RoleGrant {
     }
 
     /// Returns what the row gives its grantee, granted on `target`.
-    pub fn into_deployed(self, target: Option<RowTarget>) -> DeployedGrant {
+    pub(crate) fn into_deployed(self, target: Option<RowTarget>) -> DeployedGrant {
         DeployedGrant {
             grantee: self.grantee,
             privilege: self.privilege,
@@ -835,7 +843,7 @@ impl RoleGrant {
     }
 
     /// Returns whether `other` differs from this row only in id and dormancy.
-    pub fn pairs(&self, other: &RoleGrant) -> bool {
+    pub(crate) fn pairs(&self, other: &RoleGrant) -> bool {
         RoleGrant {
             id: other.id,
             dormant: other.dormant,
@@ -844,7 +852,7 @@ impl RoleGrant {
     }
 
     /// Returns `v`, a row of `codec`'s relation it reads, with id `id`.
-    pub fn keyed(codec: &Codec<RoleGrant>, v: &Val, id: i64) -> Val {
+    pub(crate) fn keyed(codec: &Codec<RoleGrant>, v: &Val, id: i64) -> Val {
         codec.with(v, GRANT_ID, Val::Int(id))
     }
 }
@@ -859,17 +867,17 @@ const GRANT: Fields = &[
     "grant_option",
     "dormant",
 ];
-pub const GRANT_ID: Field = field(GRANT, "id");
-pub const GRANT_KIND: Sum = sum(
+pub(crate) const GRANT_ID: Field = field(GRANT, "id");
+pub(crate) const GRANT_KIND: Sum = sum(
     field(GRANT, "kind"),
     &[nullary(k::GRANT_LOG), nullary(k::GRANT_DEPLOYMENT)],
 );
-pub const GRANT_PRIVILEGE: Field = field(GRANT, "privilege");
-pub const GRANT_TARGET: Field = field(GRANT, "target");
-pub const GRANT_GRANTEE: Field = field(GRANT, "grantee");
-pub const GRANT_GRANTOR: Field = field(GRANT, "grantor");
-pub const GRANT_OPTION: Field = field(GRANT, "grant_option");
-pub const GRANT_DORMANT: Field = field(GRANT, "dormant");
+pub(crate) const GRANT_PRIVILEGE: Field = field(GRANT, "privilege");
+pub(crate) const GRANT_TARGET: Field = field(GRANT, "target");
+pub(crate) const GRANT_GRANTEE: Field = field(GRANT, "grantee");
+pub(crate) const GRANT_GRANTOR: Field = field(GRANT, "grantor");
+pub(crate) const GRANT_OPTION: Field = field(GRANT, "grant_option");
+pub(crate) const GRANT_DORMANT: Field = field(GRANT, "dormant");
 
 impl Relation for relation::Grants {
     type Row = RoleGrant;
@@ -898,32 +906,32 @@ impl Decode for RoleGrant {
 
 /// A row of `catalog::migrations`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MigrationRow {
+pub(crate) struct MigrationRow {
     version: u64,
     hash: Hash,
     applied: i64,
 }
 
 impl MigrationRow {
-    pub fn version(&self) -> u64 {
+    pub(crate) fn version(&self) -> u64 {
         self.version
     }
 
-    pub fn hash(&self) -> &Hash {
+    pub(crate) fn hash(&self) -> &Hash {
         &self.hash
     }
 
     /// Returns the instant the migration was applied, in microseconds.
-    pub fn applied(&self) -> i64 {
+    pub(crate) fn applied(&self) -> i64 {
         self.applied
     }
 }
 
 const MIGRATION_ROW: Fields = &["version", "hash", "text", "applied"];
-pub const MIGRATION_VERSION: Field = field(MIGRATION_ROW, "version");
-pub const MIGRATION_HASH: Field = field(MIGRATION_ROW, "hash");
-pub const MIGRATION_TEXT: Field = field(MIGRATION_ROW, "text");
-pub const MIGRATION_APPLIED: Field = field(MIGRATION_ROW, "applied");
+pub(crate) const MIGRATION_VERSION: Field = field(MIGRATION_ROW, "version");
+pub(crate) const MIGRATION_HASH: Field = field(MIGRATION_ROW, "hash");
+pub(crate) const MIGRATION_TEXT: Field = field(MIGRATION_ROW, "text");
+pub(crate) const MIGRATION_APPLIED: Field = field(MIGRATION_ROW, "applied");
 
 impl Relation for relation::Migrations {
     type Row = MigrationRow;
@@ -946,26 +954,26 @@ impl Decode for MigrationRow {
 
 /// A count or duration of a setting, in microseconds for a duration: an `i64` from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NonNegative(i64);
+pub(crate) struct NonNegative(i64);
 
 impl NonNegative {
     /// Returns `n`, `None` when it is below 0.
-    pub fn new(n: i64) -> Option<NonNegative> {
+    pub(crate) fn new(n: i64) -> Option<NonNegative> {
         (n >= 0).then_some(NonNegative(n))
     }
 
-    pub fn get(self) -> i64 {
+    pub(crate) fn get(self) -> i64 {
         self.0
     }
 
-    pub fn unsigned(self) -> u64 {
+    pub(crate) fn unsigned(self) -> u64 {
         self.0.cast_unsigned()
     }
 }
 
 /// A row of `catalog::settings`. Each fraction of `VacuumBudget` is from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingRow {
+pub(crate) enum SettingRow {
     StatementLimit(Option<NonNegative>),
     TransactionLimit(Option<NonNegative>),
     IdleLimit(Option<NonNegative>),

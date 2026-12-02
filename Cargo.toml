@@ -36,6 +36,7 @@ opt-level = 3
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_qualifications = "deny"
+unreachable_pub = "deny"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]

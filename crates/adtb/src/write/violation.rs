@@ -10,6 +10,13 @@ use super::{Error, Rejection};
 
 /// What a statement's write violates, besides the key of a relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Violator {
     Denial(DenialIdx),
     Unique(IndexId),
@@ -21,6 +28,13 @@ pub enum Violator {
 
 /// What a refused statement violated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Violated {
     /// The key of a relation.
     Key(RelId),
@@ -29,6 +43,13 @@ pub enum Violated {
 
 impl Rejection {
     /// Returns what the statement violated, when it is refused for a violation.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn violated(&self) -> Option<Violated> {
         match self {
             Rejection::Violated { violator, .. } => Some(Violated::Other(*violator)),
@@ -40,7 +61,7 @@ impl Rejection {
 
 /// The violations a statement found, each with the name its refusal prints, held in a grant.
 #[derive(Debug)]
-pub struct Violations {
+pub(super) struct Violations {
     /// The keys rows of each relation share.
     keys: BTreeMap<RelId, (String, BTreeSet<Val>)>,
     /// The report of each other violation.
@@ -49,7 +70,7 @@ pub struct Violations {
 }
 
 impl Violations {
-    pub fn new(grant: &Arc<Grant>) -> Violations {
+    pub(super) fn new(grant: &Arc<Grant>) -> Violations {
         Violations {
             keys: BTreeMap::new(),
             others: BTreeMap::new(),
@@ -58,7 +79,12 @@ impl Violations {
     }
 }
 
-pub fn violate_key(v: &mut Violations, name: &str, rel: RelId, key: Val) -> Result<(), Error> {
+pub(super) fn violate_key(
+    v: &mut Violations,
+    name: &str,
+    rel: RelId,
+    key: Val,
+) -> Result<(), Error> {
     let fresh = !v.keys.contains_key(&rel);
     v.arena
         .grow(key.footprint() + if fresh { name.len() } else { 0 })?;
@@ -73,7 +99,7 @@ pub fn violate_key(v: &mut Violations, name: &str, rel: RelId, key: Val) -> Resu
     Ok(())
 }
 
-pub fn violate(
+pub(super) fn violate(
     v: &mut Violations,
     of: Violator,
     name: &str,
@@ -101,7 +127,7 @@ pub fn violate(
 }
 
 /// Returns the pairs of distinct rows of every group with more than one, as a unique's report.
-pub fn pairs<'a>(
+pub(super) fn pairs<'a>(
     groups: impl IntoIterator<Item = &'a BTreeMap<Val, Val>>,
 ) -> impl Iterator<Item = Val> {
     groups.into_iter().flat_map(|g| {
@@ -114,7 +140,7 @@ pub fn pairs<'a>(
 }
 
 /// Fail with the violation of least name in `viol`, if it holds any.
-pub fn refuse(viol: Violations) -> Result<(), Error> {
+pub(super) fn refuse(viol: Violations) -> Result<(), Error> {
     let key = viol
         .keys
         .into_iter()

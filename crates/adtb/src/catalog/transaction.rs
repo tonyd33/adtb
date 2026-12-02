@@ -221,7 +221,7 @@ impl Catalog {
     ///
     /// Fail with [`Error::Refused`], marking nothing, when the root page records the schema
     /// change of a transaction `txns` runs.
-    pub fn begin_reindexing<R: Runtime>(
+    pub(crate) fn begin_reindexing<R: Runtime>(
         &self,
         _turn: &RebuildTurn<'_>,
         pager: &Pager<R>,
@@ -244,7 +244,7 @@ impl Catalog {
     ///
     /// Fail with [`Broken::ChangeMoved`], writing nothing, when the root page records another
     /// change in progress.
-    pub fn end_reindexing<R: Runtime>(
+    pub(crate) fn end_reindexing<R: Runtime>(
         &self,
         _turn: &RebuildTurn<'_>,
         pager: &Pager<R>,
@@ -261,7 +261,7 @@ impl Catalog {
     /// Fail with [`root::Unbegun::Kept`], marking nothing, when the root page records a change in
     /// progress.
     #[cfg(any(test, feature = "testing"))]
-    pub fn naming_sequences<R: Runtime>(
+    pub(crate) fn naming_sequences<R: Runtime>(
         pager: &Pager<R>,
         root: Pid,
     ) -> Result<root::Begun, root::Unbegun> {
@@ -274,7 +274,7 @@ impl Catalog {
     ///
     /// Fail with [`Broken::ChangeMoved`], naming nothing, when the root page records another
     /// change in progress than `naming`.
-    pub fn name_sequences<R: Runtime>(
+    pub(crate) fn name_sequences<R: Runtime>(
         pager: &Pager<R>,
         root: Pid,
         pid: Pid,
@@ -294,7 +294,7 @@ impl Catalog {
     /// progress the root page already records stays there for the next open to free.
     ///
     /// Precondition: no `write::Database` holds the page of id counters.
-    pub fn counters<R: Runtime>(&mut self, pager: &Pager<R>) -> Result<Pid, Error> {
+    pub(crate) fn counters<R: Runtime>(&mut self, pager: &Pager<R>) -> Result<Pid, Error> {
         if let Some(pid) = self.sequences() {
             return Ok(pid);
         }

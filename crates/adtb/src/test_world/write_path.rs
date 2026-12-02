@@ -25,7 +25,7 @@ use crate::storage::Pager;
 use crate::write::{self, Setup, Txn};
 
 /// A write path over the engine's catalog of a file of the simulator, outside a database.
-pub struct WritePath<R: Runtime> {
+pub(crate) struct WritePath<R: Runtime> {
     /// `None` once [`WritePath::into_db`] has taken it.
     db: Option<write::Database<R>>,
     catalog: Catalog,
@@ -81,13 +81,13 @@ thread_local! {
 
 /// Returns the files of a simulator after [`WritePath::of`] made its file for `f`. Made once per
 /// thread for each declarations and rows.
-pub fn write_files(f: &Fixture) -> Files {
+pub(crate) fn write_files(f: &Fixture) -> Files {
     let decls = f.decls().expect("the fixture has declarations");
     load::made_once(&MADE, decls, &f.db, Box::new(|rt| create_loaded(rt, f)))
 }
 
 /// Returns a simulator of `seed` and `config` holding the files [`write_files`] returns for `f`.
-pub fn sim(seed: u64, config: Config, f: &Fixture) -> Sim {
+pub(crate) fn sim(seed: u64, config: Config, f: &Fixture) -> Sim {
     Sim::with_files(seed, config, write_files(f))
 }
 
@@ -96,14 +96,14 @@ impl<R: Runtime> WritePath<R> {
     /// adding module `app` with the declarations of `f`, and load its rows as
     /// [`super::load::committed_noise`] does. Returns the write path over the file, each
     /// constructor of `app` at the stage `f` gives it, its queries run on `pool` when it is given.
-    pub fn of(rt: &R, f: &Fixture, pool: Option<Arc<Scheduler<R>>>) -> WritePath<R> {
+    pub(crate) fn of(rt: &R, f: &Fixture, pool: Option<Arc<Scheduler<R>>>) -> WritePath<R> {
         create_loaded(rt, f);
         WritePath::start(rt, Some(f), pool).expect("the file opens")
     }
 
     /// Returns the write path [`WritePath::of`] returns, its heaps storing no value longer than
     /// `limit` bytes. The catalog's rows were written without that limit.
-    pub fn of_value_limit(rt: &R, f: &Fixture, limit: u64) -> WritePath<R> {
+    pub(crate) fn of_value_limit(rt: &R, f: &Fixture, limit: u64) -> WritePath<R> {
         create_loaded(rt, f);
         WritePath::start_with(rt, Some(f), None, Some(limit)).expect("the file opens")
     }
@@ -112,13 +112,13 @@ impl<R: Runtime> WritePath<R> {
     ///
     /// Preconditions:
     /// - the runtime's files are those `write_files` returns for `f`.
-    pub fn loaded(rt: &R, f: &Fixture, pool: Option<Arc<Scheduler<R>>>) -> WritePath<R> {
+    pub(crate) fn loaded(rt: &R, f: &Fixture, pool: Option<Arc<Scheduler<R>>>) -> WritePath<R> {
         WritePath::start(rt, Some(f), pool).expect("the loaded file opens")
     }
 
     /// Open the file [`WritePath::of`] made after a crash, recovering it. Returns `None` when
     /// the pager cannot open the file.
-    pub fn reopen(rt: &R, pool: Option<Arc<Scheduler<R>>>) -> Option<WritePath<R>> {
+    pub(crate) fn reopen(rt: &R, pool: Option<Arc<Scheduler<R>>>) -> Option<WritePath<R>> {
         WritePath::start(rt, None, pool)
     }
 
@@ -178,7 +178,7 @@ impl<R: Runtime> WritePath<R> {
     }
 
     /// Returns the write path keeping history for a retention window of `window`.
-    pub fn keeping_history(mut self, window: Duration) -> WritePath<R> {
+    pub(crate) fn keeping_history(mut self, window: Duration) -> WritePath<R> {
         let db = self.take_db();
         let retained = self
             .catalog
@@ -189,22 +189,22 @@ impl<R: Runtime> WritePath<R> {
     }
 
     /// Returns the catalog the write path opened, over the transactions of its database.
-    pub fn catalog(&self) -> &Catalog {
+    pub(crate) fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
-    pub fn db(&self) -> &write::Database<R> {
+    pub(crate) fn db(&self) -> &write::Database<R> {
         self.db
             .as_ref()
             .expect("a write path holds its database until it is taken")
     }
 
-    pub fn schema(&self) -> &Arc<Committed> {
+    pub(crate) fn schema(&self) -> &Arc<Committed> {
         self.compiled.shared_schema()
     }
 
     /// Returns the write path's database, ending the write path.
-    pub fn into_db(mut self) -> write::Database<R> {
+    pub(crate) fn into_db(mut self) -> write::Database<R> {
         self.take_db()
     }
 
@@ -214,12 +214,12 @@ impl<R: Runtime> WritePath<R> {
             .expect("a write path holds its database until it is taken")
     }
 
-    pub fn compiled(&self) -> &Compiled {
+    pub(crate) fn compiled(&self) -> &Compiled {
         &self.compiled
     }
 
     /// Returns the type `text` names in the write path's schema.
-    pub fn ty(&self, text: &str) -> Ty {
+    pub(crate) fn ty(&self, text: &str) -> Ty {
         let parsed = parse_type(text, Options::default())
             .ok()
             .unwrap_or_else(|_| panic!("`{text}` is not a type"));
@@ -230,7 +230,7 @@ impl<R: Runtime> WritePath<R> {
 
     /// Returns ad hoc `text` over `params`, each given as name and the text of its type, as the
     /// write path runs it.
-    pub fn prepare(&self, text: &str, params: &[(&str, &str)]) -> Prepared {
+    pub(crate) fn prepare(&self, text: &str, params: &[(&str, &str)]) -> Prepared {
         let typed: Vec<(&str, Ty)> = params.iter().map(|(n, t)| (*n, self.ty(t))).collect();
         self.prepare_typed(text, &typed)
     }
@@ -261,7 +261,7 @@ impl<R: Runtime> WritePath<R> {
 
 /// A statement ready for a write path: its terms, its item, and the variable and type of each
 /// parameter in the order they were given.
-pub type Prepared = (Terms, Tm, Vec<(Var, Ty)>);
+pub(crate) type Prepared = (Terms, Tm, Vec<(Var, Ty)>);
 
 impl<R: Runtime> Session for WritePath<R> {
     type Txn = Txn;

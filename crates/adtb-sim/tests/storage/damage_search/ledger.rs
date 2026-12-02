@@ -22,7 +22,7 @@ const DAMAGED: u8 = 9;
 const FREED: u8 = 10;
 
 /// The kind of a settled status page's damage record, whose entry an image leaves in the list.
-pub const SETTLED: u8 = 4;
+pub(super) const SETTLED: u8 = 4;
 
 /// The kind of a list entry naming a stale log block, with no page.
 const LOG_STALE: u8 = 16;
@@ -33,7 +33,7 @@ const INDEX: u32 = 3;
 
 /// A record of the log the search reads, with what of it the judges use.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Logged {
+pub(super) enum Logged {
     Damaged {
         pid: Pid,
         kind: u8,
@@ -314,7 +314,7 @@ fn list(bytes: &[u8]) -> Option<(BTreeSet<Pid>, bool)> {
 }
 
 /// The marks page's marks, `None` for a page that is no marks page.
-pub fn marks(bytes: &[u8]) -> Option<BTreeSet<Quarantine>> {
+pub(super) fn marks(bytes: &[u8]) -> Option<BTreeSet<Quarantine>> {
     if page::kind(bytes) != PageKind::Quarantine as u16 {
         return None;
     }
@@ -335,14 +335,14 @@ pub fn marks(bytes: &[u8]) -> Option<BTreeSet<Quarantine>> {
 }
 
 /// A damage record: its page, its LSN and the kind of its damage.
-pub type Record = (Pid, u64, u8);
+pub(super) type Record = (Pid, u64, u8);
 
 /// A free or an image of a page the log held, by page and LSN, an image marked `true`.
-pub type Ended = (Pid, u64, bool);
+pub(super) type Ended = (Pid, u64, bool);
 
 /// What the file held at one instant: after a process of the run ended, or after the consumers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Evidence {
+pub(super) struct Evidence {
     /// The damage records of the retained log.
     pub records: BTreeSet<Record>,
     /// The redo LSN of the checkpoint the header names, `None` when it is not in the log.
@@ -358,7 +358,7 @@ pub struct Evidence {
 }
 
 /// Returns what `files` hold, `None` when no file header verifies.
-pub fn evidence(files: &Files) -> Option<Evidence> {
+pub(super) fn evidence(files: &Files) -> Option<Evidence> {
     let h = header(world::DATA.bytes(files))?;
     let log = retained(files, &h);
     let mut out = Evidence {
@@ -393,7 +393,7 @@ pub fn evidence(files: &Files) -> Option<Evidence> {
 
 /// What one write to the log carried, by the search's reader of its blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LogWrite {
+pub(super) struct LogWrite {
     pub path: String,
     pub offset: u64,
     /// The LSN it starts at.
@@ -419,7 +419,7 @@ pub struct LogWrite {
 /// Returns what each write to the log of `writes` carried, by the header of `files`. `writes`
 /// holds the writes to the log and the write-outs of data pages in submission order, and
 /// `pages` gives the number of pages the first `n` write-outs wrote.
-pub fn log_writes(
+pub(super) fn log_writes(
     files: &Files,
     writes: &[Submitted],
     pages: impl Fn(usize) -> usize,
@@ -490,12 +490,12 @@ pub fn log_writes(
 }
 
 /// Returns the damage list's page the header of `files` names.
-pub fn list_page(files: &Files) -> Option<Pid> {
+pub(super) fn list_page(files: &Files) -> Option<Pid> {
     header(world::DATA.bytes(files)).map(|h| h.list)
 }
 
 /// Returns the LSN of the last change or image of page `pid` the log of `files` retains.
-pub fn last_logged(files: &Files, pid: Pid) -> Option<u64> {
+pub(super) fn last_logged(files: &Files, pid: Pid) -> Option<u64> {
     let h = header(world::DATA.bytes(files))?;
     retained(files, &h)
         .into_iter()
@@ -508,7 +508,7 @@ pub fn last_logged(files: &Files, pid: Pid) -> Option<u64> {
 
 /// Returns whether the log of `files` retains a change or image of page `pid` that continues from
 /// its LSN `from`, at an LSN up to `to`; `None` when it retains none and begins past `from`.
-pub fn continues(files: &Files, pid: Pid, from: u64, to: u64) -> Option<bool> {
+pub(super) fn continues(files: &Files, pid: Pid, from: u64, to: u64) -> Option<bool> {
     let h = header(world::DATA.bytes(files))?;
     let log = retained(files, &h);
     let found = log.iter().any(|(at, r)| {
@@ -521,7 +521,7 @@ pub fn continues(files: &Files, pid: Pid, from: u64, to: u64) -> Option<bool> {
 
 /// Returns whether the status page `image` holds an id in progress at or past `bound` and below
 /// `reserved`.
-pub fn in_progress(image: &[u8], reserved: u64, bound: u64) -> bool {
+pub(super) fn in_progress(image: &[u8], reserved: u64, bound: u64) -> bool {
     let statuses = page::HEADER_LEN + 8;
     let per_page = ((PAGE - statuses) * 4) as u64;
     let base = u64_at(image, page::HEADER_LEN) * per_page;
@@ -532,6 +532,6 @@ pub fn in_progress(image: &[u8], reserved: u64, bound: u64) -> bool {
 }
 
 /// Returns the LSN of the checkpoint the file header names.
-pub fn checkpoint(files: &Files) -> Option<u64> {
+pub(super) fn checkpoint(files: &Files) -> Option<u64> {
     header(world::DATA.bytes(files)).map(|h| h.checkpoint)
 }

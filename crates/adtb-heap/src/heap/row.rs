@@ -49,18 +49,18 @@ pub struct CtorType {
 }
 
 /// The largest constructor payload a sum stored whole in a row's fixed part may have.
-pub const FIXED_SUM_PAYLOAD: usize = 64;
+pub(super) const FIXED_SUM_PAYLOAD: usize = 64;
 
 /// The stored length of an out-of-line value's pointer.
-pub const POINTER_LEN: usize = 16;
+pub(super) const POINTER_LEN: usize = 16;
 
 /// The longest value a large-value store holds: a batch column addresses its bytes by 32-bit
 /// offsets.
-pub const MAX_VALUE_LEN: u64 = i32::MAX as u64;
+pub(super) const MAX_VALUE_LEN: u64 = i32::MAX as u64;
 
 /// Returns the longest value a heap over `pager` stores: [`MAX_VALUE_LEN`], or the lower limit
 /// a test set on its database.
-pub fn value_limit<R: Runtime>(pager: &Pager<R>) -> u64 {
+pub(super) fn value_limit<R: Runtime>(pager: &Pager<R>) -> u64 {
     pager
         .steps()
         .value_limit()
@@ -100,6 +100,13 @@ impl Pointer {
 
 /// A variable-width field as a row stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Stored {
     Inline(Vec<u8>),
     Out(Pointer),
@@ -608,6 +615,13 @@ enum Place {
 
 /// Where a row format places each field of its rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Layout {
     fields: Vec<FieldType>,
     places: Vec<Place>,
@@ -621,6 +635,13 @@ impl Layout {
         &self.fields
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn new(fields: Vec<FieldType>) -> Layout {
         let mut shapes = Vec::new();
         let mut placed = Vec::new();
@@ -674,6 +695,13 @@ impl Layout {
 
     /// Returns the stored length of each field's whole value, its variable-width bytes given by
     /// `vars` as [`Layout::encode`] returns them: a split sum's tag and payload together.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn field_lengths<'a>(&'a self, vars: &'a [Vec<u8>]) -> impl Iterator<Item = usize> + 'a {
         self.places.iter().map(move |place| match *place {
             Place::Fixed { size, .. } => size,
@@ -683,11 +711,25 @@ impl Layout {
     }
 
     /// Returns whether every field lies in the fixed part.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn is_fixed(&self) -> bool {
         self.vars == 0
     }
 
     /// Returns the length of the fixed part, padded to its alignment.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn fixed_width(&self) -> usize {
         align_up(self.fixed_len, self.align)
     }
@@ -707,6 +749,13 @@ impl Layout {
     /// Returns the fixed part of `row` and its variable-width fields, all inline. Refuse a row
     /// of another number of fields than the layout's, or holding a value not of its field's type
     /// or out of its domain.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn encode(&self, row: &[Value]) -> Result<(Vec<u8>, Vec<Vec<u8>>), Unencodable> {
         if self.fields.len() != row.len() {
             return Err(Unencodable::Arity {
@@ -737,6 +786,13 @@ impl Layout {
     }
 
     /// Returns the length of a body holding `vars`.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn body_len(&self, vars: &[Stored]) -> usize {
         if self.vars == 0 {
             return self.fixed_len;
@@ -745,6 +801,13 @@ impl Layout {
     }
 
     /// Returns the length of the shortest body: every variable-width field empty and inline.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn least_body_len(&self) -> usize {
         if self.vars == 0 {
             self.fixed_len
@@ -755,6 +818,13 @@ impl Layout {
 
     /// Returns a row body: the fixed part, a table of `u16` end offsets of the variable-width
     /// fields, a bitmap of those stored out of line, then their bytes.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn assemble(&self, fixed: &[u8], vars: &[Stored]) -> Vec<u8> {
         assert_eq!(self.vars, vars.len(), "body has the wrong number of fields");
         let mut out = fixed.to_vec();
@@ -778,6 +848,13 @@ impl Layout {
     }
 
     /// Returns the fixed part of `body` and its variable-width fields as stored.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn split<'b>(&self, body: &'b [u8]) -> Result<(&'b [u8], Vec<Stored>), Undecoded> {
         if body.len() < self.least_body_len() {
             return Err(Undecoded::Cut);
@@ -803,6 +880,13 @@ impl Layout {
     ///
     /// Precondition: `fixed` and `vars` are what [`Layout::split`] returned, each field out of
     /// line read whole.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn decode(&self, fixed: &[u8], vars: &[Vec<u8>]) -> Result<Vec<Value>, Failed> {
         let vars: Vec<Option<&[u8]>> = vars.iter().map(|v| Some(v.as_slice())).collect();
         let mut row = Vec::with_capacity(self.fields.len());
@@ -814,6 +898,13 @@ impl Layout {
 
     /// Fail with why the fields of a row stored in the fixed part `fixed` and inline in `stored`
     /// do not decode. Fields out of line are not read.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn check(&self, fixed: &[u8], stored: &[Stored]) -> Result<(), Undecoded> {
         let vars: Vec<Option<&[u8]>> = stored
             .iter()
@@ -889,6 +980,13 @@ impl Layout {
 
 /// Why a row does not decode, and where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Failed {
     /// A value in the fixed part.
     Fixed(Undecoded),
@@ -901,6 +999,13 @@ pub enum Failed {
 }
 
 impl Failed {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn cause(self) -> Undecoded {
         match self {
             Failed::Fixed(cause) | Failed::Var { cause, .. } => cause,

@@ -2,7 +2,7 @@ use crate::key::Tid;
 use crate::mvcc::{Writers, Xid};
 
 /// The length of the header every version starts with.
-pub const HEADER_LEN: usize = 24;
+pub(crate) const HEADER_LEN: usize = 24;
 
 /// The header of a row version: its writers and its successor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,13 +40,13 @@ impl Header {
 }
 
 /// Returns `tid` as one word: the page id in the upper 48 bits, the slot in the lower 16.
-pub fn tid_bits(tid: Tid) -> u64 {
+pub(super) fn tid_bits(tid: Tid) -> u64 {
     tid.page() << 16 | u64::from(tid.slot())
 }
 
 /// Returns the TID [`tid_bits`] packed into `bits`, or `None` for zero, which names no version
 /// since page 0 is a file header copy.
-pub fn tid_from_bits(bits: u64) -> Option<Tid> {
+pub(super) fn tid_from_bits(bits: u64) -> Option<Tid> {
     (bits != 0).then(|| Tid::new(bits >> 16, bits as u16).expect("48-bit page id"))
 }
 

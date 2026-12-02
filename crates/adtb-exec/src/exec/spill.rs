@@ -166,26 +166,26 @@ impl<R: Runtime> Drop for Spill<R> {
 
 /// The records of values written to a spill file, read back in the order written.
 #[derive(Debug, Default)]
-pub struct Stream {
+pub(super) struct Stream {
     extents: Vec<Extent>,
 }
 
 impl Stream {
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.extents.is_empty()
     }
 }
 
 /// A stream being written: the bytes past the last write, in a buffer of less than one chunk.
 #[derive(Debug, Default)]
-pub struct Writer {
+pub(super) struct Writer {
     buf: Vec<u8>,
     stream: Stream,
 }
 
 impl Writer {
     /// Append one record of `vals`, writing out each chunk as it fills.
-    pub fn put<R: Runtime>(&mut self, sp: &Spill<R>, vals: &[&Val]) -> Result<(), Error> {
+    pub(super) fn put<R: Runtime>(&mut self, sp: &Spill<R>, vals: &[&Val]) -> Result<(), Error> {
         let mut len = Count(0);
         for v in vals {
             put(v, &mut len);
@@ -215,7 +215,7 @@ impl Writer {
         Ok(())
     }
 
-    pub fn finish<R: Runtime>(mut self, sp: &Spill<R>) -> Result<Stream, Error> {
+    pub(super) fn finish<R: Runtime>(mut self, sp: &Spill<R>) -> Result<Stream, Error> {
         self.flush(sp)?;
         Ok(self.stream)
     }
@@ -263,7 +263,7 @@ impl<R: Runtime> Out for Chunks<'_, R> {
 }
 
 /// A reader of the records of a stream.
-pub struct Records<'a, R: Runtime> {
+pub(super) struct Records<'a, R: Runtime> {
     sp: &'a Spill<R>,
     extents: std::vec::IntoIter<Extent>,
     buf: Vec<u8>,
@@ -271,7 +271,7 @@ pub struct Records<'a, R: Runtime> {
 }
 
 impl<'a, R: Runtime> Records<'a, R> {
-    pub fn new(sp: &'a Spill<R>, s: &Stream) -> Records<'a, R> {
+    pub(super) fn new(sp: &'a Spill<R>, s: &Stream) -> Records<'a, R> {
         Records {
             sp,
             extents: s.extents.clone().into_iter(),
@@ -281,7 +281,7 @@ impl<'a, R: Runtime> Records<'a, R> {
     }
 
     /// Returns the next record's values, or `None` past the last.
-    pub fn read(&mut self) -> Result<Option<Vec<Val>>, Error> {
+    pub(super) fn read(&mut self) -> Result<Option<Vec<Val>>, Error> {
         loop {
             let rest = &self.buf[self.at..];
             if rest.len() >= 4 {

@@ -19,6 +19,13 @@ use super::root::{Changing, Unended};
 /// A guarantee of the checker, the planner, the executor or the catalog itself that does not
 /// hold in the catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Broken {
     /// The engine's own declarations do not check; each diagnostic.
     Declarations(Vec<FileDiag>),
@@ -251,7 +258,7 @@ impl fmt::Display for Broken {
 }
 
 /// Returns [`Broken::Model`] when the migration model failed on the migration `f` stands for.
-pub fn model_fault<R>(f: &evolve::Failed<R>) -> Option<Broken> {
+pub(crate) fn model_fault<R>(f: &evolve::Failed<R>) -> Option<Broken> {
     match f {
         evolve::Failed::Refused(_) => None,
         evolve::Failed::Broken(d) => Some(Broken::Model(d.message.clone())),
@@ -260,7 +267,7 @@ pub fn model_fault<R>(f: &evolve::Failed<R>) -> Option<Broken> {
 
 /// Returns the refusal of failure `f`, or [`Broken::Model`] when the migration model failed on
 /// the migration.
-pub fn refused_by<R>(f: evolve::Failed<R>) -> Result<R, Box<Broken>> {
+pub(crate) fn refused_by<R>(f: evolve::Failed<R>) -> Result<R, Box<Broken>> {
     match f {
         evolve::Failed::Refused(r) => Ok(r),
         evolve::Failed::Broken(d) => Err(Box::new(Broken::Model(d.message))),
@@ -269,7 +276,7 @@ pub fn refused_by<R>(f: evolve::Failed<R>) -> Result<R, Box<Broken>> {
 
 /// Returns what a log failing to resolve with `f` breaks: [`Broken::Model`] when the migration
 /// model failed on a migration, else [`Broken::Unresolved`].
-pub fn unresolved(f: evolve::Failed<Vec<Diag>>) -> Broken {
+pub(crate) fn unresolved(f: evolve::Failed<Vec<Diag>>) -> Broken {
     refused_by(f).map_or_else(|b| *b, Broken::Unresolved)
 }
 

@@ -80,45 +80,46 @@ use crate::storage::Pid;
 use crate::storage::{Pager, Position};
 use crate::vacuum;
 
-pub use adtb_lang::schema::Stage;
+pub(crate) use adtb_lang::schema::Stage;
 
-pub use broken::{Broken, TermKind, detail};
+pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
-pub use check::{Unadmitted, refusals};
-pub use delta::{CheckPlan, Part, unchanged};
+pub(crate) use check::{Unadmitted, refusals};
+pub(crate) use delta::unchanged;
+pub use delta::{CheckPlan, Part};
 pub(crate) use engine_row::EngineRow;
-pub use error::{Awaited, Error, Rejection};
-pub use finish::either;
-pub use input::Local;
-pub use items::Items;
-pub use past::Retained;
+pub(crate) use error::{Awaited, Error, Rejection};
+pub(crate) use finish::either;
+pub(crate) use input::Local;
+pub(crate) use items::Items;
+pub(crate) use past::Retained;
 pub(crate) use past::position;
-pub use quarantine::{By, Mapped, Mapping};
-pub use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
-pub use rot::Rot;
-pub use stream::{Produced, Production};
-pub use vacuums::Due;
-pub use verify::{Found, VerifyScope};
-pub use violation::{Violated, Violator};
+pub(crate) use quarantine::{By, Mapped, Mapping};
+pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
+pub(crate) use rot::Rot;
+pub(crate) use stream::{Produced, Production};
+pub(crate) use vacuums::Due;
+pub(crate) use verify::{Found, VerifyScope};
+pub(crate) use violation::{Violated, Violator};
 pub(crate) use writing::{Writing, outside_writer};
 
 use schema::Rels;
 pub(crate) use sequence::Sequences;
-pub use sequence::{CounterError, counter_page, past_room};
+pub(crate) use sequence::{CounterError, counter_page, past_room};
 
 #[cfg(test)]
 pub(crate) use sequence::full_counter_page;
 
 /// The rows of each constructor relation, by relation and constructor.
-pub type Rows = BTreeMap<(RelId, u32), BTreeSet<Val>>;
+pub(crate) type Rows = BTreeMap<(RelId, u32), BTreeSet<Val>>;
 
 /// How many rows of each constructor relation, by relation and constructor.
-pub type Counts = BTreeMap<(RelId, u32), usize>;
+pub(crate) type Counts = BTreeMap<(RelId, u32), usize>;
 
 /// What a statement that succeeds returns.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Outcome {
+pub(crate) struct Outcome {
     pub result: Val,
     /// The rows of the normalised change set.
     pub inserted: Counts,
@@ -145,7 +146,7 @@ fn shaped(ty: &adtb_lang::types::Ty, done: Done) -> Result<Done, Error> {
 }
 
 /// Returns the elements of `v`, the result of a set-typed item, failing when it is no set.
-pub fn elements(v: Val) -> Result<Vec<Val>, Broken> {
+pub(crate) fn elements(v: Val) -> Result<Vec<Val>, Broken> {
     let elements = match &v {
         Val::Set(s) => Some(s.iter().cloned().collect()),
         Val::List(l) => Some(l.to_vec()),
@@ -166,7 +167,7 @@ impl Done {
 
 /// The item of a [`Database::statements`] call that failed, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failed {
+pub(crate) struct Failed {
     pub item: usize,
     pub error: Error,
     ends: bool,
@@ -190,14 +191,14 @@ impl Failed {
     }
 
     /// Returns whether the failure ends the transaction: the caller must abort it.
-    pub fn ends(&self) -> bool {
+    pub(crate) fn ends(&self) -> bool {
         self.ends
     }
 }
 
 /// What a deferrable read-only transaction waits for before it reads.
 #[derive(Debug)]
-pub enum Deferral {
+pub(crate) enum Deferral {
     /// Its snapshot is safe.
     Safe(Txn),
     /// Its snapshot is safe or unsafe once transaction `on` ends.
@@ -214,7 +215,7 @@ pub enum Deferral {
 /// the waiters of its id outside it, then the readers' lock, then the lock of the transactions
 /// again as its hold is released. Once the serializer's lock is released it takes the lock of
 /// the dead counts.
-pub struct Txn {
+pub(crate) struct Txn {
     /// `None` for a read-only transaction.
     xid: Option<Xid>,
     sid: SerialId,
@@ -277,16 +278,16 @@ impl std::fmt::Debug for Txn {
 
 impl Txn {
     /// Returns whether its statements that succeeded changed a relation of the file.
-    pub fn wrote(&self) -> bool {
+    pub(crate) fn wrote(&self) -> bool {
         self.written.borrow().wrote()
     }
 
     /// Returns the transaction's id, `None` for a read-only one.
-    pub fn xid(&self) -> Option<Xid> {
+    pub(crate) fn xid(&self) -> Option<Xid> {
         self.xid
     }
 
-    pub fn began(&self) -> Instant {
+    pub(crate) fn began(&self) -> Instant {
         self.began
     }
 
@@ -303,7 +304,7 @@ impl Txn {
 /// The statements of one call: terms of `terms` over `schema`, each variable of `params` bound
 /// to its value.
 #[derive(Clone, Copy, Debug)]
-pub struct Text<'a> {
+pub(crate) struct Text<'a> {
     /// The database's schema, or one that extends it with the transaction's temp relations.
     pub schema: &'a Committed,
     pub terms: &'a Arc<Terms>,
@@ -318,7 +319,7 @@ pub struct Text<'a> {
 /// Leave to run statements: that of a call the admission gate admitted, or the engine's own,
 /// for no caller.
 #[derive(Debug)]
-pub struct Leave(RowsIn);
+pub(crate) struct Leave(RowsIn);
 
 /// Where a call's statements hold the rows they touch.
 #[derive(Clone, Copy, Debug)]
@@ -358,11 +359,11 @@ impl Leave {
 
 /// What runs between the statements of a call: given the number of statements run so far,
 /// before the first and after each.
-pub type Between<'h, E> = dyn FnMut(usize, &mut Local) -> Result<(), Halt<E>> + 'h;
+pub(crate) type Between<'h, E> = dyn FnMut(usize, &mut Local) -> Result<(), Halt<E>> + 'h;
 
 /// Why what runs between the statements of a call stops it.
 #[derive(Debug)]
-pub enum Halt<E> {
+pub(crate) enum Halt<E> {
     /// It failed as a statement fails.
     Failed(Error),
     /// It refused, for a reason of its caller's.
@@ -377,7 +378,7 @@ impl<E> From<Error> for Halt<E> {
 
 /// Why the statements of a call stopped.
 #[derive(Debug)]
-pub enum Stopped<E> {
+pub(crate) enum Stopped<E> {
     Failed(Failed),
     /// What runs between them refused, every statement before it taken back.
     Refused(E),
@@ -385,7 +386,7 @@ pub enum Stopped<E> {
 
 /// What bounds the statements of one call, past the database's own bounds.
 #[derive(Clone, Debug, Default)]
-pub struct Bounds {
+pub(crate) struct Bounds {
     /// The rounds a fixpoint may take, else the database's limit.
     pub fix_rounds: Option<usize>,
     /// How long each statement may run, from its start, or from [`Bounds::rerun`].
@@ -413,6 +414,13 @@ pub struct Bounds {
 /// and limits that latest one from its first start, later by the time the rerun took to reach
 /// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Rerun {
     through: usize,
     since: Instant,
@@ -431,6 +439,13 @@ impl Rerun {
 impl Rerun {
     /// Returns when a statement limit of `limit` runs out for the statement that suspended, if
     /// no rerun time is added to it.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn limit_at(&self, limit: Duration) -> Instant {
         self.since + limit
     }
@@ -438,7 +453,7 @@ impl Rerun {
 
 /// What one vacuum of a relation did.
 #[derive(Debug)]
-pub struct Vacuumed {
+pub(crate) struct Vacuumed {
     /// What it did to the heap of each constructor, by constructor id.
     pub ctors: Vec<(CtorId, vacuum::Freed)>,
     pub report: vacuum::Report,
@@ -446,7 +461,7 @@ pub struct Vacuumed {
 
 /// What stops one statement's executions early.
 #[derive(Clone, Debug, Default)]
-pub struct Stop {
+pub(crate) struct Stop {
     /// Set to stop them with `Cancelled`.
     pub cancel: Arc<AtomicBool>,
     pub deadline: Option<exec::Deadline>,
@@ -495,7 +510,7 @@ impl Stop {
 /// write them.
 ///
 /// The session, the pager and the heaps lock themselves and take no lock of the database.
-pub struct Database<R: Runtime> {
+pub(crate) struct Database<R: Runtime> {
     rt: R,
     schema: Arc<Committed>,
     normal: Arc<NormalProgram>,
@@ -554,7 +569,7 @@ impl<R: Runtime> std::fmt::Debug for Database<R> {
 
 /// What a database runs its statements with.
 #[derive(Debug)]
-pub struct Setup<R: Runtime> {
+pub(crate) struct Setup<R: Runtime> {
     pub schema: Arc<Committed>,
     pub normal: Arc<NormalProgram>,
     pub catalog: Arc<Catalog>,
@@ -577,7 +592,7 @@ impl<R: Runtime> Database<R> {
     ///
     /// Preconditions: `setup.bindings` holds a heap for every constructor and every index the
     /// catalog names, and the catalog's key index of each relation is unique.
-    pub fn new(
+    pub(crate) fn new(
         rt: R,
         setup: Setup<R>,
         declared: &BTreeMap<CatIndexId, IndexSpec>,
@@ -668,7 +683,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the database calling the host functions of `hosts`.
     ///
     /// Panic if a statement has run.
-    pub fn with_hosts(mut self, hosts: Arc<exec::Hosts>) -> Self {
+    pub(crate) fn with_hosts(mut self, hosts: Arc<exec::Hosts>) -> Self {
         for d in &mut self.denials {
             for (_, p) in &mut d.deltas {
                 Arc::get_mut(p)
@@ -690,7 +705,11 @@ impl<R: Runtime> Database<R> {
     /// keeping it from now on when `window` is not zero.
     ///
     /// Fail if the record of the window is damaged.
-    pub fn with_history(mut self, retained: Retained, window: Duration) -> Result<Self, Error> {
+    pub(crate) fn with_history(
+        mut self,
+        retained: Retained,
+        window: Duration,
+    ) -> Result<Self, Error> {
         self.latches = latches(&self.bindings, Some(&retained));
         self.retained = Some(Arc::new(retained));
         self.hold_vacuum(HoldWait::unbounded())?
@@ -699,18 +718,18 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the database reading `rows` for each volatile relation of `rows`.
-    pub fn with_volatile(mut self, rows: BTreeMap<RelId, BTreeSet<Val>>) -> Self {
+    pub(crate) fn with_volatile(mut self, rows: BTreeMap<RelId, BTreeSet<Val>>) -> Self {
         self.volatile = Lock::new(rows);
         self
     }
 
     /// Hold `rows` as the rows of volatile relation `rel` from now on.
-    pub fn set_volatile(&self, rel: RelId, rows: BTreeSet<Val>) {
+    pub(crate) fn set_volatile(&self, rel: RelId, rows: BTreeSet<Val>) {
         self.volatile.lock(&self.rt).insert(rel, rows);
     }
 
     /// Returns the transactions layer.
-    pub fn txns(&self) -> &Transactions<R> {
+    pub(crate) fn txns(&self) -> &Transactions<R> {
         &self.session.txns
     }
 
@@ -725,28 +744,28 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the normal program of the schema the database runs.
-    pub fn normal(&self) -> &NormalProgram {
+    pub(crate) fn normal(&self) -> &NormalProgram {
         &self.normal
     }
 
     /// Returns the files file scans read and exports write.
-    pub fn files(&self) -> &Disk {
+    pub(crate) fn files(&self) -> &Disk {
         &self.files
     }
 
     /// Returns the database reading the files of file scans through `files`.
-    pub fn with_files(mut self, files: Disk) -> Self {
+    pub(crate) fn with_files(mut self, files: Disk) -> Self {
         self.files = files;
         self
     }
 
     #[cfg(test)]
-    pub fn pager(&self) -> &Pager<R> {
+    pub(crate) fn pager(&self) -> &Pager<R> {
         &self.pager
     }
 
     /// Begin a read-write transaction. Fail if the database is quarantined.
-    pub fn begin(&self) -> Result<Txn, Error> {
+    pub(crate) fn begin(&self) -> Result<Txn, Error> {
         self.admit_database()?;
         self.session.begin()
     }
@@ -754,7 +773,7 @@ impl<R: Runtime> Database<R> {
     /// Begin a read-only transaction. A `deferrable` one waits until its snapshot is safe,
     /// taking a new snapshot each time one is found unsafe, and then never fails with a
     /// serialization failure.
-    pub fn begin_read(&self, deferrable: bool) -> Result<Txn, Error> {
+    pub(crate) fn begin_read(&self, deferrable: bool) -> Result<Txn, Error> {
         if deferrable {
             outside_writer()?;
         }
@@ -774,14 +793,14 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Begin a deferrable read-only transaction, its snapshot not yet known to be safe.
-    pub fn begin_deferrable(&self) -> Result<Txn, Error> {
+    pub(crate) fn begin_deferrable(&self) -> Result<Txn, Error> {
         self.session.begin_reader(true)
     }
 
     /// Decide the snapshot of deferrable transaction `tx`. Returns it once its snapshot is
     /// safe, or with the writer its snapshot waits for. Aborts it when its snapshot is unsafe
     /// and decides a new one in its place.
-    pub fn defer(&self, mut tx: Txn) -> Result<Deferral, Error> {
+    pub(crate) fn defer(&self, mut tx: Txn) -> Result<Deferral, Error> {
         loop {
             let safety = self.session.ser.lock(&self.rt).safety(tx.sid);
             match safety {
@@ -797,7 +816,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the relation and constructor position whose heap, or whose history heap, is
     /// numbered `heap`, `None` when no relation of the database has it.
-    pub fn relation_of(&self, heap: u32) -> Option<(RelId, u32)> {
+    pub(crate) fn relation_of(&self, heap: u32) -> Option<(RelId, u32)> {
         let history = self.retained.as_ref().and_then(|r| {
             r.heaps
                 .iter()
@@ -818,7 +837,7 @@ impl<R: Runtime> Database<R> {
     /// On an `Err` that [ends the transaction](Failed::ends), abort `tx`. On any other
     /// `Err` the statement has no effect and `tx` goes on.
     #[cfg(test)]
-    pub fn statement(
+    pub(crate) fn statement(
         &self,
         tx: &Txn,
         terms: &Terms,
@@ -851,7 +870,7 @@ impl<R: Runtime> Database<R> {
     /// On an `Err` that [ends the transaction](Failed::ends), abort `tx`. On any other
     /// `Err` none of the items has an effect on the file or on the temp relations of `local`, and
     /// `tx` goes on. Every file an item read stays pinned in `local` either way.
-    pub fn statements(
+    pub(crate) fn statements(
         &self,
         leave: &Leave,
         tx: &Txn,
@@ -871,7 +890,7 @@ impl<R: Runtime> Database<R> {
     /// before the first and after each. A failure of `between` fails the call as a failure of
     /// the next item does; a refusal of it stops the call with every item before it taken back,
     /// or fails it as a taken back item does when taking them back fails.
-    pub fn statements_with<E>(
+    pub(crate) fn statements_with<E>(
         &self,
         leave: &Leave,
         tx: &Txn,
@@ -948,7 +967,7 @@ impl<R: Runtime> Database<R> {
     /// Run the items of `text` as [`statements`](Database::statements) does, then undo every
     /// one, leaving `tx` and the temp relations of `local` as they were and every file an item
     /// read pinned. Returns each one's outcome. A failure to undo them ends the transaction.
-    pub fn trial(
+    pub(crate) fn trial(
         &self,
         tx: &Txn,
         text: Text<'_>,
@@ -998,7 +1017,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the operators of term `t` of `text` as a statement of `tx` would run it.
-    pub fn explain(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<Node, Error> {
+    pub(crate) fn explain(&self, tx: &Txn, text: Text<'_>, t: Tm) -> Result<Node, Error> {
         let explained = self
             .stmt(tx, text, t, 0, (&Bounds::default(), None), self.rt.now())?
             .explain();
@@ -1011,7 +1030,7 @@ impl<R: Runtime> Database<R> {
     ///
     /// Stop as [`Database::hold_vacuum`] says while another holds off vacuum, and as the same
     /// `waiting`, timed from the call, says while the vacuum runs.
-    pub fn vacuum(&self, rel: RelId, waiting: HoldWait<'_>) -> Result<Vacuumed, Error> {
+    pub(crate) fn vacuum(&self, rel: RelId, waiting: HoldWait<'_>) -> Result<Vacuumed, Error> {
         let stop = waiting.stop(self.rt.now());
         let one = self.hold_vacuum_until(&stop)?;
         one.vacuum(rel, &stop)
@@ -1019,7 +1038,7 @@ impl<R: Runtime> Database<R> {
 
     /// Vacuum `rel` as the background worker, if no one holds the vacuum lock, stopping with
     /// `Cancelled` once another caller waits for the lock. Returns `None` if one holds it.
-    pub fn vacuum_background(&self, rel: RelId) -> Result<Option<Vacuumed>, Error> {
+    pub(crate) fn vacuum_background(&self, rel: RelId) -> Result<Option<Vacuumed>, Error> {
         let stop = Stop::default();
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
             return Ok(None);
@@ -1099,7 +1118,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns every row of every relation variable the catalog describes, as `tx` reads them.
     #[cfg(test)]
-    pub fn rows(&self, tx: &Txn) -> Result<Rows, Error> {
+    pub(crate) fn rows(&self, tx: &Txn) -> Result<Rows, Error> {
         let grant =
             self.admit_grant(exec::Priority::AdHoc, (tx.began(), None), &Stop::default())?;
         let s = eval::Stmt::reader(self, tx, grant);
@@ -1209,7 +1228,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the page of the database's generated counters, for [`Setup::sequences`] when
     /// it is opened again.
     #[cfg(any(test, feature = "testing"))]
-    pub fn sequences_root(&self) -> Pid {
+    pub(crate) fn sequences_root(&self) -> Pid {
         self.sequences.lock(&self.rt).root()
     }
 

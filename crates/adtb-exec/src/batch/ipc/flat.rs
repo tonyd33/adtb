@@ -30,12 +30,12 @@ pub(super) enum Val {
 pub(super) struct Table(pub Vec<(u16, Val)>);
 
 impl Table {
-    pub fn with(mut self, slot: u16, v: Val) -> Table {
+    pub(super) fn with(mut self, slot: u16, v: Val) -> Table {
         self.0.push((slot, v));
         self
     }
 
-    pub fn num(self, slot: u16, width: usize, v: i64, default: i64) -> Table {
+    pub(super) fn num(self, slot: u16, width: usize, v: i64, default: i64) -> Table {
         self.with(slot, Val::Num { width, v, default })
     }
 }
@@ -168,7 +168,7 @@ impl<'a> Reader<'a> {
         Ok(slot + off)
     }
 
-    pub fn root(&self) -> R<Tab> {
+    pub(super) fn root(&self) -> R<Tab> {
         Ok(Tab(self.target(0)?))
     }
 
@@ -191,24 +191,24 @@ impl<'a> Reader<'a> {
     }
 
     /// Returns how many slots `t`'s vtable has.
-    pub fn slots(&self, t: Tab) -> R<u16> {
+    pub(super) fn slots(&self, t: Tab) -> R<u16> {
         let vt = self.vtable(t)?;
         Ok(u16::try_from(self.uint(vt, 2)?.saturating_sub(4) / 2).unwrap())
     }
 
-    pub fn has(&self, t: Tab, slot: u16) -> R<bool> {
+    pub(super) fn has(&self, t: Tab, slot: u16) -> R<bool> {
         Ok(self.field(t, slot)?.is_some())
     }
 
     /// Returns the scalar of `width` bytes at `slot`, sign-extended past one byte.
-    pub fn num(&self, t: Tab, slot: u16, width: usize, default: i64) -> R<i64> {
+    pub(super) fn num(&self, t: Tab, slot: u16, width: usize, default: i64) -> R<i64> {
         let Some(at) = self.field(t, slot)? else {
             return Ok(default);
         };
         Ok(le(self.bytes(at, width)?))
     }
 
-    pub fn table(&self, t: Tab, slot: u16) -> R<Option<Tab>> {
+    pub(super) fn table(&self, t: Tab, slot: u16) -> R<Option<Tab>> {
         self.field(t, slot)?
             .map(|at| self.target(at).map(Tab))
             .transpose()
@@ -224,7 +224,7 @@ impl<'a> Reader<'a> {
         Ok(Some((at + 4, n)))
     }
 
-    pub fn str(&self, t: Tab, slot: u16) -> R<Option<&'a str>> {
+    pub(super) fn str(&self, t: Tab, slot: u16) -> R<Option<&'a str>> {
         let Some((at, n)) = self.vector(t, slot, 1)? else {
             return Ok(None);
         };
@@ -232,20 +232,20 @@ impl<'a> Reader<'a> {
         Ok(Some(s))
     }
 
-    pub fn tables(&self, t: Tab, slot: u16) -> R<Vec<Tab>> {
+    pub(super) fn tables(&self, t: Tab, slot: u16) -> R<Vec<Tab>> {
         let (at, n) = self.vector(t, slot, 4)?.unwrap_or((0, 0));
         (0..n).map(|i| self.target(at + 4 * i).map(Tab)).collect()
     }
 
     /// Returns the vector of `width`-byte little-endian scalars at `slot`.
-    pub fn nums(&self, t: Tab, slot: u16, width: usize) -> R<Vec<i64>> {
+    pub(super) fn nums(&self, t: Tab, slot: u16, width: usize) -> R<Vec<i64>> {
         let (at, n) = self.vector(t, slot, width)?.unwrap_or((0, 0));
         let b = self.bytes(at, n * width)?;
         Ok(b.chunks(width).map(le).collect())
     }
 
     /// Returns the vector of structs of two `i64`s at `slot`, flattened.
-    pub fn pairs(&self, t: Tab, slot: u16) -> R<Vec<i64>> {
+    pub(super) fn pairs(&self, t: Tab, slot: u16) -> R<Vec<i64>> {
         let (at, n) = self.vector(t, slot, 16)?.unwrap_or((0, 0));
         Ok(self.bytes(at, n * 16)?.chunks(8).map(le).collect())
     }

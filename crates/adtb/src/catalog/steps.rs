@@ -14,7 +14,7 @@ use super::{Broken, Error, ctor_count, ctor_relations};
 /// operator, when it does not build and the step moves rows.
 ///
 /// A step whose schema does not build and moves no rows folds into the next step that builds.
-pub fn built(step: &Step, op: &Operator, text: &str) -> Result<Option<Schema>, Error> {
+pub(super) fn built(step: &Step, op: &Operator, text: &str) -> Result<Option<Schema>, Error> {
     match step.after.schema() {
         Ok(schema) => Ok(Some(schema)),
         Err(_) if step.maps.is_empty() => Ok(None),
@@ -36,13 +36,13 @@ pub fn built(step: &Step, op: &Operator, text: &str) -> Result<Option<Schema>, E
 
 /// Each operator of a migration in order with its steps, each step with the schema [`built`]
 /// returns for it, a step it folds left out.
-pub struct Stepped<'a> {
+pub(super) struct Stepped<'a> {
     ops: Vec<(Listed<'a>, Vec<(&'a Step, Schema)>)>,
 }
 
 impl<'a> Stepped<'a> {
     /// Returns each operator in order with its steps.
-    pub fn ops(&self) -> impl Iterator<Item = (Listed<'a>, &[(&'a Step, Schema)])> + '_ {
+    pub(super) fn ops(&self) -> impl Iterator<Item = (Listed<'a>, &[(&'a Step, Schema)])> + '_ {
         self.ops.iter().map(|(op, steps)| (*op, steps.as_slice()))
     }
 }
@@ -52,7 +52,7 @@ impl Stepped<'_> {
     /// a key of unique `id` at the migration's end, `before` the schema before it: the last
     /// operator after which, in every later state, the unique reaches every constructor two of
     /// those rows may have been of. Returns `None` when it reached them before the migration.
-    pub fn widened(
+    pub(super) fn widened(
         &self,
         before: &Schema,
         id: CatIndexId,
@@ -179,7 +179,7 @@ fn unique_reach(schema: &Schema) -> BTreeMap<CatIndexId, BTreeSet<CatCtorId>> {
 ///
 /// Fail as [`built`] does, with [`Error::Refused`] at the first operator whose steps fail, and
 /// with [`Broken::Unstepped`] unless `steps` holds one entry for each operator.
-pub fn stepped<'a>(
+pub(super) fn stepped<'a>(
     steps: &'a [OpSteps],
     file: &'a MigrationFile,
     text: &str,

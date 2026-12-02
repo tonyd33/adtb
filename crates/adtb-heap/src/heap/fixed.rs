@@ -15,12 +15,12 @@ fn flags_at(n: usize, slot: usize) -> usize {
 }
 
 /// Returns the widest slot a page of `page_size` bytes holds one of.
-pub fn max_width(page_size: usize) -> usize {
+pub(super) fn max_width(page_size: usize) -> usize {
     (page_size - slots_at(1)) & !7
 }
 
 /// Returns the number of slots of `width` bytes a page of `page_size` bytes holds.
-pub fn capacity(page_size: usize, width: usize) -> usize {
+pub(super) fn capacity(page_size: usize, width: usize) -> usize {
     let mut n = ((page_size - USED) / width).min(usize::from(u16::MAX));
     while n > 0 && slots_at(n) + n * width > page_size {
         n -= 1;
@@ -28,16 +28,16 @@ pub fn capacity(page_size: usize, width: usize) -> usize {
     n
 }
 
-pub fn width(page: &[u8]) -> usize {
+pub(super) fn width(page: &[u8]) -> usize {
     usize::from(u16_at(page, WIDTH))
 }
 
-pub fn count(page: &[u8]) -> usize {
+pub(super) fn count(page: &[u8]) -> usize {
     usize::from(u16_at(page, COUNT))
 }
 
 /// Format `page` as an empty fixed-slot page of slots `width` bytes wide.
-pub fn init(page: &mut [u8], width: usize) {
+pub(super) fn init(page: &mut [u8], width: usize) {
     let n = capacity(page.len(), width);
     assert!(n > 0, "a slot of {width} bytes does not fit a page");
     page[CONTENTS..].fill(0);
@@ -57,7 +57,7 @@ fn set_used(page: &mut [u8], slot: usize, on: bool) {
     page[at..at + 8].copy_from_slice(&word.to_le_bytes());
 }
 
-pub fn get(page: &[u8], slot: usize) -> Slot {
+pub(super) fn get(page: &[u8], slot: usize) -> Slot {
     let n = count(page);
     if slot >= n || !used(page, slot) {
         return Slot::Unused;
@@ -70,20 +70,20 @@ pub fn get(page: &[u8], slot: usize) -> Slot {
     }
 }
 
-pub fn set_flags(page: &mut [u8], slot: usize, flags: Flags) {
+pub(super) fn set_flags(page: &mut [u8], slot: usize, flags: Flags) {
     let at = flags_at(count(page), slot);
     page[at..at + 2].copy_from_slice(&flags.0.to_le_bytes());
 }
 
 /// Returns the bytes free for new versions.
-pub fn free(page: &[u8]) -> usize {
+pub(super) fn free(page: &[u8]) -> usize {
     let n = count(page);
     (0..n).filter(|&s| !used(page, s)).count() * width(page)
 }
 
 /// Write `version` into slot `slot`, padded to the slot's width. Returns `false`, changing
 /// nothing, when the slot does not exist, is taken, or is too narrow.
-pub fn put(page: &mut [u8], slot: usize, version: &[u8], flags: Flags) -> bool {
+pub(super) fn put(page: &mut [u8], slot: usize, version: &[u8], flags: Flags) -> bool {
     let (n, w) = (count(page), width(page));
     if slot >= n || used(page, slot) || version.len() > w {
         return false;
@@ -97,7 +97,7 @@ pub fn put(page: &mut [u8], slot: usize, version: &[u8], flags: Flags) -> bool {
 }
 
 /// Free slot `slot`, clearing its bit, its flags and its bytes.
-pub fn release(page: &mut [u8], slot: usize) {
+pub(super) fn release(page: &mut [u8], slot: usize) {
     let (n, w) = (count(page), width(page));
     let at = slots_at(n) + slot * w;
     page[at..at + w].fill(0);
@@ -106,13 +106,13 @@ pub fn release(page: &mut [u8], slot: usize) {
 }
 
 /// Write `version` into the first free slot. Returns the slot, or `None` if no slot is free.
-pub fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
+pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
     let slot = (0..count(page)).find(|&s| !used(page, s))?;
     put(page, slot, version, flags).then_some(slot)
 }
 
 /// Returns whether the slot width and count of a fixed-slot page fit the page.
-pub fn framed(page: &[u8]) -> bool {
+pub(super) fn framed(page: &[u8]) -> bool {
     let (n, w) = (count(page), width(page));
     let fits = |n: usize| slots_at(n) + n * w <= page.len();
     w >= HEADER_LEN
@@ -123,7 +123,7 @@ pub fn framed(page: &[u8]) -> bool {
 }
 
 /// Returns what is wrong with the slot table of a fixed-slot page.
-pub fn check(page: &[u8]) -> Vec<String> {
+pub(super) fn check(page: &[u8]) -> Vec<String> {
     let (n, w) = (count(page), width(page));
     if !framed(page) {
         return vec![format!("has {n} fixed slots of width {w}")];

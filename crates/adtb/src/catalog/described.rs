@@ -14,7 +14,7 @@ mod tests;
 
 /// The fields of the header of `catalog::TypeDef`.
 #[derive(Clone, Copy)]
-pub struct TypeHead {
+pub(crate) struct TypeHead {
     id: Field,
     module: Field,
     name: Field,
@@ -23,23 +23,23 @@ pub struct TypeHead {
 }
 
 impl TypeHead {
-    pub const fn id(self) -> Field {
+    pub(crate) const fn id(self) -> Field {
         self.id
     }
 
-    pub const fn module(self) -> Field {
+    pub(crate) const fn module(self) -> Field {
         self.module
     }
 
-    pub const fn name(self) -> Field {
+    pub(crate) const fn name(self) -> Field {
         self.name
     }
 
-    pub const fn params(self) -> Field {
+    pub(crate) const fn params(self) -> Field {
         self.params
     }
 
-    pub const fn dropped(self) -> Field {
+    pub(crate) const fn dropped(self) -> Field {
         self.dropped
     }
 }
@@ -56,21 +56,21 @@ const fn type_head(fields: Fields) -> TypeHead {
 
 const TYPE_SUM: Fields = &["id", "module", "name", "params", "dropped", "ordered"];
 const TYPE_NEWTYPE: Fields = &["id", "module", "name", "params", "dropped", "over"];
-pub const TYPE_SUM_HEAD: TypeHead = type_head(TYPE_SUM);
-pub const TYPE_NEWTYPE_HEAD: TypeHead = type_head(TYPE_NEWTYPE);
-pub const TYPE_ORDERED: Field = field(TYPE_SUM, "ordered");
-pub const TYPE_OVER: Field = field(TYPE_NEWTYPE, "over");
+pub(crate) const TYPE_SUM_HEAD: TypeHead = type_head(TYPE_SUM);
+pub(crate) const TYPE_NEWTYPE_HEAD: TypeHead = type_head(TYPE_NEWTYPE);
+pub(crate) const TYPE_ORDERED: Field = field(TYPE_SUM, "ordered");
+pub(crate) const TYPE_OVER: Field = field(TYPE_NEWTYPE, "over");
 
 /// What a row of `catalog::types` declares beside its header.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TypeKind {
+pub(crate) enum TypeKind {
     Sum { ordered: bool },
     Newtype { over: String },
 }
 
 /// A row of `catalog::types`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TypeRow {
+pub(crate) struct TypeRow {
     id: i64,
     module: String,
     name: String,
@@ -109,15 +109,15 @@ impl Decode for TypeRow {
 }
 
 const CONSTRUCTOR: Fields = &["id", "sum", "name", "position", "dropped"];
-pub const CONSTRUCTOR_ID: Field = field(CONSTRUCTOR, "id");
-pub const CONSTRUCTOR_SUM: Field = field(CONSTRUCTOR, "sum");
-pub const CONSTRUCTOR_NAME: Field = field(CONSTRUCTOR, "name");
-pub const CONSTRUCTOR_POSITION: Field = field(CONSTRUCTOR, "position");
-pub const CONSTRUCTOR_DROPPED: Field = field(CONSTRUCTOR, "dropped");
+pub(crate) const CONSTRUCTOR_ID: Field = field(CONSTRUCTOR, "id");
+pub(crate) const CONSTRUCTOR_SUM: Field = field(CONSTRUCTOR, "sum");
+pub(crate) const CONSTRUCTOR_NAME: Field = field(CONSTRUCTOR, "name");
+pub(crate) const CONSTRUCTOR_POSITION: Field = field(CONSTRUCTOR, "position");
+pub(crate) const CONSTRUCTOR_DROPPED: Field = field(CONSTRUCTOR, "dropped");
 
 /// A row of `catalog::constructors`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConstructorRow {
+pub(crate) struct ConstructorRow {
     id: i64,
     sum: i64,
     name: String,
@@ -149,13 +149,13 @@ const STAGES: &[Payload] = &[
 ];
 
 const CTOR_STATE: Fields = &["relation", "ctor", "stage"];
-pub const CTOR_STATE_RELATION: Field = field(CTOR_STATE, "relation");
-pub const CTOR_STATE_CTOR: Field = field(CTOR_STATE, "ctor");
-pub const CTOR_STATE_STAGE: Sum = sum(field(CTOR_STATE, "stage"), STAGES);
+pub(crate) const CTOR_STATE_RELATION: Field = field(CTOR_STATE, "relation");
+pub(crate) const CTOR_STATE_CTOR: Field = field(CTOR_STATE, "ctor");
+pub(crate) const CTOR_STATE_STAGE: Sum = sum(field(CTOR_STATE, "stage"), STAGES);
 
 /// A row of `catalog::ctor_states`, its stage by the fixed id of its `CtorStage` constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CtorStateRow {
+pub(crate) struct CtorStateRow {
     relation: i64,
     ctor: i64,
     stage: CatCtorId,
@@ -178,12 +178,12 @@ impl Decode for CtorStateRow {
 }
 
 const VALUE_STATE: Fields = &["ctor", "stage"];
-pub const VALUE_STATE_CTOR: Field = field(VALUE_STATE, "ctor");
-pub const VALUE_STATE_STAGE: Sum = sum(field(VALUE_STATE, "stage"), STAGES);
+pub(crate) const VALUE_STATE_CTOR: Field = field(VALUE_STATE, "ctor");
+pub(crate) const VALUE_STATE_STAGE: Sum = sum(field(VALUE_STATE, "stage"), STAGES);
 
 /// A row of `catalog::value_states`, its stage by the fixed id of its `CtorStage` constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValueStateRow {
+pub(crate) struct ValueStateRow {
     ctor: i64,
     stage: CatCtorId,
 }
@@ -205,7 +205,7 @@ impl Decode for ValueStateRow {
 
 /// The fields of the header of `catalog::Field`.
 #[derive(Clone, Copy)]
-pub struct FieldHead {
+pub(crate) struct FieldHead {
     id: Field,
     name: Field,
     field_type: Field,
@@ -214,23 +214,23 @@ pub struct FieldHead {
 }
 
 impl FieldHead {
-    pub const fn id(self) -> Field {
+    pub(crate) const fn id(self) -> Field {
         self.id
     }
 
-    pub const fn name(self) -> Field {
+    pub(crate) const fn name(self) -> Field {
         self.name
     }
 
-    pub const fn field_type(self) -> Field {
+    pub(crate) const fn field_type(self) -> Field {
         self.field_type
     }
 
-    pub const fn position(self) -> Field {
+    pub(crate) const fn position(self) -> Field {
         self.position
     }
 
-    pub const fn dropped(self) -> Field {
+    pub(crate) const fn dropped(self) -> Field {
         self.dropped
     }
 }
@@ -247,21 +247,21 @@ const fn field_head(fields: Fields) -> FieldHead {
 
 const FIELD_HEADER: Fields = &["id", "name", "field_type", "position", "dropped", "sum"];
 const FIELD_PAYLOAD: Fields = &["id", "name", "field_type", "position", "dropped", "ctor"];
-pub const FIELD_HEADER_HEAD: FieldHead = field_head(FIELD_HEADER);
-pub const FIELD_PAYLOAD_HEAD: FieldHead = field_head(FIELD_PAYLOAD);
-pub const FIELD_SUM: Field = field(FIELD_HEADER, "sum");
-pub const FIELD_CTOR: Field = field(FIELD_PAYLOAD, "ctor");
+pub(crate) const FIELD_HEADER_HEAD: FieldHead = field_head(FIELD_HEADER);
+pub(crate) const FIELD_PAYLOAD_HEAD: FieldHead = field_head(FIELD_PAYLOAD);
+pub(crate) const FIELD_SUM: Field = field(FIELD_HEADER, "sum");
+pub(crate) const FIELD_CTOR: Field = field(FIELD_PAYLOAD, "ctor");
 
 /// What holds the field a row of `catalog::fields` declares: a sum's header or a constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FieldHolder {
+pub(crate) enum FieldHolder {
     Header { sum: i64 },
     Payload { ctor: i64 },
 }
 
 /// A row of `catalog::fields`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FieldRow {
+pub(crate) struct FieldRow {
     id: i64,
     name: String,
     field_type: String,
@@ -300,11 +300,11 @@ impl Decode for FieldRow {
 }
 
 const RELATION: Fields = &["id", "module", "name", "sum", "kind", "dropped"];
-pub const RELATION_ID: Field = field(RELATION, "id");
-pub const RELATION_MODULE: Field = field(RELATION, "module");
-pub const RELATION_NAME: Field = field(RELATION, "name");
-pub const RELATION_SUM: Field = field(RELATION, "sum");
-pub const RELATION_KIND: Sum = sum(
+pub(crate) const RELATION_ID: Field = field(RELATION, "id");
+pub(crate) const RELATION_MODULE: Field = field(RELATION, "module");
+pub(crate) const RELATION_NAME: Field = field(RELATION, "name");
+pub(crate) const RELATION_SUM: Field = field(RELATION, "sum");
+pub(crate) const RELATION_KIND: Sum = sum(
     field(RELATION, "kind"),
     &[
         nullary(k::REL_BASE),
@@ -313,11 +313,11 @@ pub const RELATION_KIND: Sum = sum(
         nullary(k::REL_VOLATILE),
     ],
 );
-pub const RELATION_DROPPED: Field = field(RELATION, "dropped");
+pub(crate) const RELATION_DROPPED: Field = field(RELATION, "dropped");
 
 /// A row of `catalog::relations`, its kind by the fixed id of its `RelKind` constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RelationRow {
+pub(crate) struct RelationRow {
     id: i64,
     module: String,
     name: String,
@@ -346,14 +346,14 @@ impl Decode for RelationRow {
 }
 
 const NAMED_SET: Fields = &["id", "relation", "name", "dropped"];
-pub const NAMED_SET_ID: Field = field(NAMED_SET, "id");
-pub const NAMED_SET_RELATION: Field = field(NAMED_SET, "relation");
-pub const NAMED_SET_NAME: Field = field(NAMED_SET, "name");
-pub const NAMED_SET_DROPPED: Field = field(NAMED_SET, "dropped");
+pub(crate) const NAMED_SET_ID: Field = field(NAMED_SET, "id");
+pub(crate) const NAMED_SET_RELATION: Field = field(NAMED_SET, "relation");
+pub(crate) const NAMED_SET_NAME: Field = field(NAMED_SET, "name");
+pub(crate) const NAMED_SET_DROPPED: Field = field(NAMED_SET, "dropped");
 
 /// A row of `catalog::named_sets`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NamedSetRow {
+pub(crate) struct NamedSetRow {
     id: i64,
     relation: i64,
     name: String,
@@ -377,12 +377,12 @@ impl Decode for NamedSetRow {
 }
 
 const SET_MEMBER: Fields = &["set", "ctor"];
-pub const SET_MEMBER_SET: Field = field(SET_MEMBER, "set");
-pub const SET_MEMBER_CTOR: Field = field(SET_MEMBER, "ctor");
+pub(crate) const SET_MEMBER_SET: Field = field(SET_MEMBER, "set");
+pub(crate) const SET_MEMBER_CTOR: Field = field(SET_MEMBER, "ctor");
 
 /// A row of `catalog::set_members`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SetMemberRow {
+pub(crate) struct SetMemberRow {
     set: i64,
     ctor: i64,
 }
@@ -402,9 +402,9 @@ impl Decode for SetMemberRow {
 }
 
 const INDEX: Fields = &["id", "relation", "kind", "clause", "dropped"];
-pub const INDEX_ID: Field = field(INDEX, "id");
-pub const INDEX_RELATION: Field = field(INDEX, "relation");
-pub const INDEX_KIND: Sum = sum(
+pub(crate) const INDEX_ID: Field = field(INDEX, "id");
+pub(crate) const INDEX_RELATION: Field = field(INDEX, "relation");
+pub(crate) const INDEX_KIND: Sum = sum(
     field(INDEX, "kind"),
     &[
         nullary(k::INDEX_PRIMARY_KEY),
@@ -414,12 +414,12 @@ pub const INDEX_KIND: Sum = sum(
         nullary(k::INDEX_IMPLIED),
     ],
 );
-pub const INDEX_CLAUSE: Field = field(INDEX, "clause");
-pub const INDEX_DROPPED: Field = field(INDEX, "dropped");
+pub(crate) const INDEX_CLAUSE: Field = field(INDEX, "clause");
+pub(crate) const INDEX_DROPPED: Field = field(INDEX, "dropped");
 
 /// A row of `catalog::indexes`, its kind by the fixed id of its `IndexKind` constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexRow {
+pub(crate) struct IndexRow {
     id: i64,
     relation: i64,
     kind: CatCtorId,
@@ -446,12 +446,12 @@ impl Decode for IndexRow {
 }
 
 const INDEX_CTOR: Fields = &["index", "ctor"];
-pub const INDEX_CTOR_INDEX: Field = field(INDEX_CTOR, "index");
-pub const INDEX_CTOR_CTOR: Field = field(INDEX_CTOR, "ctor");
+pub(crate) const INDEX_CTOR_INDEX: Field = field(INDEX_CTOR, "index");
+pub(crate) const INDEX_CTOR_CTOR: Field = field(INDEX_CTOR, "ctor");
 
 /// A row of `catalog::index_ctors`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexCtorRow {
+pub(crate) struct IndexCtorRow {
     index: i64,
     ctor: i64,
 }
@@ -471,15 +471,15 @@ impl Decode for IndexCtorRow {
 }
 
 const CONSTRAINT: Fields = &["id", "module", "name", "text", "dropped"];
-pub const CONSTRAINT_ID: Field = field(CONSTRAINT, "id");
-pub const CONSTRAINT_MODULE: Field = field(CONSTRAINT, "module");
-pub const CONSTRAINT_NAME: Field = field(CONSTRAINT, "name");
-pub const CONSTRAINT_TEXT: Field = field(CONSTRAINT, "text");
-pub const CONSTRAINT_DROPPED: Field = field(CONSTRAINT, "dropped");
+pub(crate) const CONSTRAINT_ID: Field = field(CONSTRAINT, "id");
+pub(crate) const CONSTRAINT_MODULE: Field = field(CONSTRAINT, "module");
+pub(crate) const CONSTRAINT_NAME: Field = field(CONSTRAINT, "name");
+pub(crate) const CONSTRAINT_TEXT: Field = field(CONSTRAINT, "text");
+pub(crate) const CONSTRAINT_DROPPED: Field = field(CONSTRAINT, "dropped");
 
 /// A row of `catalog::constraints`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConstraintRow {
+pub(crate) struct ConstraintRow {
     id: i64,
     module: String,
     name: String,
@@ -506,7 +506,7 @@ impl Decode for ConstraintRow {
 
 /// The fields of the header of `catalog::Function`.
 #[derive(Clone, Copy)]
-pub struct FunctionHead {
+pub(crate) struct FunctionHead {
     id: Field,
     module: Field,
     name: Field,
@@ -517,31 +517,31 @@ pub struct FunctionHead {
 }
 
 impl FunctionHead {
-    pub const fn id(self) -> Field {
+    pub(crate) const fn id(self) -> Field {
         self.id
     }
 
-    pub const fn module(self) -> Field {
+    pub(crate) const fn module(self) -> Field {
         self.module
     }
 
-    pub const fn name(self) -> Field {
+    pub(crate) const fn name(self) -> Field {
         self.name
     }
 
-    pub const fn signature(self) -> Field {
+    pub(crate) const fn signature(self) -> Field {
         self.signature
     }
 
-    pub const fn deterministic(self) -> Field {
+    pub(crate) const fn deterministic(self) -> Field {
         self.deterministic
     }
 
-    pub const fn hash(self) -> Field {
+    pub(crate) const fn hash(self) -> Field {
         self.hash
     }
 
-    pub const fn dropped(self) -> Field {
+    pub(crate) const fn dropped(self) -> Field {
         self.dropped
     }
 }
@@ -600,20 +600,20 @@ const AGGREGATE: Fields = &[
     "dropped",
     "body",
 ];
-pub const LANGUAGE_HEAD: FunctionHead = function_head(LANGUAGE);
-pub const WASM_HEAD: FunctionHead = function_head(WASM);
-pub const HOST_HEAD: FunctionHead = function_head(HOST);
-pub const AGGREGATE_HEAD: FunctionHead = function_head(AGGREGATE);
-pub const LANGUAGE_BODY: Field = field(LANGUAGE, "body");
-pub const WASM_CODE: Field = field(WASM, "code");
-pub const WASM_EXPORT: Field = field(WASM, "export");
-pub const HOST_SYMBOL: Field = field(HOST, "symbol");
-pub const HOST_VERSION: Field = field(HOST, "version");
-pub const AGGREGATE_BODY: Field = field(AGGREGATE, "body");
+pub(crate) const LANGUAGE_HEAD: FunctionHead = function_head(LANGUAGE);
+pub(crate) const WASM_HEAD: FunctionHead = function_head(WASM);
+pub(crate) const HOST_HEAD: FunctionHead = function_head(HOST);
+pub(crate) const AGGREGATE_HEAD: FunctionHead = function_head(AGGREGATE);
+pub(crate) const LANGUAGE_BODY: Field = field(LANGUAGE, "body");
+pub(crate) const WASM_CODE: Field = field(WASM, "code");
+pub(crate) const WASM_EXPORT: Field = field(WASM, "export");
+pub(crate) const HOST_SYMBOL: Field = field(HOST, "symbol");
+pub(crate) const HOST_VERSION: Field = field(HOST, "version");
+pub(crate) const AGGREGATE_BODY: Field = field(AGGREGATE, "body");
 
 /// The code of a row of `catalog::functions`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FunctionCode {
+pub(crate) enum FunctionCode {
     Language { body: String },
     Wasm { code: Vec<u8>, export: String },
     Host { symbol: String, version: String },
@@ -622,7 +622,7 @@ pub enum FunctionCode {
 
 /// A row of `catalog::functions`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FunctionRow {
+pub(crate) struct FunctionRow {
     id: i64,
     module: String,
     name: String,
@@ -679,15 +679,15 @@ impl Decode for FunctionRow {
 }
 
 const DEFAULT: Fields = &["id", "relation", "field", "text", "dropped"];
-pub const DEFAULT_ID: Field = field(DEFAULT, "id");
-pub const DEFAULT_RELATION: Field = field(DEFAULT, "relation");
-pub const DEFAULT_FIELD: Field = field(DEFAULT, "field");
-pub const DEFAULT_TEXT: Field = field(DEFAULT, "text");
-pub const DEFAULT_DROPPED: Field = field(DEFAULT, "dropped");
+pub(crate) const DEFAULT_ID: Field = field(DEFAULT, "id");
+pub(crate) const DEFAULT_RELATION: Field = field(DEFAULT, "relation");
+pub(crate) const DEFAULT_FIELD: Field = field(DEFAULT, "field");
+pub(crate) const DEFAULT_TEXT: Field = field(DEFAULT, "text");
+pub(crate) const DEFAULT_DROPPED: Field = field(DEFAULT, "dropped");
 
 /// A row of `catalog::defaults`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DefaultRow {
+pub(crate) struct DefaultRow {
     id: i64,
     relation: i64,
     field: i64,
@@ -713,16 +713,16 @@ impl Decode for DefaultRow {
 }
 
 const COMPUTED: Fields = &["id", "relation", "name", "field_type", "text", "dropped"];
-pub const COMPUTED_ID: Field = field(COMPUTED, "id");
-pub const COMPUTED_RELATION: Field = field(COMPUTED, "relation");
-pub const COMPUTED_NAME: Field = field(COMPUTED, "name");
-pub const COMPUTED_FIELD_TYPE: Field = field(COMPUTED, "field_type");
-pub const COMPUTED_TEXT: Field = field(COMPUTED, "text");
-pub const COMPUTED_DROPPED: Field = field(COMPUTED, "dropped");
+pub(crate) const COMPUTED_ID: Field = field(COMPUTED, "id");
+pub(crate) const COMPUTED_RELATION: Field = field(COMPUTED, "relation");
+pub(crate) const COMPUTED_NAME: Field = field(COMPUTED, "name");
+pub(crate) const COMPUTED_FIELD_TYPE: Field = field(COMPUTED, "field_type");
+pub(crate) const COMPUTED_TEXT: Field = field(COMPUTED, "text");
+pub(crate) const COMPUTED_DROPPED: Field = field(COMPUTED, "dropped");
 
 /// A row of `catalog::computed`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ComputedRow {
+pub(crate) struct ComputedRow {
     id: i64,
     relation: i64,
     name: String,

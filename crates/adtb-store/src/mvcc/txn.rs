@@ -21,7 +21,7 @@ use super::{
 };
 
 /// The number of ids one xid allocation record reserves.
-pub const RESERVATION: u64 = 1024;
+pub(crate) const RESERVATION: u64 = 1024;
 
 /// Returns the reservation that follows one ending at `reserved`, or `None` once ids are spent.
 pub(crate) fn extend(reserved: Xid) -> Option<Xid> {

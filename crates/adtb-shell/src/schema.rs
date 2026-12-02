@@ -8,7 +8,7 @@ use adtb_lang::span::Diag;
 /// migration [`schema_migration`] replays a schema file as. Returns the errors of building and
 /// checking a schema file that does not check, and the parse errors of whichever form `text`
 /// reads further as when it is neither.
-pub fn first_migration(text: &str) -> Result<String, String> {
+pub(crate) fn first_migration(text: &str) -> Result<String, String> {
     let migration = parse_migration(text, Options::default());
     if migration.diags.is_empty() {
         return Ok(text.to_owned());

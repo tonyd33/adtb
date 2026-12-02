@@ -582,7 +582,7 @@ fn renamed(part: Part, name: &str, id: Option<u64>) -> Loss {
 
 /// Returns the catalog id of field `name` of constructor `c` of `def`, a header field's when the
 /// header has one by that name.
-pub fn field_id(schema: &Schema, def: TypeId, c: u32, name: &str) -> Option<u64> {
+pub(super) fn field_id(schema: &Schema, def: TypeId, c: u32, name: &str) -> Option<u64> {
     let td = schema.ty(def);
     let f = td.field(td.ctor_at(c), name)?;
     schema.ids().field_id(f).map(CatFieldId::raw)

@@ -12,7 +12,7 @@ use super::eval::Stmt;
 use super::{Broken, Error, Rot};
 
 /// Rows of one key, each with its constructor and the TID of its version.
-pub type KeyRows = Vec<(u32, Tid, Val)>;
+pub(super) type KeyRows = Vec<(u32, Tid, Val)>;
 
 impl<R: Runtime> Stmt<'_, R> {
     /// Returns the row of `rel` with key `key` the statement's reads see, with its constructor
@@ -20,7 +20,7 @@ impl<R: Runtime> Stmt<'_, R> {
     ///
     /// Errors:
     /// - [`Broken::DuplicateKey`] when the statement's reads see two rows of `key`.
-    pub fn by_key(&self, rel: RelId, key: &Val) -> Result<Option<(u32, Tid, Val)>, Error> {
+    pub(super) fn by_key(&self, rel: RelId, key: &Val) -> Result<Option<(u32, Tid, Val)>, Error> {
         let (prefix, mut rows) = self.keyed(rel, key)?;
         if rows.len() > 1 {
             let index = &self.db.bindings.indexes()[&self.rel(rel).key_index].index;
@@ -36,7 +36,13 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Errors:
     /// - The refusal of the version's page.
     /// - [`Rot::Unkeyed`] when the key index names no version of `row`.
-    pub fn refuse_unseen(&self, rel: RelId, key: &Val, c: u32, row: &Val) -> Result<(), Error> {
+    pub(super) fn refuse_unseen(
+        &self,
+        rel: RelId,
+        key: &Val,
+        c: u32,
+        row: &Val,
+    ) -> Result<(), Error> {
         let r = self.rel(rel);
         let (prefix, _) = self.keyed(rel, key)?;
         let pager = &self.db.pager;
@@ -63,7 +69,7 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Returns every row of `rel` with key `key` the statement's reads see, with its constructor
     /// and the TID of its version.
-    pub fn all_by_key(&self, rel: RelId, key: &Val) -> Result<KeyRows, Error> {
+    pub(super) fn all_by_key(&self, rel: RelId, key: &Val) -> Result<KeyRows, Error> {
         Ok(self.keyed(rel, key)?.1)
     }
 

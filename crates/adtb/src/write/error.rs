@@ -11,6 +11,13 @@ use super::{Broken, By, Rerun, Rot, Stage, Violator};
 
 /// Why a statement was rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Rejection {
     /// `constraint` is the violated constraint's name; `report` the rows its query returns.
     Violated {
@@ -64,6 +71,13 @@ pub enum Rejection {
 
 /// Why a statement or a commit failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Error {
     Rejected(Rejection),
     /// The call reads, or writes under, `objects`, which are quarantined, each with why its mark
@@ -99,6 +113,13 @@ pub enum Error {
 
 /// What a suspended statement waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Awaited {
     /// The end of transaction `xid`, to write a version of heap `heap`.
     Writer {
@@ -110,6 +131,13 @@ pub enum Awaited {
 
 impl Awaited {
     /// Returns the id the wait is on.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn xid(self) -> Xid {
         match self {
             Awaited::Writer { xid, .. } => xid,

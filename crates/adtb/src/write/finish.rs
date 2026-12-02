@@ -12,7 +12,7 @@ impl<R: Runtime> Database<R> {
     /// Fail with `Quarantined` if a mark set before its commit record stops what `tx` wrote, by
     /// the rule that stops a statement. On any failure, abandon `tx` as [`Database::abandon`]
     /// does: fail with the commit's failure, or with the abort record's when it fails.
-    pub fn commit(&self, tx: Txn) -> Result<Position, Error> {
+    pub(crate) fn commit(&self, tx: Txn) -> Result<Position, Error> {
         let (sid, upto) = (tx.sid, tx.taken.upto());
         let written = tx.written.take();
         let mut held = tx.end();
@@ -43,7 +43,7 @@ impl<R: Runtime> Database<R> {
     ///
     /// Fail when its abort record fails, as [`crate::mvcc::Transactions::abort`] fails. The commit
     /// log then still says `tx`'s id is in progress, and this process counts it aborted.
-    pub fn abort(&self, tx: Txn) -> Result<(), Error> {
+    pub(crate) fn abort(&self, tx: Txn) -> Result<(), Error> {
         self.abort_held(tx.end())
     }
 
@@ -59,7 +59,7 @@ impl<R: Runtime> Database<R> {
     /// holds, and count its abort record if it fails. Returns the call's reply: `Ok` with
     /// `cause()` once the record is written, else `Err` with the record's failure as `reply`
     /// makes it.
-    pub fn abandon<E>(
+    pub(crate) fn abandon<E>(
         &self,
         tx: Txn,
         cause: impl FnOnce() -> E,
@@ -85,7 +85,7 @@ impl<R: Runtime> Database<R> {
 
     /// Abandon `tx` after its call failed with `cause`, as [`Database::abandon`] does. Returns
     /// the call's reply, `cause` or the abort record's failure.
-    pub fn abandoned(&self, tx: Txn, cause: Error) -> Error {
+    pub(crate) fn abandoned(&self, tx: Txn, cause: Error) -> Error {
         either(self.abandon(tx, || cause, |r| r))
     }
 
@@ -99,6 +99,6 @@ impl<R: Runtime> Database<R> {
 }
 
 /// Returns the value either arm of `r` holds.
-pub fn either<E>(r: Result<E, E>) -> E {
+pub(crate) fn either<E>(r: Result<E, E>) -> E {
     r.unwrap_or_else(|e| e)
 }

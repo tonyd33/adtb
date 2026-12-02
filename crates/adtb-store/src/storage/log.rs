@@ -72,6 +72,13 @@ pub(super) fn segment_name(base: u64) -> String {
     format!("{base:016x}")
 }
 
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn parse_segment(path: &str) -> Option<u64> {
     let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
     (name.len() == 16)
@@ -251,7 +258,7 @@ impl Segments {
     /// - Returns true when the directory holds only that segment, never written.
     /// - Returns false when it holds anything else or a restore took it back meanwhile, with what
     ///   it held left as it was.
-    pub fn claim<R: Runtime>(&mut self, drv: &mut Driver<R>) -> bool {
+    pub(super) fn claim<R: Runtime>(&mut self, drv: &mut Driver<R>) -> bool {
         drv.create_dir(&self.dir);
         drv.sync_dir(parent(&self.dir));
         self.made = true;
@@ -491,6 +498,13 @@ impl Segments {
 pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// The reader of a log's blocks from its segment files, holding one chunk of one segment at a time.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct FileSource<R: Runtime> {
     drv: Driver<R>,
     files: BTreeMap<u64, FileId>,
@@ -576,13 +590,20 @@ struct Pinned(Lsn);
 
 /// A hold on the log from an LSN: no recycle removes the segment holding the start of its batch,
 /// or any later one, while it lives.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct LogPin<'p, R: Runtime> {
     pager: &'p Pager<R>,
     /// Taken only by the drop.
     pinned: Option<Pinned>,
 }
 
-pub type PinnedLog<'p, R> = (LogPin<'p, R>, LogImage<FileSource<R>>);
+pub(super) type PinnedLog<'p, R> = (LogPin<'p, R>, LogImage<FileSource<R>>);
 
 impl<R: Runtime> std::fmt::Debug for LogPin<'_, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

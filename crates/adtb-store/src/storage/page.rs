@@ -2,8 +2,8 @@ use super::crc::crc32c_skipping;
 use super::error::Shape;
 use super::{Lsn, Pid};
 
-pub const MIN_PAGE_SIZE: u32 = 4096;
-pub const MAX_PAGE_SIZE: u32 = 65536;
+pub(super) const MIN_PAGE_SIZE: u32 = 4096;
+pub(super) const MAX_PAGE_SIZE: u32 = 65536;
 
 /// The length of the plaintext page header; kind-specific contents start here.
 pub const HEADER_LEN: usize = 24;
@@ -72,7 +72,7 @@ impl PageKind {
 }
 
 /// Returns whether `size` is a page size a file may be created with.
-pub fn valid_page_size(size: u32) -> bool {
+pub(super) fn valid_page_size(size: u32) -> bool {
     size.is_power_of_two() && (MIN_PAGE_SIZE..=MAX_PAGE_SIZE).contains(&size)
 }
 
@@ -85,7 +85,7 @@ pub fn lsn(page: &[u8]) -> Lsn {
 }
 
 /// Returns the offset and bytes of the LSN field holding `lsn`.
-pub fn lsn_field(lsn: Lsn) -> (usize, [u8; 8]) {
+pub(super) fn lsn_field(lsn: Lsn) -> (usize, [u8; 8]) {
     (LSN, lsn.0.to_le_bytes())
 }
 
@@ -145,26 +145,33 @@ fn checksum(pid: Pid, page: &[u8]) -> u32 {
 }
 
 /// Write the checksum of `page` as page `pid` into its header.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn seal(pid: Pid, page: &mut [u8]) {
     let sum = checksum(pid, page);
     page[CHECKSUM..CHECKSUM + 4].copy_from_slice(&sum.to_le_bytes());
 }
 
 /// Write into the header of `page` a checksum it fails as page `pid`.
-pub fn spoil(pid: Pid, page: &mut [u8]) {
+pub(super) fn spoil(pid: Pid, page: &mut [u8]) {
     let sum = !checksum(pid, page);
     page[CHECKSUM..CHECKSUM + 4].copy_from_slice(&sum.to_le_bytes());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
+pub(super) enum Verdict {
     Valid,
     /// Every byte is zero: the page was never written.
     Blank,
     Corrupt,
 }
 
-pub fn verify(pid: Pid, page: &[u8]) -> Verdict {
+pub(super) fn verify(pid: Pid, page: &[u8]) -> Verdict {
     let stored = u32::from_le_bytes(page[CHECKSUM..CHECKSUM + 4].try_into().unwrap());
     if stored == checksum(pid, page) {
         Verdict::Valid

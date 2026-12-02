@@ -19,7 +19,7 @@ impl<R: Runtime> Database<R> {
     /// large-value store and its heaps at a time. Returns what it did. Checks `stopped` and
     /// whether rebuilds are stopped before each page of a tree's walk and each store, and calls
     /// `pause` to wait for a transaction or the vacuum lock.
-    pub fn mend(&self, stopped: &dyn Fn() -> bool, pause: &mut dyn FnMut()) -> Mended {
+    pub(crate) fn mend(&self, stopped: &dyn Fn() -> bool, pause: &mut dyn FnMut()) -> Mended {
         let go = || !stopped() && self.rebuild_stopped().is_ok();
         let mut mended = Mended::default();
         let structures = self.structures();

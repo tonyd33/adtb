@@ -33,7 +33,7 @@ const FULL: u32 = 1;
 
 /// The damage recorded and not cleared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Recorded {
+pub(crate) struct Recorded {
     pub pages: BTreeMap<Pid, Damage>,
     /// Stale blocks recovery found past the end of the log.
     pub log: BTreeSet<LogFinding>,
@@ -126,7 +126,7 @@ fn encode(page: &mut [u8], r: &Recorded) {
 }
 
 /// Each object an open's fault marked durably, with whether its mark failed.
-pub type OpenMarks = BTreeMap<Quarantine, Result<(), MarkFailure>>;
+pub(super) type OpenMarks = BTreeMap<Quarantine, Result<(), MarkFailure>>;
 
 /// A refusal of a mark held for an open only, asked for with no open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

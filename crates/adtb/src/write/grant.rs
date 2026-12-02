@@ -75,7 +75,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the most the last run of statements to end held of its grant at once, and the
     /// bytes it spilled.
     #[cfg(any(test, feature = "testing"))]
-    pub fn charged(&self) -> (usize, usize) {
+    pub(crate) fn charged(&self) -> (usize, usize) {
         let c = &self.charged;
         (
             c.peak.load(Ordering::Acquire),
@@ -85,7 +85,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the bytes the grants now admitted hold and how many calls wait for one.
     #[cfg(any(test, feature = "testing"))]
-    pub fn granted_and_waiting(&self) -> (usize, usize) {
+    pub(crate) fn granted_and_waiting(&self) -> (usize, usize) {
         (self.budget.granted(), self.budget.waiting())
     }
 
@@ -107,7 +107,7 @@ impl<R: Runtime> Database<R> {
     /// transaction holding a grant, and one of those that waits for `me` is refused with a
     /// deadlock. Fail with what stops `stop`, and with `Cancelled` once the engine closes,
     /// leaving the queue.
-    pub fn admit_grant(
+    pub(crate) fn admit_grant(
         &self,
         priority: Priority,
         (began, me): (Instant, Option<Xid>),
@@ -125,7 +125,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns a grant of the database's per-call memory for the call `entry` describes, of
     /// transaction `me`, waiting in the budget's queue as [`Database::admit_grant`] does.
-    pub fn admit_entry(
+    pub(crate) fn admit_entry(
         &self,
         entry: &Entry,
         me: Option<Xid>,
@@ -156,7 +156,7 @@ impl<R: Runtime> Database<R> {
     /// Register `waker` to be woken once transaction `on` has ended, as
     /// [`crate::mvcc::Waits::watch`] does. `me` is the waiting transaction, if it has an xid,
     /// waiting to write a version of heap `heap`.
-    pub fn watch(
+    pub(crate) fn watch(
         &self,
         me: Option<Xid>,
         (on, heap): (Xid, u32),
@@ -167,28 +167,28 @@ impl<R: Runtime> Database<R> {
 
     /// Register `waker` to be woken once `gate` has ended, as
     /// [`crate::mvcc::Waits::watch_gate`] does.
-    pub fn watch_gate(&self, me: Option<Xid>, gate: Gate, waker: &Waker) -> Watch {
+    pub(crate) fn watch_gate(&self, me: Option<Xid>, gate: Gate, waker: &Waker) -> Watch {
         self.session.waits().watch_gate(me, gate, waker)
     }
 
     /// Register `waker` to be woken once `on` has ended, as
     /// [`crate::mvcc::Waits::watch_as_reader`] does.
-    pub fn watch_as_reader(&self, on: Xid, waker: &Waker) -> Watch {
+    pub(crate) fn watch_as_reader(&self, on: Xid, waker: &Waker) -> Watch {
         self.session.waits().watch_as_reader(on, waker)
     }
 
     /// Withdraw the registration of `waker` on `on` made as `me`, if `on` has not ended.
-    pub fn withdraw(&self, me: Option<Xid>, on: Xid, waker: &Waker) {
+    pub(crate) fn withdraw(&self, me: Option<Xid>, on: Xid, waker: &Waker) {
         self.session.waits().withdraw(me, on, waker);
     }
 
     /// Record transaction `me` as waiting in the budget's queue, as [`Database::admit_grant`]
     /// does, until [`Database::left_grant_queue`] or its end.
-    pub fn queued_for_grant(&self, me: Xid) {
+    pub(crate) fn queued_for_grant(&self, me: Xid) {
         self.session.waits().queued(me);
     }
 
-    pub fn left_grant_queue(&self, me: Xid) {
+    pub(crate) fn left_grant_queue(&self, me: Xid) {
         self.session.waits().left_queue(me);
     }
 
@@ -196,7 +196,7 @@ impl<R: Runtime> Database<R> {
     ///
     /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, and with the
     /// statement limit of the queue's byte bound when the call alone passes it.
-    pub fn request_grant(&self, entry: &Entry) -> Result<Requested, Error> {
+    pub(crate) fn request_grant(&self, entry: &Entry) -> Result<Requested, Error> {
         self.within_byte_bound(entry.bytes)?;
         self.budget.request(entry, self.grant).map_err(|r| match r {
             Refusal::Overloaded | Refusal::ShutDown => Error::Exec(exec::Error::Overloaded),
@@ -206,7 +206,7 @@ impl<R: Runtime> Database<R> {
 
     /// Refuse a call holding `bytes` while it waits with the statement limit of the queue's byte
     /// bound when they alone pass it.
-    pub fn within_byte_bound(&self, bytes: usize) -> Result<(), Error> {
+    pub(crate) fn within_byte_bound(&self, bytes: usize) -> Result<(), Error> {
         if bytes > self.budget.queue_bytes() {
             return Err(self.past_byte_bound());
         }

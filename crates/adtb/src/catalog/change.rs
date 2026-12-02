@@ -16,18 +16,18 @@ use super::{Broken, Error, ctor_relations, layout, row_type, rows};
 
 /// The rows of the relations a migration rewrites, by relation id and then constructor id, each
 /// row in the layout of the schema the operators applied so far produce.
-pub type Data = BTreeMap<CatRelId, BTreeMap<CatCtorId, Vec<Vec<Value>>>>;
+pub(super) type Data = BTreeMap<CatRelId, BTreeMap<CatCtorId, Vec<Vec<Value>>>>;
 
 /// A field of a row: its catalog id and how a heap stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Field {
+pub(super) struct Field {
     pub id: Option<CatFieldId>,
     pub name: String,
     pub ty: FieldType,
 }
 
 /// Returns the fields of a row of constructor `c` of relation `r`, the header's first.
-pub fn fields(schema: &Schema, r: RelId, c: u32) -> Vec<Field> {
+pub(super) fn fields(schema: &Schema, r: RelId, c: u32) -> Vec<Field> {
     let def = schema.relation(r).elem_def;
     layout::row(schema, r, c)
         .into_iter()
@@ -116,7 +116,11 @@ fn shapes(schema: &Schema) -> BTreeMap<CatRelId, Shape> {
 /// has, those whose constructors, fields, indexes or reached keys differ, and those with an index
 /// element in `changed`, the roots [`adtb_lang::depends::changed`] finds changed from `old` to
 /// `new`.
-pub fn rewritten(old: &Schema, new: &Schema, changed: &BTreeSet<Root>) -> BTreeSet<CatRelId> {
+pub(super) fn rewritten(
+    old: &Schema,
+    new: &Schema,
+    changed: &BTreeSet<Root>,
+) -> BTreeSet<CatRelId> {
     let (a, b) = (shapes(old), shapes(new));
     let elements = changed.iter().filter_map(|root| match *root {
         Root::IndexField(r, ..) => Some(rel_id(new, r)),
@@ -143,7 +147,7 @@ pub fn rewritten(old: &Schema, new: &Schema, changed: &BTreeSet<Root>) -> BTreeS
 
 /// What one operator's data map gives beyond the fields and constructors it keeps.
 #[derive(Default)]
-pub struct Moved {
+pub(super) struct Moved {
     /// The value of each field a kept constructor gains, from the row before the operator, by
     /// relation id, constructor id and field id.
     pub fills: BTreeMap<(CatRelId, CatCtorId, CatFieldId), Box<Fill<'static>>>,
@@ -163,16 +167,17 @@ pub struct Moved {
 }
 
 /// The value of a field for a row, from the fields of the row before the operator.
-pub type Fill<'a> = dyn Fn(&[Field], &[Value]) -> Result<Value, Failed> + 'a;
+pub(super) type Fill<'a> = dyn Fn(&[Field], &[Value]) -> Result<Value, Failed> + 'a;
 
 /// Returns the value after an operator of a held value of a constructor it replaces, from the
 /// value's fields, given the schemas before and after the operator and the arguments of the
 /// value's type in each.
-pub type Route = dyn Fn(&Schema, &Schema, &[Ty], &[Ty]) -> Result<Box<Fill<'static>>, Failed>;
+pub(super) type Route =
+    dyn Fn(&Schema, &Schema, &[Ty], &[Ty]) -> Result<Box<Fill<'static>>, Failed>;
 
 /// Why a data map gives no value.
 #[derive(Debug)]
-pub enum Failed {
+pub(super) enum Failed {
     /// The data refuses the operator; why.
     Refused(String),
     /// A guarantee of the checker or the executor does not hold; the one named.
@@ -189,7 +194,7 @@ pub enum Failed {
 /// gives it. Fails naming each constructor relation that `b` lacks, `moved` does not consume and
 /// that holds rows, each relation `b` lacks that holds rows, and each field a constructor with
 /// rows gains and `moved` does not fill, as `Error::Refused`; or with `Error::Internal`.
-pub fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) -> Result<(), Error> {
+pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) -> Result<(), Error> {
     let mut why = Vec::new();
     let mut out = Data::new();
     let types = Types {
@@ -552,7 +557,7 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
 
 /// Returns `v`, stored as `from`, as a field of type `to` stores it: a constructor of a sum by
 /// its id.
-pub fn convert(from: &FieldType, to: &FieldType, v: &Value) -> Result<Value, String> {
+pub(super) fn convert(from: &FieldType, to: &FieldType, v: &Value) -> Result<Value, String> {
     if from == to {
         return Ok(v.clone());
     }

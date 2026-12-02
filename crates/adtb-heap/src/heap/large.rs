@@ -49,7 +49,7 @@ impl<R: Runtime> Retained<'_, R> {
     /// `floor` are held. On failure the counts already raised stay held here.
     ///
     /// Precondition: the versions pointing at `pointers` are written by a later update.
-    pub fn retain_apart(
+    pub(super) fn retain_apart(
         &mut self,
         floor: Option<Rank>,
         pointers: &[Pointer],
@@ -79,7 +79,7 @@ impl<R: Runtime> Retained<'_, R> {
     }
 
     /// Keep the counts: the versions they count are written.
-    pub fn written(mut self) {
+    pub(super) fn written(mut self) {
         self.counted.clear();
     }
 }
@@ -130,6 +130,13 @@ pub(super) struct Misnamed;
 
 /// The header of one chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Chunk {
     pub next: Option<Tid>,
     /// The transaction that wrote the chunk.

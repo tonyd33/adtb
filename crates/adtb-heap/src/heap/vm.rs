@@ -130,7 +130,7 @@ fn set_bit(leaf: &mut [u8], i: u64, on: bool) {
 ///   at level `l - 1`, zero for one not yet added.
 /// - The root at level `l` covers page ids from 0 below `span * fanout^l`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Vm {
+pub(super) struct Vm {
     root: Pid,
     owner: u32,
     /// The directory root naming `root`.
@@ -139,11 +139,11 @@ pub struct Vm {
 
 impl Vm {
     /// Returns the root of a new empty map of `owner`.
-    pub fn create<R: Runtime>(pager: &Pager<R>, owner: u32) -> Result<Pid, PageError> {
+    pub(super) fn create<R: Runtime>(pager: &Pager<R>, owner: u32) -> Result<Pid, PageError> {
         pager.allocate(1, PageKind::VisibilityMap, owner)
     }
 
-    pub fn open(root: Pid, owner: u32, named_by: Pid) -> Vm {
+    pub(super) fn open(root: Pid, owner: u32, named_by: Pid) -> Vm {
         Vm {
             root,
             owner,
@@ -290,7 +290,7 @@ impl Vm {
     }
 
     /// Returns whether the bit of `pid` is set.
-    pub fn get<'p, R: Runtime>(
+    pub(super) fn get<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -309,7 +309,7 @@ impl Vm {
     ///
     /// Panics:
     /// - A bit to set has no leaf.
-    pub fn put<'p, R: Runtime>(
+    pub(super) fn put<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -338,7 +338,7 @@ impl Vm {
     /// Add the map pages the path to `pid` lacks, each under the latch of the page that links
     /// it and in an update of its own. Fail as [`Refused::Gone`] when the directory root no
     /// longer names the map's root.
-    pub fn extend<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), Refused> {
+    pub(super) fn extend<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), Refused> {
         let size = pager.page_size();
         loop {
             let mut stage = Stage::new();
@@ -392,7 +392,7 @@ impl Vm {
 
     /// Returns every page id whose bit is set, in order. Fail as [`Refused::Gone`] when the
     /// directory root no longer names the map's root.
-    pub fn marked<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Refused> {
+    pub(super) fn marked<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Refused> {
         loop {
             if let Some(out) = self.marked_once(pager)? {
                 return Ok(out);

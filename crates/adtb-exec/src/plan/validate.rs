@@ -593,7 +593,7 @@ fn all_of(n: usize) -> Vec<u32> {
 
 /// The counts, over the plans this process validated, of the plans each check ran on.
 #[cfg(any(test, feature = "testing"))]
-pub mod counts {
+pub(super) mod counts {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::Seen;

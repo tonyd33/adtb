@@ -5,7 +5,7 @@ use crate::storage::{
     owner,
 };
 
-pub const FORMAT: u16 = 2;
+pub(crate) const FORMAT: u16 = 2;
 
 const RIGHT: usize = HEADER_LEN;
 const COUNT: usize = 32;
@@ -26,7 +26,7 @@ const COUNT_LEN: usize = 2;
 
 /// A page whose bytes are not a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Malformed;
+pub(super) struct Malformed;
 
 /// A read-only view of a leaf or inner page.
 ///
@@ -44,13 +44,13 @@ pub struct Malformed;
 /// flags marks a page whose downlink is not yet in its parent, and bit 2 a
 /// page unlinked from its tree.
 #[derive(Clone, Copy, Debug)]
-pub struct Node<'a> {
+pub(super) struct Node<'a> {
     page: &'a [u8],
     count: usize,
     level: u16,
 }
 
-pub fn kind_of(level: u16) -> PageKind {
+pub(super) fn kind_of(level: u16) -> PageKind {
     if level == 0 {
         PageKind::IndexLeaf
     } else {
@@ -73,17 +73,17 @@ fn cell_len(key: usize, level: u16) -> usize {
 
 /// Returns the bytes one item of `key` bytes takes in a page at `level`,
 /// slot included.
-pub fn item_cost(key: usize, level: u16) -> usize {
+pub(super) fn item_cost(key: usize, level: u16) -> usize {
     SLOT + cell_len(key, level)
 }
 
 /// Returns the bytes of a page available to slots, cells and the fence keys.
-pub fn capacity(page_size: usize) -> usize {
+pub(super) fn capacity(page_size: usize) -> usize {
     page_size - SLOTS
 }
 
 impl<'a> Node<'a> {
-    pub fn new(page: &'a [u8]) -> Result<Node<'a>, Malformed> {
+    pub(super) fn new(page: &'a [u8]) -> Result<Node<'a>, Malformed> {
         if page.len() < SLOTS {
             return Err(Malformed);
         }
@@ -99,19 +99,19 @@ impl<'a> Node<'a> {
         Ok(Node { page, count, level })
     }
 
-    pub fn level(&self) -> u16 {
+    pub(super) fn level(&self) -> u16 {
         self.level
     }
 
-    pub fn is_leaf(&self) -> bool {
+    pub(super) fn is_leaf(&self) -> bool {
         self.level == 0
     }
 
-    pub fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.count
     }
 
-    pub fn page_size(&self) -> usize {
+    pub(super) fn page_size(&self) -> usize {
         self.page.len()
     }
 
@@ -119,21 +119,21 @@ impl<'a> Node<'a> {
         clippy::disallowed_methods,
         reason = "a node reads page bytes; an owner its caller passes from the guard would remove it"
     )]
-    pub fn owner(&self) -> u32 {
+    pub(super) fn owner(&self) -> u32 {
         owner(self.page)
     }
 
     /// Returns whether the page's downlink is not yet in its parent.
-    pub fn incomplete(&self) -> bool {
+    pub(super) fn incomplete(&self) -> bool {
         flags(self.page) & INCOMPLETE_SPLIT != 0
     }
 
     /// Returns whether the page was unlinked from its tree.
-    pub fn deleted(&self) -> bool {
+    pub(super) fn deleted(&self) -> bool {
         flags(self.page) & DELETED != 0
     }
 
-    pub fn right(&self) -> Option<Pid> {
+    pub(super) fn right(&self) -> Option<Pid> {
         let mut p = [0; CHILD];
         p.copy_from_slice(&self.page[RIGHT..RIGHT + CHILD]);
         let p = u64::from_le_bytes(p);
@@ -209,7 +209,7 @@ impl<'a> Node<'a> {
         Ok(usize::from(u16_at(self.page, SLOTS + i * SLOT)))
     }
 
-    pub fn high(&self) -> Result<Option<&'a [u8]>, Malformed> {
+    pub(super) fn high(&self) -> Result<Option<&'a [u8]>, Malformed> {
         match usize::from(u16_at(self.page, HIGH)) {
             0 => Ok(None),
             at => self.key_at(at).map(Some),
@@ -218,7 +218,7 @@ impl<'a> Node<'a> {
 
     /// Returns the low key: every key of the page is at or above it, and the
     /// page's left sibling has it as its high key.
-    pub fn low(&self) -> Result<Option<&'a [u8]>, Malformed> {
+    pub(super) fn low(&self) -> Result<Option<&'a [u8]>, Malformed> {
         match usize::from(u16_at(self.page, LOW)) {
             0 => Ok(None),
             at => self.key_at(at).map(Some),
@@ -226,22 +226,22 @@ impl<'a> Node<'a> {
     }
 
     /// Returns whether `x` is at or above the low key.
-    pub fn above_low(&self, x: &[u8]) -> Result<bool, Malformed> {
+    pub(super) fn above_low(&self, x: &[u8]) -> Result<bool, Malformed> {
         Ok(self.low()?.is_none_or(|l| x >= l))
     }
 
     /// Returns the entry of slot `i` in a leaf, or the key of its posting, or
     /// its separator in an inner page.
-    pub fn key(&self, i: usize) -> Result<&'a [u8], Malformed> {
+    pub(super) fn key(&self, i: usize) -> Result<&'a [u8], Malformed> {
         self.key_at(self.slot(i)?)
     }
 
     /// Returns the remainders of slot `i` if it is a posting.
-    pub fn rest(&self, i: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
+    pub(super) fn rest(&self, i: usize) -> Result<Option<Vec<&'a [u8]>>, Malformed> {
         self.rest_at(self.slot(i)?)
     }
 
-    pub fn child(&self, i: usize) -> Result<Pid, Malformed> {
+    pub(super) fn child(&self, i: usize) -> Result<Pid, Malformed> {
         if self.is_leaf() {
             return Err(Malformed);
         }
@@ -258,7 +258,7 @@ impl<'a> Node<'a> {
 
     /// Returns the first slot whose key is not below `x`, or after it when
     /// `inclusive` is false.
-    pub fn search(&self, x: &[u8], inclusive: bool) -> Result<usize, Malformed> {
+    pub(super) fn search(&self, x: &[u8], inclusive: bool) -> Result<usize, Malformed> {
         let (mut lo, mut hi) = (0, self.count);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -278,17 +278,17 @@ impl<'a> Node<'a> {
 
     /// Returns whether `x` is at or above the high key, so that it belongs to
     /// a page to the right.
-    pub fn beyond(&self, x: &[u8]) -> Result<bool, Malformed> {
+    pub(super) fn beyond(&self, x: &[u8]) -> Result<bool, Malformed> {
         Ok(self.high()?.is_some_and(|h| x >= h))
     }
 
     /// Returns the child of an inner page that covers `x`.
-    pub fn child_for(&self, x: &[u8]) -> Result<Pid, Malformed> {
+    pub(super) fn child_for(&self, x: &[u8]) -> Result<Pid, Malformed> {
         self.child(self.search(x, false)?.saturating_sub(1))
     }
 
     /// Returns the bytes free for items once the cell area is compacted.
-    pub fn room(&self) -> Result<usize, Malformed> {
+    pub(super) fn room(&self) -> Result<usize, Malformed> {
         let mut live = 0;
         for i in 0..self.count {
             live += self.cell_size(self.slot(i)?)?;
@@ -300,7 +300,7 @@ impl<'a> Node<'a> {
             .ok_or(Malformed)
     }
 
-    pub fn item(&self, i: usize) -> Result<Item, Malformed> {
+    pub(super) fn item(&self, i: usize) -> Result<Item, Malformed> {
         let child = if self.is_leaf() {
             None
         } else {
@@ -316,12 +316,12 @@ impl<'a> Node<'a> {
         })
     }
 
-    pub fn items(&self) -> Result<Vec<Item>, Malformed> {
+    pub(super) fn items(&self) -> Result<Vec<Item>, Malformed> {
         (0..self.count).map(|i| self.item(i)).collect()
     }
 
     /// Returns whether `items` fit in the page beside its fence keys.
-    pub fn fits(&self, items: &[Item]) -> Result<bool, Malformed> {
+    pub(super) fn fits(&self, items: &[Item]) -> Result<bool, Malformed> {
         let f = fences(self)?;
         let fences: usize = [f.low, f.high]
             .iter()
@@ -335,7 +335,7 @@ impl<'a> Node<'a> {
 /// An entry of a leaf, a posting of a leaf, or a separator and its child in
 /// an inner page.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
+pub(super) struct Item {
     pub key: Vec<u8>,
     pub child: Option<Pid>,
     /// The remainders of a posting, in increasing order; empty for any other
@@ -344,7 +344,7 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn entry(entry: Vec<u8>) -> Item {
+    pub(super) fn entry(entry: Vec<u8>) -> Item {
         Item {
             key: entry,
             child: None,
@@ -352,7 +352,7 @@ impl Item {
         }
     }
 
-    pub fn link(key: Vec<u8>, child: Pid) -> Item {
+    pub(super) fn link(key: Vec<u8>, child: Pid) -> Item {
         Item {
             key,
             child: Some(child),
@@ -369,12 +369,12 @@ impl Item {
         LEN + self.key.len() + self.child.map_or(0, |_| CHILD) + rest
     }
 
-    pub fn cost(&self) -> usize {
+    pub(super) fn cost(&self) -> usize {
         SLOT + self.cell_len()
     }
 
     /// Returns the entries the item stands for, in order.
-    pub fn entries(&self) -> Vec<Vec<u8>> {
+    pub(super) fn entries(&self) -> Vec<Vec<u8>> {
         if self.rest.is_empty() {
             return vec![self.key.clone()];
         }
@@ -384,14 +384,14 @@ impl Item {
             .collect()
     }
 
-    pub fn last(&self) -> Vec<u8> {
+    pub(super) fn last(&self) -> Vec<u8> {
         match self.rest.last() {
             Some(r) => [&self.key[..], r].concat(),
             None => self.key.clone(),
         }
     }
 
-    pub fn first(&self) -> Vec<u8> {
+    pub(super) fn first(&self) -> Vec<u8> {
         match self.rest.first() {
             Some(r) => [&self.key[..], r].concat(),
             None => self.key.clone(),
@@ -432,7 +432,7 @@ fn fence_cell(page: &mut [u8], key: &[u8]) -> usize {
 
 /// The fence keys of a node and its right sibling.
 #[derive(Clone, Copy, Debug)]
-pub struct Bounds<'a> {
+pub(super) struct Bounds<'a> {
     pub low: Option<&'a [u8]>,
     pub high: Option<&'a [u8]>,
     pub right: Option<Pid>,
@@ -443,7 +443,7 @@ pub struct Bounds<'a> {
 /// Panics:
 /// - The items and fence keys do not fit.
 /// - An item's child does not match the level.
-pub fn build(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds) {
+pub(super) fn build(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds) {
     build_flagged(page, level, items, bounds, flags(page));
 }
 
@@ -452,7 +452,7 @@ pub fn build(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds) {
 /// Panics:
 /// - The items and fence keys do not fit.
 /// - An item's child does not match the level.
-pub fn build_incomplete(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds) {
+pub(super) fn build_incomplete(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds) {
     build_flagged(page, level, items, bounds, flags(page) | INCOMPLETE_SPLIT);
 }
 
@@ -497,14 +497,14 @@ fn build_flagged(page: &mut [u8], level: u16, items: &[Item], bounds: Bounds, fl
 
 /// The fence keys and right sibling of a node, copied.
 #[derive(Clone, Debug)]
-pub struct Fences {
+pub(super) struct Fences {
     pub low: Option<Vec<u8>>,
     pub high: Option<Vec<u8>>,
     pub right: Option<Pid>,
 }
 
 impl Fences {
-    pub fn bounds(&self) -> Bounds<'_> {
+    pub(super) fn bounds(&self) -> Bounds<'_> {
         Bounds {
             low: self.low.as_deref(),
             high: self.high.as_deref(),
@@ -513,7 +513,7 @@ impl Fences {
     }
 }
 
-pub fn fences(node: &Node) -> Result<Fences, Malformed> {
+pub(super) fn fences(node: &Node) -> Result<Fences, Malformed> {
     Ok(Fences {
         low: node.low()?.map(<[u8]>::to_vec),
         high: node.high()?.map(<[u8]>::to_vec),
@@ -523,7 +523,7 @@ pub fn fences(node: &Node) -> Result<Fences, Malformed> {
 
 /// Returns how `page` is out of shape as a node of `owner`: of another kind, format or owner, or
 /// with a header, slot, cell or fence its own bytes contradict. Returns `None` for a whole node.
-pub fn shape(page: &[u8], owner: u32) -> Option<Shape> {
+pub(super) fn shape(page: &[u8], owner: u32) -> Option<Shape> {
     if page.len() < SLOTS {
         return Some(Shape::Frame);
     }
@@ -556,7 +556,7 @@ pub fn shape(page: &[u8], owner: u32) -> Option<Shape> {
 }
 
 /// Returns a copy of `page`, a node, as `f` changes it, and what `f` returns.
-pub fn edit<T>(
+pub(super) fn edit<T>(
     page: &[u8],
     f: impl FnOnce(&mut NodeMut) -> Result<T, Malformed>,
 ) -> Result<(Vec<u8>, T), Malformed> {
@@ -567,19 +567,19 @@ pub fn edit<T>(
 
 /// A node over a page its caller may change, checked as [`Node::new`] checks one.
 #[derive(Debug)]
-pub struct NodeMut<'a> {
+pub(super) struct NodeMut<'a> {
     page: &'a mut [u8],
     count: usize,
     level: u16,
 }
 
 impl<'a> NodeMut<'a> {
-    pub fn new(page: &'a mut [u8]) -> Result<NodeMut<'a>, Malformed> {
+    pub(super) fn new(page: &'a mut [u8]) -> Result<NodeMut<'a>, Malformed> {
         let Node { count, level, .. } = Node::new(page)?;
         Ok(NodeMut { page, count, level })
     }
 
-    pub fn view(&self) -> Node<'_> {
+    pub(super) fn view(&self) -> Node<'_> {
         Node {
             page: self.page,
             count: self.count,
@@ -589,7 +589,7 @@ impl<'a> NodeMut<'a> {
 
     /// Rewrite the page to hold `items` with its own fence keys and right sibling. Returns
     /// [`Malformed`] when they do not fit beside its fence keys or do not suit its level.
-    pub fn rebuild(&mut self, items: &[Item]) -> Result<(), Malformed> {
+    pub(super) fn rebuild(&mut self, items: &[Item]) -> Result<(), Malformed> {
         let f = fences(&self.view())?;
         let leaf = self.level == 0;
         let suit = |i: &Item| i.child.is_none() == leaf && (leaf || i.rest.is_empty());
@@ -605,7 +605,7 @@ impl<'a> NodeMut<'a> {
     ///
     /// Panics:
     /// - The item does not fit, does not suit the level, or `i` is past the slots.
-    pub fn insert(&mut self, i: usize, item: &Item) -> Result<(), Malformed> {
+    pub(super) fn insert(&mut self, i: usize, item: &Item) -> Result<(), Malformed> {
         if self.view().free() < item.cost() {
             let items = self.view().items()?;
             self.rebuild(&items)?;
@@ -634,7 +634,7 @@ impl<'a> NodeMut<'a> {
     ///
     /// Panics:
     /// - The item does not fit, or there is no slot `i`.
-    pub fn replace(&mut self, i: usize, item: &Item) -> Result<(), Malformed> {
+    pub(super) fn replace(&mut self, i: usize, item: &Item) -> Result<(), Malformed> {
         assert!(i < self.count, "slot {i} is past {}", self.count);
         if self.view().free() < item.cell_len() {
             let mut items = self.view().items()?;
@@ -650,7 +650,7 @@ impl<'a> NodeMut<'a> {
     ///
     /// Panics:
     /// - There is no slot `i`.
-    pub fn remove(&mut self, i: usize) {
+    pub(super) fn remove(&mut self, i: usize) {
         let count = self.count;
         assert!(i < count, "slot {i} is past {count}");
         let slot = SLOTS + i * SLOT;
@@ -662,12 +662,12 @@ impl<'a> NodeMut<'a> {
     }
 
     /// Mark the page as lacking its downlink in its parent, or clear the mark.
-    pub fn set_incomplete(&mut self, incomplete: bool) {
+    pub(super) fn set_incomplete(&mut self, incomplete: bool) {
         self.set_flag(INCOMPLETE_SPLIT, incomplete);
     }
 
     /// Mark the page as unlinked from its tree.
-    pub fn set_deleted(&mut self) {
+    pub(super) fn set_deleted(&mut self) {
         self.set_flag(DELETED, true);
     }
 

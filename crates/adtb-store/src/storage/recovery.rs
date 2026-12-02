@@ -19,6 +19,13 @@ use super::{Lsn, Pid};
 
 /// What recovery found and did.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Recovery {
     /// Where replay started.
     pub redo: Lsn,
@@ -35,6 +42,13 @@ pub struct Recovery {
 
 impl Recovery {
     /// Returns whether the log ends at a close that owed the file nothing.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn closed(&self) -> bool {
         self.closed
     }

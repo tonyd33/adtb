@@ -14,10 +14,24 @@ const MAX_HEIGHT: u32 = 128;
 
 /// The terms and steps a root may spend whatever its size. Each also gets a multiple of the terms
 /// it has as input.
+#[cfg_attr(
+    not(feature = "testing"),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops re-exporting it"
+    )
+)]
 pub static BASE_SPEND: Limit = Limit::new(1 << 18);
 const SPEND_PER_TERM: usize = 4;
 
 /// The most terms on a path down a term the engine plans and runs, within a worker's stack.
+#[cfg_attr(
+    not(feature = "testing"),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops re-exporting it"
+    )
+)]
 pub static MAX_RUN_HEIGHT: Limit = Limit::new(64);
 
 /// Fail on the first of `roots` that, written out with no term shared, passes what the engine

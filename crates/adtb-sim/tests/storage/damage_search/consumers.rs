@@ -19,7 +19,7 @@ use super::world::{self, FILE, Ran, Rel};
 
 /// The consumers a case runs, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Consumer {
+pub(super) enum Consumer {
     Settle,
     Catalog,
     Read,
@@ -28,7 +28,7 @@ pub enum Consumer {
     Dump,
 }
 
-pub const CONSUMERS: [Consumer; 6] = [
+pub(super) const CONSUMERS: [Consumer; 6] = [
     Consumer::Settle,
     Consumer::Catalog,
     Consumer::Read,
@@ -39,7 +39,7 @@ pub const CONSUMERS: [Consumer; 6] = [
 
 /// What a read of one relation answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Read {
+pub(super) enum Read {
     /// The version of each row, by its id.
     Rows(BTreeMap<i64, u32>),
     /// A value that is no value the sequence wrote.
@@ -51,24 +51,24 @@ pub enum Read {
 }
 
 /// One row of a `verify`: its constructor and where it found the problem.
-pub type Finding = (String, String);
+pub(super) type Finding = (String, String);
 
 /// What a copy, restored from a backup or a dump, holds.
 #[derive(Debug)]
-pub struct Copy {
+pub(super) struct Copy {
     pub reads: BTreeMap<Rel, Read>,
     pub verify: Result<Vec<Finding>, String>,
 }
 
 #[derive(Debug)]
-pub struct Backup {
+pub(super) struct Backup {
     pub made: Result<(), Read>,
     pub proof: Option<Result<Proof, String>>,
     pub copy: Option<Result<Copy, String>>,
 }
 
 #[derive(Debug)]
-pub struct Dumped {
+pub(super) struct Dumped {
     pub made: Result<(), Read>,
     pub copy: Option<Result<Copy, String>>,
 }
@@ -76,7 +76,7 @@ pub struct Dumped {
 /// The reads by key of one relation: the keys, what they answered, and whether the plan probes
 /// the key index.
 #[derive(Debug)]
-pub struct Lookups {
+pub(super) struct Lookups {
     pub keys: Vec<i64>,
     pub read: Read,
     pub probes: bool,
@@ -84,7 +84,7 @@ pub struct Lookups {
 
 /// What a second open, with every page readable, served after the consumers closed the file.
 #[derive(Debug)]
-pub struct Reopened {
+pub(super) struct Reopened {
     pub open: Result<(), String>,
     pub marks: BTreeSet<Quarantine>,
     pub reads: BTreeMap<Rel, Read>,
@@ -92,7 +92,7 @@ pub struct Reopened {
 
 /// What the consumers observed. A consumer that never ran left its part `None`.
 #[derive(Debug, Default)]
-pub struct Observed {
+pub(super) struct Observed {
     pub open: Option<Result<(), String>>,
     /// Whether a read of the unreadable page failed while the first open ran.
     pub met_in_open: bool,
@@ -211,7 +211,7 @@ fn restored<R: Runtime>(rt: &R, archive: &str, path: &str, version: u8) -> Resul
 /// of `pid` failing when `lasting`, the log holding the migrations up to `version`, and `keys`
 /// read by key from each relation, then walk the structures for each of `damaged`. Under
 /// `lasting`, open the file again after with `pid` readable.
-pub fn run(
+pub(super) fn run(
     seed: u64,
     ran: &Ran,
     pid: Pid,

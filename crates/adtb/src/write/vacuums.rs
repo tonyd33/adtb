@@ -94,7 +94,7 @@ impl Shown {
 
 impl<R: Runtime> Database<R> {
     /// Returns the budget every vacuum and the scrub run within.
-    pub fn pacer(&self) -> &Pacer {
+    pub(crate) fn pacer(&self) -> &Pacer {
         &self.pacer
     }
 
@@ -259,7 +259,7 @@ impl Dead {
 
 /// A relation due a background vacuum, else when the next one is due by the clock.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Due {
+pub(crate) enum Due {
     Now(RelId),
     At(Option<Instant>),
 }
@@ -286,7 +286,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Unpark `worker` when the end of a transaction makes a relation due while it is idle.
-    pub fn watch_dead(&self, worker: ThreadId) {
+    pub(crate) fn watch_dead(&self, worker: ThreadId) {
         self.session.dead.lock(&self.rt).worker = Some(worker);
     }
 
@@ -294,7 +294,7 @@ impl<R: Runtime> Database<R> {
     /// vacuum at `now`: by its dead versions, or, under a retention window of `window`, by a
     /// quarter of the window passing since its last vacuum that left history began. Marks the
     /// worker idle when none is due.
-    pub fn due_vacuum(
+    pub(crate) fn due_vacuum(
         &self,
         window: Duration,
         skipped: &BTreeSet<RelId>,

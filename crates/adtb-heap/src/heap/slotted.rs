@@ -12,11 +12,11 @@ const DEAD: u8 = 2;
 const REDIRECT: u8 = 3;
 
 /// Returns the length of the longest version a page of `page_size` bytes holds.
-pub fn max_version(page_size: usize) -> usize {
+pub(super) fn max_version(page_size: usize) -> usize {
     (page_size - POINTERS - POINTER) & !7
 }
 
-pub fn count(page: &[u8]) -> usize {
+pub(super) fn count(page: &[u8]) -> usize {
     usize::from(u16_at(page, COUNT))
 }
 
@@ -33,7 +33,7 @@ fn set_count(page: &mut [u8], n: usize) {
 }
 
 /// Format `page` as an empty slotted page.
-pub fn init(page: &mut [u8]) {
+pub(super) fn init(page: &mut [u8]) {
     page[CONTENTS..].fill(0);
     set_upper(page, page.len());
 }
@@ -72,7 +72,7 @@ fn set_pointer(page: &mut [u8], slot: usize, p: &Pointer) {
     page[at + 6..at + 8].copy_from_slice(&p.flags.to_le_bytes());
 }
 
-pub fn get(page: &[u8], slot: usize) -> Slot {
+pub(super) fn get(page: &[u8], slot: usize) -> Slot {
     if slot >= count(page) {
         return Slot::Unused;
     }
@@ -91,11 +91,11 @@ pub fn get(page: &[u8], slot: usize) -> Slot {
 
 /// Give the line pointer of `slot` a state no slot holds.
 #[cfg(any(test, feature = "testing"))]
-pub fn break_pointer(page: &mut [u8], slot: usize) {
+pub(super) fn break_pointer(page: &mut [u8], slot: usize) {
     page[POINTERS + POINTER * slot + 4] = 9;
 }
 
-pub fn set_flags(page: &mut [u8], slot: usize, flags: Flags) {
+pub(super) fn set_flags(page: &mut [u8], slot: usize, flags: Flags) {
     let mut p = pointer(page, slot);
     assert_eq!(NORMAL, p.state, "flags of a slot holding no version");
     p.flags = flags.0;
@@ -114,13 +114,13 @@ fn unclaimed(page: &[u8]) -> usize {
 }
 
 /// Returns the bytes free for new versions, after a line pointer for one more.
-pub fn free(page: &[u8]) -> usize {
+pub(super) fn free(page: &[u8]) -> usize {
     unclaimed(page).saturating_sub(POINTER)
 }
 
 /// Move every tuple to the end of the page, leaving the free space in one run. TIDs do not
 /// change.
-pub fn compact(page: &mut [u8]) {
+pub(super) fn compact(page: &mut [u8]) {
     let n = count(page);
     let tuples: Vec<(usize, Vec<u8>)> = (0..n)
         .filter_map(|s| {
@@ -140,7 +140,7 @@ pub fn compact(page: &mut [u8]) {
     set_upper(page, top);
 }
 
-pub enum Content<'a> {
+pub(super) enum Content<'a> {
     Version(&'a [u8], Flags),
     Dead,
     Redirect(u16),
@@ -148,7 +148,7 @@ pub enum Content<'a> {
 
 /// Fill slot `slot` with `content`, adding unused line pointers up to it. Returns `false`,
 /// changing nothing, when the slot is taken or the page lacks the room.
-pub fn put(page: &mut [u8], slot: usize, content: Content) -> bool {
+pub(super) fn put(page: &mut [u8], slot: usize, content: Content) -> bool {
     let n = count(page);
     if slot < n && pointer(page, slot).state != UNUSED {
         return false;
@@ -200,7 +200,7 @@ pub fn put(page: &mut [u8], slot: usize, content: Content) -> bool {
 
 /// Empty slot `slot` of whatever it holds, leaving it `content`, and drop the line pointers of
 /// unused slots at the end of the page.
-pub fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
+pub(super) fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
     let p = match content {
         None => Pointer {
             offset: 0,
@@ -234,7 +234,7 @@ pub fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
 
 /// Write `version` into the first unused slot. Returns the slot, or `None` if the page lacks the
 /// room.
-pub fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
+pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
     let n = count(page);
     let slot = (0..n)
         .find(|&s| pointer(page, s).state == UNUSED)
@@ -248,7 +248,7 @@ pub fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
 /// Returns whether the line pointers and tuples of a slotted page fit the page: every line
 /// pointer is sound, every tuple at least a version header long, and the tuples together no
 /// longer than the room after the line pointers.
-pub fn framed(page: &[u8]) -> bool {
+pub(super) fn framed(page: &[u8]) -> bool {
     let n = count(page);
     let (lower, top) = (POINTERS + POINTER * n, upper(page));
     if !(lower..=page.len()).contains(&top) {
@@ -290,7 +290,7 @@ fn fault(page: &[u8], p: &Pointer, n: usize, top: usize) -> Option<Fault> {
 }
 
 /// Returns what is wrong with the line pointers and tuples of a slotted page.
-pub fn check(page: &[u8]) -> Vec<String> {
+pub(super) fn check(page: &[u8]) -> Vec<String> {
     let n = count(page);
     let top = upper(page);
     if !(POINTERS + POINTER * n..=page.len()).contains(&top) {

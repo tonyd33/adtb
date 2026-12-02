@@ -19,7 +19,7 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    pub fn made(made: Vec<Change>) -> Self {
+    pub(super) fn made(made: Vec<Change>) -> Self {
         Self {
             reachable: true,
             made,
@@ -28,7 +28,7 @@ impl Changes {
     }
 
     /// Append the effects of `next`, which runs in the same transaction.
-    pub fn then(&mut self, next: Self) {
+    pub(super) fn then(&mut self, next: Self) {
         if !next.reachable {
             *self = Self::default();
         }
@@ -44,7 +44,7 @@ impl Changes {
     /// Postconditions:
     /// - `made` holds every change either makes.
     /// - `replaced` holds only rows both replace.
-    pub fn or(&mut self, other: Self) {
+    pub(super) fn or(&mut self, other: Self) {
         if !other.reachable {
             return;
         }
@@ -90,14 +90,14 @@ pub(super) struct Value {
 }
 
 impl Value {
-    pub fn scalar() -> Self {
+    pub(super) fn scalar() -> Self {
         Self {
             shape: Shape::Scalar,
             ..Self::default()
         }
     }
 
-    pub fn set(element: Self) -> Self {
+    pub(super) fn set(element: Self) -> Self {
         Self {
             shape: Shape::Set(Box::new(element)),
             may_empty: true,
@@ -105,35 +105,35 @@ impl Value {
         }
     }
 
-    pub fn singleton(element: Self) -> Self {
+    pub(super) fn singleton(element: Self) -> Self {
         Self {
             may_empty: false,
             ..Self::set(element)
         }
     }
 
-    pub fn change(changes: Changes) -> Self {
+    pub(super) fn change(changes: Changes) -> Self {
         Self {
             shape: Shape::Change(changes),
             ..Self::default()
         }
     }
 
-    pub fn row(ctor: Option<u32>, fields: Fields) -> Self {
+    pub(super) fn row(ctor: Option<u32>, fields: Fields) -> Self {
         Self {
             shape: Shape::Rows(BTreeMap::from([(ctor, fields)])),
             ..Self::default()
         }
     }
 
-    pub fn elements(&self) -> Self {
+    pub(super) fn elements(&self) -> Self {
         match &self.shape {
             Shape::Set(x) => (**x).clone(),
             _ => Self::default(),
         }
     }
 
-    pub fn alternatives(&self) -> Vec<Self> {
+    pub(super) fn alternatives(&self) -> Vec<Self> {
         match &self.shape {
             Shape::Rows(rows) => rows
                 .iter()
@@ -149,7 +149,7 @@ impl Value {
         }
     }
 
-    pub fn field(&self, name: &str) -> Self {
+    pub(super) fn field(&self, name: &str) -> Self {
         let mut out = Self::default();
         if let Shape::Rows(rows) = &self.shape {
             for fields in rows.values() {
@@ -161,7 +161,7 @@ impl Value {
         out
     }
 
-    pub fn restrict(&mut self, ctors: &[u32]) {
+    pub(super) fn restrict(&mut self, ctors: &[u32]) {
         match &mut self.shape {
             Shape::Rows(rows) => rows.retain(|c, _| c.is_none_or(|c| ctors.contains(&c))),
             Shape::Set(x) => x.restrict(ctors),
@@ -169,7 +169,7 @@ impl Value {
         }
     }
 
-    pub fn join(&mut self, other: Self) {
+    pub(super) fn join(&mut self, other: Self) {
         if matches!(self.shape, Shape::Bottom) {
             *self = other;
             return;

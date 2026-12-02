@@ -6,6 +6,13 @@ use super::Error;
 
 /// Damage in a stored structure that a statement reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Rot {
     Index(btree::Error),
     NoKeyIndex(String),

@@ -5,19 +5,19 @@ use adtb_lang::types::decimal_in_range;
 /// A signed integer of up to 256 bits of magnitude, enough to rescale and add 38-digit decimals
 /// exactly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Wide {
+pub(super) struct Wide {
     neg: bool,
     /// Little-endian limbs.
     mag: [u64; 4],
 }
 
 impl Wide {
-    pub const ZERO: Wide = Wide {
+    pub(super) const ZERO: Wide = Wide {
         neg: false,
         mag: [0; 4],
     };
 
-    pub fn from_i128(v: i128) -> Wide {
+    pub(super) fn from_i128(v: i128) -> Wide {
         let m = v.unsigned_abs();
         Wide {
             neg: v < 0,
@@ -37,7 +37,7 @@ impl Wide {
     }
 
     /// Returns `self * 10^k`, or `None` past 256 bits.
-    pub fn scale(self, k: u32) -> Option<Wide> {
+    pub(super) fn scale(self, k: u32) -> Option<Wide> {
         let mut out = self;
         for _ in 0..k {
             let mut carry = 0u128;
@@ -84,7 +84,7 @@ impl Wide {
         out
     }
 
-    pub fn add(self, other: Wide) -> Option<Wide> {
+    pub(super) fn add(self, other: Wide) -> Option<Wide> {
         if self.neg == other.neg {
             let mag = Wide::add_mag(&self.mag, &other.mag)?;
             return Some(Wide { neg: self.neg, mag }.normal());
@@ -102,7 +102,7 @@ impl Wide {
         Some(out.normal())
     }
 
-    pub fn neg(self) -> Wide {
+    pub(super) fn neg(self) -> Wide {
         Wide {
             neg: !self.neg,
             mag: self.mag,
@@ -111,7 +111,7 @@ impl Wide {
     }
 
     /// Returns the value when it fits an `i128`.
-    pub fn to_i128(self) -> Option<i128> {
+    pub(super) fn to_i128(self) -> Option<i128> {
         if self.mag[2] != 0 || self.mag[3] != 0 {
             return None;
         }
@@ -124,7 +124,7 @@ impl Wide {
     }
 
     /// Returns the value when it has at most 38 decimal digits.
-    pub fn digits38(self) -> Option<i128> {
+    pub(super) fn digits38(self) -> Option<i128> {
         let v = self.to_i128()?;
         decimal_in_range(v).then_some(v)
     }
@@ -148,14 +148,14 @@ impl Ord for Wide {
 }
 
 /// Returns `a * 10^(to - from)` exactly, `to >= from`.
-pub fn rescaled(a: i128, from: u8, to: u8) -> Wide {
+pub(super) fn rescaled(a: i128, from: u8, to: u8) -> Wide {
     Wide::from_i128(a)
         .scale(u32::from(to - from))
         .expect("a 38-digit decimal rescaled by at most 38 digits fits 256 bits")
 }
 
 /// Returns the order of decimals `a` at scale `s` and `b` at scale `t`.
-pub fn cmp_decimal(a: i128, s: u8, b: i128, t: u8) -> Ordering {
+pub(super) fn cmp_decimal(a: i128, s: u8, b: i128, t: u8) -> Ordering {
     let m = s.max(t);
     rescaled(a, s, m).cmp(&rescaled(b, t, m))
 }

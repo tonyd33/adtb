@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 /// Per row, per file, a count of sites.
-pub type Counts = BTreeMap<String, BTreeMap<String, u64>>;
+pub(super) type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 
-pub const PATH: &str = "lint/allowlist.toml";
+pub(super) const PATH: &str = "lint/allowlist.toml";
 
 const HEADER: &str = "\
 # The sites each ratchet row of lint/rules.toml allows, per file. `cargo xtask lint` fails when a
@@ -14,7 +14,7 @@ const HEADER: &str = "\
 ";
 
 /// Returns `counts` as an allowlist file, entries of 0 left out.
-pub fn render(counts: &Counts) -> String {
+pub(super) fn render(counts: &Counts) -> String {
     let mut text = HEADER.to_owned();
     for (row, files) in counts {
         if files.values().all(|&count| count == 0) {
@@ -29,7 +29,7 @@ pub fn render(counts: &Counts) -> String {
 }
 
 /// Read an allowlist: a table per row of `"FILE" = COUNT` entries, each count above 0.
-pub fn parse(text: &str) -> Result<Counts, String> {
+pub(super) fn parse(text: &str) -> Result<Counts, String> {
     let counts: Counts = toml::from_str(text).map_err(|e| e.to_string())?;
     for (row, files) in &counts {
         if let Some((file, _)) = files.iter().find(|&(_, &count)| count == 0) {

@@ -69,7 +69,7 @@ pub(super) struct Normal {
 impl Normal {
     /// Returns the normal form `body` of a call of a registered callable of a registration with
     /// `header`.
-    pub fn call(body: Tm, header: Option<&Header>) -> Normal {
+    pub(super) fn call(body: Tm, header: Option<&Header>) -> Normal {
         Normal {
             items: vec![body],
             kind: super::registered::root_kind(header),
@@ -138,7 +138,7 @@ pub(super) struct Issuer {
 impl Prepared {
     /// Returns `text` checked against `compiled`, each free name typed and bound by `params`, run
     /// for `caller`, refusing a version it states with another hash than `hash` gives.
-    pub fn new(
+    pub(super) fn new(
         compiled: &Compiled,
         hash: &Hashes,
         bundles: &Bundles,
@@ -288,15 +288,15 @@ impl Prepared {
     }
 
     /// Returns the schema the text's terms name declarations of.
-    pub fn schema(&self) -> &Arc<CommittedSchema> {
+    pub(super) fn schema(&self) -> &Arc<CommittedSchema> {
         self.compiled.shared_schema()
     }
 
-    pub fn terms(&self) -> &Arc<Terms> {
+    pub(super) fn terms(&self) -> &Arc<Terms> {
         &self.terms
     }
 
-    pub fn items(&self) -> &[Tm] {
+    pub(super) fn items(&self) -> &[Tm] {
         &self.items.items
     }
 
@@ -306,7 +306,7 @@ impl Prepared {
     /// Fail when the read set of a term or the analysis of what it writes passes its limit, and
     /// with `InvalidKernel` for a call of a registered callable, whose requirements its
     /// registration judges.
-    pub fn needs(&self, normal: &NormalProgram) -> Result<Requirements, permission::Error> {
+    pub(super) fn needs(&self, normal: &NormalProgram) -> Result<Requirements, permission::Error> {
         let Some(reads) = &self.items.reads else {
             return Err(permission::Error::InvalidKernel(
                 "a call of a registered callable carries no requirements",
@@ -325,24 +325,24 @@ impl Prepared {
         permission::needs(self.schema(), normal, &self.terms, roots, &params, out)
     }
 
-    pub fn roots(&self) -> Items<'_> {
+    pub(super) fn roots(&self) -> Items<'_> {
         Items::new(&self.items.items, self.items.kind)
     }
 
-    pub fn commands(&self) -> &[AdhocCommand] {
+    pub(super) fn commands(&self) -> &[AdhocCommand] {
         &self.commands
     }
 
-    pub fn params(&self) -> &[(Var, Val)] {
+    pub(super) fn params(&self) -> &[(Var, Val)] {
         &self.params
     }
 
-    pub fn caller(&self) -> &Val {
+    pub(super) fn caller(&self) -> &Val {
         &self.caller
     }
 
     /// Returns the bytes the text's terms, their text literals and bound parameters hold.
-    pub fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         let literals: usize = self
             .terms
             .iter()
@@ -359,7 +359,7 @@ impl Prepared {
 
     /// Returns the rows of each item of `outcomes`, one outcome per item, that yields a result,
     /// each of `commands`, by the number of items before it, at its place among them.
-    pub fn results(
+    pub(super) fn results(
         &self,
         schema: &Schema,
         outcomes: Vec<Outcome>,

@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 /// A signed integer of any size.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Big {
+pub(crate) struct Big {
     neg: bool,
     /// Little-endian limbs with no trailing zero; zero is empty and never negative.
     mag: Vec<u32>,
@@ -97,7 +97,7 @@ fn divrem_mag(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
 }
 
 impl Big {
-    pub fn zero() -> Big {
+    pub(crate) fn zero() -> Big {
         Big {
             neg: false,
             mag: Vec::new(),
@@ -112,7 +112,7 @@ impl Big {
         }
     }
 
-    pub fn from_i128(v: i128) -> Big {
+    pub(crate) fn from_i128(v: i128) -> Big {
         let mut m = v.unsigned_abs();
         let mut mag = Vec::new();
         while m != 0 {
@@ -122,11 +122,11 @@ impl Big {
         Big::make(v < 0, mag)
     }
 
-    pub fn from_u64(v: u64) -> Big {
+    pub(crate) fn from_u64(v: u64) -> Big {
         Big::make(false, vec![v as u32, (v >> 32) as u32])
     }
 
-    pub fn to_i128(&self) -> Option<i128> {
+    pub(crate) fn to_i128(&self) -> Option<i128> {
         if self.mag.len() > 4 {
             return None;
         }
@@ -145,7 +145,7 @@ impl Big {
         }
     }
 
-    pub fn pow10(n: u32) -> Big {
+    pub(crate) fn pow10(n: u32) -> Big {
         let mut out = Big::from_i128(1);
         let ten = Big::from_i128(10);
         for _ in 0..n {
@@ -154,33 +154,33 @@ impl Big {
         out
     }
 
-    pub fn pow2(n: u32) -> Big {
+    pub(crate) fn pow2(n: u32) -> Big {
         let mut mag = vec![0u32; n as usize / 32 + 1];
         mag[n as usize / 32] = 1 << (n % 32);
         Big::make(false, mag)
     }
 
-    pub fn is_zero(&self) -> bool {
+    pub(crate) fn is_zero(&self) -> bool {
         self.mag.is_empty()
     }
 
-    pub fn is_neg(&self) -> bool {
+    pub(crate) fn is_neg(&self) -> bool {
         self.neg
     }
 
-    pub fn is_odd(&self) -> bool {
+    pub(crate) fn is_odd(&self) -> bool {
         self.mag.first().is_some_and(|l| l & 1 == 1)
     }
 
-    pub fn neg(&self) -> Big {
+    pub(crate) fn neg(&self) -> Big {
         Big::make(!self.neg, self.mag.clone())
     }
 
-    pub fn abs(&self) -> Big {
+    pub(crate) fn abs(&self) -> Big {
         Big::make(false, self.mag.clone())
     }
 
-    pub fn add(&self, o: &Big) -> Big {
+    pub(crate) fn add(&self, o: &Big) -> Big {
         if self.neg == o.neg {
             return Big::make(self.neg, add_mag(&self.mag, &o.mag));
         }
@@ -190,21 +190,21 @@ impl Big {
         }
     }
 
-    pub fn sub(&self, o: &Big) -> Big {
+    pub(crate) fn sub(&self, o: &Big) -> Big {
         self.add(&o.neg())
     }
 
-    pub fn mul(&self, o: &Big) -> Big {
+    pub(crate) fn mul(&self, o: &Big) -> Big {
         Big::make(self.neg != o.neg, mul_mag(&self.mag, &o.mag))
     }
 
     /// Returns the quotient truncated toward zero and the remainder, which has the sign of `self`.
-    pub fn divrem(&self, o: &Big) -> (Big, Big) {
+    pub(crate) fn divrem(&self, o: &Big) -> (Big, Big) {
         let (q, r) = divrem_mag(&self.mag, &o.mag);
         (Big::make(self.neg != o.neg, q), Big::make(self.neg, r))
     }
 
-    pub fn shl1(&self) -> Big {
+    pub(crate) fn shl1(&self) -> Big {
         let mut m = self.mag.clone();
         shl1_or(&mut m, false);
         Big::make(self.neg, m)

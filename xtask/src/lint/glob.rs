@@ -4,7 +4,7 @@ use std::path::Path;
 /// Returns whether `path`, a `/`-separated path relative to the root, matches `pattern`. A
 /// pattern component of two stars matches any number of path components, and one star inside a
 /// component matches any run of characters within it.
-pub fn matches(pattern: &str, path: &str) -> bool {
+pub(super) fn matches(pattern: &str, path: &str) -> bool {
     let pattern: Vec<&str> = pattern.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
     components(&pattern, &path)
@@ -40,7 +40,7 @@ fn component(pattern: &str, name: &str) -> bool {
 /// Returns the files under `root` that match an `include` pattern and no `exclude` pattern, as
 /// `/`-separated paths relative to `root`. Directories named `target` and hidden directories are
 /// not entered.
-pub fn files(
+pub(super) fn files(
     root: &Path,
     include: &[String],
     exclude: &[String],

@@ -17,7 +17,7 @@ use super::{Error, Rejection};
 /// What one transaction holds outside the database file: the rows of its temp relations and
 /// the files its scans read.
 #[derive(Clone, Debug, Default)]
-pub struct Local {
+pub(crate) struct Local {
     /// The rows of each temp relation, by key.
     temps: BTreeMap<RelId, BTreeMap<Val, Val>>,
     /// The files each scanned path named, by name, with their BLAKE3 checksums.
@@ -26,7 +26,7 @@ pub struct Local {
 
 /// What a variable [`rewrite`] introduced stands for.
 #[derive(Clone, Debug)]
-pub enum Input {
+pub(super) enum Input {
     /// The rows of temp relation `rel` of the constructors `ctors`, or of all.
     Temp { rel: RelId, ctors: Option<CtorSet> },
     /// The rows the engine holds for volatile relation `rel` of the constructors `ctors`, or of
@@ -41,13 +41,13 @@ pub enum Input {
 }
 
 /// Returns whether `rel` is a temp relation of `schema`.
-pub fn is_temp(schema: &Schema, rel: RelId) -> bool {
+pub(super) fn is_temp(schema: &Schema, rel: RelId) -> bool {
     schema.temp_id(rel).is_some()
 }
 
 /// Returns each read of a temp or volatile relation and each file scan reachable from `root`,
 /// with what it reads.
-pub fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input)> {
+pub(super) fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut todo = vec![root];
@@ -86,7 +86,7 @@ pub fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input)> {
 
 /// Returns `root` with each of its [`inputs`] replaced by a variable of its own, and what each
 /// variable stands for.
-pub fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTreeMap<Var, Input>) {
+pub(super) fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTreeMap<Var, Input>) {
     let mut found: HashMap<Tm, (Var, Input)> = inputs(schema, terms, root)
         .into_iter()
         .map(|(t, input)| (t, (terms.var("input·", terms.ty(t).clone()), input)))
@@ -105,7 +105,7 @@ pub fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTreeMap<Va
 
 /// Returns the key of `row`, a row of temp relation `rel`: its one key field's value, or the
 /// record of its key fields.
-pub fn temp_key(schema: &Schema, rel: RelId, row: &Val) -> Result<Val, Error> {
+pub(super) fn temp_key(schema: &Schema, rel: RelId, row: &Val) -> Result<Val, Error> {
     let (at, single) = key_fields(schema, rel, &schema.relation(rel).elem)?;
     let c = row.ctor_of()?;
     let fs = row.fields()?;
@@ -122,12 +122,12 @@ pub fn temp_key(schema: &Schema, rel: RelId, row: &Val) -> Result<Val, Error> {
 
 impl Local {
     /// Put back the temp relation rows of `before`, keeping every file pinned since.
-    pub fn restore_temps(&mut self, before: Local) {
+    pub(crate) fn restore_temps(&mut self, before: Local) {
         self.temps = before.temps;
     }
 
     /// Returns the rows of temp relation `rel` of the constructors `ctors`, or of all.
-    pub fn rows(&self, rel: RelId, ctors: Option<&CtorSet>) -> Result<BTreeSet<Val>, Error> {
+    pub(crate) fn rows(&self, rel: RelId, ctors: Option<&CtorSet>) -> Result<BTreeSet<Val>, Error> {
         let mut out = BTreeSet::new();
         for v in self.temps.get(&rel).into_iter().flat_map(BTreeMap::values) {
             if let Some(s) = ctors
@@ -141,7 +141,7 @@ impl Local {
     }
 
     /// Returns the row of temp relation `rel` with key `key`.
-    pub fn by_key(&self, rel: RelId, key: &Val) -> Option<&Val> {
+    pub(crate) fn by_key(&self, rel: RelId, key: &Val) -> Option<&Val> {
         self.temps.get(&rel).and_then(|rows| rows.get(key))
     }
 
@@ -150,7 +150,7 @@ impl Local {
     /// Errors:
     /// - `KeyViolation`, changing nothing, when an inserted row's key is held by a row
     ///   the change set keeps, or two rows of the result share a key.
-    pub fn apply<'e>(
+    pub(crate) fn apply<'e>(
         &mut self,
         schema: &Schema,
         effects: impl IntoIterator<Item = &'e Eff>,
@@ -212,7 +212,7 @@ impl Local {
     /// - `Denied` for a `confined` read of a file outside the file roots.
     /// - `FileChanged` when the transaction read `path` before and the files it names,
     ///   or their contents, differ.
-    pub fn scan(
+    pub(crate) fn scan(
         &mut self,
         schema: &Committed,
         files: &Disk,

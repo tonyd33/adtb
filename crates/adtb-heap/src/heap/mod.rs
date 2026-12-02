@@ -35,7 +35,7 @@ mod unreserved_tests;
 
 pub use chain::{successor, walk};
 #[cfg(test)]
-pub use dir::max_fanout;
+pub(crate) use dir::max_fanout;
 #[cfg(any(test, feature = "testing"))]
 pub use dir::planted::create_directories_with_fanout;
 #[cfg(any(test, feature = "testing"))]
@@ -61,7 +61,7 @@ pub use scribble::{Edit, scribble};
 pub use undo::Tested;
 pub use undo::{Abandons, UncheckedWriter, Undo, Undoable};
 #[cfg(test)]
-pub use version::HEADER_LEN;
+pub(crate) use version::HEADER_LEN;
 pub use version::{Flags, Header};
 
 use crate::key::Tid;

@@ -14,7 +14,7 @@ mod tests;
 
 pub use index::{Index, check_key};
 #[cfg(test)]
-pub use node::FORMAT;
+pub(crate) use node::FORMAT;
 #[cfg(any(test, feature = "testing"))]
 pub use tree::before_next_stray_refusal;
 pub use tree::{BTree, Error, prefix_end};

@@ -9,7 +9,7 @@ use crate::scope;
 use crate::step::{self, say};
 use crate::workspace::Workspace;
 
-pub const STEP: &str = "tests";
+pub(crate) const STEP: &str = "tests";
 
 /// Lines of the output printed when it holds no summary.
 const TAIL: usize = 20;
@@ -22,7 +22,7 @@ const OUTCOMES: [&str; 5] = ["FAIL", "SIGKILL", "SIGABRT", "SIGSEGV", "TIMEOUT"]
 /// `target/test.txt`, and print the build errors, nextest's summary and the scope's peak memory.
 /// Returns the build's or nextest's result; a failure to record or print the output is printed as
 /// a note.
-pub fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
+pub(crate) fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
     let (out, mut log) = create_log(workspace)?;
     let mut build = workspace.cargo(&["nextest", "run"]);
     build
@@ -42,7 +42,7 @@ pub fn run(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
 
 /// Run the test binaries `build` last built with `cargo nextest run --no-fail-fast ARGS`, building
 /// none, as `run` does.
-pub fn run_built(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
+pub(crate) fn run_built(workspace: &Workspace, args: &[OsString]) -> Result<(), String> {
     let (out, mut log) = create_log(workspace)?;
     let mut nextest = reuse(workspace);
     nextest.arg("--no-fail-fast").args(args);
@@ -50,7 +50,7 @@ pub fn run_built(workspace: &Workspace, args: &[OsString]) -> Result<(), String>
 }
 
 /// Returns `cargo nextest run` of the test binaries `build` last built, building none.
-pub fn reuse(workspace: &Workspace) -> Command {
+pub(crate) fn reuse(workspace: &Workspace) -> Command {
     let built = Built::of(workspace);
     let mut nextest = workspace.command("cargo");
     nextest
@@ -66,7 +66,7 @@ pub fn reuse(workspace: &Workspace) -> Command {
 /// metadata and the binaries' listing under `test-binaries` in the target directory. Returns
 /// cargo's output. On a build failure, write cargo's output to `target/test.txt`, marked as a
 /// build failure, and print it.
-pub fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
+pub(crate) fn build(workspace: &Workspace) -> Result<Vec<u8>, String> {
     let built = Built::of(workspace);
     let mut list = workspace.cargo(&["nextest", "list"]);
     list.args([

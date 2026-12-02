@@ -10,7 +10,7 @@ use super::{Broken, Catalog, Error, Rot};
 impl Catalog {
     /// Bind the host function bodies of `hosts` to the index keys, data maps and validations of
     /// later migrations.
-    pub fn set_hosts(&mut self, hosts: Arc<exec::Hosts>) {
+    pub(crate) fn set_hosts(&mut self, hosts: Arc<exec::Hosts>) {
         self.indexes.set_hosts(&hosts);
         self.hosts = hosts;
     }
@@ -85,13 +85,34 @@ pub(super) fn classify(
 /// a fault, a statement limit, a cancellation, a deadline, an overload, a rejection, a read of
 /// `caller` or of the past. Only [`classify`] builds one.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct ExecFailure(exec::Error);
 
 impl ExecFailure {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn error(&self) -> &exec::Error {
         &self.0
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn into_error(self) -> exec::Error {
         self.0
     }

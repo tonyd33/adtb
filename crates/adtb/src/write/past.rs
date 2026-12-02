@@ -26,7 +26,7 @@ use super::{Broken, Database, EngineRow, Error};
 /// The structures a database keeps history in, and the schema version each heap and each
 /// migration's transaction belongs to.
 #[derive(Debug)]
-pub struct Retained {
+pub(crate) struct Retained {
     pub record: Past,
     /// The history heap of each heap.
     pub heaps: BTreeMap<HeapId, StoredHeap>,
@@ -347,7 +347,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
     /// not kept and `window` is not zero.
     ///
     /// Fail if the record of the window is damaged.
-    pub fn set_retention(&self, window: Duration) -> Result<(), Error> {
+    pub(crate) fn set_retention(&self, window: Duration) -> Result<(), Error> {
         self.db().set_retention(window)
     }
 }

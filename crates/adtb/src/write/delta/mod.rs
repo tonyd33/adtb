@@ -39,7 +39,7 @@ impl Part {
 
 /// A set parameter of a delta query: the rows of `part` of the change set in `ctors` of `rel`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Input {
+pub(super) struct Input {
     pub var: Var,
     pub rel: RelId,
     pub ctors: CtorSet,
@@ -48,7 +48,7 @@ pub struct Input {
 
 /// One incremental check of a constraint.
 #[derive(Debug)]
-pub struct Delta {
+pub(super) struct Delta {
     pub inputs: Vec<Input>,
     /// The input every violation the term returns involves a row of, so the term returns nothing
     /// when it is empty; `None` when the term is the whole query.
@@ -62,7 +62,7 @@ pub struct Delta {
 /// Invariant: when every constraint held before a change set, the union of what `deltas` return
 /// after it is what the constraint's query returns after it.
 #[derive(Debug)]
-pub struct Checks {
+pub(super) struct Checks {
     of: DenialIdx,
     pub name: String,
     /// The relation variables the query reads.
@@ -73,13 +73,13 @@ pub struct Checks {
 
 impl Checks {
     /// Returns the constraint or check these are the incremental checks of.
-    pub fn of(&self) -> DenialIdx {
+    pub(super) fn of(&self) -> DenialIdx {
         self.of
     }
 
     /// Returns the query that validates the constraint or check over the empty change, in the
     /// normal program's arena with the terms admission added.
-    pub fn whole(&self) -> Tm {
+    pub(super) fn whole(&self) -> Tm {
         self.whole
     }
 }
@@ -95,13 +95,13 @@ pub struct CheckPlan {
 
 impl Delta {
     /// Returns the query `plan` computes, in the arena the checks are compiled into.
-    pub fn term(&self) -> Tm {
+    pub(super) fn term(&self) -> Tm {
         self.term
     }
 
     /// Returns the check as `explain` shows it over `schema` and `catalog`, the indexes of
     /// `from_heaps` named as served from the heaps.
-    pub fn explain(
+    pub(super) fn explain(
         &self,
         schema: &Schema,
         catalog: &Catalog,
@@ -124,7 +124,7 @@ impl Delta {
 
 /// Why the constraints of a schema compile to no incremental checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unadmitted {
+pub(super) enum Unadmitted {
     /// Each constraint without an index-bounded incremental check, with why.
     Refused(Vec<Refusal>),
     /// A guarantee of the checker does not hold.
@@ -139,7 +139,7 @@ enum Outside {
 
 /// A constraint the schema cannot admit: it has no index-bounded incremental check.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
+pub(super) struct Refusal {
     /// The constraint's qualified name.
     pub constraint: String,
     pub detail: String,
@@ -152,7 +152,7 @@ pub struct Refusal {
 /// Errors:
 /// - A refusal per constraint and reason when some constraint has no such check.
 /// - The internal error when compiling one breaks a guarantee of the checker.
-pub fn compile(
+pub(super) fn compile(
     schema: &Committed,
     normal: &NormalProgram,
     terms: &mut Terms,
@@ -265,7 +265,7 @@ pub(super) fn denials(
 
 /// Returns the qualified name of `r`, with the constructor set `ctors` when it is not every
 /// constructor.
-pub fn scope_name(schema: &Schema, r: RelId, ctors: &CtorSet) -> String {
+pub(super) fn scope_name(schema: &Schema, r: RelId, ctors: &CtorSet) -> String {
     let rel = schema.relation(r);
     let name = format!("{}::{}", schema.module(rel.module).name, rel.name);
     let def = schema.ty(rel.elem_def);
@@ -1398,7 +1398,7 @@ impl Compiler<'_> {
 
 /// Returns `t` with every transition it reads bound to the empty change: `inserted` and
 /// `deleted` empty, and `prior(R)` as `R`.
-pub fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
+pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
     terms.substitute(schema, t, |terms, at, _| {
         let Kind::Transition(x, r, s) = terms.kind(at).clone() else {
             return None;

@@ -425,7 +425,7 @@ pub struct Shared<R: Runtime> {
 }
 
 /// Returns the LSN below which the log's archive holds every segment, `None` while it holds none.
-pub type ArchiveHook = std::sync::Arc<dyn Fn() -> Option<Lsn> + Send + Sync>;
+pub(super) type ArchiveHook = std::sync::Arc<dyn Fn() -> Option<Lsn> + Send + Sync>;
 
 impl<R: Runtime> std::fmt::Debug for Pager<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

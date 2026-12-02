@@ -13,7 +13,7 @@ use adtb_lang::span::Span;
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{FnId, RelId, Ty, TypeId};
 
-pub use crate::exec::layout::Step;
+pub(super) use crate::exec::layout::Step;
 use crate::exec::{self, Broken};
 use crate::key::Value;
 use crate::plan::{Element, declared_elements};
@@ -45,13 +45,13 @@ use super::operators::{
 use super::{layout, oplog, values};
 
 /// Rows of relations, each with its constructor index and as a heap of that constructor holds it.
-pub type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
+pub(crate) type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
 
 /// Returns the rows `catalog::` relations hold for the objects of `schema`, built from `source`,
 /// that have catalog ids, with every relation of `schema` present, each index element that is not
 /// a field path as `texts` holds it.
 #[cfg(test)]
-pub fn declared(schema: &Schema, source: &Source, texts: &ElementTexts) -> Rows {
+pub(crate) fn declared(schema: &Schema, source: &Source, texts: &ElementTexts) -> Rows {
     let mut rows = objects(schema, source, texts);
     let mut b = Builder {
         schema,
@@ -228,7 +228,7 @@ fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<(usize, usize)>> {
 
 /// One index of a relation, as the engine stores it.
 #[derive(Clone, Debug)]
-pub struct IndexSpec {
+pub(crate) struct IndexSpec {
     pub id: CatIndexId,
     pub relation: RelId,
     pub unique: bool,
@@ -242,7 +242,7 @@ pub struct IndexSpec {
 
 impl IndexSpec {
     /// Returns the key index `id` of relation `r` of `schema` over `fields`.
-    pub fn key(schema: &Schema, r: RelId, id: CatIndexId, fields: Vec<String>) -> IndexSpec {
+    pub(crate) fn key(schema: &Schema, r: RelId, id: CatIndexId, fields: Vec<String>) -> IndexSpec {
         let clause = if let [k] = fields.as_slice() {
             format!("key {k}")
         } else {
@@ -263,14 +263,14 @@ impl IndexSpec {
 /// The canonical source text of each declared index element that is not a field path, by
 /// relation, index position and element position.
 #[derive(Clone, Debug, Default)]
-pub struct ElementTexts(BTreeMap<(RelId, usize, usize), String>);
+pub(crate) struct ElementTexts(BTreeMap<(RelId, usize, usize), String>);
 
 impl ElementTexts {
     /// Returns the texts of the index elements of `schema`, the schema `source` builds.
     ///
     /// Fail with [`super::Broken::Unnamed`] when an element writes a name the source does not
     /// resolve.
-    pub fn of(source: &Source, schema: &Schema) -> Result<ElementTexts, super::Error> {
+    pub(crate) fn of(source: &Source, schema: &Schema) -> Result<ElementTexts, super::Error> {
         let mut names = None;
         let mut texts = BTreeMap::new();
         let mut files = BTreeMap::new();
@@ -313,7 +313,7 @@ impl ElementTexts {
 /// Returns every index of the relations of `schema` with catalog ids, by index id: the key
 /// indexes, the declared uniques and indexes, and the implied indexes, each element that is not a
 /// field path as `texts` holds it.
-pub fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, IndexSpec> {
+pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, IndexSpec> {
     let mut out = BTreeMap::new();
     for (r, id) in schema.ids().key_ids() {
         out.insert(
@@ -371,7 +371,7 @@ pub fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatIndexId, In
 
 /// Returns the relation, uniqueness and constructors of every index of `schema` with a catalog
 /// id, by index id.
-pub fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u32>)> {
+pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u32>)> {
     let keys = schema
         .ids()
         .key_ids()
@@ -390,7 +390,7 @@ pub fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u32>)> {
 
 /// Returns the fields an index's clause names, or `None` if one of its expressions is not a
 /// field.
-pub fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
+pub(crate) fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
     def.fields
         .iter()
         .map(|e| match &e.kind {
@@ -405,7 +405,7 @@ pub fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
 ///
 /// Errors:
 /// - `exec::Error::Internal` if `path` names no field or constructor at a step.
-pub fn path_steps(
+pub(super) fn path_steps(
     schema: &Schema,
     r: RelId,
     c: u32,
@@ -472,7 +472,10 @@ pub fn path_steps(
 /// Errors:
 /// - `exec::Error::Corrupt` when a value on the way does not have the shape the steps
 ///   give it.
-pub fn at_path<'v>(row: &'v [Value], steps: &[Step]) -> Result<Option<&'v Value>, exec::Error> {
+pub(super) fn at_path<'v>(
+    row: &'v [Value],
+    steps: &[Step],
+) -> Result<Option<&'v Value>, exec::Error> {
     let corrupt = || exec::Error::from(exec::Rot::StoredPath(steps.to_vec()));
     let Some((first, rest)) = steps.split_first() else {
         return Ok(None);

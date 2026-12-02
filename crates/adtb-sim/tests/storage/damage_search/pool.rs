@@ -11,17 +11,17 @@ use super::plans;
 
 /// The plans and cases one test runs at once. The damage and deep profiles give each damage
 /// search test as many nextest slots.
-pub const WIDTH: usize = 4;
+pub(super) const WIDTH: usize = 4;
 
 /// A job's panic and the job, named.
-pub struct Panicked {
+pub(super) struct Panicked {
     job: String,
     payload: Box<dyn Any + Send>,
 }
 
 impl Panicked {
     /// Panic with the job's message, naming the job.
-    pub fn raise(self) -> ! {
+    pub(super) fn raise(self) -> ! {
         let message = match self.payload.downcast::<String>() {
             Ok(text) => *text,
             Err(payload) => payload.downcast::<&str>().map_or_else(
@@ -34,14 +34,14 @@ impl Panicked {
 }
 
 /// A job's result, or its panic.
-pub type Ran<R> = Result<R, Panicked>;
+pub(super) type Ran<R> = Result<R, Panicked>;
 
 /// The outcomes of cases, each or its panic.
-pub type Outcomes = Vec<Ran<Option<Outcome>>>;
+pub(super) type Outcomes = Vec<Ran<Option<Outcome>>>;
 
 /// Returns `f` of each of `jobs`, in order, running up to [`WIDTH`] of them at once. Raises the
 /// panic of the first job that panics, named by `name`.
-pub fn map<J: Sync, R: Send>(
+pub(super) fn map<J: Sync, R: Send>(
     jobs: &[J],
     name: impl Fn(&J) -> String + Sync,
     f: impl Fn(&J) -> R + Sync,
@@ -54,7 +54,7 @@ pub fn map<J: Sync, R: Send>(
 
 /// Returns `f` of each of `jobs`, in order, or the job's panic named by `name`, running up to
 /// [`WIDTH`] of them at once.
-pub fn try_map<J: Sync, R: Send>(
+pub(super) fn try_map<J: Sync, R: Send>(
     jobs: &[J],
     name: impl Fn(&J) -> String + Sync,
     f: impl Fn(&J) -> R + Sync,
@@ -100,10 +100,10 @@ pub fn try_map<J: Sync, R: Send>(
 }
 
 /// One case of a plan, and for a pair its second point.
-pub type Case = (Point, Option<Point>);
+pub(super) type Case = (Point, Option<Point>);
 
 /// The seeds of a run of sequences still to plan.
-pub struct Seeds<'a> {
+pub(super) struct Seeds<'a> {
     seeds: &'a [u64],
     concurrent: bool,
 }
@@ -120,14 +120,18 @@ enum Made {
 
 impl<'a> Seeds<'a> {
     /// Returns the seeds `seeds`, planned with a vacuum beside each write when `concurrent`.
-    pub fn new(seeds: &'a [u64], concurrent: bool) -> Self {
+    pub(super) fn new(seeds: &'a [u64], concurrent: bool) -> Self {
         Self { seeds, concurrent }
     }
 
     /// Run `cases` and, while fewer than [`WIDTH`] plans are `held`, plan the next seeds until
     /// twice as many are. Returns the new plans in seed order and each case's outcome in order,
     /// each or its panic.
-    pub fn run(&mut self, held: usize, cases: &[(&Plan, Case)]) -> (Vec<Ran<Arc<Plan>>>, Outcomes) {
+    pub(super) fn run(
+        &mut self,
+        held: usize,
+        cases: &[(&Plan, Case)],
+    ) -> (Vec<Ran<Arc<Plan>>>, Outcomes) {
         let more = if held < WIDTH { 2 * WIDTH - held } else { 0 };
         let (now, later) = self.seeds.split_at(more.min(self.seeds.len()));
         self.seeds = later;

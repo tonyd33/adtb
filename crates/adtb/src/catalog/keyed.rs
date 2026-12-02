@@ -17,7 +17,7 @@ use super::roots_heap::Roots;
 /// A running transaction of the write path, as keyed storage writes in it: its id and the hold
 /// of its snapshot.
 #[derive(Clone, Copy)]
-pub struct Writer<'a> {
+pub(crate) struct Writer<'a> {
     hold: &'a Hold,
     x: Xid,
 }

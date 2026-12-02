@@ -17,7 +17,7 @@ use super::world::{self, During, Holdings, Ids, Kind, Op, Placed, Ran, Rel, Rows
 /// How a case damages its page, or after its write-out the log or a checkpoint. A fault of the
 /// log names a write to the log of the run with no fault, by its index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Injection {
+pub(super) enum Injection {
     /// The write-out reports success and never reaches the device.
     Lost,
     /// The write-out lands torn, some units its page changed landing and some not, and the
@@ -38,7 +38,7 @@ pub enum Injection {
 
 impl Injection {
     /// Returns whether the injection damages the page of its write-out.
-    pub fn on_page(self) -> bool {
+    pub(super) fn on_page(self) -> bool {
         matches!(
             self,
             Injection::Lost | Injection::Torn | Injection::Unreadable { .. } | Injection::Flipped
@@ -46,7 +46,7 @@ impl Injection {
     }
 
     /// Returns the write to the log the injection names, `None` for one of a page.
-    pub fn log_write(self) -> Option<usize> {
+    pub(super) fn log_write(self) -> Option<usize> {
         match self {
             Injection::LogLost { write }
             | Injection::LogUnreadable { write }
@@ -61,7 +61,7 @@ impl Injection {
 
 /// The point of a checkpoint's fold a crash stops it at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Fold {
+pub(super) enum Fold {
     /// The log write holding the checkpoint record and the change of the damage list fails.
     Log,
     /// The force of that write's segment fails.
@@ -73,12 +73,12 @@ pub enum Fold {
     List,
 }
 
-pub const FOLDS: [Fold; 4] = [Fold::Log, Fold::Force, Fold::Header, Fold::List];
+pub(super) const FOLDS: [Fold; 4] = [Fold::Log, Fold::Force, Fold::Header, Fold::List];
 
 /// The fault of a cell: the injection, and for a lost write which incarnation it hits and
 /// whether the log holding its evidence is recycled after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Fault {
+pub(super) enum Fault {
     /// A lost write of an incarnation the sequence frees afterwards.
     LostEarlier,
     /// A lost write of the incarnation alive at the sequence's end.
@@ -91,7 +91,7 @@ pub enum Fault {
     Flipped,
 }
 
-pub const FAULTS: [Fault; 7] = [
+pub(super) const FAULTS: [Fault; 7] = [
     Fault::LostEarlier,
     Fault::LostCurrent,
     Fault::Recycled,
@@ -102,7 +102,7 @@ pub const FAULTS: [Fault; 7] = [
 ];
 
 impl Fault {
-    pub fn injection(self) -> Injection {
+    pub(super) fn injection(self) -> Injection {
         match self {
             Fault::LostEarlier | Fault::LostCurrent | Fault::Recycled => Injection::Lost,
             Fault::Torn => Injection::Torn,
@@ -116,7 +116,7 @@ impl Fault {
 /// A sequence and what its run with no fault showed: the write-outs it numbered and its writes
 /// to the log, and the relation holding each page after each operation.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Plan {
+pub(super) struct Plan {
     pub seed: u64,
     pub ops: Vec<Op>,
     /// Whether a second thread vacuums each write's relation during the write.
@@ -139,7 +139,7 @@ pub struct Plan {
 
 /// Returns the plan of `ops`: one run counting its write-outs, and one observing its holdings.
 /// The observing run reads pages, and its write-outs are numbered differently.
-pub fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
+pub(super) fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
     let count = |_: &SimRuntime| {};
     let clean = world::run(seed, &ops, &count, false, concurrent, false);
     let observed = world::run(seed, &ops, &count, true, concurrent, false);
@@ -161,7 +161,7 @@ pub fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
 impl Plan {
     /// Returns the kind of page write-out `at` writes, or `None` for one of the create or of a
     /// page of no kind the search counts.
-    pub fn kind(&self, at: usize) -> Option<Kind> {
+    pub(super) fn kind(&self, at: usize) -> Option<Kind> {
         let w = self.writes[at];
         if w.during == During::Creating {
             return None;
@@ -173,7 +173,7 @@ impl Plan {
     /// lands: of the units its page changed, a subset drawn from the seed and `at` with at least
     /// one landing and one not; every other unit of the write. Returns `None` when the page
     /// changed in fewer than two units, which a tear lands whole or not at all.
-    pub fn tear(&self, at: usize) -> Option<Vec<bool>> {
+    pub(super) fn tear(&self, at: usize) -> Option<Vec<bool>> {
         let changed = self.writes[at].changed;
         if changed.count_ones() < 2 {
             return None;
@@ -193,7 +193,7 @@ impl Plan {
 
     /// Returns the byte of its write that a flip of write-out `at` inverts: one past the page
     /// header, drawn from the seed and `at`.
-    pub fn flip(&self, at: usize) -> usize {
+    pub(super) fn flip(&self, at: usize) -> usize {
         let (index, _) = self.place(at);
         let body = world::PAGE - page::HEADER_LEN;
         index * world::PAGE + page::HEADER_LEN + (self.draw(at) % body as u64) as usize
@@ -215,20 +215,20 @@ impl Plan {
     }
 
     /// Returns whether `injection` at write-out `at` can take: a tear only of a page it splits.
-    pub fn takes(&self, at: usize, injection: Injection) -> bool {
+    pub(super) fn takes(&self, at: usize, injection: Injection) -> bool {
         injection != Injection::Torn || self.tear(at).is_some()
     }
 
     /// Returns the user relation the page write-out `at` writes belongs to, by where the
     /// observing run placed it.
-    pub fn owner(&self, at: usize) -> Option<Rel> {
+    pub(super) fn owner(&self, at: usize) -> Option<Rel> {
         self.kind(at)?;
         self.placed_written(self.writes[at])?.1
     }
 
     /// Returns where the observing run placed page `pid` after operation `op`, after the last for
     /// an operation past it; `None` for a page free then.
-    pub fn placed(&self, pid: Pid, op: usize) -> Option<Placed> {
+    pub(super) fn placed(&self, pid: Pid, op: usize) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
         self.held[op.min(last)].get(&pid).copied()
     }
@@ -247,7 +247,7 @@ impl Plan {
     /// Returns where the observing run placed the incarnation of the page `w` writes, as the
     /// operation nearest `w`'s that lists that incarnation lists it, else the one structure that
     /// holds every page of `w`'s kind; `None` when neither places it.
-    pub fn placed_written(&self, w: WriteOut) -> Option<Placed> {
+    pub(super) fn placed_written(&self, w: WriteOut) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
         let op = match w.during {
             During::Creating => last,
@@ -275,7 +275,7 @@ impl Plan {
     /// an operation past it: [`world::FREE`] for a page free then. When it lists another
     /// incarnation than the last write-out of the page up to then wrote, returns the one structure
     /// that holds every page of that write-out's kind, `None` for a kind that has none.
-    pub fn placed_at(&self, pid: Pid, op: usize) -> Option<Placed> {
+    pub(super) fn placed_at(&self, pid: Pid, op: usize) -> Option<Placed> {
         let last = self.held.len().checked_sub(1)?;
         let Some(placed) = self.held[op.min(last)].get(&pid).copied() else {
             return Some(world::FREE);
@@ -299,7 +299,7 @@ impl Plan {
     /// Returns the cell's fault an `injection` at write-out `at` makes.
     ///
     /// Precondition: the injection damages the page of its write-out.
-    pub fn fault(&self, at: usize, injection: Injection) -> Fault {
+    pub(super) fn fault(&self, at: usize, injection: Injection) -> Fault {
         match injection {
             Injection::LogLost { .. }
             | Injection::LogUnreadable { .. }
@@ -351,7 +351,7 @@ impl Plan {
 
     /// Returns the last write-out of the page `w` writes, when the sequence frees `w`'s
     /// incarnation and writes the page again after; else `w`.
-    pub fn incarnation_at_end(&self, w: WriteOut) -> WriteOut {
+    pub(super) fn incarnation_at_end(&self, w: WriteOut) -> WriteOut {
         let Some(freed) = self.freed_by(w) else {
             return w;
         };
@@ -364,7 +364,7 @@ impl Plan {
 
 /// One case: a plan, the write-out to inject at, and the injection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Point {
+pub(super) struct Point {
     pub at: usize,
     pub injection: Injection,
 }
@@ -482,7 +482,7 @@ fn injected(rt: &SimRuntime, injection: Injection, pid: Pid, tear: Option<Vec<bo
 
 /// What one case showed, for the judge and the floor.
 #[derive(Debug)]
-pub struct Outcome {
+pub(super) struct Outcome {
     /// The errors of the operations of the faulted run, by their index.
     pub failed: BTreeMap<usize, String>,
     /// The writes of the faulted run a vacuum on a second thread ran during.
@@ -505,13 +505,13 @@ pub struct Outcome {
 
 /// Run the case `point` of `plan`, then every consumer, and judge them. Returns `None` when the
 /// injection did not take: the write-out never came, or a tear landed whole.
-pub fn run(plan: &Plan, point: Point) -> Option<Outcome> {
+pub(super) fn run(plan: &Plan, point: Point) -> Option<Outcome> {
     run_all(plan, &[point])
 }
 
 /// Run the case of a lost write at `first` and the fault of `second`, then every consumer, and
 /// judge them. Returns `None` when a fault did not take.
-pub fn run_pair(plan: &Plan, first: Point, second: Point) -> Option<Outcome> {
+pub(super) fn run_pair(plan: &Plan, first: Point, second: Point) -> Option<Outcome> {
     run_all(plan, &[first, second])
 }
 
@@ -725,7 +725,7 @@ fn faulted(plan: &Plan, points: &[Point], watched: bool) -> Option<Ran> {
 
 /// Returns whether `page` carries the checksum it has as page `pid`: whether a tear of it landed
 /// whole or not at all.
-pub fn sealed(pid: Pid, page: &[u8]) -> bool {
+pub(super) fn sealed(pid: Pid, page: &[u8]) -> bool {
     let mut copy = page.to_vec();
     page::seal(pid, &mut copy);
     copy == page

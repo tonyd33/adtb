@@ -14,7 +14,7 @@ impl Catalog {
     /// delete the row when `hash` is `None`, as one committed transaction.
     ///
     /// Fail with [`super::Rot::NoMigration`] when no row has that version.
-    pub fn restamp<R: Runtime>(
+    pub(crate) fn restamp<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

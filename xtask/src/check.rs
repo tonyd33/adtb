@@ -17,7 +17,7 @@ const NIGHTLY: &str = "ADTB_NIGHTLY_BIN";
 
 /// A stage of the check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
+pub(crate) enum Stage {
     Fmt,
     Lint,
     Deny,
@@ -62,7 +62,7 @@ const OWN_TARGET: &str = "--own-target";
 const DAMAGE_SLOTS: usize = 4;
 
 impl Stage {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Fmt => "fmt",
             Self::Lint => lint::STEP,
@@ -82,7 +82,7 @@ impl Stage {
     }
 
     /// Returns the stage named `name`.
-    pub fn parse(name: &str) -> Result<Self, String> {
+    pub(crate) fn parse(name: &str) -> Result<Self, String> {
         FREE.into_iter()
             .chain([Self::Clippy])
             .chain(BUILT)
@@ -94,7 +94,7 @@ impl Stage {
 /// Run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
 /// whole output of one that failed. With `revset`, also check the lint allowlist against that of its base. Fails when any stage fails.
-pub fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
+pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
         Some(revset) => {
             let base = base(workspace, revset)?;
@@ -234,7 +234,7 @@ fn overlap() -> Option<usize> {
 /// stage also checks the allowlist against the one at that revision. With `threads`, the tests
 /// and the damage search run that many test threads. With `own_target`, clippy builds into
 /// `clippy` under the target directory.
-pub fn stage(
+pub(crate) fn stage(
     workspace: &Workspace,
     stage: Stage,
     base: Option<&str>,

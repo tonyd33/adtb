@@ -135,6 +135,13 @@ impl Quarantine {
 }
 
 /// Returns the marks a quarantine page holds, or `None` if it does not decode.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn decode(page: &[u8]) -> Option<BTreeSet<Quarantine>> {
     if page::kind(page) != PageKind::Quarantine as u16 {
         return None;

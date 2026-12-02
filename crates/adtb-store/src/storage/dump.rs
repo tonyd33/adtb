@@ -19,7 +19,7 @@ use super::header::REGION;
 use super::{Lsn, Position};
 
 /// The layout of a dump directory this engine reads and writes.
-pub const DUMP_FORMAT: u32 = 2;
+pub(super) const DUMP_FORMAT: u32 = 2;
 const KIND: &str = "dump";
 /// The only form of the rows of `data/` this engine writes and reads.
 const DATA_FORM: &str = "arrow";

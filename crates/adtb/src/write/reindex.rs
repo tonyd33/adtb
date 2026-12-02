@@ -35,7 +35,7 @@ use super::schema::{Indexed, Rel};
 use super::{Bounds, Broken, Database, Error, Mapping, Rerun, Stop, Txn};
 
 /// One index to rebuild, how, and who follows it.
-pub struct Rebuild<'a> {
+pub(crate) struct Rebuild<'a> {
     pub rel: RelId,
     pub index: IndexId,
     pub online: bool,
@@ -45,7 +45,7 @@ pub struct Rebuild<'a> {
 
 /// Why a rebuild kept the old index.
 #[derive(Debug)]
-pub struct Failure {
+pub(crate) struct Failure {
     /// What went wrong, `None` for a rebuild stopped by its caller.
     pub cause: Option<String>,
     /// Whether every page it allocated is free again.
@@ -60,7 +60,7 @@ pub(super) const GATE_POLL: Duration = Duration::from_millis(5);
 
 /// What stops a call that waits for the vacuum lock.
 #[derive(Clone, Copy, Debug)]
-pub struct HoldWait<'b> {
+pub(crate) struct HoldWait<'b> {
     bounds: Option<&'b Bounds>,
     /// The position among the call's items of the command that waits.
     at: usize,
@@ -68,7 +68,7 @@ pub struct HoldWait<'b> {
 
 impl<'b> HoldWait<'b> {
     /// Returns the wait of the command at `at`, stopped by `bounds`.
-    pub fn of(bounds: &'b Bounds, at: usize) -> HoldWait<'b> {
+    pub(crate) fn of(bounds: &'b Bounds, at: usize) -> HoldWait<'b> {
         HoldWait {
             bounds: Some(bounds),
             at,
@@ -76,7 +76,7 @@ impl<'b> HoldWait<'b> {
     }
 
     /// Returns a wait only a close stops.
-    pub fn unbounded() -> HoldWait<'static> {
+    pub(crate) fn unbounded() -> HoldWait<'static> {
         HoldWait {
             bounds: None,
             at: 0,
@@ -106,7 +106,7 @@ impl<'b> HoldWait<'b> {
 
 /// The vacuum lock. Holds off vacuum, the one other writer that removes entries and frees slots,
 /// every other rebuild, and every other holder.
-pub struct VacuumHold<'d, R: Runtime> {
+pub(crate) struct VacuumHold<'d, R: Runtime> {
     db: &'d Database<R>,
     vacuuming: Vacuuming<'d, R>,
     _rank: HeldRank,
@@ -114,7 +114,7 @@ pub struct VacuumHold<'d, R: Runtime> {
 
 /// A turn of the one rebuild at a time the vacuum lock admits, held while the lock is.
 #[derive(Debug)]
-pub struct RebuildTurn<'h>(std::marker::PhantomData<&'h ()>);
+pub(crate) struct RebuildTurn<'h>(std::marker::PhantomData<&'h ()>);
 
 impl RebuildTurn<'static> {
     /// Returns a turn for a test that runs one rebuild with no database to hold the lock of.
@@ -126,7 +126,7 @@ impl RebuildTurn<'static> {
 
 impl<'d, R: Runtime> VacuumHold<'d, R> {
     /// Returns the turn of the rebuild that holds the lock.
-    pub fn turn(&self) -> RebuildTurn<'_> {
+    pub(crate) fn turn(&self) -> RebuildTurn<'_> {
         RebuildTurn(std::marker::PhantomData)
     }
 
@@ -145,7 +145,7 @@ impl<'d, R: Runtime> VacuumHold<'d, R> {
     /// same atomic step. Returns whether every old page was freed.
     ///
     /// Precondition: `grant` was taken before this lock.
-    pub fn rebuild(
+    pub(crate) fn rebuild(
         &self,
         job: &Rebuild<'_>,
         grant: &Arc<exec::Grant>,
@@ -375,7 +375,7 @@ fn unheld(v: exec::Val) -> Result<RunEntry, Error> {
 impl<R: Runtime> Database<R> {
     /// Returns the indexes of `rel` at `positions` among its declared indexes, or every index of
     /// it, its key index included, when `None`.
-    pub fn reindexed_ids(
+    pub(crate) fn reindexed_ids(
         &self,
         rel: RelId,
         positions: Option<&[usize]>,
@@ -396,7 +396,7 @@ impl<R: Runtime> Database<R> {
 
     /// Fail if a rebuild over `rel` cannot start: the database or a heap of `rel` is quarantined.
     /// A quarantined index does not stop it, as a build reads only heaps.
-    pub fn admit_reindex(&self, rel: RelId) -> Result<(), Error> {
+    pub(crate) fn admit_reindex(&self, rel: RelId) -> Result<(), Error> {
         self.admit_database()?;
         let Some(r) = self.rels.get(&rel) else {
             return Ok(());
@@ -412,7 +412,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the vacuum lock for a rebuild job, waiting as long as another holds it.
-    pub fn holding_off_vacuum(&self) -> VacuumHold<'_, R> {
+    pub(crate) fn holding_off_vacuum(&self) -> VacuumHold<'_, R> {
         ranks::VACUUM.check();
         let _waiting = self.waiting();
         loop {
@@ -464,7 +464,7 @@ impl<R: Runtime> Database<R> {
     /// Fail while another holds it: with `Blocked` on a call that suspends, whose rerun waits with
     /// no worker; else with what stops the call, looking every few milliseconds; and with
     /// `Cancelled` once rebuilds are stopped.
-    pub fn hold_vacuum(&self, waiting: HoldWait<'_>) -> Result<VacuumHold<'_, R>, Error> {
+    pub(crate) fn hold_vacuum(&self, waiting: HoldWait<'_>) -> Result<VacuumHold<'_, R>, Error> {
         self.hold_vacuum_until(&waiting.stop(self.rt.now()))
     }
 
@@ -493,7 +493,7 @@ impl<R: Runtime> Database<R> {
     /// the cause of the failure, `None` once the engine closes.
     ///
     /// Precondition: the caller holds no vacuum lock.
-    pub fn rebuild_grant(
+    pub(crate) fn rebuild_grant(
         &self,
         mapping: &Mapping<'_, R>,
     ) -> Result<Arc<exec::Grant>, Option<String>> {
@@ -527,7 +527,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Stop every rebuild before its swap and refuse statements its gate holds, from now on.
-    pub fn stop_rebuilds(&self) {
+    pub(crate) fn stop_rebuilds(&self) {
         self.rebuilds_stopped.store(true, Ordering::Release);
     }
 
@@ -580,7 +580,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns how a client names index `id` of `rel`.
-    pub fn index_clause(&self, rel: RelId, id: IndexId) -> String {
+    pub(crate) fn index_clause(&self, rel: RelId, id: IndexId) -> String {
         let r = &self.rels[&rel];
         let clause = r.indexes.iter().find(|(i, _)| *i == id);
         format!(

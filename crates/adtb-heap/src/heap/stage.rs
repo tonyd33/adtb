@@ -27,12 +27,12 @@ impl<R: Runtime> std::fmt::Debug for Stage<'_, R> {
 }
 
 impl<'p, R: Runtime> Stage<'p, R> {
-    pub fn new() -> Stage<'p, R> {
+    pub(super) fn new() -> Stage<'p, R> {
         Stage::above(None)
     }
 
     /// Returns an empty stage for an update made while latches up to `floor` are held.
-    pub fn above(floor: Option<Rank>) -> Stage<'p, R> {
+    pub(super) fn above(floor: Option<Rank>) -> Stage<'p, R> {
         Stage {
             pages: Vec::new(),
             floor,
@@ -44,7 +44,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Returns the rank of the highest latch held by this stage or below it.
-    pub fn top(&self) -> Option<Rank> {
+    pub(super) fn top(&self) -> Option<Rank> {
         self.pages
             .iter()
             .filter_map(|h| h.rank)
@@ -69,7 +69,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     /// Returns a copy of the page `rank` names as staged, or as the pager holds it when it is not
     /// staged. A page not staged is read under a shared latch released before this returns, and
     /// refused when every byte of it is zero.
-    pub fn read(&self, pager: &'p Pager<R>, rank: Rank) -> Result<PageCopy, PageError> {
+    pub(super) fn read(&self, pager: &'p Pager<R>, rank: Rank) -> Result<PageCopy, PageError> {
         match self.find(rank.pid()) {
             Some(i) => Ok(self.pages[i].copy.clone()),
             None => {
@@ -81,7 +81,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
 
     /// Returns a copy of the page `rank` names as [`Stage::read`] does, a page not staged read as
     /// the pager holds it, whatever its bytes.
-    pub fn read_any(&self, pager: &'p Pager<R>, rank: Rank) -> Result<PageCopy, PageError> {
+    pub(super) fn read_any(&self, pager: &'p Pager<R>, rank: Rank) -> Result<PageCopy, PageError> {
         match self.find(rank.pid()) {
             Some(i) => Ok(self.pages[i].copy.clone()),
             None => {
@@ -91,12 +91,12 @@ impl<'p, R: Runtime> Stage<'p, R> {
         }
     }
 
-    pub fn holds(&self, pid: Pid) -> bool {
+    pub(super) fn holds(&self, pid: Pid) -> bool {
         self.find(pid).is_some()
     }
 
     /// Returns the staged pages latched as heap pages.
-    pub fn heap_pages(&self) -> Vec<Pid> {
+    pub(super) fn heap_pages(&self) -> Vec<Pid> {
         self.pages
             .iter()
             .filter_map(|h| match h.rank {
@@ -107,7 +107,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Panic, in debug builds and when `latch-checks` is on, if the stage holds a directory page.
-    pub fn holds_no_directory(&self) {
+    pub(super) fn holds_no_directory(&self) {
         if !cfg!(any(debug_assertions, feature = "latch-checks")) {
             return;
         }
@@ -119,7 +119,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Returns whether the staged copy of `pid` differs from the page as latched.
-    pub fn changed(&self, pid: Pid) -> bool {
+    pub(super) fn changed(&self, pid: Pid) -> bool {
         self.find(pid).is_some_and(|i| {
             let h = &self.pages[i];
             h.guard[FIRST_EDITABLE..] != h.copy[FIRST_EDITABLE..]
@@ -127,13 +127,13 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Release every latch the stage holds and forget every staged copy, abandoning its change.
-    pub fn abandon(&mut self) {
+    pub(super) fn abandon(&mut self) {
         self.pages.clear();
     }
 
     /// Release the latches the stage holds by a rank at or above `rank`, forgetting their
     /// staged copies, unless one of those copies is changed. Returns whether it released them.
-    pub fn release_from(&mut self, rank: Rank) -> bool {
+    pub(super) fn release_from(&mut self, rank: Rank) -> bool {
         let above = |h: &Held<'p, R>| h.rank.is_some_and(|r| r >= rank);
         if self
             .pages
@@ -149,7 +149,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     /// Release the latch on `pid` and forget its staged copy.
     ///
     /// Precondition: the staged copy of `pid` is unchanged.
-    pub fn unstage(&mut self, pid: Pid) {
+    pub(super) fn unstage(&mut self, pid: Pid) {
         if let Some(i) = self.find(pid) {
             self.pages.remove(i);
         }
@@ -160,7 +160,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     /// Precondition: the staged copy of `pid` is unchanged and out of `shape`.
     ///
     /// Panic if the stage does not hold `pid`.
-    pub fn refuse(&mut self, pid: Pid, shape: Shape) -> PageError {
+    pub(super) fn refuse(&mut self, pid: Pid, shape: Shape) -> PageError {
         let i = self
             .find(pid)
             .expect("a shape refusal through a stage names a page it holds");
@@ -168,7 +168,11 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Returns the staged copy of the page `rank` names, latching and staging it first if needed.
-    pub fn page(&mut self, pager: &'p Pager<R>, rank: Rank) -> Result<&mut PageCopy, PageError> {
+    pub(super) fn page(
+        &mut self,
+        pager: &'p Pager<R>,
+        rank: Rank,
+    ) -> Result<&mut PageCopy, PageError> {
         let pid = rank.pid();
         let i = match self.find(pid) {
             Some(i) => i,
@@ -190,7 +194,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     /// Stage `bytes` as the new contents of the page `rank` names, latching it first if needed.
     ///
     /// Precondition: `bytes` names the owner the page names.
-    pub fn put(
+    pub(super) fn put(
         &mut self,
         pager: &'p Pager<R>,
         rank: Rank,
@@ -216,7 +220,7 @@ impl<'p, R: Runtime> Stage<'p, R> {
     /// Its latch takes no rank. Returns the staged copy.
     ///
     /// Precondition: `bytes` names the owner `new` formats `pid` with.
-    pub fn put_reserved(
+    pub(super) fn put_reserved(
         &mut self,
         new: &Reservation<'p, R>,
         pid: Pid,
@@ -240,13 +244,13 @@ impl<'p, R: Runtime> Stage<'p, R> {
     }
 
     /// Write every staged page back in one pager update, so a crash keeps all of them or none.
-    pub fn commit(self, pager: &'p Pager<R>) -> Result<(), PageError> {
+    pub(super) fn commit(self, pager: &'p Pager<R>) -> Result<(), PageError> {
         self.commit_with(pager, pager.reserve())
     }
 
     /// Write every staged page back as [`Stage::commit`] does, allocating and freeing the pages of
     /// `new` in the same update.
-    pub fn commit_with(
+    pub(super) fn commit_with(
         mut self,
         pager: &'p Pager<R>,
         new: Reservation<'_, R>,

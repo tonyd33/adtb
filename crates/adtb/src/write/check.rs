@@ -20,7 +20,7 @@ use super::violation::{Violations, Violator, violate};
 use super::{Broken, Error};
 
 /// A constraint or check of the schema, as its incremental checks ready to run.
-pub struct Denial {
+pub(super) struct Denial {
     of: DenialIdx,
     pub name: String,
     /// The relation variables the query reads.
@@ -30,7 +30,7 @@ pub struct Denial {
 
 impl Denial {
     /// Returns the constraint or check this is the denial of.
-    pub fn of(&self) -> DenialIdx {
+    pub(super) fn of(&self) -> DenialIdx {
         self.of
     }
 }
@@ -40,7 +40,7 @@ impl Denial {
 ///
 /// Errors:
 /// - [`Error::Refused`] when a constraint has no index-bounded incremental check.
-pub fn denials(
+pub(super) fn denials(
     schema: &Committed,
     normal: &NormalProgram,
     catalog: &Catalog,
@@ -79,7 +79,7 @@ pub fn denials(
 /// - [`Unadmitted::Broken`] with the guarantee of the checker that planning a check breaks.
 /// - [`Unadmitted::Exec`] with the constraint and the executor's failure to compile one of its
 ///   queries for another reason than a form it does not run.
-pub fn refusals(
+pub(crate) fn refusals(
     schema: &Committed,
     normal: &NormalProgram,
     catalog: &Catalog,
@@ -139,7 +139,7 @@ pub fn idle_deltas_checked() -> u64 {
 
 /// Why the admission of a schema's constraints did not finish.
 #[derive(Debug)]
-pub enum Unadmitted {
+pub(crate) enum Unadmitted {
     Broken(Broken),
     /// Compiling a query of this constraint fails in this class.
     Exec(String, exec::Error),
@@ -179,7 +179,7 @@ impl<R: Runtime> Stmt<'_, R> {
 
     /// Check, after the change set is applied, every constraint it can violate: references,
     /// newtype domains, and the schema's constraints and checks.
-    pub fn check(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
+    pub(super) fn check(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
         self.check_rows(set, viol)?;
         let mut moved: Held<BTreeSet<(RelId, Val)>> = self.rows_in().held();
         for ((r, c), v) in set.minus() {
@@ -272,7 +272,7 @@ impl<R: Runtime> Stmt<'_, R> {
     }
 
     /// Check the references and newtype domains of every row `set` inserts.
-    pub fn check_rows(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
+    pub(super) fn check_rows(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
         for ((r, c), n) in set.plus() {
             for f in &self.rel(*r).ctors[*c as usize].refs {
                 if let Some(k) = Self::names(f, n)?

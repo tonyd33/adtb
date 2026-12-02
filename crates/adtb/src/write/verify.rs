@@ -25,7 +25,7 @@ use super::{Database, Error, HoldWait, Txn, VacuumHold};
 
 /// What one run of `verify` covers, and so what it replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VerifyScope {
+pub(crate) enum VerifyScope {
     Database,
     Relation(RelId),
 }
@@ -41,6 +41,13 @@ impl VerifyScope {
 
 /// One thing a run of `verify` found, each id a catalog id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Found {
     Checksum {
         at: String,
@@ -151,12 +158,26 @@ impl Found {
     }
 
     /// Returns the finding of `e`.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn of_page(e: PageError) -> Found {
         Found::of_damage(e.pid, e.damage)
     }
 
     /// Returns the finding of `f`, `None` for what a crash may leave on a sound file: an unsettled
     /// directory entry or an overcounted head.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn of_problem(f: &Finding) -> Option<Found> {
         match &f.problem {
             Problem::Damaged(d) => Some(Found::of_damage(f.pid, *d)),
@@ -172,7 +193,7 @@ impl Found {
 
 /// The transaction of a run of `verify`. Aborts it when dropped, a panic included.
 #[derive(Debug)]
-pub struct VerifySnapshot<'d, R: Runtime> {
+pub(crate) struct VerifySnapshot<'d, R: Runtime> {
     db: &'d Database<R>,
     tx: Option<Txn>,
 }
@@ -181,14 +202,14 @@ impl<R: Runtime> VerifySnapshot<'_, R> {
     /// Returns the transaction.
     ///
     /// Panic if the snapshot has been dropped, which a borrow forbids.
-    pub fn txn(&self) -> &Txn {
+    pub(crate) fn txn(&self) -> &Txn {
         self.tx
             .as_ref()
             .expect("a snapshot holds its transaction until dropped")
     }
 
     /// Returns the store reading the whole database at the safe snapshot.
-    pub fn store(&self) -> Arc<Store<R>> {
+    pub(crate) fn store(&self) -> Arc<Store<R>> {
         let db = self.db;
         let reader = (db.session.txns).reader(&db.pager, self.txn().hold(), None);
         Arc::new(Store::safe(reader, db.bindings.clone()))
@@ -209,7 +230,7 @@ type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
 impl<R: Runtime> Database<R> {
     /// Begin the read-only transaction of a run of `verify`, waiting until its snapshot is safe.
     /// Fail as [`super::outside_writer`] does on a thread holding a read-write transaction.
-    pub fn begin_verify(&self) -> Result<VerifySnapshot<'_, R>, Error> {
+    pub(crate) fn begin_verify(&self) -> Result<VerifySnapshot<'_, R>, Error> {
         let tx = self.begin_read(true)?;
         Ok(VerifySnapshot {
             db: self,
@@ -218,7 +239,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Check the pages of `scope` and, of the whole database, the retained log, while writers run.
-    pub fn check_pages(&self, scope: VerifyScope) -> Result<Vec<Found>, Error> {
+    pub(crate) fn check_pages(&self, scope: VerifyScope) -> Result<Vec<Found>, Error> {
         let v = self.pager.verify_live();
         let mut out = Vec::new();
         let within = match scope {
@@ -248,12 +269,12 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns what the retained log says of every page, for a scrub to check pages against.
-    pub fn scrub_log(&self) -> storage::RetainedLog {
+    pub(crate) fn scrub_log(&self) -> storage::RetainedLog {
         self.pager.read_log(true)
     }
 
     /// Returns what the check of one page against `log` finds, while writers run.
-    pub fn scrub_page(&self, pid: Pid, log: &storage::RetainedLog) -> Vec<Found> {
+    pub(crate) fn scrub_page(&self, pid: Pid, log: &storage::RetainedLog) -> Vec<Found> {
         let found = self.pager.check_page(pid, log);
         found.into_iter().map(Found::of_storage).collect()
     }
@@ -290,7 +311,7 @@ impl<R: Runtime> Database<R> {
     /// entry read must keep naming the slot it named, stopping as [`Database::hold_vacuum`] says
     /// while another holds it off. Adds what it finds to `out`, a failure keeping what it found
     /// before.
-    pub fn check_indexes(
+    pub(crate) fn check_indexes(
         &self,
         tx: &Txn,
         scope: VerifyScope,
@@ -319,7 +340,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Check the links between the versions on each heap page of `scope`.
-    pub fn check_links(&self, scope: VerifyScope) -> Vec<Found> {
+    pub(crate) fn check_links(&self, scope: VerifyScope) -> Vec<Found> {
         let mut out = Vec::new();
         for r in self.rels.values() {
             if scope.covers(r.id) {
@@ -663,7 +684,7 @@ impl<R: Runtime> Database<R> {
 
 impl<R: Runtime> VacuumHold<'_, R> {
     /// Check each index of `scope` as [`Database::check_indexes`] does, under this lock.
-    pub fn check_indexes(
+    pub(crate) fn check_indexes(
         &self,
         tx: &Txn,
         scope: VerifyScope,

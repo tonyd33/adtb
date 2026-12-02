@@ -16,7 +16,7 @@ static OPEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// The exclusive lock on a database file, and its place among the files this process holds.
 #[derive(Debug)]
-pub struct Held {
+pub(super) struct Held {
     path: PathBuf,
     file: File,
     created: bool,
@@ -127,7 +127,7 @@ impl Held {
     /// Postconditions:
     /// - The name returned names the locked inode, and keeps naming it for as long as every
     ///   other opener that renames or unlinks it does so holding the lock.
-    pub fn take(path: &Path, create: bool) -> Result<Taken, OpenError> {
+    pub(super) fn take(path: &Path, create: bool) -> Result<Taken, OpenError> {
         Held::take_opened(path, create, || {})
     }
 
@@ -205,7 +205,7 @@ impl Held {
     /// Lock the reserved file at `path`, which a create is about to remove or rename to this
     /// lock's name, keeping the lock until [`Held::published`]. An absent file needs no lock. A
     /// symbolic link at or in the reserved directory or the file's log directory refuses.
-    pub fn hold(&mut self, path: &Path) -> Result<(), storage::OpenError> {
+    pub(super) fn hold(&mut self, path: &Path) -> Result<(), storage::OpenError> {
         let failed = |_| storage::OpenError::Io(IoError::Failed);
         if self.reserved.as_ref().is_some_and(|(held, _)| held == path) {
             return Ok(());
@@ -233,7 +233,7 @@ impl Held {
 
     /// Keep only the lock [`Held::hold`] took when this lock's name names its file now, and then
     /// count the file as found, not made.
-    pub fn published(&mut self) {
+    pub(super) fn published(&mut self) {
         let Some((_, reserved)) = self.reserved.take() else {
             return;
         };
@@ -245,7 +245,7 @@ impl Held {
 
     /// Remove the empty file this lock's [`Held::take`] made, while its name still names it. A
     /// file that cannot be removed stays.
-    pub fn remove_created(&self) {
+    pub(super) fn remove_created(&self) {
         if self.created && names(&self.path, &self.file).unwrap_or(false) {
             drop(std::fs::remove_file(&self.path));
         }

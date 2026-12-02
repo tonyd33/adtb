@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 
 use crate::step::say;
 
-pub const STEP: &str = "size";
+pub(crate) const STEP: &str = "size";
 
 /// The most lines a non-test Rust source under `crates/` may have.
 const LINE_LIMIT: usize = 1500;
 
 /// Fail when a Rust source under `crates/` passes the line limit, test sources aside: a file
 /// under a `tests` directory, `tests.rs` and `*_tests.rs`.
-pub fn run(root: &Path) -> Result<(), String> {
+pub(crate) fn run(root: &Path) -> Result<(), String> {
     let mut sources = Vec::new();
     collect(&root.join("crates"), &mut sources)?;
     let mut over = 0;

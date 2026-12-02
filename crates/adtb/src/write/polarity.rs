@@ -44,7 +44,7 @@ impl Place {
 
 /// Returns, for each read of `inserted` or `deleted` in `t` that sits under negation or inside an
 /// aggregate, why it is outside the bound.
-pub fn non_monotone(schema: &Schema, terms: &Terms, t: Tm) -> Vec<String> {
+pub(super) fn non_monotone(schema: &Schema, terms: &Terms, t: Tm) -> Vec<String> {
     let mut walk = Walk {
         schema,
         terms,

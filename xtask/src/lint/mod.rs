@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::step;
 use allowlist::Counts;
 
-pub const STEP: &str = "lint";
+pub(crate) const STEP: &str = "lint";
 
 const RULES: &str = "lint/rules.toml";
 
@@ -98,7 +98,7 @@ struct Tally {
 
 /// Run every rule over the tree at `root`, and with `against`, check the allowlist against the
 /// one at that revision. With `counts`, print the allowlist for the tree instead.
-pub fn run(root: &Path, against: Option<&str>, counts: bool) -> Result<(), String> {
+pub(crate) fn run(root: &Path, against: Option<&str>, counts: bool) -> Result<(), String> {
     check_version(root)?;
     let rules = rules(root)?;
     let tally = tally(root, &rules)?;

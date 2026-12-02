@@ -9,18 +9,18 @@ const NODE_BYTES: usize = 64;
 ///
 /// A page may be present with no dead slot: it is still to be pruned.
 #[derive(Debug, Default)]
-pub struct DeadSet {
+pub(super) struct DeadSet {
     heaps: BTreeMap<u32, BTreeMap<Pid, Vec<u64>>>,
     bytes: usize,
 }
 
 impl DeadSet {
-    pub fn new() -> DeadSet {
+    pub(super) fn new() -> DeadSet {
         DeadSet::default()
     }
 
     /// Add page `pid` of heap `heap` with its dead `slots`.
-    pub fn add(&mut self, heap: u32, pid: Pid, slots: &[u16]) {
+    pub(super) fn add(&mut self, heap: u32, pid: Pid, slots: &[u16]) {
         let pages = self.heaps.entry(heap).or_insert_with(|| {
             self.bytes += NODE_BYTES;
             BTreeMap::new()
@@ -40,7 +40,7 @@ impl DeadSet {
         }
     }
 
-    pub fn contains(&self, heap: u32, tid: Tid) -> bool {
+    pub(super) fn contains(&self, heap: u32, tid: Tid) -> bool {
         let Some(bits) = self
             .heaps
             .get(&heap)
@@ -53,7 +53,7 @@ impl DeadSet {
     }
 
     /// Returns each page of heap `heap` in the set, in page order, with its dead slots.
-    pub fn pages(&self, heap: u32) -> Vec<(Pid, Vec<u16>)> {
+    pub(super) fn pages(&self, heap: u32) -> Vec<(Pid, Vec<u16>)> {
         let Some(pages) = self.heaps.get(&heap) else {
             return Vec::new();
         };
@@ -70,16 +70,16 @@ impl DeadSet {
     }
 
     /// Returns whether the set holds no page.
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.heaps.is_empty()
     }
 
     /// Returns an estimate of the memory the set takes.
-    pub fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         self.bytes
     }
 
-    pub fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         *self = DeadSet::default();
     }
 }

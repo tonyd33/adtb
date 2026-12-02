@@ -6,7 +6,7 @@ use super::node::{self, Item, Malformed, Node, NodeMut};
 /// would go before, its position among that cell's remainders, and whether it
 /// is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
+pub(super) struct Place {
     pub cell: usize,
     pub at: usize,
     pub found: bool,
@@ -36,7 +36,7 @@ fn cmp_last(n: &Node, i: usize, x: &[u8]) -> Result<Ordering, Malformed> {
 }
 
 /// Returns where `x` stands among the entries of leaf `n`.
-pub fn find(n: &Node, x: &[u8]) -> Result<Place, Malformed> {
+pub(super) fn find(n: &Node, x: &[u8]) -> Result<Place, Malformed> {
     let (mut lo, mut hi) = (0, n.count());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -79,13 +79,13 @@ pub fn find(n: &Node, x: &[u8]) -> Result<Place, Malformed> {
 }
 
 /// Returns whether leaf `n` holds `x`.
-pub fn contains(n: &Node, x: &[u8]) -> Result<bool, Malformed> {
+pub(super) fn contains(n: &Node, x: &[u8]) -> Result<bool, Malformed> {
     Ok(find(n, x)?.found)
 }
 
 /// Returns the number of entries of leaf `n`, counting each of a posting's.
 #[cfg(any(test, feature = "testing"))]
-pub fn len(n: &Node) -> Result<usize, Malformed> {
+pub(super) fn len(n: &Node) -> Result<usize, Malformed> {
     let mut total = 0;
     for i in 0..n.count() {
         total += n.rest(i)?.map_or(1, |r| r.len());
@@ -94,7 +94,7 @@ pub fn len(n: &Node) -> Result<usize, Malformed> {
 }
 
 /// Returns the entries of leaf `n` at or after `place`, in order.
-pub fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malformed> {
+pub(super) fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malformed> {
     let mut out = Vec::new();
     for i in place.cell..n.count() {
         let key = n.key(i)?;
@@ -110,7 +110,7 @@ pub fn entries_from(n: &Node, place: Place) -> Result<Vec<Vec<u8>>, Malformed> {
 }
 
 /// Returns the entries of leaf `n`, in order.
-pub fn entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
+pub(super) fn entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
     entries_from(
         n,
         Place {
@@ -123,7 +123,7 @@ pub fn entries(n: &Node) -> Result<Vec<Vec<u8>>, Malformed> {
 
 /// Returns the largest cost a posting may grow to in a page of `page_size`
 /// bytes.
-pub fn posting_cap(page_size: usize) -> usize {
+pub(super) fn posting_cap(page_size: usize) -> usize {
     node::capacity(page_size) / 5
 }
 
@@ -136,7 +136,7 @@ fn remainder<'a>(x: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
 
 /// How [`add`] placed an entry among a leaf's items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Added {
+pub(super) enum Added {
     /// Into the posting at this index, which grew.
     Joined(usize),
     /// As a new item at this index, the others unchanged.
@@ -147,7 +147,7 @@ pub enum Added {
 }
 
 impl Added {
-    pub fn index(self) -> usize {
+    pub(super) fn index(self) -> usize {
         match self {
             Added::Joined(i) | Added::Inserted(i) | Added::Cut(i) => i,
         }
@@ -156,7 +156,7 @@ impl Added {
 
 /// Add `x`, which is not among them, to the leaf items `items`, joining the
 /// posting whose key it starts with while the posting costs at most `cap`.
-pub fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
+pub(super) fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
     let last_below = |it: &Item| it.entries().last().is_some_and(|l| l.as_slice() < x);
     let c = items.partition_point(last_below);
     let join = |it: &Item| -> Option<Item> {
@@ -202,7 +202,11 @@ pub fn add(items: &mut Vec<Item>, x: &[u8], cap: usize) -> Added {
 
 /// Returns `items` with each run of entries that share a key, as `key_len`
 /// measures it, kept once as postings under `cap`.
-pub fn dedup(items: &[Item], key_len: &dyn Fn(&[u8]) -> Option<usize>, cap: usize) -> Vec<Item> {
+pub(super) fn dedup(
+    items: &[Item],
+    key_len: &dyn Fn(&[u8]) -> Option<usize>,
+    cap: usize,
+) -> Vec<Item> {
     let entries: Vec<Vec<u8>> = items.iter().flat_map(Item::entries).collect();
     let mut out: Vec<Item> = Vec::new();
     let mut i = 0;
@@ -252,7 +256,7 @@ pub fn dedup(items: &[Item], key_len: &dyn Fn(&[u8]) -> Option<usize>, cap: usiz
 
 /// Add `x` to leaf `n`, which does not hold it, joining a posting when it can. Returns false,
 /// changing nothing, if there is no room.
-pub fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
+pub(super) fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
     let view = n.view();
     let place = find(&view, x)?;
     let cap = posting_cap(view.page_size());
@@ -305,7 +309,7 @@ pub fn insert(n: &mut NodeMut, x: &[u8]) -> Result<bool, Malformed> {
 /// Panics:
 /// - The leaf holds no entry there.
 #[cfg(any(test, feature = "testing"))]
-pub fn remove(n: &mut NodeMut, place: Place) -> Result<(), Malformed> {
+pub(super) fn remove(n: &mut NodeMut, place: Place) -> Result<(), Malformed> {
     let mut it = n.view().item(place.cell)?;
     if it.rest.len() <= 1 {
         n.remove(place.cell);
@@ -317,7 +321,7 @@ pub fn remove(n: &mut NodeMut, place: Place) -> Result<(), Malformed> {
 
 /// Returns `items` with the entries `keep` refuses removed, postings left
 /// empty dropped, and the number removed.
-pub fn retain(items: &[Item], mut keep: impl FnMut(&[u8]) -> bool) -> (Vec<Item>, usize) {
+pub(super) fn retain(items: &[Item], mut keep: impl FnMut(&[u8]) -> bool) -> (Vec<Item>, usize) {
     let mut out = Vec::new();
     let mut gone = 0;
     for it in items {

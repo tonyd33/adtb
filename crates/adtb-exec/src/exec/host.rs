@@ -49,7 +49,7 @@ impl Hosts {
 
 /// A call of one host function, as code runs it.
 #[derive(Clone, Debug)]
-pub struct HostCall {
+pub(super) struct HostCall {
     /// The function's name in the schema.
     pub function: String,
     /// The name its body is registered under.
@@ -68,7 +68,7 @@ impl HostCall {
     ///
     /// Fail with `MissingFunction` when no body is bound, and with `OtherVersion` when the body
     /// bound is supplied at another version than the declaration names.
-    pub fn call(
+    pub(super) fn call(
         &self,
         hosts: &Hosts,
         rows: &[Vec<&Val>],

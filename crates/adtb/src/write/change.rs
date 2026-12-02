@@ -14,17 +14,17 @@ use super::schema::RefField;
 use super::{Counts, Error};
 
 /// A row of a change set, by relation and constructor.
-pub type Row = ((RelId, u32), Val);
+pub(super) type Row = ((RelId, u32), Val);
 
 /// The rows a statement inserts and deletes, held in a grant.
 #[derive(Debug)]
-pub struct ChangeSet {
+pub(super) struct ChangeSet {
     plus: Held<BTreeSet<Row>>,
     minus: Held<BTreeSet<Row>>,
 }
 
 impl ChangeSet {
-    pub fn new(grant: &Arc<Grant>) -> ChangeSet {
+    pub(super) fn new(grant: &Arc<Grant>) -> ChangeSet {
         ChangeSet {
             plus: grant.held(),
             minus: grant.held(),
@@ -32,19 +32,19 @@ impl ChangeSet {
     }
 
     /// Add row `v` of `rel` to the rows inserted.
-    pub fn insert(&mut self, rel: RelId, v: Val) -> Result<(), Error> {
+    pub(super) fn insert(&mut self, rel: RelId, v: Val) -> Result<(), Error> {
         self.plus.insert(((rel, v.ctor_of()?), v))?;
         Ok(())
     }
 
     /// Add row `v` of `rel` to the rows deleted.
-    pub fn delete(&mut self, rel: RelId, v: Val) -> Result<(), Error> {
+    pub(super) fn delete(&mut self, rel: RelId, v: Val) -> Result<(), Error> {
         self.minus.insert(((rel, v.ctor_of()?), v))?;
         Ok(())
     }
 
     /// Drop each row both inserted and deleted from both.
-    pub fn normalise(&mut self) {
+    pub(super) fn normalise(&mut self) {
         let minus = &self.minus;
         let both = self.plus.split_off_where(|r| minus.contains(r));
         for r in both.iter() {
@@ -52,16 +52,16 @@ impl ChangeSet {
         }
     }
 
-    pub fn plus(&self) -> &BTreeSet<Row> {
+    pub(super) fn plus(&self) -> &BTreeSet<Row> {
         &self.plus
     }
 
-    pub fn minus(&self) -> &BTreeSet<Row> {
+    pub(super) fn minus(&self) -> &BTreeSet<Row> {
         &self.minus
     }
 
     /// Returns the rows of constructor `c` of `rel` that `rows` holds.
-    pub fn of(rows: &BTreeSet<Row>, rel: RelId, c: u32) -> impl Iterator<Item = &Val> {
+    pub(super) fn of(rows: &BTreeSet<Row>, rel: RelId, c: u32) -> impl Iterator<Item = &Val> {
         let from = Bound::Included(((rel, c), Val::Int(i64::MIN)));
         let to = match c.checked_add(1) {
             Some(d) => Bound::Excluded(((rel, d), Val::Int(i64::MIN))),
@@ -71,7 +71,7 @@ impl ChangeSet {
     }
 
     /// Returns how many rows of each constructor it inserts, then deletes.
-    pub fn counts(&self) -> (Counts, Counts) {
+    pub(super) fn counts(&self) -> (Counts, Counts) {
         let count = |rows: &BTreeSet<Row>| {
             let mut out = Counts::new();
             for (rc, _) in rows {

@@ -11,7 +11,7 @@ use super::pager::Pager;
 use super::{Lsn, Pid};
 
 /// The bytes of a header copy at the start of its page; the rest of the page is unused.
-pub const REGION: usize = 4096;
+pub(super) const REGION: usize = 4096;
 
 const MAGIC: [u8; 8] = *b"adtbfile";
 const LAYOUT: u32 = 3;
@@ -28,11 +28,18 @@ const LOG_DAMAGE: usize = DAMAGE_LIST + 8;
 const LOG_DAMAGE_ENTRY: usize = 16;
 const LOG_DAMAGE_ENTRIES: usize = LOG_DAMAGE + 8;
 /// The log findings a header holds.
-pub const LOG_DAMAGE_CAPACITY: usize = (LOG_START - LOG_DAMAGE_ENTRIES) / LOG_DAMAGE_ENTRY;
+pub(super) const LOG_DAMAGE_CAPACITY: usize = (LOG_START - LOG_DAMAGE_ENTRIES) / LOG_DAMAGE_ENTRY;
 const LOG_STALE: u64 = 1;
 /// The bit of the log findings' count set when more were found than a header holds.
 const LOG_DAMAGE_FULL: u64 = 1 << 63;
 /// The ended epochs a header holds; a restore past it forgets the oldest.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub const HISTORY_CAPACITY: usize = (BITMAP_GROUPS - HISTORY - 4) / HISTORY_ENTRY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,7 +238,7 @@ fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
 }
 
 /// Returns the byte offsets where copy 1 may start: one per page size a file may have.
-pub fn second_copy_offsets() -> impl Iterator<Item = u64> {
+pub(super) fn second_copy_offsets() -> impl Iterator<Item = u64> {
     (MIN_PAGE_SIZE.trailing_zeros()..=MAX_PAGE_SIZE.trailing_zeros()).map(|s| 1u64 << s)
 }
 
@@ -246,13 +253,20 @@ fn whole_copy(copy: u64, bytes: &[u8]) -> Option<&[u8]> {
 }
 
 /// Returns the layout of a whole header copy, when it is one this engine does not read.
-pub fn other_layout(copy: u64, bytes: &[u8]) -> Option<u32> {
+pub(super) fn other_layout(copy: u64, bytes: &[u8]) -> Option<u32> {
     let bytes = whole_copy(copy, bytes)?;
     let layout = Cursor { bytes, at: 12 }.u32();
     (layout != LAYOUT).then_some(layout)
 }
 
 /// Returns the copy to use, and its index: the valid copy with the higher sequence number.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn choose(first: Option<FileHeader>, second: Option<FileHeader>) -> Option<(u64, FileHeader)> {
     match (first, second) {
         (Some(a), Some(b)) if b.seq > a.seq => Some((1, b)),

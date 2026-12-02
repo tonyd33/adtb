@@ -24,7 +24,7 @@ const BINARIES: usize = 4;
 /// Returns the plan of sequence `seed`, with a vacuum beside each write when `concurrent`: the one
 /// this test binary kept, else one made now and kept. A process waits for another making the
 /// same plan.
-pub fn plan(seed: u64, concurrent: bool) -> Plan {
+pub(super) fn plan(seed: u64, concurrent: bool) -> Plan {
     let path = path(seed, concurrent);
     if let Some(plan) = read(&path, seed, concurrent) {
         return plan;

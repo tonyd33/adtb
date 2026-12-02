@@ -14,14 +14,14 @@ const MICROS_PER_SECOND: i64 = 1_000_000;
 const CYCLE: i64 = 146_097 * MICROS_PER_DAY;
 
 /// Returns the rules of zone `name`, which must be spelled as the zone rules spell it.
-pub fn lookup(name: &str) -> R<TimeZone> {
+pub(crate) fn lookup(name: &str) -> R<TimeZone> {
     match jiff::tz::db().get(name) {
         Ok(tz) if tz.iana_name() == Some(name) => Ok(tz),
         _ => Err(Abort::Fault(Fault::UnknownZone)),
     }
 }
 
-pub fn exists(name: &str) -> bool {
+pub(crate) fn exists(name: &str) -> bool {
     lookup(name).is_ok()
 }
 
@@ -70,7 +70,7 @@ fn jiff_civil(micros: i64) -> DateTime {
 }
 
 /// Returns the civil time of instant `i` in zone `zone`.
-pub fn in_zone(i: i64, zone: &str) -> R<i64> {
+pub(crate) fn in_zone(i: i64, zone: &str) -> R<i64> {
     let tz = lookup(zone)?;
     i.checked_add(offset_at(&tz, i))
         .ok_or(Abort::Fault(Fault::ArithmeticOverflow))
@@ -79,7 +79,7 @@ pub fn in_zone(i: i64, zone: &str) -> R<i64> {
 /// Returns the civil time `civil` in zone `zone` resolves to, and the instant it names. A civil
 /// time in an overlap names the earlier instant; one in a gap moves forward by the length of the
 /// gap when `clamp` holds and resolves to `None` otherwise.
-pub fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64)>> {
+pub(crate) fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64)>> {
     let tz = lookup(zone)?;
     let overflow = Abort::Fault(Fault::ArithmeticOverflow);
     let at = |off: i64| civil.checked_sub(off).ok_or(overflow.clone());
@@ -106,7 +106,7 @@ pub fn resolve(civil: i64, zone: &str, clamp: bool) -> R<Option<(i64, i64)>> {
 
 /// Returns the instant zoned civil time `civil` in `zone` names, a civil time in a gap resolved
 /// forward.
-pub fn to_instant(civil: i64, zone: &str) -> R<i64> {
+pub(crate) fn to_instant(civil: i64, zone: &str) -> R<i64> {
     Ok(resolve(civil, zone, true)?
         .expect("a clamped civil time resolves")
         .1)

@@ -17,6 +17,13 @@ pub(crate) type Unresolved<'a, R> = (Pid, u64, Vec<u64>, Option<(Vec<u8>, StaleC
 pub(crate) struct Settling(());
 
 /// The format version of commit log pages.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub const PAGE_FORMAT: u16 = 2;
 
 /// The page header flags of a root and a directory page; a status page has flags 0.
@@ -87,10 +94,24 @@ fn role_fault(page: &[u8], role: u16) -> Option<Shape> {
 
 /// A page read as status page `n`.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct StatusPage<'p>(&'p [u8]);
 
 impl<'p> StatusPage<'p> {
     /// Returns `page` as status page `n`, or how it is out of shape as one.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn of(page: &'p [u8], n: u64) -> Result<StatusPage<'p>, Shape> {
         if let Some(fault) = role_fault(page, 0) {
             return Err(fault);
@@ -102,6 +123,13 @@ impl<'p> StatusPage<'p> {
     }
 
     /// Returns the status of the id at `index`.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn status(self, index: usize) -> Result<Status, Shape> {
         status_at(self.0, index)
     }
@@ -130,12 +158,26 @@ pub(crate) fn directory_capacity(page_size: usize) -> usize {
 }
 
 /// Returns the number of the status page holding `x`, and `x`'s index within it.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn locate(x: Xid, per_page: u64) -> (u64, usize) {
     (x.0 / per_page, (x.0 % per_page) as usize)
 }
 
 /// Returns the status the bits of the id at `index` of a status page record, or
 /// [`Shape::Frame`] when they name none.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn status_at(page: &[u8], index: usize) -> Result<Status, Shape> {
     let byte = page[STATUSES + index / 4];
     Status::from_bits(byte >> (index % 4 * 2) & 0b11).ok_or(Shape::Frame)
@@ -157,6 +199,13 @@ pub(crate) fn set_status(page: &mut [u8], index: usize, status: Status) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Root {
     /// Every id below it is reserved.
     pub(crate) reserved: Xid,
@@ -175,6 +224,13 @@ impl Root {
 
     /// Returns the root `page` holds, or [`Shape::Frame`] when its bounds do not lie in order
     /// from the first id to the reservation or it names no directory.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn read(page: &[u8]) -> Result<Root, Shape> {
         let root = Root {
             reserved: Xid(u64_at(page, ROOT_RESERVED)),

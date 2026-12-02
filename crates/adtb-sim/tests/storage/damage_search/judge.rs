@@ -18,7 +18,7 @@ use super::world::{self, During, Kind, Op, Ran, Rel, Rows, WriteOut};
 /// One way a case broke the contract, at the consumer that showed it. `what` names the shape
 /// alone, the same across sequences; `detail` holds what this case saw.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Violation {
+pub(super) struct Violation {
     pub consumer: Consumer,
     pub what: String,
     pub detail: String,
@@ -26,7 +26,7 @@ pub struct Violation {
 
 /// How a case ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Ending {
+pub(super) enum Ending {
     Intact,
     Reported,
     /// Verify names a stale page or the page is stale, and a mark it maps to is missing.
@@ -35,7 +35,7 @@ pub enum Ending {
 }
 
 #[derive(Debug)]
-pub struct Verdicts {
+pub(super) struct Verdicts {
     pub violations: Vec<Violation>,
     /// The rows of the table the case asked.
     pub rows: BTreeSet<Row>,
@@ -61,13 +61,13 @@ pub struct Verdicts {
 
 /// One fault of a case: the write-out it hit, the class of its page and the fault.
 #[derive(Clone, Copy, Debug)]
-pub struct Hit {
+pub(super) struct Hit {
     pub written: WriteOut,
     pub kind: Kind,
     pub fault: Fault,
 }
 
-pub struct Case<'a> {
+pub(super) struct Case<'a> {
     pub plan: &'a Plan,
     pub ran: &'a Ran,
     /// The faults, the one whose cell the case counts for first.
@@ -88,7 +88,7 @@ pub struct Case<'a> {
 /// batch, no later write of the run starting past it, whether the file header names a
 /// checkpoint at or past it, and the numbers of the write-outs its process submitted after it.
 #[derive(Clone, Debug)]
-pub struct LostLog {
+pub(super) struct LostLog {
     pub lsn: u64,
     pub tail: bool,
     pub named: bool,
@@ -166,7 +166,7 @@ impl Facts<'_> {
 
 /// Returns whether the engine's code frees pages of `kind`: the pages of relations and of the
 /// large-value store, and the commit log's when it is truncated.
-pub fn freed(kind: Kind) -> bool {
+pub(super) fn freed(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::Heap
@@ -188,7 +188,7 @@ fn relational(kind: Kind) -> bool {
 }
 
 /// A row of the stated table.
-pub type Row = (Class, Held, Phase);
+pub(super) type Row = (Class, Held, Phase);
 
 /// What the stated table says of one damaged page.
 #[derive(Default)]
@@ -332,7 +332,7 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     ledger::continues(&case.ran.files, w.pid, copy, w.lsn)
 }
 
-pub fn is_lost(fault: Fault) -> bool {
+pub(super) fn is_lost(fault: Fault) -> bool {
     matches!(
         fault,
         Fault::LostEarlier | Fault::LostCurrent | Fault::Recycled
@@ -657,7 +657,7 @@ fn database_cause(f: &Facts<'_>) -> &'static str {
     }
 }
 
-pub fn judge(case: &Case<'_>) -> Verdicts {
+pub(super) fn judge(case: &Case<'_>) -> Verdicts {
     let f = facts(case);
     let o = case.observed;
     let mut out = Vec::new();

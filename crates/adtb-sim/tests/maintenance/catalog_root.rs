@@ -5,7 +5,7 @@ use adtb_sim::SimRuntime;
 
 /// Returns what the catalog root of `db` reads as changing, as the catalog probe prints it:
 /// `change Reindexing` while rebuilds of indexes are under way, `change None` with none.
-pub fn changing(db: &Database<SimRuntime>) -> String {
+pub(crate) fn changing(db: &Database<SimRuntime>) -> String {
     let lines = db.testing().catalog(false).unwrap();
     lines
         .into_iter()

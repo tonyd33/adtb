@@ -15,6 +15,13 @@ use crate::mvcc::StopsEarly;
 
 /// What a query's reads see and record: the visibility of versions at its snapshot, and the
 /// SIREAD locks its transaction takes.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub trait Reads: Send + Sync {
     /// Returns whether the version on page `at` of heap `heap` written by `writers` is visible
     /// at the reader's snapshot. Record that what the reader saw depends on the writer the read

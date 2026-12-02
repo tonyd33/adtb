@@ -3,7 +3,7 @@ use super::value::Val;
 
 /// The values of one variable over the rows of a frame.
 #[derive(Clone, Debug, Default)]
-pub enum Col {
+pub(super) enum Col {
     #[default]
     Unset,
     /// The same value at every row.
@@ -22,7 +22,7 @@ pub struct Frame {
 }
 
 /// Row positions of a frame, ascending.
-pub type Sel = Vec<u32>;
+pub(super) type Sel = Vec<u32>;
 
 impl Frame {
     /// Returns a frame of one row with no variable bound.

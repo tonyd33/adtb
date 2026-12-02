@@ -41,7 +41,7 @@ pub use observe::Laid;
 type Decoded = (Vec<Value>, Vec<Pointer>);
 
 /// A conversion of a row of the previous format into a row of this one.
-pub type Upgrade = Box<dyn Fn(Vec<Value>) -> Vec<Value> + Send + Sync>;
+pub(super) type Upgrade = Box<dyn Fn(Vec<Value>) -> Vec<Value> + Send + Sync>;
 
 struct Format {
     layout: Layout,
@@ -177,7 +177,7 @@ pub struct Pruned {
 }
 
 /// Returns the fate of a version from its writers, for pruning.
-pub type Judge<'a> = dyn FnMut(&Writers) -> Result<Fate, StatusError> + 'a;
+pub(super) type Judge<'a> = dyn FnMut(&Writers) -> Result<Fate, StatusError> + 'a;
 
 /// What converting a page to the newest format made of it.
 #[derive(Debug, Default)]

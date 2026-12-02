@@ -15,7 +15,7 @@ use super::{Broken, Error, Rot};
 
 /// A direct reference field of a constructor.
 #[derive(Clone, Debug)]
-pub struct RefField {
+pub(super) struct RefField {
     pub name: String,
     /// Its position in a row of the constructor.
     pub at: usize,
@@ -32,7 +32,7 @@ pub struct RefField {
 
 /// A constructor of a relation variable's sum.
 #[derive(Debug)]
-pub struct Ctor {
+pub(super) struct Ctor {
     pub name: String,
     pub heap: HeapId,
     pub convs: Vec<Conv>,
@@ -44,7 +44,7 @@ pub struct Ctor {
 
 /// An index of the catalog over a relation variable.
 #[derive(Debug)]
-pub struct Indexed {
+pub(super) struct Indexed {
     pub desc: IndexDesc,
     pub clause: String,
     pub keys: IndexKeys,
@@ -54,7 +54,7 @@ pub struct Indexed {
 
 /// A declared unique of a relation variable.
 #[derive(Debug)]
-pub struct Unique {
+pub(super) struct Unique {
     /// Its position among the relation's declared indexes.
     pub pos: usize,
     pub scope: Vec<u32>,
@@ -65,7 +65,7 @@ pub struct Unique {
 
 /// What the engine derives from one relation variable's declaration.
 #[derive(Debug)]
-pub struct Rel {
+pub(super) struct Rel {
     pub id: RelId,
     /// The name qualified by its module, as constraint names give it.
     pub qualified: String,
@@ -81,21 +81,21 @@ pub struct Rel {
     pub uniques: Vec<Unique>,
 }
 
-pub type Rels = BTreeMap<RelId, Rel>;
+pub(super) type Rels = BTreeMap<RelId, Rel>;
 
 impl Rel {
-    pub fn all_ctors(&self) -> Vec<u32> {
+    pub(super) fn all_ctors(&self) -> Vec<u32> {
         (0..self.ctors.len() as u32).collect()
     }
 
     /// Returns the position of each field of a row of constructor `c` that an index of the
     /// relation reads, which an update leaves unchanged for its version to be heap-only.
-    pub fn heap_only_fields(&self, c: u32) -> &[usize] {
+    pub(super) fn heap_only_fields(&self, c: u32) -> &[usize] {
         &self.ctors[c as usize].indexed
     }
 
     /// Returns the heap of each constructor position of `ctors`, by position.
-    pub fn routes(&self, ctors: impl IntoIterator<Item = u32>) -> Routes {
+    pub(super) fn routes(&self, ctors: impl IntoIterator<Item = u32>) -> Routes {
         ctors
             .into_iter()
             .map(|c| (c, self.ctors[c as usize].heap))
@@ -139,7 +139,7 @@ fn qualified(schema: &Schema, rel: RelId) -> String {
 
 /// Returns what the engine derives from every relation variable `catalog` describes, whose
 /// declared indexes are `specs`, by index id.
-pub fn rels(
+pub(super) fn rels(
     schema: &Committed,
     normal: &NormalProgram,
     catalog: &Catalog,

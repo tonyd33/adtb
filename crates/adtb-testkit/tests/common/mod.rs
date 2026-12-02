@@ -1,6 +1,6 @@
 use adtb_testkit::isolation::{Anomaly, Txn};
 
-pub fn kind(a: &Anomaly) -> &'static str {
+pub(crate) fn kind(a: &Anomaly) -> &'static str {
     match a {
         Anomaly::G0 { .. } => "G0",
         Anomaly::G1a { .. } => "G1a",
@@ -15,7 +15,7 @@ pub fn kind(a: &Anomaly) -> &'static str {
     }
 }
 
-pub fn kinds(history: &[Txn]) -> Vec<&'static str> {
+pub(crate) fn kinds(history: &[Txn]) -> Vec<&'static str> {
     adtb_testkit::isolation::check(history)
         .expect("well formed")
         .iter()

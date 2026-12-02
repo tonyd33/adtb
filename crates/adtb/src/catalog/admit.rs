@@ -25,20 +25,20 @@ use super::{
 /// Rows of constructor relations, each within the row and value limits of its heap and the key
 /// limit of every index over its constructor. Only this module builds one.
 #[derive(Debug)]
-pub struct Admitted(Data);
+pub(super) struct Admitted(Data);
 
 impl Admitted {
-    pub fn rows(&self) -> &Data {
+    pub(super) fn rows(&self) -> &Data {
         &self.0
     }
 }
 
 /// Rows of the roots heap, each within its row and value limits. Only this module builds one.
 #[derive(Debug)]
-pub struct RootsAdmitted(Vec<Vec<Value>>);
+pub(super) struct RootsAdmitted(Vec<Vec<Value>>);
 
 impl RootsAdmitted {
-    pub fn rows(&self) -> &[Vec<Value>] {
+    pub(super) fn rows(&self) -> &[Vec<Value>] {
         &self.0
     }
 }
@@ -46,7 +46,7 @@ impl RootsAdmitted {
 /// Admit `rows` to the row and value limits of the roots heap `roots`.
 ///
 /// Fail with [`Error::Refused`] naming each row past one.
-pub fn admit_roots(
+pub(super) fn admit_roots(
     roots: &Heap,
     rows: impl IntoIterator<Item = RootsRow>,
 ) -> Result<RootsAdmitted, Error> {
@@ -75,7 +75,7 @@ pub fn admit_roots(
 }
 
 /// The indexes a migration's result keeps, keyed as its build creates them.
-pub struct Indexing<'a> {
+pub(super) struct Indexing<'a> {
     held: &'a Schema,
     keys: OrderKeys,
     fresh: OrderKeys,
@@ -87,7 +87,7 @@ pub struct Indexing<'a> {
 impl<'a> Indexing<'a> {
     /// Returns the indexes of `next` built over `catalog`, held to the enforced version of
     /// `readers` and kept for its pending drops.
-    pub fn new(
+    pub(super) fn new(
         catalog: &Catalog,
         next: &'a Checked,
         readers: &'a Readers,
@@ -118,33 +118,33 @@ impl<'a> Indexing<'a> {
     }
 
     /// Returns the schema the indexes are declared in.
-    pub fn held(&self) -> &'a Schema {
+    pub(super) fn held(&self) -> &'a Schema {
         self.held
     }
 
     /// Returns the order keys of the result: the catalog's, then the fresh ones.
-    pub fn keys(&self) -> &OrderKeys {
+    pub(super) fn keys(&self) -> &OrderKeys {
         &self.keys
     }
 
     /// Returns the order keys the result adds.
-    pub fn fresh(&self) -> &OrderKeys {
+    pub(super) fn fresh(&self) -> &OrderKeys {
         &self.fresh
     }
 
-    pub fn normal(&self) -> Option<&NormalProgram> {
+    pub(super) fn normal(&self) -> Option<&NormalProgram> {
         self.normal.as_ref()
     }
 
-    pub fn specs(&self) -> &BTreeMap<CatIndexId, IndexSpec> {
+    pub(super) fn specs(&self) -> &BTreeMap<CatIndexId, IndexSpec> {
         &self.specs
     }
 
-    pub fn keyed(&self, id: CatIndexId) -> &Arc<IndexKeys> {
+    pub(super) fn keyed(&self, id: CatIndexId) -> &Arc<IndexKeys> {
         &self.keyed[&id]
     }
 
-    pub fn key_schema(&self, spec: &IndexSpec) -> Result<KeySchema, Error> {
+    pub(super) fn key_schema(&self, spec: &IndexSpec) -> Result<KeySchema, Error> {
         key_schema(self.held, self.normal(), &self.keys, spec)
     }
 }
@@ -155,7 +155,7 @@ impl<'a> Indexing<'a> {
 /// Fail with [`Error::Refused`] naming each constructor relation whose smallest row passes the row
 /// limit, each that `data` gives a row past the row limit or a field past the value limit, and
 /// each index that `data` gives a row whose key passes the key limit, each with its first such row.
-pub fn admit<R: Runtime>(
+pub(super) fn admit<R: Runtime>(
     pager: &Pager<R>,
     schema: &Schema,
     rewritten: &BTreeSet<CatRelId>,

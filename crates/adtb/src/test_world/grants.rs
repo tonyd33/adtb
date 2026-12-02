@@ -12,7 +12,7 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 
 /// Returns relation `catalog::name` of `schema`.
-pub fn relation(schema: &Schema, name: &str) -> RelId {
+pub(crate) fn relation(schema: &Schema, name: &str) -> RelId {
     let m = schema.module_named("catalog").expect("the catalog module");
     match schema.module(m).values.get(name) {
         Some(&ValueDef::Relation(r)) => r,
@@ -21,7 +21,7 @@ pub fn relation(schema: &Schema, name: &str) -> RelId {
 }
 
 /// Returns relation `catalog::name` of `schema` and its one constructor `ctor`.
-pub fn catalog_relation(schema: &Schema, name: &str, ctor: &str) -> (RelId, u32) {
+pub(crate) fn catalog_relation(schema: &Schema, name: &str, ctor: &str) -> (RelId, u32) {
     let r = relation(schema, name);
     let c = schema
         .ty(schema.relation(r).elem_def)
@@ -31,7 +31,7 @@ pub fn catalog_relation(schema: &Schema, name: &str, ctor: &str) -> (RelId, u32)
 }
 
 /// Insert the row of constructor `ctor` of `catalog::name` holding `fields`, durably.
-pub fn deploy_fields<R: Runtime>(
+pub(crate) fn deploy_fields<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
@@ -66,7 +66,7 @@ fn deploy<R: Runtime>(
 }
 
 /// Insert role `name` with id `id` into `catalog::roles`, durably.
-pub fn create_role<R: Runtime>(
+pub(crate) fn create_role<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
@@ -90,7 +90,7 @@ pub fn create_role<R: Runtime>(
 
 /// Insert a `Deployment` grant of capability `privilege` to `grantee` with id `id` into
 /// `catalog::grants`, durably.
-pub fn deployment_grant<R: Runtime>(
+pub(crate) fn deployment_grant<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,
@@ -116,7 +116,7 @@ pub fn deployment_grant<R: Runtime>(
 
 /// What a `Deployment` row of `catalog::grants` holds besides its id.
 #[derive(Clone, Copy, Debug)]
-pub struct DeploymentRow<'a> {
+pub(crate) struct DeploymentRow<'a> {
     pub grantee: &'a str,
     pub grantor: &'a str,
     pub privilege: &'a str,
@@ -126,7 +126,7 @@ pub struct DeploymentRow<'a> {
 }
 
 /// Insert `row` with id `id` into `catalog::grants`, durably.
-pub fn deployment_row<R: Runtime>(
+pub(crate) fn deployment_row<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
     txns: &Transactions<R>,

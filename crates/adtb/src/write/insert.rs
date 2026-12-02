@@ -12,7 +12,7 @@ use super::input::{Input, is_temp};
 use super::{Broken, Error, Rejection, TermKind};
 
 /// A record of a source that an insert with `rejects into` rejected.
-pub struct Rejected {
+pub(super) struct Rejected {
     line: i64,
     source: String,
     raw: String,

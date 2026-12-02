@@ -21,14 +21,14 @@ use super::{Broken, Error, Fault};
 
 /// An operand of an instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Opd {
+pub(super) enum Opd {
     Var(u32),
     Reg(u32),
     Lit(u32),
 }
 
 #[derive(Clone, Debug)]
-pub enum Ins {
+pub(super) enum Ins {
     Prim {
         op: Op,
         args: Vec<Opd>,
@@ -128,7 +128,7 @@ pub enum Ins {
 
 /// Instructions, and the operand holding their value once they have run.
 #[derive(Clone, Debug)]
-pub struct Block {
+pub(super) struct Block {
     pub ins: Vec<Ins>,
     pub out: Opd,
 }
@@ -590,7 +590,7 @@ impl Code {
 }
 
 /// The compiler of the scalar expressions of one arena.
-pub struct Compiler<'a> {
+pub(super) struct Compiler<'a> {
     schema: &'a Schema,
     terms: &'a Terms,
     codes: HashMap<Tm, Arc<Code>>,
@@ -617,7 +617,7 @@ impl Emit {
 }
 
 impl<'a> Compiler<'a> {
-    pub fn new(schema: &'a Schema, terms: &'a Terms) -> Compiler<'a> {
+    pub(super) fn new(schema: &'a Schema, terms: &'a Terms) -> Compiler<'a> {
         Compiler {
             schema,
             terms,
@@ -625,16 +625,16 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn schema(&self) -> &'a Schema {
+    pub(super) fn schema(&self) -> &'a Schema {
         self.schema
     }
 
-    pub fn terms(&self) -> &'a Terms {
+    pub(super) fn terms(&self) -> &'a Terms {
         self.terms
     }
 
     /// Returns the code of scalar expression `t`.
-    pub fn code(&mut self, t: Tm) -> Result<Arc<Code>, Error> {
+    pub(super) fn code(&mut self, t: Tm) -> Result<Arc<Code>, Error> {
         if let Some(c) = self.codes.get(&t) {
             return Ok(c.clone());
         }

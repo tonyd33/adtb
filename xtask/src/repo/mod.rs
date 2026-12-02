@@ -10,10 +10,10 @@ mod agents;
 #[cfg(test)]
 mod tests;
 
-pub const STEP: &str = "repo";
+pub(crate) const STEP: &str = "repo";
 
 /// The files git tracks under one checkout, each path relative to its root.
-pub struct Tree {
+pub(crate) struct Tree {
     root: PathBuf,
     files: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
@@ -21,7 +21,7 @@ pub struct Tree {
 
 impl Tree {
     /// Returns the files `git ls-files` lists in the checkout at `root`.
-    pub fn tracked(root: &Path) -> Result<Self, String> {
+    pub(crate) fn tracked(root: &Path) -> Result<Self, String> {
         let listed = step::output(
             STEP,
             Command::new("git")
@@ -103,7 +103,7 @@ fn join(dir: &Path, relative: &str) -> Option<PathBuf> {
 
 /// Fail when a tracked file of the checkout at `root` breaks a rule of the nested `AGENTS.md`
 /// files or of `docs/SUMMARY.md`, printing each break. Reads only the files git tracks.
-pub fn run(root: &Path) -> Result<(), String> {
+pub(crate) fn run(root: &Path) -> Result<(), String> {
     let problems = problems(&Tree::tracked(root)?)?;
     for problem in &problems {
         say(problem)?;

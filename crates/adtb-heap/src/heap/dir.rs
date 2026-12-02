@@ -27,7 +27,7 @@ const HOLE: Pid = Pid(0);
 const HOLE_CATEGORY: u8 = 255;
 
 /// Returns the most entries a directory page of `page_size` bytes holds.
-pub fn max_fanout(page_size: usize) -> u16 {
+pub(crate) fn max_fanout(page_size: usize) -> u16 {
     ((page_size - ENTRIES) / ENTRY).min(usize::from(u16::MAX)) as u16
 }
 
@@ -227,18 +227,18 @@ enum Named {
 }
 
 /// Returns the free space category of a page with `free` bytes free.
-pub fn category(free: usize, page_size: usize) -> u8 {
+pub(super) fn category(free: usize, page_size: usize) -> u8 {
     (free * 256 / page_size).min(255) as u8
 }
 
 /// Returns the free space category of `page`, a page of `page_size` bytes.
-pub fn page_category(page: HeapPage<'_>, page_size: usize) -> u8 {
+pub(super) fn page_category(page: HeapPage<'_>, page_size: usize) -> u8 {
     category(page.free(), page_size)
 }
 
 /// What a write did to a page, which decides its level-0 directory entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fit {
+pub(super) enum Fit {
     /// The page took a version: its entry gets the page's category.
     Took,
     /// The page took a chunk of a large value: its entry gets the page's category and is marked
@@ -253,13 +253,13 @@ pub enum Fit {
 }
 
 /// Returns the least category of a page certain to have `need` bytes free.
-pub fn need_category(need: usize, page_size: usize) -> u16 {
+pub(super) fn need_category(need: usize, page_size: usize) -> u16 {
     (need * 256).div_ceil(page_size).max(1) as u16
 }
 
 /// What [`Space::check`] found.
 #[derive(Debug, Default)]
-pub struct Check {
+pub(super) struct Check {
     /// Each page found wrong, with what is wrong with it.
     pub problems: Vec<(Pid, String)>,
     /// Each position of the space with its page and its entry's category, or `None` for a hole.
@@ -300,7 +300,7 @@ fn digit(position: u64, level: u32, capacity: u64) -> usize {
 /// - The last directory page at a level may be empty.
 /// - A space opened at page 0 has no directory: it holds no page and takes none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Space {
+pub(super) struct Space {
     owner: u32,
     root: Option<Pid>,
 }
@@ -308,7 +308,7 @@ pub struct Space {
 impl Space {
     /// Create an empty space whose directory pages hold `fanout` entries each, and whose root
     /// names the visibility map rooted at `vm`, if any.
-    pub fn create<R: Runtime>(
+    pub(super) fn create<R: Runtime>(
         pager: &Pager<R>,
         owner: u32,
         fanout: u16,
@@ -330,24 +330,24 @@ impl Space {
         })
     }
 
-    pub fn open(owner: u32, root: Pid) -> Space {
+    pub(super) fn open(owner: u32, root: Pid) -> Space {
         Space {
             owner,
             root: (root != HOLE).then_some(root),
         }
     }
 
-    pub fn owner(&self) -> u32 {
+    pub(super) fn owner(&self) -> u32 {
         self.owner
     }
 
     /// Returns the root page of the directory, page 0 for a space with none.
-    pub fn root(&self) -> Pid {
+    pub(super) fn root(&self) -> Pid {
         self.root.unwrap_or(HOLE)
     }
 
     /// Returns whether the space was opened at page 0, with no directory.
-    pub fn is_placeholder(&self) -> bool {
+    pub(super) fn is_placeholder(&self) -> bool {
         self.root.is_none()
     }
 
@@ -370,7 +370,7 @@ impl Space {
 
     /// Returns the root of the visibility map the directory's root names. Refuse the directory's
     /// root as out of shape when it names a page that is not a map page of the space.
-    pub fn vm<'p, R: Runtime>(
+    pub(super) fn vm<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -396,7 +396,7 @@ impl Space {
     /// caller reads it again.
     ///
     /// Preconditions: the space has a directory, and `stage` holds no changed copy of its root.
-    pub fn refuse_root<'p, R: Runtime>(
+    pub(super) fn refuse_root<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -579,7 +579,7 @@ impl Space {
     /// when each entry finds it held.
     ///
     /// Preconditions: the caller holds no page latch.
-    pub fn pages<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
+    pub(super) fn pages<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
         loop {
             let Some(walked) = again(self.walk(pager, |f| self.fail(pager, f)))? else {
                 continue;
@@ -618,7 +618,7 @@ impl Space {
     /// across tries.
     ///
     /// Preconditions: the caller holds no page latch.
-    pub fn refuse_misnamed<R: Runtime>(
+    pub(super) fn refuse_misnamed<R: Runtime>(
         &self,
         pager: &Pager<R>,
         pid: Pid,
@@ -679,7 +679,7 @@ impl Space {
 
     /// Returns the pages of [`Space::all`]. Record as damaged the page naming a directory or map
     /// page out of shape.
-    pub fn owned<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
+    pub(super) fn owned<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
         loop {
             if let Some(pages) = again(self.all(pager, |f| self.fail(pager, f)))? {
                 return Ok(pages);
@@ -689,13 +689,13 @@ impl Space {
 
     /// Returns the pages of [`Space::all`], for a walk mapping damage to its holder. Stop on a
     /// directory or map page out of shape, recording no damage.
-    pub fn held<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Stopped> {
+    pub(super) fn held<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, Stopped> {
         self.all(pager, stopped)
     }
 
     /// Returns what is wrong with the directory, and its level-0 entries in position order, a hole
     /// as `None`.
-    pub fn check<R: Runtime>(&self, pager: &Pager<R>) -> Result<Check, PageError> {
+    pub(super) fn check<R: Runtime>(&self, pager: &Pager<R>) -> Result<Check, PageError> {
         let mut found = Check::default();
         let Some(pid) = self.root else {
             return Ok(found);
@@ -966,7 +966,7 @@ impl Space {
     /// Returns the level-0 directory page holding the entry at `position`, if the path to it has
     /// one.
     #[cfg(test)]
-    pub fn leaf_of<R: Runtime>(
+    pub(crate) fn leaf_of<R: Runtime>(
         &self,
         pager: &Pager<R>,
         position: u32,
@@ -979,7 +979,7 @@ impl Space {
 
     /// Returns whether the entry at `position` names `pid`, read without holding a latch across
     /// pages, while the caller holds latches up to `floor`.
-    pub fn names<R: Runtime>(
+    pub(super) fn names<R: Runtime>(
         &self,
         pager: &Pager<R>,
         position: u32,
@@ -1049,7 +1049,7 @@ impl Space {
     /// full, the holes that end it leave it.
     ///
     /// Precondition: `stage` holds `pid` and no directory page.
-    pub fn vacate<'p, R: Runtime>(
+    pub(super) fn vacate<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -1098,7 +1098,7 @@ impl Space {
     /// pages. An entry that names another page is left alone.
     ///
     /// Precondition: `stage` holds `pid` and no directory page.
-    pub fn reflect<'p, R: Runtime>(
+    pub(super) fn reflect<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -1126,7 +1126,7 @@ impl Space {
     /// that names another page is left alone.
     ///
     /// Precondition: `stage` holds `page` and no directory page.
-    pub fn touch<'p, R: Runtime>(
+    pub(super) fn touch<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
@@ -1213,66 +1213,11 @@ impl Space {
         }
     }
 
-    /// Set each entry above the one at `position` to the greatest category and the touched mark
-    /// of its child, the lowest first, each in an update of its own.
-    fn settle_above<R: Runtime>(&self, pager: &Pager<R>, position: u32) -> Result<(), PageError> {
-        'walk: loop {
-            let Some((path, cap)) = self
-                .path(&mut Stage::new(), pager, position)
-                .map_err(unchanged)?
-            else {
-                return Ok(());
-            };
-            for k in (0..path.len() - 1).rev() {
-                let l = (path.len() - 1 - k) as u32;
-                let i = digit(u64::from(position), l, cap);
-                if !self.repair(pager, (path[k], l), i, path[k + 1])? {
-                    continue 'walk;
-                }
-            }
-            return Ok(());
-        }
-    }
-
-    /// Set every inner entry to the greatest category and the touched mark of its child, the
-    /// deepest first, each in an update of its own.
-    pub fn settle<R: Runtime>(&self, pager: &Pager<R>) -> Result<(), PageError> {
-        let Some(root) = self.root else {
-            return Ok(());
-        };
-        while !self.settle_node(pager, root, None)? {}
-        Ok(())
-    }
-
-    /// Settle the entries below `pid`. Returns false when a page naming one changed under the
-    /// walk, which runs again from the root.
-    fn settle_node<R: Runtime>(
+    /// Returns every page whose entry is touched, with its position, in position order.
+    pub(super) fn touched<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        pid: Pid,
-        parent: Parent,
-    ) -> Result<bool, PageError> {
-        let Some(node) = self
-            .node(&mut Stage::new(), pager, pid, parent)
-            .map_err(unchanged)?
-        else {
-            return Ok(false);
-        };
-        if level(&node) == 0 {
-            return Ok(true);
-        }
-        for i in 0..count(&node) {
-            let child = entry(&node, i).0;
-            if !self.settle_node(pager, child, parent_of(pid, &node))? {
-                return Ok(false);
-            }
-            self.repair(pager, (pid, level(&node)), i, child)?;
-        }
-        Ok(true)
-    }
-
-    /// Returns every page whose entry is touched, with its position, in position order.
-    pub fn touched<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<(u32, Pid)>, PageError> {
+    ) -> Result<Vec<(u32, Pid)>, PageError> {
         loop {
             if let Some(out) = self.touched_once(pager)? {
                 return Ok(out);
@@ -1319,7 +1264,7 @@ impl Space {
 
     /// Returns a page whose entry has category `need` or more as [`Space::find`] does, or else a
     /// new one [`Space::append`] adds. Returns `None` for a space with no directory.
-    pub fn room<R: Runtime>(
+    pub(super) fn room<R: Runtime>(
         &self,
         pager: &Pager<R>,
         need: u16,
@@ -1477,7 +1422,7 @@ struct Change {
 /// The entries above a changed directory entry, to settle once the change is written.
 #[must_use = "a raised or remarked entry leaves the entries above it to settle"]
 #[derive(Debug, Default)]
-pub struct Above {
+pub(super) struct Above {
     at: Option<(Space, u32)>,
 }
 
@@ -1485,7 +1430,7 @@ impl Above {
     /// Settle the entries above the changed one, each in an update of its own.
     ///
     /// Precondition: the change is written.
-    pub fn settle<R: Runtime>(self, pager: &Pager<R>) -> Result<(), PageError> {
+    pub(super) fn settle<R: Runtime>(self, pager: &Pager<R>) -> Result<(), PageError> {
         match self.at {
             Some((space, position)) => space.settle_above(pager, position),
             None => Ok(()),
@@ -1495,6 +1440,8 @@ impl Above {
 
 #[path = "dir_planted.rs"]
 pub(super) mod planted;
+#[path = "dir_settle.rs"]
+mod settle;
 #[cfg(test)]
 #[path = "dir_tests.rs"]
 mod tests;

@@ -15,7 +15,7 @@ use super::{Catalog, Error, ROOTS};
 
 /// Who registered a bundle: an open given it, or a role through the registration command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
+pub(crate) enum Origin {
     Open,
     Command,
 }
@@ -23,7 +23,7 @@ pub enum Origin {
 /// A bundle's successful registration: the id of the role that registered it, how, and the
 /// text of its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mark {
+pub(crate) struct Mark {
     pub role: i64,
     pub origin: Origin,
     pub text: String,
@@ -31,7 +31,7 @@ pub struct Mark {
 
 /// The deployment facts the latest commit holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Deployed {
+pub(crate) struct Deployed {
     /// Whether the file records family owners; a file written before it did has none.
     pub marked: bool,
     /// The id of each family's owner, by family.
@@ -45,7 +45,7 @@ pub struct Deployed {
 
 /// One deployment fact to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fact {
+pub(crate) enum Fact {
     Deployed,
     Family(String, i64),
     Registered(i64, Mark),
@@ -55,7 +55,7 @@ pub enum Fact {
 
 /// The writer of deployment facts into transactions of the write path.
 #[derive(Clone)]
-pub struct Deployment {
+pub(crate) struct Deployment {
     roots: Roots,
 }
 
@@ -67,7 +67,7 @@ impl std::fmt::Debug for Deployment {
 
 impl Deployed {
     /// Hold `facts` as well, once they commit.
-    pub fn record(&mut self, facts: &[Fact]) {
+    pub(crate) fn record(&mut self, facts: &[Fact]) {
         for f in facts {
             match f {
                 Fact::Deployed => self.marked = true,
@@ -90,7 +90,7 @@ impl Deployed {
 
 impl Catalog {
     /// Returns the deployment facts the latest commit holds.
-    pub fn deployed<R: Runtime>(
+    pub(crate) fn deployed<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -102,7 +102,7 @@ impl Catalog {
     }
 
     /// Returns the writer of deployment facts.
-    pub fn deployment(&self) -> Deployment {
+    pub(crate) fn deployment(&self) -> Deployment {
         Deployment {
             roots: self.roots.clone(),
         }
@@ -121,7 +121,7 @@ impl Catalog {
 
 impl Deployment {
     /// Returns the deployment facts the snapshot of `hold` sees.
-    pub fn at<R: Runtime>(
+    pub(crate) fn at<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -155,7 +155,7 @@ impl Deployment {
 
     #[doc(hidden)]
     #[cfg(test)]
-    pub fn roots(&self) -> &crate::heap::Heap {
+    pub(crate) fn roots(&self) -> &crate::heap::Heap {
         self.roots.heap()
     }
 
@@ -164,7 +164,7 @@ impl Deployment {
     ///
     /// Fail with a conflict when another transaction that is running, or that committed after
     /// the snapshot of `w`, wrote the key of one of `facts`.
-    pub fn insert<R: Runtime>(
+    pub(crate) fn insert<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

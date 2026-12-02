@@ -17,7 +17,7 @@ use super::{Broken, Error};
 
 /// How the rows of a relation's constructors are keyed in one index.
 #[derive(Clone, Debug)]
-pub struct IndexKeys {
+pub(crate) struct IndexKeys {
     /// The parts of the key of a row, by constructor position.
     ctors: BTreeMap<u32, Ctor>,
 }
@@ -46,7 +46,7 @@ impl IndexKeys {
     /// - The executor cannot compile an expression element.
     /// - `exec::Error::Internal` if an element is derived and `normal`, the normal program of
     ///   `schema`, is `None` or a path names no field or constructor.
-    pub fn new(
+    pub(crate) fn new(
         schema: &Schema,
         normal: Option<&NormalProgram>,
         rel: RelId,
@@ -95,7 +95,7 @@ impl IndexKeys {
     }
 
     /// Bind the host function bodies of `hosts` to the calls its expression elements make.
-    pub fn set_hosts(&mut self, hosts: &Arc<exec::Hosts>) {
+    pub(crate) fn set_hosts(&mut self, hosts: &Arc<exec::Hosts>) {
         for ctor in self.ctors.values_mut() {
             for part in &mut ctor.parts {
                 if let Part::Expr(scalar) = part {
@@ -112,7 +112,7 @@ impl IndexKeys {
     /// Errors:
     /// - An expression element faults on the row.
     /// - `exec::Error::Corrupt` if the row does not have the shape a path gives it.
-    pub fn key(
+    pub(crate) fn key(
         &self,
         c: u32,
         row: &[Value],
@@ -142,7 +142,7 @@ impl IndexKeys {
     }
 
     /// Returns the positions of the fields of a row of constructor `c` its key reads.
-    pub fn reads(&self, c: u32) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn reads(&self, c: u32) -> impl Iterator<Item = usize> + '_ {
         self.ctors
             .get(&c)
             .into_iter()
@@ -156,7 +156,7 @@ impl IndexKeys {
 /// Errors:
 /// - `exec::Error::Internal` if an element is derived and `normal`, the normal program
 ///   of `schema`, is `None`, or a path names no field or constructor.
-pub fn element_types(
+pub(crate) fn element_types(
     schema: &Schema,
     normal: Option<&NormalProgram>,
     rel: RelId,

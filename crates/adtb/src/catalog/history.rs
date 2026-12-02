@@ -280,7 +280,7 @@ impl Catalog {
     /// Returns the history structures of every relation, bound as the write path reads them,
     /// with the version each migration made and the version whose migration made each heap, as
     /// the latest commit holds them.
-    pub fn retained<R: Runtime>(
+    pub(crate) fn retained<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

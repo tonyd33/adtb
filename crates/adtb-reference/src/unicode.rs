@@ -14,23 +14,23 @@ use icu_locale_core::{LanguageIdentifier, Locale};
 use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_normalization::UnicodeNormalization;
 
-pub fn nfc(t: &str) -> String {
+pub(crate) fn nfc(t: &str) -> String {
     t.nfc().collect()
 }
 
-pub fn lower(t: &str) -> String {
+pub(crate) fn lower(t: &str) -> String {
     nfc(&CaseMapper::new().lowercase_to_string(t, &LanguageIdentifier::UNKNOWN))
 }
 
-pub fn upper(t: &str) -> String {
+pub(crate) fn upper(t: &str) -> String {
     nfc(&CaseMapper::new().uppercase_to_string(t, &LanguageIdentifier::UNKNOWN))
 }
 
-pub fn fold(t: &str) -> String {
+pub(crate) fn fold(t: &str) -> String {
     nfc(&CaseMapper::new().fold_string(t))
 }
 
-pub fn grapheme_len(t: &str) -> usize {
+pub(crate) fn grapheme_len(t: &str) -> usize {
     GraphemeClusterSegmenter::new()
         .segment_str(t)
         .skip(1)

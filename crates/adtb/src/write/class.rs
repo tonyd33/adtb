@@ -5,6 +5,13 @@ use crate::storage::policy::Holder;
 use super::{Broken, By, Error, Rot};
 
 impl Error {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn class(&self) -> Class {
         match self {
             Error::FileChanged(_) => Class::Retry,
@@ -24,6 +31,13 @@ impl Error {
     }
 
     /// Returns the damaged page the failure met, if the failure is one not yet mapped.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn page(&self) -> Option<PageError> {
         match self {
             Error::Exec(exec::Error::Page(p)) => Some(*p),
@@ -33,6 +47,13 @@ impl Error {
 
     /// Returns the owner of the index whose entry names an unused slot, if the failure is one
     /// not yet mapped.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn orphan(&self) -> Option<u32> {
         match self {
             Error::Exec(exec::Error::OrphanEntry(i)) => Some(*i),
@@ -42,6 +63,13 @@ impl Error {
 
     /// Returns the holder of the heap a row its writes keep is absent from, if the failure is
     /// one not yet mapped.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn absent(&self) -> Option<Holder> {
         match self {
             Error::Corrupt(Rot::Catalog(r)) => r.absent_from(),

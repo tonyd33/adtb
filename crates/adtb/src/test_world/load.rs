@@ -18,11 +18,11 @@ use crate::{
 };
 
 /// The data file a test's database lives in.
-pub const FILE: &str = "app.adt";
+pub(crate) const FILE: &str = "app.adt";
 
 /// Returns the options that open the database with `workers` workers, creating it if it does not
 /// exist.
-pub fn options(workers: usize) -> OpenOptions {
+pub(crate) fn options(workers: usize) -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
         workers: Some(workers),
@@ -31,7 +31,7 @@ pub fn options(workers: usize) -> OpenOptions {
 }
 
 /// Open the database in `file` with the schema `log` and `options`.
-pub fn open_in(
+pub(crate) fn open_in(
     rt: &SimRuntime,
     file: &str,
     log: &Log,
@@ -41,7 +41,7 @@ pub fn open_in(
 }
 
 /// Open the database as [`open_in`] does. Panics, naming `file`, when it fails.
-pub fn opened(
+pub(crate) fn opened(
     rt: &SimRuntime,
     file: &str,
     log: &Log,
@@ -52,19 +52,23 @@ pub fn opened(
 
 /// Open the database in [`FILE`] whose first migration adds module `app` with `decls`, creating
 /// it if it does not exist.
-pub fn open(rt: &SimRuntime, decls: &str) -> Database<SimRuntime> {
+pub(crate) fn open(rt: &SimRuntime, decls: &str) -> Database<SimRuntime> {
     open_with(rt, decls, &options(1))
 }
 
 /// Open the database as [`open`] does, with `options`.
-pub fn open_with(rt: &SimRuntime, decls: &str, options: &OpenOptions) -> Database<SimRuntime> {
+pub(crate) fn open_with(
+    rt: &SimRuntime,
+    decls: &str,
+    options: &OpenOptions,
+) -> Database<SimRuntime> {
     let m = migration(decls).expect("the declarations check");
     opened(rt, FILE, &Log::new([m]), options)
 }
 
 /// Load `rows`, the rows of a reference database over `schema`, into `db` by relation name, as
 /// [`adtb_testkit::load::load`] does.
-pub fn committed_noise<R: Runtime>(
+pub(crate) fn committed_noise<R: Runtime>(
     db: &Database<R>,
     schema: &Schema,
     rows: &adtb_reference::Database,
@@ -74,7 +78,7 @@ pub fn committed_noise<R: Runtime>(
 
 /// Begin a transaction over `db`, loaded with `rows` as [`committed_noise`] loads them, as
 /// [`adtb_testkit::load::running`] does. It rolls back when dropped.
-pub fn running_noise<'a, R: Runtime>(
+pub(crate) fn running_noise<'a, R: Runtime>(
     db: &'a Database<R>,
     schema: &Schema,
     rows: &adtb_reference::Database,
@@ -92,7 +96,7 @@ thread_local! {
 ///
 /// Preconditions:
 /// - `options` start no background vacuum, and are the same at each call with `decls` and `rows`.
-pub fn files(
+pub(crate) fn files(
     decls: &str,
     schema: &Schema,
     rows: &adtb_reference::Database,

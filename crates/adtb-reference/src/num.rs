@@ -9,7 +9,7 @@ use crate::big::Big;
 use crate::eval::{Fault, R, internal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rounding {
+pub(crate) enum Rounding {
     HalfEven,
     HalfUp,
     HalfDown,
@@ -21,7 +21,7 @@ pub enum Rounding {
 
 impl Rounding {
     /// Returns the mode of a constructor of the prelude sum `Rounding`.
-    pub fn from_ctor(c: u32) -> R<Rounding> {
+    pub(crate) fn from_ctor(c: u32) -> R<Rounding> {
         Ok(match c {
             ctor::HALF_EVEN => Rounding::HalfEven,
             ctor::HALF_UP => Rounding::HalfUp,
@@ -36,7 +36,7 @@ impl Rounding {
 }
 
 /// Returns `n / d` rounded by `r`, for a nonzero `d`.
-pub fn round_div(n: &Big, d: &Big, r: Rounding) -> Big {
+pub(crate) fn round_div(n: &Big, d: &Big, r: Rounding) -> Big {
     let (q, rem) = n.divrem(d);
     if rem.is_zero() {
         return q;
@@ -59,7 +59,7 @@ pub fn round_div(n: &Big, d: &Big, r: Rounding) -> Big {
 }
 
 /// Returns the unscaled value when it has at most 38 digits.
-pub fn digits38(b: &Big) -> Option<i128> {
+pub(crate) fn digits38(b: &Big) -> Option<i128> {
     if b.abs() < Big::pow10(38) {
         b.to_i128()
     } else {
@@ -71,7 +71,7 @@ fn scaled(a: i128, from: u8, to: u8) -> Big {
     Big::from_i128(a).mul(&Big::pow10(u32::from(to - from)))
 }
 
-pub fn dec_add(a: i128, s: u8, b: i128, t: u8, sub: bool) -> Result<(i128, u8), Fault> {
+pub(crate) fn dec_add(a: i128, s: u8, b: i128, t: u8, sub: bool) -> Result<(i128, u8), Fault> {
     let u = s.max(t);
     let (x, y) = (scaled(a, s, u), scaled(b, t, u));
     let r = if sub { x.sub(&y) } else { x.add(&y) };
@@ -80,7 +80,7 @@ pub fn dec_add(a: i128, s: u8, b: i128, t: u8, sub: bool) -> Result<(i128, u8), 
         .ok_or(Fault::ArithmeticOverflow)
 }
 
-pub fn dec_mul(a: i128, s: u8, b: i128, t: u8) -> Result<(i128, u8), Fault> {
+pub(crate) fn dec_mul(a: i128, s: u8, b: i128, t: u8) -> Result<(i128, u8), Fault> {
     let r = Big::from_i128(a).mul(&Big::from_i128(b));
     digits38(&r)
         .map(|v| (v, s + t))
@@ -88,7 +88,7 @@ pub fn dec_mul(a: i128, s: u8, b: i128, t: u8) -> Result<(i128, u8), Fault> {
 }
 
 /// `a / b` rounded to scale `u`.
-pub fn dec_div(a: i128, s: u8, b: i128, t: u8, u: u8, r: Rounding) -> Result<i128, Fault> {
+pub(crate) fn dec_div(a: i128, s: u8, b: i128, t: u8, u: u8, r: Rounding) -> Result<i128, Fault> {
     if b == 0 {
         return Err(Fault::DivisionByZero);
     }
@@ -98,16 +98,16 @@ pub fn dec_div(a: i128, s: u8, b: i128, t: u8, u: u8, r: Rounding) -> Result<i12
 }
 
 /// `a` at scale `s` rounded to scale `u <= s`.
-pub fn dec_round(a: i128, s: u8, u: u8, r: Rounding) -> Big {
+pub(crate) fn dec_round(a: i128, s: u8, u: u8, r: Rounding) -> Big {
     round_div(&Big::from_i128(a), &Big::pow10(u32::from(s - u)), r)
 }
 
-pub fn dec_rescale(a: i128, s: u8, u: u8) -> Result<i128, Fault> {
+pub(crate) fn dec_rescale(a: i128, s: u8, u: u8) -> Result<i128, Fault> {
     digits38(&scaled(a, s, u)).ok_or(Fault::ArithmeticOverflow)
 }
 
 /// Returns the exact value of `f` times `10^s`, rounded to an integer by `r`.
-pub fn float_scaled(f: f64, s: u8, r: Rounding) -> Result<Big, Fault> {
+pub(crate) fn float_scaled(f: f64, s: u8, r: Rounding) -> Result<Big, Fault> {
     if !f.is_finite() {
         return Err(Fault::NotFinite);
     }
@@ -133,7 +133,7 @@ pub fn float_scaled(f: f64, s: u8, r: Rounding) -> Result<Big, Fault> {
 }
 
 /// Returns `v` when it lies in the range of integer type `b`.
-pub fn in_range(v: i128, b: Base) -> Option<i64> {
+pub(crate) fn in_range(v: i128, b: Base) -> Option<i64> {
     let (lo, hi) = b.int_range()?;
     (i128::from(lo) <= v && v <= i128::from(hi)).then_some(v as i64)
 }

@@ -151,7 +151,7 @@ impl Builder<'_> {
         }
     }
 
-    pub fn resolve_type(
+    pub(super) fn resolve_type(
         &mut self,
         file: FileId,
         scope: &TypeScope,

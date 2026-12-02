@@ -1,12 +1,13 @@
 //! Do calendar arithmetic on dates and periods.
 
-pub use adtb_lang::calendar::{
-    MICROS_PER_DAY, at_day, civil_from_days, date_in_range, days_from_civil, days_in_month,
+pub use adtb_lang::calendar::days_from_civil;
+pub(crate) use adtb_lang::calendar::{
+    MICROS_PER_DAY, at_day, civil_from_days, date_in_range, days_in_month,
 };
 
 /// Returns the date `months` months and then `days` days after `date`; `None` when the month
 /// arithmetic lands on a day the month lacks and `clamp` is false.
-pub fn add_period(date: i64, months: i32, days: i32, clamp: bool) -> Option<i64> {
+pub(crate) fn add_period(date: i64, months: i32, days: i32, clamp: bool) -> Option<i64> {
     let (y, m, d) = civil_from_days(date);
     let total = y * 12 + (i64::from(m) - 1) + i64::from(months);
     let (ny, nm) = (total.div_euclid(12), total.rem_euclid(12) as u32 + 1);

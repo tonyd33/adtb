@@ -18,7 +18,7 @@ pub(super) const ROW_FORMAT: u64 = 2;
 
 /// One field of a kept row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeptField {
+pub(crate) enum KeptField {
     Int(i64),
     Instant(i64),
     Text(String),
@@ -26,7 +26,7 @@ pub enum KeptField {
 
 /// A row of a volatile relation kept in the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptRow {
+pub(crate) struct KeptRow {
     /// The catalog id of the relation.
     pub relation: u64,
     /// What a writer replaces together.
@@ -87,7 +87,7 @@ pub(super) fn decode(mut bytes: &[u8]) -> Option<Vec<KeptField>> {
 impl Catalog {
     /// Returns the page ids of the heap kept rows lie in.
     #[cfg(any(test, feature = "testing"))]
-    pub fn kept_pages<R: Runtime>(
+    pub(crate) fn kept_pages<R: Runtime>(
         &self,
         pager: &Pager<R>,
     ) -> Result<Vec<crate::storage::Pid>, Error> {
@@ -95,7 +95,7 @@ impl Catalog {
     }
 
     /// Returns the kept rows of the latest commit.
-    pub fn kept<R: Runtime>(
+    pub(crate) fn kept<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -131,7 +131,7 @@ impl Catalog {
     ///
     /// Fail with a conflict when another transaction that is running, or that committed after
     /// the snapshot of `w`, wrote a kept row of `relation`.
-    pub fn replace_kept<R: Runtime>(
+    pub(crate) fn replace_kept<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,

@@ -251,7 +251,7 @@ fn span_of(v: &Value) -> R<(&Value, &Value)> {
     clippy::too_many_lines,
     reason = "goes if each family of primitives becomes its own function"
 )]
-pub fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[Ty]) -> R<Value> {
+pub(crate) fn apply(it: &Interpreter, p: Prim, vs: Vec<Value>, ty: &Ty, tys: &[Ty]) -> R<Value> {
     use Value::*;
     let v = &vs;
     match p {

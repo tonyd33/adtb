@@ -12,6 +12,13 @@ const FORMAT: u16 = 0x5351;
 
 /// Why a counter could not be drawn, advanced or stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum CounterError {
     Page(PageError),
     /// The key index a new page's counter starts past fails to read, other than on a page.
@@ -32,7 +39,7 @@ fn room(page_size: usize) -> usize {
 }
 
 /// Returns the refusal of a counter past the `room` its page holds.
-pub fn past_room(room: usize) -> String {
+pub(crate) fn past_room(room: usize) -> String {
     format!(
         "more than {room} generated counters: each takes {COUNTER_LEN} bytes of the one page that holds them"
     )
@@ -68,7 +75,7 @@ fn counters_fault(page: &[u8]) -> Option<Shape> {
 const BLOCK: i64 = 64;
 
 /// The id of the counter of `load` values.
-pub const LOADS: u32 = u32::MAX;
+pub(super) const LOADS: u32 = u32::MAX;
 
 /// A counter's next candidate and the exclusive end of its durable reservation.
 /// The maximum candidate marks exhaustion.
@@ -85,14 +92,14 @@ struct Counter {
 ///
 /// Postcondition: a value is never drawn twice, across any number of crashes.
 #[derive(Debug)]
-pub struct Sequences {
+pub(crate) struct Sequences {
     pid: Pid,
     counters: BTreeMap<u32, Counter>,
 }
 
 impl Sequences {
     /// Allocate an empty page of counters. Returns its page id.
-    pub fn create<R: Runtime>(pager: &Pager<R>) -> Result<Pid, PageError> {
+    pub(crate) fn create<R: Runtime>(pager: &Pager<R>) -> Result<Pid, PageError> {
         let pid = pager.allocate(FORMAT, PageKind::Catalog, 0)?;
         pager.update(&[pid], |p| p[0][HEADER_LEN..HEADER_LEN + 4].fill(0))?;
         pager.flush_log();
@@ -100,7 +107,7 @@ impl Sequences {
     }
 
     /// Returns no counters, for a database that runs no write.
-    pub fn none() -> Sequences {
+    pub(crate) fn none() -> Sequences {
         Sequences {
             pid: Pid(0),
             counters: BTreeMap::new(),
@@ -110,7 +117,7 @@ impl Sequences {
     /// Read the counters of page `pid`. Each counter next draws its reservation's end.
     ///
     /// Refuse `pid`, from then on, if it is not a page of counters.
-    pub fn open<R: Runtime>(pager: &Pager<R>, pid: Pid) -> Result<Sequences, PageError> {
+    pub(crate) fn open<R: Runtime>(pager: &Pager<R>, pid: Pid) -> Result<Sequences, PageError> {
         let page = loop {
             let page = pager.read(pid)?;
             if counters_fault(&page).is_none() {
@@ -140,12 +147,12 @@ impl Sequences {
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub fn root(&self) -> Pid {
+    pub(crate) fn root(&self) -> Pid {
         self.pid
     }
 
     /// Returns the next value of counter `id`, at least `floor`.
-    pub fn draw<R: Runtime>(
+    pub(crate) fn draw<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         id: u32,
@@ -163,7 +170,7 @@ impl Sequences {
 
     /// Advance counter `id` past `held`, durably.
     /// Keep the maximum bound as exhaustion for a maximum explicit key.
-    pub fn advance<R: Runtime>(
+    pub(crate) fn advance<R: Runtime>(
         &mut self,
         pager: &Pager<R>,
         id: u32,
@@ -176,7 +183,7 @@ impl Sequences {
     }
 
     /// Returns the value counter `id` draws next with no floor.
-    pub fn peek(&self, id: u32) -> i64 {
+    pub(crate) fn peek(&self, id: u32) -> i64 {
         self.counter(id).next
     }
 
@@ -233,7 +240,7 @@ impl Sequences {
 /// Allocate a page of counters starting each relation of `schema` whose single key is generated
 /// by `sequence` past the largest key its key index `key(r)` holds, and skip a relation for
 /// which `key` returns `None`. Returns its page id.
-pub fn counter_page<'i, R: Runtime>(
+pub(crate) fn counter_page<'i, R: Runtime>(
     pager: &Pager<R>,
     schema: &Schema,
     key: impl Fn(RelId) -> Option<&'i Index>,

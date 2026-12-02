@@ -2,15 +2,15 @@
 //! mark table.
 
 use adtb::testing::{Holder, Quarantine};
-pub use adtb_testkit::marks::{Class, Held, PHASES, Phase, Stated};
+pub(super) use adtb_testkit::marks::{Class, Held, PHASES, Phase, Stated};
 
 /// A page's holder, with the heap or index it names for a relation's page.
-pub type Holding = (Held, Option<Quarantine>);
+pub(super) type Holding = (Held, Option<Quarantine>);
 
 /// Returns the holding of an object whose holder the testing surface answers as `holder`.
 ///
 /// Precondition: `holder` is a structure's, not `Log`, which names no object.
-pub fn holding(holder: Holder) -> Holding {
+pub(super) fn holding(holder: Holder) -> Holding {
     match holder {
         Holder::Relation {
             object,
@@ -40,14 +40,14 @@ pub fn holding(holder: Holder) -> Holding {
 /// Returns what damage of `class` to a page of `held` marks when mapped during `phase`.
 ///
 /// Panic when the table states no mark for it.
-pub fn stated(class: Class, held: Held, phase: Phase) -> Stated {
+pub(super) fn stated(class: Class, held: Held, phase: Phase) -> Stated {
     adtb_testkit::marks::stated(class, held, phase)
         .unwrap_or_else(|| panic!("the mark table states no row for {class:?} {held:?} {phase:?}"))
 }
 
 /// Returns the mark the file keeps for damage of `class` to a page of `holding` mapped during
 /// `phase`.
-pub fn durable(class: Class, holding: Holding, phase: Phase) -> Option<Quarantine> {
+pub(super) fn durable(class: Class, holding: Holding, phase: Phase) -> Option<Quarantine> {
     match stated(class, holding.0, phase) {
         Stated::Own => Some(
             holding

@@ -10,13 +10,13 @@ use super::page::blank;
 use super::record::{Malformed, Record};
 use super::{Lsn, Pid};
 
-pub const BLOCK_HEADER: usize = 56;
+pub(super) const BLOCK_HEADER: usize = 56;
 
 const CHECKSUM: usize = 32;
 const FILE_ID: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockHeader {
+pub(super) struct BlockHeader {
     pub lsn: Lsn,
     pub seq: u64,
     pub count: u32,
@@ -32,7 +32,7 @@ fn payload(block: usize) -> usize {
 }
 
 /// Returns the LSN of byte `k` of the records of a batch whose first block is at `start`.
-pub fn data_lsn(start: Lsn, k: usize, block: usize) -> Lsn {
+pub(super) fn data_lsn(start: Lsn, k: usize, block: usize) -> Lsn {
     let p = payload(block);
     Lsn(start.0 + ((k / p) * block + BLOCK_HEADER + k % p) as u64)
 }
@@ -41,7 +41,7 @@ pub fn data_lsn(start: Lsn, k: usize, block: usize) -> Lsn {
 ///
 /// Panics:
 /// - `data` is empty.
-pub fn frame(
+pub(super) fn frame(
     start: Lsn,
     seq: u64,
     epoch: u64,
@@ -70,14 +70,14 @@ pub fn frame(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum BlockState<'a> {
+pub(super) enum BlockState<'a> {
     Zero,
     Valid(BlockHeader, &'a [u8]),
     /// Neither zero nor a block that verifies at this position.
     Invalid,
 }
 
-pub fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
+pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
     let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
     let u64_at = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
     if u32_at(CHECKSUM) != crc32c_skipping(None, b, CHECKSUM) {
@@ -107,6 +107,13 @@ pub fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
 }
 
 /// Where a log image reads its blocks from.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub trait LogSource {
     /// Returns the block at `at` of the segment starting at `base`, `block` bytes.
     fn block(&mut self, base: u64, at: Lsn, block: usize) -> Slot;
@@ -124,6 +131,13 @@ pub(crate) fn blank_prefix(bytes: &[u8], block: usize) -> u64 {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Slot {
     Missing,
     Unreadable,
@@ -163,6 +177,13 @@ impl LogSource for InMemory {
 
 /// The log's segments, read block by block from a source.
 #[derive(Debug)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct LogImage<S> {
     pub block: usize,
     pub segment: u64,
@@ -187,6 +208,13 @@ impl LogImage<InMemory> {
 }
 
 impl<S: LogSource> LogImage<S> {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn slot(&mut self, at: Lsn) -> Slot {
         let base = at.0 - at.0 % self.segment;
         if self.bases.binary_search(&base).is_err() {
@@ -196,6 +224,13 @@ impl<S: LogSource> LogImage<S> {
     }
 
     /// Returns what [`LogSource::blank_run`] returns at `at`: 0 in a segment not present.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn blank_run(&mut self, at: Lsn) -> u64 {
         let base = at.0 - at.0 % self.segment;
         if self.bases.binary_search(&base).is_err() {
@@ -205,6 +240,13 @@ impl<S: LogSource> LogImage<S> {
     }
 
     /// Returns the first LSN of every block at or after `from`, in every segment present.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn blocks_from(&self, from: Lsn) -> impl Iterator<Item = Lsn> + use<S> {
         let (block, segment) = (self.block, self.segment);
         self.bases.clone().into_iter().flat_map(move |base| {
@@ -213,6 +255,13 @@ impl<S: LogSource> LogImage<S> {
         })
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn first(&self) -> Option<Lsn> {
         self.bases.first().map(|&b| Lsn(b))
     }
@@ -220,6 +269,13 @@ impl<S: LogSource> LogImage<S> {
     /// Returns the finding of a log that cannot be read from `at`: `Foreign` at the block at `at`
     /// when it is a valid block another file's log wrote, or else at the first such first block
     /// of a segment present; `Damaged` at `at` when there is none.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn unread_at(&mut self, at: Lsn) -> LogFinding {
         let block = Lsn(at.0 - at.0 % self.block as u64);
         let bases: Vec<Lsn> = self.bases.iter().map(|&b| Lsn(b)).collect();
@@ -249,6 +305,13 @@ impl<S: LogSource> LogImage<S> {
     }
 
     /// Returns the first LSN of the batch holding the block at `at`, if that block verifies.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn batch_start(&mut self, at: Lsn) -> Option<Lsn> {
         let block = Lsn(at.0 - at.0 % self.block as u64);
         match self.slot(block) {
@@ -264,6 +327,13 @@ impl<S: LogSource> LogImage<S> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Batch {
     pub start: Lsn,
     pub seq: u64,
@@ -273,11 +343,25 @@ pub struct Batch {
 }
 
 impl Batch {
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn end(&self, block: usize) -> Lsn {
         Lsn(self.start.0 + u64::from(self.blocks) * block as u64)
     }
 
     /// Returns the page of each page record of the batch with the record's LSN.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn pages(&self, block: usize) -> Result<Vec<(Lsn, Pid)>, Malformed> {
         let mut out = Vec::new();
         let mut k = 0;
@@ -290,6 +374,13 @@ impl Batch {
     }
 
     /// Returns each record of the batch with its LSN.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn records(&self, block: usize) -> Result<Vec<(Lsn, Record)>, Malformed> {
         let mut out = Vec::new();
         let mut k = 0;
@@ -332,7 +423,7 @@ pub struct LogFinding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub(super) enum Mode {
     /// Stop at the first batch not accepted; a gap after it is fatal.
     Recovery,
     /// Report a gap and continue at the next batch found after it.
@@ -340,7 +431,7 @@ pub enum Mode {
 }
 
 #[derive(Debug)]
-pub struct Scan {
+pub(super) struct Scan {
     /// The first LSN of the first batch accepted, if any.
     pub first: Option<Lsn>,
     /// The number of batches accepted.
@@ -356,6 +447,13 @@ pub struct Scan {
 }
 
 /// Returns the batch whose first block is at `start`, if it is whole and verifies.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn batch_at<S: LogSource>(img: &mut LogImage<S>, start: Lsn) -> Option<Batch> {
     accept(img, start, None).ok()
 }
@@ -424,7 +522,7 @@ fn accept<S: LogSource>(
 ///
 /// Each accepted batch goes to `visit` as it is read, with whether it is the first after a gap,
 /// so the scan holds one batch at a time.
-pub fn scan<S: LogSource>(
+pub(super) fn scan<S: LogSource>(
     img: &mut LogImage<S>,
     from: Lsn,
     mode: Mode,
@@ -580,7 +678,7 @@ pub struct Resolutions {
 ///
 /// Fail with the first block before `end` the device cannot read, or else with the LSN of the
 /// first damage before `end`: a batch that does not decode, or a block missing.
-pub fn resolutions_from<S: LogSource>(
+pub(super) fn resolutions_from<S: LogSource>(
     img: &mut LogImage<S>,
     since: Lsn,
     end: Lsn,

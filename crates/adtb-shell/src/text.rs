@@ -6,7 +6,7 @@ use adtb_lang::parse::{Options, parse_adhoc};
 
 /// Whether the lines read so far form a text to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
+pub(crate) enum Shape {
     /// No token: blank lines and comments only.
     Empty,
     /// The text parses, or fails before its end.
@@ -19,7 +19,7 @@ pub enum Shape {
 }
 
 /// Returns the shape of `text` as the ad hoc parser sees it.
-pub fn shape(text: &str) -> Shape {
+pub(crate) fn shape(text: &str) -> Shape {
     if lex(text).0.iter().all(|t| t.tok == Tok::Eof) {
         return Shape::Empty;
     }

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use adtb_testkit::isolation::{Aborted, Database};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     /// Commit only when nothing committed a write since the transaction began.
     Optimistic,
     /// Snapshot reads; commit only when no key the transaction appended to took a commit since
@@ -16,7 +16,7 @@ pub enum Mode {
 
 /// An in-memory database of lists with one isolation level.
 #[derive(Debug)]
-pub struct Memory {
+pub(crate) struct Memory {
     mode: Mode,
     committed: BTreeMap<i64, Vec<i64>>,
     live: BTreeMap<i64, Vec<(i64, u64)>>,
@@ -26,7 +26,7 @@ pub struct Memory {
 }
 
 #[derive(Debug)]
-pub struct MemoryTxn {
+pub(crate) struct MemoryTxn {
     id: u64,
     began: u64,
     snapshot: BTreeMap<i64, Vec<i64>>,
@@ -34,7 +34,7 @@ pub struct MemoryTxn {
 }
 
 impl Memory {
-    pub fn new(mode: Mode) -> Memory {
+    pub(crate) fn new(mode: Mode) -> Memory {
         Memory {
             mode,
             committed: BTreeMap::new(),

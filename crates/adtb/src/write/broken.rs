@@ -14,6 +14,13 @@ use super::{Error, Rejection};
 
 /// A guarantee of the checker, the planner or the write path that does not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Broken {
     /// Planning an incremental check breaks a guarantee of the checker or the normaliser.
     BoundedPlan(plan::Broken),
@@ -119,6 +126,13 @@ pub enum Broken {
 
 /// A term's kind, equal to another when the kinds are equal, a float constant by its bits.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct TermKind(pub Kind);
 
 impl PartialEq for TermKind {
@@ -166,7 +180,7 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
 }
 
 /// Returns `e` as a person reads it, each quarantined object named by its kind and id.
-pub fn detail(e: &Error) -> String {
+pub(crate) fn detail(e: &Error) -> String {
     detail_naming(e, |o| match o {
         Quarantine::Database => "the database".to_owned(),
         Quarantine::Heap(id) => format!("heap {id}"),

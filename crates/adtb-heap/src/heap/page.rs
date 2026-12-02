@@ -29,6 +29,13 @@ pub(super) fn u64_at(page: &[u8], at: usize) -> u64 {
 
 /// What a slot of a heap page holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Slot {
     Unused,
     /// A version, at the byte range `at` of the page.
@@ -44,7 +51,7 @@ pub enum Slot {
 
 /// How a heap page arranges its versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrangement {
+pub(super) enum Arrangement {
     /// Every slot is `width` bytes at a fixed offset.
     Fixed {
         width: usize,
@@ -53,7 +60,7 @@ pub enum Arrangement {
 }
 
 impl Arrangement {
-    pub fn kind(self) -> PageKind {
+    pub(super) fn kind(self) -> PageKind {
         match self {
             Arrangement::Fixed { .. } => PageKind::HeapFixed,
             Arrangement::Slotted => PageKind::HeapSlotted,
@@ -61,7 +68,7 @@ impl Arrangement {
     }
 
     /// Returns the free bytes a page needs to take a version of `len` bytes.
-    pub fn need(self, len: usize) -> usize {
+    pub(super) fn need(self, len: usize) -> usize {
         match self {
             Arrangement::Fixed { width } => width,
             Arrangement::Slotted => align8(len),
@@ -69,7 +76,7 @@ impl Arrangement {
     }
 
     /// Format the contents of `page` as an empty page at `position` of its heap's directory.
-    pub fn init(self, page: &mut [u8], position: u32) {
+    pub(super) fn init(self, page: &mut [u8], position: u32) {
         match self {
             Arrangement::Fixed { width } => fixed::init(page, width),
             Arrangement::Slotted => slotted::init(page),
@@ -104,12 +111,12 @@ pub(super) struct PageCopy {
 }
 
 impl PageCopy {
-    pub fn of(page: &impl Owned) -> PageCopy {
+    pub(super) fn of(page: &impl Owned) -> PageCopy {
         PageCopy::over(page, page.to_vec())
     }
 
     /// Returns `bytes` as the new contents of `page`.
-    pub fn over(page: &impl Owned, bytes: Vec<u8>) -> PageCopy {
+    pub(super) fn over(page: &impl Owned, bytes: Vec<u8>) -> PageCopy {
         PageCopy {
             owner: page.owner(),
             bytes,
@@ -117,7 +124,11 @@ impl PageCopy {
     }
 
     /// Returns `bytes` as the contents of `pid`, which `new` reserves.
-    pub fn reserved<R: Runtime>(new: &Reservation<'_, R>, pid: Pid, bytes: Vec<u8>) -> PageCopy {
+    pub(super) fn reserved<R: Runtime>(
+        new: &Reservation<'_, R>,
+        pid: Pid,
+        bytes: Vec<u8>,
+    ) -> PageCopy {
         PageCopy {
             owner: new.owner(pid),
             bytes,
@@ -125,16 +136,16 @@ impl PageCopy {
     }
 
     /// Replace the copy's contents by `bytes`.
-    pub fn replace(&mut self, bytes: Vec<u8>) {
+    pub(super) fn replace(&mut self, bytes: Vec<u8>) {
         self.bytes = bytes;
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub fn owned_by(owner: u32, bytes: Vec<u8>) -> PageCopy {
+    pub(super) fn owned_by(owner: u32, bytes: Vec<u8>) -> PageCopy {
         PageCopy { owner, bytes }
     }
 
-    pub fn into_bytes(mut self) -> Vec<u8> {
+    pub(super) fn into_bytes(mut self) -> Vec<u8> {
         storage::set_owner(&mut self.bytes, self.owner);
         self.bytes
     }
@@ -168,24 +179,24 @@ pub(super) struct Kinded<'g> {
 }
 
 impl<'g> Kinded<'g> {
-    pub fn of(page: &'g impl Owned) -> Option<Kinded<'g>> {
+    pub(super) fn of(page: &'g impl Owned) -> Option<Kinded<'g>> {
         has_heap_kind(page).then(|| Kinded {
             bytes: page,
             owner: page.owner(),
         })
     }
 
-    pub fn owner(self) -> u32 {
+    pub(super) fn owner(self) -> u32 {
         self.owner
     }
 
     /// Returns the page's index in its heap's directory.
-    pub fn position(self) -> u32 {
+    pub(super) fn position(self) -> u32 {
         position(self.bytes)
     }
 
     /// Returns what is wrong with the slots of the page.
-    pub fn check(self) -> Vec<String> {
+    pub(super) fn check(self) -> Vec<String> {
         match arrangement(self.bytes) {
             Arrangement::Fixed { .. } => fixed::check(self.bytes),
             Arrangement::Slotted => slotted::check(self.bytes),
@@ -193,7 +204,7 @@ impl<'g> Kinded<'g> {
     }
 
     /// Returns the page as a heap page when its slot table fits the page.
-    pub fn framed(self) -> Option<HeapPage<'g>> {
+    pub(super) fn framed(self) -> Option<HeapPage<'g>> {
         framed(self.bytes).then_some(HeapPage {
             bytes: self.bytes,
             owner: self.owner,
@@ -219,19 +230,19 @@ impl Deref for HeapPage<'_> {
 
 impl<'g> HeapPage<'g> {
     /// Returns `page` as a heap page of any owner.
-    pub fn any(page: &'g impl Owned) -> Option<HeapPage<'g>> {
+    pub(super) fn any(page: &'g impl Owned) -> Option<HeapPage<'g>> {
         Kinded::of(page)?.framed()
     }
 
-    pub fn owner(self) -> u32 {
+    pub(super) fn owner(self) -> u32 {
         self.owner
     }
 
-    pub fn bytes(self) -> &'g [u8] {
+    pub(super) fn bytes(self) -> &'g [u8] {
         self.bytes
     }
 
-    pub fn to_copy(self) -> PageCopy {
+    pub(super) fn to_copy(self) -> PageCopy {
         PageCopy {
             owner: self.owner,
             bytes: self.bytes.to_vec(),
@@ -239,7 +250,7 @@ impl<'g> HeapPage<'g> {
     }
 
     /// Returns what is wrong with the slots of the page.
-    pub fn check(self) -> Vec<String> {
+    pub(super) fn check(self) -> Vec<String> {
         Kinded {
             bytes: self.bytes,
             owner: self.owner,
@@ -247,33 +258,33 @@ impl<'g> HeapPage<'g> {
         .check()
     }
 
-    pub fn arrangement(self) -> Arrangement {
+    pub(super) fn arrangement(self) -> Arrangement {
         arrangement(self.bytes)
     }
 
     /// Returns the page's index in its heap's directory.
-    pub fn position(self) -> u32 {
+    pub(super) fn position(self) -> u32 {
         position(self.bytes)
     }
 
     /// Returns whether the page header's all-visible flag is set.
-    pub fn all_visible(self) -> bool {
+    pub(super) fn all_visible(self) -> bool {
         storage::flags(self.bytes) & ALL_VISIBLE != 0
     }
 
     /// Returns whether no slot of the page holds anything.
-    pub fn is_empty(self) -> bool {
+    pub(super) fn is_empty(self) -> bool {
         (0..self.slot_count()).all(|s| self.get(s) == Slot::Unused)
     }
 
-    pub fn slot_count(self) -> usize {
+    pub(super) fn slot_count(self) -> usize {
         match self.arrangement() {
             Arrangement::Fixed { .. } => fixed::count(self.bytes),
             Arrangement::Slotted => slotted::count(self.bytes),
         }
     }
 
-    pub fn get(self, slot: usize) -> Slot {
+    pub(super) fn get(self, slot: usize) -> Slot {
         match self.arrangement() {
             Arrangement::Fixed { .. } => fixed::get(self.bytes, slot),
             Arrangement::Slotted => slotted::get(self.bytes, slot),
@@ -281,7 +292,7 @@ impl<'g> HeapPage<'g> {
     }
 
     /// Returns the bytes free for new versions.
-    pub fn free(self) -> usize {
+    pub(super) fn free(self) -> usize {
         match self.arrangement() {
             Arrangement::Fixed { .. } => fixed::free(self.bytes),
             Arrangement::Slotted => slotted::free(self.bytes),
@@ -290,7 +301,7 @@ impl<'g> HeapPage<'g> {
 
     /// Returns a copy of the page with its header naming row format `format` and arrangement
     /// `arrangement`, and its contents formatted empty at the page's position.
-    pub fn reformat(self, format: u16, arrangement: Arrangement) -> PageCopy {
+    pub(super) fn reformat(self, format: u16, arrangement: Arrangement) -> PageCopy {
         let mut bytes = self.bytes.to_vec();
         let header = storage::header_edit(
             format,
@@ -316,7 +327,7 @@ pub(super) struct HeapPageMut<'g> {
 
 impl<'g> HeapPageMut<'g> {
     /// Returns `page` as a heap page of any owner, open to change.
-    pub fn any(page: &'g mut PageCopy) -> Option<HeapPageMut<'g>> {
+    pub(super) fn any(page: &'g mut PageCopy) -> Option<HeapPageMut<'g>> {
         let owner = page.owner;
         HeapPage::any(&*page)?;
         Some(HeapPageMut {
@@ -325,7 +336,7 @@ impl<'g> HeapPageMut<'g> {
         })
     }
 
-    pub fn view(&self) -> HeapPage<'_> {
+    pub(super) fn view(&self) -> HeapPage<'_> {
         HeapPage {
             bytes: self.bytes,
             owner: self.owner,
@@ -333,11 +344,11 @@ impl<'g> HeapPageMut<'g> {
     }
 
     /// Returns the bytes `at`, a range of a version [`HeapPage::get`] returned.
-    pub fn version_mut(&mut self, at: Range<usize>) -> &mut [u8] {
+    pub(super) fn version_mut(&mut self, at: Range<usize>) -> &mut [u8] {
         &mut self.bytes[at]
     }
 
-    pub fn set_all_visible(&mut self, on: bool) {
+    pub(super) fn set_all_visible(&mut self, on: bool) {
         let flags = storage::flags(self.bytes);
         let flags = if on {
             flags | ALL_VISIBLE
@@ -347,7 +358,7 @@ impl<'g> HeapPageMut<'g> {
         self.bytes[PAGE_FLAGS..PAGE_FLAGS + 2].copy_from_slice(&flags.to_le_bytes());
     }
 
-    pub fn set_flags(&mut self, slot: usize, flags: Flags) {
+    pub(super) fn set_flags(&mut self, slot: usize, flags: Flags) {
         match self.view().arrangement() {
             Arrangement::Fixed { .. } => fixed::set_flags(self.bytes, slot, flags),
             Arrangement::Slotted => slotted::set_flags(self.bytes, slot, flags),
@@ -355,7 +366,7 @@ impl<'g> HeapPageMut<'g> {
     }
 
     /// Write `version` into a free slot. Returns the slot, or `None` if the page lacks the room.
-    pub fn insert(&mut self, version: &[u8], flags: Flags) -> Option<usize> {
+    pub(super) fn insert(&mut self, version: &[u8], flags: Flags) -> Option<usize> {
         match self.view().arrangement() {
             Arrangement::Fixed { .. } => fixed::insert(self.bytes, version, flags),
             Arrangement::Slotted => slotted::insert(self.bytes, version, flags),
@@ -363,7 +374,7 @@ impl<'g> HeapPageMut<'g> {
     }
 
     /// Move a slotted page's tuples together at its end. A fixed-slot page is left as it is.
-    pub fn compact(&mut self) {
+    pub(super) fn compact(&mut self) {
         if self.view().arrangement() == Arrangement::Slotted {
             slotted::compact(self.bytes);
         }
@@ -372,7 +383,7 @@ impl<'g> HeapPageMut<'g> {
     /// Empty slot `slot`, leaving it unused, dead or a redirect as `content` says.
     ///
     /// Panic if `content` is a version, or a dead slot or redirect on a fixed-slot page.
-    pub fn release(&mut self, slot: usize, content: &Slot) {
+    pub(super) fn release(&mut self, slot: usize, content: &Slot) {
         let page = &mut *self.bytes;
         match (arrangement(page), content) {
             (Arrangement::Fixed { .. }, Slot::Unused) => fixed::release(page, slot),
@@ -389,7 +400,7 @@ impl<'g> HeapPageMut<'g> {
 
     /// Fill the unused slot `slot` with what `content` holds. Returns `false`, changing nothing,
     /// when the page cannot.
-    pub fn put(&mut self, slot: usize, content: &Slot, version: &[u8]) -> bool {
+    pub(super) fn put(&mut self, slot: usize, content: &Slot, version: &[u8]) -> bool {
         let page = &mut *self.bytes;
         match (arrangement(page), content) {
             (Arrangement::Fixed { .. }, Slot::Normal { flags, .. }) => {

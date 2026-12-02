@@ -11,7 +11,7 @@ use super::{Bounds, Database, Error, Leave, Stop, Text, Txn, fresh, input};
 
 /// What [`Database::produce`] made of a query.
 #[derive(Debug)]
-pub enum Produced<R: Runtime> {
+pub(crate) enum Produced<R: Runtime> {
     /// The query's whole value: it forms no set.
     Whole(exec::Val),
     Stream(Production<R>),
@@ -20,7 +20,7 @@ pub enum Produced<R: Runtime> {
 /// A query's elements, produced a unit at a time. Its statement limit counts only the time its
 /// units run.
 #[derive(Debug)]
-pub struct Production<R: Runtime> {
+pub(crate) struct Production<R: Runtime> {
     units: exec::Production<R>,
     rt: R,
     bounds: Bounds,
@@ -33,7 +33,7 @@ pub struct Production<R: Runtime> {
 impl<R: Runtime> Production<R> {
     /// Run the next unit, appending the distinct elements it makes to `out`. Returns whether a
     /// unit is left.
-    pub fn next(&mut self, out: &mut Vec<exec::Val>) -> Result<bool, Error> {
+    pub(crate) fn next(&mut self, out: &mut Vec<exec::Val>) -> Result<bool, Error> {
         let now = self.rt.now();
         self.since = self.since + now.saturating_since(self.paused);
         let stop = Stop::of(&self.bounds, Some(self.since), None);
@@ -49,7 +49,7 @@ impl<R: Runtime> Database<R> {
     /// or is not one query.
     ///
     /// Preconditions: `text` has exactly one item.
-    pub fn produce(
+    pub(crate) fn produce(
         &self,
         _leave: &Leave,
         tx: &Txn,

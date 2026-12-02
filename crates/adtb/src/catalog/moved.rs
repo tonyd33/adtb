@@ -26,7 +26,7 @@ use super::{Broken, Error, layout};
 /// Errors:
 /// - `Error::Refused` naming each map the data refuses.
 /// - `Error::Internal`.
-pub fn moved(
+pub(super) fn moved(
     a: &Schema,
     b: &Schema,
     maps: &[RowMap],

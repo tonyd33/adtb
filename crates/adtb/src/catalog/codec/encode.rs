@@ -20,7 +20,7 @@ use super::{
 
 /// Returns field `name` of `fields`. Fails to compile in a constant when `fields` does not list
 /// `name`.
-pub const fn field(fields: Fields, name: &str) -> Field {
+pub(crate) const fn field(fields: Fields, name: &str) -> Field {
     let mut at = 0;
     while at < fields.len() {
         if same_text(fields[at], name) {
@@ -36,7 +36,11 @@ impl Listed {
     ///
     /// Precondition: `fields` lists each name `declared` holds once and no other; `broken` is the
     /// panic message when it does not.
-    pub fn new(fields: Fields, declared: &[(String, Ty)], broken: impl Fn() -> String) -> Listed {
+    pub(crate) fn new(
+        fields: Fields,
+        declared: &[(String, Ty)],
+        broken: impl Fn() -> String,
+    ) -> Listed {
         let mut want: Vec<&str> = fields.to_vec();
         let mut have: Vec<&str> = declared.iter().map(|(n, _)| n.as_str()).collect();
         want.sort_unstable();
@@ -59,12 +63,12 @@ impl Listed {
         }
     }
 
-    pub fn fields(&self) -> Fields {
+    pub(crate) fn fields(&self) -> Fields {
         self.fields
     }
 
     /// Returns the handle of each field, in the order [`Listed::fields`] lists them.
-    pub fn handles(&self) -> impl Iterator<Item = Field> + use<> {
+    pub(crate) fn handles(&self) -> impl Iterator<Item = Field> + use<> {
         let fields = self.fields;
         (0..fields.len()).map(move |at| Field { fields, at })
     }
@@ -78,12 +82,12 @@ impl Listed {
     }
 
     /// Returns the declared position of field `f`.
-    pub fn position(&self, f: Field) -> usize {
+    pub(crate) fn position(&self, f: Field) -> usize {
         self.positions[self.mine(f)]
     }
 
     /// Returns the declared type of field `f`.
-    pub fn ty(&self, f: Field) -> &Ty {
+    pub(crate) fn ty(&self, f: Field) -> &Ty {
         &self.types[self.mine(f)]
     }
 
@@ -91,7 +95,7 @@ impl Listed {
     /// declared order.
     ///
     /// Precondition: `listed` holds one value for each listed field.
-    pub fn declared<V>(&self, listed: Vec<V>) -> Vec<V> {
+    pub(crate) fn declared<V>(&self, listed: Vec<V>) -> Vec<V> {
         assert_eq!(
             listed.len(),
             self.positions.len(),
@@ -111,7 +115,7 @@ impl Listed {
 /// Returns the value `given` holds for each field of `fields`, in the order `fields` lists them.
 ///
 /// Precondition: `given` gives each field of `fields` once and no field of another list.
-pub fn listed<V>(fields: Fields, given: impl IntoIterator<Item = (Field, V)>) -> Vec<V> {
+pub(crate) fn listed<V>(fields: Fields, given: impl IntoIterator<Item = (Field, V)>) -> Vec<V> {
     let mut slots: Vec<Option<V>> = fields.iter().map(|_| None).collect();
     for (f, v) in given {
         assert!(f.fields == fields, "a row is given fields of its own list");
@@ -130,7 +134,7 @@ pub fn listed<V>(fields: Fields, given: impl IntoIterator<Item = (Field, V)>) ->
 
 /// Returns constructor `id` whose field `fields[n]` holds `kinds[n]`. Fails to compile in a
 /// constant when the two differ in length.
-pub const fn payload(id: CatCtorId, fields: Fields, kinds: &'static [Kind]) -> Payload {
+pub(crate) const fn payload(id: CatCtorId, fields: Fields, kinds: &'static [Kind]) -> Payload {
     assert!(
         fields.len() == kinds.len(),
         "a payload gives each field one kind"
@@ -141,7 +145,7 @@ pub const fn payload(id: CatCtorId, fields: Fields, kinds: &'static [Kind]) -> P
 impl Nested {
     /// Returns the value of constructor `p` holding `given`, each field `p` lists by its handle
     /// once.
-    pub fn of(p: Payload, given: impl IntoIterator<Item = (Field, Nested)>) -> Nested {
+    pub(crate) fn of(p: Payload, given: impl IntoIterator<Item = (Field, Nested)>) -> Nested {
         Nested::Ctor {
             id: p.id,
             fields: p.fields,
@@ -149,12 +153,12 @@ impl Nested {
         }
     }
 
-    pub fn text(t: &str) -> Nested {
+    pub(crate) fn text(t: &str) -> Nested {
         Nested::Scalar(Value::Text(t.to_owned()))
     }
 
     /// Returns the value of `id` as an `I64`.
-    pub fn int(id: u64) -> Nested {
+    pub(crate) fn int(id: u64) -> Nested {
         Nested::Scalar(Value::I64(
             i64::try_from(id).expect("a catalog id fits 63 bits"),
         ))
@@ -267,7 +271,7 @@ impl<T: Decode> Codec<T> {
     /// Preconditions: `schema` declares the relation `T` reads with exactly the constructors and
     /// fields `T::CTORS` lists, fields in any order, and each sum field a constructor lists with
     /// exactly the constructors it lists.
-    pub fn new(schema: &Schema) -> Codec<T> {
+    pub(crate) fn new(schema: &Schema) -> Codec<T> {
         let r = engine_relation(schema, coded::<T>().id());
         let rel = schema.relation(r);
         let name = format!("{}::{}", schema.module(rel.module).name, rel.name);
@@ -326,7 +330,7 @@ impl<T: Decode> Codec<T> {
     ///
     /// Fail with [`Rot::CatalogRow`] when the relation has no constructor `id` or `listed` holds
     /// another count of fields than it.
-    pub fn declared<V>(&self, id: CatCtorId, listed: Vec<V>) -> Result<(u32, Vec<V>), Rot> {
+    pub(crate) fn declared<V>(&self, id: CatCtorId, listed: Vec<V>) -> Result<(u32, Vec<V>), Rot> {
         let Some(at) = self.ctors.iter().position(|s| s.ctor.id == id) else {
             return Err(Rot::CatalogRow {
                 row: self.name.clone(),
@@ -350,7 +354,7 @@ impl<T: Decode> Codec<T> {
     ///
     /// Precondition: the codec lists constructor `id`, and `given` gives each field its [`Ctor`]
     /// lists once and no other.
-    pub fn encode<V>(
+    pub(crate) fn encode<V>(
         &self,
         id: CatCtorId,
         given: impl IntoIterator<Item = (Field, V)>,
@@ -370,7 +374,7 @@ impl<T: Decode> Codec<T> {
     /// Returns the position of constructor `id` in the type of sum field `s`.
     ///
     /// Precondition: a constructor of the codec lists `s`, and `s` lists `id`.
-    pub fn tag(&self, s: Sum, id: CatCtorId) -> u32 {
+    pub(crate) fn tag(&self, s: Sum, id: CatCtorId) -> u32 {
         self.table(s)
             .position(id)
             .unwrap_or_else(|| panic!("sum field `{}` lists {id}", s.field.fields[s.field.at]))
@@ -380,14 +384,14 @@ impl<T: Decode> Codec<T> {
     ///
     /// Precondition: a constructor of the codec lists `s`, and `v` is a value of its type by the
     /// constructors and fields `s` lists at every level.
-    pub fn stored(&self, s: Sum, v: &Nested) -> Value {
+    pub(crate) fn stored(&self, s: Sum, v: &Nested) -> Value {
         self.table(s).stored(v)
     }
 
     /// Returns the stored type of field `f`.
     ///
     /// Precondition: a constructor of the codec lists `f`.
-    pub fn field_type(&self, f: Field) -> &FieldType {
+    pub(crate) fn field_type(&self, f: Field) -> &FieldType {
         let shape = self
             .ctors
             .iter()
@@ -417,7 +421,7 @@ impl<T: Decode> Codec<T> {
     /// Returns `v` with field `f` of its constructor holding `value`.
     ///
     /// Precondition: [`Codec::decode_val`] reads `v`.
-    pub fn with(&self, v: &Val, f: Field, value: Val) -> Val {
+    pub(crate) fn with(&self, v: &Val, f: Field, value: Val) -> Val {
         let Val::Ctor(c, fields) = v else {
             panic!("Codec::with takes a value decode_val reads, a constructor's");
         };
@@ -433,7 +437,7 @@ impl Codec<SettingRow> {
     /// `own` returns for its name.
     ///
     /// Precondition: the relation has a constructor at `c`.
-    pub fn setting<V, E>(
+    pub(crate) fn setting<V, E>(
         &self,
         c: u32,
         id: impl FnOnce(i64) -> V,

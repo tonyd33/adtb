@@ -4,14 +4,14 @@ use jiff::tz::{AmbiguousOffset, TimeZone};
 
 use super::super::Fault;
 
-pub use adtb_lang::calendar::MICROS_PER_DAY;
+pub(super) use adtb_lang::calendar::MICROS_PER_DAY;
 use adtb_lang::calendar::date_in_range;
 
 /// Microseconds in 400 Gregorian years, after which the calendar and its weekdays repeat.
 const CYCLE: i64 = 146_097 * MICROS_PER_DAY;
 
 /// Returns the days since 1970-01-01 of the proleptic Gregorian date `y-m-d`.
-pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -22,7 +22,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// Returns the year, month and day of the date `z` days after 1970-01-01.
-pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub(super) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -35,7 +35,7 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-pub fn days_in_month(y: i64, m: u32) -> u32 {
+pub(super) fn days_in_month(y: i64, m: u32) -> u32 {
     match m {
         2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
         2 => 28,
@@ -66,7 +66,7 @@ fn add_to_date(date: i64, months: i32, days: i32, reject: bool) -> Result<Option
     Ok(Some(out))
 }
 
-pub fn add_period_date(
+pub(super) fn add_period_date(
     date: i32,
     months: i32,
     days: i32,
@@ -76,7 +76,7 @@ pub fn add_period_date(
         .map(|d| i32::try_from(d).expect("a date's day fits an I32")))
 }
 
-pub fn add_period_datetime(
+pub(super) fn add_period_datetime(
     local: i64,
     months: i32,
     days: i32,
@@ -93,12 +93,12 @@ pub fn add_period_datetime(
 }
 
 /// Returns the microseconds of time of day `tod` on day `days`, or `None` outside an `I64`.
-pub fn at_day(days: i64, tod: i64) -> Option<i64> {
+pub(super) fn at_day(days: i64, tod: i64) -> Option<i64> {
     i64::try_from(i128::from(days) * i128::from(MICROS_PER_DAY) + i128::from(tod)).ok()
 }
 
 /// Returns the zone `name` spells exactly.
-pub fn zone(name: &str) -> Result<TimeZone, Fault> {
+pub(super) fn zone(name: &str) -> Result<TimeZone, Fault> {
     crate::key::zone(name).ok_or(Fault::UnknownZone)
 }
 
@@ -170,14 +170,14 @@ fn offsets(zone: &TimeZone, local: i64) -> Offsets {
 }
 
 /// Returns the civil time of instant `i` in `zone`.
-pub fn in_zone(i: i64, zone: &TimeZone) -> Result<i64, Fault> {
+pub(super) fn in_zone(i: i64, zone: &TimeZone) -> Result<i64, Fault> {
     i.checked_add(offset_at(zone, i))
         .ok_or(Fault::ArithmeticOverflow)
 }
 
 /// Returns civil time `local` in `zone`, moved forward past a gap, or `None` in a gap when
 /// `reject`.
-pub fn resolve(local: i64, zone: &TimeZone, reject: bool) -> Result<Option<i64>, Fault> {
+pub(super) fn resolve(local: i64, zone: &TimeZone, reject: bool) -> Result<Option<i64>, Fault> {
     let o = offsets(zone, local);
     if !o.gap {
         to_instant(local, zone)?;
@@ -195,7 +195,7 @@ pub fn resolve(local: i64, zone: &TimeZone, reject: bool) -> Result<Option<i64>,
 
 /// Returns the instant civil time `local` names in `zone`: the earlier of an overlap, and for a
 /// gap the instant of the time moved forward past it.
-pub fn to_instant(local: i64, zone: &TimeZone) -> Result<i64, Fault> {
+pub(super) fn to_instant(local: i64, zone: &TimeZone) -> Result<i64, Fault> {
     local
         .checked_sub(offsets(zone, local).before)
         .ok_or(Fault::ArithmeticOverflow)

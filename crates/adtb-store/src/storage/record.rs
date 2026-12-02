@@ -10,6 +10,13 @@ pub struct Edit {
 
 /// The root of the page LSN map, the least LSN it may have, and the tree's levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct MapRoot {
     pub root: Pid,
     pub lsn: Lsn,
@@ -17,6 +24,13 @@ pub struct MapRoot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Record {
     /// `prev` is the page's LSN before the change.
     Change {
@@ -219,6 +233,13 @@ fn len32(n: usize) -> u32 {
 
 impl Record {
     /// Returns the page the record changes, if it is a page record.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn page(&self) -> Option<(Pid, Lsn)> {
         match self {
             Record::Change { pid, prev, .. } | Record::Image { pid, prev, .. } => {
@@ -228,6 +249,13 @@ impl Record {
         }
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn encode(&self, out: &mut Vec<u8>) {
         let start = out.len();
         out.extend_from_slice(&[0; PREFIX]);
@@ -306,6 +334,13 @@ impl Record {
 
     /// Returns the page of the record at the start of `bytes`, if it is a page record, and the
     /// number of bytes it takes, decoding nothing else.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn page_of(bytes: &[u8]) -> Result<(Option<Pid>, usize), Malformed> {
         let mut r = Reader { bytes };
         let tag = r.take(1)?[0];
@@ -320,6 +355,13 @@ impl Record {
     }
 
     /// Returns the record at the start of `bytes` and the number of bytes it takes.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn decode(bytes: &[u8]) -> Result<(Record, usize), Malformed> {
         let mut r = Reader { bytes };
         let tag = r.take(1)?[0];

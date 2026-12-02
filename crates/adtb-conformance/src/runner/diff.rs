@@ -76,7 +76,7 @@ pub(super) fn summary(report: &Report, color: bool) -> String {
 
 /// Returns `f` as its head, then its values or its rows as a diff of the expected against what it
 /// got.
-pub fn difference(f: &Found, color: bool) -> String {
+pub(super) fn difference(f: &Found, color: bool) -> String {
     let mut out = format!("  {}\n", paint(color, Paint::Cyan, &f.head));
     let (expected, actual) = match (&f.rows, &f.values) {
         (Some((e, a)), _) => (e.clone(), a.clone()),

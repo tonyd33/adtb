@@ -23,6 +23,13 @@ struct Paced {
 
 /// The steps charged since the budget last changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub struct Charged {
     pub steps: u64,
     /// The time they took together.

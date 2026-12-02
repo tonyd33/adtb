@@ -12,7 +12,7 @@ use super::code::{Code, Compiler, Shared};
 use super::store::{Conv, conv};
 use super::types::{base, ctors, field, option_arg};
 
-pub type Expr = Arc<Code>;
+pub(super) type Expr = Arc<Code>;
 
 /// An `Eval` of a plan with its expressions compiled.
 #[derive(Debug)]

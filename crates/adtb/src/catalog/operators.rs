@@ -20,8 +20,8 @@ macro_rules! payloads {
         $($ctor:ident = $id:path [$($handle:ident $name:literal: $kind:expr),* $(,)?];)*
     ) => {
         $(
-            pub const $ctor: Payload = payload($id, &[$($name),*], &[$($kind),*]);
-            $(pub const $handle: Field = field($ctor.fields(), $name);)*
+            pub(crate) const $ctor: Payload = payload($id, &[$($name),*], &[$($kind),*]);
+            $(pub(crate) const $handle: Field = field($ctor.fields(), $name);)*
         )*
         const $list: &[Payload] = &[$($ctor),*];
     };
@@ -47,13 +47,13 @@ const SOME: Payload = payload(k::OPTION_SOME, &["value"], &[TEXT]);
 const SOME_VALUE: Field = field(SOME.fields(), "value");
 
 /// Returns `b` as a value of the prelude's `Bool`.
-pub fn flag(b: bool) -> Nested {
+pub(crate) fn flag(b: bool) -> Nested {
     let id = if b { k::BOOL_TRUE } else { k::BOOL_FALSE };
     Nested::of(nullary(id), [])
 }
 
 /// Returns `t` as a value of `Option Term`.
-pub fn optional(t: Option<&str>) -> Nested {
+pub(crate) fn optional(t: Option<&str>) -> Nested {
     match t {
         Some(t) => Nested::of(SOME, [(SOME_VALUE, Nested::text(t))]),
         None => Nested::of(nullary(k::OPTION_NONE), []),
@@ -256,16 +256,16 @@ payloads! {
 
 /// A row of `catalog::migration_ops`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MigrationOpRow {
+pub(crate) struct MigrationOpRow {
     migration: i64,
     ordinal: i64,
     op: Nested,
 }
 
 const MIGRATION_OP: Fields = &["migration", "ordinal", "op"];
-pub const MIGRATION_OP_MIGRATION: Field = field(MIGRATION_OP, "migration");
-pub const MIGRATION_OP_ORDINAL: Field = field(MIGRATION_OP, "ordinal");
-pub const MIGRATION_OP_OP: Sum = sum(field(MIGRATION_OP, "op"), OPERATORS);
+pub(crate) const MIGRATION_OP_MIGRATION: Field = field(MIGRATION_OP, "migration");
+pub(crate) const MIGRATION_OP_ORDINAL: Field = field(MIGRATION_OP, "ordinal");
+pub(crate) const MIGRATION_OP_OP: Sum = sum(field(MIGRATION_OP, "op"), OPERATORS);
 
 impl Relation for relation::MigrationOps {
     type Row = MigrationOpRow;
@@ -286,7 +286,7 @@ impl Decode for MigrationOpRow {
 
 /// A row of `catalog::migration_clauses`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpClauseRow {
+pub(crate) struct OpClauseRow {
     migration: i64,
     ordinal: i64,
     clause: i64,
@@ -294,10 +294,10 @@ pub struct OpClauseRow {
 }
 
 const OP_CLAUSE: Fields = &["migration", "ordinal", "clause", "body"];
-pub const OP_CLAUSE_MIGRATION: Field = field(OP_CLAUSE, "migration");
-pub const OP_CLAUSE_ORDINAL: Field = field(OP_CLAUSE, "ordinal");
-pub const OP_CLAUSE_CLAUSE: Field = field(OP_CLAUSE, "clause");
-pub const OP_CLAUSE_BODY: Sum = sum(field(OP_CLAUSE, "body"), CLAUSES);
+pub(crate) const OP_CLAUSE_MIGRATION: Field = field(OP_CLAUSE, "migration");
+pub(crate) const OP_CLAUSE_ORDINAL: Field = field(OP_CLAUSE, "ordinal");
+pub(crate) const OP_CLAUSE_CLAUSE: Field = field(OP_CLAUSE, "clause");
+pub(crate) const OP_CLAUSE_BODY: Sum = sum(field(OP_CLAUSE, "body"), CLAUSES);
 
 impl Relation for relation::MigrationClauses {
     type Row = OpClauseRow;

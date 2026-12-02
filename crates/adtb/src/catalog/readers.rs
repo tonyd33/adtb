@@ -21,7 +21,7 @@ use super::{Broken, Catalog, Checked, ElementTexts, Error, ctor_count};
 /// A live reader of the database: a bundle with its feeds and registered change consumers, at
 /// the version it is pinned to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reader {
+pub(crate) struct Reader {
     pub bundle: String,
     pub version: u64,
     /// The bundle's header declares `hide new constructors`.
@@ -35,7 +35,7 @@ pub struct Reader {
 
 /// One thing a reader reads, its relations qualified as `module::name`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Read {
+pub(crate) enum Read {
     /// A query ranges over the whole relation variable, or a feed names it whole. A feed or a
     /// query that reads its rows whole also reads each of their fields.
     Relation(String),
@@ -52,7 +52,7 @@ pub enum Read {
 /// version holding the object remains.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg(test)]
-pub struct PendingDrop {
+pub(crate) struct PendingDrop {
     /// The qualified name of the dropped constraint or check, or of the relation of a dropped
     /// unique or old key followed by its clause.
     pub object: String,
@@ -576,7 +576,7 @@ impl Catalog {
     /// Fail with [`Error::Refused`] when a reader of the same bundle is live, when its version
     /// is not one of the log's, or when a name it reads or writes does not resolve at its
     /// version.
-    pub fn register(&mut self, reader: Reader) -> Result<(), Error> {
+    pub(crate) fn register(&mut self, reader: Reader) -> Result<(), Error> {
         let refused = |why: String| Err(Error::Refused(vec![why]));
         if self.readers.live.contains_key(&reader.bundle) {
             return refused(format!("bundle {} is already live", reader.bundle));
@@ -600,7 +600,7 @@ impl Catalog {
     /// Returns the pending drops with the bundles holding each, in the order they applied,
     /// those of one migration by object.
     #[cfg(test)]
-    pub fn pending_drops(&self) -> Vec<PendingDrop> {
+    pub(crate) fn pending_drops(&self) -> Vec<PendingDrop> {
         let mut out: Vec<PendingDrop> = self
             .readers
             .pending
@@ -918,7 +918,11 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
 ///
 /// Fail with [`Error::Refused`] when the reader's version is not one of the log's or a name
 /// it reads or writes does not resolve at its version.
-pub fn stale(source: &Source, now: &Schema, reader: &Reader) -> Result<Option<String>, Error> {
+pub(crate) fn stale(
+    source: &Source,
+    now: &Schema,
+    reader: &Reader,
+) -> Result<Option<String>, Error> {
     let refused = |why: String| Error::Refused(vec![why]);
     let schema = schema_at(source, reader.version).ok_or_else(|| {
         refused(format!(
@@ -952,7 +956,7 @@ fn schema_at(source: &Source, v: u64) -> Option<Schema> {
 }
 
 /// Returns the source of the version `v` of `source`'s log.
-pub fn source_at(source: &Source, v: u64) -> Option<Source> {
+pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
     if v == 0 || v > source.version() {
         return None;
     }

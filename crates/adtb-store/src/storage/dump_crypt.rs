@@ -16,7 +16,7 @@ const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 /// XChaCha20's 24-byte nonce less STREAM's 32-bit counter and last-chunk flag.
 const PREFIX: usize = 19;
-pub const SALT: usize = 16;
+pub(super) const SALT: usize = 16;
 
 /// A passphrase, zeroed on drop. Its `Debug` prints none of its text, and it has no `Display`.
 pub struct Passphrase(Zeroizing<String>);
@@ -76,7 +76,7 @@ pub(super) struct DumpKey(XChaCha20Poly1305);
 impl DumpKey {
     /// Returns the key `phrase` derives under `kdf` and `salt`, or `None` when Argon2id refuses
     /// the parameters.
-    pub fn derive(phrase: &Passphrase, kdf: Kdf, salt: &[u8; SALT]) -> Option<DumpKey> {
+    pub(super) fn derive(phrase: &Passphrase, kdf: Kdf, salt: &[u8; SALT]) -> Option<DumpKey> {
         let params = Params::new(kdf.m, kdf.t, kdf.p, Some(32)).ok()?;
         let mut memory = Zeroizing::new(vec![Block::default(); params.block_count()]);
         let mut key = Zeroizing::new([0; 32]);
@@ -88,7 +88,7 @@ impl DumpKey {
 
     /// Returns `plain` sealed under a fresh nonce prefix drawn from `rt`, each chunk
     /// authenticating `ad`.
-    pub fn seal(&self, rt: &impl Entropy, ad: &[u8], plain: &[u8]) -> Vec<u8> {
+    pub(super) fn seal(&self, rt: &impl Entropy, ad: &[u8], plain: &[u8]) -> Vec<u8> {
         let mut prefix = [0; PREFIX];
         rt.fill(&mut prefix);
         let mut stream = EncryptorBE32::from_aead(self.0.clone(), (&prefix).into());
@@ -105,7 +105,7 @@ impl DumpKey {
 
     /// Returns what [`DumpKey::seal`] sealed as `sealed` under `ad`, or `None` on a chunk failing
     /// to authenticate or on chunks ending before a last one.
-    pub fn open(&self, ad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn open(&self, ad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
         let (prefix, body) = sealed.split_at_checked(PREFIX)?;
         let mut stream = DecryptorBE32::from_aead(self.0.clone(), prefix.into());
         let whole = CHUNK + TAG;

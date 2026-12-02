@@ -17,7 +17,7 @@ use super::{Error, Rot};
 const PARTS: usize = 16;
 
 /// A build's elements by key.
-pub enum Table {
+pub(super) enum Table {
     Mem {
         rows: HashMap<Vec<Val>, Vec<Val>>,
         _arena: Arena,
@@ -28,7 +28,7 @@ pub enum Table {
 }
 
 /// Rows that reached a probe of a partitioned build, waiting for their partitions.
-pub struct Deferral {
+pub(super) struct Deferral {
     chain: Arc<Chain>,
     step: usize,
     build: usize,
@@ -37,7 +37,7 @@ pub struct Deferral {
 }
 
 /// The deferrals of a query's evaluation, by chain and step.
-pub type Deferred = BTreeMap<(usize, usize), Deferral>;
+pub(super) type Deferred = BTreeMap<(usize, usize), Deferral>;
 
 /// The rows of one probe waiting for one partition.
 struct Waiting {
@@ -48,7 +48,7 @@ struct Waiting {
 
 /// Rows that reach a probe: a frame, its selected rows, each one's key values, and the variable
 /// each match binds.
-pub struct Probed<'a> {
+pub(super) struct Probed<'a> {
     pub f: &'a Frame,
     pub sel: &'a Sel,
     pub keys: &'a HashMap<u32, Vec<Val>>,

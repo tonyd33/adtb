@@ -9,7 +9,7 @@ const UNIT_PREFIX: &str = "adtb-run-";
 /// Re-execute this process in a systemd user scope of its own under `adtb.slice`, unless it
 /// already runs in such a scope, or there is no cgroup v2 path or systemd user manager. Returns
 /// only in those cases or on an error.
-pub fn enter(task: &str) -> Result<(), String> {
+pub(crate) fn enter(task: &str) -> Result<(), String> {
     match cgroup() {
         Some(cgroup) if is_run_scope(&cgroup) => return Ok(()),
         Some(_) if has_user_manager() => {}
@@ -84,12 +84,12 @@ fn is_run_scope(cgroup: &str) -> bool {
 }
 
 /// Returns the cgroup of this process when it is a scope `enter` made.
-pub fn own_scope() -> Option<String> {
+pub(crate) fn own_scope() -> Option<String> {
     cgroup().filter(|cgroup| is_run_scope(cgroup))
 }
 
 /// Returns the peak memory of `cgroup` in MiB.
-pub fn peak_mib(cgroup: &str) -> Result<u64, String> {
+pub(crate) fn peak_mib(cgroup: &str) -> Result<u64, String> {
     let file = format!("/sys/fs/cgroup{cgroup}/memory.peak");
     let text =
         std::fs::read_to_string(&file).map_err(|e| format!("memory limit: reading {file}: {e}"))?;

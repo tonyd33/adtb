@@ -3,12 +3,12 @@ use std::io::Write;
 use std::process::{Command, ExitStatus, Stdio};
 
 /// Write `line` to standard error.
-pub fn say(line: impl Display) -> Result<(), String> {
+pub(crate) fn say(line: impl Display) -> Result<(), String> {
     writeln!(std::io::stderr(), "{line}").map_err(|e| format!("writing to standard error: {e}"))
 }
 
 /// Run `command` with the standard streams of this process.
-pub fn run(step: &str, command: &mut Command) -> Result<(), String> {
+pub(crate) fn run(step: &str, command: &mut Command) -> Result<(), String> {
     let status = command
         .status()
         .map_err(|e| format!("{step}: {} did not start: {e}", shown(command)))?;
@@ -16,7 +16,7 @@ pub fn run(step: &str, command: &mut Command) -> Result<(), String> {
 }
 
 /// Run `command` and return its standard output; its standard error passes through.
-pub fn output(step: &str, command: &mut Command) -> Result<Vec<u8>, String> {
+pub(crate) fn output(step: &str, command: &mut Command) -> Result<Vec<u8>, String> {
     let output = command
         .stderr(Stdio::inherit())
         .output()
@@ -25,7 +25,7 @@ pub fn output(step: &str, command: &mut Command) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-pub fn succeeded(step: &str, command: &Command, status: ExitStatus) -> Result<(), String> {
+pub(crate) fn succeeded(step: &str, command: &Command, status: ExitStatus) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
@@ -35,7 +35,7 @@ pub fn succeeded(step: &str, command: &Command, status: ExitStatus) -> Result<()
 
 /// Returns `command` as the variables other than `PATH` it sets, its program and its arguments,
 /// each quoted as Rust quotes a string.
-pub fn shown(command: &Command) -> String {
+pub(crate) fn shown(command: &Command) -> String {
     let variables = command.get_envs().filter_map(|(name, value)| {
         value
             .filter(|_| name != "PATH")

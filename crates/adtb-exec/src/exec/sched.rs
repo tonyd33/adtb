@@ -13,6 +13,13 @@ use crate::ranks;
 use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Ticket};
 
 /// Work a worker runs to completion.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
 
 /// The priority class of a call, lowest first.

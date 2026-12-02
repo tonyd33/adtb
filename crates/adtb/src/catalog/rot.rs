@@ -11,6 +11,13 @@ use super::ids::CatIndexId;
 
 /// Damage in a stored page or row of the catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Rot {
     NegativeId(i64),
     NotAnId(Value),
@@ -89,6 +96,13 @@ pub enum Rot {
 
 impl Rot {
     /// Returns the holder of the heap a row is absent from, for a rot that is such a row.
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            unreachable_pub,
+            reason = "goes if the testing feature stops exposing it"
+        )
+    )]
     pub fn absent_from(&self) -> Option<Holder> {
         match self {
             Rot::NoMigration { holder, .. } => Some(*holder),
@@ -138,7 +152,7 @@ impl fmt::Display for Error {
 }
 
 /// Returns `e` as a person reads it.
-pub fn detail(e: &Error) -> String {
+pub(crate) fn detail(e: &Error) -> String {
     match e {
         Error::Page(e) => e.to_string(),
         Error::Heap(e) => e.to_string(),

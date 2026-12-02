@@ -14,18 +14,18 @@ use super::{Error, Rejection};
 /// A normalised change set whose new rows each fit the row, value and key limits. Only
 /// [`Stmt::check_sizes`] builds one.
 #[derive(Debug)]
-pub struct Admitted(ChangeSet);
+pub(super) struct Admitted(ChangeSet);
 
 impl Admitted {
-    pub fn change(&self) -> &ChangeSet {
+    pub(super) fn change(&self) -> &ChangeSet {
         &self.0
     }
 
-    pub fn plus(&self) -> &BTreeSet<Row> {
+    pub(super) fn plus(&self) -> &BTreeSet<Row> {
         self.0.plus()
     }
 
-    pub fn minus(&self) -> &BTreeSet<Row> {
+    pub(super) fn minus(&self) -> &BTreeSet<Row> {
         self.0.minus()
     }
 }

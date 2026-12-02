@@ -94,11 +94,11 @@ impl Shape {
 
 /// The first seed whose sequence is steered: damage, a reopen that marks it, then a recycle of
 /// the log.
-pub const STEERED: u64 = 1001;
+pub(super) const STEERED: u64 = 1001;
 
 /// Returns the sequence of seed `seed`. One seed in three adds `tags` and drops it. A seed from
 /// [`STEERED`] on damages a page early, reopens, checkpoints, then recycles the log.
-pub fn sequence(seed: u64) -> Vec<Op> {
+pub(super) fn sequence(seed: u64) -> Vec<Op> {
     if seed < STEERED {
         return drawn(seed);
     }

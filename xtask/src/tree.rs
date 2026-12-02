@@ -8,14 +8,14 @@ const ROUND_MS: libc::c_int = 100;
 
 /// A handle on one process. It names that process after it exits, so a reused pid cannot
 /// redirect it.
-pub struct Pidfd {
+pub(crate) struct Pidfd {
     pub pid: u32,
     fd: OwnedFd,
 }
 
 impl Pidfd {
     /// Returns a handle on the process `pid` names now.
-    pub fn open(pid: u32) -> Result<Self, String> {
+    pub(crate) fn open(pid: u32) -> Result<Self, String> {
         let raw = libc::pid_t::try_from(pid).map_err(|e| format!("pid {pid}: {e}"))?;
         // SAFETY: pidfd_open takes no pointers.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, raw, 0) };
@@ -43,7 +43,7 @@ impl Pidfd {
     }
 
     /// Returns whether the process has exited, waiting up to `timeout_ms`, or without end at -1.
-    pub fn exited(&self, timeout_ms: libc::c_int) -> Result<bool, String> {
+    pub(crate) fn exited(&self, timeout_ms: libc::c_int) -> Result<bool, String> {
         let mut poll = libc::pollfd {
             fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
@@ -68,7 +68,7 @@ impl Pidfd {
 ///
 /// Preconditions:
 /// - `root` is a child of this process that has not been reaped.
-pub fn kill(root: &Pidfd) -> Result<Vec<u32>, String> {
+pub(crate) fn kill(root: &Pidfd) -> Result<Vec<u32>, String> {
     root.signal(libc::SIGSTOP);
     let mut under: Vec<Pidfd> = Vec::new();
     loop {
@@ -127,7 +127,7 @@ fn children(root: &Pidfd, under: &[Pidfd]) -> Result<Vec<Pidfd>, String> {
 }
 
 /// Returns the pid and command name of each running process whose parent is this process.
-pub fn adopted() -> Result<Vec<(u32, String)>, String> {
+pub(crate) fn adopted() -> Result<Vec<(u32, String)>, String> {
     let me = std::process::id();
     Ok(pids()?
         .into_iter()
@@ -157,7 +157,7 @@ fn stat(pid: u32) -> Option<(char, u32)> {
 }
 
 /// Make this process the reaper of every orphan under it.
-pub fn adopt_orphans() -> Result<(), String> {
+pub(crate) fn adopt_orphans() -> Result<(), String> {
     // SAFETY: PR_SET_CHILD_SUBREAPER takes one integer argument.
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) } != 0 {
         return Err(format!(

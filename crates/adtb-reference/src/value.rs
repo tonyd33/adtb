@@ -145,7 +145,7 @@ impl Value {
 }
 
 /// Compare two decimals by their numbers, whatever their scales.
-pub fn cmp_decimal(a: i128, s: u8, b: i128, t: u8) -> Ordering {
+pub(crate) fn cmp_decimal(a: i128, s: u8, b: i128, t: u8) -> Ordering {
     if s == t {
         return a.cmp(&b);
     }
@@ -208,7 +208,7 @@ impl PartialEq for Value {
 impl Eq for Value {}
 
 /// Returns `f` with `-0.0` made `0.0` and every NaN made the one NaN.
-pub fn canon64(f: f64) -> f64 {
+pub(crate) fn canon64(f: f64) -> f64 {
     if f.is_nan() {
         f64::NAN
     } else if f == 0.0 {
@@ -218,7 +218,7 @@ pub fn canon64(f: f64) -> f64 {
     }
 }
 
-pub fn canon32(f: f32) -> f32 {
+pub(crate) fn canon32(f: f32) -> f32 {
     if f.is_nan() {
         f32::NAN
     } else if f == 0.0 {

@@ -42,7 +42,7 @@ fn float(v: &Val) -> Result<f64, Error> {
 }
 
 /// An aggregate folded one value at a time.
-pub struct Acc {
+pub(super) struct Acc {
     op: AggOp,
     n: usize,
     int: i128,
@@ -53,7 +53,7 @@ pub struct Acc {
 }
 
 impl Acc {
-    pub fn new(op: AggOp) -> Acc {
+    pub(super) fn new(op: AggOp) -> Acc {
         Acc {
             op,
             n: 0,
@@ -66,7 +66,7 @@ impl Acc {
     }
 
     /// Fold in one value of the aggregate's range.
-    pub fn push(&mut self, m: Val) -> Result<(), Error> {
+    pub(super) fn push(&mut self, m: Val) -> Result<(), Error> {
         self.n += 1;
         match self.op {
             AggOp::Count => {}
@@ -102,7 +102,7 @@ impl Acc {
     }
 
     /// Returns the aggregate of the values folded in.
-    pub fn finish(self) -> Result<Val, Error> {
+    pub(super) fn finish(self) -> Result<Val, Error> {
         let wrap = |w: bool, v: Option<Val>| match (w, v) {
             (true, Some(v)) => Ok(Val::some(v)),
             (true, None) => Ok(Val::none()),
@@ -134,7 +134,7 @@ impl Acc {
 }
 
 /// Returns aggregate `op` of `ms`, one value per binding of its range.
-pub fn aggregate(op: AggOp, ms: Vec<Val>) -> Result<Val, Error> {
+pub(super) fn aggregate(op: AggOp, ms: Vec<Val>) -> Result<Val, Error> {
     let mut acc = Acc::new(op);
     for m in ms {
         acc.push(m)?;
@@ -143,7 +143,7 @@ pub fn aggregate(op: AggOp, ms: Vec<Val>) -> Result<Val, Error> {
 }
 
 /// Returns the order of two key lists under directions `desc`.
-pub fn cmp_keys(a: &[Val], b: &[Val], desc: &[bool]) -> Ordering {
+pub(super) fn cmp_keys(a: &[Val], b: &[Val], desc: &[bool]) -> Ordering {
     for ((x, y), d) in a.iter().zip(b).zip(desc) {
         let o = x.cmp(y);
         let o = if *d { o.reverse() } else { o };

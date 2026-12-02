@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::step::{self, say};
 use crate::workspace::Workspace;
 
-pub const STEP: &str = "tree-sitter";
+pub(crate) const STEP: &str = "tree-sitter";
 
 const GRAMMAR: &str = "tools/tree-sitter-adtb";
 
@@ -13,7 +13,7 @@ const SCANNER: &str = "scanner.c";
 
 /// Fail when the editor grammar's `src/` differs from what its `grammar.js` generates, then run
 /// its corpus and highlight tests.
-pub fn run(workspace: &Workspace) -> Result<(), String> {
+pub(crate) fn run(workspace: &Workspace) -> Result<(), String> {
     let grammar = workspace.root.join(GRAMMAR);
     let scratch = workspace.target.join("tree-sitter");
     let generated = scratch.join("generated");

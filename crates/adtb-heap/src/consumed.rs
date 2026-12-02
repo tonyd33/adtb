@@ -2,16 +2,16 @@
 
 /// A guard whose drop panics in a debug build unless [`Consumed::consume`] ran first.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Consumed {
+pub(crate) struct Consumed {
     armed: bool,
 }
 
 impl Consumed {
-    pub fn armed() -> Consumed {
+    pub(crate) fn armed() -> Consumed {
         Consumed { armed: true }
     }
 
-    pub fn consume(mut self) {
+    pub(crate) fn consume(mut self) {
         self.armed = false;
     }
 }

@@ -74,7 +74,7 @@ fn key_union(schema: &Schema, def: TypeId, a: &KeyCtors, b: &KeyCtors) -> KeyCto
 }
 
 /// Returns the names of the constructors `sel` selects, every one for `None`.
-pub fn sum_selected<'c>(ctors: &'c Ctors, sel: &Option<CtorSet>) -> Vec<&'c str> {
+pub(crate) fn sum_selected<'c>(ctors: &'c Ctors, sel: &Option<CtorSet>) -> Vec<&'c str> {
     match sel {
         None => ctors.iter().map(|(c, _)| c.as_str()).collect(),
         Some(s) => s.iter().map(|&i| ctors[i as usize].0.as_str()).collect(),
@@ -82,7 +82,7 @@ pub fn sum_selected<'c>(ctors: &'c Ctors, sel: &Option<CtorSet>) -> Vec<&'c str>
 }
 
 /// Returns the selection of `ctors` that names `names`, `None` when it names every constructor.
-pub fn sum_sel(ctors: &Ctors, names: &[&str]) -> Option<CtorSet> {
+pub(crate) fn sum_sel(ctors: &Ctors, names: &[&str]) -> Option<CtorSet> {
     let mut set: CtorSet = ctors
         .iter()
         .enumerate()
@@ -115,7 +115,7 @@ fn same_ctors(schema: &Schema, a: &Ctors, b: &Ctors) -> bool {
 
 /// Returns why no value has type `ty`: a function type inside a set element, a field or a type
 /// argument, at the top or on either side of an arrow.
-pub fn fn_inside_value(ty: &Ty) -> Option<&'static str> {
+pub(crate) fn fn_inside_value(ty: &Ty) -> Option<&'static str> {
     match ty {
         Ty::Fn(a, b) => fn_inside_value(a).or_else(|| fn_inside_value(b)),
         Ty::Set(t) | Ty::NonEmpty(t) | Ty::Group(_, t) if t.mentions_fn() => Some(FN_SET_ELEMENT),
@@ -172,7 +172,7 @@ pub fn subtype(schema: &Schema, a: &Ty, b: &Ty) -> bool {
 
 /// Returns whether `a <: b` admits a key of `a` as a key of `b` whose selection resolves at the
 /// migration's end, without checking its constructors.
-pub fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
+pub(crate) fn admits_late_key(schema: &Schema, a: &Ty, b: &Ty) -> bool {
     if a == b {
         return false;
     }
@@ -295,7 +295,7 @@ fn both_forms(a: &Ctors, b: &Ctors) -> Ctors {
 
 /// Returns the greatest lower bound of `a` and `b`, where one exists. Returns `None` when
 /// either holds a key of a selection not yet resolved.
-pub fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
+pub(crate) fn meet(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
     let late = |t: &Ty| {
         matches!(
             t,
@@ -406,7 +406,7 @@ fn intersection(
 }
 
 /// The element type of a set, a nonempty set or a group.
-pub fn elem(ty: &Ty) -> Option<&Ty> {
+pub(crate) fn elem(ty: &Ty) -> Option<&Ty> {
     match ty {
         Ty::Set(t) | Ty::NonEmpty(t) | Ty::Group(_, t) => Some(t),
         _ => None,
@@ -415,7 +415,7 @@ pub fn elem(ty: &Ty) -> Option<&Ty> {
 
 /// Returns every field each value of `ty` holds: those [`fields`] gives, and on a sum over every
 /// constructor also each field every constructor declares at one type.
-pub fn held_fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
+pub(crate) fn held_fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     match ty {
         Ty::Data {
             def,
@@ -435,7 +435,7 @@ pub fn held_fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
 }
 
 /// Every field a value of `ty` has, in field-access order: header fields, then the fields every constructor shares.
-pub fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
+pub(crate) fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
     match ty {
         Ty::Record(fs) => fs.to_vec(),
         Ty::Sum { ctors, sel } => {
@@ -493,7 +493,12 @@ pub fn fields(schema: &Schema, ty: &Ty) -> Vec<(String, Ty)> {
 }
 
 /// The fields of constructor `c` of `def` at `args`, header fields first.
-pub fn ctor_fields(schema: &Schema, def: TypeId, args: &[Ty], c: u32) -> Vec<(String, Ty, bool)> {
+pub(crate) fn ctor_fields(
+    schema: &Schema,
+    def: TypeId,
+    args: &[Ty],
+    c: u32,
+) -> Vec<(String, Ty, bool)> {
     let t = schema.ty(def);
     let mut out: Vec<(String, Ty, bool)> = t
         .header()
@@ -511,7 +516,7 @@ pub fn ctor_fields(schema: &Schema, def: TypeId, args: &[Ty], c: u32) -> Vec<(St
 }
 
 /// The constructors of a sum type `ty`, by index, each with its name.
-pub fn ctor_names(schema: &Schema, ty: &Ty) -> Option<Vec<(u32, String)>> {
+pub(crate) fn ctor_names(schema: &Schema, ty: &Ty) -> Option<Vec<(u32, String)>> {
     match ty {
         Ty::Data { def, ctors, .. } => {
             let t = schema.ty(*def);
@@ -552,7 +557,7 @@ pub fn ctor_names(schema: &Schema, ty: &Ty) -> Option<Vec<(u32, String)>> {
 }
 
 /// `ty` narrowed to the constructors `set` of its sum.
-pub fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
+pub(crate) fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
     match ty {
         Ty::Data { def, args, .. } => Ty::Data {
             def: *def,
@@ -568,7 +573,7 @@ pub fn restrict(schema: &Schema, ty: &Ty, set: CtorSet) -> Ty {
 }
 
 /// The fields of one constructor of a sum type at its arguments, header first.
-pub fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
+pub(crate) fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, Ty, bool)> {
     match ty {
         Ty::Data { def, args, .. } => ctor_fields(schema, *def, args, c),
         Ty::Sum { ctors, .. } => ctors[c as usize]

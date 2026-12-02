@@ -1,7 +1,7 @@
 //! Hold the catalog: relations, deployments, grants and their rows, and open and migrate them.
 
 mod admit;
-pub mod arrows;
+pub(crate) mod arrows;
 mod broken;
 mod change;
 pub(crate) mod codec;
@@ -18,7 +18,7 @@ mod kept;
 mod keyed;
 mod keying;
 mod limits;
-pub use crate::exec::layout;
+pub(crate) use crate::exec::layout;
 mod memo;
 mod migration;
 mod moved;
@@ -40,9 +40,9 @@ mod steps;
 mod structures;
 mod transaction;
 mod validate;
-pub mod values;
+pub(crate) mod values;
 
-pub use structures::Structures;
+pub(crate) use structures::Structures;
 pub(crate) use structures::index_holder;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use structures::relation_holder;
@@ -94,35 +94,36 @@ use crate::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 use crate::verify::{self, Depth, Problem, Report};
 
 use broken::refusal;
-pub use broken::{Broken, model_fault, refused_by, unresolved};
-pub use deploy::Rewrite;
-pub use deployment::{Deployed, Deployment, Fact, Mark, Origin};
+pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};
+pub(crate) use deploy::Rewrite;
+pub(crate) use deployment::{Deployed, Deployment, Fact, Mark, Origin};
 pub use grants::Dormant;
-pub use hosts::ExecFailure;
+pub(crate) use hosts::ExecFailure;
 use hosts::classify;
-pub use ids::engine_relation;
+pub(crate) use ids::engine_relation;
 use indexed::Indexes;
-pub use kept::{KeptField, KeptRow};
-pub use keyed::Writer;
-pub use keying::{IndexKeys, element_types};
+pub(crate) use kept::{KeptField, KeptRow};
+pub(crate) use keyed::Writer;
+pub(crate) use keying::{IndexKeys, element_types};
 use keying::{index_keys, row_key};
-pub use layout::OrderKeys;
+pub(crate) use layout::OrderKeys;
 use limits::{index_program, unaccepted, unchecked};
 pub(crate) use limits::{not_normal, past_limits};
 use memo::Memo;
 #[cfg(any(test, feature = "testing"))]
 pub use oplog::chained;
-pub use oplog::{Hash, VersionHash, chained_last, unchained, version_hash};
+pub use oplog::version_hash;
+pub(crate) use oplog::{Hash, VersionHash, chained_last, unchained};
 use read::{Snapshot, delete_keyed, delete_rows};
-pub use readers::{Read, Reader, source_at, stale};
+pub(crate) use readers::{Read, Reader, source_at, stale};
 pub(crate) use root::Changing;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use root::Unbegun;
-pub use rot::{Rot, detail};
+pub(crate) use rot::{Rot, detail};
 #[cfg(test)]
-pub use rows::declared;
-pub use rows::{ElementTexts, IndexSpec, Rows, indexed_fields, indexes};
-pub use validate::Denial;
+pub(crate) use rows::declared;
+pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexed_fields, indexes};
+pub(crate) use validate::Denial;
 
 use admit::{Admitted, Indexing};
 use change::Data;
@@ -135,7 +136,7 @@ use roots_heap::Roots;
 use transaction::Change;
 
 /// The name of the schema owner's role, the grantor of every log grant.
-pub use adtb_lang::evolve::OWNER_ROLE;
+pub(crate) use adtb_lang::evolve::OWNER_ROLE;
 
 /// The heap id of the large-value store every heap shares. Heap ids and the owners of the trees
 /// the catalog makes count up from here, above every index id and below every held key index's.
@@ -147,6 +148,13 @@ const FIRST_HEAP: u32 = LARGE + 2;
 const HEAP_IDS_END: u32 = 1 << 31;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub enum Error {
     Page(PageError),
     Heap(heap::Error),
@@ -238,7 +246,7 @@ impl From<mvcc::Error> for Error {
 
 /// The relations of one database file, the system and catalog relations and those its
 /// migrations declare, stored as heaps with their key, unique and plain indexes.
-pub struct Catalog {
+pub(crate) struct Catalog {
     source: Source,
     /// The hash of the version `source` is at.
     hash: VersionHash,
@@ -278,7 +286,7 @@ impl std::fmt::Debug for Catalog {
 }
 
 /// Returns the schema of the engine's own declarations: the prelude, `catalog` and `sys`.
-pub fn engine_schema() -> Committed {
+pub(crate) fn engine_schema() -> Committed {
     engine_declarations().clone()
 }
 
@@ -578,7 +586,7 @@ impl Catalog {
     /// Postcondition: once it returns, [`Catalog::open`] after a crash finds the catalog. A
     /// crash before that leaves a file whose header names no catalog, or names a root page
     /// that names no roots heap.
-    pub fn create<R: Runtime>(
+    pub(crate) fn create<R: Runtime>(
         rt: R,
         pager: &Pager<R>,
     ) -> Result<(Catalog, Transactions<R>), Error> {
@@ -690,7 +698,10 @@ impl Catalog {
     /// unarmed, it frees and lowers nothing and tags no grant: a schema change stays on the root,
     /// and a file whose header names no catalog or whose create did not commit fails with
     /// [`Error::Corrupt`].
-    pub fn open<R: Runtime>(rt: R, pager: &Pager<R>) -> Result<(Catalog, Transactions<R>), Error> {
+    pub(crate) fn open<R: Runtime>(
+        rt: R,
+        pager: &Pager<R>,
+    ) -> Result<(Catalog, Transactions<R>), Error> {
         let (mut catalog, txns) = Catalog::load(rt, pager)?;
         if pager.opens_unwritten() {
             return Ok((catalog, txns));
@@ -718,7 +729,10 @@ impl Catalog {
 
     /// Returns the catalog the file header names and its commit log, reading no row of a heap but
     /// the roots heap's. Leaves what a crashed schema change allocated, and every grant untagged.
-    pub fn load<R: Runtime>(rt: R, pager: &Pager<R>) -> Result<(Catalog, Transactions<R>), Error> {
+    pub(crate) fn load<R: Runtime>(
+        rt: R,
+        pager: &Pager<R>,
+    ) -> Result<(Catalog, Transactions<R>), Error> {
         let pid = pager.catalog_root();
         let refused = || Error::from(Rot::MarkedNoCatalog);
         if pid == Pid(0) {
@@ -835,7 +849,7 @@ impl Catalog {
 
     /// Returns the catalog of a file whose own cannot be read: the engine's declarations with no
     /// heap, index or page behind them.
-    pub fn unread<R: Runtime>(pager: &Pager<R>) -> Result<Catalog, Error> {
+    pub(crate) fn unread<R: Runtime>(pager: &Pager<R>) -> Result<Catalog, Error> {
         let compiled = Source::default()
             .check()
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;
@@ -863,7 +877,7 @@ impl Catalog {
     }
 
     /// Returns whether this is a catalog [`Catalog::unread`] made.
-    pub fn is_unread(&self) -> bool {
+    pub(crate) fn is_unread(&self) -> bool {
         self.heaps.is_empty()
     }
 
@@ -979,7 +993,7 @@ impl Catalog {
 
     /// Returns the schema and program constraint checks and validation run against: the
     /// version's, with every pending-dropped object kept.
-    pub fn checking(&self) -> &Compiled {
+    pub(crate) fn checking(&self) -> &Compiled {
         self.readers.checking(self.version()).0
     }
 
@@ -1000,50 +1014,50 @@ impl Catalog {
     }
 
     /// Returns every index of the schema [`Catalog::checking`] returns, by index id.
-    pub fn declared_indexes(&self) -> BTreeMap<CatIndexId, IndexSpec> {
+    pub(crate) fn declared_indexes(&self) -> BTreeMap<CatIndexId, IndexSpec> {
         indexes(self.checking().committed(), self.checking_texts())
     }
 
     /// Set the memory a migration's validation of its constraints may hold: the query memory
     /// budget of the open database.
-    pub fn set_query_memory(&mut self, bytes: usize) {
+    pub(crate) fn set_query_memory(&mut self, bytes: usize) {
         self.query_memory = bytes;
     }
 
-    pub fn schema(&self) -> &Committed {
+    pub(crate) fn schema(&self) -> &Committed {
         self.compiled.committed()
     }
 
     /// Returns the schema of the catalog's source with its checked program.
-    pub fn compiled(&self) -> &Compiled {
+    pub(crate) fn compiled(&self) -> &Compiled {
         &self.compiled
     }
 
     /// Returns the source the catalog's migrations fold to.
-    pub fn source(&self) -> &Source {
+    pub(crate) fn source(&self) -> &Source {
         &self.source
     }
 
     /// Returns the hash of each version up to the one the catalog is at, as its row of
     /// `catalog::migrations` holds it, the rows read at most once for every holder.
-    pub fn version_hash(&self) -> VersionHash {
+    pub(crate) fn version_hash(&self) -> VersionHash {
         self.hash.clone()
     }
 
     /// Returns the page the file header names as the catalog's root.
     #[cfg(test)]
-    pub fn root(&self) -> Pid {
+    pub(crate) fn root(&self) -> Pid {
         self.root
     }
 
-    pub fn heap(&self, r: RelId, ctor: u32) -> &Heap {
+    pub(crate) fn heap(&self, r: RelId, ctor: u32) -> &Heap {
         self.heaps
             .get(&(r, ctor))
             .unwrap_or_else(|| panic!("relation {r:?} has a heap for constructor {ctor}"))
     }
 
     #[cfg(test)]
-    pub fn index_of(&self, id: CatIndexId) -> &Index {
+    pub(crate) fn index_of(&self, id: CatIndexId) -> &Index {
         &self
             .indexes
             .get(&id)
@@ -1054,7 +1068,7 @@ impl Catalog {
     /// Returns the pages the schema and the visibility of every row are read from: the catalog's
     /// root, its roots heap, each heap of a relation of an engine module, the counters page and
     /// every page of the commit log of `txns`.
-    pub fn read_from<R: Runtime>(
+    pub(crate) fn read_from<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
@@ -1076,13 +1090,13 @@ impl Catalog {
     }
 
     /// Returns the write path's page of generated counters, once one is named.
-    pub fn sequences(&self) -> Option<Pid> {
+    pub(crate) fn sequences(&self) -> Option<Pid> {
         (self.sequences != Pid(0)).then_some(self.sequences)
     }
 
     /// Returns the heap of every constructor relation and every index, as the executor and the
     /// write path bind them.
-    pub fn bindings(&self) -> exec::Bindings {
+    pub(crate) fn bindings(&self) -> exec::Bindings {
         let schema = self.schema();
         let heaps = self
             .heaps
@@ -1130,7 +1144,7 @@ impl Catalog {
     }
 
     /// Returns the planner's description of every relation.
-    pub fn plan(&self) -> plan::Catalog {
+    pub(crate) fn plan(&self) -> plan::Catalog {
         if self.is_unread() {
             return plan::Catalog::default();
         }
@@ -1311,7 +1325,7 @@ impl<R: Runtime> Migrating<'_, R> {
 
 /// The writer of a catalog transaction, which abandons it whole on failure.
 #[derive(Clone, Copy, Debug)]
-pub struct Abandoning(());
+pub(crate) struct Abandoning(());
 
 impl heap::Abandons for Abandoning {}
 

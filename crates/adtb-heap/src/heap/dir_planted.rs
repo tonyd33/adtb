@@ -22,7 +22,7 @@ pub fn create_directories_with_fanout(fanout: Option<u16>) {
 }
 
 /// Returns the entries a page of a new directory of a heap or store holds.
-pub fn fanout(page_size: usize) -> u16 {
+pub(crate) fn fanout(page_size: usize) -> u16 {
     #[cfg(any(test, feature = "testing"))]
     if let Some(f) = FANOUT.with(Cell::get) {
         return f;
@@ -35,7 +35,7 @@ impl Space {
     /// Give the first entry of the root whose child holds a page with room the category of a
     /// full page, as a crash between a change below and the raise of the entry above leaves it.
     /// Returns whether it found one.
-    pub fn unsettle<R: Runtime>(&self, pager: &Pager<R>) -> Result<bool, PageError> {
+    pub(crate) fn unsettle<R: Runtime>(&self, pager: &Pager<R>) -> Result<bool, PageError> {
         let Some(root) = self.root else {
             return Ok(false);
         };

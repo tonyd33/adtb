@@ -30,7 +30,7 @@ use super::value::Val;
 use super::{Broken, Error, Exceeded, Fault, Options};
 
 /// Everything the evaluations of one statement share.
-pub struct Ctx<R: Runtime> {
+pub(super) struct Ctx<R: Runtime> {
     pub rt: R,
     pub program: Arc<Program>,
     /// What every evaluation of this call shares.
@@ -129,7 +129,7 @@ impl<R: Runtime> Ctx<R> {
     }
 
     /// Returns the value of the plan's root in `env`.
-    pub fn root(self: &Arc<Self>, env: &Frame) -> Result<Val, Error> {
+    pub(super) fn root(self: &Arc<Self>, env: &Frame) -> Result<Val, Error> {
         let program = self.program.clone();
         self.eval_env(&program.root, env, true)
     }

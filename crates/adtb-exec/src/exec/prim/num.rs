@@ -8,7 +8,7 @@ use super::{Val, Width, mistyped};
 
 /// A rounding mode of the prelude's `Rounding`, by constructor position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rounding {
+pub(super) enum Rounding {
     HalfEven,
     HalfUp,
     HalfDown,
@@ -19,7 +19,7 @@ pub enum Rounding {
 }
 
 impl Rounding {
-    pub fn of(v: &Val) -> Result<Rounding, Error> {
+    pub(super) fn of(v: &Val) -> Result<Rounding, Error> {
         Ok(match v {
             Val::Ctor(ctor::HALF_EVEN, _) => Rounding::HalfEven,
             Val::Ctor(ctor::HALF_UP, _) => Rounding::HalfUp,
@@ -51,7 +51,7 @@ impl Rounding {
     }
 
     /// Returns `n / d` rounded, `d > 0`.
-    pub fn div(self, n: i128, d: i128) -> i128 {
+    pub(super) fn div(self, n: i128, d: i128) -> i128 {
         let (q, r) = (n / d, n % d);
         if r == 0 {
             return q;
@@ -179,7 +179,14 @@ impl Big {
 }
 
 /// Returns decimal `a` at scale `s` divided by `b` at scale `t`, rounded to scale `u`.
-pub fn decimal_div(a: i128, s: u8, b: i128, t: u8, u: u8, r: Rounding) -> Result<i128, Fault> {
+pub(super) fn decimal_div(
+    a: i128,
+    s: u8,
+    b: i128,
+    t: u8,
+    u: u8,
+    r: Rounding,
+) -> Result<i128, Fault> {
     if b == 0 {
         return Err(Fault::DivisionByZero);
     }
@@ -211,7 +218,7 @@ pub fn decimal_div(a: i128, s: u8, b: i128, t: u8, u: u8, r: Rounding) -> Result
 }
 
 /// Returns float `x` rounded to an integer of width `w`.
-pub fn float_to_int(x: f64, r: Rounding, w: Width) -> Result<Val, Fault> {
+pub(super) fn float_to_int(x: f64, r: Rounding, w: Width) -> Result<Val, Fault> {
     if !x.is_finite() {
         return Err(Fault::NotFinite);
     }
@@ -223,7 +230,7 @@ pub fn float_to_int(x: f64, r: Rounding, w: Width) -> Result<Val, Fault> {
 }
 
 /// Returns float `x` rounded to a decimal of scale `s`, as its unscaled digits.
-pub fn float_to_decimal(x: f64, s: u8, r: Rounding) -> Result<i128, Fault> {
+pub(super) fn float_to_decimal(x: f64, s: u8, r: Rounding) -> Result<i128, Fault> {
     if !x.is_finite() {
         return Err(Fault::NotFinite);
     }
@@ -260,7 +267,7 @@ pub fn float_to_decimal(x: f64, s: u8, r: Rounding) -> Result<i128, Fault> {
 }
 
 /// Returns the digits of decimal `d` at scale `s`, with exactly `s` fractional digits.
-pub fn decimal_text(d: i128, s: u8) -> String {
+pub(super) fn decimal_text(d: i128, s: u8) -> String {
     let digits = d.unsigned_abs().to_string();
     let s = usize::from(s);
     let digits = format!("{digits:0>width$}", width = s + 1);

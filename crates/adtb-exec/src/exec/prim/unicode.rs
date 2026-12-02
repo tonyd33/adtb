@@ -9,7 +9,7 @@ use icu_locale_core::{LanguageIdentifier, Locale};
 use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
-pub fn nfc(t: &str) -> String {
+pub(crate) fn nfc(t: &str) -> String {
     match is_nfc_quick(t.chars()) {
         IsNormalized::Yes => t.to_string(),
         _ => t.nfc().collect(),
@@ -17,14 +17,14 @@ pub fn nfc(t: &str) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Case {
+pub(crate) enum Case {
     Lower,
     Upper,
     Fold,
 }
 
 /// Returns the full default case mapping of `t`, normalized to NFC.
-pub fn case(t: &str, c: Case) -> String {
+pub(crate) fn case(t: &str, c: Case) -> String {
     let m = CaseMapper::new();
     let root = LanguageIdentifier::UNKNOWN;
     let mapped = match c {
@@ -36,7 +36,7 @@ pub fn case(t: &str, c: Case) -> String {
 }
 
 /// Returns the number of extended grapheme clusters of `t`.
-pub fn graphemes(t: &str) -> usize {
+pub(crate) fn graphemes(t: &str) -> usize {
     if t.is_empty() {
         return 0;
     }
@@ -44,7 +44,7 @@ pub fn graphemes(t: &str) -> usize {
 }
 
 /// A collator built from a collation name.
-pub struct Collator(CollatorBorrowed<'static>);
+pub(crate) struct Collator(CollatorBorrowed<'static>);
 
 impl fmt::Debug for Collator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -53,7 +53,7 @@ impl fmt::Debug for Collator {
 }
 
 impl Collator {
-    pub fn new(name: &str) -> Result<Collator, String> {
+    pub(crate) fn new(name: &str) -> Result<Collator, String> {
         let c = collation::parse(name)?;
         let locale: Locale = c
             .locale
@@ -102,7 +102,7 @@ impl Collator {
     }
 
     /// Returns the sort key of `t`.
-    pub fn key(&self, t: &str) -> Vec<u8> {
+    pub(crate) fn key(&self, t: &str) -> Vec<u8> {
         let mut out = Vec::new();
         let Ok(()) = self.0.write_sort_key_to(t, &mut out);
         out

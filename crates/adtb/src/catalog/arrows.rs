@@ -13,6 +13,13 @@ use crate::key::Value;
 use super::layout::{ctors, field_type, is_record, key_value_ty, repr, row, scalar};
 
 /// Returns the columns of a row of constructor `ctor` of relation `rel`.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn file_schema(schema: &Schema, rel: RelId, ctor: u32) -> FileSchema {
     FileSchema::new(fields(schema, &row(schema, rel, ctor)))
 }
@@ -74,10 +81,24 @@ fn ctor_names(schema: &Schema, t: &Ty) -> Vec<String> {
 
 /// The most [`weight`] one record batch of [`write_rows`] holds: any column's offsets stay
 /// within `i32`.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub const BATCH_LIMIT: usize = (1 << 31) - 1;
 
 /// Returns `rows`, rows of constructor `ctor` of `rel`, as one Arrow IPC stream, a record batch
 /// ending before the row that would take its [`weight`] past `limit`.
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn write_rows<'a>(
     schema: &Schema,
     rel: RelId,
@@ -135,7 +156,7 @@ fn weight(v: &Value) -> usize {
 
 /// Returns the most rows a stream of `len` bytes of `file`'s columns may hold: the rows hold
 /// distinct keys, so a row of no bits admits one row, and any other row takes its bits.
-pub fn row_budget(file: &FileSchema, len: usize) -> usize {
+pub(crate) fn row_budget(file: &FileSchema, len: usize) -> usize {
     match file.row_bits() {
         0 => 1,
         w => 8 * len / w,
@@ -144,6 +165,13 @@ pub fn row_budget(file: &FileSchema, len: usize) -> usize {
 
 /// Returns the rows of constructor `ctor` of `rel` that the Arrow IPC stream `bytes` holds, at
 /// most [`row_budget`].
+#[cfg_attr(
+    not(any(test, feature = "testing")),
+    expect(
+        unreachable_pub,
+        reason = "goes if the testing feature stops exposing it"
+    )
+)]
 pub fn read_rows(
     schema: &Schema,
     rel: RelId,

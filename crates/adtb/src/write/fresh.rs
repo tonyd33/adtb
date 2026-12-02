@@ -7,12 +7,12 @@ use adtb_lang::types::RelId;
 use crate::exec::Val;
 
 /// The generator and relation of each `Fresh` occurrence, by its placeholder's number.
-pub type Occurrences = BTreeMap<u32, (Generator, RelId)>;
+pub(super) type Occurrences = BTreeMap<u32, (Generator, RelId)>;
 
 /// Returns `t` with each path to a `Fresh` given its own placeholder, numbered, over the
 /// variables bound around it, so that its value is one per evaluation. Adds the
 /// placeholders' numbers to `out`. `outer` holds the variables bound around `t`.
-pub fn rewrite(
+pub(super) fn rewrite(
     schema: &Schema,
     terms: &mut Terms,
     t: Tm,
@@ -99,7 +99,7 @@ fn walk(
 }
 
 /// Returns `v` with every placeholder replaced by the value `draw` gives it.
-pub fn fill<E>(v: Val, draw: &mut Draw<'_, E>) -> Result<Val, E> {
+pub(super) fn fill<E>(v: Val, draw: &mut Draw<'_, E>) -> Result<Val, E> {
     Ok(match v {
         p @ Val::Placeholder { occurrence, .. } => draw(occurrence, &p)?,
         Val::Set(s) => Val::set(fill_all(s.iter(), draw)?.into_iter().collect()),
@@ -111,7 +111,7 @@ pub fn fill<E>(v: Val, draw: &mut Draw<'_, E>) -> Result<Val, E> {
 }
 
 /// A source of placeholder values, taking a placeholder's occurrence number and the placeholder.
-pub type Draw<'d, E> = dyn FnMut(u32, &Val) -> Result<Val, E> + 'd;
+pub(super) type Draw<'d, E> = dyn FnMut(u32, &Val) -> Result<Val, E> + 'd;
 
 fn fill_all<'v, E>(
     vs: impl Iterator<Item = &'v Val>,

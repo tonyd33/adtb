@@ -43,14 +43,14 @@ impl Level {
 
 impl Rank {
     /// Returns the rank of directory page `pid` at level `level`.
-    pub fn dir(level: u32, pid: Pid) -> Rank {
+    pub(super) fn dir(level: u32, pid: Pid) -> Rank {
         Rank::Dir {
             level: Level::At(level),
             pid,
         }
     }
 
-    pub fn pid(self) -> Pid {
+    pub(super) fn pid(self) -> Pid {
         match self {
             Rank::Heap(pid) | Rank::Store(pid) | Rank::Dir { pid, .. } | Rank::Vm(pid) => pid,
         }
@@ -172,12 +172,12 @@ pub(super) struct HeapWrite<'p, 'h, R: Runtime> {
 }
 
 impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
-    pub fn new(pager: &'p Pager<R>) -> HeapWrite<'p, 'h, R> {
+    pub(super) fn new(pager: &'p Pager<R>) -> HeapWrite<'p, 'h, R> {
         HeapWrite::above(pager, None)
     }
 
     /// Returns an empty write made while latches up to `floor` are held.
-    pub fn above(pager: &'p Pager<R>, floor: Option<Rank>) -> HeapWrite<'p, 'h, R> {
+    pub(super) fn above(pager: &'p Pager<R>, floor: Option<Rank>) -> HeapWrite<'p, 'h, R> {
         HeapWrite {
             pager,
             stage: Stage::above(floor),
@@ -185,7 +185,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
         }
     }
 
-    pub fn stage(&mut self) -> &mut Stage<'p, R> {
+    pub(super) fn stage(&mut self) -> &mut Stage<'p, R> {
         &mut self.stage
     }
 
@@ -193,7 +193,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     ///
     /// Postcondition: a commit clears the all-visible flag and the map bit of each staged heap
     /// page whose staged copy differs from the page as latched.
-    pub fn latch(&mut self, pages: &[(&'h Heap, Pid)]) -> Result<(), PageError> {
+    pub(super) fn latch(&mut self, pages: &[(&'h Heap, Pid)]) -> Result<(), PageError> {
         let mut sorted = pages.to_vec();
         sorted.sort_by_key(|&(_, pid)| pid);
         sorted.dedup_by_key(|&mut (_, pid)| pid);
@@ -215,7 +215,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     ///
     /// Panic if a staged heap page the change wrote was not latched through [`HeapWrite::latch`].
     #[track_caller]
-    pub fn commit(
+    pub(super) fn commit(
         self,
         took: Took<'h>,
         retain: &[Pointer],
@@ -254,7 +254,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     ///
     /// Panic if a staged heap page the change wrote was not latched through [`HeapWrite::latch`].
     #[track_caller]
-    pub fn commit_in_place(self) -> Result<(), Failed> {
+    pub(super) fn commit_in_place(self) -> Result<(), Failed> {
         let pager = self.pager;
         finish(pager, self.write_pages(None).map(After::settling))
     }
@@ -316,7 +316,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     /// Set the level-0 directory entry of `pid`, a latched page of `heap` that could not take a
     /// version, from its staged copy, write it and settle the entries above.
     #[track_caller]
-    pub fn commit_refused(self, heap: &Heap, pid: Pid) -> Result<(), Failed> {
+    pub(super) fn commit_refused(self, heap: &Heap, pid: Pid) -> Result<(), Failed> {
         let pager = self.pager;
         finish(pager, self.write_refused(heap, pid).map(After::settling))
     }
@@ -340,7 +340,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     ///
     /// Precondition: the map has the path to `pid` when `all_visible` holds.
     #[track_caller]
-    pub fn commit_pruned(
+    pub(super) fn commit_pruned(
         self,
         heap: &Heap,
         pid: Pid,
@@ -405,7 +405,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     /// Write a change to large-value store pages in one update, allocating and freeing the pages
     /// of `new`, then settle `above`.
     #[track_caller]
-    pub fn commit_store(self, new: Reservation<'_, R>, above: Above) -> Result<(), Failed> {
+    pub(super) fn commit_store(self, new: Reservation<'_, R>, above: Above) -> Result<(), Failed> {
         let update = self.stage.commit_with(self.pager, new).map(|()| above);
         finish(
             self.pager,

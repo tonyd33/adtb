@@ -18,7 +18,7 @@ has been typed so far.";
 
 /// A line the shell acts on itself rather than passing to the engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
+pub(crate) enum Command {
     Help,
     Quit,
     Begin,
@@ -28,7 +28,7 @@ pub enum Command {
 
 impl Command {
     /// Returns the command `line` names, or `None` when it is ad hoc text.
-    pub fn of(line: &str) -> Option<Command> {
+    pub(crate) fn of(line: &str) -> Option<Command> {
         match line.trim() {
             "\\help" | "\\?" => Some(Command::Help),
             "\\q" => Some(Command::Quit),
@@ -42,7 +42,7 @@ impl Command {
 
 /// An open database, the interactive transaction a `\begin` opened on it, and where results
 /// and errors go.
-pub struct Session<'db, O, E> {
+pub(crate) struct Session<'db, O, E> {
     db: &'db Database,
     txn: Option<AdHocTransaction<'db>>,
     out: O,
@@ -51,7 +51,7 @@ pub struct Session<'db, O, E> {
 }
 
 impl<'db, O: Write, E: Write> Session<'db, O, E> {
-    pub fn new(db: &'db Database, out: O, err: E) -> Session<'db, O, E> {
+    pub(crate) fn new(db: &'db Database, out: O, err: E) -> Session<'db, O, E> {
         Session {
             db,
             txn: None,
@@ -62,18 +62,18 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
     }
 
     /// Returns whether any text or command has failed.
-    pub fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.failed
     }
 
     /// Returns where results go, to write a prompt there.
-    pub fn out(&mut self) -> &mut O {
+    pub(crate) fn out(&mut self) -> &mut O {
         &mut self.out
     }
 
     /// Run `text` in the open transaction, or as a transaction of its own when none is open,
     /// and print each row of its results on a line.
-    pub fn run(&mut self, text: &str) -> io::Result<()> {
+    pub(crate) fn run(&mut self, text: &str) -> io::Result<()> {
         let ran = match &mut self.txn {
             Some(t) => t.query_text(text, &[], &TxnCallOptions::default()),
             None => self.db.query_text(text, &[], &CallOptions::default()),
@@ -99,7 +99,7 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
     }
 
     /// Act on `c`. Returns whether the shell reads on.
-    pub fn command(&mut self, c: Command) -> io::Result<bool> {
+    pub(crate) fn command(&mut self, c: Command) -> io::Result<bool> {
         let done = match (c, self.txn.take()) {
             (Command::Help, txn) => {
                 self.txn = txn;
@@ -131,7 +131,7 @@ impl<'db, O: Write, E: Write> Session<'db, O, E> {
     }
 
     /// Roll back the open transaction, if any, saying so.
-    pub fn finish(&mut self) -> io::Result<()> {
+    pub(crate) fn finish(&mut self) -> io::Result<()> {
         match self.txn.take() {
             None => Ok(()),
             Some(t) => {
