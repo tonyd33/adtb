@@ -4052,10 +4052,12 @@ fn a_script_matches_or_passes_a_key_whose_selection_resolves_at_the_migration_en
     let world = "module world
 add module world
 add type Region { id: Key regions } = Wild | Town
-add type Person { id: Key people, home: Key regions.Settled } = Living | Dead
+add type Person { id: Key people, home: Key regions.Settled, away: Key regions.(Settled | Wild) }
+  = Living | Dead
 add relation regions : Region key id generate sequence
 add relation people : Person key id generate sequence
-define fn g (k: Key regions.Settled) -> Bool = true";
+define fn g (k: Key regions.Settled) -> Bool = true
+define fn h (k: Key regions.(Wild | Settled)) -> Bool = true";
     let set = "add set Settled of regions = Town";
     let run = |script: &str| {
         migrate(
@@ -4072,13 +4074,19 @@ define fn g (k: Key regions.Settled) -> Bool = true";
             Err(vec![
                 "a script may not give Key regions as Key regions.Settled: it has a selection this migration resolves at its end".to_string()
             ]),
+            Err(vec![
+                "a script may not give Key regions.Settled as Key regions.(Wild | Settled): it has a selection this migration resolves at its end".to_string()
+            ]),
+            Ok(()),
             Ok(()),
             Ok(()),
         ],
         [
             run("match people.key(1).home | Wild _ -> skip | Town _ -> skip"),
             run("if g(regions.key(1)) then skip else skip"),
+            run("if h(people.key(1).home) then skip else skip"),
             run("if g(people.key(1).home) then skip else skip"),
+            run("if h(people.key(1).away) then skip else skip"),
             run("delete p in people where p.home == regions.key(1)"),
         ]
     );

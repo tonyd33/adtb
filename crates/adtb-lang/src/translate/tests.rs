@@ -310,7 +310,7 @@ fn a_key_whose_selection_resolves_at_its_migration_end_is_lost() {
     );
     let late = Ty::Key {
         rel: RelRef::Declared(identities),
-        ctors: KeyCtors::Late("Settled".to_string()),
+        ctors: KeyCtors::Late(LateSel::new(vec!["Settled".to_string()])),
     };
     assert_eq!(
         Err(Loss::Unlinked("identities.Settled".to_string())),

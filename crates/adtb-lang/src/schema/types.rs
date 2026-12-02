@@ -459,15 +459,11 @@ impl Resolver<'_> {
             })
             .map_err(|e| Diag::new(r.span, e))?;
         let late = schema.selects_late(rel);
-        let written = |sel: &ast::CtorSel| match sel {
-            ast::CtorSel::One(c) => c.text.clone(),
-            ast::CtorSel::Many(cs) => format!(
-                "({})",
-                cs.iter()
-                    .map(|c| c.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" | ")
-            ),
+        let written = |sel: &ast::CtorSel| {
+            LateSel::new(match sel {
+                ast::CtorSel::One(c) => vec![c.text.clone()],
+                ast::CtorSel::Many(cs) => cs.iter().map(|c| c.text.clone()).collect(),
+            })
         };
         let ctors = match (&r.sel, rel) {
             (None, _) => KeyCtors::All,

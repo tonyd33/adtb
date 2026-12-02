@@ -1,7 +1,7 @@
 use super::*;
 use crate::check::prim_ty::comparable;
 use crate::check::ty::{join, meet, subtype};
-use crate::types::{Base, Ctors, Fields, KeyCtors, RelRef, SumClass};
+use crate::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelRef, SumClass};
 
 /// A declared type whose parameter occurs in no field.
 pub(super) const PHANTOM: &str = "type Phantom a = Ph\n";
@@ -260,7 +260,7 @@ fn a_key_of_a_selection_not_yet_resolved_has_no_meet() {
         rel: RelRef::Declared(rel_id(&s, "identities")),
         ctors,
     };
-    let late = key(KeyCtors::Late("Google".to_string()));
+    let late = key(KeyCtors::Late(LateSel::new(vec!["Google".to_string()])));
     assert_eq!(meet(&s, &late, &key(KeyCtors::All)), None);
     assert_eq!(meet(&s, &key(KeyCtors::All), &late), None);
     assert_eq!(

@@ -1,6 +1,6 @@
 //! Define the resolved types and the ids of types, relations, functions and modules.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -338,8 +338,49 @@ impl Bound {
 pub enum KeyCtors {
     All,
     Only(CtorSet),
-    /// A selection, as written, that resolves when the migration being applied ends.
-    Late(String),
+    /// A selection that resolves when the migration being applied ends.
+    Late(LateSel),
+}
+
+/// A key selection that resolves when the migration being applied ends: the constructors and
+/// named sets it lists, one selection whatever their order, and the list as written for display.
+#[derive(Clone, Debug)]
+pub struct LateSel {
+    names: BTreeSet<String>,
+    written: Vec<String>,
+}
+
+impl LateSel {
+    /// Returns the selection listing `written`, in that order.
+    pub fn new(written: Vec<String>) -> LateSel {
+        LateSel {
+            names: written.iter().cloned().collect(),
+            written,
+        }
+    }
+}
+
+impl PartialEq for LateSel {
+    fn eq(&self, other: &LateSel) -> bool {
+        self.names == other.names
+    }
+}
+
+impl Eq for LateSel {}
+
+impl std::hash::Hash for LateSel {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.names.hash(state);
+    }
+}
+
+impl std::fmt::Display for LateSel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.written.as_slice() {
+            [one] => f.write_str(one),
+            many => write!(f, "({})", many.join(" | ")),
+        }
+    }
 }
 
 impl KeyCtors {

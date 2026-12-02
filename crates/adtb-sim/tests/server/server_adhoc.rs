@@ -17,7 +17,7 @@ use adtb::{
 use adtb_lang::parse::{Options, parse_schema};
 use adtb_lang::schema::{ValueDef, build};
 use adtb_lang::span::FileId;
-use adtb_lang::types::{Base, Ctors, Fields, KeyCtors, RelId, RelRef, Ty, TypeId};
+use adtb_lang::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelId, RelRef, Ty, TypeId};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::query;
 use adtb_simkit::open::options;
@@ -837,7 +837,7 @@ fn a_parameter_type_with_a_selection_left_for_a_migration_end_is_no_type_of_the_
     scenario(648, |_, db| {
         let late = Ty::Key {
             rel: RelRef::Declared(docs_id(&db)),
-            ctors: KeyCtors::Late("Settled".to_string()),
+            ctors: KeyCtors::Late(LateSel::new(vec!["Settled".to_string()])),
         };
         assert_eq!(
             [
@@ -857,7 +857,7 @@ fn an_in_process_text_with_a_parameter_type_left_for_a_migration_end_is_no_type_
     scenario(649, |_, db| {
         let late = Ty::Key {
             rel: RelRef::Declared(docs_id(&db)),
-            ctors: KeyCtors::Late("Settled".to_string()),
+            ctors: KeyCtors::Late(LateSel::new(vec!["Settled".to_string()])),
         };
         let got = db
             .query_text(
