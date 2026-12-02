@@ -10,7 +10,8 @@
 //! an optional reference to the relation and any other `I64`, then after `; ` a `check` or
 //! `unique` over a field of constructors by index. Texts write `{t}` for the relation's type,
 //! `{r}` for the relation, `{k}` for the second sum, `{c}` for a check, `{g}` for a function,
-//! `{v}` for the migration's version and `{w}` for the version two after it.
+//! `{v}` for the migration's version and `{w}` for the version two after it. An operator
+//! `drop type {k}` is drawn only while `SEARCH_DROP_UNNESTED_TYPE` holds.
 
 use std::fmt::Debug;
 use std::sync::OnceLock;
@@ -32,7 +33,7 @@ struct Drawn {
 }
 
 /// The kind of an operator by the words its text starts with.
-const KINDS: [(&str, Kind); 12] = [
+const KINDS: [(&str, Kind); 13] = [
     ("add type", Kind::AddType),
     ("add relation", Kind::AddRelation),
     ("add check", Kind::AddCheck),
@@ -45,6 +46,7 @@ const KINDS: [(&str, Kind); 12] = [
     ("nest", Kind::Nest),
     ("unnest", Kind::Unnest),
     ("rename field", Kind::RenameField),
+    ("drop type", Kind::DropType),
 ];
 
 /// Returns the one of `all` whose name is `name`.
@@ -99,7 +101,7 @@ fn shapes() -> &'static [Drawn] {
                     .last_mut()
                     .expect("an operator an indented line continues");
                 *t = format!("{t}\n{line}");
-            } else {
+            } else if super::super::SEARCH_DROP_UNNESTED_TYPE || line != "drop type {k}" {
                 d.ops.push(line.to_owned());
             }
         }
@@ -166,7 +168,7 @@ impl Model {
     }
 
     /// Add to the model what operators `ops` of a shape keep, named by `n`: the second sum they
-    /// declare, and the relation `kept` states with its check or unique.
+    /// declare unless they drop it, and the relation `kept` states with its check or unique.
     fn keep(&mut self, ops: &[Op], kept: &str, n: &str) {
         let k = format!("Ks{n}");
         let declared = format!("add type {k} = ");
@@ -175,7 +177,7 @@ impl Model {
             .find_map(|o| o.text.strip_prefix(&declared))
             .map(|cs| cs.split(" | ").map(str::to_owned).collect())
             .unwrap_or_default();
-        if !sum.is_empty() {
+        if !sum.is_empty() && !ops.iter().any(|o| o.text == format!("drop type {k}")) {
             self.s.extra.types.push((k.clone(), sum.clone()));
         }
         if kept.is_empty() {

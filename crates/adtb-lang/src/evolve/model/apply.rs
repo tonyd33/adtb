@@ -763,11 +763,11 @@ impl Model {
             Op::Split {
                 ty,
                 ctor,
-                path,
+                path: _,
                 into,
                 arms,
                 clauses,
-            } => self.split(run, (ty, ctor), &path, &into, &arms, &clauses)?,
+            } => self.split(run, (ty, ctor), &into, &arms, &clauses)?,
             Op::Merge {
                 ty,
                 sel,

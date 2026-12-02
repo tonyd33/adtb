@@ -520,15 +520,9 @@ fn captures(s: &Source, op: &str) -> Vec<String> {
 
 /// Returns the source `text` of module `app` leaves `s`, or why the checker refuses it.
 fn migrated(s: &Source, text: &str) -> Result<Source, String> {
-    let file = parse_migration(text, Options::default())
-        .ok()
-        .map_err(|ds| format!("{ds:?}"))?;
+    let file = parsed(text)?;
     s.migrate(&file, text).map_err(|f| match f {
-        adtb_lang::evolve::Failed::Refused(r) => {
-            let ops = r.operators.iter().map(|d| d.message.clone());
-            let recheck = r.recheck.iter().map(|d| d.diag.message.clone());
-            ops.chain(recheck).collect::<Vec<_>>().join("\n")
-        }
+        adtb_lang::evolve::Failed::Refused(r) => messages(&r).join("\n"),
         adtb_lang::evolve::Failed::Broken(d) => format!("the model fails: {}", d.message),
     })
 }
@@ -561,7 +555,7 @@ fn search(
         match walk.apply(&text) {
             Ok(Some(_)) => {}
             Ok(None) => {
-                let m = parse_migration(&text, Options::default()).ok().ok();
+                let m = parsed(&text).ok();
                 let why = m.map(|f| walk.source.migrate(&f, &text).err());
                 return failed(
                     0,

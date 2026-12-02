@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 
 use adtb_lang::evolve::{Failed as Judged, Source};
-use adtb_lang::parse::{Options, parse_migration};
 use adtb_testkit::schemas::{self, Kind, Migration, Op, Reach};
 use adtb_testkit::{corpus, profile};
 
@@ -22,17 +21,10 @@ fn wanted() -> usize {
 
 /// Returns the source migration `text` leaves over `source`, or the messages it is refused for.
 fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
-    let file = parse_migration(text, Options::default())
-        .ok()
-        .map_err(|ds| format!("the migration does not parse: {ds:?}"))?;
+    let file = super::parsed(text)?;
     match source.accept(&file, text) {
         Ok(next) => Ok(Ok(next)),
-        Err(Judged::Refused(r)) => Ok(Err(r
-            .operators
-            .iter()
-            .map(|d| d.message.clone())
-            .chain(r.recheck.iter().map(|d| d.diag.message.clone()))
-            .collect())),
+        Err(Judged::Refused(r)) => Ok(Err(super::messages(&r))),
         Err(Judged::Broken(d)) => Err(format!("the migration model fails: {}", d.message)),
     }
 }
@@ -113,9 +105,13 @@ fn drawn(seed: u64, reach: Reach, kind: Kind) -> Result<Option<(Source, Migratio
 #[test]
 fn each_structural_shape_applies_as_predicted() {
     let first = seeds_of(1).start;
-    let mut reached: BTreeMap<String, usize> = BTreeMap::new();
+    let mut reached = BTreeMap::new();
     let mut failures = Vec::new();
-    for reach in Reach::STRUCTURAL.into_iter().filter(|r| r.drawn()) {
+    for reach in Reach::STRUCTURAL {
+        if !reach.drawn() {
+            reached.insert(format!("{reach:?}"), None);
+            continue;
+        }
         for kind in reach.kinds() {
             let name = format!("{reach:?} as {kind:?}");
             let mut hits = 0;
@@ -132,12 +128,21 @@ fn each_structural_shape_applies_as_predicted() {
                     Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
                 }
             }
-            reached.insert(name, hits);
+            reached.insert(name, Some(hits));
         }
     }
-    eprintln!("structural shapes judged: {reached:?}");
+    let shown = reached.iter().map(|(name, hits)| match hits {
+        Some(n) => format!("{name}: {n}"),
+        None => format!("{name}: skipped"),
+    });
+    eprintln!(
+        "structural shapes judged: {}",
+        shown.collect::<Vec<_>>().join(", ")
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
     for (name, hits) in reached {
-        profile::assert_reached(&name, hits, wanted());
+        if let Some(hits) = hits {
+            profile::assert_reached(&name, hits, wanted());
+        }
     }
 }

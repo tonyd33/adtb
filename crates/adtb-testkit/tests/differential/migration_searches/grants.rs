@@ -217,8 +217,7 @@ fn steered(walk: &Walk, k: u64, kind: Kind, steer: bool) -> Option<Migration> {
     let mut first = None;
     for m in walk.draws(k, kind, DRAWS * 4) {
         let text = m.text();
-        let next = parse_migration(&text, Options::default())
-            .ok()
+        let next = parsed(&text)
             .ok()
             .and_then(|file| walk.source.record(&file, &text, true).ok());
         if let Some((next, _, _)) = next

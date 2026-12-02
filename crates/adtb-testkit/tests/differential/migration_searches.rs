@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use adtb::testing::chained_hash;
 use adtb::{Database, Log, OpenOptions, Registration};
-use adtb_lang::evolve::{ResolvedOp, Source};
+use adtb_lang::ast::MigrationFile;
+use adtb_lang::evolve::{Refusal, ResolvedOp, Source};
 use adtb_lang::ids::Space;
 use adtb_lang::lex::{Kw, Tok, lex};
 use adtb_lang::parse::{Options, parse_migration};
@@ -49,6 +50,19 @@ const DRAWS: u64 = 4;
 
 /// How many times its migrations a case may draw while one of its floors is unreached.
 const STRETCH: u64 = 4;
+
+/// Returns migration `text` parsed, or why it does not parse.
+fn parsed(text: &str) -> Result<MigrationFile, String> {
+    let file = parse_migration(text, Options::default()).ok();
+    file.map_err(|ds| format!("the migration does not parse: {ds:?}"))
+}
+
+/// Returns the messages of refusal `r`: its operators', then its rechecks'.
+fn messages(r: &Refusal) -> Vec<String> {
+    let ops = r.operators.iter().map(|d| d.message.clone());
+    ops.chain(r.recheck.iter().map(|d| d.diag.message.clone()))
+        .collect()
+}
 
 /// Returns how many migrations are drawn over each case.
 fn migrations() -> u64 {
@@ -105,9 +119,7 @@ impl Walk {
     /// Apply `text` as the engine records a migration it applies. Returns the schema it leaves,
     /// or `None` when the checker refuses it.
     fn apply(&mut self, text: &str) -> Result<Option<Schema>, String> {
-        let file = parse_migration(text, Options::default())
-            .ok()
-            .map_err(|ds| format!("the migration does not parse: {ds:?}"))?;
+        let file = parsed(text)?;
         let Ok((next, compiled, recorded)) = self.source.record(&file, text, true) else {
             return Ok(None);
         };

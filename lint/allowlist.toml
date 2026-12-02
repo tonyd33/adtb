@@ -19,7 +19,7 @@
 "crates/adtb-lang/src/check/pat.rs" = 6
 "crates/adtb-lang/src/check/query.rs" = 1
 "crates/adtb-lang/src/check/write.rs" = 2
-"crates/adtb-lang/src/evolve/carry.rs" = 4
+"crates/adtb-lang/src/evolve/carry.rs" = 1
 "crates/adtb-lang/src/evolve/grant.rs" = 3
 "crates/adtb-lang/src/kernel.rs" = 1
 "crates/adtb-lang/src/norm/limit.rs" = 1
@@ -527,9 +527,9 @@
 "crates/adtb-lang/src/evolve/model/reselect.rs" = 3
 "crates/adtb-lang/src/evolve/model/revert.rs" = 2
 "crates/adtb-lang/src/evolve/model/slots.rs" = 1
-"crates/adtb-lang/src/evolve/model/structural/merge.rs" = 4
-"crates/adtb-lang/src/evolve/model/structural/nest.rs" = 2
-"crates/adtb-lang/src/evolve/model/structural/split.rs" = 3
+"crates/adtb-lang/src/evolve/model/structural/merge.rs" = 3
+"crates/adtb-lang/src/evolve/model/structural/nest.rs" = 1
+"crates/adtb-lang/src/evolve/model/structural/split.rs" = 1
 "crates/adtb-lang/src/evolve/model/undo.rs" = 2
 "crates/adtb-lang/src/evolve/resolved.rs" = 1
 "crates/adtb-lang/src/evolve_ids_tests.rs" = 2

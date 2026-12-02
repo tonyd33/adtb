@@ -5,10 +5,11 @@ use super::field::Applied;
 use super::op::{Res, broken, refuse, refuse_at};
 use super::print::Printed;
 use super::run::{Built, Late, Run};
+use super::structural::Image;
 use super::*;
 use crate::ast::{self, RelationClause};
 use crate::canon::canonical_term;
-use crate::evolve::ctor::Carries;
+use crate::evolve::carry::Structural;
 use crate::evolve::{Clause, Resolved};
 use crate::span::FileId;
 
@@ -36,20 +37,6 @@ enum Unimaged {
     Uncarried,
     /// The field has no other image.
     Unlike,
-}
-
-/// How a structural operator takes the fields of the constructors it replaces to those it makes.
-#[derive(Clone, Copy)]
-pub(super) enum Taken<'a> {
-    /// Each product takes the default of each field the routing takes to one of its fields.
-    Split(&'a Carries),
-    /// A product field takes a default when every source has one with one value on the field
-    /// the routing carries to it.
-    Merge(&'a Carries),
-    /// Each product holding a field of the source field's name takes its default.
-    Unnest,
-    /// No default on a source has an image.
-    Nest,
 }
 
 impl Defaults {
@@ -450,18 +437,13 @@ impl Model {
         out
     }
 
-    /// Put each default of a relation variable of `t` on a field of a constructor of `sources` on
-    /// the fields of `made` that `taken` takes its field to, each with a new default id. Refuse as
-    /// the operator `what`, naming the default, one with no such image.
-    pub(super) fn defaults_image(
-        &mut self,
-        built: &Built,
-        t: u64,
-        (sources, made): (&[u64], &[u64]),
-        what: &str,
-        taken: Taken<'_>,
-    ) -> Res<()> {
-        let own: Vec<u64> = sources
+    /// Put each default of a relation variable of the type of `image` on a field of one of its
+    /// sources on the product fields `image` takes that field to, each with a new default id.
+    /// Refuse as the operator `what`, naming the default, one with no such image.
+    pub(super) fn defaults_image(&mut self, built: &Built, image: &Image, what: &str) -> Res<()> {
+        let t = image.ty();
+        let own: Vec<u64> = image
+            .sources()
             .iter()
             .flat_map(|s| self.ctors[s].fields.clone().unwrap_or_default())
             .collect();
@@ -474,7 +456,7 @@ impl Model {
             let mut put: BTreeMap<u64, Term> = BTreeMap::new();
             for &f in &on {
                 let value = self.relations[&r].defaults.0[&f].value.clone();
-                let images = match self.default_images(r, f, sources, made, taken) {
+                let images = match self.default_images(r, f, image) {
                     Ok(images) => images,
                     Err(Unimaged::Uncarried) => {
                         return refuse(format!(
@@ -504,56 +486,42 @@ impl Model {
         Ok(())
     }
 
-    /// Returns the fields of `made` that `taken` takes field `f` of a constructor of `sources`
-    /// to, its default as relation variable `r` holds it taken there. A split or merge takes a
-    /// field only to the product fields its routing carries it to whole.
+    /// Returns the product fields `image` takes field `f` of one of its sources to, its default as
+    /// relation variable `r` holds it taken there. A split or merge takes a field only to the
+    /// product fields a route gives it whole; an unnest to each product's field of its name; a
+    /// nest to none.
     ///
     /// Fail with `Uncarried` when a split or merge carries `f` whole to no product field, and
     /// with `Unlike` when it has no other image: under a merge, a source lacks a default of the
-    /// same value on the field the routing carries to the image.
-    fn default_images(
-        &self,
-        r: u64,
-        f: u64,
-        sources: &[u64],
-        made: &[u64],
-        taken: Taken<'_>,
-    ) -> Result<Vec<u64>, Unimaged> {
-        let t = self.ctors[&made[0]].ty;
-        let field = &self.fields[&f];
-        let carried = |carries: &Carries, x: &FieldM, p: u64| -> Option<u64> {
-            let (source, product) = (&self.ctors[&x.owner].name, &self.ctors[&p].name);
-            let (.., g) = carries
+    /// same value on the field a route gives the image.
+    fn default_images(&self, r: u64, f: u64, image: &Image) -> Result<Vec<u64>, Unimaged> {
+        let (t, made) = (image.ty(), image.products());
+        let images: Vec<u64> = match image.op() {
+            Structural::Nest => Vec::new(),
+            Structural::Unnest => made
                 .iter()
-                .find(|(s, y, z, _)| s == source && *y == x.name && z == product)?;
-            self.field_of(t, Some(p), g)
-        };
-        let images: Vec<u64> = match taken {
-            Taken::Nest => Vec::new(),
-            Taken::Unnest => made
-                .iter()
-                .filter_map(|&p| self.field_of(t, Some(p), &field.name))
+                .filter_map(|&p| self.field_of(t, Some(p), &self.fields[&f].name))
                 .collect(),
-            Taken::Split(carries) => {
+            Structural::Split => {
                 let images: Vec<u64> = made
                     .iter()
-                    .filter_map(|&p| carried(carries, field, p))
+                    .filter_map(|&p| image.carried_to(self, f, p))
                     .collect();
                 if images.is_empty() {
                     return Err(Unimaged::Uncarried);
                 }
                 images
             }
-            Taken::Merge(carries) => {
-                let Some(g) = carried(carries, field, made[0]) else {
+            Structural::Merge => {
+                let Some(g) = image.carried_to(self, f, made[0]) else {
                     return Err(Unimaged::Uncarried);
                 };
                 let rel = &self.relations[&r];
                 let value = rel.defaults.0[&f].value.print(self);
-                let alike = sources.iter().all(|&s| {
-                    self.ctors[&s].fields.iter().flatten().any(|x| {
-                        carried(carries, &self.fields[x], made[0]) == Some(g)
-                            && rel.defaults.0.get(x).map(|h| h.value.print(self))
+                let alike = image.sources().iter().all(|&s| {
+                    self.ctors[&s].fields.iter().flatten().any(|&x| {
+                        image.carried_to(self, x, made[0]) == Some(g)
+                            && rel.defaults.0.get(&x).map(|h| h.value.print(self))
                                 == Some(value.clone())
                     })
                 });

@@ -1,11 +1,7 @@
-use super::split::kind_word;
 use super::{ctor_in, def_in, sel_idents};
 use crate::ast::{self, CtorSel};
-use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::element_head;
-use crate::evolve::model::defaults::Taken;
+use crate::evolve::carry::Structural;
 use crate::evolve::model::field::Applied;
-use crate::evolve::model::indexes::{Elem, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at};
 use crate::evolve::model::reselect::{Edit, Mode, sel_range};
 use crate::evolve::model::run::{Built, Late, Run};
@@ -23,12 +19,9 @@ fn nested_tags(
     after: &Schema,
     def: TypeId,
     sources: &[u32],
-    inner: &Ty,
+    inner: TypeId,
 ) -> Res<Vec<(u32, CatCtorId)>> {
-    let Ty::Data { def: s, .. } = inner else {
-        return broken("a nesting field not typed by a sum");
-    };
-    let sum = after.ty(*s);
+    let sum = after.ty(inner);
     sources
         .iter()
         .map(|&k| {
@@ -100,22 +93,6 @@ impl Model {
             .any(|f| self.fields[f].name == name)
     }
 
-    /// Set clause `at` of relation variable `r` to elements `elems` and scope `parts`, a new
-    /// clause when `rescoped`.
-    fn rewrite_clause(
-        &mut self,
-        (r, at, rescoped): (u64, usize, bool),
-        elems: Vec<Term>,
-        parts: Vec<Part>,
-    ) {
-        let rel = self.relations.get_mut(&r).expect("a relation variable");
-        if rescoped {
-            rel.reimage(at);
-        }
-        rel.carry_elems(at, elems);
-        rel.scope_to(at, parts);
-    }
-
     /// Build after a structural operator, and lift the type `t` and each relation variable of
     /// `rels` again from the build. Returns the failures when the declarations do not build.
     pub(super) fn rebuilt(
@@ -153,7 +130,6 @@ impl Model {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve::model) fn nest(
         &mut self,
         run: &mut Run,
@@ -200,22 +176,23 @@ impl Model {
                 ),
             );
         }
-        let tags = nested_tags(schema, ps, def, &src_ix, inner)?;
+        let Ty::Data { def: inner, .. } = inner else {
+            return broken("a nesting field not typed by a sum");
+        };
+        let tags = nested_tags(schema, ps, def, &src_ix, *inner)?;
+        let Some(sum) = ps.ids().type_id(*inner).map(u64::from) else {
+            return broken("a nesting field's sum without an id");
+        };
         self.paths_image(t, &sources, "the nest")?;
         let stages = self.restated(&built, t, &sources, true)?;
         let c = self.new_ctor(run, t, &n, Some(fields));
-        self.defaults_image(&built, t, (&sources, &[c]), "the nest", Taken::Nest)?;
-        let plan = self.carry_plan(
-            run,
-            &built,
-            Structural::Nest,
-            t,
-            (&sources, std::slice::from_ref(&n)),
-        );
+        let image = self.nest_image(t, (&sources, c), sum)?;
+        self.defaults_image(&built, &image, "the nest")?;
+        let plan = self.carry_plan(run, &built, Structural::Nest, t, (&sources, &[c]));
         let mut edits = Vec::new();
         let f = field.name.text.clone();
         edits.extend(self.nested_checks(&built, t, &sources, (&n, &f))?);
-        let rewrites = self.nest_clauses(&built, t, (&sources, c), &f)?;
+        let rewrite = self.clause_images(&built, &image, false)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&sources, &sources), arms)?;
         edits.extend(arm_edits);
         edits.extend(self.reselect_rows(&built, t, (&sources, &[c]), "the nest", true)?);
@@ -226,20 +203,6 @@ impl Model {
             &[c],
             Mode::structural("the nest", true, false),
         )?);
-        let mut given = carry::Given::new();
-        for &s in &sources {
-            let names = self.ctors[&s]
-                .fields
-                .iter()
-                .flatten()
-                .map(|x| Some(self.fields[x].name.clone()))
-                .collect();
-            given.insert((self.ctors[&s].name.clone(), n.clone(), f.clone()), names);
-        }
-        let reaches: carry::Reaches = sources
-            .iter()
-            .map(|s| (self.ctors[s].name.clone(), n.clone()))
-            .collect();
         let maps = vec![RowMap::Nest {
             def,
             into: cat_ctor(c),
@@ -252,10 +215,8 @@ impl Model {
             .collect();
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels: Vec<u64> = rewrites.iter().map(|r| r.0.0).collect();
-        for (at, fs, parts) in rewrites {
-            self.rewrite_clause(at, fs, parts);
-        }
+        let rels = rewrite.relations();
+        self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &sources, &[c]);
         self.rebind(&before);
         self.indexes_hold(&before)?;
@@ -273,7 +234,7 @@ impl Model {
             }),
         };
         self.settle_ids(run);
-        self.carry_grants(t, plan, (&reaches, &given), &[], &[]);
+        self.carry_grants(plan, &image, &[]);
         Ok((Resolved::Nest { ctor: c, decl }, clauses, Ok(maps)))
     }
 
@@ -327,7 +288,6 @@ impl Model {
         let Some(inner_ctors) = self.types.get(&inner).map(|_| self.ctors_of(inner)) else {
             return not_declared();
         };
-        let f = field.name.clone();
         let mut made = Vec::new();
         for &ic in &inner_ctors {
             let p = self.fresh(Space::Shared);
@@ -358,10 +318,11 @@ impl Model {
             .map(|(&ic, &p)| (cat_ctor(ic), cat_ctor(p)))
             .collect();
         self.paths_image(t, &[c], "the unnest")?;
-        self.defaults_image(&built, t, (&[c], &made), "the unnest", Taken::Unnest)?;
-        let plan = self.carry_plan(run, &built, Structural::Unnest, t, (&[c], &products));
+        let image = self.unnest_image(t, (c, &made), &inner_ctors)?;
+        self.defaults_image(&built, &image, "the unnest")?;
+        let plan = self.carry_plan(run, &built, Structural::Unnest, t, (&[c], &made));
         let mut edits = Vec::new();
-        let rewrites = self.unnest_clauses(&built, t, (c, &made), &products, &f)?;
+        let rewrite = self.clause_images(&built, &image, false)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&[c], &[c]), arms)?;
         edits.extend(arm_edits);
         edits.extend(self.reselect_rows(&built, t, (&[c], &made), "the unnest", false)?);
@@ -373,22 +334,10 @@ impl Model {
             Mode::structural("the unnest", false, true),
         )?);
         let stages = self.restated(&built, t, &[c], false)?;
-        let mut given = carry::Given::new();
-        for x in st.ctors() {
-            for g in &x.fields {
-                given.insert(
-                    (n.clone(), x.name.clone(), g.name.clone()),
-                    vec![Some(f.clone())],
-                );
-            }
-        }
-        let reaches: carry::Reaches = products.iter().map(|p| (n.clone(), p.clone())).collect();
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels: Vec<u64> = rewrites.iter().map(|r| r.0.0).collect();
-        for (at, fs, parts) in rewrites {
-            self.rewrite_clause(at, fs, parts);
-        }
+        let rels = rewrite.relations();
+        self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &[c], &made);
         self.rebind(&before);
         self.indexes_hold(&before)?;
@@ -396,7 +345,7 @@ impl Model {
         let after = self.rebuilt(run, t, &rels)?;
         let clauses = self.arm_clauses(run, after.as_ref().map_err(Vec::as_slice), written)?;
         self.settle_ids(run);
-        self.carry_grants(t, plan, (&reaches, &given), &[], std::slice::from_ref(&f));
+        self.carry_grants(plan, &image, &[]);
         Ok((
             Resolved::Unnest { ctor: c },
             clauses,
@@ -406,64 +355,6 @@ impl Model {
                 products: unnested,
             }]),
         ))
-    }
-
-    /// Returns how a nest of constructors `sources` of type `t` into `c`, whose one field is `f`,
-    /// rewrites each unique and index clause over them, as `built` resolves the declarations
-    /// before it.
-    fn nest_clauses(
-        &self,
-        built: &Built,
-        t: u64,
-        (sources, c): (&[u64], u64),
-        f: &str,
-    ) -> Res<Vec<ClauseRewrite>> {
-        let header = self.header_names(t);
-        let mut rewrites = Vec::new();
-        for cl in self.scoped(built, t, sources, &[c]) {
-            let Some(reached) = &cl.reached else { continue };
-            let inside: Vec<u64> = reached
-                .iter()
-                .copied()
-                .filter(|x| sources.contains(x))
-                .collect();
-            if inside.is_empty() {
-                continue;
-            }
-            let shown = format!("{} ({})", kind_word(cl.kind), cl.elems.join(", "));
-            let mut fs = Vec::new();
-            let mut same = true;
-            let Some(held) = self.relations[&cl.relation].index_at(cl.at) else {
-                return broken("a scoped clause that is no index");
-            };
-            for (g, e) in cl.elems.iter().zip(held.elems().iter().map(Elem::term)) {
-                let head = element_head(g).0;
-                if header.iter().any(|h| h == head) {
-                    fs.push(e.clone());
-                } else if let ([one], 1) = (inside.as_slice(), reached.len())
-                    && self.has_field(*one, head)
-                {
-                    same = false;
-                    fs.push(Term::text(&format!("{f}.{}.{g}", self.ctors[one].name)));
-                } else {
-                    return refuse(format!("`{shown}` has no image under the nest"));
-                }
-            }
-            let parts = match &cl.rescoped {
-                None if same => continue,
-                None => held.parts().expect("a scoped clause"),
-                Some(parts) => {
-                    if same && inside.len() != sources.len() {
-                        return refuse(format!(
-                            "`{shown}` ranges over some but not all of the nested constructors and has no image under the nest"
-                        ));
-                    }
-                    parts.clone()
-                }
-            };
-            rewrites.push(((cl.relation, cl.at, cl.rescoped.is_some()), fs, parts));
-        }
-        Ok(rewrites)
     }
 
     /// Returns the edits that carry each check over the nested `sources` of type `t` to
@@ -546,70 +437,4 @@ impl Model {
         }
         Ok(edits)
     }
-
-    /// Returns how an unnest of constructor `c` of type `t` into `made`, named `products`, rewrites
-    /// each unique and index clause over `c`, whose one field is `field`, as `built` resolves
-    /// the declarations before it: each clause's place, elements and scope.
-    fn unnest_clauses(
-        &self,
-        built: &Built,
-        t: u64,
-        (c, made): (u64, &[u64]),
-        products: &[String],
-        field: &str,
-    ) -> Res<Vec<ClauseRewrite>> {
-        let mut rewrites = Vec::new();
-        for cl in self.scoped(built, t, &[c], made) {
-            if cl.reached.as_ref().is_some_and(|r| !r.contains(&c)) {
-                continue;
-            }
-            let shown = format!("{} ({})", kind_word(cl.kind), cl.elems.join(", "));
-            let Some(held) = self.relations[&cl.relation].index_at(cl.at) else {
-                return broken("a scoped clause that is no index");
-            };
-            let mut target: Option<String> = None;
-            let mut fs = Vec::new();
-            for (g, e) in cl.elems.iter().zip(held.elems().iter().map(Elem::term)) {
-                if self.header_names(t).iter().any(|h| h == element_head(g).0) {
-                    fs.push(e.clone());
-                    continue;
-                }
-                let parts: Vec<&str> = g.split('.').map(str::trim).collect();
-                match parts.as_slice() {
-                    [h, ctor, leaf @ ..]
-                        if *h == field
-                            && !leaf.is_empty()
-                            && products.iter().any(|p| p == ctor) =>
-                    {
-                        if target.as_ref().is_some_and(|x| x != ctor) {
-                            return refuse(format!("`{shown}` has no image under the unnest"));
-                        }
-                        target = Some(ctor.to_string());
-                        fs.push(Term::text(&leaf.join(".")));
-                    }
-                    _ => return refuse(format!("`{shown}` has no image under the unnest")),
-                }
-            }
-            let parts = match (&target, &cl.reached) {
-                (Some(p), reached) if reached.as_ref().is_none_or(|r| r.len() == 1) => {
-                    let k = products.iter().position(|x| x == p).expect("a product");
-                    vec![Part::held((Space::Shared, made[k]), p)]
-                }
-                (Some(_), _) => {
-                    return refuse(format!("`{shown}` has no image under the unnest"));
-                }
-                (None, None) => continue,
-                (None, Some(_)) => match &cl.rescoped {
-                    None => continue,
-                    Some(parts) => parts.clone(),
-                },
-            };
-            rewrites.push(((cl.relation, cl.at, true), fs, parts));
-        }
-        Ok(rewrites)
-    }
 }
-
-/// A rewrite of a unique or index clause: its relation variable, position and whether it
-/// becomes a new clause, with its elements and scope.
-type ClauseRewrite = ((u64, usize, bool), Vec<Term>, Vec<Part>);

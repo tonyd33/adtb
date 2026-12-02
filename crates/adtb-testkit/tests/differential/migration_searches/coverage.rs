@@ -644,24 +644,15 @@ const ADDED: [Kind; 4] = [
 /// Returns why the checker refuses migration `m` over `source` for a split, merge, nest or
 /// unnest whose preconditions read no data, when `m` without it is admitted.
 fn refused(source: &Source, m: &Migration) -> Option<String> {
-    let admits = |text: &str| {
-        parse_migration(text, Options::default())
-            .ok()
-            .is_ok_and(|f| source.migrate(&f, text).is_ok())
-    };
+    let admits = |text: &str| parsed(text).is_ok_and(|f| source.migrate(&f, text).is_ok());
     let (_, o) = m.ops().iter().enumerate().find(|(j, o)| {
         STRUCTURAL.contains(&o.kind()) && !o.reads() && !o.broken() && admits(&m.without(*j).text())
     })?;
-    let why = parse_migration(&m.text(), Options::default())
-        .ok()
+    let why = parsed(&m.text())
         .ok()
         .and_then(|f| source.migrate(&f, &m.text()).err())
         .map(|f| match f {
-            adtb_lang::evolve::Failed::Refused(r) => {
-                let ops = r.operators.iter().map(|d| d.message.clone());
-                let recheck = r.recheck.iter().map(|d| d.diag.message.clone());
-                ops.chain(recheck).collect::<Vec<_>>().join("; ")
-            }
+            adtb_lang::evolve::Failed::Refused(r) => messages(&r).join("; "),
             adtb_lang::evolve::Failed::Broken(d) => format!("the model fails: {}", d.message),
         });
     Some(format!(

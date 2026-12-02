@@ -78,12 +78,14 @@ add relation {r} : {t} key id generate sequence
 add unique (x) in {r}.B
 nest constructor {t}.(B | C) into N { inner: {k} }
 unnest constructor {t}.N
+drop type {k}
 
 shape RevertAfterProductRename Unnest commits A z | B x | C y
 add type {k} = B { x: I64 } | C { y: I64 }
 add type {t} { id: Key {r}, n: I64 } = A { z: I64 } | N { inner: {k} }
 add relation {r} : {t} key id generate sequence
 unnest constructor {t}.N
+drop type {k}
 then
 rename field {t}.B.x to w
 refused
@@ -95,6 +97,7 @@ add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
 add relation {r} : {t} key id generate sequence
 add check {c} on {r}.N (n >= (-2))
 unnest constructor {t}.N
+drop type {k}
 
 shape ReadsUnjudged Merge refused
 add type {k} = A | B
@@ -135,6 +138,7 @@ add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
 add relation {r} : {t} key id generate sequence
 add check {c} on {r}.N (match inner | B { x } -> x >= (-2) | C { x } -> x >= (-2))
 unnest constructor {t}.N
+drop type {k}
 
 shape SplitRenamedCheck Split commits G gid | F gid | E e; check gid 0 1
 add type {k} = G | F

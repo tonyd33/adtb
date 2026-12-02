@@ -13,14 +13,11 @@ pub(super) struct Carry {
     sets: BTreeMap<u64, BTreeSet<u64>>,
     /// The replaced constructors, by id, with their names.
     sources: Vec<(u64, String)>,
-    products: Vec<String>,
-    /// Each source with a product its rows go to.
-    reaches: BTreeSet<(u64, String)>,
-    /// For each source, product and field of the product, how each routing of the source's
-    /// rows gives the field: the id of the field it carries whole, `None` when it computes it.
-    given: BTreeMap<(u64, String, String), Vec<Option<u64>>>,
+    products: Vec<u64>,
+    reaches: Reaches,
+    given: Given,
     /// The fields of the products that tell which source a row came from.
-    discriminators: Vec<String>,
+    discriminators: Vec<u64>,
     /// The fields of the sources whose values the routing reads to choose a row's product.
     matched: BTreeSet<u64>,
     grants: Vec<Planned>,
@@ -88,13 +85,12 @@ impl Kind {
     }
 }
 
-/// For each source, product and field of the product, by name, how each routing of the
-/// source's rows gives the field: the source's field it carries whole, `None` when it computes
-/// it.
-pub(super) type Given = BTreeMap<(String, String, String), Vec<Option<String>>>;
+/// For each source, product and field of the product, by id, how each routing of the source's
+/// rows gives the field: the source's field it carries whole, `None` when it computes it.
+pub(super) type Given = BTreeMap<(u64, u64, u64), Vec<Option<u64>>>;
 
-/// Each source with a product its rows go to, by name.
-pub(super) type Reaches = BTreeSet<(String, String)>;
+/// Each source with a product its rows go to, by id.
+pub(super) type Reaches = BTreeSet<(u64, u64)>;
 
 /// A grant a structural operator of the migration being applied could not carry to a
 /// constructor it made, which a grant operator later in the migration must state.
@@ -117,15 +113,6 @@ pub(super) struct Unstated {
     on: String,
     /// The revoke that removes the grant before the operator, when it is dormant.
     revoke: Option<String>,
-}
-
-/// What one routing arm does: the source it matches (any, when `None`), and the product it
-/// makes with each field it gives and the source field it carries whole into it; `to` is `None`
-/// when the arm's result is not a product written out.
-pub(super) struct ArmImage {
-    pub(super) from: Option<String>,
-    pub(super) to: Option<String>,
-    pub(super) given: Vec<(String, Option<String>)>,
 }
 
 fn targets(p: &Granted) -> Vec<&GrantTarget> {
@@ -234,77 +221,6 @@ pub(super) fn note(unstated: &mut Vec<Unstated>, u: Unstated) {
     }
 }
 
-/// Returns where each routing arm of `images` gives each field of the products `products`, the
-/// names of their fields with each, for rows of `sources`.
-pub(super) fn routed(
-    images: &[ArmImage],
-    sources: &[String],
-    products: &[(String, Vec<String>)],
-) -> (Reaches, Given) {
-    let mut reaches = Reaches::new();
-    let mut given = Given::new();
-    for img in images {
-        let froms: Vec<&String> = match &img.from {
-            Some(f) => vec![f],
-            None => sources.iter().collect(),
-        };
-        for s in froms {
-            for (p, fields) in products {
-                if img.to.as_ref().is_some_and(|t| t != p) {
-                    continue;
-                }
-                reaches.insert((s.clone(), p.clone()));
-                for g in fields {
-                    let from = img
-                        .to
-                        .as_ref()
-                        .and_then(|_| img.given.iter().find(|(x, _)| x == g))
-                        .and_then(|(_, f)| f.clone());
-                    given
-                        .entry((s.clone(), p.clone(), g.clone()))
-                        .or_default()
-                        .push(from);
-                }
-            }
-        }
-    }
-    (reaches, given)
-}
-
-/// Returns the name of constructor `d` with the names of its fields.
-pub(super) fn ctor_fields(d: &ast::CtorDef) -> (String, Vec<String>) {
-    (
-        d.name.text.clone(),
-        d.record
-            .iter()
-            .flatten()
-            .map(|f| f.name.text.clone())
-            .collect(),
-    )
-}
-
-/// Returns where a merge without routing gives each field of the merged constructor `product`,
-/// with the names of its fields, for rows of `sources`, given what it carries by name.
-pub(super) fn by_name(
-    carries: &[(String, String, String, String)],
-    sources: &[String],
-    (product, fields): &(String, Vec<String>),
-) -> (Reaches, Given) {
-    let mut reaches = Reaches::new();
-    let mut given = Given::new();
-    for s in sources {
-        reaches.insert((s.clone(), product.clone()));
-        for g in fields {
-            let from = carries
-                .iter()
-                .find(|(x, _, p, y)| x == s && p == product && y == g)
-                .map(|(_, f, _, _)| f.clone());
-            given.insert((s.clone(), product.clone(), g.clone()), vec![from]);
-        }
-    }
-    (reaches, given)
-}
-
 /// What carrying one grant target gives: the products it now covers, the product fields it
 /// now covers, and the products it could not be carried to.
 #[derive(Default)]
@@ -324,9 +240,7 @@ pub(super) struct Plan {
     sets: BTreeMap<u64, BTreeSet<u64>>,
     /// The replaced constructors, by id, with their names.
     sources: Vec<(u64, String)>,
-    products: Vec<String>,
-    /// The ids of the fields of the sources, by source and field name.
-    fields: BTreeMap<(u64, String), u64>,
+    products: Vec<u64>,
     /// The grants before the operator.
     grants: Vec<Planned>,
 }
@@ -335,13 +249,8 @@ pub(super) struct Plan {
 /// of them holds, by set id.
 pub(super) type Over = (Vec<(u64, String)>, BTreeMap<u64, BTreeSet<u64>>);
 
-/// The replaced constructors by id with their names, the products' names, and the ids of the
-/// sources' fields by source and field name.
-pub(super) type Replacing = (
-    Vec<(u64, String)>,
-    Vec<String>,
-    BTreeMap<(u64, String), u64>,
-);
+/// The replaced constructors by id with their names, and the products by id.
+pub(super) type Replacing = (Vec<(u64, String)>, Vec<u64>);
 
 impl Plan {
     /// Returns the plan of structural operator `what` at `span`, over the relation variables
@@ -354,7 +263,7 @@ impl Plan {
         grants: Vec<Planned>,
     ) -> Plan {
         let (relations, sets) = over;
-        let (sources, products, fields) = replacing;
+        let (sources, products) = replacing;
         Plan {
             what,
             span,
@@ -362,12 +271,11 @@ impl Plan {
             sets,
             sources,
             products,
-            fields,
             grants,
         }
     }
 
-    pub(super) fn products(&self) -> &[String] {
+    pub(super) fn products(&self) -> &[u64] {
         &self.products
     }
 
@@ -379,24 +287,14 @@ impl Plan {
 }
 
 impl Carry {
-    /// Returns how operator `plan` carries grants, given what its routing reaches and gives by
-    /// name, its discriminators and the source fields its routing matches on by name.
+    /// Returns how operator `plan` carries grants, given what its routing reaches and gives, its
+    /// discriminators and the source fields its routing matches on.
     pub(super) fn new(
         plan: &Plan,
-        (reaches, given): (&Reaches, &Given),
-        discriminators: &[String],
-        matched: &[String],
+        (reaches, given): (Reaches, Given),
+        discriminators: &[u64],
+        matched: BTreeSet<u64>,
     ) -> Carry {
-        let ctor = |name: &str| {
-            plan.sources
-                .iter()
-                .find(|(_, n)| n == name)
-                .map(|&(id, _)| id)
-        };
-        let field = |s: &str, f: &str| {
-            let c = ctor(s)?;
-            plan.fields.get(&(c, f.to_string())).copied()
-        };
         Carry {
             what: plan.what,
             span: plan.span,
@@ -404,26 +302,10 @@ impl Carry {
             sets: plan.sets.clone(),
             sources: plan.sources.clone(),
             products: plan.products.clone(),
-            reaches: reaches
-                .iter()
-                .filter_map(|(s, p)| Some((ctor(s)?, p.clone())))
-                .collect(),
-            given: given
-                .iter()
-                .filter_map(|((s, p, g), from)| {
-                    let entries = from
-                        .iter()
-                        .map(|f| f.as_ref().and_then(|f| field(s, f)))
-                        .collect();
-                    Some(((ctor(s)?, p.clone(), g.clone()), entries))
-                })
-                .collect(),
+            reaches,
+            given,
             discriminators: discriminators.to_vec(),
-            matched: plan
-                .sources
-                .iter()
-                .flat_map(|(_, s)| matched.iter().filter_map(|f| field(s, f)))
-                .collect(),
+            matched,
             grants: plan.grants.clone(),
         }
     }
@@ -442,7 +324,6 @@ impl Carry {
         t: &GrantTarget,
         fields: Option<(&GrantFields, bool)>,
         products: &[(String, u64)],
-        field_id: &dyn Fn(&str, &str) -> Option<u64>,
     ) -> Carried {
         let mut out = Carried::default();
         let covered = self.covered(t);
@@ -453,7 +334,7 @@ impl Carry {
             let reach: BTreeSet<u64> = self
                 .reaches
                 .iter()
-                .filter(|(_, q)| q == p)
+                .filter(|(_, q)| q == pid)
                 .map(|(s, _)| *s)
                 .collect();
             let cov: BTreeSet<u64> = reach.intersection(&covered).copied().collect();
@@ -465,19 +346,19 @@ impl Carry {
                 continue;
             }
             if let Some((fs, moves)) = fields {
-                if self.what == Structural::Nest && self.partly(&cov, p, fs) {
+                if self.what == Structural::Nest && self.partly(&cov, *pid, fs) {
                     out.unstated.push((*pid, p.clone()));
                     continue;
                 }
-                let image = |s: u64| -> BTreeSet<&str> {
+                let image = |s: u64| -> BTreeSet<u64> {
                     self.given
                         .iter()
                         .filter(|((x, q, _), from)| {
                             *x == s
-                                && q == p
+                                && q == pid
                                 && from.iter().all(|f| f.is_some_and(|f| fs.ids.contains(&f)))
                         })
-                        .map(|((_, _, g), _)| g.as_str())
+                        .map(|((_, _, g), _)| *g)
                         .collect()
                 };
                 let mut images = cov.iter().map(|&s| image(s));
@@ -492,13 +373,7 @@ impl Carry {
                         .iter()
                         .copied()
                         .filter(|_| nested)
-                        .chain(
-                            self.discriminators
-                                .iter()
-                                .filter(|_| moves)
-                                .map(String::as_str),
-                        )
-                        .filter_map(|g| field_id(p, g)),
+                        .chain(self.discriminators.iter().copied().filter(|_| moves)),
                 );
             }
             out.ctors.push(*pid);
@@ -525,13 +400,13 @@ impl Carry {
 
     /// Returns whether fields `fs` cover some but not all of the fields a field of product `p`
     /// is given from, for a source of `sources`.
-    fn partly(&self, sources: &BTreeSet<u64>, p: &str, fs: &GrantFields) -> bool {
+    fn partly(&self, sources: &BTreeSet<u64>, p: u64, fs: &GrantFields) -> bool {
         self.given.iter().any(|((s, q, _), from)| {
             let n = from
                 .iter()
                 .filter(|f| f.is_some_and(|f| fs.ids.contains(&f)))
                 .count();
-            sources.contains(s) && q == p && n > 0 && n < from.len()
+            sources.contains(s) && *q == p && n > 0 && n < from.len()
         })
     }
 
@@ -566,7 +441,7 @@ impl Carry {
         }
         products
             .iter()
-            .filter(|(p, _)| self.reaches.contains(&(x, p.clone())))
+            .filter(|(_, p)| self.reaches.contains(&(x, *p)))
             .map(|&(_, id)| id)
             .collect()
     }
@@ -665,13 +540,11 @@ impl Carry {
     }
 
     /// Returns the plan's grants carried across the operator, whose products are `products` by
-    /// name and id and whose product fields `field_id` gives by product and field name, with the
-    /// grants it could not carry to a product, a dormant one naming its revoke, and each target
+    /// name and id, with the grants it could not carry to a product, a dormant one naming its revoke, and each target
     /// it asks a grant of written by `named`, `None` for a target of no constructor.
     pub(super) fn carry(
         &self,
         products: &[(String, u64)],
-        field_id: &dyn Fn(&str, &str) -> Option<u64>,
         named: &dyn Fn(&GrantTarget) -> Option<String>,
     ) -> (Vec<LogGrant>, Vec<Unstated>) {
         let mut unstated: Vec<Unstated> = Vec::new();
@@ -686,12 +559,7 @@ impl Carry {
             let carry = |t: &mut GrantTarget, fields: Option<&mut GrantFields>| {
                 let moves = kind == Kind::Read
                     || (kind == Kind::Update && self.retags(&held, &role, t.relation));
-                let out = self.target(
-                    t,
-                    fields.as_deref().map(|fs| (fs, moves)),
-                    products,
-                    field_id,
-                );
+                let out = self.target(t, fields.as_deref().map(|fs| (fs, moves)), products);
                 if let GrantSel::Ctors(cs) = &mut t.sel {
                     cs.extend(out.ctors);
                 }

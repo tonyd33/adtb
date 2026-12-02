@@ -61,6 +61,10 @@ const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
 /// field, not for the default having no image.
 const SEARCH_UNNEST_DEFAULT_TEXT: bool = false;
 
+/// Whether a shape that unnests the second sum's constructors drops that sum after. A revert of
+/// the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
+const SEARCH_DROP_UNNESTED_TYPE: bool = false;
+
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.
 pub const BOUND: &str = "wv";

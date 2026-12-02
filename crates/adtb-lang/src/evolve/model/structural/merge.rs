@@ -1,14 +1,11 @@
 use std::ops::Range;
 
-use super::split::{Pruned, kind_word};
-use super::{carried, ctor_in, def_in, sel_idents};
+use super::split::Pruned;
+use super::{Image, ctor_in, def_in, sel_idents, sel_text};
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
-use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::{Carries, arm_images, element_head};
-use crate::evolve::model::defaults::Taken;
+use crate::evolve::carry::Structural;
 use crate::evolve::model::field::Applied;
-use crate::evolve::model::indexes::{ImageIdentity, NewIndex, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at};
 use crate::evolve::model::reselect::{Edit, Mode, sel_range};
 use crate::evolve::model::run::{Built, Late, Run};
@@ -19,16 +16,17 @@ use crate::schema::{FieldDef, FieldRef, Schema, TypeDef, TypeDefKind};
 use crate::span::{DiagKind, FileId, Span};
 use crate::types::{CheckIdx, Ty};
 
-/// What a merge replaces and makes, for rewriting what ranges over its sources.
-struct Image<'a> {
+/// What a merge replaces and makes, for rewriting the checks over its sources.
+struct Merging<'a> {
     /// The merged constructor's name.
     ctor: &'a str,
     disc: &'a Disc,
-    /// The sources' names, in declaration order.
-    sources: &'a [String],
     /// The sources' positions in the type, in declaration order.
     src_ix: &'a [u32],
-    carries: &'a Carries,
+    /// The sources' ids, in declaration order.
+    ids: &'a [u64],
+    image: &'a Image,
+    model: &'a Model,
 }
 
 /// The fields of a merged row that tell which merged constructor it came from, with each
@@ -59,6 +57,22 @@ impl Disc {
     }
 }
 
+/// Returns the constructor routing arm `a` matches and the fields its body gives, when it
+/// matches one constructor and writes out a constructor with its fields.
+fn written_out(a: &ast::Arm) -> Option<(&str, &[(ast::Ident, ast::Expr)])> {
+    let (
+        Some(ast::PatternKind::Ctor { path, ctor, .. }),
+        ast::ExprKind::Ctor {
+            record: Some(ast::RecordExpr::Fields(given, _)),
+            ..
+        },
+    ) = (a.patterns.first().map(|p| &p.kind), &a.body.kind)
+    else {
+        return None;
+    };
+    Some((&ctor.as_ref().unwrap_or(&path.name).text, given))
+}
+
 /// Returns the fields the arms of a derived merge, in `text`, give a value not read from the
 /// row, with each source's values.
 fn fixed_disc(text: &str, arms: &[ast::Arm]) -> Disc {
@@ -66,18 +80,7 @@ fn fixed_disc(text: &str, arms: &[ast::Arm]) -> Disc {
         fields: Vec::new(),
         values: BTreeMap::new(),
     };
-    for a in arms {
-        let (
-            Some(ast::PatternKind::Ctor { path, ctor, .. }),
-            ast::ExprKind::Ctor {
-                record: Some(ast::RecordExpr::Fields(given, _)),
-                ..
-            },
-        ) = (a.patterns.first().map(|p| &p.kind), &a.body.kind)
-        else {
-            continue;
-        };
-        let from = ctor.as_ref().unwrap_or(&path.name).text.clone();
+    for (from, given) in arms.iter().filter_map(written_out) {
         for (g, e) in given {
             if matches!(e.kind, ast::ExprKind::Field(..) | ast::ExprKind::Name(_)) {
                 continue;
@@ -86,20 +89,12 @@ fn fixed_disc(text: &str, arms: &[ast::Arm]) -> Disc {
                 disc.fields.push(g.text.clone());
             }
             disc.values
-                .entry(from.clone())
+                .entry(from.to_string())
                 .or_default()
                 .push((g.text.clone(), text[e.span.range()].to_string()));
         }
     }
     disc
-}
-
-/// Returns a selection of `names` as written: `C`, or `(C | D)`.
-fn sel_text(names: &[String]) -> String {
-    match names {
-        [one] => one.clone(),
-        many => format!("({})", many.join(" | ")),
-    }
 }
 
 /// A discriminator field's name and the constructor of its sum each merged source takes.
@@ -168,22 +163,12 @@ fn named_disc(
 /// Refuse an arm that does not give discriminator `disc` as its own constructor name.
 fn own_names(arms: &[ast::Arm], disc: &str) -> Res<()> {
     for arm in arms {
-        let ok = match (&arm.patterns.first().map(|p| &p.kind), &arm.body.kind) {
-            (
-                Some(ast::PatternKind::Ctor { path, ctor, .. }),
-                ast::ExprKind::Ctor {
-                    record: Some(ast::RecordExpr::Fields(given, _)),
-                    ..
-                },
-            ) => {
-                let from = &ctor.as_ref().unwrap_or(&path.name).text;
-                given.iter().any(|(g, e)| {
-                    g.text == disc
-                        && matches!(&e.kind, ast::ExprKind::Ctor { path: p, ctor: None, record: None } if p.name.text == *from)
-                })
-            }
-            _ => false,
-        };
+        let ok = written_out(arm).is_some_and(|(from, given)| {
+            given.iter().any(|(g, e)| {
+                g.text == disc
+                    && matches!(&e.kind, ast::ExprKind::Ctor { path: p, ctor: None, record: None } if p.name.text == from)
+            })
+        });
         if !ok {
             return refuse_at(
                 arm.body.span,
@@ -195,67 +180,6 @@ fn own_names(arms: &[ast::Arm], disc: &str) -> Res<()> {
     }
     Ok(())
 }
-
-/// Returns what a merge without routing carries: each field of each source to the field of `m`
-/// of the same name and type.
-fn carried_by_name(
-    td: &TypeDef,
-    sources: &[String],
-    m: &str,
-    mfields: &[FieldDef],
-    disc: &Disc,
-) -> Res<Carries> {
-    let mut c = Vec::new();
-    for s in sources {
-        let k = td.ctor_index(s).expect("a source");
-        let sf = &td.ctors()[k as usize].fields;
-        for f in sf {
-            match mfields
-                .iter()
-                .find(|g| g.name == f.name && !disc.fields.contains(&g.name))
-            {
-                Some(g) if g.ty.alike(&f.ty) => {
-                    c.push((s.clone(), f.name.clone(), m.to_string(), f.name.clone()));
-                }
-                _ => {
-                    return refuse(format!(
-                        "field `{s}.{}` has no counterpart in `{m}`",
-                        f.name
-                    ));
-                }
-            }
-        }
-        for g in mfields {
-            if !disc.fields.contains(&g.name) && !sf.iter().any(|f| f.name == g.name) {
-                return refuse(format!(
-                    "field `{m}.{}` has no counterpart in `{s}`",
-                    g.name
-                ));
-            }
-        }
-    }
-    Ok(c)
-}
-
-/// A rewrite of the unique and index clauses of one relation variable: the clauses it removes,
-/// the ones it rescopes in place, and those it appends with their text.
-#[derive(Default)]
-struct Rewrite {
-    gone: BTreeSet<usize>,
-    rescoped: Vec<(usize, Vec<Part>)>,
-    /// The clauses that keep their scope and id, by position, with their elements over the
-    /// merged constructor.
-    carried: Vec<(usize, Vec<Term>)>,
-    added: Vec<NewIndex>,
-}
-
-/// A clause over one merge source alone: its position, the source, its text and its id.
-type Alone = (usize, u64, String, Option<u64>);
-
-/// The clauses over one merge source alone whose images over the merged constructor are one:
-/// their relation variable, kind, elements as the merge maps them and the image's identity, and
-/// the clauses.
-type Alike = (u64, IndexKind, Vec<String>, ImageIdentity, Vec<Alone>);
 
 impl Model {
     /// Merge constructors `sel` of `ty` into `into`. With `derived`, the values the routing's arms
@@ -288,41 +212,40 @@ impl Model {
                 (Disc::named(field, &names), tags)
             }
         };
-        let carries: Carries = match arms {
-            Some(a) => {
-                if !derived {
-                    own_names(a, &disc.fields[0])?;
-                }
-                carried(a)
-            }
-            None => carried_by_name(schema.ty(def), &names, &m, &mfields, &disc)?,
+        if let Some(a) = arms
+            && !derived
+        {
+            own_names(a, &disc.fields[0])?;
+        }
+        let c = self.new_ctor(run, t, &m, into.record.as_deref());
+        let told: Vec<u64> = disc
+            .fields
+            .iter()
+            .filter_map(|f| self.field_of(t, Some(c), f))
+            .collect();
+        let image = match arms {
+            Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), a, told),
+            None => self.by_name_image((t, schema.ty(def)), (&sources, c), &mfields, &told)?,
         };
         let stages = self.restated(&built, t, &sources, true)?;
-        let c = self.new_ctor(run, t, &m, into.record.as_deref());
-        let taken = Taken::Merge(&carries);
-        self.defaults_image(&built, t, (&sources, &[c]), "the merge", taken)?;
+        self.defaults_image(&built, &image, "the merge")?;
         let merged = match (arms, disc.fields.first()) {
             (None, Some(d)) => Some(self.merged_rows(c, &sources, &src_ix, d, &tags)?),
             _ => None,
         };
-        let plan = self.carry_plan(
-            run,
-            &built,
-            Structural::Merge,
-            t,
-            (&sources, std::slice::from_ref(&m)),
-        );
+        let plan = self.carry_plan(run, &built, Structural::Merge, t, (&sources, &[c]));
         let mut edits = Vec::new();
-        let image = Image {
+        let merging = Merging {
             ctor: &m,
             disc: &disc,
-            sources: &names,
             src_ix: &src_ix,
-            carries: &carries,
+            ids: &sources,
+            image: &image,
+            model: self,
         };
-        edits.extend(self.merged_checks(run, &built, t, &image)?);
+        edits.extend(self.merged_checks(run, &built, t, &merging)?);
         edits.extend(self.reselect_rows(&built, t, (&sources, &[c]), "the merge", true)?);
-        let rewrites = self.merged_clauses(&built, t, &sources, c, &image)?;
+        let rewrite = self.clause_images(&built, &image, false)?;
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&sources, &sources), given)?;
         edits.extend(arm_edits);
         edits.extend(self.reselect(
@@ -336,14 +259,6 @@ impl Model {
             Some(a) => Some(self.routing(run, &built, (t, &sources, &[c]), (a, given), true)?),
             None => None,
         };
-        let shape = (m.clone(), mfields.iter().map(|f| f.name.clone()).collect());
-        let (reaches, routed) = match arms {
-            Some(a) => {
-                let images: Vec<_> = a.iter().flat_map(arm_images).collect();
-                carry::routed(&images, &names, std::slice::from_ref(&shape))
-            }
-            None => carry::by_name(&carries, &names, &shape),
-        };
         let members: Vec<Clause> = sel_idents(sel)
             .iter()
             .filter_map(|x| self.ctor_named(t, &x.text))
@@ -351,20 +266,8 @@ impl Model {
             .collect();
         let before = self.clone();
         self.edit_decls(edits)?;
-        let rels: Vec<u64> = rewrites.keys().copied().collect();
-        for (r, w) in rewrites {
-            let rel = self.relations.get_mut(&r).expect("a relation variable");
-            for (at, carried) in w.carried {
-                rel.carry_elems(at, carried);
-            }
-            for (at, parts) in w.rescoped {
-                rel.rescope(at, parts);
-            }
-            rel.remove_clauses(&w.gone);
-            for new in w.added {
-                rel.push_index(new);
-            }
-        }
+        let rels = rewrite.relations();
+        self.rewrite_clauses(rewrite);
         self.replace_ctors(t, &sources, &[c]);
         self.rebind(&before);
         self.indexes_hold(&before)?;
@@ -380,7 +283,7 @@ impl Model {
             None => run.late(Late::Ctor { ctor: c, record }),
         };
         self.settle_ids(run);
-        self.carry_grants(t, plan, (&reaches, &routed), &disc.fields, &[]);
+        self.carry_grants(plan, &image, &[]);
         let map = merged.map(|(discriminator, rows)| RowMap::Merge {
             def,
             into: cat_ctor(c),
@@ -470,160 +373,17 @@ impl Model {
         Ok((cat_field(d), rows))
     }
 
-    /// Returns, by relation variable, how the merge rewrites each unique and index clause over
-    /// its sources to range over merged constructor `c`: a clause over every source keeps its
-    /// rows; clauses alike over each source alone become one over `c` keyed by the
-    /// discriminator; any other clause over some sources refuses.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    fn merged_clauses(
-        &self,
-        built: &Built,
-        t: u64,
-        sources: &[u64],
-        c: u64,
-        image: &Image,
-    ) -> Res<BTreeMap<u64, Rewrite>> {
-        let header = self.header_names(t);
-        let mut out: BTreeMap<u64, Rewrite> = BTreeMap::new();
-        let mut alone: Vec<Alike> = Vec::new();
-        for cl in self.scoped(built, t, sources, &[c]) {
-            let Some(reached) = &cl.reached else { continue };
-            let inside: Vec<u64> = reached
-                .iter()
-                .copied()
-                .filter(|x| sources.contains(x))
-                .collect();
-            if inside.is_empty() {
-                continue;
-            }
-            let shown = format!("{} ({})", kind_word(cl.kind), cl.elems.join(", "));
-            let mut fields: Option<Vec<String>> = None;
-            for x in &inside {
-                let s = &self.ctors[x].name;
-                let mut fs = Vec::new();
-                for f in &cl.elems {
-                    let (head, rest) = element_head(f);
-                    let mapped = if header.iter().any(|h| h == head) {
-                        Some(f.clone())
-                    } else {
-                        image
-                            .carries
-                            .iter()
-                            .find(|(a, b, _, _)| a == s && b == head)
-                            .map(|(_, _, _, g)| format!("{g}{rest}"))
-                    };
-                    match mapped {
-                        Some(g) => fs.push(g),
-                        None => {
-                            return refuse(format!(
-                                "`{shown}` has no image under the merge: the routing does not carry `{s}.{f}` whole"
-                            ));
-                        }
-                    }
-                }
-                match &fields {
-                    None => fields = Some(fs),
-                    Some(prev) if *prev == fs => {}
-                    Some(_) => {
-                        return refuse(format!(
-                            "`{shown}` has no image under the merge: its constructors' fields go to different fields"
-                        ));
-                    }
-                }
-            }
-            let fields = fields.unwrap_or_default();
-            if inside.len() != sources.len() {
-                if let ([one], 1) = (inside.as_slice(), reached.len()) {
-                    let Some(held) =
-                        self.product_elems(t, (cl.relation, cl.at), &fields, (&[c], &[]))
-                    else {
-                        return broken(
-                            "the merged constructor holds each field the routing carries to it",
-                        );
-                    };
-                    let over = vec![Part::held((Space::Shared, c), image.ctor)];
-                    let Some(x) = self.image_identity((cl.relation, cl.at), &held, over) else {
-                        return refuse(format!(
-                            "`{shown}` ranges over some but not all of the merged constructors and has no image under the merge"
-                        ));
-                    };
-                    let clause = (cl.at, *one, shown, cl.id);
-                    match alone
-                        .iter_mut()
-                        .find(|a| a.0 == cl.relation && a.3.is_one(&x))
-                    {
-                        Some(a) => a.4.push(clause),
-                        None => alone.push((cl.relation, cl.kind, fields, x, vec![clause])),
-                    }
-                    continue;
-                }
-                return refuse(format!(
-                    "`{shown}` ranges over some but not all of the merged constructors and has no image under the merge"
-                ));
-            }
-            let kept: Vec<u64> = reached
-                .iter()
-                .copied()
-                .filter(|x| !sources.contains(x))
-                .collect();
-            let Some(elems) = self.product_elems(t, (cl.relation, cl.at), &fields, (&[c], &kept))
-            else {
-                return broken("the merged constructor holds each field the routing carries to it");
-            };
-            let w = out.entry(cl.relation).or_default();
-            let Some(parts) = cl.rescoped else {
-                w.carried.push((cl.at, elems));
-                continue;
-            };
-            if fields == cl.elems {
-                w.rescoped.push((cl.at, parts));
-                continue;
-            }
-            w.gone.insert(cl.at);
-            w.added.push(NewIndex::new(
-                cl.kind,
-                elems,
-                Some(parts.clone()),
-                cl.id.into_iter().collect(),
-            ));
-        }
-        alone.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        for (r, kind, fields, _, held) in alone {
-            let each = sources
-                .iter()
-                .all(|s| held.iter().any(|(_, one, _, _)| one == s));
-            let keyed = kind != IndexKind::Unique || !image.disc.fields.is_empty();
-            if !each || !keyed {
-                return refuse(format!(
-                    "`{} in {}` ranges over some but not all of the merged constructors and has no image under the merge",
-                    held[0].2, self.ctors[&held[0].1].name
-                ));
-            }
-            let mut fs = fields;
-            if kind == IndexKind::Unique {
-                for f in image.disc.fields.iter().rev() {
-                    if !fs.contains(f) {
-                        fs.insert(0, f.clone());
-                    }
-                }
-            }
-            let w = out.entry(r).or_default();
-            w.gone.extend(held.iter().map(|(at, _, _, _)| *at));
-            w.added.push(NewIndex::new(
-                kind,
-                fs.iter().map(|f| Term::text(f)).collect(),
-                Some(vec![Part::held((Space::Shared, c), image.ctor)]),
-                held.iter().filter_map(|(_, _, _, id)| *id).collect(),
-            ));
-        }
-        Ok(out)
-    }
-
     /// Returns the edits that carry each check over the merged constructors to the merged one,
     /// as `built` resolves the declarations. A check over some but not all of them becomes a
     /// check matching on the discriminator, with `true` for the others.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    fn merged_checks(&self, run: &mut Run, built: &Built, t: u64, image: &Image) -> Res<Vec<Edit>> {
+    fn merged_checks(
+        &self,
+        run: &mut Run,
+        built: &Built,
+        t: u64,
+        image: &Merging,
+    ) -> Res<Vec<Edit>> {
         let schema = built.schema();
         let def = def_in(schema, t);
         let td = schema.ty(def);
@@ -718,8 +478,8 @@ impl Model {
                 return untold();
             };
             let mut arms: Vec<String> = Vec::new();
-            for (s, c) in image.sources.iter().zip(image.src_ix) {
-                let Some(v) = image.disc.value(s, field) else {
+            for (s, c) in image.ids.iter().zip(image.src_ix) {
+                let Some(v) = image.disc.value(&self.ctors[s].name, field) else {
                     return untold();
                 };
                 let e = if cs.contains(c) {
@@ -835,7 +595,7 @@ struct Named<'a> {
 /// field of every merged constructor whole.
 fn carried_predicate(
     def: crate::types::TypeId,
-    image: &Image,
+    image: &Merging,
     chk: &crate::schema::CheckDef,
     read: Result<&BTreeSet<FieldRef>, &str>,
     Named {
@@ -854,17 +614,15 @@ fn carried_predicate(
     };
     let carried_to = |c: u32, name: &str| -> Res<String> {
         let s = &td.ctors()[c as usize].name;
-        if !image.src_ix.contains(&c) {
+        let Some(at) = image.src_ix.iter().position(|x| *x == c) else {
             return Ok(name.to_string());
-        }
-        match image
-            .carries
-            .iter()
-            .find(|(x, y, _, _)| x == s && y == name)
-        {
-            Some((_, _, _, g)) => Ok(g.clone()),
-            None => refused(format!("the routing does not carry `{s}.{name}` whole")),
-        }
+        };
+        let to = image.image.from(image.ids[at]);
+        let g = image.image.take(image.model, &to, name);
+        g.map_or_else(
+            || refused(format!("the routing does not carry `{s}.{name}` whole")),
+            Ok,
+        )
     };
     let mut spans: BTreeMap<(usize, usize), (Option<String>, &str, bool)> = BTreeMap::new();
     for (file, span, r) in refs {

@@ -1,8 +1,12 @@
+mod clauses;
+mod image;
 mod merge;
 mod nest;
 mod split;
 
-use super::indexes::{Elem, Part};
+pub(super) use image::Image;
+
+use super::indexes::Part;
 use super::op::{Res, refuse, refuse_at};
 use super::reselect::{Edit, reselected, sel_range};
 use super::run::{Built, Run};
@@ -10,7 +14,7 @@ use super::*;
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::{self, Carry, Plan, Structural};
-use crate::evolve::ctor::{Carries, element_head};
+use crate::evolve::ctor::element_head;
 use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
 use crate::schema::{Schema, Stage};
 use crate::span::FileId;
@@ -37,6 +41,14 @@ pub(super) fn ctor_in(schema: &Schema, c: u64) -> u32 {
         .index()
 }
 
+/// Returns a selection of `names` as written: `C`, or `(C | D)`.
+pub(super) fn sel_text(names: &[String]) -> String {
+    match names {
+        [one] => one.clone(),
+        many => format!("({})", many.join(" | ")),
+    }
+}
+
 /// Returns the names of a constructor selection.
 pub(super) fn sel_idents(sel: &CtorSel) -> Vec<&ast::Ident> {
     match sel {
@@ -59,6 +71,8 @@ impl Model {
                     id: h.id(),
                     kind: h.kind(),
                     elems: h.elems().iter().map(|e| e.print(self)).collect(),
+                    terms: h.elems().iter().map(|e| e.term().clone()).collect(),
+                    parts: h.parts(),
                     reached: h.reach(self),
                     rescoped: h.rescoped(self, gone, by),
                 });
@@ -67,22 +81,20 @@ impl Model {
         out
     }
 
-    /// Returns the elements of clause `at` of relation variable `r` of type `t` as the
-    /// constructors `made` hold them, each written as in `fs`: a header element as it is, any
-    /// other held by the field of its name of each of `made` and by the fields of `kept` its
-    /// head holds. `None` when one of `made` has no such field.
+    /// Returns the elements `terms` of a clause over type `t` as the constructors `made` hold
+    /// them, each written as in `fs`: a header element as it is, any other held by the field of
+    /// its name of each of `made` and by the fields of `kept` its head holds. `None` when one of
+    /// `made` has no such field.
     pub(super) fn product_elems(
         &self,
         t: u64,
-        (r, at): (u64, usize),
+        terms: &[Term],
         fs: &[String],
         (made, kept): (&[u64], &[u64]),
     ) -> Option<Vec<Term>> {
-        let held = self.relations[&r].index_at(at)?;
         let header = self.header_names(t);
-        held.elems()
+        terms
             .iter()
-            .map(Elem::term)
             .zip(fs)
             .map(|(e, f)| {
                 let (head, rest) = element_head(f);
@@ -314,15 +326,15 @@ impl Model {
         c
     }
 
-    /// Returns how a structural operator `what` replacing `sources` of type `t` with `products`,
-    /// all by name, carries grants, as `built`, before it, resolves the declarations.
+    /// Returns how a structural operator `what` replacing `sources` of type `t` with `products`
+    /// carries grants, as `built`, before it, resolves the declarations.
     pub(super) fn carry_plan(
         &self,
         run: &mut Run,
         built: &Built,
         what: Structural,
         t: u64,
-        (sources, products): (&[u64], &[String]),
+        (sources, products): (&[u64], &[u64]),
     ) -> Plan {
         let relations: Vec<(u64, String)> = self
             .rels_of(built, t)
@@ -341,13 +353,6 @@ impl Model {
                 sets.insert(s, held);
             }
         }
-        let mut fields = BTreeMap::new();
-        let header = self.types[&t].header.iter().flatten();
-        for &s in sources {
-            for f in header.clone().chain(self.ctors[&s].fields.iter().flatten()) {
-                fields.insert((s, self.fields[f].name.clone()), *f);
-            }
-        }
         Plan::new(
             what,
             run.span(),
@@ -358,7 +363,6 @@ impl Model {
                     .map(|&s| (s, self.ctors[&s].name.clone()))
                     .collect(),
                 products.to_vec(),
-                fields,
             ),
             self.grants
                 .iter()
@@ -374,34 +378,22 @@ impl Model {
         )
     }
 
-    /// Carry the grants across a structural operator by `plan`, whose products of type `t` the
-    /// model now holds, and note those it could not carry.
-    pub(super) fn carry_grants(
-        &mut self,
-        t: u64,
-        plan: Plan,
-        routed: (&carry::Reaches, &carry::Given),
-        discriminators: &[String],
-        matched: &[String],
-    ) {
+    /// Carry the grants across the structural operator of `image` by `plan`, whose products the
+    /// model now holds, `decided` the source fields its routing decides by, and note those it
+    /// could not carry.
+    pub(super) fn carry_grants(&mut self, plan: Plan, image: &Image, decided: &[u64]) {
         if self.grants.is_empty() {
             return;
         }
+        let held = self.ctors_of(image.ty());
         let products: Vec<(String, u64)> = plan
             .products()
             .iter()
-            .filter_map(|p| Some((p.clone(), self.ctor_named(t, p)?)))
+            .filter(|p| held.contains(p))
+            .map(|&p| (self.ctors[&p].name.clone(), p))
             .collect();
-        let carry = Carry::new(&plan, routed, discriminators, matched);
-        let field_id = |p: &str, g: &str| {
-            let c = self.ctor_named(t, p)?;
-            self.ctors[&c]
-                .fields
-                .iter()
-                .flatten()
-                .find(|f| self.fields[f].name == g)
-                .copied()
-        };
+        let routed = image.given(self);
+        let carry = Carry::new(&plan, routed, image.told(), image.matched(decided));
         assert!(
             plan.carries(&self.grants),
             "a structural operator changes no grant between its plan and its carry"
@@ -425,7 +417,7 @@ impl Model {
                 GrantSel::Set(s) => Some(format!("{rel}.{}", self.sets[s].name)),
             }
         };
-        let (grants, unstated) = carry.carry(&products, &field_id, &named);
+        let (grants, unstated) = carry.carry(&products, &named);
         self.grants = grants;
         for u in unstated {
             carry::note(&mut self.unstated, u);
@@ -529,6 +521,8 @@ struct Scoped {
     id: Option<u64>,
     kind: IndexKind,
     elems: Vec<String>,
+    terms: Vec<Term>,
+    parts: Option<Vec<Part>>,
     /// The constructors its scope reaches, every one when `None`.
     reached: Option<Vec<u64>>,
     rescoped: Option<Vec<Part>>,
@@ -539,22 +533,6 @@ pub(super) struct Routing {
     rows: RowFn,
     reads: crate::reads::ReadSet,
     text: String,
-}
-
-/// Returns what routing `arms` carry whole: each source field an arm binds and gives a product
-/// field, with the source and the product.
-pub(super) fn carried(arms: &[ast::Arm]) -> Carries {
-    let mut carries = Vec::new();
-    for img in arms.iter().flat_map(crate::evolve::ctor::arm_images) {
-        if let (Some(from), Some(to)) = (&img.from, &img.to) {
-            for (g, f) in &img.given {
-                if let Some(f) = f {
-                    carries.push((from.clone(), f.clone(), to.clone(), g.clone()));
-                }
-            }
-        }
-    }
-    carries
 }
 
 /// The names of a model, as a grant before the operator being applied writes them.

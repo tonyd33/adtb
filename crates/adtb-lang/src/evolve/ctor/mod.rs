@@ -45,9 +45,6 @@ pub(super) fn element_head(e: &str) -> (&str, &str) {
     }
 }
 
-/// What a routing carries whole: (source constructor, field, product constructor, field).
-pub(super) type Carries = Vec<(String, String, String, String)>;
-
 /// The bindings of a routing or fill arm's pattern: the constructor it matches, a binder of the
 /// whole row, and each variable bound to a field, with that field.
 struct ArmBinding {
@@ -130,25 +127,6 @@ pub(super) fn deciding(
         .collect()
 }
 
-/// Returns the fields of the matched row that routing arms `arms` read to choose a product:
-/// `decided`, the fields the checked routing decides by, and every field of `header` and
-/// `source` when an arm has a guard or a body that is not one product written out.
-pub(super) fn matched_fields(
-    arms: &[ast::Arm],
-    header: &[String],
-    source: &[String],
-    decided: &BTreeSet<String>,
-) -> Vec<String> {
-    let mut out = decided.clone();
-    for a in arms {
-        let images = arm_images(a);
-        if a.guard.is_some() || images.len() > 1 || images.iter().any(|i| i.to.is_none()) {
-            out.extend(header.iter().chain(source).cloned());
-        }
-    }
-    out.into_iter().collect()
-}
-
 /// Returns the constructor fill arm `a` matches, and the field of the source or the header its
 /// value is whole, `None` when its value is no field whole.
 pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
@@ -157,19 +135,23 @@ pub(super) fn fill_image(a: &ast::Arm) -> (Option<String>, Option<String>) {
     (b.from, carried)
 }
 
-/// Returns what routing arm `a` matches, and each product it makes with what it carries whole:
-/// one for each branch of a conditional body.
-pub(super) fn arm_images(a: &ast::Arm) -> Vec<carry::ArmImage> {
+/// What one branch of a routing arm's body makes: the product it writes out, `None` for any
+/// other body, and each field it gives with the field of the matched row it carries whole.
+pub(super) type Branch = (Option<String>, Vec<(String, Option<String>)>);
+
+/// Returns the constructor routing arm `a` matches, any when `None`, and what each branch of its
+/// body makes, each branch of a conditional on its own.
+pub(super) fn arm_branches(a: &ast::Arm) -> (Option<String>, Vec<Branch>) {
     let b = ArmBinding::of(a);
     let mut out = Vec::new();
     made(&b, &a.body, &mut out);
-    out
+    (b.from, out)
 }
 
 /// Add to `out` what body `e` of an arm of binding `b` makes and carries whole, each branch of a
 /// conditional on its own.
-fn made(b: &ArmBinding, e: &Expr, out: &mut Vec<carry::ArmImage>) {
-    let (to, given) = match &e.kind {
+fn made(b: &ArmBinding, e: &Expr, out: &mut Vec<Branch>) {
+    let branch = match &e.kind {
         ast::ExprKind::If(_, then, other) => {
             made(b, then, out);
             return made(b, other, out);
@@ -194,9 +176,5 @@ fn made(b: &ArmBinding, e: &Expr, out: &mut Vec<carry::ArmImage>) {
         }
         _ => (None, Vec::new()),
     };
-    out.push(carry::ArmImage {
-        from: b.from.clone(),
-        to,
-        given,
-    });
+    out.push(branch);
 }

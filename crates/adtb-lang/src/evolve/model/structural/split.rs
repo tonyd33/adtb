@@ -1,16 +1,14 @@
-use super::{Routing, carried, ctor_in, def_in};
+use super::{Routing, ctor_in, def_in, sel_text};
 use crate::ast::{self, CtorScope, SplitClause};
 use crate::capability::RootKind;
 use crate::check::{self, RowBody};
 use crate::evolve::RowFn;
-use crate::evolve::carry::ctor_fields;
-use crate::evolve::carry::{self, Structural};
-use crate::evolve::ctor::{Carries, arm_images, deciding, element_head, matched_fields};
+use crate::evolve::carry::Structural;
+use crate::evolve::ctor::deciding;
 use crate::evolve::model::admin::canonical;
 use crate::evolve::model::clause::scope_objects;
-use crate::evolve::model::defaults::Taken;
 use crate::evolve::model::field::Applied;
-use crate::evolve::model::indexes::{Held, ImageIdentity, NewIndex, Part};
+use crate::evolve::model::indexes::{Held, NewIndex, Part};
 use crate::evolve::model::op::{Fail, Res, broken, refuse, refuse_at, refuse_first};
 use crate::evolve::model::reselect::Mode;
 use crate::evolve::model::run::{Built, Late, Run, checked_in_migration};
@@ -45,86 +43,9 @@ fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
     }
 }
 
-/// Returns a selection of `names` as written: `C`, or `(C | D)`.
-fn sel_text(names: &[String]) -> String {
-    match names {
-        [one] => one.clone(),
-        many => format!("({})", many.join(" | ")),
-    }
-}
-
-/// A clause a split adds to a relation variable: its text and the clause.
-type Added = (String, NewIndex);
-
 /// A unique or index a split states: its text, its kind, its elements as written, and the
 /// names of its scope.
 type Stated = (String, IndexKind, String, Vec<ast::Ident>);
-
-/// How a split rewrites the unique and index clauses: by relation variable, the positions of
-/// those it removes and the clauses it appends, and the place among those appended of each
-/// replacement the split states; and those it rescopes in place.
-#[derive(Default)]
-struct Rewrites {
-    clauses_of: BTreeMap<u64, (BTreeSet<usize>, Vec<Added>)>,
-    replaced_at: BTreeMap<u64, Vec<usize>>,
-    rescoped: Vec<(u64, usize, Vec<Part>)>,
-    /// The clauses that keep their scope and id, by relation variable and position, with their
-    /// elements over the products.
-    carried: Vec<(u64, usize, Vec<Term>)>,
-}
-
-/// A split of constructor `ctor`, named `source`, into `products`, whose fields `shapes` gives.
-struct Image<'a> {
-    ctor: u64,
-    source: String,
-    products: Vec<String>,
-    shapes: Vec<(String, Vec<String>)>,
-    carries: &'a Carries,
-    /// The names of the header fields.
-    header: Vec<String>,
-}
-
-impl Image<'_> {
-    fn is_header(&self, f: &str) -> bool {
-        self.header.iter().any(|h| h == element_head(f).0)
-    }
-
-    /// Returns the first element of `elems` some product does not keep under its name, with
-    /// that product.
-    fn unkept<'e>(&self, elems: &'e [String]) -> Option<(&'e String, &String)> {
-        elems.iter().find_map(|f| {
-            if self.is_header(f) {
-                return None;
-            }
-            let head = element_head(f).0;
-            let keeps = |(p, fs): &&(String, Vec<String>)| {
-                fs.iter().any(|g| g == head)
-                    && !self
-                        .carries
-                        .iter()
-                        .any(|(x, y, q, z)| *x == self.source && y == head && q == p && z != head)
-            };
-            self.shapes.iter().find(|s| !keeps(s)).map(|(p, _)| (f, p))
-        })
-    }
-
-    /// Returns `elems` as product `p` holds them, `None` when it keeps not every one.
-    fn image(&self, elems: &[String], p: &str) -> Option<Vec<String>> {
-        elems
-            .iter()
-            .map(|f| {
-                let (head, rest) = element_head(f);
-                if self.is_header(f) {
-                    return Some(f.clone());
-                }
-                self.carries
-                    .iter()
-                    .find(|(x, y, z, _)| *x == self.source && y == head && z == p)
-                    .map(|(_, _, _, g)| format!("{g}{rest}"))
-            })
-            .collect()
-    }
-}
 
 /// Returns the replacements `given` states, each with its text, and its arms.
 fn replacements(run: &mut Run, given: &[SplitClause]) -> (Vec<Stated>, Vec<ast::ArmClause>) {
@@ -337,12 +258,10 @@ impl Model {
     }
 
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(in crate::evolve::model) fn split(
         &mut self,
         run: &mut Run,
         (t, c): (u64, u64),
-        path: &ast::CtorPath,
         into: &[ast::CtorDef],
         arms: &[ast::Arm],
         given: &[SplitClause],
@@ -354,56 +273,47 @@ impl Model {
         }
         self.paths_image(t, &[c], "the split")?;
         let (replacements, arm_clauses) = replacements(run, given);
-        let carries = carried(arms);
         let made: Vec<u64> = into
             .iter()
             .map(|d| self.new_ctor(run, t, &d.name.text, d.record.as_deref()))
             .collect();
-        self.defaults_image(
-            &built,
-            t,
-            (&[c], &made),
-            "the split",
-            Taken::Split(&carries),
-        )?;
+        let image = self.routed_image((Structural::Split, t), (&[c], &made), arms, Vec::new());
+        self.defaults_image(&built, &image, "the split")?;
         self.reselect_products(run, t, &[c], &made)?;
-        let products: Vec<String> = into.iter().map(|d| d.name.text.clone()).collect();
-        let plan = self.carry_plan(run, &built, Structural::Split, t, (&[c], &products));
+        let plan = self.carry_plan(run, &built, Structural::Split, t, (&[c], &made));
         let mut edits = Vec::new();
         edits.extend(self.reselect_rows(&built, t, (&[c], &made), "the split", false)?);
-        let image = Image {
-            ctor: c,
-            source: path.ctor.text.clone(),
-            products: into.iter().map(|d| d.name.text.clone()).collect(),
-            shapes: into.iter().map(ctor_fields).collect(),
-            carries: &carries,
-            header: self.header_names(t),
-        };
-        let mut rewrites = self.split_clauses(&built, t, &made, &image, &replacements)?;
-        for (r, (_, added)) in &mut rewrites.clauses_of {
-            let mut at = Vec::new();
-            let rel = Self::rel_in(built.schema(), *r)?;
-            for (text, kind, elems, names) in &replacements {
+        let mut rewrite = self.clause_images(&built, &image, !replacements.is_empty())?;
+        let first = self
+            .rels_of(&built, t)
+            .into_iter()
+            .map(|r| r.0)
+            .find(|r| rewrite.appending().contains(r));
+        let mut replaced_at = Vec::new();
+        for r in rewrite.appending() {
+            let rel = Self::rel_in(built.schema(), r)?;
+            for (_, kind, elems, names) in &replacements {
                 let found = scope_objects(built.schema(), rel, names);
                 let parts = names
                     .iter()
                     .zip(found)
                     .map(
-                        |(n, o)| match (products.iter().position(|p| *p == n.text), o) {
-                            (Some(k), _) => Ok(Part::held((Space::Shared, made[k]), &n.text)),
+                        |(n, o)| match (made.iter().find(|p| self.ctors[p].name == n.text), o) {
+                            (Some(&p), _) => Ok(self.part(p)),
                             (None, Some(o)) => Ok(Part::held(o, &n.text)),
                             (None, None) => refuse(format!(
                                 "`{}` is neither a constructor of `{}` nor a named set of `{}`",
-                                n.text, self.types[&t].name, self.relations[r].name
+                                n.text, self.types[&t].name, self.relations[&r].name
                             )),
                         },
                     )
                     .collect::<Res<Vec<Part>>>()?;
                 let clause = NewIndex::new(*kind, vec![Term::text(elems)], Some(parts), Vec::new());
-                at.push(added.len());
-                added.push((text.clone(), clause));
+                let k = rewrite.append(r, clause);
+                if Some(r) == first {
+                    replaced_at.push(k);
+                }
             }
-            rewrites.replaced_at.insert(*r, at);
         }
         let (arm_edits, written) = self.arm_writes(run, &built, t, (&[c], &[c]), &arm_clauses)?;
         edits.extend(arm_edits);
@@ -415,23 +325,15 @@ impl Model {
             Mode::structural("the split", false, true),
         )?);
         let stages = self.restated(&built, t, &[c], false)?;
-        let td = schema.ty(def_in(schema, t));
-        let names = |fs: &[crate::schema::FieldDef]| -> Vec<String> {
-            fs.iter().map(|f| f.name.clone()).collect()
-        };
-        let header = names(td.header());
-        let source = names(&td.ctors()[ctor_in(schema, c) as usize].fields);
-        let images: Vec<_> = arms.iter().flat_map(arm_images).collect();
-        let routed = carry::routed(&images, std::slice::from_ref(&image.source), &image.shapes);
         let routing = self.routing(run, &built, (t, &[c], &made), (arms, &arm_clauses), false)?;
         let before = self.clone();
         self.edit_decls(edits)?;
-        let first = self
-            .rels_of(&built, t)
-            .into_iter()
-            .map(|r| r.0)
-            .find(|r| rewrites.clauses_of.contains_key(r));
-        let (rels, replaced_at) = self.rewrite_split(rewrites, first);
+        let rels = rewrite.relations();
+        let base = self.rewrite_clauses(rewrite);
+        let replaced_at: Vec<usize> = first
+            .and_then(|r| base.get(&r))
+            .map(|b| replaced_at.iter().map(|k| b + k).collect())
+            .unwrap_or_default();
         self.identify();
         self.replace_ctors(t, &[c], &made);
         self.rebind(&before);
@@ -461,20 +363,21 @@ impl Model {
             }
         };
         let routed_schema = &routing.rows.schema;
-        let decided = deciding(
+        let decided: Vec<u64> = deciding(
             routed_schema,
             def_in(routed_schema, t),
             &[ctor_in(routed_schema, c)],
             &routing.reads,
-        );
+        )
+        .iter()
+        .filter_map(|n| {
+            before
+                .field_of(t, None, n)
+                .or(before.field_of(t, Some(c), n))
+        })
+        .collect();
         self.settle_ids(run);
-        self.carry_grants(
-            t,
-            plan,
-            (&routed.0, &routed.1),
-            &[],
-            &matched_fields(arms, &header, &source, &decided),
-        );
+        self.carry_grants(plan, &image, &decided);
         Ok((
             Resolved::Split {
                 ctor: c,
@@ -488,167 +391,6 @@ impl Model {
                 routing: routing.rows,
             }]),
         ))
-    }
-
-    /// Returns how a split rewrites each unique and index clause over its source, as `built`
-    /// resolves the declarations before it; `made` are its products.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    fn split_clauses(
-        &self,
-        built: &Built,
-        t: u64,
-        made: &[u64],
-        image: &Image,
-        replacements: &[Stated],
-    ) -> Res<Rewrites> {
-        let mut out = Rewrites::default();
-        let mut ones: BTreeMap<u64, Vec<(ImageIdentity, usize)>> = BTreeMap::new();
-        let (c, source, carries) = (image.ctor, &image.source, image.carries);
-        let product_id = |n: &String| {
-            let at = image.products.iter().position(|p| p == n);
-            made[at.expect("a product of the split")]
-        };
-        for cl in self.scoped(built, t, &[c], made) {
-            out.clauses_of.entry(cl.relation).or_default();
-            let Some(reached) = &cl.reached else { continue };
-            if !reached.contains(&c) {
-                continue;
-            }
-            let shown = format!("{} ({})", kind_word(cl.kind), cl.elems.join(", "));
-            if reached.len() > 1 {
-                if let Some((f, p)) = image.unkept(&cl.elems) {
-                    if replacements.is_empty() {
-                        let written = self.scope_written(cl.relation, cl.at);
-                        return refuse(format!(
-                            "`{shown} in {}` names `{f}`, which `{p}` does not keep under that name",
-                            sel_text(&written)
-                        ));
-                    }
-                    out.clauses_of
-                        .entry(cl.relation)
-                        .or_default()
-                        .0
-                        .insert(cl.at);
-                } else if let Some(parts) = &cl.rescoped {
-                    out.rescoped.push((cl.relation, cl.at, parts.clone()));
-                }
-                continue;
-            }
-            let written = sel_text(&self.scope_written(cl.relation, cl.at));
-            let lost = cl.elems.iter().rev().find(|f| {
-                let head = element_head(f).0;
-                !image.is_header(f) && !carries.iter().any(|(x, y, _, _)| x == source && y == head)
-            });
-            if let Some(f) = lost
-                && replacements.is_empty()
-            {
-                return refuse(format!(
-                    "`{shown} in {written}` names `{f}`, which no new constructor keeps; state its replacements after the routing"
-                ));
-            }
-            if cl.rescoped.is_none() {
-                let Some(elems) = self.carried_elems(t, (cl.relation, cl.at), image, made) else {
-                    return refuse(format!(
-                        "`{shown} in {written}` has no image under the split: its products do not hold its elements under one name"
-                    ));
-                };
-                out.carried.push((cl.relation, cl.at, elems));
-                continue;
-            }
-            let entry = out.clauses_of.entry(cl.relation).or_default();
-            entry.0.insert(cl.at);
-            let images: Vec<Option<Vec<String>>> = image
-                .products
-                .iter()
-                .map(|p| image.image(&cl.elems, p))
-                .collect();
-            let apart: Vec<(Vec<String>, Vec<String>)> = match images.first() {
-                Some(Some(fs)) if images.iter().all(|x| x.as_ref() == Some(fs)) => {
-                    vec![(fs.clone(), image.products.clone())]
-                }
-                _ if !replacements.is_empty() => continue,
-                _ if cl.kind != IndexKind::Unique && images.iter().all(Option::is_some) => images
-                    .into_iter()
-                    .flatten()
-                    .zip(&image.products)
-                    .map(|(fs, p)| (fs, vec![p.clone()]))
-                    .collect(),
-                _ => {
-                    return refuse(format!(
-                        "`{shown} in {written}` has no image under the split: its products do not hold its elements under one name"
-                    ));
-                }
-            };
-            for (fs, names) in apart {
-                let text = format!(
-                    "{} ({}) in {}",
-                    kind_word(cl.kind),
-                    fs.join(", "),
-                    sel_text(&names)
-                );
-                let was = cl.id.into_iter().collect::<Vec<u64>>();
-                let ids: Vec<u64> = names.iter().map(&product_id).collect();
-                let Some(elems) = self.product_elems(t, (cl.relation, cl.at), &fs, (&ids, &[]))
-                else {
-                    return broken("a product holds each field the routing carries to it");
-                };
-                let parts = ids
-                    .iter()
-                    .zip(&names)
-                    .map(|(&p, n)| Part::held((Space::Shared, p), n))
-                    .collect::<Vec<_>>();
-                let one = self.image_identity((cl.relation, cl.at), &elems, parts.clone());
-                let held = ones.entry(cl.relation).or_default();
-                let found = one
-                    .as_ref()
-                    .and_then(|x| held.iter().find(|(y, _)| x.is_one(y)).map(|(_, k)| *k));
-                match found {
-                    Some(k) => entry.1[k].1.also_image_of(was),
-                    None => {
-                        if let Some(x) = one {
-                            held.push((x, entry.1.len()));
-                        }
-                        entry
-                            .1
-                            .push((text, NewIndex::new(cl.kind, elems, Some(parts), was)));
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// Apply `rw` to the relation variables. Returns the relation variables it rewrites, and the
-    /// positions `first` of them gives the split's replacements, in order.
-    fn rewrite_split(&mut self, mut rw: Rewrites, first: Option<u64>) -> (Vec<u64>, Vec<usize>) {
-        let rels: Vec<u64> = rw
-            .clauses_of
-            .keys()
-            .copied()
-            .chain(rw.rescoped.iter().map(|r| r.0))
-            .collect();
-        for (r, at, carried) in rw.carried {
-            let rel = self.relations.get_mut(&r).expect("a relation variable");
-            rel.carry_elems(at, carried);
-        }
-        for (r, at, parts) in rw.rescoped {
-            let rel = self.relations.get_mut(&r).expect("a relation variable");
-            rel.rescope(at, parts);
-        }
-        let mut replaced_at: Vec<usize> = Vec::new();
-        for (r, (gone, added)) in rw.clauses_of {
-            let rel = self.relations.get_mut(&r).expect("a relation variable");
-            rel.remove_clauses(&gone);
-            let base = rel.clauses.len();
-            if Some(r) == first {
-                let at = rw.replaced_at.remove(&r).unwrap_or_default();
-                replaced_at = at.into_iter().map(|k| base + k).collect();
-            }
-            for (_, c) in added {
-                rel.push_index(c);
-            }
-        }
-        (rels, replaced_at)
     }
 
     /// Returns the clauses of a split's resolved form, in the order `given` states them: each
@@ -687,34 +429,6 @@ impl Model {
             });
         }
         Ok(out)
-    }
-
-    /// Returns the elements of clause `at` of relation variable `r` of type `t` over the split's
-    /// products `made`, each held by the field of every product the routing carries the
-    /// source's field to; `None` when the products do not hold them under one name.
-    fn carried_elems(
-        &self,
-        t: u64,
-        (r, at): (u64, usize),
-        image: &Image,
-        made: &[u64],
-    ) -> Option<Vec<Term>> {
-        let held = self.relations[&r].index_at(at)?;
-        let printed: Vec<String> = held.elems().iter().map(|e| e.print(self)).collect();
-        let mut images = image.products.iter().map(|p| image.image(&printed, p));
-        let first = images.next()??;
-        if images.any(|x| x.as_ref() != Some(&first)) {
-            return None;
-        }
-        self.product_elems(t, (r, at), &first, (made, &[]))
-    }
-
-    /// Returns the scope of clause `at` of relation variable `r` as written.
-    fn scope_written(&self, r: u64, at: usize) -> Vec<String> {
-        self.relations[&r]
-            .index_at(at)
-            .map(|h| h.scope_names(self))
-            .unwrap_or_default()
     }
 
     /// Returns the canonical form of the constructors `made` of type `t` as `built` declares
