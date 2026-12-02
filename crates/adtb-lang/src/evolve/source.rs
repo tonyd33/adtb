@@ -179,7 +179,8 @@ impl Source {
     }
 
     /// Apply migration text the log does not hold yet as [`Source::migrate`] does, and refuse
-    /// what only new text may not state: a `revert` fill no inverse takes.
+    /// what only new text may not state: a `revert` fill no inverse takes, and a split carrying a
+    /// check that reads a field the split does not hold whole under one name.
     pub fn accept(&self, m: &MigrationFile, text: &str) -> Result<Source, Failed> {
         self.migrating(m, text, &[], true, false).map(|(s, ..)| s)
     }

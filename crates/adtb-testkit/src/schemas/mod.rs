@@ -31,10 +31,6 @@ const SET: &str = "Pair";
 /// order its clause writes them.
 const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
 
-/// Whether a split carries a field a check reads into a product field of another name. The
-/// checker refuses the split, naming the field as not in scope.
-const SEARCH_SPLIT_RENAMED_CHECK: bool = false;
-
 /// Whether a merge's product field references its relation by a selection naming the merged
 /// constructors. The checker refuses the merge: without `by` for a field with no counterpart,
 /// with `by` for a source no longer a constructor.

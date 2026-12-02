@@ -114,6 +114,20 @@ merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
     | B b -> M { k: B, x: b.x }
 redefine fn {g} (t: {t}) -> I64 = match t | M _ -> 1 | C1 _ -> 3 | C2 _ -> 3
 
+shape ReadsUnjudged Split refused
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64, z: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+define fn {g} (t: {t}) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+add check {c} on {r}.(A | B) (x != 5 or exists t in {r} where t.id == id and {g}(t) == 3)
+split constructor {t}.C into C1 { y: I64 } | C2 { y: I64 }
+  by match
+    | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
+split constructor {t}.A into A1 { x: I64 } | A2 { x: I64 }
+  by match
+    | A { x, z } -> if z > 1 then A1 { x: x } else A2 { x: x }
+redefine fn {g} (t: {t}) -> I64 = match t | A1 _ -> 1 | A2 _ -> 1 | B _ -> 2 | C1 _ -> 3 | C2 _ -> 3
+
 shape UnnestDefaultUnimaged Unnest refused
 add type {k} = B { x: I64 } | C { y: I64 }
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }
@@ -167,6 +181,47 @@ split constructor {t}.S into G { gid: I64 } | F { gid: I64 }
   by match
     | S { p: G, sub } -> G { gid: sub }
     | S { p: F, sub } -> F { gid: sub }
+
+shape SplitCheckNamesApart Split refused
+add type {k} = G | F
+add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.S (sub >= (-2))
+split constructor {t}.S into G { gid: I64 } | F { fid: I64 }
+  by match
+    | S { p: G, sub } -> G { gid: sub }
+    | S { p: F, sub } -> F { fid: sub }
+
+shape SplitCheckComputed Split refused
+add type {k} = G | F
+add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.S (sub >= (-2))
+split constructor {t}.S into G { sub: I64 } | F { sub: I64 }
+  by match
+    | S { p: G, sub } -> G { sub: sub + 1 }
+    | S { p: F, sub } -> F { sub: sub }
+
+shape SplitCheckUncarried Split refused
+add type {k} = G | F
+add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.S (sub >= (-2))
+split constructor {t}.S into G { sub: I64 } | F
+  by match
+    | S { p: G, sub } -> G { sub: sub }
+    | S { p: F } -> F
+
+shape SplitCheckFnComputed Split refused
+add type {k} = G | F
+add type {t} { id: Key {r}, n: I64 } = S { p: {k}, sub: I64 } | E { e: I64 }
+add relation {r} : {t} key id generate sequence
+define fn {g} (k: Key {r}) -> Set I64 = from x in {r}.S where x.id == k select x.sub
+add check {c} on {r}.S (exists v in {g}(id) where v >= (-2))
+split constructor {t}.S into G { sub: I64 } | F { sub: I64 }
+  by match
+    | S { p: G, sub } -> G { sub: sub + 1 }
+    | S { p: F, sub } -> F { sub: sub }
 
 shape WiderSelection Merge commits M k q | C y
 add type {k} = A | B

@@ -23,6 +23,20 @@ fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
         (Kind::Merge, Some(Reach::ReadsUnjudged)) => &[
             "check `*` has no image under the merge: its reads could not be judged, as fn `*` does not check here",
         ],
+        (Kind::Split, Some(Reach::SplitCheckNamesApart)) => &[
+            "check `*` has no image under the split: its products hold its field `*` under different names",
+        ],
+        (Kind::Split, Some(Reach::ReadsUnjudged)) => &[
+            "check `*` has no image under the split: its reads could not be judged, as fn `*` does not check here",
+        ],
+        (
+            Kind::Split,
+            Some(
+                Reach::SplitCheckComputed
+                | Reach::SplitCheckUncarried
+                | Reach::SplitCheckFnComputed,
+            ),
+        ) => &["check `*` has no image under the split: the routing does not carry `*` whole"],
         (Kind::Unnest, Some(Reach::UnnestChecked)) => {
             &["check `*` has no image under the unnest: it reads field `*`"]
         }

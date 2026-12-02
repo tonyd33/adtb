@@ -252,8 +252,8 @@ pub enum Reach {
     RevertAfterProductRename,
     /// An unnest of a constructor a check over the header ranges over.
     UnnestHeaderCheck,
-    /// A broken merge of the constructors a check ranges over, the check calling a function an
-    /// earlier operator of the migration leaves unchecked.
+    /// A broken merge of the constructors a check ranges over, or split of one of them, the check
+    /// calling a function an earlier operator of the migration, or the split, leaves unchecked.
     ReadsUnjudged,
     /// A broken unnest of a constructor whose nesting field has a default no product holds.
     UnnestDefaultUnimaged,
@@ -264,6 +264,15 @@ pub enum Reach {
     UnnestChecked,
     /// A split carrying a field a check reads into a product field of another name.
     SplitRenamedCheck,
+    /// A broken split carrying a field a check reads into product fields of different names.
+    SplitCheckNamesApart,
+    /// A broken split computing a product field of the name of a source field a check reads.
+    SplitCheckComputed,
+    /// A broken split into a product without the source field a check reads.
+    SplitCheckUncarried,
+    /// A broken split computing a product field of the name of a source field a check reads
+    /// through a function it calls.
+    SplitCheckFnComputed,
     /// A merge whose product field references the relation by a selection naming the sources.
     WiderSelection,
     /// A check over a nesting constructor, then an unnest of it and a revert of the unnest.
@@ -314,7 +323,7 @@ impl Reach {
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.
-    pub const STRUCTURAL: [Reach; 20] = [
+    pub const STRUCTURAL: [Reach; 24] = [
         Reach::MergeBy,
         Reach::MergeByConstant,
         Reach::SplitGuarded,
@@ -330,6 +339,10 @@ impl Reach {
         Reach::RenameAfterCarry,
         Reach::UnnestChecked,
         Reach::SplitRenamedCheck,
+        Reach::SplitCheckNamesApart,
+        Reach::SplitCheckComputed,
+        Reach::SplitCheckUncarried,
+        Reach::SplitCheckFnComputed,
         Reach::WiderSelection,
         Reach::UnnestRevertChecked,
         Reach::UnnestDefaultByName,
@@ -340,7 +353,6 @@ impl Reach {
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
     pub fn drawn(self) -> bool {
         match self {
-            Reach::SplitRenamedCheck => super::SEARCH_SPLIT_RENAMED_CHECK,
             Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,
             Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,
             _ => true,

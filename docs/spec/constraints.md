@@ -579,9 +579,16 @@ Rulings: constraint/concurrent/serial-checks, engine/write-skew/by-isolation, en
 Each structural operator rewrites the constraints it touches into the
 new schema: a rename renames the names it mentions, a field move
 moves the field reference, a split rescopes a constraint on the old
-constructor to the constructors it is split into, and a merge rewrites
-per-constructor constraints into ones over the merged constructor
-using its discriminator.
+constructor to the constructors it is split into, renaming each field
+it reads to the one name the routing carries it to whole in every
+product, and a merge rewrites per-constructor constraints into ones
+over the merged constructor using its discriminator. A split is
+refused, naming the check and the field, when a check whose scope
+holds the split constructor reads, directly or through a function it
+calls, a field the products hold under different names, or under a
+name other than the one a constructor beside the split one in the
+check's scope holds it under, or a field a route does not carry whole,
+computing it or writing a product without it.
 
 In a history in which `Identity` is `EmailPass | Social { provider:
 Provider, sub: Text }`, with `type Provider = Google | Facebook`, before
@@ -590,16 +597,20 @@ migration 0014:
 ```adt fragment
 -- 0014
 module auth
-split constructor Identity.Social into Google { gid: Text } | Facebook { fid: Text }
+split constructor Identity.Social into Google { uid: Text } | Facebook { uid: Text }
   by match
-    | Social { provider: Google, sub }   -> Google { gid: sub }
-    | Social { provider: Facebook, sub } -> Facebook { fid: sub }
-  arm display_name: Google g -> g.gid
-  arm display_name: Facebook f -> f.fid
+    | Social { provider: Google, sub }   -> Google { uid: sub }
+    | Social { provider: Facebook, sub } -> Facebook { uid: sub }
+  arm display_name: Google g -> g.uid
+  arm display_name: Facebook f -> f.uid
 -- check sub_present on identities.Social (scalar_len(sub) > 0)
---   becomes check on identities.Google (scalar_len(gid) > 0)
---   and check on identities.Facebook (scalar_len(fid) > 0)
+--   becomes check sub_present on identities.(Google | Facebook) (scalar_len(uid) > 0)
 ```
+
+With products `Google { gid: Text } | Facebook { fid: Text }` instead,
+or `Google { uid: Text } | Facebook` with the Facebook route writing
+no `uid`, `sub_present` has no image and the split is refused, naming
+it.
 
 A constraint whose drop is pending (§9.3) is still a schema object:
 structural operators carry it and it is rechecked as any other. An
@@ -646,4 +657,4 @@ A constraint is always checked with the current definitions of the
 schema functions it calls, whatever version the writing bundle is
 pinned to.
 
-Rulings: constraint/evolve/carry, constraint/evolve/icmo, constraint/evolve/unmapped/refuse, constraint/evolve/policy/check, constraint/evolve/drop-old/readers-first, constraint/scope/new-ctor/arm-in-add, spec/evolution/migration-statement/one-statement
+Rulings: constraint/evolve/carry, constraint/evolve/carry-rules/split-field-names/one-name, constraint/evolve/icmo, constraint/evolve/unmapped/refuse, constraint/evolve/policy/check, constraint/evolve/drop-old/readers-first, constraint/scope/new-ctor/arm-in-add, spec/evolution/migration-statement/one-statement

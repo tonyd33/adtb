@@ -1,0 +1,179 @@
+# A split rescopes a check over the split constructor to its products and holds each field the
+# check reads by the product fields every route carries it to whole, under their one name: the
+# rows keep the check, a later rename rewrites it across a reopen, and a revert restores it as
+# written. A split is refused, naming the check and the field, when its products hold a field the
+# check reads under different names, or under a name other than the one a constructor beside the
+# split one in the check's scope holds it under, and when a route computes a field the check reads,
+# directly or through a function it calls, or writes a product without it.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type P = Google | Facebook
+  add type T { id: Key identities } = Social { provider: P, sub: Text } | Email { address: Text }
+  add relation identities : T key id generate sequence
+  add check sub_present on identities.Social (scalar_len(sub) > 0)
+  add type U { id: Key us } = S { p: P, sub: I64 } | E { p: P, sub: I64 } | D { d: I64 }
+  add relation us : U key id generate sequence
+  add check beside on us.(S | E) (sub > 0)
+  add type W { id: Key ws } = S { sub: I64 } | E { e: I64 }
+  add relation ws : W key id generate sequence
+  add check one on ws.S (sub > 0)
+  add type V { id: Key vs } = S { p: P, sub: I64 } | E { e: I64 }
+  add relation vs : V key id generate sequence
+  define fn subof (k: Key vs) -> Set I64 = from x in vs.S where x.id == k select x.sub
+  add check viafn on vs.S (exists v in subof(id) where v >= 0)
+
+run
+  insert identities.Social { provider: Google, sub: "g1" }
+  insert identities.Social { provider: Facebook, sub: "f1" }
+  insert ws.S { sub: 1 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.Social into Google { gid: Text } | Facebook { fid: Text }", detail: "check `sub_present` has no image under the split: its products hold its field `sub` under different names" } } }
+  module app
+  split constructor T.Social into Google { gid: Text } | Facebook { fid: Text }
+    by match
+      | Social { provider: Google, sub } -> Google { gid: sub }
+      | Social { provider: Facebook, sub } -> Facebook { fid: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor U.S into G { gid: I64 } | F { gid: I64 }", detail: "check `beside` has no image under the split: its products hold its field `sub` as `gid`, and `E` in its scope as `sub`" } } }
+  module app
+  split constructor U.S into G { gid: I64 } | F { gid: I64 }
+    by match
+      | S { p: Google, sub } -> G { gid: sub }
+      | S { p: Facebook, sub } -> F { gid: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor W.S into G { sub: I64 } | F { sub: I64 }", detail: "check `one` has no image under the split: the routing does not carry `S.sub` whole" } } }
+  module app
+  split constructor W.S into G { sub: I64 } | F { sub: I64 }
+    by match
+      | S { sub } if sub > 5 -> G { sub: sub + 1 }
+      | S { sub } -> F { sub: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor V.S into G { sub: I64 } | F { sub: I64 }", detail: "check `viafn` has no image under the split: the routing does not carry `S.sub` whole" } } }
+  module app
+  split constructor V.S into G { sub: I64 } | F { sub: I64 }
+    by match
+      | S { p: Google, sub } -> G { sub: sub + 1 }
+      | S { p: Facebook, sub } -> F { sub: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.Social into Google { sub: Text } | Facebook", detail: "check `sub_present` has no image under the split: the routing does not carry `Social.sub` whole" } } }
+  module app
+  split constructor T.Social into Google { sub: Text } | Facebook
+    by match
+      | Social { provider: Google, sub } -> Google { sub: sub }
+      | Social { provider: Facebook } -> Facebook
+
+migrate
+  module app
+  split constructor T.Social into Google { gid: Text } | Facebook { gid: Text }
+    by match
+      | Social { provider: Google, sub } -> Google { gid: sub }
+      | Social { provider: Facebook, sub } -> Facebook { gid: sub }
+  split constructor W.S into G { gid: I64 }
+    by match
+      | S { sub } -> G { gid: sub }
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check beside on us.(S | E) (sub > 0)"
+"check one on ws.G (gid > 0)"
+"check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
+"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+
+query rowsort
+  from g in identities.Google select g.gid
+----
+"g1"
+
+error Violated { constraint: "app::sub_present", report: 1 rows, redacted: 0 }
+  insert identities.Google { gid: "" }
+
+error Violated { constraint: "app::sub_present", report: 1 rows, redacted: 0 }
+  insert identities.Facebook { gid: "" }
+
+error Violated { constraint: "app::one", report: 1 rows, redacted: 0 }
+  insert ws.G { gid: 0 }
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check beside on us.(S | E) (sub > 0)"
+"check one on ws.S (sub > 0)"
+"check sub_present on identities.Social (scalar_len(sub) > 0)"
+"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+
+query rowsort
+  from s in identities.Social select { provider: s.provider, sub: s.sub }
+----
+{ provider: Facebook, sub: "f1" }
+{ provider: Google, sub: "g1" }
+
+error Violated { constraint: "app::sub_present", report: 1 rows, redacted: 0 }
+  insert identities.Social { provider: Google, sub: "" }
+
+error Violated { constraint: "app::one", report: 1 rows, redacted: 0 }
+  insert ws.S { sub: 0 }
+
+migrate
+  module app
+  revert 0003
+
+migrate
+  module app
+  rename constructor T.Google to Gmail
+  rename field W.G.gid to uid
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check beside on us.(S | E) (sub > 0)"
+"check one on ws.G (uid > 0)"
+"check sub_present on identities.(Gmail | Facebook) (scalar_len(gid) > 0)"
+"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+
+reopen
+
+run
+  insert identities.Facebook { gid: "f2" }
+  insert ws.G { uid: 2 }
+
+error Violated { constraint: "app::sub_present", report: 1 rows, redacted: 0 }
+  insert identities.Gmail { gid: "" }
+
+error Violated { constraint: "app::one", report: 1 rows, redacted: 0 }
+  insert ws.G { uid: 0 }
+
+migrate
+  module app
+  revert 0005
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check beside on us.(S | E) (sub > 0)"
+"check one on ws.G (gid > 0)"
+"check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
+"check viafn on vs.S (exists v in subof(id) where v >= 0)"
+
+query rowsort
+  from f in identities.Facebook select f.gid
+----
+"f1"
+"f2"
+
+query rowsort
+  from g in ws.G select g.gid
+----
+1
+2
+
+error Violated { constraint: "app::one", report: 1 rows, redacted: 0 }
+  insert ws.G { gid: 0 }

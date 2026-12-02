@@ -41,6 +41,13 @@ type Rename = (Range<usize>, Term);
 /// the name is also the bound value, and the field read.
 type Read = (Range<usize>, bool, u64);
 
+/// The reads a carried predicate renames, and the match it is carried under.
+type Carried = (Vec<Rename>, Option<Matched>);
+
+/// A read of a field, the product fields the reads of source fields at its place are carried to
+/// by a split, and the fields of other constructors read there.
+type Routed = (Read, Vec<u64>, Vec<u64>);
+
 /// A predicate under a match on field `on`: each arm's pattern and whether the check ranges over
 /// its rows, the predicate parenthesised when `paren`.
 struct Matched {
@@ -54,14 +61,15 @@ impl Model {
     /// `built` resolves the declarations, judging each by the constructors it ranges over, every
     /// one when it has no selection. A split or unnest puts its products in place of the source
     /// in the selection. A merge or nest puts its product in place of the sources. A check with no
-    /// selection, and one a revert restates, is left as written. A merge renames each source field
-    /// the predicate reads to the product field the routing carries it to whole, under a match on
-    /// the discriminator when the check ranges over some of the sources. A nest leaves the
-    /// predicate of a check over every constructor as written, and puts that of any other check
-    /// under a match on the nesting field. Either match has `true` for the sources the check does
-    /// not range over.
+    /// selection, and one a revert restates, is left as written. A split holds each source field
+    /// the predicate reads by the product fields every route carries it to whole. A merge renames
+    /// each source field the predicate reads to the product field the routing carries it to whole,
+    /// under a match on the discriminator when the check ranges over some of the sources. A nest
+    /// leaves the predicate of a check over every constructor as written, and puts that of any
+    /// other check under a match on the nesting field. Either match has `true` for the sources the
+    /// check does not range over.
     ///
-    /// Refuse a check a merge, nest or unnest has no image of.
+    /// Refuse a check a split, merge, nest or unnest has no image of.
     pub(super) fn carried_checks(
         &self,
         run: &mut Run,
@@ -141,11 +149,12 @@ impl Model {
             let product = image.products().first().copied();
             let (selection, predicate) = match (op, product) {
                 (Structural::Split | Structural::Unnest, _) => {
-                    (self.rescoped(image, idents, sets(&[chk.relation])), None)
+                    let renamed =
+                        self.split_reads((run, &mut pruned), schema, image, (chk, &w), refs)?;
+                    (self.rescoped(image, idents, sets(&[chk.relation])), renamed)
                 }
                 (Structural::Merge, Some(c)) => {
-                    let pruned = pruned.get_or_insert_with(|| self.clone().without_dependents(run));
-                    let read = self.check_reads(pruned, (schema, refs), chk.file, t);
+                    let read = self.check_reads((run, &mut pruned), (schema, refs), chk.file, t);
                     let read = read.as_ref().map_err(String::as_str);
                     let renamed = self.carried_reads(schema, (image, c), (chk, &w), refs, read)?;
                     let matched = (partial.then(|| self.told_apart((image, c), (chk, cd), inside)))
@@ -206,7 +215,7 @@ impl Model {
         (chk, w): (&CheckDef, &Written),
         refs: &[(FileId, Span, Ref)],
         inside: Vec<bool>,
-    ) -> Res<(Vec<Rename>, Option<Matched>)> {
+    ) -> Res<Carried> {
         let Some(&[on]) = self.ctors[&c].fields.as_deref() else {
             return broken("a nesting constructor without one field");
         };
@@ -225,6 +234,109 @@ impl Model {
             .map(|(at, _, f)| (at, Term::text(&self.fields[&f].name)))
             .collect();
         Ok((bound, Some(matched)))
+    }
+
+    /// Returns each read in the predicate of check `chk`, written `w`, of a field of a source
+    /// of `image` that every route carries whole, held by the fields the routes carry it to and
+    /// the fields of other constructors read there, under their one name; `None` when there is
+    /// none.
+    ///
+    /// Under `run` applying text the log does not hold, outside a revert's replay, refuse when a
+    /// route does not carry whole a source field the check reads, directly or through the
+    /// functions it calls, when the products hold one under different names or under another
+    /// name than a constructor beside the source in the check's scope, and when the check's reads
+    /// could not be judged and some source field is not carried whole. Otherwise return `None`
+    /// for each of those. Returns `None` for an unnest.
+    fn split_reads(
+        &self,
+        (run, pruned): (&mut Run, &mut Option<Pruned>),
+        schema: &Schema,
+        image: &Image,
+        (chk, w): (&CheckDef, &Written),
+        refs: &[(FileId, Span, Ref)],
+    ) -> Res<Option<Carried>> {
+        if image.op() == Structural::Unnest {
+            return Ok(None);
+        }
+        // Only text the log does not hold is refused: a stored split these rules refuse replays
+        // with the check's predicate as written.
+        let read = (run.is_accepting() && self.replaying.is_none())
+            .then(|| self.check_reads((run, pruned), (schema, refs), chk.file, image.ty()));
+        let read = read.as_ref().map(|r| r.as_ref().map_err(String::as_str));
+        let no_image = |why: String| match read {
+            Some(_) => refuse(format!(
+                "check `{}` has no image under the split: {why}",
+                chk.name
+            )),
+            None => Ok(None),
+        };
+        let whole =
+            |f: u64| -> Option<Vec<u64>> { image.routes().iter().map(|r| r.carries(f)).collect() };
+        let uncarried = |f: u64| {
+            let held = &self.fields[&f];
+            let s = &self.ctors[&held.owner].name;
+            format!("the routing does not carry `{s}.{}` whole", held.name)
+        };
+        let sources = image.sources();
+        let mut spans: BTreeMap<(usize, usize), Routed> = BTreeMap::new();
+        for (at, pun, f) in self.field_reads(schema, image.ty(), (chk, w), refs)? {
+            let source = sources.contains(&self.fields[&f].owner);
+            let seen = (spans.entry((at.start, at.end))).or_insert(((at, pun, f), vec![], vec![]));
+            match (source, whole(f)) {
+                (true, Some(to)) => seen.1.extend(to),
+                (true, None) => return no_image(uncarried(f)),
+                (false, _) => seen.2.push(f),
+            }
+        }
+        let def = def_in(schema, image.ty());
+        let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
+        for (fr, _) in schema.ty(def).field_refs().filter(|_| read.is_some()) {
+            if !fr.ctor().is_some_and(|c| src_ix.contains(&c)) {
+                continue;
+            }
+            let Some(f) = schema.ids().field_id(fr).map(u64::from) else {
+                return broken("a field of a split constructor without an id");
+            };
+            match (read, whole(f)) {
+                (Some(Ok(r)), None) if r.contains(&fr) => return no_image(uncarried(f)),
+                (Some(Err(why)), None) => {
+                    return no_image(format!("its reads could not be judged, as {why}"));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for ((at, pun, f), held, beside) in spans.into_values() {
+            let Some(&first) = held.first() else {
+                continue;
+            };
+            let (read_as, name) = (&self.fields[&f].name, &self.fields[&first].name);
+            if held.iter().any(|g| self.fields[g].name != *name) {
+                return no_image(format!(
+                    "its products hold its field `{read_as}` under different names"
+                ));
+            }
+            if let Some(g) = beside.iter().find(|g| self.fields[g].name != *name) {
+                let c = &self.ctors[&self.fields[g].owner].name;
+                return no_image(format!(
+                    "its products hold its field `{read_as}` as `{name}`, and `{c}` in its scope as `{}`",
+                    self.fields[g].name
+                ));
+            }
+            let mut to = held;
+            to.extend(beside);
+            to.sort_unstable();
+            to.dedup();
+            let held = match pun {
+                true => Term::pun((Space::Field, to[0]), read_as),
+                false => Term::name((Space::Field, to[0]), name),
+            };
+            out.push((
+                at,
+                (to[1..].iter()).fold(held, |t, &g| t.aliased(Space::Field, to[0], g)),
+            ));
+        }
+        Ok((!out.is_empty()).then_some((out, None)))
     }
 
     /// Returns the selection of `idents` with the products of the split or unnest of `image` in
@@ -440,15 +552,18 @@ impl Model {
 
     /// Returns the fields of type `t` that the check declared in `file` reads in its predicate,
     /// through the functions it calls, every field of `t` when it uses a row of `t` whole; else
-    /// why its reads could not be judged in `pruned`, this model without what does not check.
+    /// why its reads could not be judged in `pruned`, this model without what does not check,
+    /// built under `run` when `None`.
     /// `schema` and `refs` are what this model builds and the names its declarations resolve.
     fn check_reads(
         &self,
-        (model, removed, compiled): &Pruned,
+        (run, pruned): (&mut Run, &mut Option<Pruned>),
         (schema, refs): (&Schema, &[(FileId, Span, Ref)]),
         file: FileId,
         t: u64,
     ) -> Result<BTreeSet<FieldRef>, String> {
+        let (model, removed, compiled) =
+            &*pruned.get_or_insert_with(|| self.clone().without_dependents(run));
         let unchecked = |shown: String| format!("{shown} does not check here");
         let compiled = match compiled {
             Ok(c) => c,

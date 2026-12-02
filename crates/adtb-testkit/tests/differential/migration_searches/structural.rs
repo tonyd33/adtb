@@ -19,6 +19,24 @@ fn wanted() -> usize {
     profile::count(1) as usize
 }
 
+/// The broken shapes refused only as new text: an open replaying a log that holds one applies it.
+const REPLAYED: [(Kind, Reach); 3] = [
+    (Kind::Split, Reach::SplitCheckComputed),
+    (Kind::Split, Reach::SplitCheckFnComputed),
+    (Kind::Split, Reach::ReadsUnjudged),
+];
+
+/// Returns why migration `text`, refused over `source` as new text, does not apply and check as
+/// an open replays it from the log.
+fn replayed(source: &Source, text: &str) -> Result<(), String> {
+    let file = super::parsed(text)?;
+    let next = (source.migrate(&file, text))
+        .map_err(|e| format!("refused as an open replays it from the log: {e:?}"))?;
+    next.check()
+        .map(drop)
+        .map_err(|ds| format!("does not check as an open replays it: {ds:?}"))
+}
+
 /// Returns the source migration `text` leaves over `source`, or the messages it is refused for.
 fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
@@ -36,9 +54,14 @@ fn judged(source: &Source, m: &Migration) -> Result<(), String> {
     match (m.broken(), applied(source, &m.text())?) {
         (Some(b), Err(why)) => {
             let why: Vec<&str> = why.iter().map(String::as_str).collect();
-            return reasons::stated(&m.ops()[b], &why, &[]).map_err(|want| {
+            let op = &m.ops()[b];
+            reasons::stated(op, &why, &[]).map_err(|want| {
                 format!("refused for another reason: wants {want}, gives {why:?}")
-            });
+            })?;
+            return match op.reach() {
+                Some(r) if REPLAYED.contains(&(op.kind(), r)) => replayed(source, &m.text()),
+                _ => Ok(()),
+            };
         }
         (Some(b), Ok(_)) => return Err(format!("admits broken `{}`", m.ops()[b].text())),
         (None, Err(why)) => {

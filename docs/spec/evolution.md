@@ -916,7 +916,7 @@ the order of the field's sum. Every named set containing the unnested
 constructor contains every product in its place. A unique or index over
 a path into the field re-scopes to the product the path names, and one
 over the header fields to every product; any other unique or index
-over the field is refused. A check whose scope names the unnested
+over the field is refused. A check whose scope holds the unnested
 constructor and whose predicate reads the field is refused, naming the
 check and the field: the check the nest above writes refuses
 `unnest constructor Identity.Social`. A default on a field of the
