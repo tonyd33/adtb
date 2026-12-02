@@ -339,22 +339,18 @@ impl Builder<'_> {
                 .schema
                 .lookup_relation(module, &c.on.relation)
                 .and_then(|rel| {
-                    let ctors = match &c.on.sel {
-                        None => None,
-                        Some(sel) => {
-                            let set = self.schema.relation_sel(rel, sel)?;
-                            self.schema
-                                .normalize_ctors(self.schema.relation(rel).elem_def, set)
-                        }
+                    let scope = match &c.on.sel {
+                        None => CheckScope::Type,
+                        Some(sel) => CheckScope::Named(self.schema.relation_sel(rel, sel)?),
                     };
-                    Ok((rel, ctors))
+                    Ok((rel, scope))
                 });
             match resolved {
-                Ok((relation, ctors)) => self.schema.defs_mut().checks.push(CheckDef {
+                Ok((relation, scope)) => self.schema.defs_mut().checks.push(CheckDef {
                     name: c.name.text.clone(),
                     module,
                     relation,
-                    ctors,
+                    scope,
                     predicate: c.predicate.clone(),
                     file,
                 }),

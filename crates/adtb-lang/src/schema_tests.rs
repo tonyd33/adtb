@@ -343,8 +343,12 @@ fn a_check_on_no_relation_is_refused_and_each_check_is_found_by_its_name() {
     .unwrap();
     let auth = s.module_named("auth").unwrap();
     for (name, rel, ctors) in [
-        ("a", rel_id(&s, "auth", "identities"), Some(vec![1])),
-        ("b", rel_id(&s, "auth", "users"), None),
+        (
+            "a",
+            rel_id(&s, "auth", "identities"),
+            CheckScope::Named(vec![1]),
+        ),
+        ("b", rel_id(&s, "auth", "users"), CheckScope::Type),
     ] {
         let Some(&ValueDef::Check(i)) = s.module(auth).values.get(name) else {
             panic!("`{name}` is a check");
@@ -352,7 +356,7 @@ fn a_check_on_no_relation_is_refused_and_each_check_is_found_by_its_name() {
         let c = &s.checks[i as usize];
         assert_eq!(
             (name, rel, ctors),
-            (c.name.as_str(), c.relation, c.ctors.clone())
+            (c.name.as_str(), c.relation, c.scope.clone())
         );
     }
 }

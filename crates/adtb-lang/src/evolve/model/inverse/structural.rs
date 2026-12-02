@@ -445,8 +445,8 @@ impl Cx<'_> {
         for (k, chk) in schema.check_defs() {
             let over = rels.contains(&chk.relation)
                 && chk
-                    .ctors
-                    .as_ref()
+                    .scope
+                    .named()
                     .is_some_and(|cs| cs.iter().any(|c| src_ix.contains(c)));
             if !over {
                 continue;
@@ -553,8 +553,10 @@ impl Cx<'_> {
         op.append(type_spelled(before, &m, &path.ty.name.text));
         op.push(format!(".({}) into ", products.join(" | ")));
         op.append(ctext);
-        op.append(at.restored_arms(clauses, &path.ty, std::slice::from_ref(&path.ctor.text))?);
-        at.restructure(&path.ty, op, Undo::Written, Vec::new())
+        let source = std::slice::from_ref(&path.ctor.text);
+        op.append(at.restored_arms(clauses, &path.ty, source)?);
+        let checks = self.carried_checks_back(at, &schema, &path.ty, source)?;
+        at.restructure(&path.ty, op, Undo::Written, checks)
     }
 
     /// Returns the inverse of `move field path to to`, moving a field of constructor `path.ctor`

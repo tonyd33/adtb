@@ -48,10 +48,6 @@ const SEARCH_SPLIT_RENAMED_CHECK: bool = false;
 /// with `by` for a source no longer a constructor.
 const SEARCH_WIDER_SELECTION: bool = false;
 
-/// Whether a migration reverts an unnest of a constructor a check over the header ranges over.
-/// The revert leaves the check matching on the nesting field, not as it was written.
-const SEARCH_UNNEST_REVERT_CHECK: bool = false;
-
 /// Whether a `remove constructor` narrows a check over the constructor and another. A revert of
 /// the remove leaves the check narrowed.
 const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
@@ -61,14 +57,9 @@ const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
 /// field, not for the default having no image.
 const SEARCH_UNNEST_DEFAULT_TEXT: bool = false;
 
-/// Whether a shape that unnests the second sum's constructors drops that sum after. A revert of
-/// the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
+/// Whether a migration drops the second sum of a shape after unnesting its constructors. A revert
+/// of the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
 const SEARCH_DROP_UNNESTED_TYPE: bool = false;
-
-/// Whether a migration reverts a split or unnest of constructors a check whose selection names
-/// every constructor ranges over. The revert is refused: its inverse merge or nest leaves the
-/// check naming the products it replaces.
-const SEARCH_REVERT_EVERY_CTOR_CHECK: bool = false;
 
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.

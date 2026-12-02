@@ -197,6 +197,8 @@ split constructor {t}.A into P { x: I64 } | Q { x: I64 }
   by match
     | A { x } if x > 0 -> P { x: x }
     | A { x } -> Q { x: x }
+then
+revert {v}
 
 shape EveryCtorCheck Split commits P x | Q x; check n 0 1
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 }
@@ -206,8 +208,10 @@ split constructor {t}.A into P { x: I64 } | Q { x: I64 }
   by match
     | A { x } if x > 0 -> P { x: x }
     | A { x } -> Q { x: x }
+then
+revert {v}
 
-shape EveryCtorCheck Merge refused
+shape EveryCtorCheck Merge commits M k x | C y; check n 0 1
 add type {k} = A | B
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
 add relation {r} : {t} key id generate sequence
@@ -216,13 +220,17 @@ merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
   by match
     | A a -> M { k: A, x: a.x }
     | B b -> M { k: B, x: b.x }
+then
+revert {v}
 
-shape EveryCtorCheck Nest refused
-add type {k} = B { x: I64 } | C { x: I64 }
-add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+shape EveryCtorCheck Nest commits A x | N k; check n 0 1
+add type {k} = B | C
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B | C
 add relation {r} : {t} key id generate sequence
 add check {c} on {r}.(A | B | C) (n >= (-2))
-nest constructor {t}.(B | C) into N { inner: {k} }
+nest constructor {t}.(B | C) into N { k: {k} }
+then
+revert {v}
 
 shape EveryCtorCheck Unnest commits A x | B x | C y; check n 0 1 2
 add type {k} = B { x: I64 } | C { y: I64 }
@@ -231,3 +239,5 @@ add relation {r} : {t} key id generate sequence
 add check {c} on {r}.(A | N) (n >= (-2))
 unnest constructor {t}.N
 drop type {k}
+then
+revert {v}

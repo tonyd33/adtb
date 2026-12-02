@@ -75,6 +75,27 @@ pub enum DenialIdx {
 /// Constructor indices into a type's declaration order, sorted and distinct.
 pub type CtorSet = Vec<u32>;
 
+/// The constructors a row check's declaration selects. A selection of every constructor ranges
+/// over the same rows and reads the same fields as none; the two differ only in the declaration's
+/// text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckScope {
+    /// No selection: the check ranges over the type.
+    Type,
+    /// The constructors the selection names, every one of them when it lists every constructor.
+    Named(CtorSet),
+}
+
+impl CheckScope {
+    /// Returns the constructors the selection names; `None` when there is none.
+    pub fn named(&self) -> Option<&CtorSet> {
+        match self {
+            CheckScope::Type => None,
+            CheckScope::Named(cs) => Some(cs),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Base {
     I8,

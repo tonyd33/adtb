@@ -39,13 +39,15 @@ struct Matched {
 
 impl Model {
     /// Returns the edits that carry each check over a source of `image` to its products, as
-    /// `built` resolves the declarations. A split or unnest puts its products in place of the
-    /// source in the selection. A merge or nest puts its product in place of the sources, and
-    /// leaves a check whose selection names every constructor of the type as written. A
-    /// merge renames each source field the predicate reads to the product field the routing
-    /// carries it to whole, under a match on the discriminator when the check ranges over some of
-    /// the sources. A nest puts the predicate under a match on the nesting field. Either match
-    /// has `true` for the sources the check does not range over.
+    /// `built` resolves the declarations, judging each by the constructors it ranges over, every
+    /// one when it has no selection. A split or unnest puts its products in place of the source
+    /// in the selection. A merge or nest puts its product in place of the sources. A check with no
+    /// selection, and one a revert restates, is left as written. A merge renames each source field
+    /// the predicate reads to the product field the routing carries it to whole, under a match on
+    /// the discriminator when the check ranges over some of the sources. A nest leaves the
+    /// predicate of a check over every constructor as written, and puts that of any other check
+    /// under a match on the nesting field. Either match has `true` for the sources the check does
+    /// not range over.
     ///
     /// Refuse a check a merge or nest has no image of.
     pub(super) fn carried_checks(
@@ -62,25 +64,25 @@ impl Model {
             .into_iter()
             .map(|(r, _, _)| r)
             .collect();
-        let every: Vec<u32> = (0..).take(schema.ty(def).ctors().len()).collect();
+        let every = (0..).take(schema.ty(def).ctors().len()).collect();
         let (mut pruned, mut refs) = (None, None);
         let mut edits = Vec::new();
         for chk in &schema.checks {
-            let cs = match (&chk.ctors, op) {
-                (Some(cs), _) => cs,
-                (None, Structural::Split | Structural::Unnest) => &every,
-                (None, Structural::Merge | Structural::Nest) => continue,
-            };
-            let inside = cs.iter().filter(|c| src_ix.contains(c)).count();
-            if inside == 0 || !rels.contains(&chk.relation) {
+            let item = self.decls[chk.file.0 as usize].item;
+            if self.restating.iter().any(|(i, _)| *i == item) || !rels.contains(&chk.relation) {
                 continue;
             }
-            let (partial, kept) = (inside < src_ix.len(), inside < cs.len());
+            let cs = chk.scope.named().unwrap_or(&every);
+            let inside = cs.iter().filter(|c| src_ix.contains(c)).count();
+            if inside == 0 {
+                continue;
+            }
+            let (partial, kept, all) = (inside < src_ix.len(), inside < cs.len(), *cs == every);
             let unkept = match op {
                 Structural::Merge if partial && kept => {
                     "; drop or rewrite it in this or an earlier migration"
                 }
-                Structural::Nest if kept => ": it ranges over a constructor the nest keeps",
+                Structural::Nest if kept && !all => ": it ranges over a constructor the nest keeps",
                 _ => "",
             };
             if !unkept.is_empty() {
@@ -98,6 +100,19 @@ impl Model {
                 sets.any(|s| idents.iter().any(|x| s.name == x.text))
             };
             let inside: Vec<bool> = src_ix.iter().map(|c| cs.contains(c)).collect();
+            let in_place = |c: u64| {
+                let mut names = Vec::new();
+                for &k in cs {
+                    let n = match src_ix.contains(&k) {
+                        true => &self.ctors[&c].name,
+                        false => &schema.ty(def).ctors()[k as usize].name,
+                    };
+                    if !names.contains(n) {
+                        names.push(n.clone());
+                    }
+                }
+                (!sets(&rels)).then(|| Term::text(&sel_text(&names)))
+            };
             let product = image.products().first().copied();
             let (selection, predicate) = match (op, product) {
                 (Structural::Split | Structural::Unnest, _) => {
@@ -109,19 +124,11 @@ impl Model {
                     let read = self.check_reads(pruned, (schema, refs), chk.file, t);
                     let read = read.as_ref().map_err(String::as_str);
                     let renamed = self.carried_reads(schema, (image, c), (chk, &w), refs, read)?;
-                    let mut names: Vec<String> = Vec::new();
-                    for &k in cs {
-                        let n = match src_ix.contains(&k) {
-                            true => &self.ctors[&c].name,
-                            false => &schema.ty(def).ctors()[k as usize].name,
-                        };
-                        names.extend((!names.contains(n)).then(|| n.clone()));
-                    }
-                    let selection = (!sets(&rels)).then(|| Term::text(&sel_text(&names)));
                     let matched = (partial.then(|| self.told_apart((image, c), (chk, cd), inside)))
                         .transpose()?;
-                    (selection, Some((renamed, matched)))
+                    (in_place(c), Some((renamed, matched)))
                 }
+                (Structural::Nest, Some(c)) if all => (in_place(c), None),
                 (Structural::Nest, Some(c)) => {
                     let Some(&[on]) = self.ctors[&c].fields.as_deref() else {
                         return broken("a nesting constructor without one field");

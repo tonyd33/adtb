@@ -880,8 +880,16 @@ declaration order of the first nested constructor in that order. Each
 row becomes the new constructor holding its old value, under the same
 key. Uniques and indexes over a nested constructor's own fields
 re-scope by path: `unique (gid) in Google` becomes
-`unique (login.Google.gid) in Social`. A check whose scope names some
-or all of the nested constructors, and no other constructor, becomes
+`unique (login.Google.gid) in Social`. A check's scope is the set of
+constructors it ranges over, every constructor of the type when it
+names none, however it is written. A check whose scope holds every
+constructor of the type keeps its predicate. With no selection it is
+left as written; a selection naming every constructor is rewritten to
+name the constructors after the nest, the new one in place of the
+nested ones, and like any explicit constructor set it does not cover
+constructors added later ([constraints.md §3](constraints.md#3-scope)).
+A check whose scope holds some or all of the nested constructors, and
+no other constructor, and not every constructor of the type, becomes
 one over the new constructor whose predicate matches on its field,
 binding each nested constructor's fields by name: the check's
 predicate for the constructors its scope named, `true` for the others.
@@ -889,7 +897,7 @@ predicate for the constructors its scope named, `true` for the others.
 `check gid_present on identities.Social (match login | Google { gid }
 -> (gid != "") | Apple { sub } -> true)`. A unique or index over a
 header field of some but not all of the nested constructors, a default
-on a nested constructor, a check whose scope names a nested
+on a nested constructor, any other check whose scope holds a nested
 constructor and another constructor, and a constraint whose row
 selection names some but not all of them are refused, naming the
 clause; each has no image that covers exactly the rows it covered.

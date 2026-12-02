@@ -353,7 +353,7 @@ pub struct CheckDef {
     pub name: String,
     pub module: ModuleId,
     pub relation: RelId,
-    pub ctors: Option<CtorSet>,
+    pub scope: CheckScope,
     pub predicate: ast::Expr,
     pub file: FileId,
 }

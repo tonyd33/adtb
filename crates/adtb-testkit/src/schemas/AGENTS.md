@@ -15,7 +15,7 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   search fails unless `kept` judges a catalog row after a committed migration and a committed
   migration sets `dropped` on one, and it draws each kind of `EVERY_CTOR`, a check over every
   constructor under each structural kind, in the last slots of each case and fails unless each
-  is committed or refused as the broken operator. Nothing checks that `Reach::ALL`
+  commits and a revert right after it restores its schema and rows. Nothing checks that `Reach::ALL`
   and `Reach::STRUCTURAL` together list every variant: add a new shape to one.
 - `each_structural_shape_applies_as_predicted`, in
   `crates/adtb-testkit/tests/differential/migration_searches/structural.rs`, draws each shape of

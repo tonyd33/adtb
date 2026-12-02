@@ -350,7 +350,7 @@ impl<'s> Bodies<'s, '_> {
         let schema = self.schema;
         for (i, chk) in schema.check_defs() {
             if let Some(tm) = self.run(chk.module, Context::Schema, chk.file, &mut |c| {
-                c.check_clause(chk.relation, chk.ctors.clone(), &chk.predicate)
+                c.check_clause(chk.relation, chk.scope.named().cloned(), &chk.predicate)
             }) {
                 self.program.checks.insert(i, tm);
             }

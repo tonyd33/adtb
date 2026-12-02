@@ -235,7 +235,7 @@ pub enum Reach {
     MergeByConstant,
     /// A split routed by an arm with a guard.
     SplitGuarded,
-    /// A split routed by an arm whose body is an `if`.
+    /// A split routed by an arm whose body is an `if`, a routing with no inverse.
     SplitIfRouted,
     /// A broken merge of the constructors a check reads a field of, carrying that field into
     /// different product fields.
@@ -271,7 +271,7 @@ pub enum Reach {
     /// a field of that name.
     UnnestDefaultByName,
     /// A split, merge, nest or unnest of constructors a check whose selection names every
-    /// constructor ranges over; the merge and nest refused, naming a source as no constructor.
+    /// constructor ranges over, then a revert of it.
     EveryCtorCheck,
 }
 
@@ -338,16 +338,9 @@ impl Reach {
             Reach::UnnestChecked => super::SEARCH_UNNEST_CHECKED,
             Reach::SplitRenamedCheck => super::SEARCH_SPLIT_RENAMED_CHECK,
             Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,
-            Reach::UnnestRevertChecked => super::SEARCH_UNNEST_REVERT_CHECK,
             Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,
             _ => true,
         }
-    }
-
-    /// Returns whether the shape's routing has no inverse, or a switch holds off a revert of it.
-    fn lossy(self) -> bool {
-        self == Reach::SplitIfRouted
-            || self == Reach::EveryCtorCheck && !super::SEARCH_REVERT_EVERY_CTOR_CHECK
     }
 
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a
@@ -517,7 +510,7 @@ impl Migration {
         self.ops.iter().all(|o| {
             !o.broken
                 && (o.kind.exact() || o.reach.is_some_and(Reach::transient))
-                && !o.reach.is_some_and(Reach::lossy)
+                && o.reach != Some(Reach::SplitIfRouted)
         })
     }
 
@@ -527,7 +520,7 @@ impl Migration {
         self.ops.iter().all(|o| {
             !o.broken
                 && (o.kind.exact() || o.kind == Kind::DropField && o.fill.is_some())
-                && !o.reach.is_some_and(Reach::lossy)
+                && o.reach != Some(Reach::SplitIfRouted)
         })
     }
 
@@ -777,6 +770,9 @@ struct Model {
     unbuilt: bool,
     /// The shape the operator drawn next steers toward.
     want: Option<Reach>,
+    /// The added sums whose constructors an unnest of this migration made relation-level, which
+    /// it drops only while `SEARCH_DROP_UNNESTED_TYPE` holds.
+    unnested: Vec<String>,
 }
 
 /// What a scope of constructors becomes when constructors are replaced: each old constructor's
@@ -953,6 +949,7 @@ impl Case {
             version,
             unbuilt: false,
             want,
+            unnested: Vec::new(),
         };
         let mut ops = m.draw(&mut rng, kind, broke)?;
         let alone = match want {

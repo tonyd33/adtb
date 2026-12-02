@@ -130,7 +130,8 @@ const STRUCTURAL: [(Kind, bool, Option<Reach>); 11] = [
 ];
 
 /// The kinds of the shape of a check whose selection names every constructor that every profile
-/// draws in the last slots of a case, the merge and nest broken.
+/// draws in the last slots of a case, each drawn before any migration pending from earlier slots
+/// and run as its first step alone.
 const EVERY_CTOR: [Kind; 4] = [Kind::Split, Kind::Merge, Kind::Nest, Kind::Unnest];
 
 /// Returns how many slots of a case take one of [`STRUCTURAL`]: four under the profile `deep`.
@@ -169,7 +170,7 @@ struct Reached {
     unimaged: BTreeMap<Kind, usize>,
     /// Each shape committed, or refused as the broken operator.
     shapes: BTreeMap<Reach, usize>,
-    /// Each kind of [`EVERY_CTOR`] committed, or refused as the broken operator, in its shape.
+    /// Each kind of [`EVERY_CTOR`] committed in its shape, the revert law then judged.
     every_ctor: BTreeSet<Kind>,
     /// The operators committed, and those refused as the broken operator, outside the shape of
     /// [`EVERY_CTOR`].
@@ -1566,15 +1567,10 @@ pub(super) fn held(fx: &Fixture, case: &schemas::Case) -> Result<Rows, Finding> 
 /// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn and each past the
 /// [`migrations`] of the others one of [`STRUCTURAL`] in turn, by default the last
 /// [`DROPPED_LAST`], the others as [`scheduled`] names them; in every profile each of
-/// [`EVERY_CTOR`] after them all, each drawn before any migration pending from earlier slots.
+/// [`EVERY_CTOR`] after them all.
 fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
     if let Some(at) = k.checked_sub(migrations() + structural()) {
-        let kind = EVERY_CTOR[at as usize];
-        return (
-            kind,
-            matches!(kind, Kind::Merge | Kind::Nest),
-            Some(Reach::EveryCtorCheck),
-        );
+        return (EVERY_CTOR[at as usize], false, Some(Reach::EveryCtorCheck));
     }
     if let Some(at) = k.checked_sub(migrations()) {
         return STRUCTURAL[((seed * structural() + at) % STRUCTURAL.len() as u64) as usize];
@@ -1627,8 +1623,8 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
         };
         let mut pending = Vec::new();
         for k in 0..=last {
-            let alone = dropped_last(k);
-            if alone || k >= migrations() + structural() {
+            let alone = dropped_last(k) || k >= migrations() + structural();
+            if alone {
                 pending.insert(0, slot(seed, k));
             } else {
                 pending.push(slot(seed, k));
@@ -1691,14 +1687,15 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
                         if ended != Ended::Committed && o.unimaged() {
                             *reached.unimaged.entry(o.kind()).or_default() += 1;
                         }
-                        let judged =
-                            |r: Reach| !r.transient() || ended == Ended::Committed && m.exact();
+                        let reverted = ended == Ended::Committed && m.exact();
+                        let judged = |r: Reach| !r.transient() || reverted;
                         if let (Ended::Committed | Ended::Refused, Some(r)) = (ended, o.reach())
                             && judged(r)
                         {
                             *reached.shapes.entry(r).or_default() += 1;
-                            (reached.every_ctor)
-                                .extend((r == Reach::EveryCtorCheck).then_some(o.kind()));
+                            (reached.every_ctor).extend(
+                                (r == Reach::EveryCtorCheck && reverted).then_some(o.kind()),
+                            );
                         }
                     }
                 }
@@ -1877,7 +1874,7 @@ fn generated_migrations_keep_their_invariants() {
     assert_eq!(
         reached.every_ctor,
         BTreeSet::from(EVERY_CTOR),
-        "kinds judged under a check over every constructor"
+        "kinds committed and reverted under a check over every constructor"
     );
     if every_case() {
         reached.floors();

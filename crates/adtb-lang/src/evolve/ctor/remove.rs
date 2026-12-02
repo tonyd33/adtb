@@ -57,7 +57,7 @@ pub(in crate::evolve) fn removal_blocked(
         .iter()
         .find(|chk| {
             rels.iter().any(|(r, _, _)| *r == chk.relation)
-                && chk.ctors.as_ref().is_some_and(|cs| cs == &[c])
+                && chk.scope == CheckScope::Named(vec![c])
         })
         .map(|chk| {
             format!(

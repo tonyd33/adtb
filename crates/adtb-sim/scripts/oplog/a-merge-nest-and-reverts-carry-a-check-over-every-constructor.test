@@ -1,0 +1,309 @@
+# A merge, a nest, and a revert of a split, an unnest, a merge and a nest each carry a check whose
+# selection names every constructor of its type: the merge or nest ranges it over the product in
+# place of the sources, the split or unnest over the products, and the revert gives back the
+# check as written, so each holds over every row before and after. A check with no selection
+# over the same constructors, `seven`, holds alike under a merge and a nest of some of them and
+# their reverts, as `three` does. Under a nest of every constructor both keep their predicate,
+# `four` named over the new constructor and `eight` as written. A constructor added after a nest
+# falls under `seven`, which has no selection, and not under `three`, whose selection names the
+# constructors the nest left.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type Inner = A { x: I64 } | B { x: I64 }
+  add type L = P { x: I64 } | Q { x: I64 }
+  add type Two { id: Key twos, n: I64 } = A { x: I64 } | B { x: I64 }
+  add type Three { id: Key threes, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+  add type Four { id: Key fours, n: I64 } = A { x: I64 } | B { x: I64 }
+  add type Five { id: Key fives, n: I64 } = A { x: I64 } | B { x: I64 }
+  add type Six { id: Key sixes, n: I64 } = N { inner: L } | B { x: I64 }
+  add type Seven { id: Key sevens, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 }
+  add type Eight { id: Key eights, n: I64 } = A { x: I64 } | B { x: I64 }
+  add relation twos : Two key id generate sequence
+  add relation threes : Three key id generate sequence
+  add relation fours : Four key id generate sequence
+  add relation fives : Five key id generate sequence
+  add relation sixes : Six key id generate sequence
+  add relation sevens : Seven key id generate sequence
+  add relation eights : Eight key id generate sequence
+  add check two on twos.(A | B) (n > 0)
+  add check three on threes.(A | B | C) (n > 0)
+  add check four on fours.(A | B) (n > 0)
+  add check five on fives.(A | B) (n > 0)
+  add check six on sixes.(N | B) (n > 0)
+  add check seven on sevens (n > 0)
+  add check eight on eights (n > 0)
+
+run
+  insert twos.A { n: 1, x: 1 }
+  insert twos.B { n: 2, x: 2 }
+  insert threes.A { n: 3, x: 3 }
+  insert threes.C { n: 4, x: 4 }
+  insert fours.A { n: 5, x: 5 }
+  insert fours.B { n: 6, x: 6 }
+  insert fives.A { n: 7, x: 7 }
+  insert fives.A { n: 8, x: 0 }
+  insert fives.B { n: 9, x: 0 }
+  insert sixes.N { n: 10, inner: L.Q { x: 1 } }
+  insert sixes.B { n: 11, x: 0 }
+  insert sevens.A { n: 12, x: 12 }
+  insert sevens.C { n: 13, x: 13 }
+  insert eights.B { n: 14, x: 14 }
+
+migrate
+  module app
+  merge constructor Two.(A | B) into M { k: K, x: I64 }
+  merge constructor Three.(A | B) into M { k: K, x: I64 }
+  merge constructor Seven.(A | B) into M { k: K, x: I64 }
+  nest constructor Four.(A | B) into N { inner: Inner }
+  nest constructor Eight.(A | B) into N { inner: Inner }
+  split constructor Five.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x } if x > 1 -> A1 { x: x }
+      | A { x } -> A2 { x: x }
+  unnest constructor Six.N
+
+query rowsort
+  from t in twos select match t | M m -> { k: m.k, n: m.n, x: m.x }
+----
+{ k: A, n: 1, x: 1 }
+{ k: B, n: 2, x: 2 }
+
+query rowsort
+  from t in threes select match t | M m -> { c: "M", n: m.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "C", n: 4 }
+{ c: "M", n: 3 }
+
+query rowsort
+  from t in sevens select match t | M m -> { c: "M", n: m.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "C", n: 13 }
+{ c: "M", n: 12 }
+
+query rowsort
+  from t in fours select match t | N v -> { n: v.n, x: match v.inner | A a -> a.x | B b -> b.x }
+----
+{ n: 5, x: 5 }
+{ n: 6, x: 6 }
+
+query rowsort
+  from t in fives select match t | A1 a -> { c: "A1", n: a.n } | A2 a -> { c: "A2", n: a.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "A1", n: 7 }
+{ c: "A2", n: 8 }
+{ c: "B", n: 9 }
+
+query rowsort
+  from t in sixes select match t | P p -> { c: "P", n: p.n } | Q q -> { c: "Q", n: q.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "B", n: 11 }
+{ c: "Q", n: 10 }
+
+error Violated { constraint: "app::two", report: 1 rows, redacted: 0 }
+  insert twos.M { n: 0, k: A, x: 0 }
+
+error Violated { constraint: "app::two", report: 1 rows, redacted: 0 }
+  insert twos.M { n: 0, k: B, x: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.M { n: 0, k: B, x: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.C { n: 0, x: 0 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.M { n: 0, k: A, x: 0 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.C { n: 0, x: 0 }
+
+error Violated { constraint: "app::four", report: 1 rows, redacted: 0 }
+  insert fours.N { n: 0, inner: Inner.A { x: 0 } }
+
+error Violated { constraint: "app::four", report: 1 rows, redacted: 0 }
+  insert fours.N { n: 0, inner: Inner.B { x: 0 } }
+
+error Violated { constraint: "app::five", report: 1 rows, redacted: 0 }
+  insert fives.A1 { n: 0, x: 2 }
+
+error Violated { constraint: "app::five", report: 1 rows, redacted: 0 }
+  insert fives.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::six", report: 1 rows, redacted: 0 }
+  insert sixes.P { n: 0, x: 0 }
+
+query rowsort
+  from t in eights select match t | N v -> { n: v.n, x: match v.inner | A a -> a.x | B b -> b.x }
+----
+{ n: 14, x: 14 }
+
+error Violated { constraint: "app::eight", report: 1 rows, redacted: 0 }
+  insert eights.N { n: 0, inner: Inner.A { x: 0 } }
+
+query rowsort
+  from c in catalog::constraints where c.name == "four" or c.name == "eight" select c.text
+----
+"check eight on eights (n > 0)"
+"check four on fours.N (n > 0)"
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from t in twos select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "A", n: 1 }
+{ c: "B", n: 2 }
+
+query rowsort
+  from t in threes select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "A", n: 3 }
+{ c: "C", n: 4 }
+
+query rowsort
+  from t in sevens select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "A", n: 12 }
+{ c: "C", n: 13 }
+
+query rowsort
+  from t in fours select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "A", n: 5 }
+{ c: "B", n: 6 }
+
+query rowsort
+  from t in fives select match t | A a -> { c: "A", n: a.n, x: a.x } | B b -> { c: "B", n: b.n, x: b.x }
+----
+{ c: "A", n: 7, x: 7 }
+{ c: "A", n: 8, x: 0 }
+{ c: "B", n: 9, x: 0 }
+
+query rowsort
+  from t in sixes select match t | N v -> { c: "N", n: v.n } | B b -> { c: "B", n: b.n }
+----
+{ c: "B", n: 11 }
+{ c: "N", n: 10 }
+
+error Violated { constraint: "app::two", report: 1 rows, redacted: 0 }
+  insert twos.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::four", report: 1 rows, redacted: 0 }
+  insert fours.A { n: 0, x: 0 }
+
+error Violated { constraint: "app::five", report: 1 rows, redacted: 0 }
+  insert fives.A { n: 0, x: 0 }
+
+error Violated { constraint: "app::six", report: 1 rows, redacted: 0 }
+  insert sixes.N { n: 0, inner: L.P { x: 0 } }
+
+error Violated { constraint: "app::eight", report: 1 rows, redacted: 0 }
+  insert eights.A { n: 0, x: 0 }
+
+query rowsort
+  from c in catalog::constraints where c.name == "four" or c.name == "eight" select c.text
+----
+"check eight on eights (n > 0)"
+"check four on fours.(A | B) (n > 0)"
+
+migrate
+  module app
+  nest constructor Three.(A | B) into N { inner: Inner }
+  nest constructor Seven.(A | B) into N { inner: Inner }
+
+query rowsort
+  from t in threes select match t | N v -> { c: "N", n: v.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "C", n: 4 }
+{ c: "N", n: 3 }
+
+query rowsort
+  from t in sevens select match t | N v -> { c: "N", n: v.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "C", n: 13 }
+{ c: "N", n: 12 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.N { n: 0, inner: Inner.B { x: 0 } }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.C { n: 0, x: 0 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.N { n: 0, inner: Inner.B { x: 0 } }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.C { n: 0, x: 0 }
+
+migrate
+  module app
+  revert 0004
+
+query rowsort
+  from t in threes select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "A", n: 3 }
+{ c: "C", n: 4 }
+
+query rowsort
+  from t in sevens select match t | A a -> { c: "A", n: a.n } | B b -> { c: "B", n: b.n } | C c -> { c: "C", n: c.n }
+----
+{ c: "A", n: 12 }
+{ c: "C", n: 13 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.B { n: 0, x: 0 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.B { n: 0, x: 0 }
+
+migrate
+  module app
+  add type Outer = B { x: I64 } | C { x: I64 }
+  nest constructor Three.(B | C) into N { inner: Outer }
+  nest constructor Seven.(B | C) into N { inner: Outer }
+
+migrate
+  module app
+  add constructor Three.D { y: I64 }
+  add constructor Seven.D { y: I64 }
+
+migrate
+  module app
+  enable threes.D
+  enable sevens.D
+
+query rowsort
+  from c in catalog::constraints where c.name == "three" or c.name == "seven" select c.text
+----
+"check seven on sevens (n > 0)"
+"check three on threes.(A | N) (n > 0)"
+
+run
+  insert threes.D { n: 0, y: 0 }
+
+query rowsort
+  from t in threes select match t | A a -> { c: "A", n: a.n } | N v -> { c: "N", n: v.n } | D d -> { c: "D", n: d.n }
+----
+{ c: "A", n: 3 }
+{ c: "D", n: 0 }
+{ c: "N", n: 4 }
+
+error Violated { constraint: "app::seven", report: 1 rows, redacted: 0 }
+  insert sevens.D { n: 0, y: 0 }
+
+error Violated { constraint: "app::three", report: 1 rows, redacted: 0 }
+  insert threes.N { n: 0, inner: Outer.C { x: 0 } }

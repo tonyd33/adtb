@@ -223,8 +223,8 @@ fn checks(schema: &Schema, all: &BTreeMap<u64, Held>) -> Vec<Covers> {
             .collect();
         let held = &all[&rel_id];
         let scope: Option<BTreeSet<String>> = k
-            .ctors
-            .as_ref()
+            .scope
+            .named()
             .filter(|_| is_sum(schema, rel.elem_def))
             .map(|cs| cs.iter().map(|i| names[*i as usize].clone()).collect());
         if let Some(id) = schema.ids().check_id(i) {
