@@ -831,7 +831,8 @@ fn each_size_lint_named_in_an_expect_allow_or_cfg_attr_is_a_site_once_per_name()
 }
 
 #[test]
-fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_is_a_wide_site() {
+fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_or_a_clippy_group_anywhere_is_a_wide_site()
+ {
     assert_eq!(
         sites_among(
             "size-expects.tql",
@@ -839,7 +840,10 @@ fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_is_a_wide_site()
             "wide_size_expects",
             "wide_size_expects.rs.txt"
         ),
-        lines_of("wide_size_expects.rs.txt", &[1, 6, 6, 10, 15, 26, 27])
+        lines_of(
+            "wide_size_expects.rs.txt",
+            &[1, 6, 6, 10, 15, 26, 27, 30, 32, 33, 33, 35]
+        )
     );
 }
 

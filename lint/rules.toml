@@ -569,8 +569,8 @@ fix = "Split the function, or group its arguments or replace its bool parameters
 
 [rule.rows.wide_size_expects]
 kind = "zero"
-why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the crate or anything but one function covers every function inside it, so a new function over the threshold passes unseen and folding several expects into one lowers the `size_expects` count."
-fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, or split the function so it needs none."
+why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the crate or anything but one function covers every function inside it, and one of a clippy group covers the size lints in it under a name the `size_expects` count does not see, so a new function over the threshold passes unseen and folding several expects into one lowers the count."
+fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, naming the lint itself and not its group, or split the function so it needs none."
 
 [[rule]]
 query = "pub-expects.tql"

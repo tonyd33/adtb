@@ -6,9 +6,14 @@
 -- wide_size_expects: each such name in an `expect` or `allow`, or a `cfg_attr` holding one, that
 -- does not mark a function or a trait's method signature: an inner attribute, and an outer one
 -- whose next sibling past attributes and comments is any other item, statement, field or
--- expression. Not seen: an attribute inside a macro's token tree, and one a macro emits.
+-- expression; and each name of the groups `clippy::pedantic`, `clippy::complexity`,
+-- `clippy::restriction`, `clippy::nursery` or `clippy::all` in an `expect` or `allow`, or a
+-- `cfg_attr` holding one, on anything. Not seen: an attribute inside a macro's
+-- token tree, one a macro emits, and a group named other than as `clippy::GROUP`.
 
 size_lint = r"^(too_many_lines|cognitive_complexity|too_many_arguments|fn_params_excessive_bools)$";
+
+size_group = r"^(pedantic|complexity|restriction|nursery|all)$";
 
 -- Returns whether the first of the siblings `ns` that is neither an attribute nor an extra is a
 -- function or a method signature.
@@ -47,4 +52,22 @@ wide = do {
   return ("wide_size_expects", range l);
 };
 
-main = counted `alt` wide;
+-- Returns whether the node `i` among the siblings `ns` follows `clippy` and `::`, given the two
+-- siblings `a` and `b` before `ns`.
+after_clippy a b i ns = case ns of {
+  [] -> False;
+  n : rest -> if range n == range i then (text a == "clippy") `and` (text b == "::") else after_clippy b n i rest;
+};
+
+clippy_path i = has (parent | keep (\p -> after_clippy i i i (run children p))) i;
+
+grouped = do {
+  a <- descendants_of_kind :attribute;
+  guard $ levels a;
+  l <- pure a | #arguments | descendants_of_kind :identifier;
+  guard $ text l ~ size_group;
+  guard $ clippy_path l;
+  return ("wide_size_expects", range l);
+};
+
+main = counted `alt` wide `alt` grouped;

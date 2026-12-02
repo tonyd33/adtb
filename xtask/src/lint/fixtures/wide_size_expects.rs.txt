@@ -27,3 +27,14 @@ fn k() {
     #[expect(clippy::cognitive_complexity, reason = "split it")]
     let x = 0;
 }
+#[expect(clippy::pedantic, reason = "split it")]
+fn p() {}
+#![allow(clippy::complexity)]
+#[cfg_attr(all(test, unix), expect(clippy::nursery, clippy::restriction, reason = "split it"))]
+fn q() {}
+#[allow(clippy :: all)]
+mod r {}
+#[expect(clippy::style, all, reason = "not a size group")]
+fn s() {}
+#[deny(clippy::pedantic)]
+fn t() {}
