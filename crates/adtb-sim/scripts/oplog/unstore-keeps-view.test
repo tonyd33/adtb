@@ -11,8 +11,9 @@ migrate
   unstore named
 
 query rowsort
-  from r in catalog::relations where r.name == "named" select r.name
+  from r in catalog::relations where r.name == "named" select { name: r.name, dropped: r.dropped }
 ----
+{ dropped: Some { value: migrations.key(3) }, name: "named" }
 
 query rowsort
   from n in named() select n.name

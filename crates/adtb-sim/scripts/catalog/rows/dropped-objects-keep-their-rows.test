@@ -1,0 +1,116 @@
+# A catalog row of a type, constructor, field, relation variable, named set, index, constraint,
+# function, default or computed field is never deleted: dropping the object sets the row's
+# `dropped` to the migration that dropped it, and the rows of the objects it kept stay `None`.
+# `ctor_states`, `set_members` and `index_ctors` hold rows of current objects only.
+migrate
+  module app
+  add module app
+  add type Item { id: Key items, n: I64, m: I64 } = A | B
+  add type Other = { id: Key others }
+  add relation items : Item key id generate sequence
+  add relation others : Other key id generate sequence
+  add set S of items = A
+  add index (n) in items
+  add default items.m = 0
+  add computed items.twice: I64 = self.n * 2
+  add constraint c = from i in items where i.n < 0 select i
+  define fn f (x: I64) -> I64 = x * 2
+
+migrate
+  module app
+  deprecate items.B
+
+migrate
+  module app
+  drop index (n) in items
+  drop set S of items
+  drop default items.m
+  drop computed items.twice
+  drop constraint c
+  drop fn f
+  drop field Item.m
+  remove constructor Item.B
+  drop relation others
+  drop type Other
+
+query rowsort
+  from t in catalog::types where t.module == "app" select { name: t.name, dropped: t.dropped }
+----
+{ dropped: None, name: "Item" }
+{ dropped: Some { value: migrations.key(3) }, name: "Other" }
+
+query rowsort
+  from c in catalog::constructors where c.id >= catalog::constructors.key(1024)
+    select { name: c.name, dropped: c.dropped }
+----
+{ dropped: None, name: "A" }
+{ dropped: Some { value: migrations.key(3) }, name: "B" }
+{ dropped: Some { value: migrations.key(3) }, name: "Other" }
+
+query rowsort
+  from f in catalog::fields where f.id >= catalog::fields.key(1024)
+    select { name: f.name, dropped: f.dropped }
+----
+{ dropped: None, name: "id" }
+{ dropped: None, name: "n" }
+{ dropped: Some { value: migrations.key(3) }, name: "id" }
+{ dropped: Some { value: migrations.key(3) }, name: "m" }
+
+query rowsort
+  from r in catalog::relations where r.module == "app" select { name: r.name, dropped: r.dropped }
+----
+{ dropped: None, name: "items" }
+{ dropped: Some { value: migrations.key(3) }, name: "others" }
+
+query rowsort
+  from s in catalog::named_sets select { name: s.name, dropped: s.dropped }
+----
+{ dropped: Some { value: migrations.key(3) }, name: "S" }
+
+query rowsort
+  from i in catalog::indexes where i.id >= catalog::indexes.key(1024)
+    select { clause: i.clause, dropped: i.dropped }
+----
+{ clause: "index (n)", dropped: Some { value: migrations.key(3) } }
+{ clause: "key id", dropped: None }
+{ clause: "key id", dropped: Some { value: migrations.key(3) } }
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" select { name: c.name, dropped: c.dropped }
+----
+{ dropped: Some { value: migrations.key(3) }, name: "c" }
+
+query rowsort
+  from f in catalog::functions where f.module == "app" select { name: f.name, dropped: f.dropped }
+----
+{ dropped: Some { value: migrations.key(3) }, name: "f" }
+
+query rowsort
+  from d in catalog::defaults select { text: d.text, dropped: d.dropped }
+----
+{ dropped: None, text: "generate sequence" }
+{ dropped: Some { value: migrations.key(3) }, text: "0" }
+{ dropped: Some { value: migrations.key(3) }, text: "generate sequence" }
+
+query rowsort
+  from c in catalog::computed select { name: c.name, dropped: c.dropped }
+----
+{ dropped: Some { value: migrations.key(3) }, name: "twice" }
+
+query rowsort
+  from x in catalog::index_ctors, i in catalog::indexes
+    where x.index == key i and i.id >= catalog::indexes.key(1024)
+    select { clause: i.clause, dropped: i.dropped }
+----
+{ clause: "key id", dropped: None }
+
+query rowsort
+  from m in catalog::set_members, s in catalog::named_sets where m.set == key s select s.name
+----
+
+query rowsort
+  from s in catalog::ctor_states, c in catalog::constructors
+    where s.ctor == key c and c.id >= catalog::constructors.key(1024)
+    select { name: c.name, dropped: c.dropped }
+----
+{ dropped: None, name: "A" }

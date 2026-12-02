@@ -1,0 +1,25 @@
+# An index written with a qualified name and found by an unqualified, parenthesized spelling is
+# one index with one catalog row: adding the second spelling is refused as the held index, and
+# dropping by it sets that row's `dropped`.
+migrate
+  module app
+  add module app
+  define fn f (x: I64) -> I64 = x * 2
+  add type Item = { id: Key items, n: I64 }
+  add relation items : Item key id generate sequence
+    index (app::f(n))
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add index ((f(n))) in items", detail: "`index ((f(n)))` of `items` is one with `index (app::f(n))`, which `items` already holds" } } }
+  module app
+  add index ((f(n))) in items
+
+migrate
+  module app
+  drop index ((f(n))) in items
+
+query rowsort
+  from i in catalog::indexes where i.id >= catalog::indexes.key(1024)
+    select { id: i.id, clause: i.clause, dropped: i.dropped }
+----
+{ clause: "index (app::f ( n ))", dropped: Some { value: migrations.key(2) }, id: indexes.key(1025) }
+{ clause: "key id", dropped: None, id: indexes.key(1024) }

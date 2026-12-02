@@ -1,7 +1,8 @@
 //! Generated migrations over generated schemas, judged by invariants: a refusal names the
 //! operator whose stated precondition fails, for the reason the precondition states; a commit
-//! leaves the schema and the rows its operators state, as the generator's model applies them; a
-//! clean `verify` and the store's page count after a sweep; the reference over the model's
+//! leaves the schema and the rows its operators state, as the generator's model applies them,
+//! and keeps each catalog row of an object by id, `dropped` set where its object left; a clean
+//! `verify` and the store's page count after a sweep; the reference over the model's
 //! schema agreeing with the engine; a revert restoring what an exact migration changed; and a
 //! reopen replaying the log to the same catalog and version hash.
 
@@ -28,6 +29,8 @@ use super::{Got, close, engine_eval, panic_message, process, seeds_of, try_open}
 
 #[path = "migrations/earlier.rs"]
 mod earlier;
+#[path = "migrations/kept.rs"]
+mod kept;
 #[path = "migrations/reasons.rs"]
 mod reasons;
 
@@ -37,12 +40,13 @@ const CASES: u64 = 1;
 
 /// Returns how many migrations are drawn over each case: enough under the profile `deep` for
 /// [`scheduled`] to name every operator kind whole and broken more than once over its cases, in
-/// the slots [`WANTED`] leaves it.
+/// the slots [`WANTED`] leaves it, and by default those [`scheduled`] names and then
+/// [`DROPPED_LAST`].
 fn migrations() -> u64 {
     if adtb_testkit::profile::every_case() {
         44
     } else {
-        3
+        4
     }
 }
 
@@ -51,8 +55,18 @@ fn kinds_drawn() -> u64 {
     if adtb_testkit::profile::every_case() {
         migrations() - migrations() / WANTED_EVERY
     } else {
-        migrations()
+        migrations() - 1
     }
+}
+
+/// The last migration of a case by default, a whole drop, so a run with few migrations still
+/// sets the `dropped` version of a catalog row.
+const DROPPED_LAST: (Kind, bool, Option<Reach>) = (Kind::DropField, false, None);
+
+/// Returns whether migration `k` of a case is [`DROPPED_LAST`], drawn before any migration
+/// pending from earlier slots and run as its first step alone.
+fn dropped_last(k: u64) -> bool {
+    !adtb_testkit::profile::every_case() && k == migrations() - 1
 }
 
 /// The period of the slots of a case that take one of [`WANTED`] under the profile `deep`.
@@ -135,6 +149,9 @@ struct Reached {
     /// Each kind of [`EARLIER`] a committed revert of an earlier migration undid, a `drop field`
     /// or `remove constructor` only when the defaults it was predicted to leave were not none.
     earlier: BTreeMap<Kind, usize>,
+    /// The catalog rows of objects keyed by id judged after committed migrations, and those of
+    /// them the migrations set `dropped` on.
+    kept: (usize, usize),
 }
 
 impl Reached {
@@ -154,6 +171,8 @@ impl Reached {
         for (r, n) in other.shapes {
             *self.shapes.entry(r).or_default() += n;
         }
+        self.kept.0 += other.kept.0;
+        self.kept.1 += other.kept.1;
     }
 
     /// Assert every operator kind was drawn, committed and refused as the broken one, and every
@@ -345,6 +364,9 @@ struct Run {
     tried: BTreeMap<Kind, usize>,
     /// The shapes committed reverts of an earlier migration reached.
     shapes: BTreeMap<Reach, usize>,
+    /// The catalog rows of objects keyed by id judged after committed migrations, and those of
+    /// them the migrations set `dropped` on.
+    kept: (usize, usize),
 }
 
 /// Returns the contents of each relation of `case` on `db`.
@@ -1002,6 +1024,7 @@ impl Run {
             earlier: BTreeMap::new(),
             tried: BTreeMap::new(),
             shapes: BTreeMap::new(),
+            kept: (0, 0),
         })
     }
 
@@ -1057,14 +1080,22 @@ impl Run {
             let shape = shape(db);
             let got = rows(db, &migrated);
             let sweep = swept(db, &migrated);
-            (shape, got, sweep, catalog(db), stored_hash(db, log.len()))
+            let ids = db.schema().ids().clone();
+            (
+                shape,
+                got,
+                sweep,
+                catalog(db),
+                stored_hash(db, log.len()),
+                ids,
+            )
         });
         let tagged = m
             .broken()
             .is_none()
             .then(|| m.tag_refusal(&self.rows))
             .flatten();
-        let (shape, got, sweep, cat, hash) = match applied {
+        let (shape, got, sweep, cat, hash, ids) = match applied {
             Ok(_) if let Some((op, _)) = tagged => {
                 return Err(found(
                     "the engine applies an operator replacing a constructor a stored tag names",
@@ -1101,6 +1132,9 @@ impl Run {
             ));
         }
         sweep?;
+        let (judged, dropped) = kept::kept(&self.catalog, &cat, &ids, version)?;
+        self.kept.0 += judged;
+        self.kept.1 += dropped;
         let source = self.replays(&log, &migrated, &cat, hash.as_ref(), &want_rows)?;
         if m.exact() {
             self.law(&log, &source, &migrated, &want_rows)?;
@@ -1486,12 +1520,16 @@ pub(super) fn held(fx: &Fixture, case: &schemas::Case) -> Result<Rows, Finding> 
 }
 
 /// Returns the kind, brokenness and steered shape of migration `k` of the case of `seed`: under
-/// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn, the others as [`scheduled`] names
-/// them.
+/// the profile `deep` every [`WANTED_EVERY`]th one of [`WANTED`] in turn, by default the last
+/// [`DROPPED_LAST`], the others as [`scheduled`] names them.
 fn slot(seed: u64, k: u64) -> (Kind, bool, Option<Reach>) {
-    if adtb_testkit::profile::every_case() && k % WANTED_EVERY == WANTED_EVERY - 1 {
-        let at = seed * (migrations() / WANTED_EVERY) + k / WANTED_EVERY;
-        return WANTED[at as usize % WANTED.len()];
+    if adtb_testkit::profile::every_case() {
+        if k % WANTED_EVERY == WANTED_EVERY - 1 {
+            let at = seed * (migrations() / WANTED_EVERY) + k / WANTED_EVERY;
+            return WANTED[at as usize % WANTED.len()];
+        }
+    } else if dropped_last(k) {
+        return DROPPED_LAST;
     }
     let (kind, broke) = scheduled(seed, k - k / WANTED_EVERY);
     (kind, broke, None)
@@ -1531,7 +1569,12 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
         };
         let mut pending = Vec::new();
         for k in 0..=last {
-            pending.push(slot(seed, k));
+            let alone = dropped_last(k);
+            if alone {
+                pending.insert(0, slot(seed, k));
+            } else {
+                pending.push(slot(seed, k));
+            }
             let version = run.log.len() as u64 + 1;
             let drawn = pending
                 .iter()
@@ -1553,6 +1596,7 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
             pending.remove(p);
             let m = match instead {
                 Some(m) if k == last => m.clone(),
+                _ if alone && p == 0 => m.prefix(1).expect("a migration holds its first step"),
                 _ => m,
             };
             at = (k, run.log.clone(), Some(m.clone()));
@@ -1602,6 +1646,8 @@ fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>)
         for (r, n) in &run.shapes {
             *reached.shapes.entry(*r).or_default() += n;
         }
+        reached.kept.0 += run.kept.0;
+        reached.kept.1 += run.kept.1;
         None
     }));
     let (k, log, migration) = at;
@@ -1701,6 +1747,10 @@ fn generated_migrations_keep_their_invariants() {
             reached.shapes, reached.earlier
         );
     }
+    eprintln!(
+        "catalog rows judged after a committed migration: {}, set dropped: {}",
+        reached.kept.0, reached.kept.1
+    );
     if let Some((seed, first)) = failures.first() {
         let small = shrink(
             *seed,
@@ -1760,6 +1810,16 @@ fn generated_migrations_keep_their_invariants() {
     adtb_testkit::profile::assert_reached(
         "a held replay of a logged migration checked against the migration applied again",
         adtb_lang::sampled::REPLAYS.checked() as usize,
+        1,
+    );
+    adtb_testkit::profile::assert_reached(
+        "a catalog row of an object judged after a committed migration",
+        reached.kept.0,
+        1,
+    );
+    adtb_testkit::profile::assert_reached(
+        "a catalog row a committed migration set its dropped version on",
+        reached.kept.1,
         1,
     );
     if adtb_testkit::profile::every_case() {

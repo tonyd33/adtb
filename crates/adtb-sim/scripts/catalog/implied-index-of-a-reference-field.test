@@ -5,7 +5,7 @@ use catalog-running
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "identities" and i.relation == r.id select { clause: i.clause, kind: i.kind }
+    where r.name == "identities" and i.relation == r.id and i.dropped == None select { clause: i.clause, kind: i.kind }
 ----
 { clause: "index (user)", kind: Implied }
 { clause: "key id", kind: PrimaryKey }
@@ -19,7 +19,7 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "identities" and i.relation == r.id select { clause: i.clause, kind: i.kind }
+    where r.name == "identities" and i.relation == r.id and i.dropped == None select { clause: i.clause, kind: i.kind }
 ----
 { clause: "index (user, id)", kind: Plain }
 { clause: "key id", kind: PrimaryKey }
@@ -34,7 +34,7 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "identities" and i.relation == r.id select { clause: i.clause, kind: i.kind }
+    where r.name == "identities" and i.relation == r.id and i.dropped == None select { clause: i.clause, kind: i.kind }
 ----
 { clause: "index (user) in Google", kind: Plain }
 { clause: "index (user)", kind: Implied }

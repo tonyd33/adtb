@@ -5,23 +5,11 @@ use crate::ids::{
 };
 
 impl Source {
-    /// The text of a span of file `file`, its tokens joined by single spaces.
-    fn span_text(&self, file: FileId, span: Span) -> String {
-        let text = self.file_text(file);
-        tokens(&text[span.range()])
-            .into_iter()
-            .map(|(_, r)| {
-                text[span.start as usize + r.start..span.start as usize + r.end].to_string()
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     /// The built schema and every object of its user modules.
     fn objects(&self) -> Option<(Arc<Schema>, Vec<Object>)> {
         let schema = self.built().ok()?;
         let files = self.files().ok()?;
-        let out = objects(&schema, &files, &|f, s| self.span_text(f, s));
+        let out = objects(&schema, &files);
         Some((schema, out))
     }
 
@@ -58,13 +46,7 @@ impl Source {
             return;
         };
         let mut next = self.next.clone();
-        let given = assign(
-            &objs,
-            &self.ids,
-            &mut next,
-            &[],
-            (&BTreeSet::new(), &BTreeSet::new()),
-        );
+        let given = assign(&objs, &self.ids, &mut next);
         self.ids.retain(|k, _| is_named(k.kind()));
         self.ids
             .extend(given.into_iter().filter(|(k, _)| !is_named(k.kind())));
@@ -80,19 +62,13 @@ impl Source {
     pub(super) fn assigned_ids(&self, schema: &Schema) -> CatalogIds {
         let mut out = schema.ids().clone();
         if let Ok(files) = self.files() {
-            let objs = objects(schema, &files, &|f, s| self.span_text(f, s));
+            let objs = objects(schema, &files);
             let mut next = self.next.clone();
             let mut known = self.ids.clone();
             let named = named_ids(&files, &self.ids, &mut next, &mut BTreeSet::new());
             known.retain(|k, _| !is_named(k.kind()));
             known.extend(named);
-            let ids = assign(
-                &objs,
-                &known,
-                &mut next,
-                &[],
-                (&BTreeSet::new(), &BTreeSet::new()),
-            );
+            let ids = assign(&objs, &known, &mut next);
             for o in &objs {
                 out.forget(o.slot());
             }

@@ -35,5 +35,6 @@ query rowsort
   from r in catalog::relations, i in catalog::indexes
     where r.name == "ts" and i.relation == r.id select { clause: i.clause, dropped: i.dropped }
 ----
+{ clause: "index (z) in S", dropped: Some { value: migrations.key(3) } }
 { clause: "index (z9) in A", dropped: None }
 { clause: "key id", dropped: None }

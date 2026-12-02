@@ -13,10 +13,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z) in (A | B)", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (z) in S", dropped: None, id: indexes.key(1025), over: ["A", "B"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B", "C"] }
 
 migrate
   module ts
@@ -28,10 +30,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z2) in AB", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (z2) in S", dropped: None, id: indexes.key(1025), over: ["AB"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["AB", "C"] }
 
 migrate
   module ts
@@ -39,7 +43,9 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (z) in (A | B)", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (z) in S", dropped: None, id: indexes.key(1025), over: ["A", "B"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B", "C"] }

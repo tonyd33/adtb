@@ -58,7 +58,8 @@ fn verify_catalog(
     verify::verify(pager, &catalog.structures().inventory(Some(txns)))
 }
 
-/// Returns the rows of every relation of `catalog` that every committed transaction wrote.
+/// Returns the rows of every relation of `catalog` that every committed transaction wrote, but
+/// the rows of objects the version dropped.
 fn committed(
     pager: &Pager<SimRuntime>,
     catalog: &Catalog,
@@ -73,7 +74,7 @@ fn committed(
             let rows = catalog
                 .rows(&Snapshot::new(pager, txns, (&hold, None)), r)
                 .expect("the rows read");
-            (r, sorted(&rows))
+            (r, sorted(&rows::live(catalog.schema(), r, rows)))
         })
         .collect();
     drop(hold);

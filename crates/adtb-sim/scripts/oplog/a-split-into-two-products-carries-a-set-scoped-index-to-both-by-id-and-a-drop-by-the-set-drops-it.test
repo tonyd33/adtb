@@ -20,10 +20,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (x) in (A1 | A2)", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (x) in S", dropped: None, id: indexes.key(1025), over: ["A1", "A2"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A1", "A2", "B"] }
 
 migrate
   module ts
@@ -31,6 +33,9 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (x) in S", dropped: Some { value: migrations.key(3) }, id: indexes.key(1025), over: [] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A1", "A2", "B"] }

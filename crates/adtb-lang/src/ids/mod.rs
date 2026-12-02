@@ -19,11 +19,10 @@ pub use fixed::{
     EngineRel, FixedType, RELATIONS, TYPES, engine_ctor, engine_field, engine_rel, engine_type,
     same_text,
 };
-pub use key::{KeyKind, ObjectKey, Owner, Path, PathStep, forget};
+pub use key::{KeyKind, ObjectKey, Owner, forget};
 pub use named::{anonymous_row, is_named, named_ids};
 pub use objects::{Object, assign, objects};
 pub use objects::{keyed, placing};
-pub use reach::Replacement;
 
 /// A catalog id of one kind.
 pub trait CatalogId: Copy {
@@ -368,6 +367,11 @@ impl CatalogIds {
         self.held.get(&(space, id))
     }
 
+    /// Returns whether an object of `space` has id `id`.
+    pub fn holds(&self, space: Space, id: u64) -> bool {
+        self.held.contains_key(&(space, id))
+    }
+
     /// Returns the type whose id is `id`.
     pub fn type_of(&self, id: CatTypeId) -> Option<TypeId> {
         match self.holder(Space::Shared, id.0)? {
@@ -651,9 +655,9 @@ pub const FIRST_LOG_ID: u64 = 1024;
 pub fn declared(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> CatalogIds {
     let mut ids = schema.engine_ids().clone();
     let mut next: BTreeMap<Space, u64> = BTreeMap::new();
-    for o in objects(schema, files, &|_, _| String::new()) {
-        let n = next.entry(o.space()).or_insert(FIRST_LOG_ID);
-        ids.set(o.slot(), *n);
+    for slot in objects::slots(schema, files) {
+        let n = next.entry(slot.space()).or_insert(FIRST_LOG_ID);
+        ids.set(&slot, *n);
         *n += 1;
     }
     ids

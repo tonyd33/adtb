@@ -44,7 +44,7 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "notes" and i.relation == r.id select i.clause
+    where r.name == "notes" and i.relation == r.id and i.dropped == None select i.clause
 ----
 "key id"
 

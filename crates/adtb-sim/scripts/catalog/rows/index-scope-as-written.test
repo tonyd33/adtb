@@ -1,0 +1,20 @@
+# An index's clause writes its scope as its `in` names it: a named set by its name, constructors
+# in the sum's order. Two indexes reaching one constructor, one through a set and one by the
+# constructor, are two indexes with two clauses.
+migrate
+  module app
+  add module app
+  add type Item { id: Key items, n: I64 } = A | B | C
+  add relation items : Item key id generate sequence
+  add set S of items = A
+  add index (n) in items.S
+  add index (n) in items.A
+  add index (n) in items.(C | A)
+
+query rowsort
+  from i in catalog::indexes where i.id >= catalog::indexes.key(1024) select { id: i.id, clause: i.clause }
+----
+{ clause: "index (n) in (A | C)", id: indexes.key(1027) }
+{ clause: "index (n) in A", id: indexes.key(1026) }
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }

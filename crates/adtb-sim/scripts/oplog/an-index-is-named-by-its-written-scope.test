@@ -1,7 +1,7 @@
 # An index is named by the constructors and named sets its `in` names: an index over the
 # constructors of a set is another index than the one over the set, so adding it commits beside
-# that one and dropping it does not find the set's. The catalog prints the set's index over its
-# constructors, so both rows print alike.
+# that one and dropping it does not find the set's. The catalog prints each by its written scope,
+# both over the same constructors.
 seed 13
 
 migrate
@@ -22,8 +22,10 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id and i.dropped == None select { id: i.id, clause: i.clause }
+    where r.name == "ts" and i.relation == r.id and i.dropped == None select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (n) in A", id: indexes.key(1025) }
-{ clause: "index (n) in A", id: indexes.key(1026) }
-{ clause: "key id", id: indexes.key(1024) }
+{ clause: "index (n) in A", id: indexes.key(1026), over: ["A"] }
+{ clause: "index (n) in S", id: indexes.key(1025), over: ["A"] }
+{ clause: "key id", id: indexes.key(1024), over: ["A", "B"] }

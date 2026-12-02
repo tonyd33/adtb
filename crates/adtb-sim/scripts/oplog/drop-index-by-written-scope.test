@@ -1,7 +1,6 @@
 # A drop names an index by the scope it was written with: a named set, an explicit list of the same
 # constructors and no scope at all are three indexes. A list in another order is the same index,
-# and a relation variable holds each index once. The list and the set print alike, so the query's
-# set holds one row for both.
+# and a relation variable holds each index once.
 seed 64
 
 migrate
@@ -25,7 +24,7 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "notes" and i.relation == r.id select i.clause
+    where r.name == "notes" and i.relation == r.id and i.dropped == None select i.clause
 ----
 "index (slug) in (Plain | Other)"
 "key id"

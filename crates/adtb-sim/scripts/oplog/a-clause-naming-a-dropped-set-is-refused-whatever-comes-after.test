@@ -49,7 +49,9 @@ reopen
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id and i.dropped == None select i.clause
+    where r.name == "ts" and i.relation == r.id and i.dropped == None select { clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-"key id"
-"unique (n) in (A | B)"
+{ clause: "key id", over: ["A", "B", "C"] }
+{ clause: "unique (n) in S", over: ["A", "B"] }

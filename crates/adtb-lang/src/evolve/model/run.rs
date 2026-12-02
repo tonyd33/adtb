@@ -299,9 +299,7 @@ impl Built {
 
     /// Returns every object the built declarations declare, in creation order.
     pub(super) fn objects(&self) -> Vec<crate::ids::Object> {
-        objects(&self.schema, &self.files, &|f, s| {
-            span_text(&self.texts[f.0 as usize], s)
-        })
+        objects(&self.schema, &self.files)
     }
 
     /// Returns the text of file `file`, its module header included.
@@ -484,17 +482,6 @@ fn qname(text: &str) -> Option<ast::QName> {
     }
 }
 
-fn span_text(text: &str, span: Span) -> String {
-    let piece = &text[span.range()];
-    lex(piece)
-        .0
-        .into_iter()
-        .filter(|t| t.tok != Tok::Eof)
-        .map(|t| piece[t.span.range()].to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 impl Model {
     /// Returns the relation variables the builder takes as ones a later operator adds.
     pub(super) fn ahead_inputs(&self) -> Vec<Ahead> {
@@ -528,7 +515,7 @@ impl Model {
             .collect()
     }
 
-    /// Returns the catalog ids of `schema`, built from `files` whose texts are `texts`: each
+    /// Returns the catalog ids of `schema`, built from `files`: each
     /// object a declaration of the model holds the model's id, and every other object of a user
     /// module the next id of its space `next` gives, in creation order. An object takes a next id
     /// at the first build that has it: an object of a declaration an `add` operator builds or
@@ -538,12 +525,10 @@ impl Model {
         &self,
         schema: &Schema,
         files: &[(FileId, ast::SchemaFile)],
-        texts: &[String],
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
         let mut out = schema.ids().clone();
-        let text = |f: FileId, s: Span| span_text(&texts[f.0 as usize], s);
-        let objs = objects(schema, files, &text);
+        let objs = objects(schema, files);
         let placed: BTreeMap<crate::ids::Slot, u64> = self.placed(schema).into_iter().collect();
         let ids = placing(&objs, &|s| placed.get(s).copied(), &self.held_ids, next);
         for o in &objs {
@@ -596,7 +581,7 @@ impl Model {
         let files = built.files().clone();
         let next = RefCell::new(self.next.clone());
         let schema = built.schema().relabelled(
-            &|s| self.assigned(s, &files, &texts, &mut next.borrow_mut()),
+            &|s| self.assigned(s, &files, &mut next.borrow_mut()),
             &self.schema_states(),
         );
         Ok((

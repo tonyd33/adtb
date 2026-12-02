@@ -14,10 +14,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (y) in A", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (y) in S", dropped: None, id: indexes.key(1025), over: ["A"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B"] }
 
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { x: Text, y: Text } | A2 { x: Text, y: Text }", detail: "`index (y) in S` has no image under the split: its products do not hold its elements under one name" } } }
   module ts
@@ -33,10 +35,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (x) in A1", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (x) in S", dropped: None, id: indexes.key(1025), over: ["A1"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A1", "B"] }
 
 query rowsort
   from s in catalog::named_sets, m in catalog::set_members, c in catalog::constructors
@@ -50,10 +54,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (y) in A", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (y) in S", dropped: None, id: indexes.key(1025), over: ["A"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B"] }
 
 migrate
   module ts
@@ -67,6 +73,9 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (x) in S", dropped: Some { value: migrations.key(5) }, id: indexes.key(1025), over: [] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A1", "B"] }

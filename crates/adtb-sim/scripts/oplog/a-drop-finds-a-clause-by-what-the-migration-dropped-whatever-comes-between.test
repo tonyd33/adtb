@@ -78,16 +78,20 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id and i.dropped == None select i.clause
+    where r.name == "ts" and i.relation == r.id and i.dropped == None select { clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-"index (x) in M"
-"key id"
+{ clause: "index (x) in W", over: ["M"] }
+{ clause: "key id", over: ["C1", "C2", "M"] }
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "items" and i.relation == r.id and i.dropped == None select i.clause
+    where r.name == "items" and i.relation == r.id and i.dropped == None select { clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-"key id"
+{ clause: "key id", over: ["P", "Q"] }
 
 migrate
   module ts
@@ -101,7 +105,9 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id and i.dropped == None select i.clause
+    where r.name == "ts" and i.relation == r.id and i.dropped == None select { clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-"index (x) in M"
-"key id"
+{ clause: "index (x) in W", over: ["M"] }
+{ clause: "key id", over: ["C1", "C2", "M"] }

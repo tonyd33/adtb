@@ -9,7 +9,7 @@ use crate::ast::{
 /// A piece of an element of a unique or index: a name, as what it resolves to; a name bound
 /// inside the element, as the place of its binder among the element's binders in scope; or a
 /// token.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Atom<N> {
     Name(N),
     Bound(usize),

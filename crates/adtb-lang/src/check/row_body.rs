@@ -123,7 +123,37 @@ pub fn element_refs(
     ctors: Option<&CtorSet>,
     elems: &[ast::Expr],
 ) -> (Vec<(Span, Ref)>, Vec<Span>) {
-    let module = schema.relation(rel).module;
+    let r = schema.relation(rel);
+    rows_element_refs(schema, (r.module, &r.elem, Some(rel)), ctors, elems)
+}
+
+/// Returns the schema objects the names of index elements `elems` of stored view `f` resolve
+/// to, as [`element_refs`] does for a relation variable's.
+///
+/// Preconditions:
+/// - `f` is stored: its result is a set.
+pub(crate) fn view_element_refs(
+    schema: &Schema,
+    f: FnId,
+    ctors: Option<&CtorSet>,
+    elems: &[ast::Expr],
+) -> (Vec<(Span, Ref)>, Vec<Span>) {
+    let d = schema.function(f);
+    let Ty::Set(row) = &d.result else {
+        panic!(
+            "stored view `{}` returns a set: building a schema refuses `store` of any other",
+            d.name
+        );
+    };
+    rows_element_refs(schema, (d.module, row, None), ctors, elems)
+}
+
+fn rows_element_refs(
+    schema: &Schema,
+    (module, row, rel): (ModuleId, &Ty, Option<RelId>),
+    ctors: Option<&CtorSet>,
+    elems: &[ast::Expr],
+) -> (Vec<(Span, Ref)>, Vec<Span>) {
     let (mut out, mut checked) = (Vec::new(), Vec::new());
     for e in elems {
         crate::schema::same::each_expr(e, &mut |x| {
@@ -133,8 +163,7 @@ pub fn element_refs(
                 Context::Schema,
                 vec![None; schema.functions.len()],
             );
-            let row = &schema.relation(rel).elem;
-            let ok = c.index_field(row, Some(rel), ctors.cloned(), x).is_ok();
+            let ok = c.index_field(row, rel, ctors.cloned(), x).is_ok();
             out.extend(c.refs.take_checked());
             if ok {
                 checked.push(x.span);

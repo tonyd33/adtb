@@ -11,7 +11,9 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
 - Under deep, `Reached::floors` fails unless every kind of `Kind::ALL` is drawn, committed and
   refused as the broken operator, every shape of `Reach::ALL` is reached, and each kind of
   `TAGGED` and `UNIMAGED` is refused for its reason; the default run needs one commit and one
-  refusal. Nothing checks that `Reach::ALL` lists every variant: add a new shape to it.
+  refusal. In every profile the search fails unless `kept` judges a catalog row after a committed
+  migration and a committed migration sets `dropped` on one. Nothing checks that `Reach::ALL`
+  lists every variant: add a new shape to it.
 - A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right

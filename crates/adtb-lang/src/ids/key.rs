@@ -1,4 +1,5 @@
 use super::Space;
+use crate::schema::same::{Atom, Tree};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The kind of object an [`ObjectKey`] names.
@@ -55,28 +56,26 @@ pub enum Owner {
 
 /// One part of what tells an object apart from the others of its kind and owner.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Part {
+pub(crate) enum Part {
     Name(String),
     Field(u64),
     Ctor(u64),
     Set(u64),
-    /// A run of an index element naming a field, as every path of field and constructor ids it
-    /// reaches over the constructors the index ranges over.
-    Reach(BTreeSet<Path>),
-    /// A token of an index element that names no field of the row.
+    /// An element of a unique or index as the tree the checker resolves it to, `None` for an
+    /// element no index admits.
+    Element(Option<Tree<BTreeSet<KeyName>>>),
+    /// A key field that names no field of the rows.
     Token(String),
-    /// The end of an index element.
-    Next,
 }
 
-/// A step of a [`Part::Reach`] path: a field, or a constructor of the type of the field before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PathStep {
-    Field(u64),
-    Ctor(u64),
+/// What a name of an index element resolves to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum KeyName {
+    /// An object with a catalog id, by the space of its id and the id.
+    Id(Space, u64),
+    /// An object of an engine module with no catalog id, by its qualified name.
+    Engine(String),
 }
-
-pub type Path = Vec<PathStep>;
 
 /// The identity of an object of a user module from one operator to the next: its kind, its
 /// owner and its parts, with `nth` counting the objects before it that agree on all three.
@@ -150,21 +149,22 @@ impl ObjectKey {
     /// Returns the key with each id it holds, of its owner and of its parts, replaced by the id
     /// `f` gives for its space and id.
     pub fn mapped(&self, f: impl Fn(Space, u64) -> u64) -> ObjectKey {
-        let step = |s: &PathStep| match *s {
-            PathStep::Field(x) => PathStep::Field(f(Space::Field, x)),
-            PathStep::Ctor(x) => PathStep::Ctor(f(Space::Shared, x)),
+        let name = |n: &KeyName| match n {
+            KeyName::Id(space, x) => KeyName::Id(*space, f(*space, *x)),
+            KeyName::Engine(_) => n.clone(),
+        };
+        let atom = |a: &Atom<BTreeSet<KeyName>>| match a {
+            Atom::Name(ns) => Atom::Name(ns.iter().map(name).collect()),
+            Atom::Bound(_) | Atom::Token(_) => a.clone(),
         };
         let part = |p: &Part| match p {
             Part::Field(x) => Part::Field(f(Space::Field, *x)),
             Part::Ctor(x) => Part::Ctor(f(Space::Shared, *x)),
             Part::Set(x) => Part::Set(f(Space::Set, *x)),
-            Part::Reach(paths) => Part::Reach(
-                paths
-                    .iter()
-                    .map(|path| path.iter().map(step).collect())
-                    .collect(),
-            ),
-            Part::Name(_) | Part::Token(_) | Part::Next => p.clone(),
+            Part::Element(tree) => {
+                Part::Element(tree.as_ref().map(|t| t.iter().map(atom).collect()))
+            }
+            Part::Name(_) | Part::Token(_) => p.clone(),
         };
         ObjectKey {
             kind: self.kind,

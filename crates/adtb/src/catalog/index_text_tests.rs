@@ -265,7 +265,7 @@ fn index_rows_over(
 }
 
 #[test]
-fn a_migration_drops_an_index_whose_clause_an_older_engine_stored_otherwise() {
+fn a_migration_marks_dropped_an_index_whose_clause_an_older_engine_stored_otherwise() {
     let mut sim = Sim::new(40, Config::default());
     let mut ran = false;
     finished(&mut sim, |rt| {
@@ -298,10 +298,16 @@ fn a_migration_drops_an_index_whose_clause_an_older_engine_stored_otherwise() {
                 "module app\ndrop relation items\ndrop type Item\n",
             )
             .expect("the drop applies");
-        assert_eq!(
-            Vec::<(u32, Vec<Value>)>::new(),
-            index_rows_over(&pager, &catalog, &txns, items)
-        );
+        let dropped = index_field(&catalog, "dropped");
+        let migration = Value::Sum {
+            ctor: 1,
+            fields: vec![Value::I64(2)],
+        };
+        let rows = index_rows_over(&pager, &catalog, &txns, items);
+        assert_eq!(2, rows.len());
+        for (_, row) in rows {
+            assert_eq!(migration, row[dropped], "{row:?}");
+        }
         ran = true;
     });
     assert!(ran);

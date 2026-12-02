@@ -33,7 +33,7 @@ migrate refused MigrationRefused { version: 2, reason: Rejected { reason: Schema
   add type W = X | Y
   drop fn ts::g
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | B | C", detail: "rows of ts share the key 1 of `unique (n) in (A | B | C)`" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | B | C", detail: "rows of ts share the key 1 of `unique (n) in U`" } } }
   module ts
   drop set U of ts
   add set U of ts = A | C
@@ -42,14 +42,14 @@ migrate refused MigrationRefused { version: 2, reason: Rejected { reason: Schema
   drop set U of ts
   add set U of ts = A | B | C
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | C | D", detail: "rows of ts share the key 1 of `unique (n) in (A | C | D)`" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | C | D", detail: "rows of ts share the key 1 of `unique (n) in U`" } } }
   module ts
   add constructor T.D { n: I64 }
     joins ts.U
   drop set U of ts
   add set U of ts = A | C | D
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A1 | A2 | C", detail: "rows of ts share the key 1 of `unique (n) in (A1 | A2 | C)`" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A1 | A2 | C", detail: "rows of ts share the key 1 of `unique (n) in U`" } } }
   module ts
   split constructor T.A into A1 { n: I64 } | A2 { n: I64 }
     by match
@@ -64,7 +64,7 @@ reopen
 run
   insert ts.B { n: 1 }
 
-migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | C", detail: "rows of ts share the key 1, 1 of `unique (n) in (A | B | C)`" } } }
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = A | C", detail: "rows of ts share the key 1, 1 of `unique (n) in U`" } } }
   module ts
   drop set U of ts
   add set U of ts = A | C

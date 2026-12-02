@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Decl, RelationClause};
-use crate::lex::{Tok, lex};
+use crate::check::{Ref, element_refs, view_element_refs};
 use crate::schema::prelude::PRINCIPAL;
-use crate::schema::{CtorRef, FieldRef, Schema, TypeDefKind, ValueDef};
+use crate::schema::same::{self, Atom, Tree};
+use crate::schema::{CtorRef, FieldRef, IndexDef, Schema, ScopePart, TypeDefKind, ValueDef};
 use crate::span::{FileId, Span};
 use crate::types::*;
 
-use super::key::{KeyKind, ObjectKey, Owner, Part, PathStep};
+use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
-use super::reach::{Correspondence, Replacement};
+use super::reach::Correspondence;
 use super::{FIRST_LOG_ID, Slot, Space};
 
 /// What holds an object, before the ids of the objects are known.
@@ -24,22 +25,22 @@ enum Holder {
 enum Named {
     Name(String),
     Token(String),
-    Next,
     Field(Slot),
     Ctor(Slot),
     Set(Slot),
     /// A field of an engine type, by its fixed id.
     FixedField(u64),
     /// A constructor of an engine type, by its fixed id.
-    FixedCtor(CtorRef, u64),
-    Reach(Vec<Vec<Step>>),
+    FixedCtor(u64),
+    Element(Option<Tree<BTreeSet<ElementName>>>),
 }
 
-/// A step of a path an index element reaches.
-#[derive(Clone, Debug)]
-enum Step {
+/// What a name of an index element resolves to, before the ids of the objects are known.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ElementName {
     Of(Slot),
-    Fixed(PathStep),
+    Fixed(Space, u64),
+    Engine(String),
 }
 
 /// One object of a user module, with what its key names.
@@ -76,34 +77,31 @@ impl Object {
             Holder::Module(m) => Owner::Module(m.clone()),
             Holder::Object(s) => Owner::Object(s.space(), id(s)),
         };
+        let name = |n: &ElementName| match n {
+            ElementName::Of(s) => KeyName::Id(s.space(), id(s)),
+            ElementName::Fixed(space, x) => KeyName::Id(*space, *x),
+            ElementName::Engine(n) => KeyName::Engine(n.clone()),
+        };
         let parts = self
             .parts
             .iter()
             .map(|p| match p {
                 Named::Name(n) => Part::Name(n.clone()),
                 Named::Token(t) => Part::Token(t.clone()),
-                Named::Next => Part::Next,
                 Named::Field(s) => Part::Field(id(s)),
                 Named::Ctor(s) => Part::Ctor(id(s)),
                 Named::Set(s) => Part::Set(id(s)),
                 Named::FixedField(f) => Part::Field(*f),
-                Named::FixedCtor(_, c) => Part::Ctor(*c),
-                Named::Reach(paths) => Part::Reach(
-                    paths
-                        .iter()
-                        .map(|p| {
-                            p.iter()
-                                .map(|s| match s {
-                                    Step::Of(s @ (Slot::Ctor(_) | Slot::ViewCtor(_))) => {
-                                        PathStep::Ctor(id(s))
-                                    }
-                                    Step::Of(s) => PathStep::Field(id(s)),
-                                    Step::Fixed(p) => *p,
-                                })
-                                .collect()
+                Named::FixedCtor(c) => Part::Ctor(*c),
+                Named::Element(tree) => Part::Element(tree.as_ref().map(|t| {
+                    t.iter()
+                        .map(|a| match a {
+                            Atom::Name(ns) => Atom::Name(ns.iter().map(name).collect()),
+                            Atom::Bound(b) => Atom::Bound(*b),
+                            Atom::Token(t) => Atom::Token(t.clone()),
                         })
-                        .collect(),
-                ),
+                        .collect()
+                })),
             })
             .collect();
         ObjectKey::new(self.kind, owner, parts)
@@ -176,13 +174,10 @@ pub fn keyed(objs: &[Object], id: &dyn Fn(&Slot) -> Option<u64>) -> Option<Vec<(
 
 /// Returns the key and the id of each of `objs`: a named object takes the id `known` holds for
 /// its key; a unique, index or default takes the id `known` holds for its key, else for a key
-/// whose elements correspond to it through `replaced`, else the next id `next` gives its space.
+/// whose elements correspond to it, else the next id `next` gives its space.
 ///
 /// Preconditions: `objs` are in creation order; `known` holds the key of every named object of
-/// `objs`; no two keys of `known` hold one id; `replaced`
-/// holds what the operators taking the schema of `known` to that of `objs` replaced; `created`
-/// holds the objects of `known` those operators created, and `readded` the fields they retired
-/// and added again under their names.
+/// `objs`; no two keys of `known` hold one id.
 /// Postconditions: the keys are distinct, objects agreeing on kind, owner and parts told apart by
 /// how many of them come before; no two objects of a space take one id; each space's new ids
 /// follow the order of `objs`.
@@ -190,8 +185,6 @@ pub fn assign(
     objs: &[Object],
     known: &BTreeMap<ObjectKey, u64>,
     next: &mut BTreeMap<Space, u64>,
-    replaced: &[Replacement],
-    (created, readded): (&BTreeSet<(Space, u64)>, &BTreeSet<u64>),
 ) -> Vec<(ObjectKey, u64)> {
     let mut ids: BTreeMap<Slot, u64> = BTreeMap::new();
     let mut seen: BTreeMap<ObjectKey, usize> = BTreeMap::new();
@@ -227,10 +220,13 @@ pub fn assign(
         if pending.is_empty() {
             continue;
         }
-        let matched = Correspondence::new(known, (created, readded), &ids, replaced);
+        let matched = Correspondence::new(known, &ids);
         for (at, key) in pending {
             let o = &objs[at];
-            let reached = key.parts().iter().any(|p| matches!(p, Part::Reach(_)));
+            let reached = key
+                .parts()
+                .iter()
+                .any(|p| matches!(p, Part::Element(Some(_))));
             let found = known.iter().find(|(k, id)| {
                 reached && !taken.contains(&(o.space(), **id)) && matched.same(k, &key)
             });
@@ -253,7 +249,9 @@ pub fn assign(
 /// The objects of a schema, in creation order.
 struct Objects<'a> {
     schema: &'a Schema,
-    text: &'a dyn Fn(FileId, Span) -> String,
+    /// Whether the keys of uniques and indexes hold their elements, which only a schema whose
+    /// build ended can resolve.
+    elements: bool,
     out: Vec<Object>,
 }
 
@@ -272,16 +270,25 @@ impl Objects<'_> {
     }
 }
 
-/// Every object the user modules of `files` declare, in creation order, `text` giving the source
-/// text of a span of a file for the keys of uniques and indexes.
-pub fn objects(
-    schema: &Schema,
-    files: &[(FileId, ast::SchemaFile)],
-    text: &dyn Fn(FileId, Span) -> String,
-) -> Vec<Object> {
+/// Every object the user modules of `files` declare, in creation order, each element of a unique
+/// or index keyed by what the checker resolves its names to in `schema`.
+pub fn objects(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Object> {
+    gathered(schema, files, true)
+}
+
+/// Returns where the id of each object the user modules of `files` declare goes, in creation
+/// order.
+pub(super) fn slots(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Slot> {
+    gathered(schema, files, false)
+        .into_iter()
+        .map(|o| o.slot)
+        .collect()
+}
+
+fn gathered(schema: &Schema, files: &[(FileId, ast::SchemaFile)], elements: bool) -> Vec<Object> {
     let mut o = Objects {
         schema,
-        text,
+        elements,
         out: Vec::new(),
     };
     for (file, sf) in files {
@@ -299,7 +306,7 @@ pub fn objects(
                 Decl::Type(t) => o.type_objects(mid, m, t),
                 Decl::Relation(r) => {
                     if let Some(&ValueDef::Relation(rel)) = values.get(&r.name.name.text) {
-                        o.relation_objects(*file, m, rel, r);
+                        o.relation_objects(m, rel, r);
                     }
                 }
                 Decl::Set(s) => {
@@ -356,7 +363,7 @@ pub fn objects(
                     if let Ok(vn) = s.function()
                         && let Some(&ValueDef::Function(f)) = values.get(&vn.text)
                     {
-                        o.view_objects(files, *file, m, f, s);
+                        o.view_objects(files, m, f, s);
                     }
                 }
             }
@@ -406,14 +413,14 @@ impl Objects<'_> {
         }
     }
 
-    fn relation_objects(&mut self, file: FileId, m: &str, rel: RelId, r: &ast::RelationDecl) {
+    fn relation_objects(&mut self, m: &str, rel: RelId, r: &ast::RelationDecl) {
         self.named(
             Slot::Relation(rel),
             KeyKind::Relation,
             Holder::Module(m.to_string()),
             &r.name.name.text,
         );
-        self.clause_objects(file, &r.clauses, Clauses::Relation(rel));
+        self.clause_objects(&r.clauses, Clauses::Relation(rel));
         for i in self.schema.implied_indexes(rel) {
             let field = self.element(Some(Slot::Field(i.field_ref())), &i.field);
             self.push(
@@ -428,7 +435,6 @@ impl Objects<'_> {
     fn view_objects(
         &mut self,
         files: &[(FileId, ast::SchemaFile)],
-        file: FileId,
         m: &str,
         f: FnId,
         s: &ast::StoreDecl,
@@ -464,11 +470,11 @@ impl Objects<'_> {
                 );
             }
         }
-        self.clause_objects(file, &s.clauses, Clauses::View(f));
+        self.clause_objects(&s.clauses, Clauses::View(f));
     }
 
     /// The objects a relation's or a stored view's clauses create, in written order.
-    fn clause_objects(&mut self, file: FileId, clauses: &[RelationClause], of: Clauses) {
+    fn clause_objects(&mut self, clauses: &[RelationClause], of: Clauses) {
         let owner = || Holder::Object(of.slot());
         let (mut ix, mut cx) = (0, 0);
         for c in clauses {
@@ -478,24 +484,13 @@ impl Objects<'_> {
                         Clauses::Relation(r) => Slot::Key(r),
                         Clauses::View(f) => Slot::ViewKey(f),
                     };
-                    let row = self.row(of);
-                    let every = row.ctors(self.schema, &[]);
-                    let parts = names
-                        .iter()
-                        .flat_map(|n| self.element_parts(&row, &every, &[n.text.as_str()]))
-                        .collect();
+                    let parts = names.iter().map(|n| self.key_part(of, &n.text)).collect();
                     self.push(key, KeyKind::Key, owner(), parts);
                     if let (Some(_), Clauses::Relation(r)) = (generate, of) {
                         self.push(Slot::Generated(r), KeyKind::Generated, owner(), Vec::new());
                     }
                 }
-                (
-                    RelationClause::Unique(fs, scope, _)
-                    | RelationClause::Index {
-                        fields: fs, scope, ..
-                    },
-                    _,
-                ) => {
+                (RelationClause::Unique(..) | RelationClause::Index { .. }, _) => {
                     let kind = match c {
                         RelationClause::Unique(..) => KeyKind::Unique,
                         RelationClause::Index { interval: true, .. } => KeyKind::IntervalIndex,
@@ -505,7 +500,11 @@ impl Objects<'_> {
                         Clauses::Relation(r) => Slot::Index(r, ix),
                         Clauses::View(f) => Slot::ViewIndex(f, ix),
                     };
-                    let parts = self.index_parts(file, fs, scope.as_ref(), of);
+                    let parts = if self.elements {
+                        self.index_parts(of, ix)
+                    } else {
+                        Vec::new()
+                    };
                     self.push(slot, kind, owner(), parts);
                     ix += 1;
                 }
@@ -530,129 +529,159 @@ impl Objects<'_> {
         }
     }
 
-    /// Returns the parts of the key of a unique or index of `of`'s clauses: its elements, each a
-    /// run of names reaching fields of the rows its scope reaches, or a token, then each
-    /// constructor or set of its scope.
-    fn index_parts(
-        &self,
-        file: FileId,
-        fields: &[ast::Expr],
-        scope: Option<&ast::CtorScope>,
-        of: Clauses,
-    ) -> Vec<Named> {
-        let names: Vec<&ast::Ident> = match scope {
-            None => Vec::new(),
-            Some(ast::CtorScope::One(c)) => vec![c],
-            Some(ast::CtorScope::Many(cs)) => cs.iter().collect(),
-        };
-        let scope: Vec<Named> = names.iter().map(|n| self.scope_part(of, &n.text)).collect();
-        let row = self.row(of);
-        let ctors = row.ctors(self.schema, &scope);
-        let mut out = Vec::new();
-        for e in fields {
-            let text = (self.text)(file, e.span);
-            let toks: Vec<(Tok, &str)> = lex(&text)
-                .0
-                .into_iter()
-                .filter(|t| t.tok != Tok::Eof)
-                .map(|t| (t.tok, &text[t.span.range()]))
-                .collect();
-            let mut at = 0;
-            while at < toks.len() {
-                let name = |t: Tok| matches!(t, Tok::Lower | Tok::Upper | Tok::Kw(_));
-                let after_dot = at > 0 && toks[at - 1].0 == Tok::Dot;
-                if !name(toks[at].0) || after_dot {
-                    out.push(Named::Token(toks[at].1.to_string()));
-                    at += 1;
-                    continue;
-                }
-                let mut run = vec![toks[at].1];
-                while at + 2 * run.len() < toks.len()
-                    && toks[at + 2 * run.len() - 1].0 == Tok::Dot
-                    && name(toks[at + 2 * run.len()].0)
-                {
-                    run.push(toks[at + 2 * run.len()].1);
-                }
-                out.extend(self.element_parts(&row, &ctors, &run));
-                at += 2 * run.len() - 1;
-            }
-            out.push(Named::Next);
-        }
-        out.extend(scope);
-        out
-    }
-
-    /// Returns the parts of a dotted run of names `run` of an element over the rows of `ctors`:
-    /// the paths its longest resolving prefix reaches, then a token for each dot and name after
-    /// it; a token for each when no prefix resolves.
-    fn element_parts(&self, row: &Row, ctors: &[CtorRef], run: &[&str]) -> Vec<Named> {
-        let (paths, resolved) = match row {
-            Row::Data(def) => self.reach(*def, ctors, run),
-            Row::Anonymous(f) if self.view_field(*f, run[0]) => (
-                vec![vec![Step::Of(Slot::ViewField(*f, run[0].to_string()))]],
-                1,
-            ),
-            Row::Anonymous(_) | Row::None => (Vec::new(), 0),
-        };
-        let mut out = Vec::new();
-        if resolved > 0 {
-            out.push(Named::Reach(paths));
-        } else {
-            out.push(Named::Token(run[0].to_string()));
-        }
-        for w in &run[resolved.max(1)..] {
-            out.push(Named::Token(".".to_string()));
-            out.push(Named::Token((*w).to_string()));
-        }
-        out
-    }
-
-    /// Returns the paths of fields and constructors that the longest prefix of `run` reaches from the rows of `ctors` of type `def`, with the length of that prefix: a
-    /// name is a field of the header or of a constructor reached, else, after a field, a
-    /// constructor of its type.
-    fn reach(&self, def: TypeId, ctors: &[CtorRef], run: &[&str]) -> (Vec<Vec<Step>>, usize) {
+    /// Returns the part of the key of `of`'s key that its key field `name` gives: the fields of
+    /// the rows that `name` names, the header's else each constructor's; a token when it names
+    /// none.
+    fn key_part(&self, of: Clauses, name: &str) -> Named {
         let schema = self.schema;
-        let mut level: Vec<(Vec<Step>, Option<TypeId>, Vec<CtorRef>)> =
-            vec![(Vec::new(), Some(def), ctors.to_vec())];
-        let mut resolved = 0;
-        for w in run {
-            let mut next = Vec::new();
-            let typed = level.iter().filter_map(|(p, d, c)| d.map(|d| (p, d, c)));
-            for (path, def, ctors) in typed {
+        let fields: BTreeSet<ElementName> = match self.row(of) {
+            Row::Data(def) => {
                 let td = schema.ty(def);
-                let fields: BTreeSet<FieldRef> = match td.field(None, w) {
-                    Some(f) => BTreeSet::from([f]),
-                    None => ctors.iter().filter_map(|&c| td.field(Some(c), w)).collect(),
-                };
-                for f in fields {
-                    let inner = match &td.field_def(f).ty {
-                        Ty::Data { def, .. } => Some(*def),
-                        _ => None,
-                    };
-                    let every = inner
-                        .map(|d| schema.ty(d).ctor_refs().collect())
-                        .unwrap_or_default();
-                    next.push((extended(path, self.field_step(f)), inner, every));
-                }
-                let after_field = matches!(
-                    path.last(),
-                    Some(Step::Of(Slot::Field(_)) | Step::Fixed(PathStep::Field(_)))
-                );
-                if let Some(c) = td
-                    .ctor_named(w)
-                    .filter(|c| after_field && ctors.contains(c))
-                {
-                    next.push((extended(path, self.ctor_step(c)), Some(def), vec![c]));
+                match td.field(None, name) {
+                    Some(f) => BTreeSet::from([self.field_name(f)]),
+                    None => td
+                        .ctor_refs()
+                        .filter_map(|c| td.field(Some(c), name))
+                        .map(|f| self.field_name(f))
+                        .collect(),
                 }
             }
-            if next.is_empty() {
-                break;
+            Row::Anonymous(f) if self.view_field(f, name) => {
+                BTreeSet::from([ElementName::Of(Slot::ViewField(f, name.to_string()))])
             }
-            level = next;
-            resolved += 1;
+            Row::Anonymous(_) | Row::None => BTreeSet::new(),
+        };
+        if fields.is_empty() {
+            return Named::Token(name.to_string());
         }
-        let paths = level.into_iter().map(|(p, _, _)| p).collect();
-        (if resolved == 0 { Vec::new() } else { paths }, resolved)
+        Named::Element(Some(vec![Atom::Name(fields)]))
+    }
+
+    /// Returns the parts of the key of unique or index `ix` of `of`: each element as the tree the
+    /// checker resolves it to, then each constructor and named set its `in` names.
+    fn index_parts(&self, of: Clauses, ix: usize) -> Vec<Named> {
+        let schema = self.schema;
+        let (def, refs): (&IndexDef, _) = match of {
+            Clauses::Relation(r) => {
+                let def = &schema.relation(r).indexes[ix];
+                (
+                    def,
+                    element_refs(schema, r, def.scope.as_ref(), &def.fields),
+                )
+            }
+            Clauses::View(f) => {
+                let def = &schema.function(f).indexes()[ix];
+                let refs = view_element_refs(schema, f, def.scope.as_ref(), &def.fields);
+                (def, refs)
+            }
+        };
+        let (refs, _) = refs;
+        let mut out: Vec<Named> = def
+            .fields
+            .iter()
+            .map(|e| Named::Element(same::tree(e, &mut |q| self.names_at(&refs, q.name.span))))
+            .collect();
+        if let (Some(written), Row::Data(row)) = (def.written(), self.row(of)) {
+            let td = schema.ty(row);
+            for part in written {
+                out.push(match (*part, of) {
+                    (ScopePart::Ctor(c), _) => {
+                        let c = td
+                            .ctor_at(c)
+                            .expect("a written scope names constructors of the rows");
+                        if self.engine_type(c.def()) {
+                            Named::FixedCtor(self.fixed_ctor(c))
+                        } else {
+                            Named::Ctor(Slot::Ctor(c))
+                        }
+                    }
+                    (ScopePart::Set(at), Clauses::Relation(r)) => {
+                        Named::Set(Slot::Set(r, schema.relation(r).sets[at].name.clone()))
+                    }
+                    (ScopePart::Set(_), Clauses::View(_)) => {
+                        panic!("a stored view has no named sets for a scope to name")
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    /// Returns what the checker resolved the name at `span` to among `refs`, `None` when it
+    /// resolved to no schema object.
+    fn names_at(&self, refs: &[(Span, Ref)], span: Span) -> Option<BTreeSet<ElementName>> {
+        let out: BTreeSet<ElementName> = refs
+            .iter()
+            .filter(|(s, _)| *s == span)
+            .filter_map(|(_, r)| self.ref_name(r))
+            .collect();
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Returns what checker reference `r` names, `None` for one that names no schema object.
+    fn ref_name(&self, r: &Ref) -> Option<ElementName> {
+        let schema = self.schema;
+        let engine = |m: ModuleId| schema.module(m).engine;
+        let qualified = |m: ModuleId, n: &str| format!("{}::{n}", schema.module(m).name);
+        Some(match r {
+            Ref::Type(d) => match schema.engine_ids().type_id(*d) {
+                Some(id) => ElementName::Fixed(Space::Shared, id.raw()),
+                None if engine(schema.ty(*d).module) => {
+                    ElementName::Engine(qualified(schema.ty(*d).module, &schema.ty(*d).name))
+                }
+                None => ElementName::Of(Slot::Type(*d)),
+            },
+            Ref::Relation(x) => match schema.engine_ids().relation_id(*x) {
+                Some(id) => ElementName::Fixed(Space::Shared, id.raw()),
+                None => ElementName::Of(Slot::Relation(*x)),
+            },
+            Ref::Function(f) => {
+                let d = schema.function(*f);
+                if engine(d.module) {
+                    ElementName::Engine(qualified(d.module, &d.name))
+                } else {
+                    ElementName::Of(Slot::Function(*f))
+                }
+            }
+            Ref::Aggregate(a) => {
+                let d = &schema.aggregates[*a as usize];
+                if engine(d.module) {
+                    ElementName::Engine(qualified(d.module, &d.name))
+                } else {
+                    ElementName::Of(Slot::Aggregate(*a as usize))
+                }
+            }
+            Ref::Ctor(d, c) => {
+                let c = schema
+                    .ty(*d)
+                    .ctor_at(*c)
+                    .expect("a constructor the checker resolved is one of its type");
+                if self.engine_type(*d) {
+                    ElementName::Fixed(Space::Shared, self.fixed_ctor(c))
+                } else {
+                    ElementName::Of(Slot::Ctor(c))
+                }
+            }
+            Ref::Set(x, n) => ElementName::Of(Slot::Set(*x, n.clone())),
+            Ref::Field {
+                def, ctor, name, ..
+            } => {
+                let td = schema.ty(*def);
+                let f = td
+                    .field(ctor.and_then(|c| td.ctor_at(c)), name)
+                    .expect("a field the checker resolved is one of its type");
+                self.field_name(f)
+            }
+            Ref::BuiltinType | Ref::Anonymous | Ref::Match(_) | Ref::Unresolved => return None,
+        })
+    }
+
+    fn field_name(&self, f: FieldRef) -> ElementName {
+        if self.engine_type(f.def()) {
+            ElementName::Fixed(Space::Field, self.fixed_field(f))
+        } else {
+            ElementName::Of(Slot::Field(f))
+        }
     }
 
     /// Returns whether the anonymous rows of stored view `f` have a field `name`.
@@ -713,50 +742,6 @@ impl Objects<'_> {
             .expect("every constructor of an engine type has a fixed id")
             .raw()
     }
-
-    fn field_step(&self, f: FieldRef) -> Step {
-        if self.engine_type(f.def()) {
-            Step::Fixed(PathStep::Field(self.fixed_field(f)))
-        } else {
-            Step::Of(Slot::Field(f))
-        }
-    }
-
-    fn ctor_step(&self, c: CtorRef) -> Step {
-        if self.engine_type(c.def()) {
-            Step::Fixed(PathStep::Ctor(self.fixed_ctor(c)))
-        } else {
-            Step::Of(Slot::Ctor(c))
-        }
-    }
-
-    /// Returns what a scope's name `name` names: a constructor of the row's type, else a named
-    /// set of the relation.
-    fn scope_part(&self, of: Clauses, name: &str) -> Named {
-        let schema = self.schema;
-        let def = match of {
-            Clauses::Relation(r) => Some(schema.relation(r).elem_def),
-            Clauses::View(f) => match &schema.functions[f.0 as usize].result {
-                Ty::Set(elem) => match &**elem {
-                    Ty::Data { def, .. } => Some(*def),
-                    _ => None,
-                },
-                _ => None,
-            },
-        };
-        if let Some(c) = def.and_then(|d| schema.ty(d).ctor_named(name)) {
-            if self.engine_type(c.def()) {
-                return Named::FixedCtor(c, self.fixed_ctor(c));
-            }
-            return Named::Ctor(Slot::Ctor(c));
-        }
-        match of {
-            Clauses::Relation(r) if schema.relation(r).sets.iter().any(|s| s.name == name) => {
-                Named::Set(Slot::Set(r, name.to_string()))
-            }
-            _ => Named::Token(name.to_string()),
-        }
-    }
 }
 
 /// Returns the fields of the rows of view `view` of module `module` when they are of no declared
@@ -780,44 +765,6 @@ enum Row {
     /// The anonymous rows of a stored view.
     Anonymous(FnId),
     None,
-}
-
-impl Row {
-    /// Returns the constructors of the row that scope `scope` reaches: those it lists and the
-    /// members of the sets it names, every constructor for no scope.
-    fn ctors(&self, schema: &Schema, scope: &[Named]) -> Vec<CtorRef> {
-        let Row::Data(def) = *self else {
-            return Vec::new();
-        };
-        let td = schema.ty(def);
-        if scope.is_empty() {
-            return td.ctor_refs().collect();
-        }
-        let mut out = BTreeSet::new();
-        for part in scope {
-            match part {
-                Named::Ctor(Slot::Ctor(c)) | Named::FixedCtor(c, _) => {
-                    out.insert(*c);
-                }
-                Named::Set(Slot::Set(r, name)) => {
-                    let set = schema.relation(*r).sets.iter().find(|s| s.name == *name);
-                    out.extend(
-                        set.into_iter()
-                            .flat_map(|s| s.ctors.iter())
-                            .filter_map(|&c| td.ctor_at(c)),
-                    );
-                }
-                _ => {}
-            }
-        }
-        out.into_iter().collect()
-    }
-}
-
-fn extended(path: &[Step], step: Step) -> Vec<Step> {
-    let mut out = path.to_vec();
-    out.push(step);
-    out
 }
 
 /// What declares a run of clauses.

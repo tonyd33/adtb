@@ -32,7 +32,7 @@ run
   insert ts.B { n: 1, m: 0 }
   insert ts.B { n: 1, m: 0 }
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = B", detail: "rows of ts share the key 1 of `unique (n) in B`" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add set U of ts = B", detail: "rows of ts share the key 1 of `unique (n) in U`" } } }
   module ts
   drop set U of ts
   add set U of ts = B
@@ -46,8 +46,10 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id and i.dropped == None select i.clause
+    where r.name == "ts" and i.relation == r.id and i.dropped == None select { clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-"index (n) in A"
-"key id"
-"unique (n) in A"
+{ clause: "index (n) in A", over: ["A"] }
+{ clause: "key id", over: ["A", "B", "C"] }
+{ clause: "unique (n) in U", over: ["A"] }

@@ -162,11 +162,15 @@ An id belongs to the declared constructor of a type and is shared by
 every instantiation of a parametric sum. Key values of every catalog
 relation are never reused.
 
-A catalog row naming a constructor, relation, index, constraint,
-function, default, computed field or bundle is never deleted. Removing or dropping the object
-records that in the row (a constructor, its fields, named sets and the
-other objects get `dropped: Some { value: v }` with
-the schema version `v` that dropped them). A key held in a `sys::` row or in a stored plan
+A row of `types`, `constructors`, `fields`, `relations`, `named_sets`,
+`indexes`, `constraints`, `functions`, `defaults`, `computed` or
+`bundles` is never deleted. Removing or dropping the object records
+that in its row (each of these objects but a bundle gets
+`dropped: Some { value: v }` with the schema version `v` that dropped
+it). `ctor_states`, `value_states`, `set_members` and `index_ctors`
+hold the current version's state: a dropped object has no row in
+them, so a dropped index keeps its row of `indexes` and has no row of
+`index_ctors`. A key held in a `sys::` row or in a stored plan
 therefore always resolves.
 
 Rulings: spec/ids/operator-ids/implied, spec/ids/rescoped-index/new, spec/ids/rescope/named, spec/ids/moved-field/keeps, spec/ids/move-down/first-declared, spec/ids/view-type/anonymous-only, spec/ids/package/as-operators, spec/default-field-rows/per-field
@@ -364,16 +368,20 @@ leading or trailing whitespace, comments or line breaks:
   ([syntax.md §2.9](syntax.md#29-canonical-token-form)): its tokens after
   name resolution, each in its canonical spelling, joined by one space.
 - An unscoped index has no `in` suffix and ranges over every constructor.
-  An explicit scope is resolved to constructor names, expanding a named
-  set and ordering its members by the sum's constructor order. One member
-  is ` in Google`; several are ` in (Google | Apple)`, with one space
-  around each `|`. An explicit scope retains its suffix even when it
-  contains every constructor.
+  An explicit scope is written as the index's `in` names it: the
+  constructors it names, in the sum's constructor order, then the named
+  sets it names, in the order the relation variable declares them, each
+  by its name. One member is ` in Google`; several are
+  ` in (Google | Apple)`, with one space around each `|`. An explicit
+  scope retains its suffix even when it contains every constructor. Two
+  indexes whose scopes reach the same constructors, one through a named
+  set and one by listing them, have different clauses.
 
 For example, `index ( lower( email ) ) in Google` has clause
-`index (lower ( email )) in Google`, and `unique (name, -n)` has clause
-`unique (name, - n)`. `index_ctors` holds the resolved
-constructor set the index ranges over.
+`index (lower ( email )) in Google`, `unique (name, -n)` has clause
+`unique (name, - n)`, and over a named set `OAuth = Google | Apple`,
+`index (sub) in OAuth` has clause `index (sub) in OAuth`.
+`index_ctors` holds the resolved constructor set the index ranges over.
 
 An index of kind `Implied` is the implied index of a reference field
 ([constraints.md §2.1](constraints.md#21-keys-uniques-and-references)):

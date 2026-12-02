@@ -6,8 +6,11 @@ use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{CatIndexId, anonymous_row, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
-use adtb_lang::schema::{DefaultValue, IndexDef, Schema, Stage, TypeDefKind, field_path};
+use adtb_lang::schema::{
+    DefaultValue, IndexDef, Schema, ScopePart, Stage, TypeDefKind, field_path,
+};
 use adtb_lang::span::Span;
+use adtb_lang::textual::key_names;
 use adtb_lang::types::{FnId, RelId, Ty, TypeId};
 
 pub use crate::exec::layout::Step;
@@ -129,6 +132,98 @@ pub(super) fn recorded(
     };
     b.migration(&log, source.version(), ops);
     b.rows
+}
+
+/// Returns whether `r` is a relation of objects keyed by id whose rows hold when the object was
+/// dropped.
+pub(super) fn keeps_dropped(schema: &Schema, r: RelId) -> bool {
+    dropped_at(schema, r).is_some()
+}
+
+/// Returns whether `before` and `after`, rows of `r`, hold the rows of the same objects.
+///
+/// Preconditions:
+/// - `keeps_dropped(schema, r)`.
+pub(super) fn same_objects(
+    schema: &Schema,
+    r: RelId,
+    before: &[(u32, Vec<Value>)],
+    after: &[(u32, Vec<Value>)],
+) -> bool {
+    let at = dropped_at(schema, r)
+        .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
+    let ids = |rows: &[(u32, Vec<Value>)]| -> std::collections::HashSet<Value> {
+        rows.iter()
+            .map(|(c, row)| row[at[*c as usize].0].clone())
+            .collect()
+    };
+    ids(before) == ids(after)
+}
+
+/// Returns the rows relation `r` of `schema` holds once migration `version` applies: `rows`, the
+/// rows of the version's objects, and each row of `stored` whose id `rows` lacks, with `dropped`
+/// set to `version` where it holds `None`.
+///
+/// Preconditions:
+/// - `keeps_dropped(schema, r)`.
+pub(super) fn kept(
+    schema: &Schema,
+    r: RelId,
+    rows: &[(u32, Vec<Value>)],
+    stored: &[(u32, Vec<Value>)],
+    version: u64,
+) -> Vec<(u32, Vec<Value>)> {
+    let at = dropped_at(schema, r)
+        .expect("only a relation of objects keyed by id keeps the rows of dropped ones");
+    let held: std::collections::HashSet<&Value> = rows
+        .iter()
+        .map(|(c, row)| &row[at[*c as usize].0])
+        .collect();
+    let mut out = rows.to_vec();
+    for (c, row) in stored {
+        let (id, dropped) = at[*c as usize];
+        if held.contains(&row[id]) {
+            continue;
+        }
+        let mut row = row.clone();
+        if row[dropped] == values::none() {
+            row[dropped] = values::some(key(version));
+        }
+        out.push((*c, row));
+    }
+    out
+}
+
+/// Returns the rows of `rows`, stored rows of `r`, whose objects the version holds: for a
+/// relation that keeps the rows of dropped objects, those whose `dropped` is `None`.
+#[cfg(test)]
+pub(super) fn live(
+    schema: &Schema,
+    r: RelId,
+    rows: Vec<(u32, Vec<Value>)>,
+) -> Vec<(u32, Vec<Value>)> {
+    let Some(at) = dropped_at(schema, r) else {
+        return rows;
+    };
+    rows.into_iter()
+        .filter(|(c, row)| row[at[*c as usize].1] == values::none())
+        .collect()
+}
+
+/// Returns the place of the `id` and `dropped` fields in a row of each constructor of `r`, by
+/// constructor, when `r` is keyed by `id` and every constructor holds `dropped`.
+fn dropped_at(schema: &Schema, r: RelId) -> Option<Vec<(usize, usize)>> {
+    if key_names(schema, r) != ["id"] {
+        return None;
+    }
+    let n = schema.ty(schema.relation(r).elem_def).ctors().len() as u32;
+    (0..n)
+        .map(|c| {
+            let fields = layout::row(schema, r, c);
+            let at = |name: &str| fields.iter().position(|(f, _)| f == name);
+            Some((at("id")?, at("dropped")?))
+        })
+        .collect()
 }
 
 /// One index of a relation, as the engine stores it.
@@ -415,11 +510,15 @@ fn clause(schema: &Schema, r: RelId, def: &IndexDef, fields: &[String]) -> Strin
         (false, false) => "index",
     };
     let mut out = format!("{verb} ({})", fields.join(", "));
-    if let Some(scope) = &def.scope {
-        let td = schema.ty(schema.relation(r).elem_def);
-        let names: Vec<&str> = scope
+    if let Some(written) = def.written() {
+        let rel = schema.relation(r);
+        let td = schema.ty(rel.elem_def);
+        let names: Vec<&str> = written
             .iter()
-            .map(|&c| td.ctors()[c as usize].name.as_str())
+            .map(|p| match *p {
+                ScopePart::Ctor(c) => td.ctors()[c as usize].name.as_str(),
+                ScopePart::Set(at) => rel.sets[at].name.as_str(),
+            })
             .collect();
         match names.as_slice() {
             [one] => out.push_str(&format!(" in {one}")),

@@ -19,10 +19,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (n2) in A9", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (n2) in S", dropped: None, id: indexes.key(1025), over: ["A9"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A9", "B"] }
 
 run
   insert ts.A9 { n2: 1, x2: "a" }
@@ -38,10 +40,12 @@ migrate
 
 query rowsort
   from r in catalog::relations, i in catalog::indexes
-    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause, dropped: i.dropped }
+    where r.name == "ts" and i.relation == r.id select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name, dropped: i.dropped }
 ----
-{ clause: "index (n) in A", dropped: None, id: indexes.key(1025) }
-{ clause: "key id", dropped: None, id: indexes.key(1024) }
+{ clause: "index (n) in S", dropped: None, id: indexes.key(1025), over: ["A"] }
+{ clause: "key id", dropped: None, id: indexes.key(1024), over: ["A", "B"] }
 
 query rowsort
   from a in ts.S select { n: match a | A x -> x.n, x: match a | A x -> x.x }

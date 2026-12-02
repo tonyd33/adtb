@@ -51,6 +51,7 @@ pub use body::ProgramBody;
 pub use compiled::{AsCommitted, AsSchema, Compiled};
 pub use expr::MAX_TEXT_TYPE_NODES;
 pub use order::{declaration_order, schema_migration};
+pub(crate) use row_body::view_element_refs;
 pub use row_body::{RowBody, check_row, element_refs, row_query, scope_refs};
 pub use txn::{Txn, check_txn, check_txn_in};
 use ty::admits_late_key;

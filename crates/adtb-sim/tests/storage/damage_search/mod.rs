@@ -88,6 +88,8 @@ const UNTORN: [Kind; 5] = [
 /// A failure main shows: the cell, the user relation the page belongs to, the shape of its
 /// violation, its ticket and the case that shows it, with the second fault of a pair.
 struct Known {
+    /// Whether the case runs with a vacuum beside each write.
+    vacuum: bool,
     fault: Fault,
     kind: Kind,
     owner: Option<world::Rel>,
@@ -102,10 +104,12 @@ struct Known {
 
 const BLANK_OPEN: &str = "freed-lost-write-fails-open";
 const APPLIES_UNDER_MARK: &str = "migrate-applies-under-mark";
+const UNMAPPED_INDEX_LEAF: &str = "migrate-lost-index-leaf-unmapped-mark";
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
 /// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
 const KNOWN: &[Known] = &[
     Known {
+        vacuum: false,
         fault: Fault::LostCurrent,
         kind: Kind::Engine,
         owner: None,
@@ -117,6 +121,7 @@ const KNOWN: &[Known] = &[
         then: None,
     },
     Known {
+        vacuum: false,
         fault: Fault::Flipped,
         kind: Kind::Engine,
         owner: None,
@@ -128,6 +133,7 @@ const KNOWN: &[Known] = &[
         then: None,
     },
     Known {
+        vacuum: false,
         fault: Fault::Flipped,
         kind: Kind::CommitLog,
         owner: None,
@@ -135,10 +141,11 @@ const KNOWN: &[Known] = &[
         what: "applies a migration under a whole-database mark",
         ticket: APPLIES_UNDER_MARK,
         seed: 6,
-        at: 677,
+        at: 675,
         then: None,
     },
     Known {
+        vacuum: false,
         fault: Fault::LostEarlier,
         kind: Kind::Directory,
         owner: Some(world::Rel::Tags),
@@ -146,7 +153,7 @@ const KNOWN: &[Known] = &[
         what: "verify names an intact page",
         ticket: BLANK_OPEN,
         seed: 3,
-        at: 647,
+        at: 646,
         then: Some((
             Point {
                 at: 651,
@@ -154,6 +161,42 @@ const KNOWN: &[Known] = &[
             },
             Kind::Engine,
         )),
+    },
+    Known {
+        vacuum: true,
+        fault: Fault::LostEarlier,
+        kind: Kind::Engine,
+        owner: None,
+        consumer: Consumer::Read,
+        what: "refused the database with a Database mark the faults do not map to",
+        ticket: UNMAPPED_INDEX_LEAF,
+        seed: 1008,
+        at: 689,
+        then: None,
+    },
+    Known {
+        vacuum: true,
+        fault: Fault::LostEarlier,
+        kind: Kind::Engine,
+        owner: None,
+        consumer: Consumer::Read,
+        what: "by key: refused the database with a Database mark the faults do not map to",
+        ticket: UNMAPPED_INDEX_LEAF,
+        seed: 1008,
+        at: 689,
+        then: None,
+    },
+    Known {
+        vacuum: true,
+        fault: Fault::LostEarlier,
+        kind: Kind::Engine,
+        owner: None,
+        consumer: Consumer::Verify,
+        what: "a mark the faults do not map to",
+        ticket: UNMAPPED_INDEX_LEAF,
+        seed: 1008,
+        at: 689,
+        then: None,
     },
 ];
 
@@ -186,7 +229,8 @@ const UNREACHED: &[(Fault, Kind, Option<Consumer>, &str)] = &[
         Fault::LostEarlier,
         Kind::Engine,
         None,
-        "no sequence frees a page of a relation of an engine module",
+        "no sequence without a vacuum beside its writes frees a page of a relation of an engine \
+         module",
     ),
     (
         Fault::LostEarlier,
@@ -298,7 +342,8 @@ fn unasked(fault: Fault, row: Row) -> Option<Unasked> {
             | Held::CommitTimes,
             _,
         ) => Some(Unasked::Never(
-            "no sequence frees a page of the catalog or of an engine structure",
+            "no sequence without a vacuum beside its writes frees a page of the catalog or of an \
+             engine structure",
         )),
         (
             Fault::LostEarlier,
@@ -571,7 +616,7 @@ fn named(k: &Known) -> String {
 /// still shows its shape.
 fn rerun(k: &Known) {
     let fault = k.fault;
-    let plan = plans::plan(k.seed, false);
+    let plan = plans::plan(k.seed, k.vacuum);
     let injection = fault.injection();
     let cell = (plan.kind(k.at), plan.owner(k.at));
     let fault_at = (cell == (Some(k.kind), k.owner)).then(|| plan.fault(k.at, injection));
@@ -1038,7 +1083,8 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
         }
     }
     for ((kind, owner, consumer, what), (n, f)) in &shapes {
-        let ticket = known(fault, *kind, *owner, *consumer, what).map_or("unknown", |k| k.ticket);
+        let ticket =
+            known(false, fault, *kind, *owner, *consumer, what).map_or("unknown", |k| k.ticket);
         text += &format!(
             "{fault:?} {kind:?} {consumer:?}: {what} x{n} [{ticket}]; owner {:?}; seed {} at {}: \
              {:?}; {}; failed {:?}\n",
@@ -1103,7 +1149,7 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
     let unknown: Vec<_> = shapes
         .keys()
         .filter(|(kind, owner, consumer, what)| {
-            known(fault, *kind, *owner, *consumer, what).is_none()
+            known(false, fault, *kind, *owner, *consumer, what).is_none()
         })
         .collect();
     assert_eq!(
@@ -1114,8 +1160,10 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
     text
 }
 
-/// Returns the known failure whose cell and shape match exactly.
+/// Returns the known failure whose cell and shape match exactly, of a case with a vacuum beside
+/// each write when `vacuum`.
 fn known(
+    vacuum: bool,
     fault: Fault,
     kind: Kind,
     owner: Option<world::Rel>,
@@ -1124,6 +1172,7 @@ fn known(
 ) -> Option<&'static Known> {
     KNOWN.iter().find(|k| {
         k.then.is_none()
+            && k.vacuum == vacuum
             && k.fault == fault
             && k.kind == kind
             && k.owner == owner
@@ -1147,22 +1196,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 641, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Index, 5, 619, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Engine, 5, 605, (Damaged, CatalogRoot, Opening)),
-        (LostCurrent, Kind::Engine, 5, 614, (Damaged, Counters, Opening)),
-        (LostCurrent, Kind::Engine, 5, 657, (Damaged, CommitTimes, Opening)),
+        (LostCurrent, Kind::Heap, 5, 640, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Index, 5, 620, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Engine, 5, 606, (Damaged, CatalogRoot, Opening)),
+        (LostCurrent, Kind::Engine, 5, 615, (Damaged, Counters, Opening)),
+        (LostCurrent, Kind::Engine, 5, 608, (Damaged, CommitTimes, Opening)),
         (LostCurrent, Kind::CommitLog, 1001, 639, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 658, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 660, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 660, (Unarmed, LsnMap, Opening)),
-        (LostCurrent, Kind::Bitmap, 5, 648, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 655, (Damaged, MarksPage, Opening)),
+        (LostCurrent, Kind::CommitLog, 5, 657, (Settled, CommitLog, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 659, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 659, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::Bitmap, 5, 647, (Damaged, Bitmap, Opening)),
+        (LostCurrent, Kind::Marks, 5, 654, (Damaged, MarksPage, Opening)),
         (LostCurrent, Kind::Heap, 1001, 641, (Damaged, Relation, Running)),
         (Recycled, Kind::Heap, 1001, 624, (Damaged, Relation, Running)),
         (Flipped, Kind::Heap, 3, 620, (Damaged, Relation, Opening)),
-        (Flipped, Kind::CommitLog, 5, 608, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 660, (Unread, LsnMap, Opening)),
+        (Flipped, Kind::CommitLog, 5, 609, (Damaged, CommitLog, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 659, (Unread, LsnMap, Opening)),
     ]
 };
 
@@ -1348,7 +1397,7 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
                 "concurrent {fault:?} {:?} {:?}: {}; seed {} at {}: {:?}; {}\n",
                 f.kind, v.consumer, v.what, f.seed, f.at, f.ops, v.detail
             );
-            if known(fault, f.kind, f.owner, v.consumer, &v.what).is_none() {
+            if known(true, fault, f.kind, f.owner, v.consumer, &v.what).is_none() {
                 unknown.push((fault, f.kind, v.consumer, v.what.clone(), f.seed, f.at));
             }
         }
@@ -1578,7 +1627,7 @@ fn pairs(seconds: &[Second]) -> String {
                 let gated = pinned
                     || cells
                         .iter()
-                        .any(|(f, k, o)| known(*f, *k, *o, v.consumer, &v.what).is_some());
+                        .any(|(f, k, o)| known(false, *f, *k, *o, v.consumer, &v.what).is_some());
                 if !gated {
                     found.push((seed, first, two, v));
                 }
@@ -1653,7 +1702,7 @@ enum Shows {
 
 /// The pairs the search must still reach: a lost write of the settings heap beside a damage list
 /// page unreadable for good, which opens for verify; a lost write of a status page whose
-/// settle's rewrite the crash after the tear of an engine page at 679 tears; and a lost write of a
+/// settle's rewrite the crash after the tear of an engine page at 676 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
@@ -1668,9 +1717,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         6,
-        (677, Kind::CommitLog),
+        (675, Kind::CommitLog),
         Point {
-            at: 679,
+            at: 676,
             injection: Injection::Torn,
         },
         Kind::Engine,
@@ -1678,9 +1727,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         3,
-        (710, Kind::CommitLog),
+        (721, Kind::CommitLog),
         Point {
-            at: 711,
+            at: 722,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::LsnMap,
@@ -1788,7 +1837,7 @@ fn a_lost_write_beside_a_crash_in_a_fold_keeps_every_record_and_mark() {
 
 /// Returns why the case `k` pins no longer shows `k`, or `None` when it does.
 fn unpinned(k: &Known) -> Option<String> {
-    let plan = plans::plan(k.seed, false);
+    let plan = plans::plan(k.seed, k.vacuum);
     let writes = plan.writes.len();
     let then = k.then.map(|(t, _)| t);
     if k.at >= writes {
@@ -1836,7 +1885,7 @@ fn shows(k: &Known, plan: &case::Plan, at: usize, then: Option<Point>) -> bool {
 fn nearest(k: &Known) -> Option<(u64, usize, Option<usize>)> {
     let steered = generate::STEERED..generate::STEERED + 60;
     for seed in std::iter::once(k.seed).chain(1..=60).chain(steered) {
-        let plan = plans::plan(seed, false);
+        let plan = plans::plan(seed, k.vacuum);
         let writes = plan.writes.len();
         let mut ats: Vec<usize> = (0..writes)
             .filter(|&at| plan.kind(at) == Some(k.kind))

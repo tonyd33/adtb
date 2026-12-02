@@ -31,10 +31,12 @@ migrate
 query rowsort
   from r in catalog::relations, i in catalog::indexes
     where r.name == "ts" and i.relation == r.id and i.dropped == None
-    select { id: i.id, clause: i.clause }
+    select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (b) in E", id: indexes.key(1027) }
-{ clause: "key id", id: indexes.key(1026) }
+{ clause: "index (b) in S", id: indexes.key(1027), over: ["E"] }
+{ clause: "key id", id: indexes.key(1026), over: ["A", "E"] }
 
 migrate
   module ts
@@ -44,7 +46,9 @@ migrate
 query rowsort
   from r in catalog::relations, i in catalog::indexes
     where r.name == "ts" and i.relation == r.id and i.dropped == None
-    select { id: i.id, clause: i.clause }
+    select { id: i.id, clause: i.clause,
+      over: from x in catalog::index_ctors, c in catalog::constructors
+      where x.index == i.id and x.ctor == c.id select c.name }
 ----
-{ clause: "index (b) in (E | F)", id: indexes.key(1027) }
-{ clause: "key id", id: indexes.key(1026) }
+{ clause: "index (b) in S", id: indexes.key(1027), over: ["E", "F"] }
+{ clause: "key id", id: indexes.key(1026), over: ["A", "E", "F"] }

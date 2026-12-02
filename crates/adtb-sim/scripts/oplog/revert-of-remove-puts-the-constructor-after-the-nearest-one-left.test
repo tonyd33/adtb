@@ -24,7 +24,7 @@ migrate
   revert 0002
 
 query rowsort
-  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "U"
+  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "U" and c.dropped == None
     select { name: c.name, position: c.position }
 ----
 { name: "P", position: 1 }
@@ -45,7 +45,7 @@ migrate
   revert 0004
 
 query rowsort
-  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "T"
+  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "T" and c.dropped == None
     select { name: c.name, position: c.position }
 ----
 { name: "A", position: 1 }
@@ -65,7 +65,7 @@ migrate
   revert 0005
 
 query rowsort
-  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "T"
+  from c in catalog::constructors, t in catalog::types where c.sum == t.id and t.name == "T" and c.dropped == None
     select { name: c.name, position: c.position }
 ----
 { name: "B", position: 1 }
