@@ -4,7 +4,8 @@ use adtb_lang::ids::engine_ctor as k;
 
 use super::Rot;
 use super::codec::{
-    Ctor, Decode, Field, Fields, Payload, Relation, Row, Sum, field, nullary, relation, sum,
+    Ctor, Decode, Field, Fields, Payload, Relation, Row, Sum, ctor_fields, field, nullary,
+    relation, sum,
 };
 use super::ids::CatCtorId;
 
@@ -54,8 +55,14 @@ const fn type_head(fields: Fields) -> TypeHead {
     }
 }
 
-const TYPE_SUM: Fields = &["id", "module", "name", "params", "dropped", "ordered"];
-const TYPE_NEWTYPE: Fields = &["id", "module", "name", "params", "dropped", "over"];
+const TYPE_SUM: Fields = ctor_fields(
+    k::TYPE_SUM,
+    &["id", "module", "name", "params", "dropped", "ordered"],
+);
+const TYPE_NEWTYPE: Fields = ctor_fields(
+    k::TYPE_NEWTYPE,
+    &["id", "module", "name", "params", "dropped", "over"],
+);
 pub(crate) const TYPE_SUM_HEAD: TypeHead = type_head(TYPE_SUM);
 pub(crate) const TYPE_NEWTYPE_HEAD: TypeHead = type_head(TYPE_NEWTYPE);
 pub(crate) const TYPE_ORDERED: Field = field(TYPE_SUM, "ordered");
@@ -97,18 +104,21 @@ impl Relation for relation::Types {
 impl Decode for TypeRow {
     type Relation = relation::Types;
     const CTORS: &'static [Ctor<TypeRow>] = &[
-        Ctor::new(k::TYPE_SUM, TYPE_SUM, |r| {
+        Ctor::new(TYPE_SUM, |r| {
             let ordered = r.flag(TYPE_ORDERED)?;
             type_row(r, TYPE_SUM_HEAD, TypeKind::Sum { ordered })
         }),
-        Ctor::new(k::TYPE_NEWTYPE, TYPE_NEWTYPE, |r| {
+        Ctor::new(TYPE_NEWTYPE, |r| {
             let over = r.text(TYPE_OVER)?.to_owned();
             type_row(r, TYPE_NEWTYPE_HEAD, TypeKind::Newtype { over })
         }),
     ];
 }
 
-const CONSTRUCTOR: Fields = &["id", "sum", "name", "position", "dropped"];
+const CONSTRUCTOR: Fields = ctor_fields(
+    k::CONSTRUCTOR,
+    &["id", "sum", "name", "position", "dropped"],
+);
 pub(crate) const CONSTRUCTOR_ID: Field = field(CONSTRUCTOR, "id");
 pub(crate) const CONSTRUCTOR_SUM: Field = field(CONSTRUCTOR, "sum");
 pub(crate) const CONSTRUCTOR_NAME: Field = field(CONSTRUCTOR, "name");
@@ -131,7 +141,7 @@ impl Relation for relation::Constructors {
 
 impl Decode for ConstructorRow {
     type Relation = relation::Constructors;
-    const CTORS: &'static [Ctor<ConstructorRow>] = &[Ctor::new(k::CONSTRUCTOR, CONSTRUCTOR, |r| {
+    const CTORS: &'static [Ctor<ConstructorRow>] = &[Ctor::new(CONSTRUCTOR, |r| {
         Ok(ConstructorRow {
             id: r.int(CONSTRUCTOR_ID)?,
             sum: r.int(CONSTRUCTOR_SUM)?,
@@ -148,7 +158,7 @@ const STAGES: &[Payload] = &[
     nullary(k::STAGE_DEPRECATED),
 ];
 
-const CTOR_STATE: Fields = &["relation", "ctor", "stage"];
+const CTOR_STATE: Fields = ctor_fields(k::CTOR_STATE, &["relation", "ctor", "stage"]);
 pub(crate) const CTOR_STATE_RELATION: Field = field(CTOR_STATE, "relation");
 pub(crate) const CTOR_STATE_CTOR: Field = field(CTOR_STATE, "ctor");
 pub(crate) const CTOR_STATE_STAGE: Sum = sum(field(CTOR_STATE, "stage"), STAGES);
@@ -167,7 +177,7 @@ impl Relation for relation::CtorStates {
 
 impl Decode for CtorStateRow {
     type Relation = relation::CtorStates;
-    const CTORS: &'static [Ctor<CtorStateRow>] = &[Ctor::new(k::CTOR_STATE, CTOR_STATE, |r| {
+    const CTORS: &'static [Ctor<CtorStateRow>] = &[Ctor::new(CTOR_STATE, |r| {
         Ok(CtorStateRow {
             relation: r.int(CTOR_STATE_RELATION)?,
             ctor: r.int(CTOR_STATE_CTOR)?,
@@ -177,7 +187,7 @@ impl Decode for CtorStateRow {
     .with_sums(&[CTOR_STATE_STAGE])];
 }
 
-const VALUE_STATE: Fields = &["ctor", "stage"];
+const VALUE_STATE: Fields = ctor_fields(k::VALUE_STATE, &["ctor", "stage"]);
 pub(crate) const VALUE_STATE_CTOR: Field = field(VALUE_STATE, "ctor");
 pub(crate) const VALUE_STATE_STAGE: Sum = sum(field(VALUE_STATE, "stage"), STAGES);
 
@@ -194,7 +204,7 @@ impl Relation for relation::ValueStates {
 
 impl Decode for ValueStateRow {
     type Relation = relation::ValueStates;
-    const CTORS: &'static [Ctor<ValueStateRow>] = &[Ctor::new(k::VALUE_STATE, VALUE_STATE, |r| {
+    const CTORS: &'static [Ctor<ValueStateRow>] = &[Ctor::new(VALUE_STATE, |r| {
         Ok(ValueStateRow {
             ctor: r.int(VALUE_STATE_CTOR)?,
             stage: r.ctor(VALUE_STATE_STAGE)?.0,
@@ -245,8 +255,14 @@ const fn field_head(fields: Fields) -> FieldHead {
     }
 }
 
-const FIELD_HEADER: Fields = &["id", "name", "field_type", "position", "dropped", "sum"];
-const FIELD_PAYLOAD: Fields = &["id", "name", "field_type", "position", "dropped", "ctor"];
+const FIELD_HEADER: Fields = ctor_fields(
+    k::FIELD_HEADER,
+    &["id", "name", "field_type", "position", "dropped", "sum"],
+);
+const FIELD_PAYLOAD: Fields = ctor_fields(
+    k::FIELD_PAYLOAD,
+    &["id", "name", "field_type", "position", "dropped", "ctor"],
+);
 pub(crate) const FIELD_HEADER_HEAD: FieldHead = field_head(FIELD_HEADER);
 pub(crate) const FIELD_PAYLOAD_HEAD: FieldHead = field_head(FIELD_PAYLOAD);
 pub(crate) const FIELD_SUM: Field = field(FIELD_HEADER, "sum");
@@ -288,18 +304,21 @@ impl Relation for relation::Fields {
 impl Decode for FieldRow {
     type Relation = relation::Fields;
     const CTORS: &'static [Ctor<FieldRow>] = &[
-        Ctor::new(k::FIELD_HEADER, FIELD_HEADER, |r| {
+        Ctor::new(FIELD_HEADER, |r| {
             let sum = r.int(FIELD_SUM)?;
             field_row(r, FIELD_HEADER_HEAD, FieldHolder::Header { sum })
         }),
-        Ctor::new(k::FIELD_PAYLOAD, FIELD_PAYLOAD, |r| {
+        Ctor::new(FIELD_PAYLOAD, |r| {
             let ctor = r.int(FIELD_CTOR)?;
             field_row(r, FIELD_PAYLOAD_HEAD, FieldHolder::Payload { ctor })
         }),
     ];
 }
 
-const RELATION: Fields = &["id", "module", "name", "sum", "kind", "dropped"];
+const RELATION: Fields = ctor_fields(
+    k::RELATION,
+    &["id", "module", "name", "sum", "kind", "dropped"],
+);
 pub(crate) const RELATION_ID: Field = field(RELATION, "id");
 pub(crate) const RELATION_MODULE: Field = field(RELATION, "module");
 pub(crate) const RELATION_NAME: Field = field(RELATION, "name");
@@ -332,7 +351,7 @@ impl Relation for relation::Relations {
 
 impl Decode for RelationRow {
     type Relation = relation::Relations;
-    const CTORS: &'static [Ctor<RelationRow>] = &[Ctor::new(k::RELATION, RELATION, |r| {
+    const CTORS: &'static [Ctor<RelationRow>] = &[Ctor::new(RELATION, |r| {
         Ok(RelationRow {
             id: r.int(RELATION_ID)?,
             module: r.text(RELATION_MODULE)?.to_owned(),
@@ -345,7 +364,7 @@ impl Decode for RelationRow {
     .with_sums(&[RELATION_KIND])];
 }
 
-const NAMED_SET: Fields = &["id", "relation", "name", "dropped"];
+const NAMED_SET: Fields = ctor_fields(k::NAMED_SET, &["id", "relation", "name", "dropped"]);
 pub(crate) const NAMED_SET_ID: Field = field(NAMED_SET, "id");
 pub(crate) const NAMED_SET_RELATION: Field = field(NAMED_SET, "relation");
 pub(crate) const NAMED_SET_NAME: Field = field(NAMED_SET, "name");
@@ -366,7 +385,7 @@ impl Relation for relation::NamedSets {
 
 impl Decode for NamedSetRow {
     type Relation = relation::NamedSets;
-    const CTORS: &'static [Ctor<NamedSetRow>] = &[Ctor::new(k::NAMED_SET, NAMED_SET, |r| {
+    const CTORS: &'static [Ctor<NamedSetRow>] = &[Ctor::new(NAMED_SET, |r| {
         Ok(NamedSetRow {
             id: r.int(NAMED_SET_ID)?,
             relation: r.int(NAMED_SET_RELATION)?,
@@ -376,7 +395,7 @@ impl Decode for NamedSetRow {
     })];
 }
 
-const SET_MEMBER: Fields = &["set", "ctor"];
+const SET_MEMBER: Fields = ctor_fields(k::SET_MEMBER, &["set", "ctor"]);
 pub(crate) const SET_MEMBER_SET: Field = field(SET_MEMBER, "set");
 pub(crate) const SET_MEMBER_CTOR: Field = field(SET_MEMBER, "ctor");
 
@@ -393,7 +412,7 @@ impl Relation for relation::SetMembers {
 
 impl Decode for SetMemberRow {
     type Relation = relation::SetMembers;
-    const CTORS: &'static [Ctor<SetMemberRow>] = &[Ctor::new(k::SET_MEMBER, SET_MEMBER, |r| {
+    const CTORS: &'static [Ctor<SetMemberRow>] = &[Ctor::new(SET_MEMBER, |r| {
         Ok(SetMemberRow {
             set: r.int(SET_MEMBER_SET)?,
             ctor: r.int(SET_MEMBER_CTOR)?,
@@ -401,7 +420,7 @@ impl Decode for SetMemberRow {
     })];
 }
 
-const INDEX: Fields = &["id", "relation", "kind", "clause", "dropped"];
+const INDEX: Fields = ctor_fields(k::INDEX, &["id", "relation", "kind", "clause", "dropped"]);
 pub(crate) const INDEX_ID: Field = field(INDEX, "id");
 pub(crate) const INDEX_RELATION: Field = field(INDEX, "relation");
 pub(crate) const INDEX_KIND: Sum = sum(
@@ -433,7 +452,7 @@ impl Relation for relation::Indexes {
 
 impl Decode for IndexRow {
     type Relation = relation::Indexes;
-    const CTORS: &'static [Ctor<IndexRow>] = &[Ctor::new(k::INDEX, INDEX, |r| {
+    const CTORS: &'static [Ctor<IndexRow>] = &[Ctor::new(INDEX, |r| {
         Ok(IndexRow {
             id: r.int(INDEX_ID)?,
             relation: r.int(INDEX_RELATION)?,
@@ -445,7 +464,7 @@ impl Decode for IndexRow {
     .with_sums(&[INDEX_KIND])];
 }
 
-const INDEX_CTOR: Fields = &["index", "ctor"];
+const INDEX_CTOR: Fields = ctor_fields(k::INDEX_CTOR, &["index", "ctor"]);
 pub(crate) const INDEX_CTOR_INDEX: Field = field(INDEX_CTOR, "index");
 pub(crate) const INDEX_CTOR_CTOR: Field = field(INDEX_CTOR, "ctor");
 
@@ -462,7 +481,7 @@ impl Relation for relation::IndexCtors {
 
 impl Decode for IndexCtorRow {
     type Relation = relation::IndexCtors;
-    const CTORS: &'static [Ctor<IndexCtorRow>] = &[Ctor::new(k::INDEX_CTOR, INDEX_CTOR, |r| {
+    const CTORS: &'static [Ctor<IndexCtorRow>] = &[Ctor::new(INDEX_CTOR, |r| {
         Ok(IndexCtorRow {
             index: r.int(INDEX_CTOR_INDEX)?,
             ctor: r.int(INDEX_CTOR_CTOR)?,
@@ -470,7 +489,7 @@ impl Decode for IndexCtorRow {
     })];
 }
 
-const CONSTRAINT: Fields = &["id", "module", "name", "text", "dropped"];
+const CONSTRAINT: Fields = ctor_fields(k::CONSTRAINT, &["id", "module", "name", "text", "dropped"]);
 pub(crate) const CONSTRAINT_ID: Field = field(CONSTRAINT, "id");
 pub(crate) const CONSTRAINT_MODULE: Field = field(CONSTRAINT, "module");
 pub(crate) const CONSTRAINT_NAME: Field = field(CONSTRAINT, "name");
@@ -493,7 +512,7 @@ impl Relation for relation::Constraints {
 
 impl Decode for ConstraintRow {
     type Relation = relation::Constraints;
-    const CTORS: &'static [Ctor<ConstraintRow>] = &[Ctor::new(k::CONSTRAINT, CONSTRAINT, |r| {
+    const CTORS: &'static [Ctor<ConstraintRow>] = &[Ctor::new(CONSTRAINT, |r| {
         Ok(ConstraintRow {
             id: r.int(CONSTRAINT_ID)?,
             module: r.text(CONSTRAINT_MODULE)?.to_owned(),
@@ -558,48 +577,60 @@ const fn function_head(fields: Fields) -> FunctionHead {
     }
 }
 
-const LANGUAGE: Fields = &[
-    "id",
-    "module",
-    "name",
-    "signature",
-    "deterministic",
-    "hash",
-    "dropped",
-    "body",
-];
-const WASM: Fields = &[
-    "id",
-    "module",
-    "name",
-    "signature",
-    "deterministic",
-    "hash",
-    "dropped",
-    "code",
-    "export",
-];
-const HOST: Fields = &[
-    "id",
-    "module",
-    "name",
-    "signature",
-    "deterministic",
-    "hash",
-    "dropped",
-    "symbol",
-    "version",
-];
-const AGGREGATE: Fields = &[
-    "id",
-    "module",
-    "name",
-    "signature",
-    "deterministic",
-    "hash",
-    "dropped",
-    "body",
-];
+const LANGUAGE: Fields = ctor_fields(
+    k::FUNCTION_LANGUAGE,
+    &[
+        "id",
+        "module",
+        "name",
+        "signature",
+        "deterministic",
+        "hash",
+        "dropped",
+        "body",
+    ],
+);
+const WASM: Fields = ctor_fields(
+    k::FUNCTION_WASM,
+    &[
+        "id",
+        "module",
+        "name",
+        "signature",
+        "deterministic",
+        "hash",
+        "dropped",
+        "code",
+        "export",
+    ],
+);
+const HOST: Fields = ctor_fields(
+    k::FUNCTION_HOST,
+    &[
+        "id",
+        "module",
+        "name",
+        "signature",
+        "deterministic",
+        "hash",
+        "dropped",
+        "symbol",
+        "version",
+    ],
+);
+const AGGREGATE: Fields = ctor_fields(
+    k::FUNCTION_AGGREGATE,
+    &[
+        "id",
+        "module",
+        "name",
+        "signature",
+        "deterministic",
+        "hash",
+        "dropped",
+        "body",
+    ],
+);
 pub(crate) const LANGUAGE_HEAD: FunctionHead = function_head(LANGUAGE);
 pub(crate) const WASM_HEAD: FunctionHead = function_head(WASM);
 pub(crate) const HOST_HEAD: FunctionHead = function_head(HOST);
@@ -653,32 +684,32 @@ impl Relation for relation::Functions {
 impl Decode for FunctionRow {
     type Relation = relation::Functions;
     const CTORS: &'static [Ctor<FunctionRow>] = &[
-        Ctor::new(k::FUNCTION_LANGUAGE, LANGUAGE, |r| {
+        Ctor::new(LANGUAGE, |r| {
             let body = r.text(LANGUAGE_BODY)?.to_owned();
             function_row(r, LANGUAGE_HEAD, FunctionCode::Language { body })
         }),
-        Ctor::new(k::FUNCTION_WASM, WASM, |r| {
+        Ctor::new(WASM, |r| {
             let code = FunctionCode::Wasm {
                 code: r.bytes(WASM_CODE)?.to_vec(),
                 export: r.text(WASM_EXPORT)?.to_owned(),
             };
             function_row(r, WASM_HEAD, code)
         }),
-        Ctor::new(k::FUNCTION_HOST, HOST, |r| {
+        Ctor::new(HOST, |r| {
             let code = FunctionCode::Host {
                 symbol: r.text(HOST_SYMBOL)?.to_owned(),
                 version: r.text(HOST_VERSION)?.to_owned(),
             };
             function_row(r, HOST_HEAD, code)
         }),
-        Ctor::new(k::FUNCTION_AGGREGATE, AGGREGATE, |r| {
+        Ctor::new(AGGREGATE, |r| {
             let body = r.text(AGGREGATE_BODY)?.to_owned();
             function_row(r, AGGREGATE_HEAD, FunctionCode::Aggregate { body })
         }),
     ];
 }
 
-const DEFAULT: Fields = &["id", "relation", "field", "text", "dropped"];
+const DEFAULT: Fields = ctor_fields(k::DEFAULT, &["id", "relation", "field", "text", "dropped"]);
 pub(crate) const DEFAULT_ID: Field = field(DEFAULT, "id");
 pub(crate) const DEFAULT_RELATION: Field = field(DEFAULT, "relation");
 pub(crate) const DEFAULT_FIELD: Field = field(DEFAULT, "field");
@@ -701,7 +732,7 @@ impl Relation for relation::Defaults {
 
 impl Decode for DefaultRow {
     type Relation = relation::Defaults;
-    const CTORS: &'static [Ctor<DefaultRow>] = &[Ctor::new(k::DEFAULT, DEFAULT, |r| {
+    const CTORS: &'static [Ctor<DefaultRow>] = &[Ctor::new(DEFAULT, |r| {
         Ok(DefaultRow {
             id: r.int(DEFAULT_ID)?,
             relation: r.int(DEFAULT_RELATION)?,
@@ -712,7 +743,10 @@ impl Decode for DefaultRow {
     })];
 }
 
-const COMPUTED: Fields = &["id", "relation", "name", "field_type", "text", "dropped"];
+const COMPUTED: Fields = ctor_fields(
+    k::COMPUTED,
+    &["id", "relation", "name", "field_type", "text", "dropped"],
+);
 pub(crate) const COMPUTED_ID: Field = field(COMPUTED, "id");
 pub(crate) const COMPUTED_RELATION: Field = field(COMPUTED, "relation");
 pub(crate) const COMPUTED_NAME: Field = field(COMPUTED, "name");
@@ -737,7 +771,7 @@ impl Relation for relation::Computed {
 
 impl Decode for ComputedRow {
     type Relation = relation::Computed;
-    const CTORS: &'static [Ctor<ComputedRow>] = &[Ctor::new(k::COMPUTED, COMPUTED, |r| {
+    const CTORS: &'static [Ctor<ComputedRow>] = &[Ctor::new(COMPUTED, |r| {
         Ok(ComputedRow {
             id: r.int(COMPUTED_ID)?,
             relation: r.int(COMPUTED_RELATION)?,

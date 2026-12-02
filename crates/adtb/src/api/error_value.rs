@@ -6,7 +6,7 @@ use adtb_lang::ids::{CatCtorId, engine_ctor as k};
 use adtb_lang::schema::{Prelude, Schema, TypeDefKind};
 use adtb_lang::types::{Base, Ty, TypeId};
 
-use crate::catalog::codec::{Field, Fields, Listed, field, listed};
+use crate::catalog::codec::{Field, Fields, Listed, ctor_fields, field, listed};
 use crate::exec::Val;
 
 use super::cause::Broken;
@@ -24,85 +24,85 @@ pub(super) enum NoValue {
 
 /// The fields of each constructor of the prelude sums of errors, call origins and call outcomes,
 /// in the order its encoder gives them.
-const SHAPES: &[(CatCtorId, Fields)] = &[
-    (k::ERROR_RETRY, &["reason"]),
-    (k::ERROR_REJECTED, &["reason"]),
-    (k::ERROR_FATAL, &["reason"]),
-    (k::RETRY_SERIALIZATION, &["txn", "on"]),
-    (k::RETRY_SAFE_POINT_TIMEOUT, &["waited"]),
-    (k::RETRY_OVERLOADED, &["retry_after"]),
-    (k::RETRY_STREAM_IDLE, &["limit"]),
-    (k::RETRY_FILE_CHANGED, &["path"]),
-    (k::RETRY_REPLAY_CONFLICT, &["waited"]),
-    (k::REJECT_VIOLATED, &["constraint", "report", "redacted"]),
-    (k::REJECT_KEY_VIOLATION, &["relation", "key"]),
-    (k::REJECT_KEY_CHANGED, &["relation"]),
-    (k::REJECT_NOT_OPEN, &["ctor", "stage"]),
-    (k::REJECT_USER_ERROR, &["message"]),
-    (k::REJECT_FAULTED, &["fault"]),
-    (k::REJECT_DENIED, &["detail"]),
-    (k::REJECT_INVALID, &["detail"]),
-    (k::REJECT_SCHEMA_REFUSED, &["operator", "detail"]),
-    (k::REJECT_UNTRANSLATABLE, &["query", "detail"]),
-    (k::REJECT_BAD_INPUT, &["source", "line", "detail"]),
-    (k::REJECT_SCHEMA_MISMATCH, &["detail"]),
-    (k::REJECT_STATEMENT_LIMIT, &["limit"]),
-    (k::REJECT_TRANSACTION_EXPIRED, &["limit", "idle"]),
-    (k::REJECT_TOO_OLD, &["oldest"]),
-    (k::REJECT_HISTORY_UNAVAILABLE, &["oldest"]),
-    (k::REJECT_POSITION_NOT_ON_HISTORY, &["position"]),
-    (k::REJECT_RESTORE_POINT_UNAVAILABLE, &["oldest", "newest"]),
-    (
+const SHAPES: &[Fields] = &[
+    ctor_fields(k::ERROR_RETRY, &["reason"]),
+    ctor_fields(k::ERROR_REJECTED, &["reason"]),
+    ctor_fields(k::ERROR_FATAL, &["reason"]),
+    ctor_fields(k::RETRY_SERIALIZATION, &["txn", "on"]),
+    ctor_fields(k::RETRY_SAFE_POINT_TIMEOUT, &["waited"]),
+    ctor_fields(k::RETRY_OVERLOADED, &["retry_after"]),
+    ctor_fields(k::RETRY_STREAM_IDLE, &["limit"]),
+    ctor_fields(k::RETRY_FILE_CHANGED, &["path"]),
+    ctor_fields(k::RETRY_REPLAY_CONFLICT, &["waited"]),
+    ctor_fields(k::REJECT_VIOLATED, &["constraint", "report", "redacted"]),
+    ctor_fields(k::REJECT_KEY_VIOLATION, &["relation", "key"]),
+    ctor_fields(k::REJECT_KEY_CHANGED, &["relation"]),
+    ctor_fields(k::REJECT_NOT_OPEN, &["ctor", "stage"]),
+    ctor_fields(k::REJECT_USER_ERROR, &["message"]),
+    ctor_fields(k::REJECT_FAULTED, &["fault"]),
+    ctor_fields(k::REJECT_DENIED, &["detail"]),
+    ctor_fields(k::REJECT_INVALID, &["detail"]),
+    ctor_fields(k::REJECT_SCHEMA_REFUSED, &["operator", "detail"]),
+    ctor_fields(k::REJECT_UNTRANSLATABLE, &["query", "detail"]),
+    ctor_fields(k::REJECT_BAD_INPUT, &["source", "line", "detail"]),
+    ctor_fields(k::REJECT_SCHEMA_MISMATCH, &["detail"]),
+    ctor_fields(k::REJECT_STATEMENT_LIMIT, &["limit"]),
+    ctor_fields(k::REJECT_TRANSACTION_EXPIRED, &["limit", "idle"]),
+    ctor_fields(k::REJECT_TOO_OLD, &["oldest"]),
+    ctor_fields(k::REJECT_HISTORY_UNAVAILABLE, &["oldest"]),
+    ctor_fields(k::REJECT_POSITION_NOT_ON_HISTORY, &["position"]),
+    ctor_fields(k::REJECT_RESTORE_POINT_UNAVAILABLE, &["oldest", "newest"]),
+    ctor_fields(
         k::REJECT_ROW_TOO_LARGE,
         &["relation", "ctor", "size", "limit"],
     ),
-    (
+    ctor_fields(
         k::REJECT_KEY_TOO_LARGE,
         &["relation", "ctor", "index", "size", "limit"],
     ),
-    (k::REJECT_UNKNOWN_BUNDLE, &["bundle"]),
-    (k::REJECT_VERSION_MISMATCH, &["bundle", "version"]),
-    (k::REJECT_CATALOG_MISMATCH, &["bundle", "catalog"]),
-    (k::REJECT_RETIRED, &["bundle"]),
-    (k::REJECT_BUNDLE_EXPIRED, &["bundle", "query"]),
-    (k::REJECT_BUNDLE_STALE, &["bundle", "ctor"]),
-    (k::REJECT_BUNDLE_SUPERSEDED, &["bundle"]),
-    (k::REJECT_DOWNGRADE_REFUSED, &["cause"]),
-    (k::REJECT_WRONG_VERSION, &["version"]),
-    (k::REJECT_READ_ONLY_REPLICA, &["primary"]),
-    (k::REJECT_UNSUPPORTED_PROTOCOL, &["min", "max"]),
-    (k::REJECT_UNKNOWN_DATABASE, &["database"]),
-    (k::REJECT_UNKNOWN_EDITION, &["edition"]),
-    (k::REJECT_DUMP_DAMAGED, &["part"]),
-    (k::REJECT_BACKUP_DAMAGED, &["part"]),
-    (k::REJECT_INTERNAL, &["what"]),
-    (k::LIMIT_TIME, &["after"]),
-    (k::LIMIT_MEMORY, &["bytes"]),
-    (k::LIMIT_ROUNDS, &["rounds"]),
-    (k::FATAL_MALFORMED, &["detail"]),
-    (k::FATAL_QUARANTINED, &["what"]),
-    (k::FATAL_MISSING_FUNCTION, &["function"]),
-    (k::FATAL_STORAGE, &["detail"]),
-    (k::POSITION, &["epoch", "lsn"]),
-    (k::ORIGIN_REGISTERED, &["bundle", "query"]),
-    (k::ORIGIN_FUNCTION, &["name"]),
-    (k::ORIGIN_AD_HOC, &["text"]),
-    (k::OUTCOME_FAILED, &["error"]),
-    (k::RETRY_FENCED, &[]),
-    (k::REJECT_CANCELLED, &[]),
-    (k::REJECT_TERMINATED, &[]),
-    (k::REJECT_DEADLINE_EXCEEDED, &[]),
-    (k::REJECT_TRANSACTION_BUSY, &[]),
-    (k::REJECT_MIXED_VERSIONS, &[]),
-    (k::REJECT_UNKNOWN_QUERY, &[]),
-    (k::REJECT_UNKNOWN_TRANSACTION, &[]),
-    (k::REJECT_REQUEST_EXPIRED, &[]),
-    (k::REJECT_REQUEST_REUSED, &[]),
-    (k::REJECT_AUTH_FAILED, &[]),
-    (k::REJECT_EDITION_LOCKED, &[]),
-    (k::REJECT_MIGRATION_IN_PROGRESS, &[]),
-    (k::REJECT_CLOSED, &[]),
-    (k::OUTCOME_SUCCEEDED, &[]),
+    ctor_fields(k::REJECT_UNKNOWN_BUNDLE, &["bundle"]),
+    ctor_fields(k::REJECT_VERSION_MISMATCH, &["bundle", "version"]),
+    ctor_fields(k::REJECT_CATALOG_MISMATCH, &["bundle", "catalog"]),
+    ctor_fields(k::REJECT_RETIRED, &["bundle"]),
+    ctor_fields(k::REJECT_BUNDLE_EXPIRED, &["bundle", "query"]),
+    ctor_fields(k::REJECT_BUNDLE_STALE, &["bundle", "ctor"]),
+    ctor_fields(k::REJECT_BUNDLE_SUPERSEDED, &["bundle"]),
+    ctor_fields(k::REJECT_DOWNGRADE_REFUSED, &["cause"]),
+    ctor_fields(k::REJECT_WRONG_VERSION, &["version"]),
+    ctor_fields(k::REJECT_READ_ONLY_REPLICA, &["primary"]),
+    ctor_fields(k::REJECT_UNSUPPORTED_PROTOCOL, &["min", "max"]),
+    ctor_fields(k::REJECT_UNKNOWN_DATABASE, &["database"]),
+    ctor_fields(k::REJECT_UNKNOWN_EDITION, &["edition"]),
+    ctor_fields(k::REJECT_DUMP_DAMAGED, &["part"]),
+    ctor_fields(k::REJECT_BACKUP_DAMAGED, &["part"]),
+    ctor_fields(k::REJECT_INTERNAL, &["what"]),
+    ctor_fields(k::LIMIT_TIME, &["after"]),
+    ctor_fields(k::LIMIT_MEMORY, &["bytes"]),
+    ctor_fields(k::LIMIT_ROUNDS, &["rounds"]),
+    ctor_fields(k::FATAL_MALFORMED, &["detail"]),
+    ctor_fields(k::FATAL_QUARANTINED, &["what"]),
+    ctor_fields(k::FATAL_MISSING_FUNCTION, &["function"]),
+    ctor_fields(k::FATAL_STORAGE, &["detail"]),
+    ctor_fields(k::POSITION, &["epoch", "lsn"]),
+    ctor_fields(k::ORIGIN_REGISTERED, &["bundle", "query"]),
+    ctor_fields(k::ORIGIN_FUNCTION, &["name"]),
+    ctor_fields(k::ORIGIN_AD_HOC, &["text"]),
+    ctor_fields(k::OUTCOME_FAILED, &["error"]),
+    ctor_fields(k::RETRY_FENCED, &[]),
+    ctor_fields(k::REJECT_CANCELLED, &[]),
+    ctor_fields(k::REJECT_TERMINATED, &[]),
+    ctor_fields(k::REJECT_DEADLINE_EXCEEDED, &[]),
+    ctor_fields(k::REJECT_TRANSACTION_BUSY, &[]),
+    ctor_fields(k::REJECT_MIXED_VERSIONS, &[]),
+    ctor_fields(k::REJECT_UNKNOWN_QUERY, &[]),
+    ctor_fields(k::REJECT_UNKNOWN_TRANSACTION, &[]),
+    ctor_fields(k::REJECT_REQUEST_EXPIRED, &[]),
+    ctor_fields(k::REJECT_REQUEST_REUSED, &[]),
+    ctor_fields(k::REJECT_AUTH_FAILED, &[]),
+    ctor_fields(k::REJECT_EDITION_LOCKED, &[]),
+    ctor_fields(k::REJECT_MIGRATION_IN_PROGRESS, &[]),
+    ctor_fields(k::REJECT_CLOSED, &[]),
+    ctor_fields(k::OUTCOME_SUCCEEDED, &[]),
 ];
 
 /// Returns the fields [`SHAPES`] lists for constructor `id`. Fails to compile in a constant when
@@ -110,8 +110,8 @@ const SHAPES: &[(CatCtorId, Fields)] = &[
 const fn shape(id: CatCtorId) -> Fields {
     let mut at = 0;
     while at < SHAPES.len() {
-        if SHAPES[at].0.raw() == id.raw() {
-            return SHAPES[at].1;
+        if SHAPES[at].ctor().raw() == id.raw() {
+            return SHAPES[at];
         }
         at += 1;
     }
@@ -159,7 +159,8 @@ impl Sums {
         );
         let mut ctors = BTreeMap::new();
         let mut listed: BTreeMap<TypeId, usize> = BTreeMap::new();
-        for &(id, fields) in SHAPES {
+        for &fields in SHAPES {
+            let id = fields.ctor();
             let c = schema
                 .ids()
                 .ctor_of(id)

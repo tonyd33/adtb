@@ -20,7 +20,7 @@ use super::{Broken, Error, Rot};
 
 mod encode;
 
-pub(crate) use encode::{field, listed, payload};
+pub(crate) use encode::{ctor_fields, field, listed, payload};
 
 #[cfg(test)]
 mod tests;
@@ -28,8 +28,23 @@ mod tests;
 #[cfg(test)]
 pub(crate) mod testing;
 
-/// The names of all the fields of one constructor, the header's included.
-pub(crate) type Fields = &'static [&'static str];
+/// The names of all the fields of one constructor, the header's included, with its fixed id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fields {
+    ctor: CatCtorId,
+    names: &'static [&'static str],
+}
+
+impl Fields {
+    /// Returns the fixed id of the constructor these are the fields of.
+    pub(crate) const fn ctor(self) -> CatCtorId {
+        self.ctor
+    }
+
+    pub(crate) const fn names(self) -> &'static [&'static str] {
+        self.names
+    }
+}
 
 /// One field of a constructor's [`Fields`].
 #[derive(Clone, Copy, Debug)]
@@ -40,13 +55,17 @@ pub(crate) struct Field {
 
 impl Field {
     /// Returns the fields this is one of.
-    pub(crate) fn fields(self) -> Fields {
+    pub(crate) const fn fields(self) -> Fields {
         self.fields
     }
 
     /// Returns the position of this field among [`Field::fields`].
     pub(crate) fn at(self) -> usize {
         self.at
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        self.fields.names[self.at]
     }
 }
 
@@ -91,12 +110,15 @@ pub(crate) enum Kind {
 /// A constructor of a sum: its fixed id, the names of its fields and what each holds.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Payload {
-    id: CatCtorId,
     fields: Fields,
     kinds: &'static [Kind],
 }
 
 impl Payload {
+    pub(crate) const fn id(self) -> CatCtorId {
+        self.fields.ctor
+    }
+
     pub(crate) const fn fields(self) -> Fields {
         self.fields
     }
@@ -105,8 +127,7 @@ impl Payload {
 /// Returns constructor `id` of no fields.
 pub(crate) const fn nullary(id: CatCtorId) -> Payload {
     Payload {
-        id,
-        fields: &[],
+        fields: ctor_fields(id, &[]),
         kinds: &[],
     }
 }
@@ -162,7 +183,7 @@ impl Table {
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Nested::Ctor {
-            id: variant.payload.id,
+            id: variant.payload.id(),
             fields: variant.payload.fields,
             values,
         })
@@ -183,24 +204,22 @@ pub(crate) const fn sum(field: Field, ctors: &'static [Payload]) -> Sum {
 /// One constructor a codec reads: its fixed id, its fields, the sum fields it reads, and how a
 /// row of it reads.
 pub(crate) struct Ctor<T> {
-    id: CatCtorId,
     fields: Fields,
     sums: &'static [Sum],
     read: fn(&Row<'_>) -> Result<T, Rot>,
 }
 
 impl<T> Ctor<T> {
-    pub(crate) const fn new(
-        id: CatCtorId,
-        fields: Fields,
-        read: fn(&Row<'_>) -> Result<T, Rot>,
-    ) -> Self {
+    pub(crate) const fn new(fields: Fields, read: fn(&Row<'_>) -> Result<T, Rot>) -> Self {
         Ctor {
-            id,
             fields,
             sums: &[],
             read,
         }
+    }
+
+    pub(crate) const fn id(&self) -> CatCtorId {
+        self.fields.ctor
     }
 
     /// Returns this constructor reading the sum fields `sums` by [`Row::ctor`].
@@ -340,7 +359,6 @@ impl<T: Decode> Codec<T> {
         let row = Row {
             relation: &self.name,
             name: &shape.name,
-            ctor: shape.ctor.id,
             fields: shape.ctor.fields,
             positions: &shape.listed.positions,
             sums: &shape.sums,
@@ -442,7 +460,6 @@ fn scalar_fits(s: Scalar, v: &Value) -> bool {
 pub(crate) struct Row<'a> {
     relation: &'a str,
     name: &'a str,
-    ctor: CatCtorId,
     fields: Fields,
     positions: &'a [usize],
     sums: &'a [Option<Table>],
@@ -459,10 +476,11 @@ impl Row<'_> {
     }
 
     fn get(&self, f: Field) -> Result<&Value, Rot> {
-        if f.fields != self.fields {
+        if f.fields.ctor != self.fields.ctor {
             return Err(self.refused(format!(
-                "is read by field `{}` of another constructor",
-                f.fields[f.at]
+                "is read by field `{}` of constructor {}",
+                f.name(),
+                f.fields.ctor
             )));
         }
         Ok(&self.values[self.positions[f.at]])
@@ -470,13 +488,13 @@ impl Row<'_> {
 
     /// Returns the fixed id of the row's constructor.
     pub(crate) fn ctor_id(&self) -> CatCtorId {
-        self.ctor
+        self.fields.ctor
     }
 
     /// Returns the refusal of the value field `f` holds.
     pub(crate) fn bad(&self, f: Field) -> Rot {
         match self.get(f) {
-            Ok(v) => self.refused(format!("holds {} in field `{}`", v, f.fields[f.at])),
+            Ok(v) => self.refused(format!("holds {} in field `{}`", v, f.name())),
             Err(e) => e,
         }
     }
@@ -532,7 +550,7 @@ impl Row<'_> {
             Value::Sum { ctor, fields } => table
                 .0
                 .get(*ctor as usize)
-                .map(|variant| (variant.payload.id, fields.as_slice())),
+                .map(|variant| (variant.payload.id(), fields.as_slice())),
             _ => None,
         })
     }
@@ -547,7 +565,7 @@ impl Row<'_> {
     pub(crate) fn unlisted(&self, s: Sum, id: CatCtorId) -> Rot {
         self.refused(format!(
             "holds constructor {id} in field `{}`, which does not list it",
-            s.field.fields[s.field.at]
+            s.field.name()
         ))
     }
 
@@ -564,11 +582,11 @@ impl Row<'_> {
         self.sums
             .get(s.field.at)
             .and_then(Option::as_ref)
-            .filter(|_| s.field.fields == self.fields)
+            .filter(|_| s.field.fields.ctor == self.fields.ctor)
             .ok_or_else(|| {
                 self.refused(format!(
                     "is read by sum field `{}`, which its constructor does not list",
-                    s.field.fields[s.field.at]
+                    s.field.name()
                 ))
             })
     }
@@ -633,7 +651,7 @@ impl Row<'_> {
     fn out_of_range(&self, f: Field) -> Rot {
         Rot::OutOfRange {
             row: format!("{}.{}", self.relation, self.name),
-            field: f.fields[f.at],
+            field: f.name(),
         }
     }
 
@@ -692,7 +710,7 @@ impl RoleRow {
     }
 }
 
-const ROLE: Fields = &["id", "name", "created"];
+const ROLE: Fields = ctor_fields(k::ROLE, &["id", "name", "created"]);
 pub(crate) const ROLE_ID: Field = field(ROLE, "id");
 pub(crate) const ROLE_NAME: Field = field(ROLE, "name");
 pub(crate) const ROLE_CREATED: Field = field(ROLE, "created");
@@ -703,7 +721,7 @@ impl Relation for relation::Roles {
 
 impl Decode for RoleRow {
     type Relation = relation::Roles;
-    const CTORS: &'static [Ctor<RoleRow>] = &[Ctor::new(k::ROLE, ROLE, |row| {
+    const CTORS: &'static [Ctor<RoleRow>] = &[Ctor::new(ROLE, |row| {
         Ok(RoleRow {
             id: row.int(ROLE_ID)?,
             name: row.text(ROLE_NAME)?.to_owned(),
@@ -857,16 +875,19 @@ impl RoleGrant {
     }
 }
 
-const GRANT: Fields = &[
-    "id",
-    "kind",
-    "privilege",
-    "target",
-    "grantee",
-    "grantor",
-    "grant_option",
-    "dormant",
-];
+const GRANT: Fields = ctor_fields(
+    k::ROLE_GRANT,
+    &[
+        "id",
+        "kind",
+        "privilege",
+        "target",
+        "grantee",
+        "grantor",
+        "grant_option",
+        "dormant",
+    ],
+);
 pub(crate) const GRANT_ID: Field = field(GRANT, "id");
 pub(crate) const GRANT_KIND: Sum = sum(
     field(GRANT, "kind"),
@@ -885,7 +906,7 @@ impl Relation for relation::Grants {
 
 impl Decode for RoleGrant {
     type Relation = relation::Grants;
-    const CTORS: &'static [Ctor<RoleGrant>] = &[Ctor::new(k::ROLE_GRANT, GRANT, |r| {
+    const CTORS: &'static [Ctor<RoleGrant>] = &[Ctor::new(GRANT, |r| {
         Ok(RoleGrant {
             id: r.int(GRANT_ID)?,
             kind: match r.ctor(GRANT_KIND)?.0 {
@@ -927,7 +948,7 @@ impl MigrationRow {
     }
 }
 
-const MIGRATION_ROW: Fields = &["version", "hash", "text", "applied"];
+const MIGRATION_ROW: Fields = ctor_fields(k::MIGRATION, &["version", "hash", "text", "applied"]);
 pub(crate) const MIGRATION_VERSION: Field = field(MIGRATION_ROW, "version");
 pub(crate) const MIGRATION_HASH: Field = field(MIGRATION_ROW, "hash");
 pub(crate) const MIGRATION_TEXT: Field = field(MIGRATION_ROW, "text");
@@ -939,7 +960,7 @@ impl Relation for relation::Migrations {
 
 impl Decode for MigrationRow {
     type Relation = relation::Migrations;
-    const CTORS: &'static [Ctor<MigrationRow>] = &[Ctor::new(k::MIGRATION, MIGRATION_ROW, |r| {
+    const CTORS: &'static [Ctor<MigrationRow>] = &[Ctor::new(MIGRATION_ROW, |r| {
         let hash = r.bytes(MIGRATION_HASH)?;
         Ok(MigrationRow {
             version: u64::try_from(r.int(MIGRATION_VERSION)?)
@@ -1002,68 +1023,59 @@ pub(crate) enum SettingRow {
     RetentionWindow(NonNegative),
 }
 
-const LIMIT: Fields = &["id", "limit"];
-const KEEP: Fields = &["id", "keep"];
-const DELAY: Fields = &["id", "delay"];
-const WAIT: Fields = &["id", "wait"];
-const LEASE: Fields = &["id", "lease"];
-const LENGTH: Fields = &["id", "length"];
-const SAMPLING: Fields = &["id", "every", "keep"];
-const ROWS: Fields = &["id", "rows"];
-const BUDGET: Fields = &["id", "io", "cpu"];
-const EVERY: Fields = &["id", "every"];
-const GRACE: Fields = &["id", "grace"];
-const PERIOD: Fields = &["id", "period"];
-const RETRIES: Fields = &["id", "retries"];
+const LIMIT: &[&str] = &["id", "limit"];
+const KEEP: &[&str] = &["id", "keep"];
+const WAIT: &[&str] = &["id", "wait"];
+const LENGTH: &[&str] = &["id", "length"];
 
-const LIMIT_F: Field = field(LIMIT, "limit");
-const KEEP_F: Field = field(KEEP, "keep");
-const DELAY_F: Field = field(DELAY, "delay");
-const WAIT_F: Field = field(WAIT, "wait");
-const LEASE_F: Field = field(LEASE, "lease");
-const LENGTH_F: Field = field(LENGTH, "length");
+const STATEMENT_LIMIT: Field = field(ctor_fields(k::SETTING_STATEMENT_LIMIT, LIMIT), "limit");
+const TRANSACTION_LIMIT: Field = field(ctor_fields(k::SETTING_TRANSACTION_LIMIT, LIMIT), "limit");
+const IDLE_LIMIT: Field = field(ctor_fields(k::SETTING_IDLE_LIMIT, LIMIT), "limit");
+const STREAM_IDLE_LIMIT: Field = field(ctor_fields(k::SETTING_STREAM_IDLE_LIMIT, LIMIT), "limit");
+const REQUEST_WINDOW: Field = field(ctor_fields(k::SETTING_REQUEST_WINDOW, KEEP), "keep");
+const FEED_RETENTION: Field = field(ctor_fields(k::SETTING_FEED_RETENTION, KEEP), "keep");
+const STATS_RETENTION: Field = field(ctor_fields(k::SETTING_STATS_RETENTION, KEEP), "keep");
+const REPLICA_WAIT: Field = field(ctor_fields(k::SETTING_REPLICA_WAIT, WAIT), "wait");
+const REPLICA_VACUUM_WAIT: Field = field(ctor_fields(k::SETTING_REPLICA_VACUUM_WAIT, WAIT), "wait");
+const STATS_WINDOW: Field = field(ctor_fields(k::SETTING_STATS_WINDOW, LENGTH), "length");
+const RETENTION_WINDOW: Field = field(ctor_fields(k::SETTING_RETENTION_WINDOW, LENGTH), "length");
+const SAFE_POINT_DELAY: Field = field(
+    ctor_fields(k::SETTING_SAFE_POINT_DELAY, &["id", "delay"]),
+    "delay",
+);
+const DEFAULT_LEASE: Field = field(
+    ctor_fields(k::SETTING_DEFAULT_LEASE, &["id", "lease"]),
+    "lease",
+);
+const CONFLICT_LOG: Field = field(
+    ctor_fields(k::SETTING_CONFLICT_LOG, &["id", "rows"]),
+    "rows",
+);
+const SCRUB_INTERVAL: Field = field(
+    ctor_fields(k::SETTING_SCRUB_INTERVAL, &["id", "every"]),
+    "every",
+);
+const LEASE_GRACE: Field = field(
+    ctor_fields(k::SETTING_LEASE_GRACE, &["id", "grace"]),
+    "grace",
+);
+const BLOCKING_NOTICE_PERIOD: Field = field(
+    ctor_fields(k::SETTING_BLOCKING_NOTICE_PERIOD, &["id", "period"]),
+    "period",
+);
+const RETRY_LIMIT: Field = field(
+    ctor_fields(k::SETTING_RETRY_LIMIT, &["id", "retries"]),
+    "retries",
+);
+
+const SAMPLING: Fields = ctor_fields(k::SETTING_WAIT_SAMPLING, &["id", "every", "keep"]);
 const SAMPLING_EVERY: Field = field(SAMPLING, "every");
 const SAMPLING_KEEP: Field = field(SAMPLING, "keep");
-const ROWS_F: Field = field(ROWS, "rows");
+const BUDGET: Fields = ctor_fields(k::SETTING_VACUUM_BUDGET, &["id", "io", "cpu"]);
 const IO: Field = field(BUDGET, "io");
 const CPU: Field = field(BUDGET, "cpu");
-const EVERY_F: Field = field(EVERY, "every");
-const GRACE_F: Field = field(GRACE, "grace");
-const PERIOD_F: Field = field(PERIOD, "period");
-const RETRIES_F: Field = field(RETRIES, "retries");
 
-const BUDGET_ID: Field = field(BUDGET, "id");
-const DELAY_ID: Field = field(DELAY, "id");
-const EVERY_ID: Field = field(EVERY, "id");
-const GRACE_ID: Field = field(GRACE, "id");
-const KEEP_ID: Field = field(KEEP, "id");
-const LEASE_ID: Field = field(LEASE, "id");
-const LENGTH_ID: Field = field(LENGTH, "id");
-const LIMIT_ID: Field = field(LIMIT, "id");
-const PERIOD_ID: Field = field(PERIOD, "id");
-const RETRIES_ID: Field = field(RETRIES, "id");
-const ROWS_ID: Field = field(ROWS, "id");
-const SAMPLING_ID: Field = field(SAMPLING, "id");
-const WAIT_ID: Field = field(WAIT, "id");
-
-/// The header field `id` of each list of setting fields.
-const SETTING_IDS: &[Field] = &[
-    BUDGET_ID,
-    DELAY_ID,
-    EVERY_ID,
-    GRACE_ID,
-    KEEP_ID,
-    LEASE_ID,
-    LENGTH_ID,
-    LIMIT_ID,
-    PERIOD_ID,
-    RETRIES_ID,
-    ROWS_ID,
-    SAMPLING_ID,
-    WAIT_ID,
-];
-
-/// Returns `setting`, once the header field `id` of `r` holds its constructor's catalog id.
+/// Returns `setting`, once header field `id` of `r` holds its constructor's catalog id.
 fn keyed(r: &Row<'_>, id: Field, setting: SettingRow) -> Result<SettingRow, Rot> {
     if u64::try_from(r.int(id)?) == Ok(r.ctor_id().raw()) {
         Ok(setting)
@@ -1081,83 +1093,151 @@ impl Decode for SettingRow {
     const CTORS: &'static [Ctor<SettingRow>] = {
         use SettingRow as S;
         &[
-            Ctor::new(k::SETTING_STATEMENT_LIMIT, LIMIT, |r| {
-                keyed(r, LIMIT_ID, S::StatementLimit(r.optional_length(LIMIT_F)?))
-            }),
-            Ctor::new(k::SETTING_TRANSACTION_LIMIT, LIMIT, |r| {
+            Ctor::new(STATEMENT_LIMIT.fields(), |r| {
                 keyed(
                     r,
-                    LIMIT_ID,
-                    S::TransactionLimit(r.optional_length(LIMIT_F)?),
+                    const { field(STATEMENT_LIMIT.fields(), "id") },
+                    S::StatementLimit(r.optional_length(STATEMENT_LIMIT)?),
                 )
             }),
-            Ctor::new(k::SETTING_IDLE_LIMIT, LIMIT, |r| {
-                keyed(r, LIMIT_ID, S::IdleLimit(r.optional_length(LIMIT_F)?))
-            }),
-            Ctor::new(k::SETTING_STREAM_IDLE_LIMIT, LIMIT, |r| {
-                keyed(r, LIMIT_ID, S::StreamIdleLimit(r.length(LIMIT_F)?))
-            }),
-            Ctor::new(k::SETTING_REQUEST_WINDOW, KEEP, |r| {
-                keyed(r, KEEP_ID, S::RequestWindow(r.length(KEEP_F)?))
-            }),
-            Ctor::new(k::SETTING_SAFE_POINT_DELAY, DELAY, |r| {
-                keyed(r, DELAY_ID, S::SafePointDelay(r.length(DELAY_F)?))
-            }),
-            Ctor::new(k::SETTING_REPLICA_WAIT, WAIT, |r| {
-                keyed(r, WAIT_ID, S::ReplicaWait(r.length(WAIT_F)?))
-            }),
-            Ctor::new(k::SETTING_DEFAULT_LEASE, LEASE, |r| {
-                keyed(r, LEASE_ID, S::DefaultLease(r.length(LEASE_F)?))
-            }),
-            Ctor::new(k::SETTING_FEED_RETENTION, KEEP, |r| {
-                keyed(r, KEEP_ID, S::FeedRetention(r.length(KEEP_F)?))
-            }),
-            Ctor::new(k::SETTING_STATS_WINDOW, LENGTH, |r| {
-                keyed(r, LENGTH_ID, S::StatsWindow(r.length(LENGTH_F)?))
-            }),
-            Ctor::new(k::SETTING_STATS_RETENTION, KEEP, |r| {
-                keyed(r, KEEP_ID, S::StatsRetention(r.length(KEEP_F)?))
-            }),
-            Ctor::new(k::SETTING_WAIT_SAMPLING, SAMPLING, |r| {
+            Ctor::new(TRANSACTION_LIMIT.fields(), |r| {
                 keyed(
                     r,
-                    SAMPLING_ID,
+                    const { field(TRANSACTION_LIMIT.fields(), "id") },
+                    S::TransactionLimit(r.optional_length(TRANSACTION_LIMIT)?),
+                )
+            }),
+            Ctor::new(IDLE_LIMIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(IDLE_LIMIT.fields(), "id") },
+                    S::IdleLimit(r.optional_length(IDLE_LIMIT)?),
+                )
+            }),
+            Ctor::new(STREAM_IDLE_LIMIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(STREAM_IDLE_LIMIT.fields(), "id") },
+                    S::StreamIdleLimit(r.length(STREAM_IDLE_LIMIT)?),
+                )
+            }),
+            Ctor::new(REQUEST_WINDOW.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(REQUEST_WINDOW.fields(), "id") },
+                    S::RequestWindow(r.length(REQUEST_WINDOW)?),
+                )
+            }),
+            Ctor::new(SAFE_POINT_DELAY.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(SAFE_POINT_DELAY.fields(), "id") },
+                    S::SafePointDelay(r.length(SAFE_POINT_DELAY)?),
+                )
+            }),
+            Ctor::new(REPLICA_WAIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(REPLICA_WAIT.fields(), "id") },
+                    S::ReplicaWait(r.length(REPLICA_WAIT)?),
+                )
+            }),
+            Ctor::new(DEFAULT_LEASE.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(DEFAULT_LEASE.fields(), "id") },
+                    S::DefaultLease(r.length(DEFAULT_LEASE)?),
+                )
+            }),
+            Ctor::new(FEED_RETENTION.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(FEED_RETENTION.fields(), "id") },
+                    S::FeedRetention(r.length(FEED_RETENTION)?),
+                )
+            }),
+            Ctor::new(STATS_WINDOW.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(STATS_WINDOW.fields(), "id") },
+                    S::StatsWindow(r.length(STATS_WINDOW)?),
+                )
+            }),
+            Ctor::new(STATS_RETENTION.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(STATS_RETENTION.fields(), "id") },
+                    S::StatsRetention(r.length(STATS_RETENTION)?),
+                )
+            }),
+            Ctor::new(SAMPLING, |r| {
+                keyed(
+                    r,
+                    const { field(SAMPLING, "id") },
                     S::WaitSampling {
                         every: r.length(SAMPLING_EVERY)?,
                         keep: r.length(SAMPLING_KEEP)?,
                     },
                 )
             }),
-            Ctor::new(k::SETTING_CONFLICT_LOG, ROWS, |r| {
-                keyed(r, ROWS_ID, S::ConflictLog(r.count(ROWS_F)?))
-            }),
-            Ctor::new(k::SETTING_VACUUM_BUDGET, BUDGET, |r| {
+            Ctor::new(CONFLICT_LOG.fields(), |r| {
                 keyed(
                     r,
-                    BUDGET_ID,
+                    const { field(CONFLICT_LOG.fields(), "id") },
+                    S::ConflictLog(r.count(CONFLICT_LOG)?),
+                )
+            }),
+            Ctor::new(BUDGET, |r| {
+                keyed(
+                    r,
+                    const { field(BUDGET, "id") },
                     S::VacuumBudget {
                         io: r.fraction(IO)?,
                         cpu: r.fraction(CPU)?,
                     },
                 )
             }),
-            Ctor::new(k::SETTING_SCRUB_INTERVAL, EVERY, |r| {
-                keyed(r, EVERY_ID, S::ScrubInterval(r.optional_length(EVERY_F)?))
+            Ctor::new(SCRUB_INTERVAL.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(SCRUB_INTERVAL.fields(), "id") },
+                    S::ScrubInterval(r.optional_length(SCRUB_INTERVAL)?),
+                )
             }),
-            Ctor::new(k::SETTING_LEASE_GRACE, GRACE, |r| {
-                keyed(r, GRACE_ID, S::LeaseGrace(r.length(GRACE_F)?))
+            Ctor::new(LEASE_GRACE.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(LEASE_GRACE.fields(), "id") },
+                    S::LeaseGrace(r.length(LEASE_GRACE)?),
+                )
             }),
-            Ctor::new(k::SETTING_BLOCKING_NOTICE_PERIOD, PERIOD, |r| {
-                keyed(r, PERIOD_ID, S::BlockingNoticePeriod(r.length(PERIOD_F)?))
+            Ctor::new(BLOCKING_NOTICE_PERIOD.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(BLOCKING_NOTICE_PERIOD.fields(), "id") },
+                    S::BlockingNoticePeriod(r.length(BLOCKING_NOTICE_PERIOD)?),
+                )
             }),
-            Ctor::new(k::SETTING_REPLICA_VACUUM_WAIT, WAIT, |r| {
-                keyed(r, WAIT_ID, S::ReplicaVacuumWait(r.length(WAIT_F)?))
+            Ctor::new(REPLICA_VACUUM_WAIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(REPLICA_VACUUM_WAIT.fields(), "id") },
+                    S::ReplicaVacuumWait(r.length(REPLICA_VACUUM_WAIT)?),
+                )
             }),
-            Ctor::new(k::SETTING_RETRY_LIMIT, RETRIES, |r| {
-                keyed(r, RETRIES_ID, S::RetryLimit(r.count(RETRIES_F)?))
+            Ctor::new(RETRY_LIMIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(RETRY_LIMIT.fields(), "id") },
+                    S::RetryLimit(r.count(RETRY_LIMIT)?),
+                )
             }),
-            Ctor::new(k::SETTING_RETENTION_WINDOW, LENGTH, |r| {
-                keyed(r, LENGTH_ID, S::RetentionWindow(r.length(LENGTH_F)?))
+            Ctor::new(RETENTION_WINDOW.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(RETENTION_WINDOW.fields(), "id") },
+                    S::RetentionWindow(r.length(RETENTION_WINDOW)?),
+                )
             }),
         ]
     };

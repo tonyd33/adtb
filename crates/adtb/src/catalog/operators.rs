@@ -6,8 +6,8 @@ use adtb_lang::ids::engine_ctor as k;
 use crate::key::Scalar;
 
 use super::codec::{
-    Ctor, Decode, Field, Fields, Kind, Nested, Payload, Relation, Sum, field, nullary, payload,
-    relation, sum,
+    Ctor, Decode, Field, Fields, Kind, Nested, Payload, Relation, Sum, ctor_fields, field, nullary,
+    payload, relation, sum,
 };
 
 #[cfg(test)]
@@ -262,7 +262,7 @@ pub(crate) struct MigrationOpRow {
     op: Nested,
 }
 
-const MIGRATION_OP: Fields = &["migration", "ordinal", "op"];
+const MIGRATION_OP: Fields = ctor_fields(k::MIGRATION_OP, &["migration", "ordinal", "op"]);
 pub(crate) const MIGRATION_OP_MIGRATION: Field = field(MIGRATION_OP, "migration");
 pub(crate) const MIGRATION_OP_ORDINAL: Field = field(MIGRATION_OP, "ordinal");
 pub(crate) const MIGRATION_OP_OP: Sum = sum(field(MIGRATION_OP, "op"), OPERATORS);
@@ -273,15 +273,14 @@ impl Relation for relation::MigrationOps {
 
 impl Decode for MigrationOpRow {
     type Relation = relation::MigrationOps;
-    const CTORS: &'static [Ctor<MigrationOpRow>] =
-        &[Ctor::new(k::MIGRATION_OP, MIGRATION_OP, |r| {
-            Ok(MigrationOpRow {
-                migration: r.int(MIGRATION_OP_MIGRATION)?,
-                ordinal: r.int32(MIGRATION_OP_ORDINAL)?,
-                op: r.nested(MIGRATION_OP_OP)?,
-            })
+    const CTORS: &'static [Ctor<MigrationOpRow>] = &[Ctor::new(MIGRATION_OP, |r| {
+        Ok(MigrationOpRow {
+            migration: r.int(MIGRATION_OP_MIGRATION)?,
+            ordinal: r.int32(MIGRATION_OP_ORDINAL)?,
+            op: r.nested(MIGRATION_OP_OP)?,
         })
-        .with_sums(&[MIGRATION_OP_OP])];
+    })
+    .with_sums(&[MIGRATION_OP_OP])];
 }
 
 /// A row of `catalog::migration_clauses`.
@@ -293,7 +292,7 @@ pub(crate) struct OpClauseRow {
     body: Nested,
 }
 
-const OP_CLAUSE: Fields = &["migration", "ordinal", "clause", "body"];
+const OP_CLAUSE: Fields = ctor_fields(k::OP_CLAUSE, &["migration", "ordinal", "clause", "body"]);
 pub(crate) const OP_CLAUSE_MIGRATION: Field = field(OP_CLAUSE, "migration");
 pub(crate) const OP_CLAUSE_ORDINAL: Field = field(OP_CLAUSE, "ordinal");
 pub(crate) const OP_CLAUSE_CLAUSE: Field = field(OP_CLAUSE, "clause");
@@ -305,7 +304,7 @@ impl Relation for relation::MigrationClauses {
 
 impl Decode for OpClauseRow {
     type Relation = relation::MigrationClauses;
-    const CTORS: &'static [Ctor<OpClauseRow>] = &[Ctor::new(k::OP_CLAUSE, OP_CLAUSE, |r| {
+    const CTORS: &'static [Ctor<OpClauseRow>] = &[Ctor::new(OP_CLAUSE, |r| {
         Ok(OpClauseRow {
             migration: r.int(OP_CLAUSE_MIGRATION)?,
             ordinal: r.int32(OP_CLAUSE_ORDINAL)?,

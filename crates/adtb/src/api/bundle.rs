@@ -15,8 +15,8 @@ use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
 use crate::catalog::codec::{
-    self, Codec, Ctor, Decode, Field, Fields, Kind, Relation, Sum, field, nullary, payload,
-    relation, sum,
+    self, Codec, Ctor, Decode, Field, Fields, Kind, Relation, Sum, ctor_fields, field, nullary,
+    payload, relation, sum,
 };
 use crate::catalog::{Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout};
 use crate::exec::{self, Val};
@@ -241,12 +241,13 @@ pub(super) enum Callable {
 }
 
 impl Callable {
-    /// Returns the constructor of `catalog::Registered` a call of this kind is a row of.
-    fn ctor(self) -> CatCtorId {
+    /// Returns the fields of the constructor of `catalog::Registered` a call of this kind is a
+    /// row of.
+    fn fields(self) -> Call {
         match self {
-            Callable::Query => k::REGISTERED_QUERY,
-            Callable::Txn => k::REGISTERED_TXN,
-            Callable::Fn => k::REGISTERED_IMPORTED_FN,
+            Callable::Query => QUERY,
+            Callable::Txn => TXN,
+            Callable::Fn => IMPORTED_FN,
         }
     }
 }
@@ -334,23 +335,26 @@ impl Stored {
     }
 }
 
-const BUNDLE: Fields = &[
-    "id",
-    "name",
-    "family",
-    "owner",
-    "pins",
-    "hash",
-    "edition",
-    "catalog",
-    "hides_new",
-    "lease",
-    "renewed",
-    "priority",
-    "memory_share",
-    "workers",
-    "state",
-];
+const BUNDLE: Fields = ctor_fields(
+    k::BUNDLE,
+    &[
+        "id",
+        "name",
+        "family",
+        "owner",
+        "pins",
+        "hash",
+        "edition",
+        "catalog",
+        "hides_new",
+        "lease",
+        "renewed",
+        "priority",
+        "memory_share",
+        "workers",
+        "state",
+    ],
+);
 const BUNDLE_ID: Field = field(BUNDLE, "id");
 const BUNDLE_NAME: Field = field(BUNDLE, "name");
 const FAMILY: Field = field(BUNDLE, "family");
@@ -372,7 +376,7 @@ const PRIORITY: Sum = sum(
         nullary(k::PRIORITY_REGULAR),
     ],
 );
-const AT: Fields = &["at"];
+const AT: &[&str] = &["at"];
 const AT_KIND: &[Kind] = &[Kind::Scalar(Scalar::Instant)];
 const STATE: Sum = sum(
     field(BUNDLE, "state"),
@@ -390,7 +394,7 @@ impl Relation for relation::Bundles {
 impl Decode for Row {
     type Relation = relation::Bundles;
     const CTORS: &'static [Ctor<Row>] =
-        &[Ctor::new(k::BUNDLE, BUNDLE, bundle_row).with_sums(&[PRIORITY, STATE])];
+        &[Ctor::new(BUNDLE, bundle_row).with_sums(&[PRIORITY, STATE])];
 }
 
 /// Returns the bundle row `r` holds, its lease not latched.
@@ -461,7 +465,7 @@ impl Registered {
     }
 }
 
-const CALL: Fields = &[
+const CALL: &[&str] = &[
     "id",
     "bundle",
     "name",
@@ -470,13 +474,36 @@ const CALL: Fields = &[
     "text",
     "limit",
 ];
-const CALL_ID: Field = field(CALL, "id");
-const CALL_BUNDLE: Field = field(CALL, "bundle");
-const CALL_NAME: Field = field(CALL, "name");
-const ORDINAL: Field = field(CALL, "ordinal");
-const SIGNATURE: Field = field(CALL, "signature");
-const TEXT: Field = field(CALL, "text");
-const CALL_LIMIT: Field = field(CALL, "limit");
+
+/// The fields of one constructor of `catalog::registered`.
+#[derive(Clone, Copy)]
+struct Call {
+    id: Field,
+    bundle: Field,
+    name: Field,
+    ordinal: Field,
+    signature: Field,
+    text: Field,
+    limit: Field,
+}
+
+/// Returns the fields of constructor `ctor` of `catalog::registered`.
+const fn call(ctor: CatCtorId) -> Call {
+    let fields = ctor_fields(ctor, CALL);
+    Call {
+        id: field(fields, "id"),
+        bundle: field(fields, "bundle"),
+        name: field(fields, "name"),
+        ordinal: field(fields, "ordinal"),
+        signature: field(fields, "signature"),
+        text: field(fields, "text"),
+        limit: field(fields, "limit"),
+    }
+}
+
+const QUERY: Call = call(k::REGISTERED_QUERY);
+const TXN: Call = call(k::REGISTERED_TXN);
+const IMPORTED_FN: Call = call(k::REGISTERED_IMPORTED_FN);
 
 impl Relation for relation::Registered {
     type Row = Registered;
@@ -485,27 +512,24 @@ impl Relation for relation::Registered {
 impl Decode for Registered {
     type Relation = relation::Registered;
     const CTORS: &'static [Ctor<Registered>] = &[
-        Ctor::new(k::REGISTERED_QUERY, CALL, |r| {
-            registered(r, Callable::Query)
-        }),
-        Ctor::new(k::REGISTERED_TXN, CALL, |r| registered(r, Callable::Txn)),
-        Ctor::new(k::REGISTERED_IMPORTED_FN, CALL, |r| {
-            registered(r, Callable::Fn)
-        }),
+        Ctor::new(QUERY.id.fields(), |r| registered(r, Callable::Query)),
+        Ctor::new(TXN.id.fields(), |r| registered(r, Callable::Txn)),
+        Ctor::new(IMPORTED_FN.id.fields(), |r| registered(r, Callable::Fn)),
     ];
 }
 
 /// Returns the registered call of kind `kind` that `r` holds.
 fn registered(r: &codec::Row<'_>, kind: Callable) -> Result<Registered, Rot> {
+    let h = kind.fields();
     Ok(Registered {
-        id: r.int(CALL_ID)?,
-        bundle: r.int(CALL_BUNDLE)?,
+        id: r.int(h.id)?,
+        bundle: r.int(h.bundle)?,
         call: CallRow {
             kind,
-            name: r.text(CALL_NAME)?.to_owned(),
-            ordinal: r.int32(ORDINAL)?,
-            signature: r.text(SIGNATURE)?.to_owned(),
-            text: r.text(TEXT)?.to_owned(),
+            name: r.text(h.name)?.to_owned(),
+            ordinal: r.int32(h.ordinal)?,
+            signature: r.text(h.signature)?.to_owned(),
+            text: r.text(h.text)?.to_owned(),
         },
     })
 }
@@ -580,16 +604,17 @@ impl<'s> Tables<'s> {
 
     /// Returns the value of call `c`, row `id` of bundle `bundle`.
     fn call_value(&self, id: i64, bundle: i64, c: &CallRow) -> Val {
+        let h = c.kind.fields();
         let (kind, fields) = self.call_codec.encode(
-            c.kind.ctor(),
+            h.id.fields().ctor(),
             [
-                (CALL_ID, Val::Int(id)),
-                (CALL_BUNDLE, Val::Int(bundle)),
-                (CALL_NAME, Val::text(&c.name)),
-                (ORDINAL, Val::Int(c.ordinal)),
-                (SIGNATURE, Val::text(&c.signature)),
-                (TEXT, Val::text(&c.text)),
-                (CALL_LIMIT, Val::none()),
+                (h.id, Val::Int(id)),
+                (h.bundle, Val::Int(bundle)),
+                (h.name, Val::text(&c.name)),
+                (h.ordinal, Val::Int(c.ordinal)),
+                (h.signature, Val::text(&c.signature)),
+                (h.text, Val::text(&c.text)),
+                (h.limit, Val::none()),
             ],
         );
         Val::ctor(kind, fields)

@@ -10,7 +10,7 @@ use adtb_lang::types::{RelId, Ty};
 use crate::catalog::codec::{
     Codec, Ctor, Decode, Field, Fields, GRANT_DORMANT, GRANT_GRANTEE, GRANT_GRANTOR, GRANT_ID,
     GRANT_KIND, GRANT_OPTION, GRANT_PRIVILEGE, GRANT_TARGET, GrantKind, ROLE_CREATED, ROLE_ID,
-    ROLE_NAME, Relation, RoleGrant, RoleRow, field, relation,
+    ROLE_NAME, Relation, RoleGrant, RoleRow, ctor_fields, field, relation,
 };
 use crate::catalog::{Rot, engine_relation};
 use crate::exec::{self, Val};
@@ -611,14 +611,17 @@ pub(crate) struct CredentialRow {
     role: i64,
 }
 
-const CREDENTIAL: Fields = &[
-    "id",
-    "role",
-    "salt",
-    "iterations",
-    "stored_key",
-    "server_key",
-];
+const CREDENTIAL: Fields = ctor_fields(
+    k::CREDENTIAL,
+    &[
+        "id",
+        "role",
+        "salt",
+        "iterations",
+        "stored_key",
+        "server_key",
+    ],
+);
 const CREDENTIAL_ROLE: Field = field(CREDENTIAL, "role");
 
 impl Relation for relation::Credentials {
@@ -627,7 +630,7 @@ impl Relation for relation::Credentials {
 
 impl Decode for CredentialRow {
     type Relation = relation::Credentials;
-    const CTORS: &'static [Ctor<CredentialRow>] = &[Ctor::new(k::CREDENTIAL, CREDENTIAL, |r| {
+    const CTORS: &'static [Ctor<CredentialRow>] = &[Ctor::new(CREDENTIAL, |r| {
         Ok(CredentialRow {
             role: r.int(CREDENTIAL_ROLE)?,
         })
@@ -640,7 +643,7 @@ pub(crate) struct PeerRow {
     role: String,
 }
 
-const PEER: Fields = &["listener", "ordinal", "pattern", "role"];
+const PEER: Fields = ctor_fields(k::PEER_MAPPING, &["listener", "ordinal", "pattern", "role"]);
 const PEER_ROLE: Field = field(PEER, "role");
 
 impl Relation for relation::PeerMappings {
@@ -649,7 +652,7 @@ impl Relation for relation::PeerMappings {
 
 impl Decode for PeerRow {
     type Relation = relation::PeerMappings;
-    const CTORS: &'static [Ctor<PeerRow>] = &[Ctor::new(k::PEER_MAPPING, PEER, |r| {
+    const CTORS: &'static [Ctor<PeerRow>] = &[Ctor::new(PEER, |r| {
         Ok(PeerRow {
             role: r.text(PEER_ROLE)?.to_owned(),
         })
@@ -669,31 +672,58 @@ pub(crate) struct AuditRow {
     seq: i64,
 }
 
-const LOGIN: Fields = &["seq", "at", "role", "principal", "source", "outcome"];
-const GRANT: Fields = &["seq", "at", "role", "principal", "statement"];
-const REGISTER: Fields = &["seq", "at", "role", "principal", "bundle", "version"];
-const RETIRE: Fields = &["seq", "at", "role", "principal", "bundle"];
-const SCHEMA_OP: Fields = &["seq", "at", "role", "principal", "version"];
-const CALL: Fields = &[
-    "seq",
-    "at",
-    "role",
-    "principal",
-    "origin",
-    "args",
-    "outcome",
-];
-const DENIED: Fields = &["seq", "at", "role", "principal", "origin"];
-const COMMIT: Fields = &[
-    "seq",
-    "at",
-    "role",
-    "principal",
-    "position",
-    "origin",
-    "changes",
-];
-const TRUNCATE: Fields = &["seq", "at", "role", "principal", "through", "digest"];
+const LOGIN: Fields = ctor_fields(
+    k::AUDIT_LOGIN,
+    &["seq", "at", "role", "principal", "source", "outcome"],
+);
+const GRANT: Fields = ctor_fields(
+    k::AUDIT_GRANT,
+    &["seq", "at", "role", "principal", "statement"],
+);
+const REGISTER: Fields = ctor_fields(
+    k::AUDIT_REGISTER,
+    &["seq", "at", "role", "principal", "bundle", "version"],
+);
+const RETIRE: Fields = ctor_fields(
+    k::AUDIT_RETIRE,
+    &["seq", "at", "role", "principal", "bundle"],
+);
+const SCHEMA_OP: Fields = ctor_fields(
+    k::AUDIT_SCHEMA_OP,
+    &["seq", "at", "role", "principal", "version"],
+);
+const CALL: Fields = ctor_fields(
+    k::AUDIT_CALL,
+    &[
+        "seq",
+        "at",
+        "role",
+        "principal",
+        "origin",
+        "args",
+        "outcome",
+    ],
+);
+const DENIED: Fields = ctor_fields(
+    k::AUDIT_DENIED,
+    &["seq", "at", "role", "principal", "origin"],
+);
+const COMMIT: Fields = ctor_fields(
+    k::AUDIT_COMMIT,
+    &[
+        "seq",
+        "at",
+        "role",
+        "principal",
+        "position",
+        "origin",
+        "changes",
+    ],
+);
+const TRUNCATE: Fields = ctor_fields(
+    k::AUDIT_TRUNCATE,
+    &["seq", "at", "role", "principal", "through", "digest"],
+);
 
 /// The `seq`, `at`, `role` and `principal` fields of one audit constructor's list of fields.
 #[derive(Clone, Copy)]
@@ -738,47 +768,47 @@ impl Relation for relation::Audit {
 impl Decode for AuditRow {
     type Relation = relation::Audit;
     const CTORS: &'static [Ctor<AuditRow>] = &[
-        Ctor::new(k::AUDIT_LOGIN, LOGIN, |r| {
+        Ctor::new(LOGIN, |r| {
             Ok(AuditRow {
                 seq: r.int(LOGIN_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_GRANT, GRANT, |r| {
+        Ctor::new(GRANT, |r| {
             Ok(AuditRow {
                 seq: r.int(GRANT_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_REGISTER, REGISTER, |r| {
+        Ctor::new(REGISTER, |r| {
             Ok(AuditRow {
                 seq: r.int(REGISTER_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_RETIRE, RETIRE, |r| {
+        Ctor::new(RETIRE, |r| {
             Ok(AuditRow {
                 seq: r.int(RETIRE_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_SCHEMA_OP, SCHEMA_OP, |r| {
+        Ctor::new(SCHEMA_OP, |r| {
             Ok(AuditRow {
                 seq: r.int(SCHEMA_OP_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_CALL, CALL, |r| {
+        Ctor::new(CALL, |r| {
             Ok(AuditRow {
                 seq: r.int(CALL_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_DENIED, DENIED, |r| {
+        Ctor::new(DENIED, |r| {
             Ok(AuditRow {
                 seq: r.int(DENIED_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_COMMIT, COMMIT, |r| {
+        Ctor::new(COMMIT, |r| {
             Ok(AuditRow {
                 seq: r.int(COMMIT_HEAD.seq)?,
             })
         }),
-        Ctor::new(k::AUDIT_TRUNCATE, TRUNCATE, |r| {
+        Ctor::new(TRUNCATE, |r| {
             Ok(AuditRow {
                 seq: r.int(TRUNCATE_HEAD.seq)?,
             })

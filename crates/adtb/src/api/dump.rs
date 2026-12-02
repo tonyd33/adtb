@@ -11,7 +11,8 @@ use adtb_lang::textual::{Form, Header, print, read_document};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::catalog::codec::{
-    self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, relation,
+    self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, ctor_fields,
+    relation,
 };
 use crate::catalog::{
     self, Deployed, Dormant, Fact, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
@@ -356,7 +357,10 @@ pub(crate) struct FeedRow {
     bundle: i64,
 }
 
-const FEED: Fields = &["id", "bundle", "name", "ordinal", "relation", "set"];
+const FEED: Fields = ctor_fields(
+    k::FEED,
+    &["id", "bundle", "name", "ordinal", "relation", "set"],
+);
 const FEED_ID: Field = codec::field(FEED, "id");
 const FEED_BUNDLE: Field = codec::field(FEED, "bundle");
 
@@ -366,7 +370,7 @@ impl Relation for relation::Feeds {
 
 impl Decode for FeedRow {
     type Relation = relation::Feeds;
-    const CTORS: &'static [Ctor<FeedRow>] = &[Ctor::new(k::FEED, FEED, |r| {
+    const CTORS: &'static [Ctor<FeedRow>] = &[Ctor::new(FEED, |r| {
         Ok(FeedRow {
             id: r.int(FEED_ID)?,
             bundle: r.int(FEED_BUNDLE)?,
@@ -380,7 +384,7 @@ pub(crate) struct FeedMemberRow {
     feed: i64,
 }
 
-const MEMBER: Fields = &["feed", "relation", "ctor"];
+const MEMBER: Fields = ctor_fields(k::FEED_MEMBER, &["feed", "relation", "ctor"]);
 const MEMBER_FEED: Field = codec::field(MEMBER, "feed");
 
 impl Relation for relation::FeedMembers {
@@ -389,7 +393,7 @@ impl Relation for relation::FeedMembers {
 
 impl Decode for FeedMemberRow {
     type Relation = relation::FeedMembers;
-    const CTORS: &'static [Ctor<FeedMemberRow>] = &[Ctor::new(k::FEED_MEMBER, MEMBER, |r| {
+    const CTORS: &'static [Ctor<FeedMemberRow>] = &[Ctor::new(MEMBER, |r| {
         Ok(FeedMemberRow {
             feed: r.int(MEMBER_FEED)?,
         })

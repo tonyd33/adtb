@@ -14,16 +14,37 @@ use super::super::Rot;
 use super::super::ids::{CatCtorId, ctor_id, engine_relation};
 use super::super::layout;
 use super::{
-    Codec, Decode, Field, Fields, Kind, Listed, Nested, Payload, SETTING_IDS, SettingRow, Shape,
-    Sum, Table, Variant, coded, counted,
+    Codec, Decode, Field, Fields, Kind, Listed, Nested, Payload, SettingRow, Shape, Sum, Table,
+    Variant, coded, counted,
 };
+
+/// Returns the fields `names` of constructor `ctor`. Fails to compile in a constant when `names`
+/// lists a name twice.
+///
+/// Precondition: `names` are the fields `ctor` declares. [`Codec::new`] panics on the list of a
+/// constructor or sum payload it reads that names any other.
+pub(crate) const fn ctor_fields(ctor: CatCtorId, names: &'static [&'static str]) -> Fields {
+    let mut at = 0;
+    while at < names.len() {
+        let mut later = at + 1;
+        while later < names.len() {
+            assert!(
+                !same_text(names[at], names[later]),
+                "a constructor lists each field once"
+            );
+            later += 1;
+        }
+        at += 1;
+    }
+    Fields { ctor, names }
+}
 
 /// Returns field `name` of `fields`. Fails to compile in a constant when `fields` does not list
 /// `name`.
 pub(crate) const fn field(fields: Fields, name: &str) -> Field {
     let mut at = 0;
-    while at < fields.len() {
-        if same_text(fields[at], name) {
+    while at < fields.names().len() {
+        if same_text(fields.names()[at], name) {
             return Field { fields, at };
         }
         at += 1;
@@ -41,13 +62,12 @@ impl Listed {
         declared: &[(String, Ty)],
         broken: impl Fn() -> String,
     ) -> Listed {
-        let mut want: Vec<&str> = fields.to_vec();
+        let mut want: Vec<&str> = fields.names().to_vec();
         let mut have: Vec<&str> = declared.iter().map(|(n, _)| n.as_str()).collect();
         want.sort_unstable();
         have.sort_unstable();
         assert_eq!(want, have, "{}", broken());
-        let positions: Vec<usize> = fields
-            .iter()
+        let positions: Vec<usize> = (fields.names().iter())
             .map(|f| {
                 declared
                     .iter()
@@ -70,7 +90,7 @@ impl Listed {
     /// Returns the handle of each field, in the order [`Listed::fields`] lists them.
     pub(crate) fn handles(&self) -> impl Iterator<Item = Field> + use<> {
         let fields = self.fields;
-        (0..fields.len()).map(move |at| Field { fields, at })
+        (0..fields.names().len()).map(move |at| Field { fields, at })
     }
 
     fn mine(&self, f: Field) -> usize {
@@ -116,30 +136,41 @@ impl Listed {
 ///
 /// Precondition: `given` gives each field of `fields` once and no field of another list.
 pub(crate) fn listed<V>(fields: Fields, given: impl IntoIterator<Item = (Field, V)>) -> Vec<V> {
-    let mut slots: Vec<Option<V>> = fields.iter().map(|_| None).collect();
+    let names = fields.names();
+    let mut slots: Vec<Option<V>> = names.iter().map(|_| None).collect();
     for (f, v) in given {
-        assert!(f.fields == fields, "a row is given fields of its own list");
+        assert!(
+            f.fields == fields,
+            "a row is given fields of its own constructor"
+        );
         assert!(
             slots[f.at].replace(v).is_none(),
             "a row is given field `{}` once",
-            fields[f.at]
+            f.name()
         );
     }
     slots
         .into_iter()
         .enumerate()
-        .map(|(at, v)| v.unwrap_or_else(|| panic!("a row is given field `{}`", fields[at])))
+        .map(|(at, v)| v.unwrap_or_else(|| panic!("a row is given field `{}`", names[at])))
         .collect()
 }
 
 /// Returns constructor `id` whose field `fields[n]` holds `kinds[n]`. Fails to compile in a
 /// constant when the two differ in length.
-pub(crate) const fn payload(id: CatCtorId, fields: Fields, kinds: &'static [Kind]) -> Payload {
+pub(crate) const fn payload(
+    id: CatCtorId,
+    fields: &'static [&'static str],
+    kinds: &'static [Kind],
+) -> Payload {
     assert!(
         fields.len() == kinds.len(),
         "a payload gives each field one kind"
     );
-    Payload { id, fields, kinds }
+    Payload {
+        fields: ctor_fields(id, fields),
+        kinds,
+    }
 }
 
 impl Nested {
@@ -147,7 +178,7 @@ impl Nested {
     /// once.
     pub(crate) fn of(p: Payload, given: impl IntoIterator<Item = (Field, Nested)>) -> Nested {
         Nested::Ctor {
-            id: p.id,
+            id: p.id(),
             fields: p.fields,
             values: listed(p.fields, given),
         }
@@ -187,7 +218,7 @@ impl Table {
         for (c, (_, fields)) in cs.iter().zip(declared) {
             let id = catalog(c.id);
             have.push(id);
-            let Some(&p) = ctors.iter().find(|p| p.id == id) else {
+            let Some(&p) = ctors.iter().find(|p| p.id() == id) else {
                 continue;
             };
             let broken = || {
@@ -218,7 +249,7 @@ impl Table {
                 kids,
             });
         }
-        let mut want: Vec<CatCtorId> = ctors.iter().map(|p| p.id).collect();
+        let mut want: Vec<CatCtorId> = ctors.iter().map(|p| p.id()).collect();
         want.sort_unstable();
         have.sort_unstable();
         assert_eq!(
@@ -229,7 +260,7 @@ impl Table {
     }
 
     fn position(&self, id: CatCtorId) -> Option<u32> {
-        let at = self.0.iter().position(|v| v.payload.id == id)?;
+        let at = self.0.iter().position(|v| v.payload.id() == id)?;
         Some(u32::try_from(at).expect("a constructor position fits 32 bits"))
     }
 
@@ -288,18 +319,19 @@ impl<T: Decode> Codec<T> {
                 let declared_fields = layout::row(schema, r, c);
                 let ctor = T::CTORS
                     .iter()
-                    .find(|k| k.id == id)
+                    .find(|k| k.id() == id)
                     .unwrap_or_else(|| panic!("the codec of {name} lists constructor {id}"));
                 let listed = Listed::new(ctor.fields, &declared_fields, || {
                     format!("the codec of {name} lists the fields of constructor {id}")
                 });
-                let mut sums: Vec<Option<Table>> = ctor.fields.iter().map(|_| None).collect();
+                let mut sums: Vec<Option<Table>> =
+                    ctor.fields.names().iter().map(|_| None).collect();
                 for s in ctor.sums {
                     assert!(
                         s.field.fields == ctor.fields,
                         "the codec of {name} lists a sum field of constructor {id} among its fields"
                     );
-                    let field = s.field.fields[s.field.at];
+                    let field = s.field.name();
                     let at = (name.as_str(), field, id);
                     sums[s.field.at] = Some(Table::new(schema, listed.ty(s.field), s.ctors, &at));
                 }
@@ -331,7 +363,7 @@ impl<T: Decode> Codec<T> {
     /// Fail with [`Rot::CatalogRow`] when the relation has no constructor `id` or `listed` holds
     /// another count of fields than it.
     pub(crate) fn declared<V>(&self, id: CatCtorId, listed: Vec<V>) -> Result<(u32, Vec<V>), Rot> {
-        let Some(at) = self.ctors.iter().position(|s| s.ctor.id == id) else {
+        let Some(at) = self.ctors.iter().position(|s| s.ctor.id() == id) else {
             return Err(Rot::CatalogRow {
                 row: self.name.clone(),
                 detail: format!("names no constructor {id}"),
@@ -362,7 +394,7 @@ impl<T: Decode> Codec<T> {
         let at = self
             .ctors
             .iter()
-            .position(|s| s.ctor.id == id)
+            .position(|s| s.ctor.id() == id)
             .unwrap_or_else(|| panic!("the codec of {} lists constructor {id}", self.name));
         let shape = &self.ctors[at];
         (
@@ -377,7 +409,7 @@ impl<T: Decode> Codec<T> {
     pub(crate) fn tag(&self, s: Sum, id: CatCtorId) -> u32 {
         self.table(s)
             .position(id)
-            .unwrap_or_else(|| panic!("sum field `{}` lists {id}", s.field.fields[s.field.at]))
+            .unwrap_or_else(|| panic!("sum field `{}` lists {id}", s.field.name()))
     }
 
     /// Returns the stored value of `v` in sum field `s`.
@@ -388,32 +420,39 @@ impl<T: Decode> Codec<T> {
         self.table(s).stored(v)
     }
 
-    /// Returns the stored type of field `f`.
+    /// Returns the shape of the constructor whose field `f` is.
     ///
-    /// Precondition: a constructor of the codec lists `f`.
-    pub(crate) fn field_type(&self, f: Field) -> &FieldType {
-        let shape = self
-            .ctors
+    /// Precondition: the codec lists the constructor of `f`, with `f` among its fields.
+    fn shape_of(&self, f: Field) -> &Shape<T> {
+        self.ctors
             .iter()
             .find(|shape| shape.ctor.fields == f.fields)
             .unwrap_or_else(|| {
                 panic!(
-                    "a constructor of the codec of {} lists field `{}`",
-                    self.name, f.fields[f.at]
+                    "the codec of {} lists constructor {} with field `{}`",
+                    self.name,
+                    f.fields.ctor(),
+                    f.name()
                 )
-            });
-        &shape.types[f.at]
+            })
+    }
+
+    /// Returns the stored type of field `f`.
+    ///
+    /// Precondition: the codec lists the constructor of `f`, with `f` among its fields.
+    pub(crate) fn field_type(&self, f: Field) -> &FieldType {
+        &self.shape_of(f).types[f.at]
     }
 
     pub(super) fn table(&self, s: Sum) -> &Table {
-        self.ctors
-            .iter()
-            .filter(|shape| shape.ctor.fields == s.field.fields)
-            .find_map(|shape| shape.sums[s.field.at].as_ref())
+        self.shape_of(s.field).sums[s.field.at]
+            .as_ref()
             .unwrap_or_else(|| {
                 panic!(
-                    "a constructor of the codec of {} lists sum field `{}`",
-                    self.name, s.field.fields[s.field.at]
+                    "the codec of {} lists sum field `{}` of constructor {}",
+                    self.name,
+                    s.field.name(),
+                    s.field.fields.ctor()
                 )
             })
     }
@@ -444,14 +483,11 @@ impl Codec<SettingRow> {
         mut own: impl FnMut(&'static str) -> Result<V, E>,
     ) -> Result<Vec<V>, E> {
         let shape = &self.ctors[c as usize];
-        let header = *SETTING_IDS
-            .iter()
-            .find(|f| f.fields == shape.ctor.fields)
-            .expect("`SETTING_IDS` holds the header of each setting's fields");
-        let raw = i64::try_from(shape.ctor.id.raw()).expect("a catalog id fits 63 bits");
+        let header = field(shape.ctor.fields, "id");
+        let raw = i64::try_from(shape.ctor.id().raw()).expect("a catalog id fits 63 bits");
         let mut given = vec![(header, id(raw))];
         for f in shape.listed.handles().filter(|f| f.at != header.at) {
-            given.push((f, own(f.fields[f.at])?));
+            given.push((f, own(f.name())?));
         }
         Ok(shape.listed.declared(listed(shape.ctor.fields, given)))
     }

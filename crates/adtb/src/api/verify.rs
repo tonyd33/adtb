@@ -13,8 +13,8 @@ use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
 
 use crate::catalog::codec::{
-    Codec, Ctor, Decode, Field, Fields, IdField, MigrationRow, Relation, Row, field, listed,
-    relation,
+    Codec, Ctor, Decode, Field, Fields, IdField, MigrationRow, Relation, Row, ctor_fields, field,
+    listed, relation,
 };
 use crate::catalog::{self, Catalog, Denial, KeptField, KeptRow, Rot, engine_relation};
 use crate::exec::{F64, Val};
@@ -94,11 +94,26 @@ impl FindingRow {
     }
 }
 
-const WHERE: Fields = &["id", "run", "at", "where"];
-const ORDER: Fields = &["id", "run", "at", "index", "where"];
-const ORPHAN: Fields = &["id", "run", "at", "index", "ctor", "where"];
-const MISSING: Fields = &["id", "run", "at", "relation", "ctor", "index", "where"];
-const VIOLATION: Fields = &["id", "run", "at", "constraint", "witness"];
+const WHERE: &[&str] = &["id", "run", "at", "where"];
+const CHECKSUM: Fields = ctor_fields(engine_ctor::FINDING_CHECKSUM, WHERE);
+const STALE_PAGE: Fields = ctor_fields(engine_ctor::FINDING_STALE_PAGE, WHERE);
+const STRUCTURE: Fields = ctor_fields(engine_ctor::FINDING_STRUCTURE, WHERE);
+const ORDER: Fields = ctor_fields(
+    engine_ctor::FINDING_ORDER,
+    &["id", "run", "at", "index", "where"],
+);
+const ORPHAN: Fields = ctor_fields(
+    engine_ctor::FINDING_ORPHAN,
+    &["id", "run", "at", "index", "ctor", "where"],
+);
+const MISSING: Fields = ctor_fields(
+    engine_ctor::FINDING_MISSING,
+    &["id", "run", "at", "relation", "ctor", "index", "where"],
+);
+const VIOLATION: Fields = ctor_fields(
+    engine_ctor::FINDING_VIOLATION,
+    &["id", "run", "at", "constraint", "witness"],
+);
 
 /// The `id`, `run` and `at` fields of one constructor's list of fields.
 #[derive(Clone, Copy)]
@@ -117,7 +132,9 @@ const fn head(fields: Fields) -> Head {
     }
 }
 
-const WHERE_HEAD: Head = head(WHERE);
+const CHECKSUM_HEAD: Head = head(CHECKSUM);
+const STALE_PAGE_HEAD: Head = head(STALE_PAGE);
+const STRUCTURE_HEAD: Head = head(STRUCTURE);
 const ORDER_HEAD: Head = head(ORDER);
 const ORPHAN_HEAD: Head = head(ORPHAN);
 const MISSING_HEAD: Head = head(MISSING);
@@ -139,17 +156,13 @@ impl Relation for relation::VerifyFindings {
 impl Decode for FindingRow {
     type Relation = relation::VerifyFindings;
     const CTORS: &'static [Ctor<FindingRow>] = {
-        use engine_ctor::{
-            FINDING_CHECKSUM, FINDING_MISSING, FINDING_ORDER, FINDING_ORPHAN, FINDING_STALE_PAGE,
-            FINDING_STRUCTURE, FINDING_VIOLATION,
-        };
         &[
-            Ctor::new(FINDING_CHECKSUM, WHERE, |row| finding(row, WHERE_HEAD)),
-            Ctor::new(FINDING_STALE_PAGE, WHERE, |row| finding(row, WHERE_HEAD)),
-            Ctor::new(FINDING_ORDER, ORDER, |row| finding(row, ORDER_HEAD)),
-            Ctor::new(FINDING_ORPHAN, ORPHAN, |row| finding(row, ORPHAN_HEAD)),
-            Ctor::new(FINDING_MISSING, MISSING, |row| finding(row, MISSING_HEAD)),
-            Ctor::new(FINDING_VIOLATION, VIOLATION, |row| {
+            Ctor::new(CHECKSUM, |row| finding(row, CHECKSUM_HEAD)),
+            Ctor::new(STALE_PAGE, |row| finding(row, STALE_PAGE_HEAD)),
+            Ctor::new(ORDER, |row| finding(row, ORDER_HEAD)),
+            Ctor::new(ORPHAN, |row| finding(row, ORPHAN_HEAD)),
+            Ctor::new(MISSING, |row| finding(row, MISSING_HEAD)),
+            Ctor::new(VIOLATION, |row| {
                 const CONSTRAINT: IdField<CatConstraintId> =
                     IdField::new(field(VIOLATION, "constraint"));
                 Ok(FindingRow {
@@ -157,7 +170,7 @@ impl Decode for FindingRow {
                     ..finding(row, VIOLATION_HEAD)?
                 })
             }),
-            Ctor::new(FINDING_STRUCTURE, WHERE, |row| finding(row, WHERE_HEAD)),
+            Ctor::new(STRUCTURE, |row| finding(row, STRUCTURE_HEAD)),
         ]
     };
 }
@@ -181,7 +194,6 @@ fn two_ints(row: &KeptRow) -> Result<(i64, i64), Rot> {
 /// A finding as a kept row holds it: its constructor of `Finding`, and each field after the
 /// header by its handle in the constructor's list.
 struct Kept {
-    ctor: CatCtorId,
     head: Head,
     rest: Vec<(Field, KeptField)>,
 }
@@ -203,8 +215,8 @@ impl Kept {
 
     /// Returns whether `row` records this finding, whatever its header.
     fn states(&self, row: &KeptRow) -> bool {
-        row.ctor == Some(self.ctor)
-            && row.fields.len() == self.head.id.fields().len()
+        row.ctor == Some(self.head.id.fields().ctor())
+            && row.fields.len() == self.head.id.fields().names().len()
             && self
                 .rest
                 .iter()
@@ -215,25 +227,18 @@ impl Kept {
 /// Returns `f` as a kept row holds it.
 fn fields(f: Found) -> Kept {
     use KeptField::{Int, Text};
-    use engine_ctor::{
-        FINDING_CHECKSUM, FINDING_MISSING, FINDING_ORDER, FINDING_ORPHAN, FINDING_STALE_PAGE,
-        FINDING_STRUCTURE, FINDING_VIOLATION,
-    };
     let id = |n: u64| Int(i64::try_from(n).unwrap_or(i64::MAX));
-    let kept = |ctor, head, rest| Kept { ctor, head, rest };
+    let kept = |head, rest| Kept { head, rest };
     match f {
         Found::Checksum { at, .. } => kept(
-            FINDING_CHECKSUM,
-            WHERE_HEAD,
-            vec![(const { field(WHERE, "where") }, Text(at))],
+            CHECKSUM_HEAD,
+            vec![(const { field(CHECKSUM, "where") }, Text(at))],
         ),
         Found::StalePage { at, .. } | Found::Settled { at, .. } => kept(
-            FINDING_STALE_PAGE,
-            WHERE_HEAD,
-            vec![(const { field(WHERE, "where") }, Text(at))],
+            STALE_PAGE_HEAD,
+            vec![(const { field(STALE_PAGE, "where") }, Text(at))],
         ),
         Found::Order { index, at } => kept(
-            FINDING_ORDER,
             ORDER_HEAD,
             vec![
                 (const { field(ORDER, "index") }, id(index)),
@@ -241,7 +246,6 @@ fn fields(f: Found) -> Kept {
             ],
         ),
         Found::Orphan { index, ctor, at } => kept(
-            FINDING_ORPHAN,
             ORPHAN_HEAD,
             vec![
                 (const { field(ORPHAN, "index") }, id(index)),
@@ -255,7 +259,6 @@ fn fields(f: Found) -> Kept {
             index,
             at,
         } => kept(
-            FINDING_MISSING,
             MISSING_HEAD,
             vec![
                 (const { field(MISSING, "relation") }, id(relation)),
@@ -268,7 +271,6 @@ fn fields(f: Found) -> Kept {
             constraint,
             witness,
         } => kept(
-            FINDING_VIOLATION,
             VIOLATION_HEAD,
             vec![
                 (const { field(VIOLATION, "constraint") }, id(constraint)),
@@ -276,9 +278,8 @@ fn fields(f: Found) -> Kept {
             ],
         ),
         Found::Structure { at } => kept(
-            FINDING_STRUCTURE,
-            WHERE_HEAD,
-            vec![(const { field(WHERE, "where") }, Text(at))],
+            STRUCTURE_HEAD,
+            vec![(const { field(STRUCTURE, "where") }, Text(at))],
         ),
     }
 }
@@ -603,7 +604,7 @@ impl<R: Runtime> Verifier<R> {
             KeptRow {
                 relation: id,
                 group: group.to_owned(),
-                ctor: Some(kept.ctor),
+                ctor: Some(kept.head.id.fields().ctor()),
                 fields: kept.fields((key, run, at)),
             }
         };

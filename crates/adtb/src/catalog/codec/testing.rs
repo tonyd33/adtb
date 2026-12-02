@@ -11,7 +11,7 @@ use crate::key::{F64, Scalar, Value};
 
 use super::super::ids::{ctor_index, stored};
 use super::super::{engine_schema, layout, row_type};
-use super::{Codec, Decode, Field, Kind, Nested, Payload, Sum, coded};
+use super::{Codec, Ctor, Decode, Field, Kind, Nested, Payload, Sum, coded};
 
 /// A row's constructor id, the fields its reader reads by name, and the typed row it reads as.
 pub(crate) type Sample<T> = (CatCtorId, Vec<(&'static str, Value)>, T);
@@ -84,7 +84,7 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
     let fields = fields_reversed();
     let mut out = Vec::new();
     let name = format!("{:?}", coded::<T>());
-    let mut want: Vec<CatCtorId> = T::CTORS.iter().map(|c| c.id).collect();
+    let mut want: Vec<CatCtorId> = T::CTORS.iter().map(Ctor::id).collect();
     want.sort_unstable();
     for (catalog, schema) in [
         ("shipped", &*shipped),
@@ -159,17 +159,17 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
     };
     for k in T::CTORS {
         let (was, now) = (
-            position(&shipped, &old, k.id),
-            position(&ctors, &by_ctor, k.id),
+            position(&shipped, &old, k.id()),
+            position(&ctors, &by_ctor, k.id()),
         );
         if now != n - 1 - was {
             out.push(format!(
                 "{name} {}: at {now} under ctors, not {}",
-                k.id,
+                k.id(),
                 n - 1 - was
             ));
         }
-        let declared = names(&shipped, &old, k.id);
+        let declared = names(&shipped, &old, k.id());
         let (header, own) = declared.split_at(header_len);
         let mirrored: Vec<String> = header
             .iter()
@@ -178,7 +178,7 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
             .cloned()
             .collect();
         for sum in k.sums {
-            let field = sum.field.fields[sum.field.at];
+            let field = sum.field.name();
             let tys = (
                 field_ty(&shipped, old.relation(), was, field),
                 field_ty(&ctors, by_ctor.relation(), now, field),
@@ -190,11 +190,11 @@ pub(crate) fn read_back<T: Sampled>() -> Vec<String> {
                 &name,
             ));
         }
-        let reversed = names(&fields, &by_field, k.id);
+        let reversed = names(&fields, &by_field, k.id());
         if mirrored.len() > 1 && reversed != mirrored {
             out.push(format!(
                 "{name} {}: fields {reversed:?} under fields, not {mirrored:?}",
-                k.id
+                k.id()
             ));
         }
     }
@@ -212,9 +212,9 @@ fn by_handle<T: Decode>(
     let declared = layout::row(schema, codec.relation(), position(schema, codec, id));
     let ctor = T::CTORS
         .iter()
-        .find(|k| k.id == id)
+        .find(|k| k.id() == id)
         .unwrap_or_else(|| panic!("the codec lists constructor {id}"));
-    (0..ctor.fields.len())
+    (0..ctor.fields.names().len())
         .map(|at| {
             let f = Field {
                 fields: ctor.fields,
@@ -222,8 +222,10 @@ fn by_handle<T: Decode>(
             };
             let named = declared
                 .iter()
-                .position(|(n, _)| n == ctor.fields[at])
-                .unwrap_or_else(|| panic!("constructor {id} declares `{}`", ctor.fields[at]));
+                .position(|(n, _)| n == ctor.fields.names()[at])
+                .unwrap_or_else(|| {
+                    panic!("constructor {id} declares `{}`", ctor.fields.names()[at])
+                });
             (f, row[named].clone())
         })
         .collect()
@@ -253,6 +255,46 @@ fn distinct(t: &FieldType, n: usize, name: &str) -> Value {
     }
 }
 
+/// Returns each handle of a constructor of `T`'s codec whose stored type the codec gives otherwise
+/// than the catalog declares the field of its name in that constructor, under the shipped catalog
+/// and both reversed ones.
+pub(crate) fn types_by_handle<T: Decode>() -> Vec<String> {
+    let name = format!("{:?}", coded::<T>());
+    let mut out = Vec::new();
+    let mut handles = 0;
+    let (shipped, ctors, fields) = (engine_schema(), reversed(), fields_reversed());
+    for (catalog, schema) in [
+        ("shipped", &*shipped),
+        ("ctors", &ctors),
+        ("fields", &fields),
+    ] {
+        let codec = Codec::<T>::new(schema);
+        for k in T::CTORS {
+            let at = position(schema, &codec, k.id());
+            for (n, &field) in k.fields.names().iter().enumerate() {
+                let f = Field {
+                    fields: k.fields,
+                    at: n,
+                };
+                let declared = field_ty(schema, codec.relation(), at, field);
+                let want = layout::field_type(schema, &declared);
+                let got = codec.field_type(f);
+                handles += 1;
+                if *got != want {
+                    out.push(format!(
+                        "{name} {} field `{field}` has type {got:?} under {catalog}, not {want:?}",
+                        k.id()
+                    ));
+                }
+            }
+        }
+    }
+    if handles == 0 {
+        out.push(format!("{name}: no handle checked"));
+    }
+    out
+}
+
 /// Returns each way `codec` writes a constructor's fields, each given a value distinct from the
 /// others by its handle, otherwise than `schema` places those values by field name.
 fn fields_written<T: Decode>(
@@ -263,33 +305,31 @@ fn fields_written<T: Decode>(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for k in T::CTORS {
-        let at = position(schema, codec, k.id);
+        let at = position(schema, codec, k.id());
         let declared = layout::row(schema, codec.relation(), at);
         let value = |field: &str| {
-            let n = k
-                .fields
-                .iter()
+            let n = (k.fields.names().iter())
                 .position(|f| *f == field)
-                .unwrap_or_else(|| panic!("constructor {} lists `{field}`", k.id));
+                .unwrap_or_else(|| panic!("constructor {} lists `{field}`", k.id()));
             let (_, ty) = declared
                 .iter()
                 .find(|(d, _)| d == field)
-                .unwrap_or_else(|| panic!("constructor {} declares `{field}`", k.id));
+                .unwrap_or_else(|| panic!("constructor {} declares `{field}`", k.id()));
             distinct(&layout::field_type(schema, ty), n, field)
         };
         let want: Vec<Value> = declared.iter().map(|(d, _)| value(d)).collect();
-        let given = (0..k.fields.len()).map(|n| {
+        let given = (0..k.fields.names().len()).map(|n| {
             let f = Field {
                 fields: k.fields,
                 at: n,
             };
-            (f, value(k.fields[n]))
+            (f, value(k.fields.names()[n]))
         });
-        let written = codec.encode(k.id, given);
+        let written = codec.encode(k.id(), given);
         if written != (at, want.clone()) {
             out.push(format!(
                 "{name} {} written by handle under {catalog}: {written:?}, not {:?}",
-                k.id,
+                k.id(),
                 (at, &want)
             ));
         }
@@ -307,11 +347,11 @@ fn tags_written<T: Decode>(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for k in T::CTORS {
-        let at = (codec.relation(), position(schema, codec, k.id));
+        let at = (codec.relation(), position(schema, codec, k.id()));
         for s in k.sums {
-            let field = s.field.fields[s.field.at];
+            let field = s.field.name();
             for p in s.ctors {
-                let id = p.id;
+                let id = p.id();
                 let Value::Sum { ctor: want, .. } = tag(schema, at, field, id, Vec::new()) else {
                     unreachable!("`tag` returns a sum's value");
                 };
@@ -319,7 +359,7 @@ fn tags_written<T: Decode>(
                 if written != want {
                     out.push(format!(
                         "{name} {} field `{field}` writes {id} at {written} under {catalog}, not {want}",
-                        k.id
+                        k.id()
                     ));
                 }
             }
@@ -340,9 +380,9 @@ fn nested_written<T: Decode>(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for k in T::CTORS {
-        let at = position(schema, codec, k.id);
+        let at = position(schema, codec, k.id());
         for s in k.sums {
-            let field = s.field.fields[s.field.at];
+            let field = s.field.name();
             let ty = field_ty(schema, codec.relation(), at, field);
             for p in s.ctors {
                 for n in 0..widest(p.kinds) {
@@ -353,14 +393,14 @@ fn nested_written<T: Decode>(
                     if written != want {
                         out.push(format!(
                             "{name} {} field `{field}` writes {v:?} under {catalog} as {written:?}, not {want:?}",
-                            k.id
+                            k.id()
                         ));
                     }
                     let read = codec.table(*s).nested(&want).expect("a stored value reads");
                     if read != v {
                         out.push(format!(
                             "{name} {} field `{field}` reads {want:?} under {catalog} as {read:?}, not {v:?}",
-                            k.id
+                            k.id()
                         ));
                     }
                 }
@@ -393,22 +433,22 @@ fn unmirrored(
     };
     let reversed = from.ty(*def).module != schema::PRELUDE;
     for p in ctors {
-        let (was, now) = (at(from, tys.0, p.id), at(to, tys.1, p.id));
+        let (was, now) = (at(from, tys.0, p.id()), at(to, tys.1, p.id()));
         if reversed && now != ctors.len() - 1 - was {
             out.push(format!(
                 "{name}: sum constructor {} at {now} under ctors, not {}",
-                p.id,
+                p.id(),
                 ctors.len() - 1 - was
             ));
         }
         let fields = |s: &Schema, ty: &Ty, at: usize| layout::ctors(s, ty).swap_remove(at).1;
         let (old, new) = (fields(from, tys.0, was), fields(to, tys.1, now));
-        for (f, k) in p.fields().iter().zip(p.kinds) {
+        for (f, k) in p.fields().names().iter().zip(p.kinds) {
             let Kind::Sum(sub) = k else { continue };
             let ty = |fs: &[(String, Ty)]| {
                 fs.iter()
                     .find(|(n, _)| n == f)
-                    .unwrap_or_else(|| panic!("{} declares `{f}`", p.id))
+                    .unwrap_or_else(|| panic!("{} declares `{f}`", p.id()))
                     .1
                     .clone()
             };
@@ -438,18 +478,23 @@ fn widest(kinds: &[Kind]) -> usize {
 /// Returns a value of `p`, each sum below it taking its constructor `n` modulo its count and each
 /// scalar the next of `count`.
 fn chosen(p: Payload, n: usize, count: &mut i64) -> Nested {
-    let values = p.fields().iter().zip(p.kinds).map(|(name, k)| match k {
-        Kind::Scalar(s) => {
-            *count += 1;
-            Nested::Scalar(distinct(
-                &FieldType::Scalar(*s),
-                usize::try_from(*count).expect("a count fits"),
-                &format!("{name}{count}"),
-            ))
-        }
-        Kind::Sum(ps) => chosen(ps[n % ps.len()], n, count),
-    });
-    let given: Vec<(Field, Nested)> = (0..p.fields().len())
+    let values = p
+        .fields()
+        .names()
+        .iter()
+        .zip(p.kinds)
+        .map(|(name, k)| match k {
+            Kind::Scalar(s) => {
+                *count += 1;
+                Nested::Scalar(distinct(
+                    &FieldType::Scalar(*s),
+                    usize::try_from(*count).expect("a count fits"),
+                    &format!("{name}{count}"),
+                ))
+            }
+            Kind::Sum(ps) => chosen(ps[n % ps.len()], n, count),
+        });
+    let given: Vec<(Field, Nested)> = (0..p.fields().names().len())
         .map(|at| Field {
             fields: p.fields(),
             at,
@@ -485,12 +530,15 @@ pub(crate) fn by_name(schema: &Schema, ty: &Ty, v: &Nested) -> Value {
         .position(|k| k.id == stored(*id))
         .unwrap_or_else(|| panic!("{id} is a constructor of {ty:?}"));
     let declared = layout::ctors(schema, ty).swap_remove(at).1;
-    assert_eq!(declared.len(), fields.len(), "{id} is given each field");
+    assert_eq!(
+        declared.len(),
+        fields.names().len(),
+        "{id} is given each field"
+    );
     let fields = declared
         .iter()
         .map(|(n, t)| {
-            let given = fields
-                .iter()
+            let given = (fields.names().iter())
                 .position(|f| f == n)
                 .unwrap_or_else(|| panic!("{id} is given field `{n}`"));
             by_name(schema, t, &values[given])
@@ -684,7 +732,7 @@ pub(crate) fn row(schema: &Schema, r: RelId, c: u32, fields: &[(&str, Value)]) -
 
 /// Returns the fixed ids of the constructors `s` lists.
 pub(crate) fn ids(s: Sum) -> Vec<CatCtorId> {
-    s.ctors.iter().map(|p| p.id).collect()
+    s.ctors.iter().map(|p| p.id()).collect()
 }
 
 /// Returns the value of constructor `id` of the type of field `field` of constructor `c` of `r`

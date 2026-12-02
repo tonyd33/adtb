@@ -128,7 +128,7 @@ fn a_kept_finding_reads_back_by_name_under_reversed_constructors_and_reversed_fi
     let n = u32::try_from(finding.ctors().len()).expect("a count fits 32 bits");
     for (f, expected, rest) in samples() {
         let written = fields(f.clone());
-        let ctor = written.ctor;
+        let ctor = written.head.id.fields().ctor();
         assert_eq!(expected, ctor, "{f:?}");
         let at = |schema: &Schema| {
             let c = schema
