@@ -1,0 +1,89 @@
+# A check a merge or a nest carries names what it reads as any other declaration does, so a rename
+# after the operator, in the same migration or a later one, rewrites it. `part` ranges over one of
+# the merged constructors and is carried under a match on the discriminator; `whole` ranges over
+# both and keeps its predicate; `nested` ranges over one of the nested constructors and is carried
+# under a match on the nesting field. The same migration renames the product field each reads,
+# the nesting field and the field of the nested value; a later one renames the product
+# constructors, the discriminator and the nested value's constructor. Each check still holds
+# over the rows it ranged over and only those, after a reopen replays the log.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type Inner = A { x: I64 } | B { x: I64 }
+  add type T { id: Key ts } = A { x: I64 } | B { z: I64 } | C { y: I64 }
+  add type U { id: Key us } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add type V { id: Key vs } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  add relation us : U key id generate sequence
+  add relation vs : V key id generate sequence
+  add check part on ts.B (z > 0)
+  add check whole on us.(A | B) (x > 0)
+  add check nested on vs.A (x > 0)
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, v: I64 }
+    by match
+      | A a -> M { k: A, v: a.x }
+      | B b -> M { k: B, v: b.z }
+  merge constructor U.(A | B) into M { k: K, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  nest constructor V.(A | B) into N { inner: Inner }
+  rename field T.M.v to u
+  rename field U.M.x to u
+  rename field V.N.inner to held
+  rename field Inner.A.x to z
+
+run
+  insert ts.M { k: A, u: 0 }
+  insert ts.M { k: B, u: 1 }
+  insert us.M { k: A, u: 1 }
+  insert us.M { k: B, u: 1 }
+  insert vs.N { held: Inner.A { z: 1 } }
+  insert vs.N { held: Inner.B { x: 0 } }
+
+error Violated { constraint: "app::part", report: 1 rows, redacted: 0 }
+  insert ts.M { k: B, u: 0 }
+
+error Violated { constraint: "app::whole", report: 1 rows, redacted: 0 }
+  insert us.M { k: A, u: 0 }
+
+error Violated { constraint: "app::nested", report: 1 rows, redacted: 0 }
+  insert vs.N { held: Inner.A { z: 0 } }
+
+migrate
+  module app
+  rename constructor T.M to P
+  rename field T.P.k to tag
+  rename constructor U.M to P
+  rename field U.P.u to w
+  rename constructor V.N to Q
+  rename constructor Inner.A to E
+
+reopen
+
+run
+  insert ts.P { tag: A, u: 0 }
+  insert us.P { k: B, w: 2 }
+  insert vs.Q { held: Inner.B { x: 0 } }
+
+error Violated { constraint: "app::part", report: 1 rows, redacted: 0 }
+  insert ts.P { tag: B, u: 0 }
+
+error Violated { constraint: "app::whole", report: 1 rows, redacted: 0 }
+  insert us.P { k: B, w: 0 }
+
+error Violated { constraint: "app::nested", report: 1 rows, redacted: 0 }
+  insert vs.Q { held: Inner.E { z: 0 } }
+
+query rowsort
+  from p in ts.P select { tag: p.tag, u: p.u }
+----
+{ tag: A, u: 0 }
+{ tag: B, u: 1 }

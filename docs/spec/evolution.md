@@ -1234,6 +1234,10 @@ Each structural operator rewrites the constraints it touches:
 | remove | arms of the removed constructor are dropped; its constructor relation reads as empty |
 | rekey | key comparisons follow the carried fields |
 
+A constraint an operator carries names what it reads as any other
+declaration does: a later operator in the same or a later migration
+rewrites it.
+
 An operator that leaves some constraint without an image is refused,
 and the refusal names the constraint. Examples: a merge without a
 discriminator of constructors with separate uniques; a remove of a

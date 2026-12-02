@@ -132,6 +132,25 @@ merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
     | B b -> M { k: B, x: b.x }
 rename field {t}.M.x to w
 
+shape RenameAfterCarry Nest commits N k | C y; check k 0
+add type {k} = A { x: I64 } | B { x: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.A (x >= (-2))
+nest constructor {t}.(A | B) into N { k: {k} }
+rename field {k}.A.x to w
+
+shape RenameAfterCarry RenameField commits M k w | C y; check w 0
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { z: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add check {c} on {r}.B (z >= (-2))
+merge constructor {t}.(A | B) into M { k: {k}, x: I64 }
+  by match
+    | A a -> M { k: A, x: a.x }
+    | B b -> M { k: B, x: b.z }
+rename field {t}.M.x to w
+
 shape UnnestChecked Unnest commits A x | B x | C x; check x 1 2
 add type {k} = B { x: I64 } | C { x: I64 }
 add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | N { inner: {k} }

@@ -257,7 +257,8 @@ pub enum Reach {
     ReadsUnjudged,
     /// A broken unnest of a constructor whose nesting field has a default no product holds.
     UnnestDefaultUnimaged,
-    /// A merge carrying a check, then a `rename field` of the product field the check reads.
+    /// A merge or nest carrying a check, then a `rename field` of the field the carried check
+    /// reads.
     RenameAfterCarry,
     /// An unnest of a constructor a check matching on its nesting field ranges over.
     UnnestChecked,
@@ -339,7 +340,6 @@ impl Reach {
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
     pub fn drawn(self) -> bool {
         match self {
-            Reach::RenameAfterCarry => super::SEARCH_RENAME_AFTER_CARRY,
             Reach::UnnestChecked => super::SEARCH_UNNEST_CHECKED,
             Reach::SplitRenamedCheck => super::SEARCH_SPLIT_RENAMED_CHECK,
             Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,

@@ -218,6 +218,14 @@ impl Image {
         }
     }
 
+    /// Returns the value constructor a nest wraps the rows of `source` in, with the field of it
+    /// the nest gives each field of `source`, in the order of the source's fields.
+    pub(super) fn wrapped(&self, source: u64) -> Option<(u64, Vec<u64>)> {
+        let r = self.routes.iter().find(|r| r.source == source)?;
+        let fields = (r.carried.iter()).filter_map(|(_, to)| to.inner.map(|(_, g)| g));
+        Some((r.held?, fields.collect()))
+    }
+
     /// Returns how a nest or an unnest of this image takes each row, by the constructors'
     /// places in `schema`, the schema before it.
     pub(super) fn held_map(&self, schema: &Schema) -> Res<RowMap> {

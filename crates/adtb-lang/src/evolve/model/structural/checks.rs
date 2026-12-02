@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::image::Image;
 use super::split::Pruned;
-use super::{ctor_in, def_in, sel_text};
+use super::{ctor_in, def_in};
 use crate::ast;
 use crate::canon::catalog_id;
 use crate::check::{self, Ref};
@@ -16,24 +16,36 @@ use crate::schema::{CheckDef, FieldRef, Schema};
 use crate::span::{DiagKind, FileId, Span};
 use crate::types::{CheckIdx, RelId};
 
-/// A check's text without its header, the header's length, and the ranges of the selection and
-/// the predicate in the text.
-struct Written<'a> {
-    text: &'a str,
+/// The length of a check's header, and the ranges of its selection and its predicate in its text
+/// without the header.
+struct Written {
     h: usize,
     sel: Range<usize>,
     pred: Range<usize>,
 }
 
+impl Written {
+    /// Returns the range in the text without the header of `span`, of the check's file when
+    /// `ours`, when it lies in the predicate.
+    fn in_pred(&self, ours: bool, span: &Span) -> Option<Range<usize>> {
+        let at = (span.start as usize).checked_sub(self.h)?..span.end as usize - self.h;
+        (ours && self.pred.start <= at.start && at.end <= self.pred.end).then_some(at)
+    }
+}
+
 /// A read of a source field in a check's predicate: its range in the text without the header,
-/// whether the name is also the bound value, the field read and the field it is carried to.
-type Rename = (Range<usize>, bool, u64, u64);
+/// and what the carried predicate writes in its place.
+type Rename = (Range<usize>, Term);
+
+/// A read of a field in a check's predicate: its range in the text without the header, whether
+/// the name is also the bound value, and the field read.
+type Read = (Range<usize>, bool, u64);
 
 /// A predicate under a match on field `on`: each arm's pattern and whether the check ranges over
 /// its rows, the predicate parenthesised when `paren`.
 struct Matched {
     on: u64,
-    arms: Vec<(String, bool)>,
+    arms: Vec<(Term, bool)>,
     paren: bool,
 }
 
@@ -100,18 +112,21 @@ impl Model {
                 sets.any(|s| idents.iter().any(|x| s.name == x.text))
             };
             let inside: Vec<bool> = src_ix.iter().map(|c| cs.contains(c)).collect();
-            let in_place = |c: u64| {
-                let mut names = Vec::new();
+            let in_place = |c: u64| -> Res<Option<Term>> {
+                let mut ids = Vec::new();
                 for &k in cs {
-                    let n = match src_ix.contains(&k) {
-                        true => &self.ctors[&c].name,
-                        false => &schema.ty(def).ctors()[k as usize].name,
+                    let id = match src_ix.contains(&k) {
+                        true => Some(c),
+                        false => self.ctor_named(t, &schema.ty(def).ctors()[k as usize].name),
                     };
-                    if !names.contains(n) {
-                        names.push(n.clone());
+                    let Some(id) = id else {
+                        return broken("a constructor a check ranges over without an id");
+                    };
+                    if !ids.contains(&id) {
+                        ids.push(id);
                     }
                 }
-                (!sets(&rels)).then(|| Term::text(&sel_text(&names)))
+                Ok((!sets(&rels)).then(|| self.selection(&ids)))
             };
             let product = image.products().first().copied();
             let (selection, predicate) = match (op, product) {
@@ -126,32 +141,21 @@ impl Model {
                     let renamed = self.carried_reads(schema, (image, c), (chk, &w), refs, read)?;
                     let matched = (partial.then(|| self.told_apart((image, c), (chk, cd), inside)))
                         .transpose()?;
-                    (in_place(c), Some((renamed, matched)))
+                    (in_place(c)?, Some((renamed, matched)))
                 }
-                (Structural::Nest, Some(c)) if all => (in_place(c), None),
+                (Structural::Nest, Some(c)) if all => (in_place(c)?, None),
                 (Structural::Nest, Some(c)) => {
-                    let Some(&[on]) = self.ctors[&c].fields.as_deref() else {
-                        return broken("a nesting constructor without one field");
-                    };
-                    let matched = Matched {
-                        on,
-                        arms: sources
-                            .iter()
-                            .map(|s| self.row_pattern(s))
-                            .zip(inside)
-                            .collect(),
-                        paren: true,
-                    };
-                    let n = Term::text(&self.ctors[&c].name);
-                    (Some(n), Some((Vec::new(), Some(matched))))
+                    let refs = refs.get_or_insert_with(|| check::schema_refs(schema));
+                    let nested = self.nested(schema, (image, c), (chk, &w), refs, inside)?;
+                    (Some(self.selection(&[c])), Some(nested))
                 }
                 (_, None) => return broken("a merge or nest without its product"),
             };
             let j = chk.file.0 as usize;
             edits.extend(selection.map(|s| Edit::new(j, w.sel.clone(), s)));
             if let Some((renamed, matched)) = predicate {
-                let text = self.carried_text(&w, &renamed, matched.as_ref());
-                edits.push(Edit::new(j, w.pred, Term::text(&text)));
+                let carried = self.carried_term(j, &w, renamed, matched.as_ref())?;
+                edits.push(Edit::new(j, w.pred, carried));
             }
         }
         Ok(edits)
@@ -179,8 +183,40 @@ impl Model {
         crate::visit::each_expr(&cd.predicate, &mut |x| {
             paren |= matches!(x.kind, ast::ExprKind::Match(..));
         });
-        let arms = values.iter().map(|v| v.print(self)).zip(inside).collect();
+        let arms = values.into_iter().cloned().zip(inside).collect();
         Ok(Matched { on, arms, paren })
+    }
+
+    /// Returns the reads that the predicate of check `chk`, written `w`, makes of the fields of the
+    /// sources of the nest of `image` into `c`, each written as the variable of its name, and the
+    /// match on the nesting field it is carried under: an arm for each source binding the fields
+    /// of the value the source's rows are wrapped in, `inside` saying which the check ranges over.
+    fn nested(
+        &self,
+        schema: &Schema,
+        (image, c): (&Image, u64),
+        (chk, w): (&CheckDef, &Written),
+        refs: &[(FileId, Span, Ref)],
+        inside: Vec<bool>,
+    ) -> Res<(Vec<Rename>, Option<Matched>)> {
+        let Some(&[on]) = self.ctors[&c].fields.as_deref() else {
+            return broken("a nesting constructor without one field");
+        };
+        let sources = image.sources();
+        let patterns: Vec<Term> = (sources.iter())
+            .map(|&s| self.row_pattern(image, s))
+            .collect::<Res<_>>()?;
+        let matched = Matched {
+            on,
+            arms: patterns.into_iter().zip(inside).collect(),
+            paren: true,
+        };
+        let reads = self.field_reads(schema, image.ty(), (chk, w), refs)?;
+        let bound = (reads.into_iter())
+            .filter(|r| sources.contains(&self.fields[&r.2].owner))
+            .map(|(at, _, f)| (at, Term::text(&self.fields[&f].name)))
+            .collect();
+        Ok((bound, Some(matched)))
     }
 
     /// Returns the selection of `idents` with the products of the split or unnest of `image` in
@@ -199,7 +235,7 @@ impl Model {
         &self,
         built: &'a Built,
         chk: &CheckDef,
-    ) -> Option<(&'a ast::CheckDecl, &'a [ast::Ident], Written<'a>)> {
+    ) -> Option<(&'a ast::CheckDecl, &'a [ast::Ident], Written)> {
         let Some(ast::Decl::Check(cd)) = built.decl(chk.file) else {
             return None;
         };
@@ -207,7 +243,6 @@ impl Model {
         let h = format!("module {}\n", self.decls[chk.file.0 as usize].module).len();
         let (r, p) = (sel_range(built.text(chk.file), idents), cd.predicate.span);
         let w = Written {
-            text: &built.text(chk.file)[h..],
             h,
             sel: r.start - h..r.end - h,
             pred: p.start as usize - h..p.end as usize - h,
@@ -215,9 +250,41 @@ impl Model {
         Some((cd, idents, w))
     }
 
-    /// Returns each read of a source field in the predicate of check `chk`, written `w`, with
-    /// the field of `product` the merge of `image` carries it to whole; each read of another field
-    /// carried to itself.
+    /// Returns each read in the predicate of check `chk`, written `w`, of a field of a
+    /// constructor of type `t`.
+    fn field_reads(
+        &self,
+        schema: &Schema,
+        t: u64,
+        (chk, w): (&CheckDef, &Written),
+        refs: &[(FileId, Span, Ref)],
+    ) -> Res<Vec<Read>> {
+        let def = def_in(schema, t);
+        let mut out = Vec::new();
+        for (file, span, r) in refs {
+            let Ref::Field {
+                def: d,
+                ctor: Some(_),
+                pun,
+                ..
+            } = r
+            else {
+                continue;
+            };
+            let Some(at) = w.in_pred(*file == chk.file, span).filter(|_| *d == def) else {
+                continue;
+            };
+            let Some((Space::Field, f)) = catalog_id(schema, r) else {
+                return broken("a field the checker resolved without an id");
+            };
+            out.push((at, *pun, f));
+        }
+        Ok(out)
+    }
+
+    /// Returns each read in the predicate of check `chk`, written `w`, of a source field of the
+    /// merge of `image`, with the field of `product` the merge carries it to whole, held by its
+    /// id.
     ///
     /// Refuse when the routing does not carry whole a source field the predicate names or
     /// `read` holds, or carries the fields one name in the predicate names to fields of different
@@ -251,38 +318,18 @@ impl Model {
                 Ok,
             )
         };
-        let def = def_in(schema, image.ty());
-        let in_pred = |file: &FileId, span: &Span| {
-            let at = (span.start as usize).checked_sub(w.h)?..span.end as usize - w.h;
-            let within = *file == chk.file && w.pred.start <= at.start && at.end <= w.pred.end;
-            within.then_some(at)
-        };
-        let mut spans: BTreeMap<(usize, usize), Rename> = BTreeMap::new();
-        for (file, span, r) in refs {
-            let Ref::Field {
-                def: d,
-                ctor: Some(_),
-                pun,
-                ..
-            } = r
-            else {
-                continue;
-            };
-            let Some(at) = in_pred(file, span).filter(|_| *d == def) else {
-                continue;
-            };
-            let Some((Space::Field, f)) = catalog_id(schema, r) else {
-                return broken("a field the checker resolved without an id");
-            };
+        let mut spans: BTreeMap<(usize, usize), (Read, u64)> = BTreeMap::new();
+        for (at, pun, f) in self.field_reads(schema, image.ty(), (chk, w), refs)? {
             let g = carried(f)?;
-            let seen = spans.entry((at.start, at.end)).or_insert((at, *pun, f, g));
-            if self.fields[&seen.3].name != self.fields[&g].name {
+            let seen = spans.entry((at.start, at.end)).or_insert(((at, pun, f), g));
+            if self.fields[&seen.1].name != self.fields[&g].name {
                 return refuse(refused(format!(
                     "its constructors' field `{}` goes to different fields",
                     self.fields[&f].name
                 )));
             }
         }
+        let def = def_in(schema, image.ty());
         for (fr, _) in schema.ty(def).field_refs() {
             if !fr.ctor().is_some_and(|c| src_ix.contains(&c)) {
                 continue;
@@ -299,7 +346,7 @@ impl Model {
             }
         }
         for (file, span, r) in refs {
-            if let (Ref::Ctor(..), Some(_)) = (r, in_pred(file, span))
+            if let (Ref::Ctor(..), Some(_)) = (r, w.in_pred(*file == chk.file, span))
                 && let Some((Space::Shared, c)) = catalog_id(schema, r)
                 && sources.contains(&c)
             {
@@ -309,51 +356,78 @@ impl Model {
                 )));
             }
         }
-        Ok(spans.into_values().collect())
-    }
-
-    /// Returns the predicate of `w` with each read of `renamed` written as the field it is
-    /// carried to, under `matched`.
-    fn carried_text(&self, w: &Written, renamed: &[Rename], matched: Option<&Matched>) -> String {
-        let old = &w.text[w.pred.clone()];
-        let mut body = String::new();
-        let mut from = 0;
-        for (at, pun, f, g) in renamed {
-            let (name, to) = (&self.fields[f].name, &self.fields[g].name);
-            if name == to {
-                continue;
-            }
-            body.push_str(&old[from..at.start - w.pred.start]);
-            if *pun {
-                body.push_str(name);
-                body.push_str(": ");
-            }
-            body.push_str(to);
-            from = at.end - w.pred.start;
-        }
-        body.push_str(&old[from..]);
-        let Some(m) = matched else { return body };
-        let body = if m.paren { format!("({body})") } else { body };
-        let arms: Vec<String> = (m.arms.iter())
-            .map(|(p, inside)| {
-                let e = if *inside { body.as_str() } else { "true" };
-                format!("{p} -> {e}")
+        let renamed = spans.into_values().filter(|((_, _, f), g)| f != g);
+        Ok(renamed
+            .map(|((at, pun, f), g)| {
+                let to = match pun {
+                    true => Term::pun((Space::Field, g), &self.fields[&f].name),
+                    false => Term::name((Space::Field, g), &self.fields[&g].name),
+                };
+                (at, to)
             })
-            .collect();
-        format!("match {} | {}", self.fields[&m.on].name, arms.join(" | "))
+            .collect())
     }
 
-    /// Returns the pattern of the rows of source `s` binding each of its fields by name.
-    fn row_pattern(&self, s: &u64) -> String {
-        let s = &self.ctors[s];
-        let fields: Vec<&str> = (s.fields.iter().flatten())
-            .map(|x| self.fields[x].name.as_str())
-            .collect();
-        if fields.is_empty() {
-            s.name.clone()
-        } else {
-            format!("{} {{ {} }}", s.name, fields.join(", "))
+    /// Returns the predicate of check declaration `j`, written `w`, as the model holds it, with
+    /// the text of each read of `renamed` replaced by what it gives, under `matched`.
+    fn carried_term(
+        &self,
+        j: usize,
+        w: &Written,
+        mut renamed: Vec<Rename>,
+        matched: Option<&Matched>,
+    ) -> Res<Term> {
+        let Item::Check(c) = self.decls[j].item else {
+            return broken("a check the model declares as no check");
+        };
+        let printed = self.print_mapped(j);
+        let Some(held) = printed.terms().first().filter(|r| r.start <= w.pred.start) else {
+            return broken("a check whose predicate the model does not hold");
+        };
+        let (from, to) = (w.pred.start - held.start, w.pred.end - held.start);
+        let mut body = self.denials[&c].rest.clone();
+        body.replace(self, to..held.len(), Term::default())
+            .and_then(|()| body.replace(self, 0..from, Term::default()))
+            .or_else(broken)?;
+        renamed.sort_by_key(|(at, _)| std::cmp::Reverse(at.start));
+        for (at, with) in renamed {
+            let at = at.start - w.pred.start..at.end - w.pred.start;
+            body.replace(self, at, with).or_else(broken)?;
         }
+        let Some(m) = matched else { return Ok(body) };
+        let body = match m.paren {
+            true => Term::concat([Term::text("("), body, Term::text(")")]),
+            false => body,
+        };
+        let mut out = Term::text("match ");
+        out.append(Term::name((Space::Field, m.on), &self.fields[&m.on].name));
+        for (pattern, inside) in &m.arms {
+            out.push(" | ");
+            out.append(pattern.clone());
+            out.push(" -> ");
+            out.append(match inside {
+                true => body.clone(),
+                false => Term::text("true"),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Returns the pattern of the value the nest of `image` wraps the rows of source `s` in,
+    /// binding each of its fields by name.
+    fn row_pattern(&self, image: &Image, s: u64) -> Res<Term> {
+        let Some((v, fields)) = image.wrapped(s) else {
+            return broken("a nested constructor without the value it is wrapped in");
+        };
+        let mut out = Term::name((Space::Shared, v), &self.ctors[&v].name);
+        for (k, g) in fields.iter().enumerate() {
+            out.push(if k == 0 { " { " } else { ", " });
+            out.append(Term::pun((Space::Field, *g), &self.fields[g].name));
+        }
+        if !fields.is_empty() {
+            out.push(" }");
+        }
+        Ok(out)
     }
 
     /// Returns the fields of type `t` that the check declared in `file` reads in its predicate,

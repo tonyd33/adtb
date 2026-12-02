@@ -198,6 +198,16 @@ impl Term {
         }])
     }
 
+    /// Returns a name resolving to `obj`, written `written`, that also stands for a variable of
+    /// that name.
+    pub(super) fn pun(obj: Obj, written: &str) -> Term {
+        Term(vec![Piece::Name {
+            ids: vec![obj],
+            written: written.to_string(),
+            pun: true,
+        }])
+    }
+
     /// Returns the term as `model` spells it: each name as its object is named now, a pun of a
     /// renamed field as `new: written`, and a name of dropped objects as written.
     pub(super) fn print(&self, model: &Model) -> String {
