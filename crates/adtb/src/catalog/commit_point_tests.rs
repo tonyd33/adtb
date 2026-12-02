@@ -485,7 +485,7 @@ fn settled(fail: Option<(Site, usize)>) -> Ran {
                     bundle: "web-2".into(),
                     version: 2,
                     hides_new: false,
-                    reads: vec![Read::Relation("app::notes".into())],
+                    reads: vec![Read::whole(catalog.schema(), "app::notes")],
                     writes: Vec::new(),
                 };
                 catalog.register(reader).expect("the reader registers");

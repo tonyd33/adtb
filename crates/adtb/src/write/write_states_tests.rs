@@ -12,6 +12,7 @@ use crate::storage::{self, Damage, Pager, Quarantine};
 use crate::testing::TxnProbe;
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Error, Log};
+use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use std::collections::BTreeSet;
@@ -213,7 +214,33 @@ fn at_catalog<T>(
     })
 }
 
-fn reader(bundle: &str, version: u64, reads: Vec<Read>) -> Reader {
+/// A reader of the test schema, its reads by name.
+#[derive(Clone)]
+struct Named {
+    bundle: &'static str,
+    version: u64,
+    hides_new: bool,
+    reads: Vec<Name>,
+}
+
+/// One read of a [`Named`] reader.
+#[derive(Clone, Copy)]
+enum Name {
+    Whole(&'static str),
+    Follows(&'static str, Option<&'static str>),
+    Field(&'static str, &'static str),
+}
+
+fn reader(bundle: &'static str, version: u64, reads: Vec<Name>) -> Named {
+    Named {
+        bundle,
+        version,
+        hides_new: false,
+        reads,
+    }
+}
+
+fn reader_of(bundle: &str, version: u64, reads: Vec<Read>) -> Reader {
     Reader {
         bundle: bundle.to_string(),
         version,
@@ -223,21 +250,20 @@ fn reader(bundle: &str, version: u64, reads: Vec<Read>) -> Reader {
     }
 }
 
-fn whole(relation: &str) -> Read {
-    Read::Relation(relation.to_string())
-}
-
-fn follows(relation: &str, set: Option<&str>) -> Read {
-    Read::Reference {
-        relation: relation.to_string(),
-        set: set.map(str::to_string),
-    }
-}
-
-fn field(relation: &str, name: &str) -> Read {
-    Read::Field {
-        relation: relation.to_string(),
-        field: name.to_string(),
+impl Named {
+    /// Returns this reader by the catalog ids of `schema`.
+    fn at(&self, schema: &Schema) -> Reader {
+        let reads = (self.reads.iter())
+            .flat_map(|&n| match n {
+                Name::Whole(r) => vec![Read::whole(schema, r)],
+                Name::Follows(r, set) => vec![Read::follows(schema, r, set)],
+                Name::Field(r, f) => Read::fields(schema, r, f),
+            })
+            .collect();
+        Reader {
+            hides_new: self.hides_new,
+            ..reader_of(self.bundle, self.version, reads)
+        }
     }
 }
 
@@ -277,8 +303,8 @@ const OLD_KEY: Dropping = Dropping {
 };
 
 impl Dropping {
-    fn whole(&self) -> Read {
-        whole(&format!("auth::{}", self.relation))
+    fn whole(&self, schema: &Schema) -> Read {
+        Read::whole(schema, &format!("auth::{}", self.relation))
     }
 }
 
@@ -343,8 +369,9 @@ fn a_migration_failing_on_an_unreadable_catalog_root_leaves_no_transaction_runni
 #[test]
 fn a_release_failing_on_an_unreadable_catalog_root_leaves_no_transaction_running() {
     at_catalog(135, &[AUTH, UNIQUE_NAME], |catalog, pager, txns| {
+        let reads = vec![UNIQUE.whole(catalog.schema())];
         catalog
-            .register(reader("web-2", 2, vec![UNIQUE.whole()]))
+            .register(reader_of("web-2", 2, reads))
             .expect("the reader registers");
         catalog
             .migrate(pager, txns, DROP_UNIQUE_NAME)
@@ -368,8 +395,9 @@ fn reopened_with_pending<T>(
     });
     run(sim, |rt| {
         let (pager, mut catalog, txns) = catalog_at(&rt);
+        let reads = vec![d.whole(catalog.schema())];
         catalog
-            .register(reader("web-2", 2, vec![d.whole()]))
+            .register(reader_of("web-2", 2, reads))
             .expect("the reader registers");
         catalog
             .migrate(&pager, &txns, d.dropped)
@@ -429,9 +457,10 @@ fn a_crash_at_every_flush_of_releasing_a_pending_old_key_reopens_held_or_release
 
 /// Returns the bundles of `readers` that refuse `enable` after `add`, and those that
 /// registration finds stale once their release lets `enable` apply.
-fn blockers(seed: u64, add: &str, enable: &str, readers: &[Reader]) -> [Vec<String>; 2] {
+fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>; 2] {
     at_catalog(seed, &[AUTH, add], |catalog, pager, txns| {
-        for r in readers {
+        let readers: Vec<Reader> = named.iter().map(|n| n.at(catalog.schema())).collect();
+        for r in &readers {
             catalog.register(r.clone()).expect("the reader registers");
         }
         let why = match catalog.migrate(pager, txns, enable) {
@@ -446,7 +475,7 @@ fn blockers(seed: u64, add: &str, enable: &str, readers: &[Reader]) -> [Vec<Stri
             })
             .map(|r| r.bundle.clone())
             .collect();
-        for r in readers {
+        for r in &readers {
             catalog
                 .release(pager, txns, &r.bundle)
                 .expect("the reader is released");
@@ -469,31 +498,43 @@ fn blockers(seed: u64, add: &str, enable: &str, readers: &[Reader]) -> [Vec<Stri
 
 #[test]
 fn registration_finds_stale_exactly_the_readers_that_refuse_the_enable() {
-    let hiding = |r: Reader| Reader {
+    let hiding = |r: Named| Named {
         hides_new: true,
         ..r
     };
     let ctor = [
-        reader("users", 1, vec![whole("auth::users")]),
-        reader("whole", 1, vec![whole("auth::identities")]),
-        reader("pinned-after", 2, vec![whole("auth::identities")]),
-        reader("any", 1, vec![follows("auth::identities", None)]),
-        reader("oauth", 1, vec![follows("auth::identities", Some("OAuth"))]),
-        reader("mail", 1, vec![follows("auth::identities", Some("Mail"))]),
-        reader("fields", 1, vec![field("auth::identities", "user")]),
-        hiding(reader("hiding", 1, vec![whole("auth::identities")])),
+        reader("users", 1, vec![Name::Whole("auth::users")]),
+        reader("whole", 1, vec![Name::Whole("auth::identities")]),
+        reader("pinned-after", 2, vec![Name::Whole("auth::identities")]),
+        reader("any", 1, vec![Name::Follows("auth::identities", None)]),
+        reader(
+            "oauth",
+            1,
+            vec![Name::Follows("auth::identities", Some("OAuth"))],
+        ),
+        reader(
+            "mail",
+            1,
+            vec![Name::Follows("auth::identities", Some("Mail"))],
+        ),
+        reader("fields", 1, vec![Name::Field("auth::identities", "user")]),
+        hiding(reader("hiding", 1, vec![Name::Whole("auth::identities")])),
     ];
     let value = [
-        reader("provider", 1, vec![field("auth::accounts", "provider")]),
-        reader("option", 1, vec![field("auth::profiles", "backup")]),
+        reader(
+            "provider",
+            1,
+            vec![Name::Field("auth::accounts", "provider")],
+        ),
+        reader("option", 1, vec![Name::Field("auth::profiles", "backup")]),
         hiding(reader(
             "hiding",
             1,
-            vec![field("auth::accounts", "provider")],
+            vec![Name::Field("auth::accounts", "provider")],
         )),
-        reader("notes", 1, vec![field("auth::accounts", "note")]),
-        reader("ranges", 1, vec![whole("auth::accounts")]),
-        reader("pinned-after", 2, vec![whole("auth::accounts")]),
+        reader("notes", 1, vec![Name::Field("auth::accounts", "note")]),
+        reader("ranges", 1, vec![Name::Whole("auth::accounts")]),
+        reader("pinned-after", 2, vec![Name::Whole("auth::accounts")]),
     ];
     let cases = [
         (

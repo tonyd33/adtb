@@ -5,7 +5,7 @@ use adtb_lang::ast::{Decl, MigrationFile, OperatorKind};
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{self, Kept, Source};
 use adtb_lang::parse::{Options, parse_migration};
-use adtb_lang::schema::{Schema, Stage, ValueDef};
+use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::span::{Diag, FileDiag, Span};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
@@ -26,26 +26,26 @@ pub(crate) struct Reader {
     pub version: u64,
     /// The bundle's header declares `hide new constructors`.
     pub hides_new: bool,
-    /// What its queries and feeds read, named as at `version`.
+    /// What its queries and feeds read, by the catalog ids of `version`.
     pub reads: Vec<Read>,
-    /// The constructor relations its queries and transactions can write into, each a qualified
-    /// relation and a constructor of it, named as at `version`.
-    pub writes: Vec<(String, String)>,
+    /// The constructor relations its queries and transactions can write into, each a relation
+    /// and a constructor of it.
+    pub writes: Vec<(CatRelId, CatCtorId)>,
 }
 
-/// One thing a reader reads, its relations qualified as `module::name`.
+/// One thing a reader reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Read {
     /// A query ranges over the whole relation variable, or a feed names it whole. A feed or a
     /// query that reads its rows whole also reads each of their fields.
-    Relation(String),
+    Relation(CatRelId),
     /// A query follows a reference `Key relation`, or `Key relation.set` for a named set.
     Reference {
-        relation: String,
-        set: Option<String>,
+        relation: CatRelId,
+        set: Option<CatSetId>,
     },
-    /// A query reads the field of the rows of the relation.
-    Field { relation: String, field: String },
+    /// A query reads the field of the rows of its constructor.
+    Field(CatFieldId),
 }
 
 /// A drop that has applied and whose object stays enforced while a live reader pinned to a
@@ -62,7 +62,7 @@ pub(crate) struct PendingDrop {
     pub blocking: Vec<String>,
 }
 
-/// A reader with its names resolved to catalog ids.
+/// A reader pinned in the schema of its version.
 #[derive(Clone, Debug)]
 pub(super) struct Pinned {
     version: u64,
@@ -574,8 +574,7 @@ impl Catalog {
     /// Record `reader` as live.
     ///
     /// Fail with [`Error::Refused`] when a reader of the same bundle is live, when its version
-    /// is not one of the log's, or when a name it reads or writes does not resolve at its
-    /// version.
+    /// is not one of the log's, or when an id it reads or writes names nothing at its version.
     pub(crate) fn register(&mut self, reader: Reader) -> Result<(), Error> {
         let refused = |why: String| Err(Error::Refused(vec![why]));
         if self.readers.live.contains_key(&reader.bundle) {
@@ -587,12 +586,8 @@ impl Catalog {
                 reader.bundle, reader.version
             ));
         };
-        let pinned = pinned(&schema, &reader).map_err(|why| {
-            Error::Refused(vec![format!(
-                "bundle {} at version {}: {why}",
-                reader.bundle, reader.version
-            )])
-        })?;
+        let pinned =
+            pinned(&self.source, &schema, &reader).map_err(|why| Error::Refused(vec![why]))?;
         self.readers.live.insert(reader.bundle, pinned);
         Ok(())
     }
@@ -916,8 +911,8 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
 /// version, as `relation.Ctor` or `Type.Ctor`, under the rules by which a live reader blocks
 /// its enable, `source` holding the log and `now` its current schema.
 ///
-/// Fail with [`Error::Refused`] when the reader's version is not one of the log's or a name
-/// it reads or writes does not resolve at its version.
+/// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
+/// reads or writes names nothing at its version.
 pub(crate) fn stale(
     source: &Source,
     now: &Schema,
@@ -930,7 +925,7 @@ pub(crate) fn stale(
             reader.bundle, reader.version
         ))
     })?;
-    let p = pinned(&schema, reader).map_err(refused)?;
+    let p = pinned(source, &schema, reader).map_err(refused)?;
     for (r, _) in now.ids().relation_ids() {
         let rel = now.relation(r);
         for (c, ctor) in now.ty(rel.elem_def).ctors().iter().enumerate() {
@@ -967,8 +962,10 @@ pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
     Some((*after.before()).clone())
 }
 
-/// Returns `reader` with its names resolved in `schema`, the schema of its version.
-fn pinned(schema: &Schema, reader: &Reader) -> Result<Pinned, String> {
+/// Returns `reader` pinned in `schema`, the schema of its version in `source`'s log.
+///
+/// Fail when an id it reads or writes names no object of `schema`.
+fn pinned(source: &Source, schema: &Schema, reader: &Reader) -> Result<Pinned, String> {
     let mut p = Pinned {
         version: reader.version,
         hides_new: reader.hides_new,
@@ -986,63 +983,124 @@ fn pinned(schema: &Schema, reader: &Reader) -> Result<Pinned, String> {
         uniques: unique_ids(schema),
         relations: schema.ids().relation_ids().map(|(_, id)| id).collect(),
     };
+    let lacks = |verb: &str, named: &dyn Fn(&Schema) -> Option<String>| {
+        missing(source, reader, verb, named)
+    };
+    let held =
+        |r: CatRelId| relation(schema, r).ok_or_else(|| lacks("reads", &|s| relation_name(s, r)));
     for read in &reader.reads {
-        match read {
-            Read::Relation(name) => {
-                let r = relation_named(schema, name)?;
-                p.whole.insert(rel_id(schema, r));
+        match *read {
+            Read::Relation(r) => {
+                held(r)?;
+                p.whole.insert(r);
             }
             Read::Reference { relation, set } => {
-                let r = relation_named(schema, relation)?;
-                let set = match set {
-                    Some(s) => Some(
-                        schema
-                            .ids()
-                            .set_id(r, s)
-                            .ok_or_else(|| format!("{relation} has no set {s}"))?,
-                    ),
-                    None => None,
-                };
-                p.references.push((rel_id(schema, r), set));
-            }
-            Read::Field { relation, field } => {
-                let r = relation_named(schema, relation)?;
-                let td = schema.ty(schema.relation(r).elem_def);
-                let before = p.fields.len();
-                p.fields.extend(
-                    schema
-                        .ids()
-                        .type_field_ids(td.id())
-                        .filter(|(f, _)| td.field_def(*f).name == *field)
-                        .map(|(_, id)| id),
-                );
-                if p.fields.len() == before {
-                    return Err(format!("{relation} has no field {field}"));
+                let r = held(relation)?;
+                if let Some(s) = set
+                    && schema.ids().set_of(s).is_none_or(|(of, _)| of != r)
+                {
+                    return Err(lacks("reads", &|v| {
+                        let (r, name) = v.ids().set_of(s)?;
+                        (super::ids::relation(v, relation) == Some(r))
+                            .then(|| format!("set `{name}` of relation `{}`", v.relation(r).name))
+                    }));
                 }
+                p.references.push((relation, set));
+            }
+            Read::Field(f) => {
+                if schema.ids().field_of(f).is_none() {
+                    return Err(lacks("reads", &|v| {
+                        let f = v.ids().field_of(f)?;
+                        let t = v.ty(f.def());
+                        Some(format!("field `{}` of `{}`", t.field_def(f).name, t.name))
+                    }));
+                }
+                p.fields.insert(f);
             }
         }
     }
-    for (relation, ctor) in &reader.writes {
-        let r = relation_named(schema, relation)?;
-        let c = schema
-            .ty(schema.relation(r).elem_def)
-            .ctor_index(ctor)
-            .ok_or_else(|| format!("{relation} has no constructor {ctor}"))?;
-        p.writes.insert((rel_id(schema, r), ctor_id(schema, r, c)));
+    for &(r, c) in &reader.writes {
+        if ctor_of(schema, r, c).is_none() {
+            return Err(lacks("writes", &|v| {
+                let (rel, k) = ctor_of(v, r, c)?;
+                let rel = v.relation(rel);
+                let ctor = &v.ty(rel.elem_def).ctors()[k as usize].name;
+                Some(format!("constructor relation `{}.{ctor}`", rel.name))
+            }));
+        }
+        p.writes.insert((r, c));
     }
     Ok(p)
 }
 
+/// Returns the refusal of `reader`, which `verb` an object its version lacks, the object named
+/// by `named` in the newest version of `source`'s log that holds it.
+fn missing(
+    source: &Source,
+    reader: &Reader,
+    verb: &str,
+    named: &dyn Fn(&Schema) -> Option<String>,
+) -> String {
+    let object = (1..=source.version())
+        .rev()
+        .filter_map(|v| schema_at(source, v))
+        .find_map(|s| named(&s))
+        .unwrap_or_else(|| "an object no version of the log holds".to_owned());
+    format!(
+        "bundle {}, pinned at version {}, {verb} {object}, which does not exist at its version",
+        reader.bundle, reader.version
+    )
+}
+
+/// Returns the relation of `schema` whose catalog id is `r`, as a refusal names it.
+fn relation_name(schema: &Schema, r: CatRelId) -> Option<String> {
+    relation(schema, r).map(|r| format!("relation `{}`", schema.relation(r).name))
+}
+
+#[cfg(test)]
+impl Read {
+    /// Returns the read of the whole relation `module::name` of `schema`.
+    pub(crate) fn whole(schema: &Schema, qualified: &str) -> Read {
+        Read::Relation(rel_id(schema, relation_named(schema, qualified)))
+    }
+
+    /// Returns the read of a reference to relation `module::name` of `schema`, of its named set
+    /// `set` when there is one.
+    pub(crate) fn follows(schema: &Schema, qualified: &str, set: Option<&str>) -> Read {
+        let r = relation_named(schema, qualified);
+        let set = set.map(|s| {
+            (schema.ids().set_id(r, s)).unwrap_or_else(|| panic!("{qualified} has a set {s}"))
+        });
+        Read::Reference {
+            relation: rel_id(schema, r),
+            set,
+        }
+    }
+
+    /// Returns the reads of each field `name` of a constructor of relation `module::name` of
+    /// `schema`.
+    pub(crate) fn fields(schema: &Schema, qualified: &str, name: &str) -> Vec<Read> {
+        let td = schema.ty(schema.relation(relation_named(schema, qualified)).elem_def);
+        let out: Vec<Read> = (schema.ids().type_field_ids(td.id()))
+            .filter(|(f, _)| td.field_def(*f).name == name)
+            .map(|(_, id)| Read::Field(id))
+            .collect();
+        assert!(!out.is_empty(), "{qualified} has a field {name}");
+        out
+    }
+}
+
 /// Returns the relation `module::name` of `schema`.
-fn relation_named(schema: &Schema, qualified: &str) -> Result<RelId, String> {
+#[cfg(test)]
+fn relation_named(schema: &Schema, qualified: &str) -> RelId {
     let found = qualified.split_once("::").and_then(|(m, n)| {
         let m = schema.module_named(m)?;
         match schema.module(m).values.get(n) {
-            Some(ValueDef::Relation(r)) => Some(*r),
+            Some(adtb_lang::schema::ValueDef::Relation(r)) => Some(*r),
             _ => None,
         }
     });
-    found.ok_or_else(|| format!("there is no relation {qualified}"))
+    found.unwrap_or_else(|| panic!("the schema declares relation {qualified}"))
 }
 
 /// Returns whether named set `set` of relation `r` holds constructor `c`.

@@ -1,0 +1,30 @@
+# A reader of a field that a later migration renames still reads it: the enable of a constructor
+# of the field's type is refused while it is live, and once the enable applies its registration
+# finds it stale.
+seed 62
+use states
+log
+  module auth
+  rename field Account.provider to vendor
+  module auth
+  add constructor Provider.Okta
+bundle provider-1.0 pins 1 edition "2026-10"
+  import auth
+  query providers () -> Set Provider = from a in accounts select a.provider
+reopen
+
+bundle provider-1.0 pins 1 edition "2026-10"
+  import auth
+  query providers () -> Set Provider = from a in accounts select a.provider
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle provider-1.0, pinned at version 1, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta
+
+migrate
+  module auth
+  enable Provider.Okta
+
+bundle provider-1.0 pins 1 edition "2026-10"
+  import auth
+  query providers () -> Set Provider = from a in accounts select a.provider
+reopen refused DowngradeRefused { cause: "bundle provider-1.0, pinned at version 1, reads Provider.Okta, enabled since" }

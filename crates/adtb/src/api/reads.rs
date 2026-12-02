@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::check::{Compiled, Source};
+use adtb_lang::ids::{CatFieldId, held_id};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
@@ -140,15 +141,13 @@ impl Reads {
         version: u64,
         hides_new: bool,
     ) -> Reader {
-        let qualified = |r: RelId| {
-            let rel = schema.relation(r);
-            format!("{}::{}", schema.module(rel.module).name, rel.name)
-        };
+        let ids = schema.ids();
+        let rel = |r: RelId| held_id(ids.relation_id(r));
         let mut reads: Vec<Read> = self
             .source
             .whole()
             .iter()
-            .map(|&r| Read::Relation(qualified(r)))
+            .map(|&r| Read::Relation(rel(r)))
             .collect();
         for (r, ctors) in self.source.references() {
             let set = ctors.as_ref().and_then(|cs| {
@@ -157,30 +156,23 @@ impl Reads {
                     .sets
                     .iter()
                     .find(|s| same(&s.ctors, cs))
-                    .map(|s| s.name.clone())
+                    .map(|s| held_id(ids.set_id(*r, &s.name)))
             });
             reads.push(Read::Reference {
-                relation: qualified(*r),
+                relation: rel(*r),
                 set,
             });
         }
-        let mut fields: BTreeSet<(RelId, &str)> = BTreeSet::new();
-        for &(r, _, f) in self.source.charged().keys() {
-            fields.insert((r, schema.ty(f.def()).field_def(f).name.as_str()));
-        }
-        reads.extend(fields.into_iter().map(|(r, n)| Read::Field {
-            relation: qualified(r),
-            field: n.to_owned(),
-        }));
+        let fields: BTreeSet<CatFieldId> = (self.source.charged().keys())
+            .map(|&(_, _, f)| held_id(ids.field_id(f)))
+            .collect();
+        reads.extend(fields.into_iter().map(Read::Field));
         let writes = self
             .writes
             .iter()
             .map(|&(r, c)| {
-                let def = schema.relation(r).elem_def;
-                (
-                    qualified(r),
-                    schema.ty(def).ctors()[c as usize].name.clone(),
-                )
+                let ctor = schema.ty(schema.relation(r).elem_def).ctor_at(c);
+                (rel(r), held_id(ctor.and_then(|c| ids.ctor_id(c))))
             })
             .collect();
         Reader {

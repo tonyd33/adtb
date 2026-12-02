@@ -1,0 +1,45 @@
+# A value constructor's enable is refused by a reader of the field of one constructor whose type
+# reaches the type, and not by a reader of another constructor's field of the same name whose
+# type does not.
+seed 61
+use states
+log
+  module auth
+  add type Badge { id: Key badges }
+    = Plain { label: Text }
+    | Rich { label: Provider }
+  add relation badges : Badge key id generate sequence
+  module auth
+  add constructor Provider.Okta
+bundle plain-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Text = from t in badges.Plain select t.label
+bundle rich-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Provider = from t in badges.Rich select t.label
+reopen
+
+bundle plain-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Text = from t in badges.Plain select t.label
+bundle rich-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Provider = from t in badges.Rich select t.label
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Okta", detail: "`enable Provider.Okta` is refused: bundle rich-1.0, pinned at version 2, reads a field whose type reaches Provider; a bundle stops blocking only when it is released" } } }
+  module auth
+  enable Provider.Okta
+
+bundle plain-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Text = from t in badges.Plain select t.label
+migrate
+  module auth
+  enable Provider.Okta
+
+bundle plain-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Text = from t in badges.Plain select t.label
+bundle rich-1.0 pins 2 edition "2026-10"
+  import auth
+  query labels () -> Set Provider = from t in badges.Rich select t.label
+reopen refused DowngradeRefused { cause: "bundle rich-1.0, pinned at version 2, reads Provider.Okta, enabled since" }

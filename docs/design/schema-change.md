@@ -318,7 +318,7 @@ Postconditions:
   `Declared`, absent at the reader's version, and that the reader
   would read under the rules by which a live reader blocks its `enable`
   (§2.1); `None` when there is none. It refuses a reader `register`
-  refuses for its version or names.
+  refuses for its version or ids.
 - `committed_rows` returns the rows of the relation the latest commit
   holds.
 - `deploy` deletes and inserts its rows as one transaction and returns
@@ -344,8 +344,8 @@ Obligations of the registrant, for every bundle it serves:
 The catalog holds its live readers, each a `catalog::Reader`: a
 bundle, its pinned version, whether it hides new constructors, the
 relations it ranges over whole, the references it follows, the fields
-it reads and the constructor relations it can write into, all named as
-at its version. Ranging over a relation reads none of its fields: a
+it reads and the constructor relations it can write into, each by its
+catalog id at its version. Ranging over a relation reads none of its fields: a
 reader that returns, compares or passes on whole rows states each of
 their fields as read. A delete writes into no constructor, since a
 deprecated constructor's rows can still be deleted.
@@ -354,9 +354,9 @@ releases it. Whoever registers bundles states their readers through
 these calls; the catalog derives nothing from `catalog::bundles`.
 
 Preconditions of `Catalog::register`: the reader's version is one the
-log holds, and every name it reads or writes resolves at that version.
-The catalog keeps the names as catalog ids, so later renames do not
-change what a reader reads.
+log holds, and every id it reads or writes names an object of that
+version. Later renames do not change what a reader reads; a field
+dropped and added again under its name is another field.
 
 Postconditions of `Catalog::migrate` with live readers:
 
