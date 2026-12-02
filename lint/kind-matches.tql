@@ -1,0 +1,54 @@
+-- kind_matches: a `match` with an arm whose pattern names a variant of adtb-lang's kernel `Kind`,
+-- and a `matches!` whose tokens name one, once per match. A path names the kernel's `Kind` when
+-- it ends in `kernel::Kind`, or when it is a name a `use` of the same file binds to such a path,
+-- renamed or not. Not seen: an `if let`, a `let .. else` and a `matches!` inside another macro's
+-- tokens, a variant imported by a glob, and `Kind` reached through a `type` alias or a
+-- re-export of another name.
+
+kernel_kind = r"(^|::)kernel::Kind$";
+
+-- Returns the names a `use` of the file of `n` binds to the kernel's `Kind`.
+bound n = run (ancestors | keep (is_kind :source_file) | descendants_of_kind :use_declaration | descendants | binding) n;
+
+binding = Filter (\b ->
+  let { p = run parent b; } in
+  if is_kind :use_as_clause b then run (keep (\c -> has (#path | keep (\q -> listed_kind q `or` (text q ~ kernel_kind))) c) | #alias | arr text) b
+  else if (is_kind :scoped_identifier b) `and` (text b ~ kernel_kind) `and` not (any_kind :use_as_clause p) then ["Kind"]
+  else if listed_kind b `and` (any_kind :use_list p) then ["Kind"]
+  else []);
+
+any_kind k ns = case ns of {
+  [] -> False;
+  n : rest -> (is_kind k n) `or` any_kind k rest;
+};
+
+-- Returns whether `b` is the name `Kind` in the use list of a path ending in `kernel`.
+listed_kind b = (is_kind :identifier b) `and` (text b == "Kind")
+  `and` has (parent | keep (is_kind :use_list) | parent | keep (is_kind :scoped_use_list) | #path | keep (\q -> text q ~ r"(^|::)kernel$")) b;
+
+-- Returns whether the pattern path `q`, in a file binding `names`, is the kernel's `Kind`.
+names_kind names q = (text q ~ kernel_kind) `or` elem_of (text q) names;
+
+elem_of x xs = case xs of {
+  [] -> False;
+  y : rest -> (x == y) `or` elem_of x rest;
+};
+
+matches_kind = do {
+  m <- descendants_of_kind :match_expression;
+  let { names = bound m; };
+  guard $ has (#body | children_of_kind :match_arm | #pattern | descendants | keep (\s -> (is_kind :scoped_identifier s) `or` (is_kind :scoped_type_identifier s)) | #path | keep (names_kind names)) m;
+  return m;
+};
+
+macro_kind = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ has (#macro | keep (\n -> text n ~ r"^((::)?(std|core)::)?matches$")) m;
+  let { names = bound m; };
+  t <- pure m | children_of_kind :token_tree;
+  guard $ (text t ~ r"\bkernel\s*::\s*Kind\s*::")
+    `or` has (descendants_of_kind :identifier | keep (\i -> elem_of (text i) names)) t;
+  return m;
+};
+
+main = matches_kind `alt` macro_kind | arr (\n -> ("kind_matches", range n));

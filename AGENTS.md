@@ -81,7 +81,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
   calls of `CatRelId::from_raw`, sim test open helpers and weak refusal assertions (`is_err()`,
   `is_ok()`, `matches!(.., Err(_))`, a substring of error text, a bare `unwrap_err()`, a call of
   `refused_with`), with their other rewrites counted as loose refusals: assert a refusal with
-  `adtb_testkit::refused_as`, its value and whole reason.
+  `adtb_testkit::refused_as`, its value and whole reason. Two ratchet rows count structure to
+  remove: `From` impls in `adtb` of adtb-store types, which carry a storage error without naming
+  what failed, and `match` or `matches!` on adtb-lang's kernel `Kind` outside the kernel module.
 
 Use targeted checks while working and run the checks appropriate to the
 change before reporting completion.

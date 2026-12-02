@@ -1,0 +1,13 @@
+use adtb_lang::kernel::{Kind, Tm};
+use crate::kernel::Kind as K;
+fn f(t: &Terms, x: Tm) {
+    match t.kind(x) { Kind::Var(v) => 1, _ => 0 };
+    match t.kind(x) { K::Join { .. } => 1, _ => 0 };
+    match t.kind(x) { kernel::Kind::EmptySet => 1, _ => 0 };
+    matches!(t.kind(x), Kind::Union(..) | Kind::Singleton(_));
+    match x { Tm(0) => 1, _ => 0 };
+    if let Kind::Var(v) = t.kind(x) {}
+    match op { Op::A => 1, Op::B => 0 };
+    match t.kind(x) { Kind::Let(_, e, _) => match t.kind(*e) { Kind::Var(_) => 1, _ => 0 }, _ => 0 };
+    matches!(y, Other::A);
+}

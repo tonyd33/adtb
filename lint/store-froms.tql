@@ -1,0 +1,96 @@
+-- store_froms: an `impl From<T>`, by any path to `From`, whose `T` is a type of adtb-store, and
+-- an `impl Into<U> for T` of such a `T`, once per impl; and each type of adtb-store an invocation
+-- passes to a `macro_rules!` of the same file that writes `impl From<$..>`. A type is of
+-- adtb-store when its path starts at `adtb_store`, at one of the modules the engine crate's root
+-- imports from adtb-store (`storage`, `btree`, `key`, `mvcc`, `faults`, `ranks`, `steps`) under
+-- `crate::`, or at a name a `use` of the same file binds to such a path, renamed or not. Not seen:
+-- a type behind a `type` alias, a glob import or a re-export of another module, a module the
+-- crate root imports from adtb-store under another name, and an impl a macro of another file
+-- writes.
+
+import Data.List (take);
+
+store_module = r"^(storage|btree|key|mvcc|faults|ranks|steps)(::|$)";
+
+-- Returns whether the path segments `segs`, outermost first, start in adtb-store.
+from_store segs = case segs of {
+  [] -> False;
+  s : rest -> if s ~ r"^(::)?adtb_store(::|$)" then True
+    else if s ~ r"^crate::(storage|btree|key|mvcc|faults|ranks|steps)(::|$)" then True
+    else if s == "crate" then case rest of {
+      t : _ -> t ~ store_module;
+      [] -> False;
+    } else False;
+};
+
+rev xs = foldl' (\acc x -> x : acc) [] xs;
+
+-- Returns the texts of the paths of the use lists enclosing `b`, outermost first.
+outer b = rev (run (ancestors | keep (is_kind :scoped_use_list) | #path | arr text) b);
+
+-- Returns (name, segments) for each name a use binds: a bare name, a path, a renamed path and
+-- `self` in a list.
+bindings = do {
+  u <- descendants_of_kind :use_declaration;
+  b <- pure u | descendants;
+  p <- pure b | parent;
+  if (is_kind :identifier b) `and` (is_kind :use_list p) then return (text b, append (outer b) [text b])
+  else if (is_kind :scoped_identifier b) `and` ((is_kind :use_list p) `or` (is_kind :use_declaration p)) then do {
+    n <- pure b | #name;
+    return (text n, append (outer b) [text b]);
+  }
+  else if is_kind :use_as_clause b then do {
+    a <- pure b | #alias;
+    q <- pure b | #path;
+    return (text a, append (outer b) [text q]);
+  }
+  else if (is_kind :self b) `and` (is_kind :use_list p) then do {
+    l <- pure p | parent;
+    q <- pure l | #path;
+    n <- pure q | (#name `or_else` keep (is_kind :identifier));
+    return (text n, outer b);
+  }
+  else empty;
+};
+
+-- Returns the leftmost segment of the type path `t`.
+head_of t = if is_kind :generic_type t then (case run (#type) t of {
+  ty : _ -> head_name ty;
+  [] -> text t;
+}) else head_name t;
+
+head_name t = case run (#path) t of {
+  p : _ -> head_name p;
+  [] -> text t;
+};
+
+-- Returns whether the type `t`, in the file of `n`, is a type of adtb-store.
+of_store n t = (text t ~ r"^(::)?adtb_store::|^crate::(storage|btree|key|mvcc|faults|ranks|steps)::")
+  `or` has (ancestors | keep (is_kind :source_file) | bindings | keep (\bnd -> (head_of t == fst bnd) `and` from_store (snd bnd))) n;
+
+froms = do {
+  i <- descendants_of_kind :impl_item;
+  tr <- pure i | #trait;
+  guard $ is_kind :generic_type tr;
+  guard $ text tr ~ r"^((::)?(std|core)::convert::)?(From|Into)\s*<";
+  t <- if text tr ~ r"(^|::)From\s*<" then pure tr | #type_arguments | named_children else pure i | #type;
+  guard $ of_store i t;
+  return i;
+};
+
+-- Returns whether the file of `m` defines a macro named as `m` invokes that writes `impl From<$`.
+writes_from m = has (#macro | keep (\n -> has (ancestors | keep (is_kind :source_file) | descendants_of_kind :macro_definition | keep (\d -> has (#name | keep (\d_n -> text d_n == text n)) d `and` (text d ~ r"impl\s*(<[^>]*>)?\s*((::)?(std|core)::convert::)?From\s*<\s*\$"))) m)) m;
+
+macro_froms = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ writes_from m;
+  g <- pure m | children_of_kind :token_tree | descendants_of_kind :token_tree;
+  f <- pure g | take_first;
+  guard $ (text g ~ r"^\(\s*(::\s*)?adtb_store\s*::|^\(\s*crate\s*::\s*(storage|btree|key|mvcc|faults|ranks|steps)\s*::")
+    `or` has (ancestors | keep (is_kind :source_file) | bindings | keep (\bnd -> (fst bnd == text f) `and` from_store (snd bnd))) m;
+  return g;
+};
+
+take_first = Filter (\x -> take 1 (run named_children x));
+
+main = froms `alt` macro_froms | arr (\n -> ("store_froms", range n));

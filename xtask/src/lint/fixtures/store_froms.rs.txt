@@ -1,0 +1,21 @@
+use crate::storage::{self, PageError};
+use crate::{btree, heap, write};
+use adtb_store::mvcc::Error as TxnError;
+use crate::key::EncodeError;
+impl From<PageError> for Error {}
+impl From<storage::Position> for Position {}
+impl From<btree::Error> for Error {}
+impl From<TxnError> for Error {}
+impl From<EncodeError> for Error {}
+impl From<crate::mvcc::Conflict> for Error {}
+impl From<adtb_store::steps::Step> for Error {}
+impl std::convert::From<crate::btree::build::BuildError> for Error {}
+impl Into<Error> for PageError {}
+impl From<heap::Error> for Error {}
+impl From<write::CounterError> for Error {}
+impl From<crate::catalog::key::Thing> for Error {}
+impl From<Vec<u8>> for Error {}
+impl<E> From<Error> for Halt<E> {}
+macro_rules! wrap { ($($v:ident($t:ty)),*) => {$( impl From<$t> for E { fn from(e: $t) -> E { E::$v(e) } } )*}; }
+wrap!(Page(storage::OpenError), Heap(heap::Error), Txn(crate::mvcc::Error), Key(adtb_store::key::DecodeError));
+other!(Page(storage::OpenError));

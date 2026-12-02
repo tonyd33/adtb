@@ -1,0 +1,5 @@
+use crate::wire::Kind;
+fn f(k: Kind) {
+    match k { Kind::Ping => 1, Kind::Pong => 0 };
+    matches!(k, Kind::Ping);
+}

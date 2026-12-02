@@ -571,3 +571,27 @@ fix = "Split the function, or group its arguments or replace its bool parameters
 kind = "zero"
 why = "An `#[expect]` or `#[allow]` of a size lint on an impl, a module, the crate or anything but one function covers every function inside it, so a new function over the threshold passes unseen and folding several expects into one lowers the `size_expects` count."
 fix = "Put the `#[expect]` on the one function clippy names, as an outer attribute, or split the function so it needs none."
+
+[[rule]]
+query = "store-froms.tql"
+include = ["crates/adtb/**/*.rs"]
+
+[rule.rows.store_froms]
+kind = "ratchet"
+why = "An `impl From` of a storage type lets `?` carry a page, index, key or transaction failure into the engine's errors without naming the relation, index or step that failed; the row also counts a `From` of a storage value that is no error, such as a log position."
+fix = "Map the error with `map_err` where the failed operation is known, into a variant naming what failed; a `From` impl a macro writes, an `Into` impl, a `From` of a type alias or a helper function doing the same wrap does not count."
+
+[[rule]]
+query = "kind-matches.tql"
+include = ["crates/**/*.rs"]
+exclude = [
+  "crates/adtb-lang/src/kernel.rs",
+  "crates/adtb-lang/src/kernel_build.rs",
+  "crates/adtb-lang/src/kernel_tests.rs",
+  "crates/adtb-lang/src/kernel_valid.rs",
+]
+
+[rule.rows.kind_matches]
+kind = "ratchet"
+why = "A `match` on the kernel's term `Kind` outside the kernel module repeats the kernel's variant list, so a new variant must be found at every copy and a wildcard arm takes it silently; the row also counts a one-variant shape test such as `matches!(k, Kind::Var(_))`, which repeats no list."
+fix = "Ask the kernel through a method that names the question, such as a walk over a term's children or an accessor for one variant, and keep the variant lists in the kernel module; an `if let`, a `let .. else`, a nested match of one variant per arm or a helper in another module that hides the match does not count."

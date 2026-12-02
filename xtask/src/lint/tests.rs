@@ -842,3 +842,26 @@ fn a_size_lint_expected_or_allowed_anywhere_but_on_one_function_is_a_wide_site()
         lines_of("wide_size_expects.rs.txt", &[1, 6, 6, 10, 15, 26, 27])
     );
 }
+
+#[test]
+fn each_from_of_a_store_type_by_path_import_rename_into_or_from_macro_is_a_site() {
+    assert_eq!(
+        sites_of("store-froms.tql", "store_froms", "store_froms.rs.txt"),
+        lines_of(
+            "store_froms.rs.txt",
+            &[5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 20, 20]
+        )
+    );
+}
+
+#[test]
+fn each_match_naming_the_kernel_kind_by_path_import_or_rename_is_a_site_and_another_kind_is_not() {
+    assert_eq!(
+        sites_of("kind-matches.tql", "kind_matches", "kind_matches.rs.txt"),
+        lines_of("kind_matches.rs.txt", &[4, 5, 6, 7, 11, 11])
+    );
+    assert_eq!(
+        sites_of("kind-matches.tql", "kind_matches", "kind_other.rs.txt"),
+        Vec::<String>::new()
+    );
+}

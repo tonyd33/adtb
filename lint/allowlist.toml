@@ -110,6 +110,62 @@
 "crates/adtb/src/catalog/roots.rs" = 2
 "crates/adtb/src/write/schema.rs" = 1
 
+[kind_matches]
+"crates/adtb-exec/src/exec/code.rs" = 3
+"crates/adtb-exec/src/plan/aborts.rs" = 1
+"crates/adtb-exec/src/plan/lower/group.rs" = 7
+"crates/adtb-exec/src/plan/lower/mod.rs" = 14
+"crates/adtb-exec/src/plan/lower/probe.rs" = 4
+"crates/adtb-exec/src/plan/lower/split.rs" = 3
+"crates/adtb-exec/src/plan/terms.rs" = 2
+"crates/adtb-exec/src/plan/tests/mod.rs" = 1
+"crates/adtb-lang/src/analysis/aggregate.rs" = 7
+"crates/adtb-lang/src/analysis/fix.rs" = 9
+"crates/adtb-lang/src/analysis/mod.rs" = 1
+"crates/adtb-lang/src/analysis/system.rs" = 1
+"crates/adtb-lang/src/analysis/totality.rs" = 5
+"crates/adtb-lang/src/analysis/totality_tests.rs" = 1
+"crates/adtb-lang/src/analysis/volatile.rs" = 5
+"crates/adtb-lang/src/capability.rs" = 1
+"crates/adtb-lang/src/check/mod.rs" = 3
+"crates/adtb-lang/src/check/pat.rs" = 4
+"crates/adtb-lang/src/check/prim_ty.rs" = 3
+"crates/adtb-lang/src/check/query.rs" = 5
+"crates/adtb-lang/src/check/rel.rs" = 3
+"crates/adtb-lang/src/depends.rs" = 2
+"crates/adtb-lang/src/norm/limit.rs" = 2
+"crates/adtb-lang/src/norm/mod.rs" = 11
+"crates/adtb-lang/src/permission/eval.rs" = 2
+"crates/adtb-lang/src/reads/mod.rs" = 11
+"crates/adtb-lang/src/reads/origin.rs" = 3
+"crates/adtb-lang/src/translate/forms.rs" = 6
+"crates/adtb-lang/src/translate/mod.rs" = 1
+"crates/adtb-lang/src/translate/walk.rs" = 9
+"crates/adtb-lang/src/translate/walk_keys.rs" = 1
+"crates/adtb-reference/src/eval.rs" = 3
+"crates/adtb-reference/src/stmt.rs" = 9
+"crates/adtb-reference/tests/writes/restricted.rs" = 2
+"crates/adtb-testkit/tests/soundness/reads.rs" = 9
+"crates/adtb/src/api/reads.rs" = 1
+"crates/adtb/src/api/registered/check.rs" = 1
+"crates/adtb/src/api/stated.rs" = 1
+"crates/adtb/src/api/text.rs" = 1
+"crates/adtb/src/catalog/keying.rs" = 2
+"crates/adtb/src/catalog/moved.rs" = 2
+"crates/adtb/src/catalog/validate.rs" = 1
+"crates/adtb/src/write/broken.rs" = 1
+"crates/adtb/src/write/delta/arms.rs" = 6
+"crates/adtb/src/write/delta/mod.rs" = 22
+"crates/adtb/src/write/delta/reads.rs" = 3
+"crates/adtb/src/write/eval.rs" = 4
+"crates/adtb/src/write/explain.rs" = 3
+"crates/adtb/src/write/fresh.rs" = 1
+"crates/adtb/src/write/input.rs" = 1
+"crates/adtb/src/write/insert.rs" = 4
+"crates/adtb/src/write/polarity.rs" = 2
+"crates/adtb/src/write/quarantine.rs" = 2
+"crates/adtb/src/write/stream.rs" = 1
+
 [literal_sweeps]
 "crates/adtb-heap/src/btree/btree_tests.rs" = 1
 "crates/adtb-heap/src/heap/heap_tests.rs" = 2
@@ -549,6 +605,15 @@
 
 [stops_early_judgements]
 "crates/adtb-exec/src/exec/run.rs" = 1
+
+[store_froms]
+"crates/adtb/src/api/cause.rs" = 1
+"crates/adtb/src/api/mod.rs" = 1
+"crates/adtb/src/catalog/mod.rs" = 4
+"crates/adtb/src/testing/mod.rs" = 3
+"crates/adtb/src/write/error.rs" = 5
+"crates/adtb/src/write/reindex.rs" = 1
+"crates/adtb/src/write/sequence.rs" = 2
 
 [system_leaves]
 "crates/adtb/src/api/backup.rs" = 1
