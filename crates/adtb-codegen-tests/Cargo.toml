@@ -23,3 +23,7 @@ workspace = true
 
 [package.metadata.adtb]
 test-support = true
+
+[package.metadata.cargo-shear]
+# The shop module, generated under OUT_DIR, names adtb.
+ignored = ["adtb"]

@@ -40,6 +40,7 @@ in
     pkgs.util-linux
     pkgs.cargo-deny
     pkgs.cargo-nextest
+    pkgs.cargo-shear
     quandary
     tix
     tql

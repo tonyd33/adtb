@@ -21,6 +21,7 @@ pub enum Stage {
     Fmt,
     Lint,
     Deny,
+    Shear,
     Size,
     Repo,
     Docs,
@@ -34,10 +35,11 @@ pub enum Stage {
 }
 
 /// The stages that share no build with the tests, each run at once.
-const FREE: [Stage; 9] = [
+const FREE: [Stage; 10] = [
     Stage::Fmt,
     Stage::Lint,
     Stage::Deny,
+    Stage::Shear,
     Stage::Size,
     Stage::Repo,
     Stage::Docs,
@@ -65,6 +67,7 @@ impl Stage {
             Self::Fmt => "fmt",
             Self::Lint => lint::STEP,
             Self::Deny => "deny",
+            Self::Shear => "shear",
             Self::Size => size::STEP,
             Self::Repo => repo::STEP,
             Self::Docs => "docs",
@@ -271,6 +274,7 @@ pub fn stage(
         Stage::Loom => loom(workspace, name),
         Stage::Miri => miri(workspace, name),
         Stage::Deny => step::run(name, workspace.cargo(&["deny"]).arg("check")),
+        Stage::Shear => step::run(name, &mut workspace.shear()),
         Stage::Damage => step::run(
             name,
             test::reuse(workspace)

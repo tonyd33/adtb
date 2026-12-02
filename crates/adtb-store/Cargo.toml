@@ -23,7 +23,6 @@ testing = ["adtb-lang/testing"]
 workspace = true
 
 [dev-dependencies]
-adtb-heap-cap.workspace = true
 adtb-lang = { workspace = true, features = ["test-heap-cap", "testing"] }
 adtb-sim.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"] }

@@ -27,3 +27,7 @@ adtb-sys = { path = ".", features = ["test-heap-cap"] }
 
 [lints]
 workspace = true
+
+[package.metadata.cargo-shear]
+# Links the heap cap into the package's own tests.
+ignored = ["adtb-sys"]

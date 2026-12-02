@@ -34,7 +34,7 @@ jj config set --user user.email "you@example.com"
 ```
 
 The dev shell supplies Rust, jj, tql, tree-sitter, mdbook, lychee,
-cargo-nextest, cargo-deny and the shell utilities. You do not need a local
+cargo-nextest, cargo-deny, cargo-shear and the shell utilities. You do not need a local
 checkout of editorenv. Nix dependencies are pinned in
 `devenv.lock`; Cargo dependencies are pinned in the workspace's `Cargo.lock`. Keep
 these lockfiles when moving machines.

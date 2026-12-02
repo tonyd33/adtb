@@ -59,6 +59,16 @@ impl Workspace {
         fmt
     }
 
+    /// Returns `cargo shear --frozen --deny-warnings --color never` over this workspace. It takes
+    /// the workspace's directory in place of `--manifest-path`, which it refuses.
+    pub fn shear(&self) -> Command {
+        let mut shear = self.command("cargo");
+        shear
+            .args(["shear", "--frozen", "--deny-warnings", "--color", "never"])
+            .arg(&self.root);
+        shear
+    }
+
     /// Returns a command of `program` that builds into this workspace's target directory.
     pub fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());

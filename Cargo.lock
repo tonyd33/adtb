@@ -24,7 +24,6 @@ dependencies = [
 name = "adtb-codegen"
 version = "0.1.0"
 dependencies = [
- "adtb-heap-cap",
  "adtb-lang",
  "clap",
 ]
@@ -47,7 +46,6 @@ version = "0.1.0"
 dependencies = [
  "adtb",
  "adtb-conformance",
- "adtb-heap-cap",
  "adtb-lang",
  "adtb-reference",
  "adtb-script",
@@ -90,7 +88,6 @@ dependencies = [
 name = "adtb-heap"
 version = "0.1.0"
 dependencies = [
- "adtb-heap-cap",
  "adtb-lang",
  "adtb-sim",
  "adtb-store",
@@ -135,9 +132,6 @@ dependencies = [
 [[package]]
 name = "adtb-script"
 version = "0.1.0"
-dependencies = [
- "adtb-lang",
-]
 
 [[package]]
 name = "adtb-server"
@@ -152,7 +146,6 @@ name = "adtb-shell"
 version = "0.1.0"
 dependencies = [
  "adtb",
- "adtb-heap-cap",
  "adtb-lang",
  "adtb-testkit",
  "clap",
@@ -176,7 +169,6 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "blake3",
- "serde_json",
 ]
 
 [[package]]
@@ -187,7 +179,6 @@ dependencies = [
  "adtb-lang",
  "adtb-reference",
  "adtb-sim",
- "adtb-sys",
  "adtb-testkit",
 ]
 
@@ -195,7 +186,6 @@ dependencies = [
 name = "adtb-store"
 version = "0.1.0"
 dependencies = [
- "adtb-heap-cap",
  "adtb-lang",
  "adtb-sim",
  "adtb-sys",

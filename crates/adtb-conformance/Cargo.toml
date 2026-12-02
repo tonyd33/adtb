@@ -24,7 +24,6 @@ serde_json = "=1.0.154"
 
 [dev-dependencies]
 adtb-conformance = { path = ".", features = ["scripts"] }
-adtb-heap-cap.workspace = true
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 adtb-testkit.workspace = true
 

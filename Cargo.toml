@@ -82,3 +82,12 @@ opt-level = 3
 
 [profile.test.package.argon2]
 opt-level = 3
+
+[workspace.metadata.cargo-shear]
+# Test modules included by a path attribute.
+ignored-paths = [
+    "crates/adtb-lang/src/evolve_memo_tests.rs",
+    "crates/adtb-lang/src/evolve_tests.rs",
+    "crates/adtb-lang/src/resolved_tests.rs",
+    "crates/adtb-lang/src/schema_tests.rs",
+]

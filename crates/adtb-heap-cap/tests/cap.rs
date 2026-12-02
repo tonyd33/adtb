@@ -446,17 +446,61 @@ fn a_comment_or_a_feature_definition_does_not_enable_the_cap() {
     ));
 }
 
+/// Returns whether the package at `path` with manifest `manifest` may have a test target: its
+/// library is tested, or it has a `tests` directory, a binary, or a target table.
+fn may_have_tests(path: &Path, manifest: &str) -> bool {
+    let mut in_lib = false;
+    let mut lib_untested = false;
+    for line in manifest.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.starts_with("[[") {
+            return true;
+        }
+        if line.starts_with('[') {
+            in_lib = line == "[lib]";
+        } else if in_lib && line.split_whitespace().collect::<String>() == "test=false" {
+            lib_untested = true;
+        }
+    }
+    !lib_untested
+        || ["tests", "src/main.rs", "src/bin"]
+            .iter()
+            .any(|target| path.join(target).exists())
+}
+
 #[test]
-fn every_package_enables_the_cap_for_its_own_tests() {
+fn a_package_has_tests_unless_its_library_is_untested_and_it_has_no_other_target() {
+    let untested = "[lib]\ntest = false\ndoctest = false\n";
+    let none = Path::new("no-such-package");
+    assert!(!may_have_tests(none, untested));
+    assert!(may_have_tests(none, "[lib]\ndoctest = false\n"));
+    assert!(may_have_tests(none, "[lib]\n# test = false\n"));
+    assert!(may_have_tests(none, "[package]\ntest = false\n"));
+    assert!(may_have_tests(
+        none,
+        &format!("{untested}[[bin]]\nname = \"x\"\n")
+    ));
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    assert!(may_have_tests(&crates.join("adtb-heap-cap"), untested));
+}
+
+#[test]
+fn every_package_with_a_test_target_enables_the_cap_for_its_tests() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut lacking = Vec::new();
+    let mut checked = 0;
     for package in fs::read_dir(crates).expect("the crates directory reads") {
         let path = package.expect("a directory entry").path();
         let manifest = fs::read_to_string(path.join("Cargo.toml")).expect("a manifest");
-        if !path.ends_with("adtb-heap-cap") && !enables_the_cap_for_tests(&manifest) {
+        if path.ends_with("adtb-heap-cap") || !may_have_tests(&path, &manifest) {
+            continue;
+        }
+        checked += 1;
+        if !enables_the_cap_for_tests(&manifest) {
             lacking.push(path);
         }
     }
+    assert!(checked > 0, "no package with a test target was checked");
     assert_eq!(lacking, Vec::<PathBuf>::new());
 }
 

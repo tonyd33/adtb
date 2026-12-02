@@ -10,9 +10,6 @@ publish.workspace = true
 test = false
 doctest = false
 
-[dev-dependencies]
-adtb-lang = { workspace = true, features = ["test-heap-cap"] }
-
 [lints]
 workspace = true
 

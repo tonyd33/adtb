@@ -39,7 +39,9 @@ For a fresh clone, host prerequisites and optional editor setup, read
 - `cargo xtask test [ARGS]`: run the tests under a memory limit; ARGS go to
   `cargo nextest run`.
 - `cargo xtask check [REVSET]`: run every check, including the Loom models,
-  Miri, dependency policy, source-size limits, the repository stage, the documentation build with
+  Miri, dependency policy, unused dependencies (the `shear` stage: `cargo shear` offline, locked,
+  warnings denied, each false positive ignored in a `cargo-shear` metadata table with the reason
+  it is linked), source-size limits, the repository stage, the documentation build with
   its link check, `cargo xtask lint` and the editor grammar's generated sources and tests. The
   repository stage, `repo`, reads only the files `git ls-files` lists, never an ignored or untracked one,
   and fails on a nested `AGENTS.md` without a `CLAUDE.md` beside it holding only `@AGENTS.md`, or
