@@ -129,7 +129,7 @@
 "crates/adtb-lang/src/capability.rs" = 1
 "crates/adtb-lang/src/check/mod.rs" = 3
 "crates/adtb-lang/src/check/pat.rs" = 4
-"crates/adtb-lang/src/check/prim_ty.rs" = 3
+"crates/adtb-lang/src/check/prim_ty.rs" = 2
 "crates/adtb-lang/src/check/query.rs" = 5
 "crates/adtb-lang/src/check/rel.rs" = 3
 "crates/adtb-lang/src/depends.rs" = 2

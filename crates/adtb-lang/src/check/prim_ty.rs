@@ -44,6 +44,38 @@ pub(crate) fn prim_ty(
     .result(target)
 }
 
+/// Returns the operand types of `p` when they are the same whatever its operands are.
+pub(crate) fn fixed_operands(p: &Prim) -> Option<&'static [Base]> {
+    use Base::*;
+    Some(match p {
+        Prim::ParseUuid
+        | Prim::Parse
+        | Prim::ReadFile { .. }
+        | Prim::ScalarLen
+        | Prim::GraphemeLen
+        | Prim::Lower
+        | Prim::Upper
+        | Prim::Fold
+        | Prim::Bytes => &[Text],
+        Prim::Utf8 => &[Bytes],
+        Prim::StartsWith | Prim::EndsWith | Prim::Contains | Prim::Matches | Prim::Collate => {
+            &[Text, Text]
+        }
+        Prim::Micros
+        | Prim::Millis
+        | Prim::Seconds
+        | Prim::Minutes
+        | Prim::Hours
+        | Prim::Days
+        | Prim::Weeks
+        | Prim::Months
+        | Prim::Years => &[I64],
+        Prim::InZone => &[Instant, Text],
+        Prim::ToInstant => &[ZonedDateTime],
+        _ => return None,
+    })
+}
+
 struct Signature<'a> {
     schema: &'a Schema,
     terms: &'a Terms,
@@ -54,6 +86,9 @@ struct Signature<'a> {
 
 impl Signature<'_> {
     fn result(&self, target: Option<&Ty>) -> Result<Ty, String> {
+        if let Some(want) = fixed_operands(self.p) {
+            self.operands(want)?;
+        }
         match self.p {
             Prim::Add
             | Prim::Sub
@@ -239,10 +274,7 @@ impl Signature<'_> {
                 let rel = self.schema.relation_of(*rel)?;
                 super::rel::key_value_ty(self.schema, rel)
             }
-            Prim::ParseUuid => {
-                self.operands(&[&text])?;
-                Ok(data(self.schema.prelude().uuid()))
-            }
+            Prim::ParseUuid => Ok(data(self.schema.prelude().uuid())),
             Prim::ToText => {
                 let [a] = self.arity()?;
                 let ok = match a {
@@ -274,7 +306,6 @@ impl Signature<'_> {
                 Ok(text)
             }
             Prim::Parse => {
-                self.operands(&[&text])?;
                 let t = self.target(target)?;
                 expect(self.option_of(t).is_some(), || {
                     format!("`Parse` is `{}`, not an `Option`", self.schema.show_ty(t))
@@ -282,7 +313,6 @@ impl Signature<'_> {
                 Ok(t.clone())
             }
             Prim::ReadFile { .. } => {
-                self.operands(&[&text])?;
                 let t = self.target(target)?;
                 let row = match t {
                     Ty::Set(row) => match row.as_ref() {
@@ -315,36 +345,12 @@ impl Signature<'_> {
                 self.admits(matches!(a, Ty::Base(Base::Text | Base::Bytes)), &[a])?;
                 Ok(i64t)
             }
-            Prim::ScalarLen | Prim::GraphemeLen => {
-                self.operands(&[&text])?;
-                Ok(i64t)
-            }
-            Prim::StartsWith | Prim::EndsWith | Prim::Contains => {
-                self.operands(&[&text, &text])?;
-                Ok(self.bool())
-            }
-            Prim::Matches => {
-                self.operands(&[&text, &text])?;
-                self.constant_text(1)?;
-                Ok(self.bool())
-            }
-            Prim::Lower | Prim::Upper | Prim::Fold => {
-                self.operands(&[&text])?;
-                Ok(text)
-            }
-            Prim::Collate => {
-                self.operands(&[&text, &text])?;
-                self.constant_text(1)?;
-                Ok(Ty::Base(Base::SortKey))
-            }
-            Prim::Utf8 => {
-                self.operands(&[&Ty::Base(Base::Bytes)])?;
-                Ok(self.option(text))
-            }
-            Prim::Bytes => {
-                self.operands(&[&text])?;
-                Ok(Ty::Base(Base::Bytes))
-            }
+            Prim::ScalarLen | Prim::GraphemeLen => Ok(i64t),
+            Prim::StartsWith | Prim::EndsWith | Prim::Contains | Prim::Matches => Ok(self.bool()),
+            Prim::Lower | Prim::Upper | Prim::Fold => Ok(text),
+            Prim::Collate => Ok(Ty::Base(Base::SortKey)),
+            Prim::Utf8 => Ok(self.option(text)),
+            Prim::Bytes => Ok(Ty::Base(Base::Bytes)),
             _ => Err(format!("`{p:?}` is not a text primitive")),
         }
     }
@@ -352,16 +358,11 @@ impl Signature<'_> {
     fn time(&self) -> Result<Ty, String> {
         let p = self.p;
         let text = Ty::Base(Base::Text);
-        let i64t = Ty::Base(Base::I64);
         match p {
             Prim::Micros | Prim::Millis | Prim::Seconds | Prim::Minutes | Prim::Hours => {
-                self.operands(&[&i64t])?;
                 Ok(Ty::Base(Base::Duration))
             }
-            Prim::Days | Prim::Weeks | Prim::Months | Prim::Years => {
-                self.operands(&[&i64t])?;
-                Ok(Ty::Base(Base::Period))
-            }
+            Prim::Days | Prim::Weeks | Prim::Months | Prim::Years => Ok(Ty::Base(Base::Period)),
             Prim::AddPeriod => {
                 let [a, b, _] = self.arity()?;
                 self.admits(
@@ -378,14 +379,8 @@ impl Signature<'_> {
                 self.admits(*a == Ty::Base(Base::DateTime) && *b == text, &[a, b])?;
                 self.overflowing(Ty::Base(Base::ZonedDateTime))
             }
-            Prim::InZone => {
-                self.operands(&[&Ty::Base(Base::Instant), &text])?;
-                Ok(Ty::Base(Base::ZonedDateTime))
-            }
-            Prim::ToInstant => {
-                self.operands(&[&Ty::Base(Base::ZonedDateTime)])?;
-                Ok(Ty::Base(Base::Instant))
-            }
+            Prim::InZone => Ok(Ty::Base(Base::ZonedDateTime)),
+            Prim::ToInstant => Ok(Ty::Base(Base::Instant)),
             _ => Err(format!("`{p:?}` is not a time primitive")),
         }
     }
@@ -544,7 +539,7 @@ impl Signature<'_> {
         })
     }
 
-    fn operands(&self, want: &[&Ty]) -> Result<(), String> {
+    fn operands(&self, want: &[Base]) -> Result<(), String> {
         let tys: Vec<&Ty> = self.args.iter().map(|a| self.terms.ty(*a)).collect();
         expect(tys.len() == want.len(), || {
             format!(
@@ -554,7 +549,8 @@ impl Signature<'_> {
                 tys.len()
             )
         })?;
-        self.admits(tys.iter().zip(want).all(|(t, w)| t == w), &tys)
+        let holds = tys.iter().zip(want).all(|(t, w)| **t == Ty::Base(*w));
+        self.admits(holds, &tys)
     }
 
     /// Check that `ty` is not known to have no order; a type parameter is ordered by its `Ord`
@@ -599,13 +595,6 @@ impl Signature<'_> {
         })?;
         constant
             .ok_or_else(|| format!("the scale of `{:?}` is not a constant from 0 to 38", self.p))
-    }
-
-    fn constant_text(&self, at: usize) -> Result<(), String> {
-        expect(
-            matches!(self.terms.kind(self.args[at]), Kind::Const(Const::Text(_))),
-            || format!("operand {at} of `{:?}` is not a constant", self.p),
-        )
     }
 
     fn rounding(&self, ty: &Ty) -> Result<(), String> {

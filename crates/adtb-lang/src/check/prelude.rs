@@ -98,6 +98,19 @@ impl Checker<'_> {
         )
     }
 
+    /// Check the call of builtin `name` whose primitive `p` takes operands of fixed types.
+    fn fixed_call(&mut self, name: &str, p: Prim, es: &[Expr], span: Span) -> R<Out> {
+        let want = prim_ty::fixed_operands(&p)
+            .expect("a fixed-signature builtin's primitive states its operand types");
+        let es = self.arity(name, es, want.len(), span)?;
+        let args = es
+            .iter()
+            .zip(want)
+            .map(|(e, b)| self.base_arg(e, *b))
+            .collect::<R<Vec<_>>>()?;
+        self.prim(p, args, None, span)
+    }
+
     pub(super) fn prelude_call(
         &mut self,
         f: PreludeFn,
@@ -189,58 +202,32 @@ impl Checker<'_> {
 
     fn text_call(&mut self, f: TextFn, es: &[Expr], span: Span) -> R<Out> {
         let name = f.name();
-        let text = Ty::Base(Base::Text);
-        match f {
-            TextFn::Uuid => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.check(a, &text)?;
-                self.prim(Prim::ParseUuid, vec![x.tm], None, span)
-            }
+        let p = match f {
             TextFn::Text => {
                 let [a] = self.arity(name, es, 1, span)? else {
                     unreachable!()
                 };
                 let x = self.synth(a)?;
-                self.prim(Prim::ToText, vec![x.tm], None, span)
-                    .map_err(|_| self.wrong(name, &[&x.ty], span))
+                return self
+                    .prim(Prim::ToText, vec![x.tm], None, span)
+                    .map_err(|_| self.wrong(name, &[&x.ty], span));
             }
             TextFn::BytesLen => {
                 let [a] = self.arity(name, es, 1, span)? else {
                     unreachable!()
                 };
                 let x = self.synth(a)?;
-                self.prim(Prim::BytesLen, vec![x.tm], None, span)
-                    .map_err(|_| self.wrong(name, &[&x.ty], span))
+                return self
+                    .prim(Prim::BytesLen, vec![x.tm], None, span)
+                    .map_err(|_| self.wrong(name, &[&x.ty], span));
             }
-            TextFn::ScalarLen | TextFn::GraphemeLen => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Text)?;
-                let p = if f == TextFn::ScalarLen {
-                    Prim::ScalarLen
-                } else {
-                    Prim::GraphemeLen
-                };
-                self.prim(p, vec![x], None, span)
-            }
-            TextFn::Utf8 => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Bytes)?;
-                self.prim(Prim::Utf8, vec![x], None, span)
-            }
-            TextFn::Bytes => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Text)?;
-                self.prim(Prim::Bytes, vec![x], None, span)
-            }
-        }
+            TextFn::Uuid => Prim::ParseUuid,
+            TextFn::ScalarLen => Prim::ScalarLen,
+            TextFn::GraphemeLen => Prim::GraphemeLen,
+            TextFn::Utf8 => Prim::Utf8,
+            TextFn::Bytes => Prim::Bytes,
+        };
+        self.fixed_call(name, p, es, span)
     }
 
     fn checked_call(&mut self, f: CheckedFn, es: &[Expr], span: Span) -> R<Out> {
@@ -490,20 +477,13 @@ impl Checker<'_> {
 
     fn string_call(&mut self, f: StringFn, es: &[Expr], span: Span) -> R<Out> {
         let name = f.name();
-        match f {
-            StringFn::StartsWith | StringFn::EndsWith | StringFn::Contains => {
-                let [a, b] = self.arity(name, es, 2, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Text)?;
-                let y = self.base_arg(b, Base::Text)?;
-                let p = match f {
-                    StringFn::StartsWith => Prim::StartsWith,
-                    StringFn::EndsWith => Prim::EndsWith,
-                    _ => Prim::Contains,
-                };
-                self.prim(p, vec![x, y], None, span)
-            }
+        let p = match f {
+            StringFn::StartsWith => Prim::StartsWith,
+            StringFn::EndsWith => Prim::EndsWith,
+            StringFn::Contains => Prim::Contains,
+            StringFn::Lower => Prim::Lower,
+            StringFn::Upper => Prim::Upper,
+            StringFn::Fold => Prim::Fold,
             StringFn::Matches => {
                 let [a, b] = self.arity(name, es, 2, span)? else {
                     unreachable!()
@@ -523,19 +503,7 @@ impl Checker<'_> {
                     }
                 }
                 let y = self.base_arg(b, Base::Text)?;
-                self.prim(Prim::Matches, vec![x, y], None, span)
-            }
-            StringFn::Lower | StringFn::Upper | StringFn::Fold => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Text)?;
-                let p = match f {
-                    StringFn::Lower => Prim::Lower,
-                    StringFn::Upper => Prim::Upper,
-                    _ => Prim::Fold,
-                };
-                self.prim(p, vec![x], None, span)
+                return self.prim(Prim::Matches, vec![x, y], None, span);
             }
             StringFn::Collate => {
                 let [a, b] = self.arity(name, es, 2, span)? else {
@@ -545,40 +513,26 @@ impl Checker<'_> {
                 let c = self.constant_text(b)?;
                 crate::collation::parse(&c).map_err(|m| diag(b.span, m))?;
                 let y = self.base_arg(b, Base::Text)?;
-                self.prim(Prim::Collate, vec![x, y], None, span)
+                return self.prim(Prim::Collate, vec![x, y], None, span);
             }
-        }
+        };
+        self.fixed_call(name, p, es, span)
     }
 
     fn time_call(&mut self, f: TimeFn, es: &[Expr], span: Span) -> R<Out> {
         let name = f.name();
-        match f {
-            TimeFn::Micros
-            | TimeFn::Millis
-            | TimeFn::Seconds
-            | TimeFn::Minutes
-            | TimeFn::Hours
-            | TimeFn::Days
-            | TimeFn::Weeks
-            | TimeFn::Months
-            | TimeFn::Years => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::I64)?;
-                let p = match f {
-                    TimeFn::Micros => Prim::Micros,
-                    TimeFn::Millis => Prim::Millis,
-                    TimeFn::Seconds => Prim::Seconds,
-                    TimeFn::Minutes => Prim::Minutes,
-                    TimeFn::Hours => Prim::Hours,
-                    TimeFn::Days => Prim::Days,
-                    TimeFn::Weeks => Prim::Weeks,
-                    TimeFn::Months => Prim::Months,
-                    _ => Prim::Years,
-                };
-                self.prim(p, vec![x], None, span)
-            }
+        let p = match f {
+            TimeFn::Micros => Prim::Micros,
+            TimeFn::Millis => Prim::Millis,
+            TimeFn::Seconds => Prim::Seconds,
+            TimeFn::Minutes => Prim::Minutes,
+            TimeFn::Hours => Prim::Hours,
+            TimeFn::Days => Prim::Days,
+            TimeFn::Weeks => Prim::Weeks,
+            TimeFn::Months => Prim::Months,
+            TimeFn::Years => Prim::Years,
+            TimeFn::InZone => Prim::InZone,
+            TimeFn::ToInstant => Prim::ToInstant,
             TimeFn::AddPeriod => {
                 let [a, b, o] = self.arity(name, es, 3, span)? else {
                     unreachable!()
@@ -593,7 +547,7 @@ impl Checker<'_> {
                 let p = self.base_arg(b, Base::Period)?;
                 self.constant_overflow(o)?;
                 let ot = self.check(o, &Self::named_ty(self.schema.prelude().overflow()))?;
-                self.prim(Prim::AddPeriod, vec![x.tm, p, ot.tm], None, span)
+                return self.prim(Prim::AddPeriod, vec![x.tm, p, ot.tm], None, span);
             }
             TimeFn::Zoned => {
                 let [a, b, o] = self.arity(name, es, 3, span)? else {
@@ -603,24 +557,10 @@ impl Checker<'_> {
                 let z = self.base_arg(b, Base::Text)?;
                 self.constant_overflow(o)?;
                 let ot = self.check(o, &Self::named_ty(self.schema.prelude().overflow()))?;
-                self.prim(Prim::Zoned, vec![x, z, ot.tm], None, span)
+                return self.prim(Prim::Zoned, vec![x, z, ot.tm], None, span);
             }
-            TimeFn::InZone => {
-                let [a, b] = self.arity(name, es, 2, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::Instant)?;
-                let z = self.base_arg(b, Base::Text)?;
-                self.prim(Prim::InZone, vec![x, z], None, span)
-            }
-            TimeFn::ToInstant => {
-                let [a] = self.arity(name, es, 1, span)? else {
-                    unreachable!()
-                };
-                let x = self.base_arg(a, Base::ZonedDateTime)?;
-                self.prim(Prim::ToInstant, vec![x], None, span)
-            }
-        }
+        };
+        self.fixed_call(name, p, es, span)
     }
 
     fn change_call(&mut self, f: ChangeFn, es: &[Expr], span: Span) -> R<Out> {
