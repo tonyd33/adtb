@@ -464,6 +464,8 @@
 "crates/adtb/src/storage/open_damage_tests.rs" = 6
 "crates/adtb/src/storage/quarantine_tests.rs" = 2
 "crates/adtb/src/storage/real_file_tests.rs" = 4
+"crates/adtb/src/test_world/load.rs" = 2
+"crates/adtb/src/test_world/open.rs" = 2
 "crates/adtb/src/test_world/write_path.rs" = 1
 "crates/adtb/src/verify/verify_tests.rs" = 1
 "crates/adtb/src/write/write_states_tests.rs" = 3

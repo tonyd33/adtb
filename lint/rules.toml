@@ -163,7 +163,6 @@ include = [
   "crates/adtb-store/src/**/*_tests.rs",
   "crates/adtb-store/src/**/test_world/**/*.rs",
 ]
-exclude = ["crates/adtb/src/test_world/open.rs", "crates/adtb/src/test_world/load.rs"]
 
 [rule.rows.sim_test_opens]
 kind = "ratchet"

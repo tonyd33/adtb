@@ -6,11 +6,126 @@ migrate
   add type User = { id: Key users, name: Text }
   add relation users : User key id generate sequence
 
+# Forty one-row commits.
 run
-  transact
-    insert users { name: "ann" }
-    insert users { name: "bo" }
-    insert users { name: "cy" }
+  insert users { name: "user 0" }
+
+run
+  insert users { name: "user 1" }
+
+run
+  insert users { name: "user 2" }
+
+run
+  insert users { name: "user 3" }
+
+run
+  insert users { name: "user 4" }
+
+run
+  insert users { name: "user 5" }
+
+run
+  insert users { name: "user 6" }
+
+run
+  insert users { name: "user 7" }
+
+run
+  insert users { name: "user 8" }
+
+run
+  insert users { name: "user 9" }
+
+run
+  insert users { name: "user 10" }
+
+run
+  insert users { name: "user 11" }
+
+run
+  insert users { name: "user 12" }
+
+run
+  insert users { name: "user 13" }
+
+run
+  insert users { name: "user 14" }
+
+run
+  insert users { name: "user 15" }
+
+run
+  insert users { name: "user 16" }
+
+run
+  insert users { name: "user 17" }
+
+run
+  insert users { name: "user 18" }
+
+run
+  insert users { name: "user 19" }
+
+run
+  insert users { name: "user 20" }
+
+run
+  insert users { name: "user 21" }
+
+run
+  insert users { name: "user 22" }
+
+run
+  insert users { name: "user 23" }
+
+run
+  insert users { name: "user 24" }
+
+run
+  insert users { name: "user 25" }
+
+run
+  insert users { name: "user 26" }
+
+run
+  insert users { name: "user 27" }
+
+run
+  insert users { name: "user 28" }
+
+run
+  insert users { name: "user 29" }
+
+run
+  insert users { name: "user 30" }
+
+run
+  insert users { name: "user 31" }
+
+run
+  insert users { name: "user 32" }
+
+run
+  insert users { name: "user 33" }
+
+run
+  insert users { name: "user 34" }
+
+run
+  insert users { name: "user 35" }
+
+run
+  insert users { name: "user 36" }
+
+run
+  insert users { name: "user 37" }
+
+run
+  insert users { name: "user 38" }
+
+run
+  insert users { name: "user 39" }
 
 run
   backup to "bk"
@@ -28,9 +143,7 @@ reopen
 probe holding verify
 ----
 
-query rowsort
-  from u in users select u.name
+query
+  count(u for u in users)
 ----
-"ann"
-"bo"
-"cy"
+40

@@ -1,4 +1,4 @@
-//! Open a database, or the pager of a component world, on the simulator from a test.
+//! Open a test's database on the simulator, creating it unless the options say otherwise.
 
 use crate::{CreateOptions, Database, Log, OpenError, OpenOptions};
 use adtb_sim::SimRuntime;
