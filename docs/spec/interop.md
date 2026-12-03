@@ -328,9 +328,9 @@ that the file lacks is a conversion failure, except for a field of an
 text cells and fields of a `Tag` type, are read at the file's version
 (§5.1) and translated to the caller's version (the pinned version for
 a registered call). A path may contain
-glob patterns and names every file it matches, read as one relation;
-how paths resolve, and which URL schemes are supported, is
-implementation-defined.
+glob patterns and names every file it matches, read as one relation,
+its files in ascending byte order of their names; how paths resolve,
+and which URL schemes are supported, is implementation-defined.
 
 ```adt
 type LogRow = { at: Instant, user: Key users, bytes: I64 }
@@ -346,7 +346,11 @@ inferred from a file, so a query naming one is checked before any file
 exists. A file whose content does not convert fails at read: an ad hoc
 query or a registered call fails with `Rejected { reason: BadInput
 {..} }` naming the file, row and column, unless the read is the source
-of a load with a rejects relation (§4.5).
+of a load with a rejects relation (§4.5). A file that is missing or
+cannot be read, or a CSV or NDJSON file whose bytes are not UTF-8,
+fails at read with `Rejected { reason: BadInput {..} }` whose
+`source` names that file. A `BadInput`'s `line` counts the records of
+the file its `source` names, from 1.
 
 Through a server, a file read needs the `read_files` privilege
 ([catalog.md](catalog.md#93-capabilities)), held by the caller for ad

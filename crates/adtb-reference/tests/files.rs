@@ -86,13 +86,6 @@ fn tag_columns_set_for_another_constructor_are_a_conversion_failure() {
 }
 
 #[test]
-fn a_tag_naming_no_constructor_is_a_conversion_failure() {
-    let mut f = fixture();
-    f.files.put("l.csv", "id,level\n1,Middle\n");
-    bad_input(f.eval(r#"read_csv("l.csv", Leveled)"#));
-}
-
-#[test]
 fn quoted_cells_hold_separators_quotes_and_line_breaks() {
     let mut f = fixture();
     f.files.put(
@@ -102,32 +95,6 @@ fn quoted_cells_hold_separators_quotes_and_line_breaks() {
     assert_eq!(
         texts(["a,b", "say \"hi\"", "two\nlines"]),
         names(&f, r#"read_csv("q.csv", Small)"#)
-    );
-}
-
-#[test]
-fn a_record_with_another_number_of_fields_than_the_header_does_not_convert() {
-    let mut f = fixture();
-    f.files.put("s.csv", "id,name\n1,ann,extra\n");
-    let (_, line, _) = bad_input(f.eval(r#"read_csv("s.csv", Small)"#));
-    assert_eq!(1, line);
-}
-
-#[test]
-fn records_are_numbered_without_the_blank_lines() {
-    let mut f = fixture();
-    f.files.put("s.csv", "id,name\n\n1,ann\n\nx,bo\n");
-    let (_, line, _) = bad_input(f.eval(r#"read_csv("s.csv", Small)"#));
-    assert_eq!(2, line);
-}
-
-#[test]
-fn a_byte_order_mark_after_the_start_is_text() {
-    let mut f = fixture();
-    f.files.put("s.csv", "id,name\n1,\u{feff}ann\n");
-    assert_eq!(
-        texts(["\u{feff}ann"]),
-        names(&f, r#"read_csv("s.csv", Small)"#)
     );
 }
 
@@ -142,15 +109,6 @@ fn a_glob_reads_every_file_it_matches_as_one_relation() {
         texts(["ann", "bo"]),
         names(&f, r#"read_csv("logs/*.csv", Small)"#)
     );
-}
-
-#[test]
-fn a_glob_numbers_records_across_its_files_in_name_order() {
-    let mut f = fixture();
-    f.files.put("logs/a.csv", "id,name\n1,ann\n2,bo\n");
-    f.files.put("logs/b.csv", "id,name\nx,cy\n");
-    let (source, line, _) = bad_input(f.eval(r#"read_csv("logs/*.csv", Small)"#));
-    assert_eq!(("logs/b.csv", 3), (source.as_str(), line));
 }
 
 #[test]

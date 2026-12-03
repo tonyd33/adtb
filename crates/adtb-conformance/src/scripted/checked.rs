@@ -52,11 +52,6 @@ pub(super) fn probed(kernel: bool, rest: &str) -> Option<Checked> {
     })
 }
 
-/// Returns whether the step of `probe` takes a body.
-pub(super) fn bodied(probe: &Checked) -> bool {
-    matches!(probe, Checked::Type(_) | Checked::Kernel(_))
-}
-
 /// Returns the compiled schema `db` holds.
 pub(super) fn held(db: &Database<SimRuntime>) -> Result<Compiled, String> {
     let committed = db.testing().source().committed();
@@ -94,7 +89,8 @@ pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), 
 }
 
 /// Returns the type or the term of each item of ad hoc `body`, or one row `Invalid { detail: D
-/// }` when it does not parse or check, D its diagnostics one per line.
+/// }` when it does not parse or check, D its diagnostics one per line, or an error when it
+/// checks and does not normalise.
 fn adhoc(
     c: &Compiled,
     body: &str,
@@ -125,6 +121,7 @@ fn adhoc(
             )]);
         }
     };
+    norm::adhoc(c, &a).map_err(|e| format!("the text does not normalise: {e:?}"))?;
     let terms = a.terms();
     let s = a.schema(s);
     let mut out = Vec::new();

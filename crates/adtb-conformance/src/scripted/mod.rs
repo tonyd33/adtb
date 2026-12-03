@@ -186,7 +186,7 @@
 //!   the open database, or of the `schema` step before it when that opened nothing, each NAME a
 //!   parameter of type TYPE; the rows are the type of each of its items as a signature writes
 //!   it, or one row `Invalid { detail: D }` when it does not parse or check, D a text of its
-//!   messages one per line.
+//!   messages one per line. A text that checks must also normalise, or the step differs.
 //! - `probe kernel [with NAME: TYPE; ...]`, `probe kernel fn NAME`, `probe kernel index NAME`:
 //!   the rows are the kernel term of each item of the body checked as `probe type` checks it, of
 //!   function NAME, or, for each index field of relation NAME, a row `index I field J path P`,

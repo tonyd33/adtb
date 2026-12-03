@@ -1,0 +1,39 @@
+# A file scan whose content does not convert fails with BadInput naming the file and the record, numbered from 1.
+schema
+  module test
+  type Via = Email { addr: Text } | Phone { num: Text }
+  type Level = Low | High
+  type Small = { id: I64, name: Text }
+  type Contact = { id: I64, via: Via }
+  type Leveled = { id: I64, level: Level }
+# A cell that does not convert names its record.
+error BadInput { source: "data/scan/second-bad.csv", line: 2 }
+  read_csv("data/scan/second-bad.csv", Small)
+# A column the row type names that the file lacks fails at the first record.
+error BadInput { source: "data/scan/ids.csv", line: 1 }
+  read_csv("data/scan/ids.csv", Small)
+# Records are numbered without the blank lines.
+error BadInput { source: "data/scan/blank-numbered.csv", line: 2 }
+  read_csv("data/scan/blank-numbered.csv", Small)
+# A glob names the file that holds the record.
+error BadInput { source: "data/scan/glob-bad/b.csv" }
+  read_csv("data/scan/glob-bad/*.csv", Small)
+# A record with another number of fields than the header does not convert.
+error BadInput { source: "data/scan/extra-field.csv", line: 1 }
+  read_csv("data/scan/extra-field.csv", Small)
+# Tag columns set for another constructor than the tag's are a conversion failure.
+error BadInput { source: "data/scan/other-tag.csv", line: 1 }
+  read_csv("data/scan/other-tag.csv", Contact)
+# A tag naming no constructor is a conversion failure.
+error BadInput { source: "data/scan/no-level.csv", line: 1 }
+  read_csv("data/scan/no-level.csv", Leveled)
+# A file that cannot be read, or is not UTF-8, is named as the source.
+error BadInput { source: "data/scan/missing.csv" }
+  read_csv("data/scan/missing.csv", Small)
+error BadInput { source: "data/scan/not-utf8.csv" }
+  read_csv("data/scan/not-utf8.csv", Small)
+# A byte order mark after the start of a file is text.
+query
+  from r in read_csv("data/scan/inner-bom.csv", Small) select r.name == "\u{feff}ann"
+----
+true

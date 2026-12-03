@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use adtb_script::{Rows, blocks};
 
-use super::checked;
+use super::checked::Checked;
 use super::fault::{self, Edit, Fault};
 use super::{Class, Head, Knob, Step, shown};
 
@@ -491,7 +491,8 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
             Head::Bundle { fixture: None, .. }
                 | Head::Register { fixture: None, .. }
                 | Head::Schema { fixture: None, .. }
-        ) || matches!(&head, Head::ProbeChecked(p) if checked::bodied(p));
+                | Head::ProbeChecked(Checked::Type(_) | Checked::Kernel(_))
+        );
         let free = matches!(
             head,
             Head::Call {
