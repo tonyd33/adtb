@@ -1,0 +1,24 @@
+# A test restore lacking a host function an index of the backup needs leaves the backup unproven,
+# naming the function, and records that.
+host boom
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  define fn boom (t: Text) -> Text = host "boom" version "1.0" deterministic
+  add relation users : User key id generate sequence
+    index (boom(name))
+
+run
+  insert users { name: "a" }
+
+run
+  backup to "bk"
+
+host none
+
+prove bk
+----
+Unproven { function: Some("boom") }
+Unproven { function: Some("boom") }

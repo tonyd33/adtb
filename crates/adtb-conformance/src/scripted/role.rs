@@ -258,18 +258,44 @@ pub(super) fn grant(
 /// Compare how the body of a `run`, `query`, `error` or `failed` step sent as one call ended.
 pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
     match (&step.head, got) {
-        (Head::Run, Sent::Done(_)) => Ok(()),
         (
-            Head::Run | Head::Query { .. } | Head::Command { .. } | Head::Plan | Head::ProbePlan,
-            Sent::Refused(e),
-        ) => Err(Differs::at(step, format!("refused with {}", refused(&e)))),
-        (
-            Head::Run | Head::Query { .. } | Head::Command { .. } | Head::Plan | Head::ProbePlan,
-            Sent::Failed(e),
-        ) => Err(Differs::at(
+            Head::Error(reason)
+            | Head::Adhoc(reason)
+            | Head::Fatal(reason)
+            | Head::Retry(reason)
+            | Head::Failed(reason),
+            got,
+        ) => {
+            let want = match &step.head {
+                Head::Fatal(_) => format!("Fatal {{ reason: {reason} }}"),
+                Head::Retry(_) => format!("Retry {{ reason: {reason} }}"),
+                _ => rejected(reason),
+            };
+            let completes = matches!(step.head, Head::Failed(_));
+            let (failed, e) = match got {
+                Sent::Refused(e) => (false, e),
+                Sent::Failed(e) => (true, e),
+                Sent::Done(_) => {
+                    return Err(Differs::at(step, "succeeds").values(want, "success".into()));
+                }
+            };
+            if failed == completes && refused(&e) == want {
+                return Ok(());
+            }
+            let what = match (completes, failed) {
+                (false, false) => "refused otherwise",
+                (false, true) => "admitted, and fails at completion",
+                (true, true) => "fails otherwise",
+                (true, false) => "refused at the submit",
+            };
+            Err(Differs::at(step, what).values(want, refused(&e)))
+        }
+        (_, Sent::Refused(e)) => Err(Differs::at(step, format!("refused with {}", refused(&e)))),
+        (_, Sent::Failed(e)) => Err(Differs::at(
             step,
             format!("fails at completion with {}", refused(&e)),
         )),
+        (Head::Run, Sent::Done(_)) => Ok(()),
         (Head::Query { rowsort } | Head::Command { rowsort }, Sent::Done(mut results)) => {
             match (results.pop(), results.is_empty()) {
                 (Some((_, form, rows)), true) => call_rows(step, &form, rows, *rowsort),
@@ -278,38 +304,6 @@ pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
         }
         (Head::Plan, Sent::Done(results)) => plan::compare(step, results),
         (Head::ProbePlan, Sent::Done(results)) => plan::text(step, results),
-        (
-            Head::Error(reason) | Head::Adhoc(reason) | Head::Fatal(reason) | Head::Retry(reason),
-            got,
-        ) => {
-            let want = match &step.head {
-                Head::Fatal(_) => format!("Fatal {{ reason: {reason} }}"),
-                Head::Retry(_) => format!("Retry {{ reason: {reason} }}"),
-                _ => rejected(reason),
-            };
-            match got {
-                Sent::Refused(e) if refused(&e) == want => Ok(()),
-                Sent::Refused(e) => {
-                    Err(Differs::at(step, "refused otherwise").values(want, refused(&e)))
-                }
-                Sent::Failed(e) => Err(Differs::at(step, "admitted, and fails at completion")
-                    .values(want, refused(&e))),
-                Sent::Done(_) => Err(Differs::at(step, "succeeds").values(want, "success".into())),
-            }
-        }
-        (Head::Failed(reason), got) => {
-            let want = rejected(reason);
-            match got {
-                Sent::Failed(e) if refused(&e) == want => Ok(()),
-                Sent::Failed(e) => {
-                    Err(Differs::at(step, "fails otherwise").values(want, refused(&e)))
-                }
-                Sent::Refused(e) => {
-                    Err(Differs::at(step, "refused at the submit").values(want, refused(&e)))
-                }
-                Sent::Done(_) => Err(Differs::at(step, "succeeds").values(want, "success".into())),
-            }
-        }
         _ => unreachable!("only run, query, error and failed steps are sent"),
     }
 }

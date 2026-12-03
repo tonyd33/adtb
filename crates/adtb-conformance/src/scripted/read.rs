@@ -42,7 +42,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 41] = [
+const DIRECTIVES: [(&str, Reader); 42] = [
     ("seed", |rest| Some(Head::Seed(rest.parse().ok()?))),
     ("use", |rest| valued(rest).map(Head::Use)),
     ("option", option),
@@ -93,6 +93,7 @@ const DIRECTIVES: [(&str, Reader); 41] = [
     ("leak", |rest| fault::edit(Edit::Leak, rest)),
     ("crash", |rest| Some(Head::Crash(fault::crash_at(rest)?))),
     ("restore", fault::restore),
+    ("prove", fault::prove),
     ("probe", fault::probe),
 ];
 
@@ -414,6 +415,7 @@ impl Head {
                 ..
             } => true,
             Head::Restore(r) => !r.refused(),
+            Head::Prove { want, .. } => want.is_none(),
             _ => false,
         }
     }

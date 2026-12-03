@@ -102,6 +102,11 @@
 //!   refusal, the rows after `----` are the grants the restore reports dormant, in its order,
 //!   each `dormant { id: N, grantee: G, privilege: P, target: T }`. Once a restore succeeds,
 //!   every later open opens FILE. A restore with no database open runs as a process of its own.
+//! - `prove SOURCE [error VALUE | fatal VALUE]`: a test restore of the backup at SOURCE, given no
+//!   migrations, refused as `restore` states. With no refusal, the rows after `----` are the proof
+//!   it returns and the proof then read from the backup, each as `Proven`, `Unproven { function:
+//!   None }`, `Unproven { function: Some("F") }` or `Failed([...])`. A proof with no database
+//!   open runs as a process of its own.
 //!
 //! These name a page by the structure holding it, as PAGE: `heap RELATION CTOR`, the first data
 //! page of the heap of constructor CTOR; `directory RELATION CTOR`, the root of that heap's
@@ -373,6 +378,11 @@ enum Head {
     },
     Crash(fault::CrashAt),
     Restore(fault::Restore),
+    Prove {
+        source: String,
+        /// The error the proof is refused with, in textual syntax.
+        want: Option<String>,
+    },
     Probe(fault::Probed),
 }
 

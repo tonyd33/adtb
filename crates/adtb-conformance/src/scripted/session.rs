@@ -441,14 +441,15 @@ impl Script {
                 self.closed(&first);
                 return;
             }
-            Head::Restore(_) => {
-                let restored = self.resolved(first).and_then(|step| {
-                    let Head::Restore(restore) = &step.head else {
-                        unreachable!("a resolved step keeps its head")
-                    };
-                    self.faults.restore(rt, &self.options, &step, restore)
+            Head::Restore(_) | Head::Prove { .. } => {
+                let done = self.resolved(first).and_then(|step| match &step.head {
+                    Head::Restore(r) => self.faults.restore(rt, &self.options, &step, r),
+                    Head::Prove { source, want } => {
+                        fault::test_restore(rt, &self.options, &step, (source, want))
+                    }
+                    _ => unreachable!("a resolved step keeps its head"),
                 });
-                self.out.extend(restored.err());
+                self.out.extend(done.err());
                 return;
             }
             Head::Probe(fault::Probed::Files(prefix)) => {
@@ -703,9 +704,9 @@ impl Script {
                     Answer::Failed(got) => {
                         let want = error
                             .as_deref()
-                            .map_or_else(|| Ok(step.rows.clone()), |w| Err(rejected(w)));
+                            .map_or_else(|| listed(Ok(step.rows.clone())), rejected);
                         Err(Differs::at(step, "admitted, and fails at completion")
-                            .values(listed(want), got))
+                            .values(want, got))
                     }
                 }
             }
@@ -752,6 +753,9 @@ impl Script {
             | Head::Crash(_)
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
+            Head::Prove { source, want } => {
+                fault::test_restore(rt, &self.options, step, (source, want))
+            }
             Head::ProbeChecks(name) => plan::checks(db, step, name),
             Head::ProbeChecked(probe) => checked::held(db)
                 .map_err(|e| Differs::at(step, e))

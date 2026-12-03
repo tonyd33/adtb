@@ -10,7 +10,7 @@ use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
 use super::role::{Sent, Typed, typed};
-use super::session::{Differs, compare, listed, refused};
+use super::session::{Differs, refused, rejected, settled};
 use super::{Class, Head, Step};
 
 /// The transactions a script holds open, by name.
@@ -128,16 +128,11 @@ pub(super) fn ended<'a>(
         Head::Commit { class, .. } => *class,
         _ => Class::Rejected,
     };
-    match (want, class) {
-        (Some(reason), Class::Retry | Class::Fatal) => {
-            let want = format!("{class:?} {{ reason: {reason} }}");
-            if got.as_ref().err() == Some(&want) {
-                return Ok(());
-            }
-            Err(Differs::at(step, "the outcome differs").values(want, listed(got)))
-        }
-        _ => compare(step, want.as_deref(), got),
-    }
+    let want = want.as_ref().map(|reason| match class {
+        Class::Retry | Class::Fatal => format!("{class:?} {{ reason: {reason} }}"),
+        Class::Rejected => rejected(reason),
+    });
+    settled(step, want, got, "the outcome differs")
 }
 
 fn bindable(

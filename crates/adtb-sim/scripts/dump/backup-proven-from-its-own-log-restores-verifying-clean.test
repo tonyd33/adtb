@@ -1,0 +1,36 @@
+# A backup proves, its test restore reading the schema from the backup with no migrations given,
+# records the proof beside it, and restores to a file that verifies clean.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  transact
+    insert users { name: "ann" }
+    insert users { name: "bo" }
+    insert users { name: "cy" }
+
+run
+  backup to "bk"
+
+prove bk
+----
+Proven
+Proven
+
+restore bk to copy.adt
+----
+
+reopen
+
+probe holding verify
+----
+
+query rowsort
+  from u in users select u.name
+----
+"ann"
+"bo"
+"cy"

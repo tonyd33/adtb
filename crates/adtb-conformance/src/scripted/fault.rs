@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use adtb::runtime::{AlignedBuf, Done, Io, Op, OpKind, Runtime, Threads};
 use adtb::testing::{Damage, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing};
-use adtb::{ArchiveTarget, Database, OpenOptions, Position, RestorePoint, restore_report_in};
+use adtb::{
+    ArchiveTarget, Database, Log, OpenOptions, Position, RestorePoint, proof_in, prove_in,
+    restore_report_in,
+};
 use adtb_lang::evolve::Source;
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
@@ -86,46 +89,41 @@ impl Page {
     }
 
     fn found(&self, t: Testing<'_, SimRuntime>) -> Result<Pid, String> {
-        let first = |pages: Vec<Pid>| pages.first().copied().ok_or("it holds no page");
-        match self {
+        let (object, root) = match self {
             Page::Heap { relation, ctor } => {
-                let heap = t.heap(relation, ctor).ok_or("no such constructor")?;
-                t.pages(heap)
-                    .map_err(|e| format!("{e:?}"))
-                    .and_then(|p| Ok(first(p)?))
+                (t.heap(relation, ctor).ok_or("no such constructor")?, false)
             }
             Page::Directory { relation, ctor } => {
-                let heap = t.heap(relation, ctor).ok_or("no such constructor")?;
-                t.root(heap).map_err(|e| format!("{e:?}"))
+                (t.heap(relation, ctor).ok_or("no such constructor")?, true)
             }
             Page::Large { relation, ctor } => {
-                let large = t.large(relation, ctor).ok_or("no such constructor")?;
-                t.pages(large)
-                    .map_err(|e| format!("{e:?}"))
-                    .and_then(|p| Ok(first(p)?))
+                (t.large(relation, ctor).ok_or("no such constructor")?, false)
             }
             Page::History { relation, ctor } => {
-                let history = t.history(relation, ctor).ok_or("no history heap")?;
-                t.pages(history)
-                    .map_err(|e| format!("{e:?}"))
-                    .and_then(|p| Ok(first(p)?))
+                (t.history(relation, ctor).ok_or("no history heap")?, false)
             }
-            Page::HistoryIndex { relation } => {
-                let index = t.history_index(relation).ok_or("no history key index")?;
-                t.root(index).map_err(|e| format!("{e:?}"))
-            }
+            Page::HistoryIndex { relation } => (
+                t.history_index(relation).ok_or("no history key index")?,
+                true,
+            ),
             Page::Index { relation, clause } => {
-                let index = t.index(relation, clause).ok_or("no such index")?;
-                t.root(index).map_err(|e| format!("{e:?}"))
+                (t.index(relation, clause).ok_or("no such index")?, true)
             }
-            Page::Catalog => t.root(Object::Catalog).map_err(|e| format!("{e:?}")),
-            Page::CommitLog => Ok(t.commit_log().root()),
+            Page::Catalog => (Object::Catalog, true),
+            Page::CommitLog => return Ok(t.commit_log().root()),
             Page::Status => {
-                let clog = t.commit_log();
-                let last = clog.status().values().next_back().copied();
-                last.ok_or_else(|| "the commit log has no status page".to_owned())
+                let last = t.commit_log().status().values().next_back().copied();
+                return last.ok_or_else(|| "the commit log has no status page".into());
             }
-        }
+        };
+        let found = if root {
+            t.root(object).map(Some)
+        } else {
+            t.pages(object).map(|p| p.first().copied())
+        };
+        found
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| "it holds no page".into())
     }
 }
 
@@ -354,14 +352,27 @@ pub(super) fn crash_at(rest: &str) -> Option<CrashAt> {
     (!path.contains(' ')).then(|| CrashAt::Op(kind, path.to_owned()))
 }
 
-fn restored(rest: &str) -> Option<Restore> {
-    let (rest, want) = match rest.split_once(" error ") {
+/// Returns `rest` before ` error VALUE` or ` fatal VALUE`, and the refusal it states.
+fn refusal(rest: &str) -> (&str, Option<String>) {
+    match rest.split_once(" error ") {
         Some((rest, v)) => (rest, Some(format!("Rejected {{ reason: {v} }}"))),
         None => match rest.split_once(" fatal ") {
             Some((rest, v)) => (rest, Some(format!("Fatal {{ reason: {v} }}"))),
             None => (rest, None),
         },
-    };
+    }
+}
+
+pub(super) fn prove(rest: &str) -> Option<Head> {
+    let (source, want) = refusal(rest);
+    (!source.is_empty() && !source.contains(' ')).then(|| Head::Prove {
+        source: source.to_owned(),
+        want,
+    })
+}
+
+fn restored(rest: &str) -> Option<Restore> {
+    let (rest, want) = refusal(rest);
     let (rest, at) = match rest.split_once(" at ") {
         Some((rest, at)) => (rest, Some(at.to_owned())),
         None => (rest, None),
@@ -760,6 +771,29 @@ impl State {
         };
         settled(step, restore.want.clone(), got, "the restore differs")
     }
+}
+
+/// Run a test restore of the backup at `source`, given no migrations, its refusal compared with
+/// `want`, else its proof and the proof it records with the step's rows.
+pub(super) fn test_restore(
+    rt: &SimRuntime,
+    options: &OpenOptions,
+    step: &Step,
+    (source, want): (&str, &Option<String>),
+) -> Result<(), Differs> {
+    let got = ArchiveTarget::path(source).and_then(|source| {
+        let proved = prove_in(rt.clone(), &source, &Log::default(), options)?;
+        Ok(vec![
+            format!("{proved:?}"),
+            format!("{:?}", proof_in(rt, &source)?),
+        ])
+    });
+    settled(
+        step,
+        want.clone(),
+        got.map_err(|e| refused(&e)),
+        "the proof differs",
+    )
 }
 
 /// Returns the variant of `damage`, without the log positions it names.

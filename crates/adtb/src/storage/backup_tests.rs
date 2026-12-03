@@ -15,9 +15,9 @@ use crate::storage::{
 use crate::test_world::api;
 use crate::test_world::load as open;
 use crate::{
-    ArchiveTarget, CallOptions, CancelToken, Database, Determinism, Error, FatalReason, HostFns,
-    Log, OpenOptions, Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions,
-    proof_in, prove_in, restore_in,
+    ArchiveTarget, CallOptions, CancelToken, Database, Error, FatalReason, Log, OpenOptions,
+    Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions, proof_in, prove_in,
+    restore_in,
 };
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_sys::runtime::Faults;
@@ -249,42 +249,6 @@ fn a_backup_under_a_writer_restores_exactly_the_commits_acked_below_its_end() {
     }
     assert_reached("a commit acknowledged while the backup copied", during, 1);
     assert_reached("a commit acknowledged past the backup's end", past, 1);
-}
-
-#[test]
-fn restored_verify_clean_all_checks() {
-    let mut sim = Sim::with_files(6, Config::default(), backed_up(40));
-    process::run(&mut sim, |rt| {
-        assert_eq!(
-            Proof::Proven,
-            prove_in(rt.clone(), &archive(), &Log::new([APP]), &no_create()).unwrap()
-        );
-        restore(&rt).unwrap();
-        let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
-        assert_eq!(0, db.testing().verify_holding().unwrap().count());
-        let quiet = db.testing().hold_vacuum();
-        assert!(db.testing().verify_pages().findings.is_empty());
-        drop(quiet);
-        db.close().unwrap();
-    });
-}
-
-/// A proof opens with the file's own log, given no migrations.
-#[test]
-fn prove_reads_the_schema_from_the_file_without_the_callers_log() {
-    let mut sim = Sim::with_files(6, Config::default(), backed_up(4));
-    process::run(&mut sim, |rt| {
-        assert_eq!(
-            Proof::Proven,
-            prove_in(
-                rt,
-                &archive(),
-                &Log::new(Vec::<String>::new()),
-                &no_create()
-            )
-            .unwrap()
-        );
-    });
 }
 
 #[test]
@@ -770,46 +734,6 @@ fn backup_of_quarantined_heap_lists_it() {
         db.close().unwrap();
         let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
         assert_eq!(vec!["app::users.User".to_owned()], manifest.quarantined);
-    });
-}
-
-#[test]
-fn prove_with_host_fn_is_unproven() {
-    const LOG: &str = r#"module app
-add module app
-add type User = { id: Key users, name: Text }
-define fn boom (t: Text) -> Text = host "boom" version "1.0" deterministic
-add relation users : User key id generate sequence
-  index (boom(name))
-"#;
-    let mut sim = Sim::new(29, Config::default());
-    process::run(&mut sim, |rt| {
-        let mut fns = HostFns::new();
-        fns.register(
-            "boom",
-            "1.0",
-            Determinism::Deterministic,
-            |b: &crate::batch::Batch| Ok(b.clone()),
-        );
-        let opening = OpenOptions {
-            host_fns: fns,
-            ..open::options(2)
-        };
-        let log = Log::new([LOG]);
-        let db = Database::open_in(rt.clone(), FILE, &log, &opening).unwrap();
-        api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
-        backup_text(&db).unwrap();
-        db.close().unwrap();
-        match prove_in(rt.clone(), &archive(), &log, &no_create()).unwrap() {
-            Proof::Unproven { function } => assert_eq!(Some("boom".to_owned()), function),
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(
-            Proof::Unproven {
-                function: Some("boom".to_owned())
-            },
-            proof_in(&rt, &archive()).unwrap()
-        );
     });
 }
 
