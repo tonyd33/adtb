@@ -1,0 +1,72 @@
+# A key whose value would hold a value of its own `Key` is refused, naming each key field on the
+# cycle: a self `Key` in a composite key, one selecting a constructor, one under `Option`, and a
+# cycle through the keys of two relations, one of them a sum keyed through a selection, refused at
+# the relation closing it. A key of one field typed `Key r` of its own relation, and a key holding
+# the `Key` of a relation whose key holds none back, are admitted.
+
+seed 1
+
+migrate
+  module app
+  add module app
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation ss : T key (id, u)", detail: "the key of `ss` holds a value of its own `Key`: `ss.id` holds `Key ss`" } } }
+  module app
+  add type T { id: Key ss, u: I64 } = A { a: I64 } | B { b: I64 }
+  add relation ss : T key (id, u)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation ss : T key (id, u)", detail: "the key of `ss` holds a value of its own `Key`: `ss.id` holds `Key ss`" } } }
+  module app
+  add type T { id: Key ss.A, u: I64 } = A { a: I64 } | B { b: I64 }
+  add relation ss : T key (id, u)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation ss : T key id", detail: "the key of `ss` holds a value of its own `Key`: `ss.id` holds `Key ss`" } } }
+  module app
+  add type T = { id: Option (Key ss), u: I64 }
+  add relation ss : T key id
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation rs : S key b", detail: "the key of `rs` holds a value of its own `Key`: `rs.b` holds `Key rr`, `rr.a` holds `Key rs`" } } }
+  module app
+  add type R = { a: Key rs, n: I64 }
+  add type S = { b: Key rr, m: I64 }
+  add relation rr : R key a
+  add relation rs : S key b
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation rs : S key b", detail: "the key of `rs` holds a value of its own `Key`: `rs.b` holds `Key rr`, `rr.a` holds `Key rs`" } } }
+  module app
+  add type R = { a: Key rs.C, n: I64 }
+  add type S { b: Key rr } = C { c: I64 } | D { d: I64 }
+  add relation rr : R key (a, n)
+  add relation rs : S key b
+
+migrate
+  module app
+  add type T { id: Key ss } = A { a: I64 } | B { b: I64 }
+  add relation ss : T key id generate sequence
+  add type R = { a: Key ss.A, n: I64 }
+  add relation rr : R key (a, n)
+  add type U = { id: Key us, b: Key vs }
+  add relation us : U key id generate sequence
+  add type V = { a: Key us, n: I64 }
+  add relation vs : V key a
+  add type O ordered = { k: Key vs }
+
+query rowsort
+  from c in catalog::constructors where c.dropped == None and c.id >= catalog::constructors.key(1024) select c.name
+----
+"A"
+"B"
+"O"
+"R"
+"U"
+"V"
+
+# A rekey closing a cycle through the key of the relation it references is refused alike, while
+# an ordered type holds a field of a key on the cycle: its ordering ends rather than unfolding the
+# cycle.
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "rekey relation us key (b)", detail: "the key of `us` holds a value of its own `Key`: `us.b` holds `Key vs`, `vs.a` holds `Key us`\nthe key of `vs` holds a value of its own `Key`: `vs.a` holds `Key us`, `us.b` holds `Key vs`\n`O` is declared ordered but field `k` has an unordered type" } } }
+  module app
+  rekey relation us key (b)
+    carry V.a, U.b, O.k
+  drop field U.id

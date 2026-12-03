@@ -58,6 +58,7 @@ impl Builder<'_> {
         }
         self.checks(&d.checks);
         self.check_recursion();
+        self.check_key_cycles();
         self.check_references();
         self.check_ordered();
     }
@@ -418,9 +419,56 @@ impl Builder<'_> {
         }
     }
 
+    /// Refuse each relation whose key value would hold a value of its own `Key`: through a key
+    /// field holding `Key r`, directly or through the keys of other relations, other than a key of
+    /// one field typed `Key r` of its own relation.
+    fn check_key_cycles(&mut self) {
+        let s = &self.schema;
+        let held: Vec<Vec<(usize, &str)>> = s
+            .relations
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut out = Vec::new();
+                for k in &r.key {
+                    if let Some(f) = s.ty(r.elem_def).field_named(0, k)
+                        && (r.key.len() > 1 || !s.self_key(RelId(i as u32), k))
+                    {
+                        key_targets(&f.ty.subst(r.elem_args()), k, &mut out);
+                    }
+                }
+                out
+            })
+            .collect();
+        let mut errs = Vec::new();
+        for (i, r) in s.relations.iter().enumerate() {
+            let mut path = Vec::new();
+            if cycle(&held, i, i, &mut vec![false; held.len()], &mut path) {
+                let steps: Vec<String> = path
+                    .iter()
+                    .map(|&(j, k, t)| {
+                        let name = |n: usize| &s.relations[n].name;
+                        format!("`{}.{k}` holds `Key {}`", name(j), name(t))
+                    })
+                    .collect();
+                errs.push((
+                    r.file,
+                    r.span,
+                    format!(
+                        "the key of `{}` holds a value of its own `Key`: {}",
+                        r.name,
+                        steps.join(", ")
+                    ),
+                ));
+            }
+        }
+        for (f, sp, m) in errs {
+            self.err(f, sp, m);
+        }
+    }
+
     /// References are direct fields, `Key r.S` or `Option (Key r.S)`, of types used only as relation element types.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn check_references(&mut self) {
         let mut errs = Vec::new();
         let has_refs: Vec<bool> = self
@@ -500,12 +548,8 @@ impl Builder<'_> {
         let mut owner: HashMap<TypeId, RelId> = HashMap::new();
         for (i, r) in self.schema.relations.iter().enumerate() {
             let id = RelId(i as u32);
-            if r.key.len() != 1 {
-                continue;
-            }
-            let def = self.schema.ty(r.elem_def);
-            if let Some(f) = def.field_named(0, &r.key[0])
-                && matches!(f.ty, Ty::Key { rel, .. } if rel == RelRef::Declared(id))
+            if let [k] = r.key.as_slice()
+                && self.schema.self_key(id, k)
             {
                 owner.insert(r.elem_def, id);
             }
@@ -746,4 +790,36 @@ impl<'a> Builder<'a> {
         self.declare_value(file, home, &r.name.name, ValueDef::Relation(id));
         d.relations.push((file, module, home, id, r));
     }
+}
+
+fn key_targets<'a>(ty: &Ty, k: &'a str, out: &mut Vec<(usize, &'a str)>) {
+    if let Ty::Key {
+        rel: RelRef::Declared(r),
+        ..
+    } = ty
+    {
+        out.push((r.0 as usize, k));
+    }
+    for c in ty.children() {
+        key_targets(c, k, out);
+    }
+}
+
+/// Returns whether a path of key fields leads from relation `at` to `to`, left in `path` as each
+/// relation, its key field and the relation that field references.
+fn cycle<'a>(
+    held: &[Vec<(usize, &'a str)>],
+    to: usize,
+    at: usize,
+    seen: &mut [bool],
+    path: &mut Vec<(usize, &'a str, usize)>,
+) -> bool {
+    for &(t, k) in &held[at] {
+        path.push((at, k, t));
+        if t == to || !std::mem::replace(&mut seen[t], true) && cycle(held, to, t, seen, path) {
+            return true;
+        }
+        path.pop();
+    }
+    false
 }

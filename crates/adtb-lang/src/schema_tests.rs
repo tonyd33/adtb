@@ -559,12 +559,12 @@ fn ordered_composite_key_graphs_share_requirements() {
 }
 
 #[test]
-fn ordered_keys_require_a_finite_ordered_representation() {
+fn ordered_keys_require_an_ordered_representation() {
     let schema = build_src(&[&module(
-        "type Root = { id: Key roots }\nrelation roots : Root key id\ntype Calendar = { id: Period }\nrelation calendars : Calendar key id\ntype Alpha = { target: Key betas }\nrelation alphas : Alpha key target\ntype Beta = { target: Key alphas }\nrelation betas : Beta key target",
+        "type Root = { id: Key roots }\nrelation roots : Root key id\ntype Calendar = { id: Period }\nrelation calendars : Calendar key id",
     )])
     .unwrap();
-    for (name, ordered) in [("roots", true), ("calendars", false), ("alphas", false)] {
+    for (name, ordered) in [("roots", true), ("calendars", false)] {
         assert_eq!(
             ordered,
             is_ordered(

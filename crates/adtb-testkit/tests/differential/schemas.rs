@@ -5,8 +5,11 @@ use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 
 use adtb::{CallOptions, Database};
+use adtb_lang::check::schema_migration;
+use adtb_lang::parse::{Options, parse_schema};
 use adtb_reference::Value;
 use adtb_sim::SimRuntime;
+use adtb_testkit::Rng;
 use adtb_testkit::cases::Case;
 use adtb_testkit::corpus;
 use adtb_testkit::fixture::Fixture;
@@ -353,5 +356,47 @@ fn generated_schemas_keep_engine_equal_to_reference() {
         "an incremental check whose triggering change is empty",
         (adtb::testing::idle_deltas_checked() - idle) as usize,
         cases.min(1),
+    );
+}
+
+/// The key cycles drawn into each case's schema.
+const CYCLES: usize = 8;
+
+/// A schema whose keys close a cycle through `Key` fields is refused by the checker, naming for
+/// each relation on the cycle the key fields it passes through.
+#[test]
+fn drawn_key_cycles_are_refused_naming_each_key_field_on_them() {
+    let (mut one, mut two, mut selecting) = (0, 0, 0);
+    for seed in seeds_of(CASES) {
+        let case = schemas::case(seed, 0);
+        let mut rng = Rng::new(seed);
+        for _ in 0..CYCLES {
+            let Some((decls, refusals, selects)) = case.key_cycle(&mut rng) else {
+                break;
+            };
+            let text = format!("module app\n{decls}");
+            let file = parse_schema(&text, Options::default())
+                .ok()
+                .unwrap_or_else(|ds| panic!("seed {seed}: the drawn schema parses: {ds:?}"));
+            let got: Vec<String> = schema_migration(&text, &file, &[])
+                .err()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| d.diag.message)
+                .collect();
+            assert_eq!(got, refusals, "seed {seed}:\n{text}");
+            match refusals.len() {
+                1 => one += 1,
+                _ => two += 1,
+            }
+            selecting += usize::from(selects);
+        }
+    }
+    adtb_testkit::profile::assert_reached("a key cycle through one relation", one, 1);
+    adtb_testkit::profile::assert_reached("a key cycle through two relations", two, 1);
+    adtb_testkit::profile::assert_reached(
+        "a key cycle through a selection of constructors",
+        selecting,
+        1,
     );
 }

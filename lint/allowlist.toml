@@ -544,7 +544,7 @@
 "crates/adtb-lang/src/reads/mod.rs" = 3
 "crates/adtb-lang/src/reads/origin.rs" = 1
 "crates/adtb-lang/src/resolve.rs" = 3
-"crates/adtb-lang/src/schema/build.rs" = 2
+"crates/adtb-lang/src/schema/build.rs" = 1
 "crates/adtb-lang/src/schema/mod.rs" = 1
 "crates/adtb-lang/src/schema/relation.rs" = 1
 "crates/adtb-lang/src/schema/same.rs" = 2

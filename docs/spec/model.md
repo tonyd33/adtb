@@ -656,7 +656,16 @@ relation memberships : Membership key (user, team)
 A facet of an owner is keyed by the owner and the facet's tag:
 `key (owner, kind)`.
 
-Rulings: model/composite, model/sum-valued-key, model/ref-in-key, model/record-key
+A key whose value would hold a value of its own `Key` is refused: a
+key field whose type holds `Key r` for its own relation `r`, or holds
+`Key s` for a relation `s` whose key reaches `r` the same way, through
+any number of relations. The refusal names the key fields of one
+such cycle. A key of one field typed `Key r` for its own relation `r` is
+self-identifying (§7.1) and is not such a cycle. The rule holds after
+every migration operator as at declaration: an operator that would
+close such a cycle, as a rekey can, is refused.
+
+Rulings: model/composite, model/sum-valued-key, model/ref-in-key, model/record-key, model/relation-recursion-only
 
 ### 7.3 Generated keys
 

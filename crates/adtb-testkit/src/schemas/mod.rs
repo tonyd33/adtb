@@ -898,6 +898,50 @@ impl Case {
             .collect()
     }
 
+    /// Returns the declarations of the case's schema with the `k2` key fields of one or two of its
+    /// composite-keyed relations drawn into a cycle through their keys, the refusal the checker
+    /// gives each relation on the cycle in declaration order, and whether a key field on it
+    /// selects constructors; `None` when no relation has a composite key.
+    pub fn key_cycle(&self, rng: &mut Rng) -> Option<(String, Vec<String>, bool)> {
+        let composite: Vec<usize> = (0..self.schema.rels.len())
+            .filter(|i| self.schema.rels[*i].keys > 0)
+            .collect();
+        let a = *rng.pick_some(&composite)?;
+        let others: Vec<usize> = composite.into_iter().filter(|i| *i != a).collect();
+        let b = match rng.pick_some(&others) {
+            Some(b) if rng.below(2) == 0 => *b,
+            _ => a,
+        };
+        let mut s = self.schema.clone();
+        let mut on = vec![(a, b)];
+        if a != b {
+            on.push((b, a));
+        }
+        let mut selects = false;
+        for &(from, to) in &on {
+            let scope = s.ref_scope(rng, to);
+            selects |= scope != Scope::All;
+            s.rels[from].header[1].ty = Ty::Ref(to, scope);
+        }
+        on.sort_unstable();
+        let name = |i: usize| s.rels[i].name.as_str();
+        let refusals = on
+            .iter()
+            .map(|&(from, to)| {
+                let mut steps = vec![format!("`{}.k2` holds `Key {}`", name(from), name(to))];
+                if from != to {
+                    steps.push(format!("`{}.k2` holds `Key {}`", name(to), name(from)));
+                }
+                format!(
+                    "the key of `{}` holds a value of its own `Key`: {}",
+                    name(from),
+                    steps.join(", ")
+                )
+            })
+            .collect();
+        Some((s.decls(), refusals, selects))
+    }
+
     /// Returns whether constructor `from` of relation `rel` holds a `clear` field whose name
     /// constructor `to` has.
     pub fn shares_clear(&self, rel: usize, from: u32, to: u32) -> bool {
