@@ -40,6 +40,14 @@ impl<K: PartialEq, V> Memo<K, V> {
         Ok(v)
     }
 
+    /// Returns the value held for the key `rank` ranks highest, with its rank, among the keys it
+    /// ranks at all.
+    pub(super) fn best(&self, rank: impl Fn(&K) -> Option<usize>) -> Option<(usize, Arc<V>)> {
+        let entries = self.entries();
+        let ranked = entries.iter().filter_map(|(k, v)| Some((rank(k)?, v)));
+        ranked.max_by_key(|(r, _)| *r).map(|(r, v)| (r, v.clone()))
+    }
+
     /// Returns the value held for `key`, made the most recently used.
     fn touched(&self, key: &K) -> Option<Arc<V>> {
         let mut entries = self.entries();

@@ -79,6 +79,40 @@ fn a_log_folds_with_its_own_dormant_roles_after_its_texts_folded_with_others() {
     assert_eq!(vec![false], dormancy(&BTreeMap::new()));
 }
 
+#[test]
+fn a_log_past_a_folded_log_folds_as_from_empty_unless_their_common_migrations_and_roles_match() {
+    let grant = |role: &str| format!("module app\ngrant read shapes to {role}\n");
+    let log = |roles: &[&str]| -> BTreeMap<u64, String> {
+        let grants = roles.iter().zip(2..).map(|(r, v)| (v, grant(r)));
+        std::iter::once((1, FIRST.to_string()))
+            .chain(grants)
+            .collect()
+    };
+    let grants = |texts: &BTreeMap<u64, String>, dormant: &BTreeMap<u64, BTreeSet<String>>| {
+        let (source, _) = fold(texts, dormant).expect("the log folds");
+        let grants = source.grants.iter();
+        grants
+            .map(|g| (g.role.clone(), g.dormant))
+            .collect::<Vec<_>>()
+    };
+    let web = BTreeMap::from([(2, BTreeSet::from(["web".to_string()]))]);
+    let none = BTreeMap::new();
+    let got = [
+        grants(&log(&["web"]), &web),
+        grants(&log(&["web", "ops"]), &none),
+        grants(&log(&["web", "ops"]), &web),
+        grants(&log(&["audit", "ops", "web"]), &web),
+    ];
+    let pair = |role: &str, dormant| (role.to_string(), dormant);
+    let want = [
+        vec![pair("web", true)],
+        vec![pair("web", false), pair("ops", false)],
+        vec![pair("web", true), pair("ops", false)],
+        vec![pair("audit", false), pair("ops", false), pair("web", false)],
+    ];
+    assert_eq!(want, got);
+}
+
 fn sum(ctor: u32, fields: Vec<Value>) -> Vec<Value> {
     vec![Value::Sum { ctor, fields }]
 }

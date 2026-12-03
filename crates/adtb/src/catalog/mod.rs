@@ -515,16 +515,33 @@ fn fold(
     dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Result<Folded, Error> {
     let folded = FOLDED.get_or_try_insert((texts.clone(), dormant.clone()), || {
-        fold_from_empty(texts, dormant)
+        let held = FOLDED.best(|log| folded_prefix(log, texts, dormant));
+        let (n, source) = held.map_or((0, Source::default()), |(n, f)| (n, f.0.clone()));
+        fold_onto(source, texts.iter().skip(n), dormant)
     })?;
     Ok((*folded).clone())
 }
 
-fn fold_from_empty(
+/// Returns how many migrations `log` holds when it folds as the first of `texts` do under
+/// `dormant`: its texts are those first texts and its dormant roles at their versions are
+/// `dormant`'s.
+fn folded_prefix(
+    (held, roles): &Log,
     texts: &BTreeMap<u64, String>,
     dormant: &BTreeMap<u64, BTreeSet<String>>,
+) -> Option<usize> {
+    let last = held.keys().next_back().map_or(0, |&v| v);
+    let prefix = held.iter().eq(texts.iter().take(held.len()));
+    (prefix && roles.range(..=last).eq(dormant.range(..=last))).then_some(held.len())
+}
+
+/// Returns `source` with the migrations `texts` applied in order, each grant of a role `dormant`
+/// names at a migration's version dormant once it applies, and its schema and checked program.
+fn fold_onto<'t>(
+    mut source: Source,
+    texts: impl Iterator<Item = (&'t u64, &'t String)>,
+    dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Result<Folded, Error> {
-    let mut source = Source::default();
     for (&version, text) in texts {
         let refused = |why: Vec<String>| Error::Unaccepted(version, why);
         let file = parse_migration(text, Options::default())

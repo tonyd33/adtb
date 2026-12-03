@@ -294,7 +294,7 @@ exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb/src/catal
 [rule.rows.source_replays]
 kind = "zero"
 why = "A migration applied to a source, or a source checked, outside the functions named for it can apply a migration twice or out of order with the log."
-fix = "Call `Catalog::apply`, `fold_from_empty`, `enforcing`, `held`, `chain` or `chained_last`; a new function that does the same under another name does not count."
+fix = "Call `Catalog::apply`, `fold_onto`, `enforcing`, `held`, `chain` or `chained_last`; a new function that does the same under another name does not count."
 
 [[rule]]
 query = "hash-replays.tql"
