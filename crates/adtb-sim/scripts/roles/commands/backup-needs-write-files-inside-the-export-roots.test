@@ -1,0 +1,46 @@
+# A role backs up with `maintain` and `write_files` only, and only to a target inside the export
+# roots.
+option export_roots out
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "ann" }
+
+role ops
+
+grant
+  grant adhoc to ops
+  grant maintain to ops
+
+as ops error Denied { detail: "role `ops` lacks `write_files`" }
+  backup to "out/role-bk"
+
+grant
+  grant write_files to ops
+
+as ops run
+  backup to "out/role-bk"
+
+as ops failed Denied { detail: "path `role-bk` is outside export_roots" }
+  backup to "role-bk"
+
+as ops failed Denied { detail: "path `out/../role-bk` is outside export_roots" }
+  backup to "out/../role-bk"
+
+as ops failed Denied { detail: "path `out` is outside export_roots" }
+  backup to "out"
+
+restore out/role-bk to copy.adt
+----
+
+reopen
+
+query
+  from u in users select u.name
+----
+"ann"

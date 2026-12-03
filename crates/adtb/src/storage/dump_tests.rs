@@ -531,53 +531,6 @@ fn changes() -> Match {
     ])
 }
 
-#[track_caller]
-fn refused_invalid(got: Result<(), Error>, detail: &str) {
-    let invalid = Error::Rejected {
-        reason: RejectReason::Invalid {
-            detail: detail.into(),
-        },
-    };
-    adtb_testkit::refused_as(got, &invalid, detail);
-}
-
-const HOSTED: &str = r#"module app
-add module app
-add type Note = { id: Key notes, body: Text }
-add relation notes : Note key id generate sequence
-define fn slugify (t: Text) -> Text = host "slugify" version "1.0" deterministic
-add constraint slugged = from n in notes where slugify(n.body) != n.body select n
-"#;
-
-#[test]
-fn a_restore_given_a_host_function_at_another_version_refuses_naming_it() {
-    let mut sim = Sim::new(6, Config::default());
-    process::run(&mut sim, |rt| {
-        let hosted = |version: &str| {
-            let mut host_fns = crate::HostFns::new();
-            host_fns.register("slugify", version, crate::Determinism::Deterministic, |b| {
-                Ok(b.clone())
-            });
-            OpenOptions {
-                host_fns,
-                ..open::options(2)
-            }
-        };
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([HOSTED]), &hosted("1.0")).unwrap();
-        run(&db, "insert notes { body: \"a\" }").unwrap();
-        dump(&db).unwrap();
-        db.close().unwrap();
-        let other = OpenOptions {
-            create: None,
-            ..hosted("2.0")
-        };
-        refused_invalid(
-            restore(&rt, RestorePoint::Latest, &other),
-            "the dumped log does not open: host function slugify is bound at another type",
-        );
-    });
-}
-
 /// Returns the content of each part the dump's manifest in `files` lists, by name.
 fn parts(files: &Files) -> Vec<(String, u64)> {
     let manifest = String::from_utf8_lossy(&files[&format!("{DUMP}/manifest")]).into_owned();

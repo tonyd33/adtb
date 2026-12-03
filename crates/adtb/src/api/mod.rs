@@ -24,8 +24,6 @@ mod host;
 mod instances;
 mod load;
 mod maintenance;
-#[cfg(test)]
-mod marked_open_tests;
 mod migrate;
 #[cfg(test)]
 mod open_tests;

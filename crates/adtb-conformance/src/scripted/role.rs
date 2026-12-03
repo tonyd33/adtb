@@ -208,9 +208,10 @@ pub(super) fn sent(
     })
 }
 
-/// Supply host function `name`, version `1.0` and deterministic, answering its own name as text
-/// for each row.
+/// Supply host function `name`, deterministic, answering its own name as text for each row: of
+/// version `V` when `name` is written `NAME@V`, else `1.0`.
 pub(super) fn host(options: &mut OpenOptions, name: &str) {
+    let (name, version) = name.split_once('@').unwrap_or((name, "1.0"));
     let reply = name.to_owned();
     let answer = move |b: &Batch| {
         let mut out = BatchBuilder::new(Schema::new(vec![Type::Scalar(Scalar::Text)]));
@@ -221,7 +222,7 @@ pub(super) fn host(options: &mut OpenOptions, name: &str) {
     };
     options
         .host_fns
-        .register(name, "1.0", Determinism::Deterministic, answer);
+        .register(name, version, Determinism::Deterministic, answer);
 }
 
 /// Give or revoke each statement of the step's body in order as its role, the last refusal

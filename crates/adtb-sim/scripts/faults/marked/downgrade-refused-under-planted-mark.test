@@ -1,0 +1,22 @@
+# An open of a file marked whole refuses a registration pinned before a constructor its reads
+# meet was enabled, as any open does.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Pet { id: Key pets } = Cat
+  add relation pets : Pet key id generate sequence
+  module app
+  add constructor Pet.Dog
+  enable pets.Dog
+
+run
+  insert users { name: "label" }
+
+mark database
+
+bundle web-1.0 pins 1 edition "2026-10"
+  import app
+  query ids () -> Set Key pets = from p in pets select p.id
+reopen refused DowngradeRefused { cause: "bundle web-1.0, pinned at version 1, reads pets.Dog, enabled since" }

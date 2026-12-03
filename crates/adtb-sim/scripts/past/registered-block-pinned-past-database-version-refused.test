@@ -1,0 +1,10 @@
+# A registered `at` block pinned at a version past the database's refuses the registration at the
+# open.
+use stock
+
+bundle reports-1.0 pins 1 edition "2026-10"
+  import stock
+  query names_then (c: Position) -> Set Text =
+    at commit c pins 2 (5870ffde6c8dd2a99d6fae967159b6cba5bf16a7c8a2439010a3c090764cbff0) { from i in items select i.name }
+
+reopen refused RegistrationRefused { bundle: "reports-1.0", reason: Rejected { reason: Invalid { detail: "4:20: an `at` block pins version 2, which the log does not hold: it is at version 1" } } }

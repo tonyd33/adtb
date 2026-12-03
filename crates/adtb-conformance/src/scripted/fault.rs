@@ -13,7 +13,7 @@ use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 use super::checked;
 use super::pages::{self, Names};
 use super::role::Sent;
-use super::session::{Differs, refused};
+use super::session::{Differs, refused, settled};
 use super::{Head, Step};
 
 /// The byte of a page a flip inverts, inside its body.
@@ -758,18 +758,7 @@ impl State {
             }
             Err(e) => Err(refused(&e)),
         };
-        let want = restore
-            .want
-            .clone()
-            .map_or_else(|| Ok(step.rows.clone()), Err);
-        if got == want {
-            return Ok(());
-        }
-        let differs = Differs::at(step, "the restore differs");
-        Err(match (want, got) {
-            (Ok(expected), Ok(actual)) => differs.rows(&expected, &actual),
-            (want, got) => differs.values(shown(want), shown(got)),
-        })
+        settled(step, restore.want.clone(), got, "the restore differs")
     }
 }
 
@@ -800,10 +789,6 @@ fn probe_rows(step: &Step, got: Vec<String>) -> Result<(), Differs> {
         return Ok(());
     }
     Err(Differs::at(step, "the probe differs").rows(&step.rows, &got))
-}
-
-fn shown(r: Result<Vec<String>, String>) -> String {
-    r.map_or_else(|e| e, |rows| format!("[{}]", rows.join(", ")))
 }
 
 /// Returns the mark that names `marked` alone.

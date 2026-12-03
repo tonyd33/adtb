@@ -1,0 +1,21 @@
+# A restore given a host function of the dumped schema at another version refuses naming it.
+host slugify
+
+migrate
+  module app
+  add module app
+  add type Note = { id: Key notes, body: Text }
+  add relation notes : Note key id generate sequence
+  define fn slugify (t: Text) -> Text = host "slugify" version "1.0" deterministic
+  add constraint slugged = from n in notes where slugify(n.body) != n.body select n
+
+run
+  insert notes { body: "slugify" }
+
+run
+  dump to "d"
+
+host none
+host slugify@2.0
+
+restore d to copy.adt error Invalid { detail: "the dumped log does not open: host function slugify is bound at another type" }

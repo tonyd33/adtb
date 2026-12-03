@@ -240,11 +240,21 @@ pub(super) fn compare(
     want: Option<&str>,
     got: Result<Vec<String>, String>,
 ) -> Result<(), Differs> {
-    let want = want.map_or_else(|| Ok(step.rows.clone()), |w| Err(rejected(w)));
+    settled(step, want.map(rejected), got, "the outcome differs")
+}
+
+/// Compare outcome `got` with `want`, a refusal in textual syntax, else the step's rows.
+pub(super) fn settled(
+    step: &Step,
+    want: Option<String>,
+    got: Result<Vec<String>, String>,
+    what: &str,
+) -> Result<(), Differs> {
+    let want = want.map_or_else(|| Ok(step.rows.clone()), Err);
     if got == want {
         return Ok(());
     }
-    let differs = Differs::at(step, "the outcome differs");
+    let differs = Differs::at(step, what);
     Err(match (&want, &got) {
         (Ok(expected), Ok(actual)) => differs.rows(expected, actual),
         _ => differs.values(listed(want), listed(got)),

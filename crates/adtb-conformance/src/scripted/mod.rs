@@ -46,7 +46,8 @@
 //! - `advance N(s|m|h|d)`: the simulated clock advanced.
 //! - `role NAME`: the role created.
 //! - `host NAME...`: host functions supplied at each later open and restore, each of version
-//!   `1.0`, deterministic, answering its own name as text. `host none` supplies none from then on.
+//!   `1.0`, or `V` when written `NAME@V`, deterministic, answering its own name as text. `host
+//!   none` supplies none from then on.
 //! - `grant [error VALUE]`, `revoke [error VALUE]`: each line of the body, one grant or revoke
 //!   statement, given in order; only the last may be refused, with VALUE.
 //! - `register HEADER [use NAME] [error VALUE]`: the bundle file `bundle` states, registered

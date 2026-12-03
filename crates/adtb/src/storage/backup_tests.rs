@@ -15,9 +15,9 @@ use crate::storage::{
 use crate::test_world::api;
 use crate::test_world::load as open;
 use crate::{
-    ArchiveTarget, CallOptions, CancelToken, Capability, Database, Determinism, Error, FatalReason,
-    HostFns, Log, OpenOptions, Position, Proof, RejectReason, RestorePoint, TxnCallOptions,
-    TxnOptions, proof_in, prove_in, restore_in,
+    ArchiveTarget, CallOptions, CancelToken, Database, Determinism, Error, FatalReason, HostFns,
+    Log, OpenOptions, Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions,
+    proof_in, prove_in, restore_in,
 };
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_sys::runtime::Faults;
@@ -755,52 +755,6 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
         let again = reopened("api0.adt");
         assert_eq!(BTreeSet::from([0, 1, 2, 10]), ids(&again));
         again.close().unwrap();
-    });
-}
-
-/// Back up through a role's session: a role needs `maintain` and `write_files`, and its backup
-/// runs inside the export roots and is refused outside them.
-#[test]
-fn a_role_backs_up_only_with_write_files_and_inside_the_export_roots() {
-    process::once(26, |rt| {
-        let opts = OpenOptions {
-            file_root: Some("data".into()),
-            export_roots: vec!["out".into()],
-            ..options()
-        };
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &opts).unwrap();
-        insert(&db, 0..2);
-        let authority = db.role_authority();
-        authority.create_role("ops").unwrap();
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("ops", capability, false)
-                .unwrap();
-        }
-        let ops = authority.session("ops").unwrap();
-        let denied = |detail: &str| {
-            Err(Error::Rejected {
-                reason: RejectReason::Denied {
-                    detail: detail.into(),
-                },
-            })
-        };
-        let lacking = "role `ops` lacks `write_files`";
-        assert_eq!(
-            denied(lacking),
-            api::task(&rt, &ops, "backup to \"out/role-bk\"")
-        );
-        authority
-            .grant_capability("ops", Capability::WriteFiles, false)
-            .unwrap();
-        api::task(&rt, &ops, "backup to \"out/role-bk\"").unwrap();
-        storage::check_backup(&rt, "data/out/role-bk").unwrap();
-        for path in ["role-bk", "out/../role-bk", "out"] {
-            let text = format!("backup to \"{path}\"");
-            let outside = format!("path `{path}` is outside export_roots");
-            assert_eq!(denied(&outside), api::task(&rt, &ops, &text), "{path}");
-        }
-        db.close().unwrap();
     });
 }
 

@@ -41,8 +41,6 @@ mod calls_tests;
 #[cfg(test)]
 mod mend_tests;
 #[cfg(test)]
-mod past_tests;
-#[cfg(test)]
 mod session_tests;
 #[cfg(test)]
 mod write_states_tests;

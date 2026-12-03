@@ -1,0 +1,37 @@
+# An open of a file marked whole binds its host functions as any open does: a function missing or
+# of another version refuses the open naming it, a migration redefining it is refused with the
+# quarantine, and the file opens with the functions it was written with.
+host label
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  define fn label (t: Text) -> Text = host "label" version "1.0" deterministic
+  add constraint labelled =
+    from u in users
+    where label(u.name) != u.name
+    select u
+
+run
+  insert users { name: "label" }
+
+mark database
+
+host none
+reopen refused HostFnMissing { name: "label" }
+
+host label@2.0
+reopen refused HostFnMismatch { name: "label" }
+
+migrate refused MigrationRefused { version: 2, reason: Fatal { reason: Quarantined { what: "the database" } } }
+  module app
+  redefine fn label (t: Text) -> Text = host "label" version "2.0" deterministic
+
+host none
+host label
+reopen
+
+probe marks
+----
+the database
