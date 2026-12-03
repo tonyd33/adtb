@@ -118,7 +118,7 @@ pub(in crate::evolve::model) enum Inverse {
     /// text of the operator inverted.
     Restore {
         module: String,
-        kind: &'static str,
+        kind: OpKind,
         name: String,
         text: Term,
         of: String,
@@ -148,12 +148,13 @@ pub(in crate::evolve::model) enum Inverse {
         text: Option<Term>,
         of: String,
     },
-    /// Add module `name` with the declaration texts `decls`, or with `present` false remove it.
+    /// Add module `name` with the declarations `decls`, each its kind, name and text, or with
+    /// `present` false remove it.
     Module {
         name: String,
         present: bool,
         installed: bool,
-        decls: Vec<Term>,
+        decls: Vec<(OpKind, String, Term)>,
         of: String,
     },
     /// Apply a logged migration's operators again, each as its text of `texts` spelled with the

@@ -304,7 +304,7 @@ impl Inverting<'_> {
                     {
                         out.push(Inverse::Restore {
                             module: d.module.clone(),
-                            kind: "set",
+                            kind: OpKind::Set,
                             name: m.decl_name(d.item),
                             text: self.decl(j)?,
                             of: of.clone(),
@@ -320,7 +320,7 @@ impl Inverting<'_> {
                 Ok(vec![
                     Inverse::Restore {
                         module,
-                        kind: "type",
+                        kind: OpKind::Type,
                         name,
                         text,
                         of,
@@ -336,7 +336,7 @@ impl Inverting<'_> {
             | Item::Store(_)
             | Item::Held(..) => Ok(vec![Inverse::Restore {
                 module,
-                kind: OpKind::of(item).word(),
+                kind: OpKind::of(item),
                 name,
                 text,
                 of,
@@ -494,22 +494,24 @@ impl Cx<'_> {
     pub(super) fn inverse(&self, at: &Inverting) -> R<Vec<Inverse>> {
         let at = *at;
         let of = at.of();
-        let module =
-            |name: &ast::Ident, present: bool, installed: bool, decls: Vec<Term>| Inverse::Module {
-                name: name.text.clone(),
-                present,
-                installed,
-                decls,
-                of: of.clone(),
-            };
+        let module = |name: &ast::Ident, present: bool, installed: bool, decls| Inverse::Module {
+            name: name.text.clone(),
+            present,
+            installed,
+            decls,
+            of: of.clone(),
+        };
         match at.resolved {
             Op::AddModule(m) => Ok(vec![module(m, false, false, Vec::new())]),
             Op::Install { name, .. } => Ok(vec![module(name, false, true, Vec::new())]),
             Op::DropModule(m) | Op::Uninstall(m) => {
                 let decls = (0..at.before.decls.len())
                     .filter(|&i| at.before.decls[i].module == m.text)
-                    .map(|i| at.decl(i))
-                    .collect::<R<Vec<Term>>>()?;
+                    .map(|i| {
+                        let item = at.before_m.decls[i].item;
+                        Ok((OpKind::of(item), at.before_m.decl_name(item), at.decl(i)?))
+                    })
+                    .collect::<R<Vec<_>>>()?;
                 let installed = at.before.installed.contains(&m.text);
                 Ok(vec![module(m, true, installed, decls)])
             }

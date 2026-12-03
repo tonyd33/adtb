@@ -198,7 +198,7 @@ impl Inverse {
                     term(t);
                 }
             }
-            Inverse::Module { decls, .. } => decls.iter_mut().for_each(term),
+            Inverse::Module { decls, .. } => decls.iter_mut().for_each(|(_, _, t)| term(t)),
             Inverse::KeyClause { relation, text, .. } => {
                 shared(relation);
                 term(text);

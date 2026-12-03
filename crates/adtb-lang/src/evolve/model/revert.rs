@@ -136,8 +136,7 @@ pub(in crate::evolve) fn replay(logged: &Logged) -> crate::evolve::Replaying<Rep
     if !refused.is_empty() || got.ops().iter().any(Result::is_err) {
         return Err(Failed::Refused(refused));
     }
-    let mut first = of(logged.before())
-        .map_err(|e| Failed::Broken(fault(format!("the source does not lift: {e}"))))?;
+    let mut first = got.start().clone();
     first.version += 1;
     first.expecting(&m);
     let states: Vec<Source> = std::iter::once(first.replay_source())
@@ -434,7 +433,7 @@ impl Model {
                 text,
                 of,
                 ..
-            } => self.restore(run, (&module, "relation", &name), &text, &of, gone),
+            } => self.restore(run, (&module, op::Kind::Relation, &name), &text, &of, gone),
             Inverse::Redeclare { decl, text, of } => {
                 let Some(item) = self.decl_of(decl) else {
                     return broken(UNHELD);
@@ -459,11 +458,11 @@ impl Model {
                 decls,
                 of,
             } => {
-                let mut texts = Vec::new();
-                for d in &decls {
-                    texts.push(self.spell(d, &of, gone)?);
+                let mut spelled = Vec::new();
+                for (kind, named, d) in decls {
+                    spelled.push((kind, named, self.spell(&d, &of, gone)?));
                 }
-                self.restore_module(run, &name, present, installed, texts)
+                self.restore_module(run, &name, present, installed, spelled)
             }
             Inverse::PlaceCtors {
                 ty, order, placed, ..
@@ -709,19 +708,19 @@ impl Model {
     fn restore(
         &mut self,
         run: &mut Run,
-        (module, kind, name): (&str, &str, &str),
+        (module, kind, name): (&str, op::Kind, &str),
         text: &Term,
         of: &str,
         gone: &Gone,
     ) -> Res<()> {
-        let k = op::Kind::named(kind);
-        if k.is_some_and(|k| self.find(module, k, name).is_some()) {
+        if self.find(module, kind, name).is_some() {
             return refuse(format!(
-                "module `{module}` already declares {kind} `{name}`"
+                "module `{module}` already declares {} `{name}`",
+                kind.word()
             ));
         }
         let text = self.spell(text, of, gone)?;
-        self.push_decl(run, module, k, name, text)
+        self.push_decl(run, module, kind, name, text)
     }
 
     /// Add declaration `text`, of kind `kind` named `name`, to module `module` after the others:
@@ -730,7 +729,7 @@ impl Model {
         &mut self,
         run: &mut Run,
         module: &str,
-        kind: Option<op::Kind>,
+        kind: op::Kind,
         name: &str,
         text: String,
     ) -> Res<()> {
@@ -752,9 +751,6 @@ impl Model {
                 Ok(())
             }
             Err(_) => {
-                let Some(kind) = kind.or_else(|| decl_kind(&decl.text)) else {
-                    return broken("a restored declaration of no kind");
-                };
                 self.hold_text(module, kind, name, decl.text, false);
                 Ok(())
             }
@@ -792,21 +788,19 @@ impl Model {
         Ok(())
     }
 
-    /// Add module `name` with declarations `texts`, or without `present` remove it, as the
-    /// inverse of adding, dropping, installing or uninstalling it.
+    /// Add module `name` with declarations `decls`, each its kind, name and text, or without
+    /// `present` remove it, as the inverse of adding, dropping, installing or uninstalling it.
     fn restore_module(
         &mut self,
         run: &mut Run,
         name: &str,
         present: bool,
         installed: bool,
-        texts: Vec<String>,
+        decls: Vec<(op::Kind, String, String)>,
     ) -> Res<()> {
         if present {
             self.modules.insert(name.to_string());
-            for t in texts {
-                let kind = decl_kind(&t);
-                let named = decl_name(&t).unwrap_or_default();
+            for (kind, named, t) in decls {
                 self.push_decl(run, name, kind, &named, t)?;
             }
             if installed {
@@ -943,30 +937,6 @@ impl Model {
         }
         Ok(())
     }
-}
-
-/// Returns the kind of declaration text `text` declares.
-fn decl_kind(text: &str) -> Option<op::Kind> {
-    let first = text.split_whitespace().next()?;
-    op::Kind::named(first)
-}
-
-/// Returns the name declaration text `text` declares: a set's as `relation.set`.
-fn decl_name(text: &str) -> Option<String> {
-    let src = format!("module m\n{text}");
-    let file = crate::parse::parse_schema(&src, Options { elisions: true })
-        .ok()
-        .ok()?;
-    Some(match file.decls.first()? {
-        ast::Decl::Type(t) => t.name.text.clone(),
-        ast::Decl::Relation(r) => r.name.name.text.clone(),
-        ast::Decl::Set(s) => format!("{}.{}", s.relation.text, s.name.text),
-        ast::Decl::Fn(f) => f.name.text.clone(),
-        ast::Decl::Aggregate(a) => a.name.text.clone(),
-        ast::Decl::Constraint(c) => c.name.text.clone(),
-        ast::Decl::Check(c) => c.name.text.clone(),
-        ast::Decl::Store(s) => s.written(),
-    })
 }
 
 /// Returns the offset in declaration text `text` just past its name `name`.
