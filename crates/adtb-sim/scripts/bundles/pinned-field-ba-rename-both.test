@@ -1,0 +1,28 @@
+# A bundle reading the shared field x of the set A | B, pinned before the rename of the field x of
+# A and of B, with A and B declared B before A, reads the field of each surviving constructor.
+migrate
+  module auth
+  add module auth
+  add type Thing { id: Key things } = B { x: Text } | A { x: Text } | C
+  add relation things : Thing key id generate sequence
+  add set Selected of things = A | B
+
+run
+  transact
+    insert things.A { id: things.key(1), x: "a" }
+    insert things.B { id: things.key(2), x: "b" }
+    return 0
+
+log
+  module auth
+  rename field Thing.A.x to ax
+  rename field Thing.B.x to bx
+bundle fields-1.0 pins 1 edition "2026-10"
+  import auth
+  query values () -> Set Text = from v in things.Selected select v.x
+reopen
+
+call fields-1.0 1 rowsort
+----
+"a"
+"b"
