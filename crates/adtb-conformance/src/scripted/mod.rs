@@ -178,6 +178,9 @@
 //!   CLAUSE over CTOR | ...` for a lock on a key range or the whole of the index of CLAUSE, over
 //!   the constructors it covers. A heap or index the catalog does not name is `another heap` or
 //!   `another index`.
+//! - `probe names N`: the rows are, for each name of the text of logged migration N that resolves
+//!   to an object, in text order, `NAME at START: SPACE ID, ...`, START its offset in the text and
+//!   each object by the space of its catalog id and the id; or one row stating why it has none.
 //! - `probe files [PREFIX]`: the database closes first, as before an open, and the rows are the
 //!   path of each file on the device beginning with PREFIX, sorted.
 //!

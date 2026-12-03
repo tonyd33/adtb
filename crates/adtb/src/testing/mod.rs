@@ -366,6 +366,11 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.db.tested_store(txn)
     }
 
+    /// Returns the source the catalog holds, its log included.
+    pub fn source(self) -> adtb_lang::evolve::Source {
+        self.db.tested_catalog().source().clone()
+    }
+
     /// Returns the planner's description of every relation the database runs.
     pub fn plan_catalog(self) -> plan::Catalog {
         self.db.tested_db().planned().clone()

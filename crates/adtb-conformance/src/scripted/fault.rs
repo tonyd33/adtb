@@ -7,6 +7,7 @@ use std::time::Duration;
 use adtb::runtime::{AlignedBuf, Done, Io, Op, OpKind, Runtime, Threads};
 use adtb::testing::{Damage, LogFinding, LogProblem, Object, Pid, Plant, Quarantine, Testing};
 use adtb::{ArchiveTarget, Database, OpenOptions, Position, RestorePoint, restore_report_in};
+use adtb_lang::evolve::Source;
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
 use super::pages::{self, Names};
@@ -209,6 +210,8 @@ pub(super) enum Probed {
     /// The structures the catalog names for the relations of the engine's modules when true, else
     /// of the others.
     Catalog(bool),
+    /// The names of the text of the logged migration of this number.
+    Names(u64),
 }
 
 /// A restore of the dump or backup at `source` to the new file `to`.
@@ -304,6 +307,7 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("files", prefix) => Probed::Files(prefix.to_owned()),
             ("catalog", "") => Probed::Catalog(false),
             ("catalog", "engine") => Probed::Catalog(true),
+            ("names", n) => Probed::Names(n.parse().ok()?),
             ("plan", "") => return Some(Head::ProbePlan),
             ("checks", name) if !name.is_empty() => {
                 return Some(Head::ProbeChecks(name.to_owned()));
@@ -636,6 +640,7 @@ impl State {
                 ctor,
                 pages,
             } => pages::laid(t, relation, ctor, *pages),
+            Probed::Names(n) => logged_names(&t.source(), *n),
         })
     }
 
@@ -835,5 +840,24 @@ fn complete(
                 .map_err(|e| format!("{what} fails: {e:?}"));
         }
         rt.park();
+    }
+}
+
+/// Returns a row `NAME at START: SPACE ID, ...` for each name of the text of logged migration
+/// `number` of `source` that resolves to an object, in text order, or why it has none.
+fn logged_names(source: &Source, number: u64) -> Vec<String> {
+    let Some(logged) = source.log().iter().find(|l| l.number() == number) else {
+        return vec![format!("no migration {number}")];
+    };
+    let text = logged.text();
+    match logged.names() {
+        Ok(names) => names
+            .ids_within(0..text.len())
+            .map(|(r, ids, _)| {
+                let ids: Vec<String> = ids.iter().map(|(s, id)| format!("{s:?} {id}")).collect();
+                format!("{} at {}: {}", &text[r.clone()], r.start, ids.join(", "))
+            })
+            .collect(),
+        Err(e) => vec![format!("{e:?}")],
     }
 }

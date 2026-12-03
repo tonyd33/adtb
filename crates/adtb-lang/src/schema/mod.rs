@@ -1453,7 +1453,7 @@ fn no_type(text: &str) -> String {
     format!("no type `{text}`; did you mean `{meant}`?")
 }
 
-/// Returns whether `ty` names a type parameter, whose values can hold anything.
+/// Returns whether `ty` names a type parameter.
 pub fn has_param(ty: &Ty) -> bool {
     ty.mentions(&|t| matches!(t, Ty::Param(_)))
 }

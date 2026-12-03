@@ -63,6 +63,7 @@ scripts/probes/forms/plan-suffix.test:3: `plan rowsort` is not a directive
 scripts/probes/forms/probe-catalog-word.test:3: `probe catalog x` is not a directive
 scripts/probes/forms/probe-checks-bare.test:3: `probe checks` is not a directive
 scripts/probes/forms/probe-locks-two.test:3: `probe locks a b` is not a directive
+scripts/probes/forms/probe-names-word.test:3: `probe names x` is not a directive
 scripts/probes/forms/probe-nothing.test:3: `probe nothing` is not a directive
 scripts/probes/forms/probe-plan-bodiless.test:3: `probe plan` takes a body
 scripts/probes/forms/query-suffix.test:3: `query sorted` is not a directive

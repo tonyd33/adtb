@@ -1,0 +1,93 @@
+# A merge's text names its sources by their ids before it, and its product field's selection of
+# two sources of one product names nothing. A revert of the merge makes its sources again under
+# new ids, so a revert of that revert, after an open replays the log, spells each source by the
+# name it was written with and merges the sources made again.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B | C)) on delete clear } | B { u: Option (Key ts.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.C { n: 1 }
+  insert ts from (from x in ts.C select A { u: Some { value: key x } })
+  insert ts from (from x in ts.A select B { u: Some { value: key x } })
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B | C)) on delete clear }
+
+probe names 2
+----
+T at 29: Shared 1027
+A at 32: Shared 1028
+B at 36: Shared 1029
+K at 51: Shared 1024
+Option at 57: Shared 3
+ts at 69: Shared 1032
+
+query rowsort
+  from c in catalog::constructors where c.id >= catalog::constructors.key(1027) select { id: c.id, name: c.name, dropped: c.dropped }
+----
+{ dropped: None, id: constructors.key(1030), name: "C" }
+{ dropped: None, id: constructors.key(1031), name: "D" }
+{ dropped: None, id: constructors.key(1033), name: "M" }
+{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1028), name: "A" }
+{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1029), name: "B" }
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from x in ts.A select x.u
+----
+Some { value: ts.key(1) }
+
+query rowsort
+  from c in catalog::constructors where c.id >= catalog::constructors.key(1027) select { id: c.id, name: c.name, dropped: c.dropped }
+----
+{ dropped: None, id: constructors.key(1030), name: "C" }
+{ dropped: None, id: constructors.key(1031), name: "D" }
+{ dropped: None, id: constructors.key(1034), name: "A" }
+{ dropped: None, id: constructors.key(1035), name: "B" }
+{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1028), name: "A" }
+{ dropped: Some { value: migrations.key(2) }, id: constructors.key(1029), name: "B" }
+{ dropped: Some { value: migrations.key(3) }, id: constructors.key(1033), name: "M" }
+
+reopen
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from x in ts.M select { id: x.id, k: x.k, u: x.u }
+----
+{ id: ts.key(2), k: A, u: Some { value: ts.key(1) } }
+{ id: ts.key(3), k: B, u: Some { value: ts.key(2) } }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.(M | C))"
+
+reopen
+
+probe names 2
+----
+T at 29: Shared 1027
+A at 32: Shared 1028
+B at 36: Shared 1029
+K at 51: Shared 1024
+Option at 57: Shared 3
+ts at 69: Shared 1032
+
+query rowsort
+  from x in ts.M select { id: x.id, k: x.k, u: x.u }
+----
+{ id: ts.key(2), k: A, u: Some { value: ts.key(1) } }
+{ id: ts.key(3), k: B, u: Some { value: ts.key(2) } }
