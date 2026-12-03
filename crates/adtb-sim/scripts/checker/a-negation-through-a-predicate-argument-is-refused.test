@@ -1,0 +1,7 @@
+# A negation through a predicate argument is refused.
+schema use analysis refused Invalid { detail: "`a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }
+  fn keep (p: Key users -> Bool) -> Set (Key users) = from u in users where p(key u) select key u
+           fn bad (me: Key users) -> Set (Key users) =
+             fix a = (from f in follows where f.src == me select f.dst)
+                   union keep(fn (k: Key users) -> not exists r in a where r == k)
+             in a

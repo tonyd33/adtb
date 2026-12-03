@@ -1,0 +1,11 @@
+# Stores name parameterless functions.
+schema
+  module m
+  fn v () -> Set { k: I64 } = []
+  store v
+    key k
+
+schema refused Invalid { detail: "a stored view is a function with no parameters" }
+  module m
+  fn v (x: I64) -> Set I64 = []
+  store v

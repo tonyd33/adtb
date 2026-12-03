@@ -1,0 +1,6 @@
+# Backlinks name a field of the relation.
+schema use email-google
+  fn f () -> Set User = from u in users where exists i in u.<identities.user select u
+
+schema use email-google refused Invalid { detail: "no row of `identities` has a field `owner`" }
+  fn f () -> Set User = from u in users where exists i in u.<identities.owner select u

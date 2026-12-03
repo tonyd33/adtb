@@ -1,0 +1,6 @@
+# Group hides earlier binders.
+schema use email-google
+  fn f () -> Set I64 = from i in identities group i by i.user into g select count(x for x in g)
+
+schema use email-google refused Invalid { detail: "no `i` in scope" }
+  fn f () -> Set I64 = from i in identities group i by i.user into g select i.user

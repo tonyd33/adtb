@@ -1,0 +1,9 @@
+# Newtypes are over base types.
+schema
+  module m
+  type Email = new Text where matches(self, "@")
+
+schema refused Invalid { detail: "a newtype is over a base type" }
+  module m
+  type A = X
+  type B = new A

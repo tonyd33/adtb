@@ -1,0 +1,6 @@
+# Parameters and caller.
+schema use email-google
+  fn f (u: Key users) -> Set Text = from i in identities where i.user == u select display_name(i)
+
+schema use email-google
+  fn me () -> Principal = caller

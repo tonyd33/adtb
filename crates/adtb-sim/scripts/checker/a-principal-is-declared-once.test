@@ -1,0 +1,6 @@
+# The schema may declare principal once.
+schema refused Invalid { detail: "the schema declares `Principal` once" }
+  module m
+  type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous
+  module n
+  type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous

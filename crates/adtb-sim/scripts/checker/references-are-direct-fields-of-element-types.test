@@ -1,0 +1,21 @@
+# References are direct fields of element types.
+schema
+  module m
+  type U = { id: Key us }
+  relation us : U key id generate sequence
+  type V = { id: Key vs, u: Option (Key us) }
+  relation vs : V key id
+
+schema refused Invalid { detail: "a reference is a direct field of type `Key r.S` or `Option (Key r.S)`" }
+  module m
+  type U = { id: Key us }
+  relation us : U key id generate sequence
+  type V = { u: Result (Key us) Text }
+
+schema refused Invalid { detail: "type `Ref` holds references, so it is a relation's element type, never a field's type" }
+  module m
+  type U = { id: Key us }
+  relation us : U key id generate sequence
+  type Ref = { u: Key us }
+  type V = { id: Key vs, r: Ref }
+  relation vs : V key id

@@ -1,0 +1,7 @@
+# Newtype calls.
+schema use email-google
+  type Email = new Text
+  fn f () -> Email = Email("a@b")
+
+schema use email-google refused Invalid { detail: "`User` is not a newtype; build a constructor with `{ ... }`" }
+  fn f () -> User = User("a")

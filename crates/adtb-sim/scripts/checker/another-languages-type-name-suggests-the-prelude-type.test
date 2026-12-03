@@ -1,0 +1,8 @@
+# Another languages type name suggests the prelude type.
+schema refused Invalid { detail: "no type `Int`; did you mean `I64`?" }
+  module m
+  type A = { f: Int }
+
+schema refused Invalid { detail: "no type `String`; did you mean `Text`?" }
+  module m
+  type A = { f: String }

@@ -1,0 +1,12 @@
+# Unknown names and functions.
+schema use email-google refused Invalid { detail: "no `nope` in scope" }
+  fn f () -> I64 = nope
+
+schema use email-google refused Invalid { detail: "no `nope` in scope" }
+  fn f () -> I64 = nope(1)
+
+schema use email-google
+  fn f () -> I64 = scalar_len("x")
+
+schema use email-google refused Invalid { detail: "no `scalar_len` in scope" }
+  fn f () -> I64 = scalar_len

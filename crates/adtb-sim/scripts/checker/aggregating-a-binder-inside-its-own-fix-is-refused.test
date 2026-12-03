@@ -1,0 +1,8 @@
+# Aggregating a binder inside its own fix is refused.
+schema use analysis
+probe type with me: Key users
+  fix a = (from f in follows where f.src == me select f.dst)
+                union (from u in users where count(r for r in a) > 3 select key u)
+           in a
+----
+Invalid { detail: "`a` occurs in a body of its own `fix` at a position that is not positive (the range or body of an aggregate); negation and aggregation reach only relations of a lower stratum" }

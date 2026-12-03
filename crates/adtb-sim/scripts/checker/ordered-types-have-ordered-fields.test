@@ -1,0 +1,21 @@
+# Ordered types have ordered fields.
+schema
+  module m
+  type S ordered = Draft | Sent { at: Instant }
+
+schema refused Invalid { detail: "`S` is declared ordered but field `p` has an unordered type" }
+  module m
+  type S ordered = Sent { p: Period }
+
+schema refused Invalid { detail: "`S` is declared ordered but field `u` has an unordered type" }
+  module m
+  type U = A | B
+  type S ordered = X { u: U }
+
+schema refused Invalid { detail: "`Span a` needs an ordered `a`" }
+  module m
+  type B = { s: Span Period }
+
+schema
+  module m
+  type B = { s: Span Instant }

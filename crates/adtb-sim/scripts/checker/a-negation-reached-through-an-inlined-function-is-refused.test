@@ -1,0 +1,7 @@
+# A negation reached through an inlined function is refused.
+schema use analysis refused Invalid { detail: "`a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }
+  fn absent (s: Set (Key users), k: Key users) -> Bool = not exists r in s where r == k
+           fn bad (me: Key users) -> Set (Key users) =
+             fix a = (from f in follows where f.src == me select f.dst)
+                   union (from u in users where absent(a, key u) select key u)
+             in a

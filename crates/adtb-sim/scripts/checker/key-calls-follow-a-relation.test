@@ -1,0 +1,6 @@
+# Key calls follow a relation.
+schema use email-google
+  fn f () -> Key users = users.key(3)
+
+schema use email-google refused Invalid { detail: "`.key(...)` follows a relation name" }
+  fn f (x: I64) -> Key users = x.key(3)

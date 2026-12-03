@@ -1,0 +1,3 @@
+# Top keys see the operand select.
+schema use email-google
+  fn f (u: Key users) -> Set Identity = top 3 by (key i) (from i in identities where i.user == u select i)

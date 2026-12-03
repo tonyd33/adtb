@@ -1,0 +1,5 @@
+# Catalog relations are not in scope unqualified.
+schema refused Invalid { detail: "no `constructors` in scope" }
+  module m
+  type Note = { id: Key notes, about: Key constructors }
+  relation notes : Note key id generate sequence

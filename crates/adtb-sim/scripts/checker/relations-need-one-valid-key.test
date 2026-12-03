@@ -1,0 +1,30 @@
+# Relations need one valid key.
+schema refused Invalid { detail: "a relation declares exactly one key" }
+  module m
+  type A = { k: I64 }
+  relation a : A
+
+schema refused Invalid { detail: "key field `j` is not a header field or a field of the only constructor of `A`" }
+  module m
+  type A = { k: I64 }
+  relation a : A key j
+
+schema refused Invalid { detail: "a relation declares one key" }
+  module m
+  type A = { k: I64 }
+  relation a : A key k key k
+
+schema refused Invalid { detail: "key field `k` is not a header field or a field of the only constructor of `A`" }
+  module m
+  type A = X { k: I64 } | Y
+  relation a : A key k
+
+schema refused Invalid { detail: "a generated key is one field of type `Key` of its own relation" }
+  module m
+  type A = { k: I64 }
+  relation a : A key k generate sequence
+
+schema refused Invalid { detail: "`serial` is not a key generator; use `sequence` or `uuidv7`" }
+  module m
+  type A = { k: Key a }
+  relation a : A key k generate serial

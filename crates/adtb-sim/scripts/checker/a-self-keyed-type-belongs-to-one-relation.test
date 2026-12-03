@@ -1,0 +1,12 @@
+# A self keyed type belongs to one relation.
+schema refused Invalid { detail: "type `A` is keyed by `Key a`, so it is the element type of `a` only" }
+  module m
+  type A = { k: Key a }
+  relation a : A key k generate sequence
+  relation b : A key k
+
+schema
+  module m
+  type C = { code: Text, name: Text }
+  relation countries : C key code
+  relation retired : C key code

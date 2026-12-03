@@ -1,0 +1,12 @@
+# Match arms bind their patterns.
+schema use email-google
+  fn f (i: Identity) -> Text = match i | EmailPass { email, hash: _ } -> email | Google g -> g.gid
+
+schema use email-google refused Invalid { detail: "no `g` in scope" }
+  fn f (i: Identity) -> Text = match i | EmailPass e -> g.gid | Google g -> g.gid
+
+schema use email-google refused Invalid { detail: "every alternative of an or-pattern binds the same names" }
+  fn f (i: Identity) -> Key users = match i | EmailPass e | Google g -> e.user
+
+schema use email-google refused Invalid { detail: "`Apple` is not a constructor of Identity" }
+  fn f (i: Identity) -> I64 = match i | Identity.Apple a -> 1

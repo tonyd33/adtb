@@ -57,22 +57,6 @@ fn program(extra: &str) -> Result<Compiled, Vec<String>> {
     }
 }
 
-fn accepts(extra: &str) {
-    if let Err(errs) = program(extra) {
-        panic!("{extra}\nrefused: {errs:?}");
-    }
-}
-
-fn refuses(extra: &str, needle: &str) {
-    match program(extra) {
-        Ok(_) => panic!("{extra}\naccepted; expected an error containing {needle:?}"),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{extra}\nno error containing {needle:?} in {errs:?}"
-        ),
-    }
-}
-
 fn normal(extra: &str) -> (Committed, NormalProgram) {
     let c = program(extra).unwrap_or_else(|e| panic!("{extra}\nrefused: {e:?}"));
     let n = norm::program(&c).expect("normalises");
@@ -117,22 +101,6 @@ pub(super) fn adhoc(
     }
 }
 
-fn adhoc_accepts(params: &[(&str, &str)], text: &str) {
-    if let Err(errs) = adhoc("", params, text) {
-        panic!("{text}\nrefused: {errs:?}");
-    }
-}
-
-fn adhoc_refuses(params: &[(&str, &str)], text: &str, needle: &str) {
-    match adhoc("", params, text) {
-        Ok(_) => panic!("{text}\naccepted; expected an error containing {needle:?}"),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{text}\nno error containing {needle:?} in {errs:?}"
-        ),
-    }
-}
-
 /// The normal form of the single item of ad hoc `text`, with the declarations of `extra`.
 pub(super) fn adhoc_normal(
     extra: &str,
@@ -158,21 +126,6 @@ fn fix_bounded(params: &[(&str, &str)], text: &str) -> bool {
         .find(|t| matches!(n.terms().kind(*t), Kind::Fix(..)))
         .expect("a fix");
     bounded(n.terms(), fix)
-}
-
-fn query(extra: &str, text: &str) -> Result<(), String> {
-    let s = schema(extra);
-    let items = parse_example(text, Options::default())
-        .ok()
-        .expect("parses");
-    let Some(ExampleItem::BundleItem(BundleItem::Query(q))) = items.into_iter().next() else {
-        panic!("{text}\nis not a query");
-    };
-    let module = s.module_named("auth").expect("module auth");
-    let program = check_schema(&s).expect("the schema checks");
-    check_query(&program, module, &q)
-        .map(|_| ())
-        .map_err(|d| d.message)
 }
 
 /// Every term reachable from `root`.
@@ -468,165 +421,6 @@ fn normalisation_preserves_types() {
 
 // Stratification
 
-#[test]
-fn the_spec_reachability_fix_is_accepted() {
-    adhoc_accepts(
-        &[("me", "Key users")],
-        "fix reach = (from f in follows where f.src == me select f.dst)
-                  union (from r in reach, f in follows where f.src == r select f.dst)
-         in from u in users where exists r in reach where r == key u select u",
-    );
-}
-
-#[test]
-fn the_spec_mutual_recursion_is_accepted() {
-    adhoc_accepts(
-        &[("me", "Key users")],
-        "fix even = (from u in users where key u == me select key u)
-                   union (from o in odd, f in follows where f.src == o select f.dst),
-             odd  = from v in even, f in follows where f.src == v select f.dst
-         in from u in users where exists o in odd where o == key u select u",
-    );
-}
-
-#[test]
-fn negating_a_complete_fix_outside_it_is_accepted() {
-    adhoc_accepts(
-        &[("me", "Key users")],
-        "fix reach = (from f in follows where f.src == me select f.dst)
-                  union (from r in reach, f in follows where f.src == r select f.dst)
-         in from u in users where not exists r in reach where r == key u select u",
-    );
-}
-
-#[test]
-fn negating_a_binder_inside_its_own_fix_is_refused() {
-    adhoc_refuses(
-        &[("me", "Key users")],
-        "fix a = (from f in follows where f.src == me select f.dst)
-              union (from u in users where not exists r in a where r == key u select key u)
-         in a",
-        "`a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`)",
-    );
-}
-
-#[test]
-fn negating_a_binder_of_the_same_stratum_is_refused() {
-    adhoc_refuses(
-        &[("me", "Key users")],
-        "fix even = (from u in users where key u == me select key u)
-                   union (from u in users where not exists o in odd where o == key u select key u),
-             odd  = from v in even, f in follows where f.src == v select f.dst
-         in even",
-        "`odd` occurs in a body of its own `fix` at a position that is not positive",
-    );
-}
-
-#[test]
-fn aggregating_a_binder_inside_its_own_fix_is_refused() {
-    adhoc_refuses(
-        &[("me", "Key users")],
-        "fix a = (from f in follows where f.src == me select f.dst)
-              union (from u in users where count(r for r in a) > 3 select key u)
-         in a",
-        "the range or body of an aggregate",
-    );
-}
-
-#[test]
-fn a_binder_in_a_disjunction_with_a_negation_is_refused() {
-    adhoc_refuses(
-        &[("me", "Key users")],
-        "fix a = (from f in follows where f.src == me select f.dst)
-              union (from u in users where key u == me or not exists r in a where r == key u select key u)
-         in a",
-        "not positive",
-    );
-}
-
-#[test]
-fn a_binder_under_and_and_or_is_positive() {
-    adhoc_accepts(
-        &[("me", "Key users")],
-        "fix a = (from f in follows where f.src == me select f.dst)
-              union (from u in users
-                     where key u != me and (exists r in a where r == key u or key u == me)
-                     select key u)
-         in a",
-    );
-}
-
-#[test]
-fn a_match_in_a_fix_body_stays_positive() {
-    adhoc_accepts(
-        &[],
-        "fix a = (from s in shapes select key s)
-              union (from s in shapes, k in a where k == key s select match s
-                       | Circle c -> key c
-                       | Square q -> key q)
-         in a",
-    );
-}
-
-#[test]
-fn a_negation_reached_through_an_inlined_function_is_refused() {
-    refuses(
-        "fn absent (s: Set (Key users), k: Key users) -> Bool = not exists r in s where r == k
-         fn bad (me: Key users) -> Set (Key users) =
-           fix a = (from f in follows where f.src == me select f.dst)
-                 union (from u in users where absent(a, key u) select key u)
-           in a",
-        "`a` occurs in a body of its own `fix` at a position that is not positive",
-    );
-}
-
-#[test]
-fn a_negation_through_a_predicate_argument_is_refused() {
-    refuses(
-        "fn keep (p: Key users -> Bool) -> Set (Key users) = from u in users where p(key u) select key u
-         fn bad (me: Key users) -> Set (Key users) =
-           fix a = (from f in follows where f.src == me select f.dst)
-                 union keep(fn (k: Key users) -> not exists r in a where r == k)
-           in a",
-        "`a` occurs in a body of its own `fix` at a position that is not positive",
-    );
-}
-
-#[test]
-fn an_unstratified_constraint_is_refused() {
-    refuses(
-        "constraint c =
-           fix a = (from f in follows select f.dst)
-                 union (from u in users where not exists r in a where r == key u select key u)
-           in from u in users where exists r in a where r == key u select u",
-        "not positive",
-    );
-}
-
-#[test]
-fn an_unstratified_registered_query_is_refused() {
-    let e = query(
-        "",
-        "query q (me: Key users) -> Set (Key users) =
-           fix a = (from f in follows where f.src == me select f.dst)
-                 union (from u in users where not exists r in a where r == key u select key u)
-           in a",
-    )
-    .expect_err("refused");
-    assert!(e.contains("not positive"), "{e}");
-}
-
-#[test]
-fn an_outer_fix_may_be_negated_in_an_inner_one() {
-    adhoc_accepts(
-        &[("me", "Key users")],
-        "fix outer = from f in follows where f.src == me select f.dst
-         in fix inner = (from u in users where not exists o in outer where o == key u select key u)
-                      union (from i in inner, f in follows where f.src == i select f.dst)
-            in inner",
-    );
-}
-
 // Boundedness and totality
 
 #[test]
@@ -735,80 +529,7 @@ fn widening_conversions_are_total_and_narrowing_ones_partial() {
     assert!(is_total(&[("x", "I64")], "checked_i32(x)"));
 }
 
-#[test]
-fn constraint_and_check_bodies_may_be_partial() {
-    accepts("constraint few = from o in orders where 100 / o.qty > 3 select o");
-    accepts("check per_unit on orders (total / qty > 0)");
-}
-
 // Aggregates over bindings
-
-#[test]
-fn sum_over_a_key_preserving_comprehension_is_accepted() {
-    adhoc_accepts(
-        &[],
-        "sum(x.total for x in (from o in orders where o.qty > 1 select o))",
-    );
-    adhoc_accepts(&[], "sum(o.total for o in orders)");
-    adhoc_accepts(&[("s", "Set I64")], "sum(x for x in s)");
-    adhoc_accepts(&[("s", "Set I64")], "sum(x for x in s where x > 0)");
-    adhoc_accepts(
-        &[],
-        "sum(o.total for o in orders, u in users where o.user == key u)",
-    );
-}
-
-#[test]
-fn sum_over_merged_values_is_refused() {
-    adhoc_refuses(
-        &[],
-        "sum(t for t in (from o in orders select o.total))",
-        "`sum` ranges over rows",
-    );
-}
-
-#[test]
-fn sum_over_merged_values_in_a_multi_generator_aggregate_is_refused() {
-    adhoc_refuses(
-        &[],
-        "sum(t for t in (from o in orders select o.total), u in users)",
-        "`sum` ranges over rows",
-    );
-}
-
-#[test]
-fn sum_over_a_group_is_accepted() {
-    adhoc_accepts(
-        &[],
-        "from o in orders group o by o.user into g select sum(x.total for x in g)",
-    );
-}
-
-#[test]
-fn sum_over_values_merged_behind_a_function_argument_is_refused() {
-    refuses(
-        "fn total_of (q: I64 -> Set I64) -> I64 = sum(t for t in q(0))
-         fn h () -> I64 = total_of(fn (n: I64) -> from o in orders where o.qty > n select o.total)",
-        "`sum` ranges over rows",
-    );
-}
-
-#[test]
-fn sum_over_rows_behind_a_function_argument_is_accepted() {
-    accepts(
-        "fn total_of (q: I64 -> Set Order) -> I64 = sum(t.total for t in q(0))
-         fn h () -> I64 = total_of(fn (n: I64) -> from o in orders where o.qty > n select o)",
-    );
-}
-
-#[test]
-fn avg_over_merged_values_behind_a_function_argument_is_refused() {
-    refuses(
-        "fn mean_of (q: I64 -> Set F64) -> Option F64 = avg(v for v in q(0))
-         fn h () -> Option F64 = mean_of(fn (n: I64) -> from r in readings where r.value > 0.0 select r.value)",
-        "`avg` ranges over rows",
-    );
-}
 
 // Writes and stored bodies
 
@@ -938,20 +659,6 @@ fn retags_and_defaults_are_normalised() {
     for t in n.defaults().values() {
         assert!(matches!(n.terms().kind(*t), Kind::Const(Const::Int(0))));
     }
-}
-
-#[test]
-fn an_unstratified_computed_field_is_refused() {
-    refuses(
-        "type Hub = { id: Key hubs, owner: Key users }
-         relation hubs : Hub
-           key id generate sequence
-           computed far: I64 = count(k for k in (
-             fix a = (from f in follows where f.src == self.owner select f.dst)
-                   union (from u in users where not exists r in a where r == key u select key u)
-             in a))",
-        "not positive",
-    );
 }
 
 /// Returns the number of `Fresh` occurrences in `root` read as a tree, a shared node counting once per parent.

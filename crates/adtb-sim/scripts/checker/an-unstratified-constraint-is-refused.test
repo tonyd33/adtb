@@ -1,0 +1,6 @@
+# An unstratified constraint is refused.
+schema use analysis refused Invalid { detail: "`a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }
+  constraint c =
+             fix a = (from f in follows select f.dst)
+                   union (from u in users where not exists r in a where r == key u select key u)
+             in from u in users where exists r in a where r == key u select u

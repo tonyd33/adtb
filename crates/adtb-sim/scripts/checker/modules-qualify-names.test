@@ -1,0 +1,10 @@
+# Modules qualify names.
+schema use email-google
+  module billing
+  type Account { id: Key accounts } = Owned { who: Key auth::identities } | Shared { team: Text }
+  relation accounts : Account key id generate sequence
+
+schema use email-google refused Invalid { detail: "no `identities` in scope" }
+  module billing
+  type Account = { id: Key accounts, who: Key identities }
+  relation accounts : Account key id

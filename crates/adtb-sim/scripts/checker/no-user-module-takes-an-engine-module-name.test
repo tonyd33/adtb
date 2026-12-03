@@ -1,0 +1,12 @@
+# No user module takes an engine module name.
+schema refused Invalid { detail: "no module may be named `prelude`" }
+  module prelude
+  type A = { k: I64 }
+
+schema refused Invalid { detail: "no module may be named `catalog`" }
+  module catalog
+  type A = { k: I64 }
+
+schema refused Invalid { detail: "no module may be named `sys`" }
+  module sys
+  type A = { k: I64 }

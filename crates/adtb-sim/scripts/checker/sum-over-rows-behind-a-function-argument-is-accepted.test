@@ -1,0 +1,4 @@
+# Sum over rows behind a function argument is accepted.
+schema use analysis
+  fn total_of (q: I64 -> Set Order) -> I64 = sum(t.total for t in q(0))
+           fn h () -> I64 = total_of(fn (n: I64) -> from o in orders where o.qty > n select o)

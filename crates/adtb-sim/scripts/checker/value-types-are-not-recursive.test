@@ -1,0 +1,14 @@
+# Value types are not recursive.
+schema refused Invalid { detail: "type `A` reaches itself through its fields; recursion goes through references" }
+  module m
+  type A = X { a: A } | Y
+
+schema refused Invalid { detail: "type `A` reaches itself through its fields; recursion goes through references" }
+  module m
+  type A = X { b: B } | Y
+  type B = { a: Option A }
+
+schema
+  module m
+  type N { id: Key nodes } = Lit { n: I64 } | Add { l: Key nodes, r: Key nodes }
+  relation nodes : N key id generate sequence

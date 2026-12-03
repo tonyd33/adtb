@@ -1,0 +1,16 @@
+# Reserved and prelude names are refused.
+schema refused Invalid { detail: "`Set` is a reserved type name" }
+  module m
+  type Set = A | B
+
+schema refused Invalid { detail: "`Option` is a prelude type" }
+  module m
+  type Option = A | B
+
+schema refused Invalid { detail: "`Text` is a prelude type" }
+  module m
+  type Text = A
+
+schema refused Invalid { detail: "`count` is a prelude function" }
+  module m
+  fn count () -> I64 = 1

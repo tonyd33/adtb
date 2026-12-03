@@ -1,0 +1,9 @@
+# Negating a binder of the same stratum is refused.
+schema use analysis
+probe type with me: Key users
+  fix even = (from u in users where key u == me select key u)
+                     union (from u in users where not exists o in odd where o == key u select key u),
+               odd  = from v in even, f in follows where f.src == v select f.dst
+           in even
+----
+Invalid { detail: "`odd` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }

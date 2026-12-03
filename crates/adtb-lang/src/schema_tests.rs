@@ -115,117 +115,8 @@ fn running_schema_builds() {
 }
 
 #[test]
-fn modules_qualify_names() {
-    let billing = "module billing\ntype Account { id: Key accounts } = Owned { who: Key auth::identities } | Shared { team: Text }\nrelation accounts : Account key id generate sequence";
-    build_src(&[RUNNING, billing]).unwrap();
-    let unqualified = "module billing\ntype Account = { id: Key accounts, who: Key identities }\nrelation accounts : Account key id";
-    assert_error(&[RUNNING, unqualified], "no `identities` in scope");
-}
-
-#[test]
-fn reserved_and_prelude_names_are_refused() {
-    assert_error(&[&module("type Set = A | B")], "reserved type name");
-    assert_error(&[&module("type Option = A | B")], "prelude type");
-    assert_error(&[&module("type Text = A")], "prelude type");
-    assert_error(&[&module("fn count () -> I64 = 1")], "prelude function");
-}
-
-#[test]
 fn a_constructor_or_field_may_take_a_reserved_name() {
     build_src(&[&module("type T = Set { key: I64 } | Num")]).unwrap();
-}
-
-#[test]
-fn duplicate_names_are_refused() {
-    assert_error(&[&module("type A = X\ntype A = Y")], "declared twice");
-    assert_error(&[&module("type A = X | X")], "listed twice");
-    assert_error(
-        &[&module("type A = X { f: I64, f: I64 }")],
-        "declared twice",
-    );
-    assert_error(
-        &[&module("type A { f: I64 } = X { f: I64 }")],
-        "also a header field",
-    );
-    assert_error(
-        &[&module(
-            "type A = { k: I64 }\nrelation a : A key k\nfn a () -> I64 = 1",
-        )],
-        "declared twice",
-    );
-}
-
-#[test]
-fn another_languages_type_name_suggests_the_prelude_type() {
-    assert_error(
-        &[&module("type A = { f: Int }")],
-        "no type `Int`; did you mean `I64`?",
-    );
-    assert_error(
-        &[&module("type A = { f: String }")],
-        "no type `String`; did you mean `Text`?",
-    );
-}
-
-#[test]
-fn fields_have_named_types() {
-    assert_error(
-        &[&module("type A = { f: { g: I64 } }")],
-        "declare a record type",
-    );
-    assert_error(
-        &[&module("type A = { f: X { g: I64 } | Y }")],
-        "declare a sum type",
-    );
-    assert_error(&[&module("type A = { f: Set I64 }")], "never holds a set");
-    assert_error(&[&module("type A = { f: I64 -> I64 }")], "function type");
-    assert_error(&[&module("type A = { f: Nope }")], "no type `Nope`");
-    assert_error(
-        &[&module("type A = { f: Option }")],
-        "takes 1 type argument",
-    );
-    assert_error(&[&module("type A = { f: Decimal 39 }")], "at most 38");
-    assert_error(&[&module("type A = { f: Option 3 }")], "scale of `Decimal`");
-}
-
-#[test]
-fn newtypes_are_over_base_types() {
-    build_src(&[&module("type Email = new Text where matches(self, \"@\")")]).unwrap();
-    assert_error(&[&module("type A = X\ntype B = new A")], "over a base type");
-}
-
-#[test]
-fn value_types_are_not_recursive() {
-    assert_error(&[&module("type A = X { a: A } | Y")], "reaches itself");
-    assert_error(
-        &[&module("type A = X { b: B } | Y\ntype B = { a: Option A }")],
-        "reaches itself",
-    );
-    build_src(&[&module(
-        "type N { id: Key nodes } = Lit { n: I64 } | Add { l: Key nodes, r: Key nodes }\nrelation nodes : N key id generate sequence",
-    )])
-    .unwrap();
-}
-
-#[test]
-fn references_are_direct_fields_of_element_types() {
-    let base = "type U = { id: Key us }\nrelation us : U key id generate sequence\n";
-    build_src(&[&module(&format!(
-        "{base}type V = {{ id: Key vs, u: Option (Key us) }}\nrelation vs : V key id"
-    ))])
-    .unwrap();
-    assert_error(
-        &[&module(&format!(
-            "{base}type V = {{ u: Result (Key us) Text }}"
-        ))],
-        "direct field",
-    );
-    assert_error(
-        &[&module(&format!(
-            "{base}type Ref = {{ u: Key us }}\ntype V = {{ id: Key vs, r: Ref }}\nrelation vs : V key id"
-        ))],
-        "holds references",
-    );
 }
 
 #[test]
@@ -250,85 +141,6 @@ fn reference_selections_name_constructors_or_sets() {
         "{RUNNING}\ntype R = {{ id: Key rs, g: Key identities.Apple }}\nrelation rs : R key id"
     );
     assert_error(&[&bad], "`Apple` is neither a constructor");
-}
-
-#[test]
-fn relations_need_one_valid_key() {
-    assert_error(
-        &[&module("type A = { k: I64 }\nrelation a : A")],
-        "exactly one key",
-    );
-    assert_error(
-        &[&module("type A = { k: I64 }\nrelation a : A key j")],
-        "key field `j`",
-    );
-    assert_error(
-        &[&module("type A = { k: I64 }\nrelation a : A key k key k")],
-        "one key",
-    );
-    assert_error(
-        &[&module("type A = X { k: I64 } | Y\nrelation a : A key k")],
-        "only constructor",
-    );
-    assert_error(
-        &[&module(
-            "type A = { k: I64 }\nrelation a : A key k generate sequence",
-        )],
-        "generated key",
-    );
-    assert_error(
-        &[&module(
-            "type A = { k: Key a }\nrelation a : A key k generate serial",
-        )],
-        "not a key generator",
-    );
-}
-
-#[test]
-fn a_self_keyed_type_belongs_to_one_relation() {
-    assert_error(
-        &[&module(
-            "type A = { k: Key a }\nrelation a : A key k generate sequence\nrelation b : A key k",
-        )],
-        "element type of `a` only",
-    );
-    build_src(&[&module(
-        "type C = { code: Text, name: Text }\nrelation countries : C key code\nrelation retired : C key code",
-    )])
-    .unwrap();
-}
-
-#[test]
-fn relation_element_types() {
-    assert_error(
-        &[&module("relation a : I64 key k")],
-        "declared sum or record",
-    );
-    assert_error(
-        &[&module("type B = new I64\nrelation a : B key k")],
-        "declared sum or record",
-    );
-    build_src(&[&module(
-        "type P a = { k: Text, v: a }\nrelation ps : P I64 key k",
-    )])
-    .unwrap();
-}
-
-#[test]
-fn a_relation_of_no_element_type_is_refused_for_that_alone() {
-    let uses = [
-        "type T = { k: Key ts, r: Key rs.A }\nrelation ts : T key k",
-        "set S of rs = A",
-        "check c on rs.A (true)",
-        "fn f (r: Key rs.A) -> Bool = true",
-    ];
-    for used in uses {
-        assert_eq!(
-            errors(&[&module(&format!("relation rs : Nope key k\n{used}"))]),
-            ["no type `Nope`"],
-            "{used}"
-        );
-    }
 }
 
 #[test]
@@ -359,64 +171,6 @@ fn a_check_on_no_relation_is_refused_and_each_check_is_found_by_its_name() {
             (c.name.as_str(), c.relation, c.scope.clone())
         );
     }
-}
-
-#[test]
-fn defaults_name_fields_and_generators() {
-    let t = "type L { id: Key ls } = Active | Revoked { at: Instant }\n";
-    build_src(&[&module(&format!(
-        "{t}relation ls : L key id generate sequence default Revoked.at = generate clock"
-    ))])
-    .unwrap();
-    assert_error(
-        &[&module(&format!(
-            "{t}relation ls : L key id default Revoked.nope = 1"
-        ))],
-        "no field `nope`",
-    );
-    assert_error(
-        &[&module(&format!(
-            "{t}relation ls : L key id default id = generate clock"
-        ))],
-        "fills an `Instant` field",
-    );
-    assert_error(
-        &[&module(&format!(
-            "{t}relation ls : L key id default Revoked.at = generate uuidv7"
-        ))],
-        "generates only `clock`",
-    );
-}
-
-#[test]
-fn named_sets_list_constructors_consistently() {
-    assert_error(
-        &[&format!(
-            "{RUNNING}\nset Bad of identities = Google | Apple"
-        )],
-        "`Apple` is not a constructor",
-    );
-    assert_error(
-        &[&format!(
-            "{RUNNING}\nrelation old_ids : Identity key id\nset OAuth of old_ids = EmailPass"
-        )],
-        "other constructors",
-    );
-}
-
-#[test]
-fn ordered_types_have_ordered_fields() {
-    build_src(&[&module("type S ordered = Draft | Sent { at: Instant }")]).unwrap();
-    assert_error(
-        &[&module("type S ordered = Sent { p: Period }")],
-        "unordered type",
-    );
-    assert_error(
-        &[&module("type U = A | B\ntype S ordered = X { u: U }")],
-        "unordered type",
-    );
-    assert_error(&[&module("type B = { s: Span Period }")], "ordered `a`");
-    build_src(&[&module("type B = { s: Span Instant }")]).unwrap();
 }
 
 #[test]
@@ -502,17 +256,6 @@ fn ordered_requirements_use_the_instantiation_and_current_parameter_context() {
 }
 
 #[test]
-fn ordered_recursive_declarations_are_refused_without_unfolding_arguments() {
-    for source in [
-        "type Loop ordered = { next: Loop }",
-        "type Loop a ordered = { next: Loop (Option a) }",
-        "type A a ordered = { next: B (Option a) }\ntype B b ordered = { next: A b }",
-    ] {
-        assert_error(&[&module(source)], "reaches itself");
-    }
-}
-
-#[test]
 fn ordered_fields_do_not_reuse_another_instantiation_or_schema_state() {
     assert_error(
         &[&module(
@@ -580,92 +323,12 @@ fn ordered_keys_require_an_ordered_representation() {
 }
 
 #[test]
-fn on_delete_actions() {
-    let base = "type U = { id: Key us }\nrelation us : U key id generate sequence\n";
-    build_src(&[&module(&format!(
-        "{base}type L {{ id: Key ls, u: Key us on delete cascade }} = Active {{ o: Option (Key us) on delete clear }} | Gone\nrelation ls : L key id generate sequence"
-    ))])
-    .unwrap();
-    assert_error(
-        &[&module(&format!(
-            "{base}type L = {{ id: Key ls, u: Key us on delete clear }}\nrelation ls : L key id"
-        ))],
-        "`Option (Key ...)` field",
-    );
-    assert_error(
-        &[&module("type L = { n: I64 on delete cascade }")],
-        "only on a `Key` field",
-    );
-}
-
-#[test]
-fn the_schema_may_declare_principal_once() {
+fn a_declared_principal_replaces_the_prelude_one() {
     let s = build_src(&[&format!(
         "{RUNNING}\ntype Principal = EndUser {{ user: Text }} | Service {{ name: Text }} | Anonymous"
     )])
     .unwrap();
     assert_ne!(s.principal, s.prelude().principal());
-    assert_error(
-        &[
-            &module("type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous"),
-            "module n\ntype Principal = EndUser { u: Text } | Service { name: Text } | Anonymous",
-        ],
-        "declares `Principal` once",
-    );
-}
-
-#[test]
-fn a_principal_without_the_required_constructors_is_refused() {
-    let shapes = [
-        "type Principal = Admin | Guest",
-        "type Principal = EndUser { u: Text } | Service { name: I64 } | Anonymous",
-        "type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous { why: Text }",
-        "type Principal = EndUser { u: Text } | Service { name: Text }",
-        "type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous | Robot",
-        "type Principal { at: Text } = EndUser { u: Text } | Service { name: Text } | Anonymous",
-        "type Principal = Service { name: Text, team: Text } | EndUser | Anonymous",
-    ];
-    for shape in shapes {
-        assert_error(
-            &[&module(shape)],
-            "`Principal` has exactly the constructors",
-        );
-    }
-}
-
-#[test]
-fn a_principal_in_any_constructor_order_checks() {
-    build_src(&[&module(
-        "type Principal = Anonymous | Service { name: Text } | EndUser { id: I64, org: Text }",
-    )])
-    .unwrap();
-}
-
-#[test]
-fn engine_only_relation_forms_are_refused() {
-    assert_error(
-        &[&module(
-            "type A = { k: I64 }\nrelation sys::a : A key k volatile",
-        )],
-        "engine's own declarations",
-    );
-}
-
-#[test]
-fn engine_only_relation_forms_name_both_refusals() {
-    let errs = errors(&[&module(
-        "type A = { k: I64 }\nrelation sys::a : A key k volatile",
-    )]);
-    assert!(
-        errs.iter()
-            .any(|e| e == "a relation name is qualified only in the engine's own declarations"),
-        "{errs:?}"
-    );
-    assert!(
-        errs.iter()
-            .any(|e| e == "`volatile` appears only in the engine's own declarations"),
-        "{errs:?}"
-    );
 }
 
 /// No user file names a module the prelude or the engine declares.
@@ -739,26 +402,6 @@ fn engine_modules_are_not_user_modules() {
 }
 
 #[test]
-fn no_user_module_takes_an_engine_module_name() {
-    for name in ["prelude", "catalog", "sys"] {
-        assert_error(
-            &[&format!("module {name}\ntype A = {{ k: I64 }}")],
-            &format!("no module may be named `{name}`"),
-        );
-    }
-}
-
-#[test]
-fn catalog_relations_are_not_in_scope_unqualified() {
-    assert_error(
-        &[&module(
-            "type Note = { id: Key notes, about: Key constructors }\nrelation notes : Note key id generate sequence",
-        )],
-        "no `constructors` in scope",
-    );
-}
-
-#[test]
 fn function_signatures() {
     let s = build_src(&[&module(
         "fn latest [a: Ord] (xs: Set a) -> Option a = max(x for x in xs)\nfn having (p: I64 -> Bool) -> Set I64 = []",
@@ -771,15 +414,6 @@ fn function_signatures() {
     assert_error(
         &[&module("fn f (x: b) -> I64 = 1")],
         "no type parameter `b`",
-    );
-}
-
-#[test]
-fn stores_name_parameterless_functions() {
-    build_src(&[&module("fn v () -> Set { k: I64 } = []\nstore v\n  key k")]).unwrap();
-    assert_error(
-        &[&module("fn v (x: I64) -> Set I64 = []\nstore v")],
-        "no parameters",
     );
 }
 

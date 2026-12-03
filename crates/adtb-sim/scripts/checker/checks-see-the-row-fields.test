@@ -1,0 +1,6 @@
+# Checks see the row fields.
+schema use email-google
+  check email_length on identities.EmailPass (scalar_len(email) <= 254)
+
+schema use email-google refused Invalid { detail: "no `email` in scope" }
+  check bad on identities (scalar_len(email) <= 254)

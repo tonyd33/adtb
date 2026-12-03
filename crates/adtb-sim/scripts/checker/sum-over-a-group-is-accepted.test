@@ -1,0 +1,6 @@
+# Sum over a group is accepted.
+schema use analysis
+probe type
+  from o in orders group o by o.user into g select sum(x.total for x in g)
+----
+Set I64

@@ -1,0 +1,23 @@
+# Duplicate names are refused.
+schema refused Invalid { detail: "type `A` is declared twice" }
+  module m
+  type A = X
+  type A = Y
+
+schema refused Invalid { detail: "constructor `X` is listed twice" }
+  module m
+  type A = X | X
+
+schema refused Invalid { detail: "field `f` is declared twice" }
+  module m
+  type A = X { f: I64, f: I64 }
+
+schema refused Invalid { detail: "field `f` of `X` is also a header field" }
+  module m
+  type A { f: I64 } = X { f: I64 }
+
+schema refused Invalid { detail: "`a` is declared twice in module `m`" }
+  module m
+  type A = { k: I64 }
+  relation a : A key k
+  fn a () -> I64 = 1

@@ -1,0 +1,7 @@
+# Named sets list constructors consistently.
+schema use email-google refused Invalid { detail: "`Apple` is not a constructor of `Identity`" }
+  set Bad of identities = Google | Apple
+
+schema use email-google refused Invalid { detail: "named set `OAuth` of `old_ids` has other constructors than the set of that name of `identities`\ntype `Identity` is keyed by `Key identities`, so it is the element type of `identities` only" }
+  relation old_ids : Identity key id
+  set OAuth of old_ids = EmailPass

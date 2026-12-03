@@ -1,0 +1,4 @@
+# A principal in any constructor order checks.
+schema
+  module m
+  type Principal = Anonymous | Service { name: Text } | EndUser { id: I64, org: Text }

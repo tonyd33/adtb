@@ -1,0 +1,6 @@
+# Constraint and check bodies may be partial.
+schema use analysis
+  constraint few = from o in orders where 100 / o.qty > 3 select o
+
+schema use analysis
+  check per_unit on orders (total / qty > 0)

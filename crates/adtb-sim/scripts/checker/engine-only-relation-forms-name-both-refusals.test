@@ -1,0 +1,5 @@
+# Engine only relation forms name both refusals.
+schema refused Invalid { detail: "a relation name is qualified only in the engine's own declarations\n`volatile` appears only in the engine's own declarations" }
+  module m
+  type A = { k: I64 }
+  relation sys::a : A key k volatile

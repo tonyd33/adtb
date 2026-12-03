@@ -1,0 +1,10 @@
+# A binder under and and or is positive.
+schema use analysis
+probe type with me: Key users
+  fix a = (from f in follows where f.src == me select f.dst)
+                union (from u in users
+                       where key u != me and (exists r in a where r == key u or key u == me)
+                       select key u)
+           in a
+----
+Set (Key users)

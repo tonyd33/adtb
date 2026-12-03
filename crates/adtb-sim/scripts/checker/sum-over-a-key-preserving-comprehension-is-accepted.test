@@ -1,0 +1,26 @@
+# Sum over a key preserving comprehension is accepted.
+schema use analysis
+probe type
+  sum(x.total for x in (from o in orders where o.qty > 1 select o))
+----
+I64
+
+probe type
+  sum(o.total for o in orders)
+----
+I64
+
+probe type with s: Set I64
+  sum(x for x in s)
+----
+I64
+
+probe type with s: Set I64
+  sum(x for x in s where x > 0)
+----
+I64
+
+probe type
+  sum(o.total for o in orders, u in users where o.user == key u)
+----
+I64

@@ -1,0 +1,10 @@
+# A match in a fix body stays positive.
+schema use analysis
+probe type
+  fix a = (from s in shapes select key s)
+                union (from s in shapes, k in a where k == key s select match s
+                         | Circle c -> key c
+                         | Square q -> key q)
+           in a
+----
+Set (Key shapes)

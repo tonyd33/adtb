@@ -1,0 +1,8 @@
+# An unstratified registered query is refused.
+schema use analysis
+register q1-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: `a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }
+  import auth
+  query q (me: Key users) -> Set (Key users) =
+    fix a = (from f in follows where f.src == me select f.dst)
+          union (from u in users where not exists r in a where r == key u select key u)
+    in a

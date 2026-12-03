@@ -1,0 +1,21 @@
+# A relation of no element type is refused for that alone.
+schema refused Invalid { detail: "no type `Nope`" }
+  module m
+  relation rs : Nope key k
+  type T = { k: Key ts, r: Key rs.A }
+  relation ts : T key k
+
+schema refused Invalid { detail: "no type `Nope`" }
+  module m
+  relation rs : Nope key k
+  set S of rs = A
+
+schema refused Invalid { detail: "no type `Nope`" }
+  module m
+  relation rs : Nope key k
+  check c on rs.A (true)
+
+schema refused Invalid { detail: "no type `Nope`" }
+  module m
+  relation rs : Nope key k
+  fn f (r: Key rs.A) -> Bool = true

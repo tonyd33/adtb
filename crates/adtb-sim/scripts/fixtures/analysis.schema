@@ -1,0 +1,15 @@
+module auth
+type User = { id: Key users, name: Text }
+type Follow = { src: Key users, dst: Key users }
+type Order = { id: Key orders, user: Key users, total: I64, qty: I64 }
+type Post = { id: Key posts, author: Key users, title: Text }
+type Reading = { id: Key readings, value: F64 }
+type Shape { id: Key shapes } = Circle { r: F64 } | Square { side: F64 }
+relation users : User key id generate sequence
+relation follows : Follow key (src, dst)
+relation orders : Order key id generate sequence
+relation posts : Post key id generate sequence
+relation readings : Reading key id generate sequence
+relation shapes : Shape key id generate sequence
+type Session = { id: Key sessions, owner: Option (Key users) }
+relation sessions : Session key id generate sequence

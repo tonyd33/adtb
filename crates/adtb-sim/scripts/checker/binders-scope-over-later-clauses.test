@@ -1,0 +1,6 @@
+# Binders scope over later clauses.
+schema use email-google
+  fn f () -> Set Text = from u in users, i in identities where i.user == key u select u.name
+
+schema use email-google refused Invalid { detail: "no `i` in scope" }
+  fn f () -> Set Text = from u in users where i.user == key u select u.name

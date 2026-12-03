@@ -1,0 +1,13 @@
+# Ordered recursive declarations are refused without unfolding arguments.
+schema refused Invalid { detail: "type `Loop` reaches itself through its fields; recursion goes through references\n`Loop` is declared ordered but field `next` has an unordered type" }
+  module m
+  type Loop ordered = { next: Loop }
+
+schema refused Invalid { detail: "type `Loop` reaches itself through its fields; recursion goes through references\n`Loop` is declared ordered but field `next` has an unordered type" }
+  module m
+  type Loop a ordered = { next: Loop (Option a) }
+
+schema refused Invalid { detail: "type `A` reaches itself through its fields; recursion goes through references\n`A` is declared ordered but field `next` has an unordered type\n`B` is declared ordered but field `next` has an unordered type" }
+  module m
+  type A a ordered = { next: B (Option a) }
+  type B b ordered = { next: A b }

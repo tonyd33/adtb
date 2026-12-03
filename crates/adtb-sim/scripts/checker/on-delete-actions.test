@@ -1,0 +1,18 @@
+# On delete actions.
+schema
+  module m
+  type U = { id: Key us }
+  relation us : U key id generate sequence
+  type L { id: Key ls, u: Key us on delete cascade } = Active { o: Option (Key us) on delete clear } | Gone
+  relation ls : L key id generate sequence
+
+schema refused Invalid { detail: "`on delete clear` is allowed only on an `Option (Key ...)` field" }
+  module m
+  type U = { id: Key us }
+  relation us : U key id generate sequence
+  type L = { id: Key ls, u: Key us on delete clear }
+  relation ls : L key id
+
+schema refused Invalid { detail: "`on delete` is allowed only on a `Key` field or an `Option` of one" }
+  module m
+  type L = { n: I64 on delete cascade }

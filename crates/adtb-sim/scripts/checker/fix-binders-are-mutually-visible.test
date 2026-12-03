@@ -1,0 +1,3 @@
+# Fix binders are mutually visible.
+schema use email-google
+  fn f () -> Set (Key users) = fix a = (from u in users select key u) union b, b = (from x in a select x) in from y in a select y

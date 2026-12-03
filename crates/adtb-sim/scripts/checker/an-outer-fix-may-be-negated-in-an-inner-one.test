@@ -1,0 +1,9 @@
+# An outer fix may be negated in an inner one.
+schema use analysis
+probe type with me: Key users
+  fix outer = from f in follows where f.src == me select f.dst
+           in fix inner = (from u in users where not exists o in outer where o == key u select key u)
+                        union (from i in inner, f in follows where f.src == i select f.dst)
+              in inner
+----
+Set (Key users)

@@ -1,0 +1,14 @@
+# Relation element types.
+schema refused Invalid { detail: "a relation's element type is a declared sum or record" }
+  module m
+  relation a : I64 key k
+
+schema refused Invalid { detail: "a relation's element type is a declared sum or record" }
+  module m
+  type B = new I64
+  relation a : B key k
+
+schema
+  module m
+  type P a = { k: Text, v: a }
+  relation ps : P I64 key k

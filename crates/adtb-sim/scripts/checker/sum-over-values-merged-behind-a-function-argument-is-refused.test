@@ -1,0 +1,4 @@
+# Sum over values merged behind a function argument is refused.
+schema use analysis refused Invalid { detail: "`sum` ranges over rows, not over values a `select` may have merged; range over the rows and aggregate the field" }
+  fn total_of (q: I64 -> Set I64) -> I64 = sum(t for t in q(0))
+           fn h () -> I64 = total_of(fn (n: I64) -> from o in orders where o.qty > n select o.total)

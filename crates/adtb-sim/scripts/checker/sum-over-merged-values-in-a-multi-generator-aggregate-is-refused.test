@@ -1,0 +1,6 @@
+# Sum over merged values in a multi generator aggregate is refused.
+schema use analysis
+probe type
+  sum(t for t in (from o in orders select o.total), u in users)
+----
+Invalid { detail: "`sum` ranges over rows, not over values a `select` may have merged; range over the rows and aggregate the field" }

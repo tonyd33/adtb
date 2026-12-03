@@ -1,0 +1,9 @@
+# An unstratified computed field is refused.
+schema use analysis refused Invalid { detail: "`a` occurs in a body of its own `fix` at a position that is not positive (the operand of `not`); negation and aggregation reach only relations of a lower stratum" }
+  type Hub = { id: Key hubs, owner: Key users }
+           relation hubs : Hub
+             key id generate sequence
+             computed far: I64 = count(k for k in (
+               fix a = (from f in follows where f.src == self.owner select f.dst)
+                     union (from u in users where not exists r in a where r == key u select key u)
+               in a))

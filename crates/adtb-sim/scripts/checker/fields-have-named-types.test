@@ -1,0 +1,32 @@
+# Fields have named types.
+schema refused Invalid { detail: "a declared field's type is a named type; declare a record type for it" }
+  module m
+  type A = { f: { g: I64 } }
+
+schema refused Invalid { detail: "a declared field's type is a named type; declare a sum type for it" }
+  module m
+  type A = { f: X { g: I64 } | Y }
+
+schema refused Invalid { detail: "a field never holds a set; a many-valued fact is a relation" }
+  module m
+  type A = { f: Set I64 }
+
+schema refused Invalid { detail: "a field never has a function type" }
+  module m
+  type A = { f: I64 -> I64 }
+
+schema refused Invalid { detail: "no type `Nope`" }
+  module m
+  type A = { f: Nope }
+
+schema refused Invalid { detail: "`Option` takes 1 type argument, given 0" }
+  module m
+  type A = { f: Option }
+
+schema refused Invalid { detail: "a decimal scale is at most 38" }
+  module m
+  type A = { f: Decimal 39 }
+
+schema refused Invalid { detail: "a number is a type argument only as the scale of `Decimal`" }
+  module m
+  type A = { f: Option 3 }

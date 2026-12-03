@@ -1,0 +1,28 @@
+# A principal without the required constructors is refused.
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = Admin | Guest
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = EndUser { u: Text } | Service { name: I64 } | Anonymous
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous { why: Text }
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = EndUser { u: Text } | Service { name: Text }
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = EndUser { u: Text } | Service { name: Text } | Anonymous | Robot
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal { at: Text } = EndUser { u: Text } | Service { name: Text } | Anonymous
+
+schema refused Invalid { detail: "`Principal` has exactly the constructors `EndUser`, `Service { name: Text }` and `Anonymous`" }
+  module m
+  type Principal = Service { name: Text, team: Text } | EndUser | Anonymous

@@ -1,0 +1,20 @@
+# Defaults name fields and generators.
+schema
+  module m
+  type L { id: Key ls } = Active | Revoked { at: Instant }
+  relation ls : L key id generate sequence default Revoked.at = generate clock
+
+schema refused Invalid { detail: "`L` has no field `nope`" }
+  module m
+  type L { id: Key ls } = Active | Revoked { at: Instant }
+  relation ls : L key id default Revoked.nope = 1
+
+schema refused Invalid { detail: "`generate clock` fills an `Instant` field" }
+  module m
+  type L { id: Key ls } = Active | Revoked { at: Instant }
+  relation ls : L key id default id = generate clock
+
+schema refused Invalid { detail: "a default generates only `clock`; keys generate in the `key` clause" }
+  module m
+  type L { id: Key ls } = Active | Revoked { at: Instant }
+  relation ls : L key id default Revoked.at = generate uuidv7
