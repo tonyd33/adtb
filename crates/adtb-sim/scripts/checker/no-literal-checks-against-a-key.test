@@ -1,0 +1,7 @@
+# No literal checks against a key.
+schema use running refused Invalid { detail: "Key users and I64 cannot be compared" }
+  fn f () -> Set Identity = from i in identities where i.user == 3 select i
+schema use running refused Invalid { detail: "expected Key users, found I64" }
+  fn f () -> Key users = 3
+schema use running
+  fn f () -> Set Identity = from i in identities where i.user == users.key(3) select i

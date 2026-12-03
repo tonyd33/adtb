@@ -1,0 +1,16 @@
+# Constructor arms meet at their selection.
+schema use running
+probe type with b: Bool; t: Instant
+  if b then Draft else Sent { at: t }
+----
+Status.(Draft | Sent)
+
+probe type with b: Bool; t: Instant
+  match b | true -> Draft | false -> Sent { at: t }
+----
+Status.(Draft | Sent)
+
+probe type with s: Status
+  match s | Draft -> Draft | Sent x -> Draft | Paid p -> Draft
+----
+Status.Draft

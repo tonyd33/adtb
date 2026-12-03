@@ -1,0 +1,4 @@
+# Checked operators return option.
+schema use running
+  fn f () -> Set I64 = from o in orders
+             select match checked_div(o.total, o.qty) | None -> 0 | Some { value: q } -> q

@@ -1,0 +1,14 @@
+# Match arms join by constructor set.
+schema use running
+probe type
+  from i in identities select match i
+                 | Google g    -> g
+                 | Apple a     -> a
+                 | EmailPass e -> e
+----
+Set Identity
+
+probe type with i: Identity
+  match i | Google g -> key g | Apple a -> key a | EmailPass e -> key e
+----
+Key identities

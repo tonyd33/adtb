@@ -1,0 +1,16 @@
+# Optional filters match option parameters.
+schema use running
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  query search (name: Option Text, after: Option Instant) -> Set Post =
+             from p in posts
+             where match name  | None -> true | Some { value: n } -> p.title == n
+             where match after | None -> true | Some { value: t } -> p.created_at > t
+             select p
+register c2-1.0 pins 1 edition "2026-10"
+  import auth
+  query by_status (s: Status, since: Instant) -> Set Invoice =
+             from i in invoices where i.status == s and i.issued >= since select i
+register c3-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: a parameter of a registered query never has a function type" }
+  import auth
+  query q (p: I64 -> I64) -> I64 = p(1)

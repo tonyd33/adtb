@@ -1,0 +1,4 @@
+# A written type meets arms at a wider field.
+schema use running
+  fn f (i: Identity) -> { k: Key identities } = match i
+             | Google g -> { k: key g } | Apple a -> { k: key a } | EmailPass e -> { k: key e }

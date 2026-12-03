@@ -1,0 +1,11 @@
+# A lambda of several parameters is nested lams.
+schema use running
+  fn h () -> I64 -> I64 -> I64 = fn (a: I64, b: I64) -> a + b
+probe kernel fn h
+----
+Lam(ξ0, Tm(0)): () -> I64 -> I64 -> I64
+. Lam(a1, Tm(0)): I64 -> I64 -> I64
+. . Lam(b2, Tm(0)): I64 -> I64
+. . . Prim(Add, [Tm(0), Tm(1)]): I64
+. . . . Var(a1): I64
+. . . . Var(b2): I64

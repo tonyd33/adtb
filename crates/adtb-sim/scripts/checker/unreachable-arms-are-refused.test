@@ -1,0 +1,11 @@
+# Unreachable arms are refused.
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (i: Identity) -> I64 = match i | Google _ -> 1 | Google g -> 2 | EmailPass _ -> 3 | Apple _ -> 4
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (i: Identity) -> I64 = match i | Google _ -> 1 | Google g if g.gid == "x" -> 2 | EmailPass _ -> 3 | Apple _ -> 4
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (c: Text) -> I64 = match c | _ -> 1 | "US" -> 2
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (c: Text) -> I64 = match c | "US" -> 1 | "US" -> 2 | _ -> 3
+schema use running
+  fn f (c: Text) -> I64 = match c | "US" if true -> 1 | "US" -> 2 | _ -> 3

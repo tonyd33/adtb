@@ -1,0 +1,23 @@
+# Matches takes a valid constant pattern.
+schema use running
+  fn f (t: Text) -> Bool = matches(t, "^[^@]+@[^@]+$")
+schema use running
+  fn f (t: Text) -> Bool = matches(t, "(?i)\\p{L}+")
+schema use running refused Invalid { detail: "this argument is a constant: write a text literal" }
+  fn f (t: Text, p: Text) -> Bool = matches(t, p)
+schema use running refused Invalid { detail: "`(a` is not a regular expression: a `(` with no `)`, at column 1" }
+  fn f (t: Text) -> Bool = matches(t, "(a")
+schema use running refused Invalid { detail: "`(a)\\1` is not a regular expression: a backreference, at column 4" }
+  fn f (t: Text) -> Bool = matches(t, "(a)\\1")
+schema use running refused Invalid { detail: "`a(?=b)` is not a regular expression: a lookaround, at column 2" }
+  fn f (t: Text) -> Bool = matches(t, "a(?=b)")
+schema use running refused Invalid { detail: "`(a{1000}){1000}`: its compiled form exceeds the limit of 10485760 bytes" }
+  fn f (t: Text) -> Bool = matches(t, "(a{1000}){1000}")
+schema use running refused Invalid { detail: "`(?x) a` is not a regular expression: the flag `x` is none of `i`, `m`, `s` and `U`, at column 3" }
+  fn f (t: Text) -> Bool = matches(t, "(?x) a")
+schema use running refused Invalid { detail: "`(?R)a` is not a regular expression: the flag `R` is none of `i`, `m`, `s` and `U`, at column 3" }
+  fn f (t: Text) -> Bool = matches(t, "(?R)a")
+schema use running refused Invalid { detail: "`a(?-u:b)` is not a regular expression: the flag `u` is none of `i`, `m`, `s` and `U`, at column 5" }
+  fn f (t: Text) -> Bool = matches(t, "a(?-u:b)")
+schema use running
+  fn f (t: Text) -> Bool = matches(t, "(?is:a)(?mU)b")

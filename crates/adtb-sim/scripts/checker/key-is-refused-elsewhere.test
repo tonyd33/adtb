@@ -1,0 +1,5 @@
+# Key is refused elsewhere.
+schema use running refused Invalid { detail: "`key` needs a row whose relation is known here, found a value of Follow" }
+  fn f (x: Follow) -> Key follows = key x
+schema use running refused Invalid { detail: "`key` needs a row whose relation is known here, found a value of { dst: Key users, src: Key users }" }
+  fn f () -> Set (Key follows) = from x in (from f in follows select { src: f.src, dst: f.dst }) select key x

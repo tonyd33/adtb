@@ -1,0 +1,19 @@
+# A scalar match is a chain without case.
+schema use running
+  fn f (c: Text) -> I64 = match c | "US" -> 0 | "CA" -> 1 | _ -> 2
+probe kernel fn f
+----
+Lam(c0, Tm(0)): Text -> I64
+. Let(ξ1, Tm(0), Tm(1)): I64
+. . Var(c0): Text
+. . If(Tm(0), Tm(1), Tm(2)): I64
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Var(ξ1): Text
+. . . . Const(Text("US")): Text
+. . . Const(Int(0)): I64
+. . . If(Tm(0), Tm(1), Tm(2)): I64
+. . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . Var(ξ1): Text
+. . . . . Const(Text("CA")): Text
+. . . . Const(Int(1)): I64
+. . . . Const(Int(2)): I64

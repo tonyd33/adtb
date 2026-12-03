@@ -1,0 +1,13 @@
+# Generic constructor arguments come from the expected type or fields.
+schema use running
+  fn f () -> Set (Option I64) = [Some { value: 1 }]
+schema use running
+probe type
+  Some { value: 1 }
+----
+Option.Some I64
+
+error Invalid { detail: "the type argument `a` of `Option` is not known here; give the expected type" }
+  None
+error Invalid { detail: "the type argument `a` of `Result` is not known here; give the expected type" }
+  Err { error: 1 }

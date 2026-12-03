@@ -1,0 +1,5 @@
+# Joins compare a reference with a key.
+schema use running
+  fn f () -> Set Text = from i in identities, u in users where i.user == key u select u.name
+schema use running
+  fn f () -> Set Text = from i in identities, u in users where key u == i.user select u.name

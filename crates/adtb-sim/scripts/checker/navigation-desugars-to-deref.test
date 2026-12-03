@@ -1,0 +1,22 @@
+# Navigation desugars to deref.
+schema use running
+  fn f () -> Set Text = from i in identities select i.user.name
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Text
+. For(i1, Tm(0), Tm(1)): Set Text
+. . Rel(identities, None): Set Identity
+. . Singleton(Tm(0)): Set Text
+. . . Field(Tm(0), "name"): Text
+. . . . Deref { key: Tm(0), reference: true, admits: None }: User
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(i1): Identity
+
+schema use running
+  fn f (k: Key users) -> Text = k.name
+probe kernel fn f
+----
+Lam(k0, Tm(0)): (Key users) -> Text
+. Field(Tm(0), "name"): Text
+. . Deref { key: Tm(0), reference: false, admits: None }: User
+. . . Var(k0): Key users

@@ -1,0 +1,24 @@
+# Nested wildcards at a discriminated position.
+schema use running refused Invalid { detail: "`_` and a binder do not stand for constructors of Via; another arm names a constructor here, so every arm does" }
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier c } -> c.name
+             | Shipped _                  -> "other"
+             | Pending                    -> "pending"
+schema use running refused Invalid { detail: "`_` and a binder do not stand for constructors of Via; another arm names a constructor here, so every arm does" }
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier c } -> c.name
+             | Shipped { via: v }         -> "other"
+             | Pending                    -> "pending"
+schema use running
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: v } -> "shipped"
+             | Pending            -> "pending"
+schema use running
+  fn f (s: Shipment) -> Text = match s
+             | Shipped _ -> "shipped"
+             | Pending   -> "pending"
+schema use running
+probe type with s: Shipment
+  match s | Shipped { via: Courier c } -> c.name | Shipped _ -> "other" | Pending -> "pending"
+----
+Text

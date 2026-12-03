@@ -1,0 +1,7 @@
+# Narrower keys widen.
+schema use running
+  fn f (k: Key identities.Google) -> Key identities = k
+schema use running
+  fn f (k: Key identities.Google) -> Key identities.OAuth = k
+schema use running refused Invalid { detail: "expected Key identities.Google, found Key identities" }
+  fn f (k: Key identities) -> Key identities.Google = k

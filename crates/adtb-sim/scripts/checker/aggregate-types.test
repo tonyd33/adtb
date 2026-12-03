@@ -1,0 +1,20 @@
+# Aggregate types.
+schema use running
+  fn f (u: User) -> I64 = sum(o.total for o in orders where o.user == key u)
+schema use running
+  fn f () -> I64 = count(i for i in identities)
+schema use running
+  fn f () -> Option Instant = min(p.created_at for p in posts)
+schema use running refused Invalid { detail: "`sum` adds numbers, found Text" }
+  fn f () -> Text = sum(u.name for u in users)
+schema use running refused Invalid { detail: "`avg` averages `F32` or `F64`, found I64; convert first" }
+  fn f () -> Option I64 = avg(o.total for o in orders)
+schema use running refused Invalid { detail: "`max` needs an ordered type, found Status" }
+  fn f () -> Option Status = max(i.status for i in invoices)
+schema use running
+  fn f () -> I64 = count(x for x in (from i in identities
+             select match i | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub))
+schema use running
+  fn f () -> I64 = count(a for a in (from p in posts select p.author))
+schema use running
+  fn f () -> I64 = count(1 for u in users, p in posts where p.author == key u)

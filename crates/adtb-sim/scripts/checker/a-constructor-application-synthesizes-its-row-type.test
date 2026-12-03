@@ -1,0 +1,11 @@
+# A constructor application synthesizes its row type.
+schema use running
+probe type with u: Key users; k: Key identities
+  Google { id: k, user: u, gid: "g" }
+----
+Identity.Google
+
+probe type
+  Draft
+----
+Status.Draft

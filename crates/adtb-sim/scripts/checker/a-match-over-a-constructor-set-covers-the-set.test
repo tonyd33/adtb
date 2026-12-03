@@ -1,0 +1,5 @@
+# A match over a constructor set covers the set.
+schema use running
+  fn f () -> Set Text = from i in identities.(Google | Apple) select match i | Google g -> g.gid | Apple a -> a.sub
+schema use running refused Invalid { detail: "match does not cover `Apple _`" }
+  fn f () -> Set Text = from i in identities.(Google | Apple) select match i | Google g -> g.gid

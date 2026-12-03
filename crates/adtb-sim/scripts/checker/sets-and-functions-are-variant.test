@@ -1,0 +1,7 @@
+# Sets and functions are variant.
+schema use running
+  fn f (s: Set (Identity.Google)) -> Set Identity = s
+schema use running
+  fn f (p: Identity -> Bool) -> Identity.Google -> Bool = p
+schema use running refused Invalid { detail: "expected Identity -> Bool, found Identity.Google -> Bool" }
+  fn f (p: Identity.Google -> Bool) -> Identity -> Bool = p

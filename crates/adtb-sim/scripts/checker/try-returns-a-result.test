@@ -1,0 +1,7 @@
+# Try returns a result.
+schema use running
+  fn f () -> Set (Result I32 Fault) = from r in raws select try i32(r.n)
+schema use running
+  fn f () -> Set ({ line: Key raws, n: Result I32 Fault }) = from r in raws select { line: key r, n: try i32(r.n) }
+schema use running
+  fn f () -> Set Raw = from r in raws where r.n != 0 and 1000 / r.n > 10 select r

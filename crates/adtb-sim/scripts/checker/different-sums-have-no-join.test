@@ -1,0 +1,6 @@
+# Different sums have no join.
+schema use running
+probe type with i: Identity; u: User
+  match i | Google g -> g | Apple a -> u | EmailPass e -> e
+----
+Invalid { detail: "the arms have no common type: Identity.Google and User" }

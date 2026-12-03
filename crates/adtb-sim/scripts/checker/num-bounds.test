@@ -1,0 +1,16 @@
+# Num bounds.
+schema use running
+  fn twice [a: Num] (x: a) -> a = x + x
+schema use running
+  fn neg [a: Num] (x: a) -> a = -x
+schema use running
+  fn total [a: Num] (xs: Set a) -> a = sum(x for x in xs)
+schema use running
+  fn inc [a: Num] (x: a) -> a = x + 1
+schema use running refused Invalid { detail: "a generic body applies only `+` and `-` to a `Num` type; `*` and division are defined per concrete type" }
+  fn sq [a: Num] (x: a) -> a = x * x
+schema use running refused Invalid { detail: "`+` does not apply to a and a" }
+  fn twice [a] (x: a) -> a = x + x
+schema use running refused Invalid { detail: "Text does not satisfy the bound `a: Num` of `twice`" }
+  fn twice [a: Num] (x: a) -> a = x + x
+           fn f () -> Text = twice("x")

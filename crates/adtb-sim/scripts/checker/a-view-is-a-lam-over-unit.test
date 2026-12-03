@@ -1,0 +1,7 @@
+# A view is a lam over unit.
+schema use running
+  fn v () -> I64 = 1
+probe kernel fn v
+----
+Lam(ξ0, Tm(0)): () -> I64
+. Const(Int(1)): I64

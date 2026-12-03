@@ -1,0 +1,30 @@
+# An or pattern shares its body.
+schema use running
+  fn f (i: Identity) -> Key users = match i | Google g | Apple g -> g.user | EmailPass e -> e.user
+probe kernel fn f
+----
+Lam(i0, Tm(0)): Identity -> Key users
+. Let(ξ1, Tm(0), Tm(1)): Key users
+. . Var(i0): Identity
+. . Case { scrutinee: Tm(0), arms: [(0, ξ2, Tm(1)), (1, ξ3, Tm(2)), (2, ξ4, Tm(3))] }: Key users
+. . . Var(ξ1): Identity
+. . . Let(e5, Tm(0), Tm(1)): Key users
+. . . . Var(ξ2): Identity.EmailPass
+. . . . Field(Tm(0), "user"): Key users
+. . . . . Var(e5): Identity.EmailPass
+. . . Let(g6, Tm(0), Tm(1)): Key users
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ7, Tm(1)), (1, ξ8, Tm(2)), (2, ξ9, Tm(3))] }: Identity.(Google | Apple)
+. . . . . Var(ξ1): Identity
+. . . . . Unreachable: Identity.(Google | Apple)
+. . . . . Var(ξ8): Identity.Google
+. . . . . Var(ξ9): Identity.Apple
+. . . . Field(Tm(0), "user"): Key users
+. . . . . Var(g6): Identity.(Google | Apple)
+. . . Let(g6, Tm(0), Tm(1)): Key users
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ7, Tm(1)), (1, ξ8, Tm(2)), (2, ξ9, Tm(3))] }: Identity.(Google | Apple)
+. . . . . Var(ξ1): Identity
+. . . . . Unreachable: Identity.(Google | Apple)
+. . . . . Var(ξ8): Identity.Google
+. . . . . Var(ξ9): Identity.Apple
+. . . . Field(Tm(0), "user"): Key users
+. . . . . Var(g6): Identity.(Google | Apple)

@@ -1,0 +1,22 @@
+# A match on a relation row is a case per constructor.
+schema use running
+  fn f (u: Key users) -> Set Text = from i in identities where i.user == u select display_name(i)
+probe kernel fn display_name
+----
+Lam(i0, Tm(0)): Identity -> Text
+. Let(ξ1, Tm(0), Tm(1)): Text
+. . Var(i0): Identity
+. . Case { scrutinee: Tm(0), arms: [(0, ξ2, Tm(1)), (1, ξ3, Tm(2)), (2, ξ4, Tm(3))] }: Text
+. . . Var(ξ1): Identity
+. . . Let(e5, Tm(0), Tm(1)): Text
+. . . . Var(ξ2): Identity.EmailPass
+. . . . Field(Tm(0), "email"): Text
+. . . . . Var(e5): Identity.EmailPass
+. . . Let(g6, Tm(0), Tm(1)): Text
+. . . . Var(ξ3): Identity.Google
+. . . . Field(Tm(0), "gid"): Text
+. . . . . Var(g6): Identity.Google
+. . . Let(a7, Tm(0), Tm(1)): Text
+. . . . Var(ξ4): Identity.Apple
+. . . . Field(Tm(0), "sub"): Text
+. . . . . Var(a7): Identity.Apple

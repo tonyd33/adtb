@@ -1,0 +1,16 @@
+# Result sums are checked against the signature.
+schema use running
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  query login_key (u: Key users) -> Set (ByEmail { email: Text } | ByGoogle { gid: Text }) =
+             from i in identities.(EmailPass | Google) where i.user == u
+             select match i
+               | EmailPass e -> ByEmail { email: e.email }
+               | Google g    -> ByGoogle { gid: g.gid }
+register c2-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `login_key`: `ByApple` is not a constructor of ByEmail { email: Text } | ByGoogle { gid: Text }" }
+  import auth
+  query login_key (u: Key users) -> Set (ByEmail { email: Text } | ByGoogle { gid: Text }) =
+             from i in identities.(EmailPass | Google) where i.user == u
+             select match i
+               | EmailPass e -> ByEmail { email: e.email }
+               | Google g    -> ByApple { gid: g.gid }

@@ -1,0 +1,16 @@
+# Constructors of one sum compare at their join.
+schema use running
+  type Stage ordered = Open | Billed { at: I64 } | Settled { at: I64, ref: Text }
+  fn f () -> Bool = Billed { at: 100 } < Settled { at: 0, ref: "a" }
+schema use running
+  type Stage ordered = Open | Billed { at: I64 } | Settled { at: I64, ref: Text }
+  fn f () -> Bool = Open == Billed { at: 1 }
+schema use running
+  type Stage ordered = Open | Billed { at: I64 } | Settled { at: I64, ref: Text }
+  fn f (s: Stage) -> Bool = match s
+             | Open -> true
+             | Billed x -> x < Settled { at: 0, ref: "a" }
+             | Settled p -> Billed { at: 1 } <= p
+schema use running refused Invalid { detail: "expected Stage, found Via.Courier" }
+  type Stage ordered = Open | Billed { at: I64 } | Settled { at: I64, ref: Text }
+  fn f () -> Bool = Billed { at: 1 } < Courier { name: "a" }

@@ -1,0 +1,12 @@
+# Record patterns.
+schema use running
+  fn f (i: Identity) -> Text = match i
+             | EmailPass { email, hash: _ } -> email
+             | Google { gid }               -> gid
+             | Apple { sub }                -> sub
+schema use running
+  fn f (u: User) -> Text = match u | User { name } -> name
+schema use running
+  fn f (i: Identity) -> Key users = match i | EmailPass { user } -> user | Google { user } -> user | Apple { user } -> user
+schema use running refused Invalid { detail: "Identity.EmailPass has no field `nope`" }
+  fn f (i: Identity) -> Text = match i | EmailPass { nope } -> nope | Google g -> g.gid | Apple a -> a.sub

@@ -1,0 +1,10 @@
+# A newtype is built by a call.
+schema use running
+  type Email = new Text
+  fn f () -> Email = Email("a@b")
+schema use running refused Invalid { detail: "expected Text, found I64" }
+  type Email = new Text
+  fn f () -> Email = Email(3)
+schema use running
+  type Email = new Text
+  fn f (e: Email) -> Text = unwrap(e)

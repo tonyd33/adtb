@@ -1,0 +1,11 @@
+# A literal in an after record is checked against its ordering key.
+schema use running
+probe type
+  from s in sales select s order by (s.qty, key s) take 5 after Some { value: { a: 3, b: sales.key(1) } }
+----
+Set Sale
+
+error Invalid { detail: "literal out of range of I32" }
+  from s in sales select s order by (s.qty, key s) take 5 after Some { value: { a: 3000000000, b: sales.key(1) } }
+error Invalid { detail: "expected Instant, found I64" }
+  from p in posts select p order by (p.created_at desc, key p) take 5 after Some { value: { a: 40, b: posts.key(1) } }

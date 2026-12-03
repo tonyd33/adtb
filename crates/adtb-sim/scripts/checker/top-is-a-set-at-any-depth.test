@@ -1,0 +1,23 @@
+# Top is a set at any depth.
+schema use running
+  fn f () -> Set ({ user: User, latest: Set Post }) = from u in users
+             select { user: u,
+                      latest: top 3 by (p.created_at desc, key p)
+                                (from p in posts where p.author == key u select p) }
+schema use running refused Invalid { detail: "`top` needs a determinate order: include the row's key, or a field a key or unique covers" }
+  fn f (u: User) -> Set Post = top 3 by p.created_at (from p in posts where p.author == key u select p)
+schema use running refused Invalid { detail: "42:47: expected the operand of `top`, a comprehension starting with `from`, found `xs`" }
+  fn f (xs: Set Post) -> Set Post = top 3 by 1 (xs)
+schema use running
+  fn f () -> Set Post = top 3 by key p (from p in posts select p)
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Post
+. Top { count: Tm(0), keys: [(Tm(2), false)], var: p1, source: Tm(1) }: Set Post
+. . Const(Int(3)): I64
+. . For(p2, Tm(0), Tm(1)): Set Post
+. . . Rel(posts, None): Set Post
+. . . Singleton(Tm(0)): Set Post
+. . . . Var(p2): Post
+. . Key(Tm(0)): Key posts
+. . . Var(p1): Post

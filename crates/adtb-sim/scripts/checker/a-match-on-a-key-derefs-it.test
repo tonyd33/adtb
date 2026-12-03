@@ -1,0 +1,34 @@
+# A match on a key derefs it.
+schema use running
+  fn f () -> Set Text = from r in resets select match r.identity | EmailPass e -> e.email
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Text
+. For(r1, Tm(0), Tm(1)): Set Text
+. . Rel(resets, None): Set Reset
+. . Singleton(Tm(0)): Set Text
+. . . Let(ξ2, Tm(0), Tm(1)): Text
+. . . . Deref { key: Tm(0), reference: true, admits: Some([0]) }: Identity.EmailPass
+. . . . . Field(Tm(0), "identity"): Key identities.EmailPass
+. . . . . . Var(r1): Reset
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ3, Tm(1))] }: Text
+. . . . . Var(ξ2): Identity.EmailPass
+. . . . . Let(e4, Tm(0), Tm(1)): Text
+. . . . . . Var(ξ3): Identity.EmailPass
+. . . . . . Field(Tm(0), "email"): Text
+. . . . . . . Var(e4): Identity.EmailPass
+
+schema use running
+  fn f (k: Key identities.EmailPass) -> Text = match k | EmailPass e -> e.email
+probe kernel fn f
+----
+Lam(k0, Tm(0)): (Key identities.EmailPass) -> Text
+. Let(ξ1, Tm(0), Tm(1)): Text
+. . Deref { key: Tm(0), reference: false, admits: Some([0]) }: Identity.EmailPass
+. . . Var(k0): Key identities.EmailPass
+. . Case { scrutinee: Tm(0), arms: [(0, ξ2, Tm(1))] }: Text
+. . . Var(ξ1): Identity.EmailPass
+. . . Let(e3, Tm(0), Tm(1)): Text
+. . . . Var(ξ2): Identity.EmailPass
+. . . . Field(Tm(0), "email"): Text
+. . . . . Var(e3): Identity.EmailPass

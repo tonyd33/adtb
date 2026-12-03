@@ -1,0 +1,25 @@
+# User defined aggregate parts are typed.
+schema use running refused Invalid { detail: "expected F64, found Text" }
+  aggregate bad (x: F64) -> F64 =
+    state { s: F64 } init { s: "zero" }
+    step (st, x) -> { s: st.s + x }
+    merge (a, b) -> { s: a.s + b.s }
+    finish st -> st.s
+schema use running refused Invalid { detail: "expected { s: F64 }, found { n: Decimal 1, s: F64 }" }
+  aggregate bad (x: F64) -> F64 =
+    state { s: F64 } init { s: 0.0 }
+    step (st, x) -> { s: st.s + x, n: 1.0 }
+    merge (a, b) -> { s: a.s + b.s }
+    finish st -> st.s
+schema use running refused Invalid { detail: "expected Text, found F64" }
+  aggregate bad (x: F64) -> Text =
+    state { s: F64 } init { s: 0.0 }
+    step (st, x) -> { s: st.s + x }
+    merge (a, b) -> { s: a.s + b.s }
+    finish st -> st.s
+schema use running refused Invalid { detail: "state field `s` is declared twice" }
+  aggregate bad (x: F64) -> F64 =
+    state { s: F64, s: F64 } init { s: 0.0 }
+    step (st, x) -> { s: st.s + x }
+    merge (a, b) -> { s: a.s + b.s }
+    finish st -> st.s

@@ -1,0 +1,5 @@
+# Nested patterns do not follow references.
+schema use running refused Invalid { detail: "a nested pattern does not follow a reference; bind the key and match it in the arm" }
+  fn f (r: Reset) -> Text = match r | Reset { identity: EmailPass e } -> e.email
+schema use running
+  fn f (r: Reset) -> Key identities.EmailPass = match r | Reset { identity: k } -> k

@@ -1,0 +1,13 @@
+# Match is an expression anywhere.
+schema use running
+  fn f () -> Set Text = from i in identities
+             where match i | Google g -> true | Apple a -> true | EmailPass e -> false
+             select display_name(i)
+schema use running
+  fn f () -> I64 = count(x for x in (from i in identities
+             select match i | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub))
+schema use running
+  fn f () -> Set ({ owner: Key users, login: Text }) = from i in identities select match i
+             | EmailPass e -> { owner: e.user, login: e.email }
+             | Google g    -> { owner: g.user, login: g.gid }
+             | Apple a     -> { owner: a.user, login: a.sub }

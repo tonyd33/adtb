@@ -1,0 +1,57 @@
+# A literal against a decimal keeps its own scale.
+schema use running
+probe type
+  1.0 == 1.00
+----
+Bool
+
+probe type
+  1.5 > 1.49
+----
+Bool
+
+probe type
+  1 < 1.5
+----
+Bool
+
+schema use running
+  fn f (x: Decimal 1) -> Bool = x == 1.00
+schema use running
+  fn f (x: Decimal 2) -> Bool = 1.125 < x
+schema use running
+  fn f (x: Decimal 2) -> Bool = x >= 1
+schema use running
+  fn f (x: Decimal 0) -> Decimal 0 = x + 1
+schema use running
+  fn f (x: Decimal 2) -> Decimal 2 = 1 - x
+schema use running
+  fn f (x: Decimal 2) -> Decimal 2 = x * 3
+schema use running
+  fn f (x: Decimal 2) -> Decimal 3 = x * 1.5
+schema use running
+probe type
+  1 + 1.5
+----
+Decimal 1
+
+probe type
+  1.25 * 1.5
+----
+Decimal 3
+
+probe type
+  div(2.0, 3, 4, HalfUp)
+----
+Decimal 4
+
+schema use running
+  fn f (x: Decimal 2) -> Decimal 4 = div(1, x, 4, HalfUp)
+schema use running
+  fn f (x: Decimal 2) -> Option (Decimal 2) = checked_mul(x, 3)
+schema use running
+  fn f (x: Decimal 2) -> Option (Decimal 3) = checked_add(1.125, x)
+schema use running refused Invalid { detail: "`div` does not take I64 and Decimal 0" }
+  fn f (x: I64) -> Decimal 4 = div(x, 3, 4, HalfUp)
+schema use running refused Invalid { detail: "a float literal does not check against Decimal 2" }
+  fn f (x: Decimal 2) -> Bool = x == 1e3

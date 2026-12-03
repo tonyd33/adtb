@@ -1,0 +1,7 @@
+# Spans need an ordered argument.
+schema use running
+  fn f (a: Instant, b: Instant) -> Span Instant = span(a, b)
+schema use running refused Invalid { detail: "`Span a` needs an ordered `a`, found ZonedDateTime" }
+  fn f (a: ZonedDateTime, b: ZonedDateTime) -> Bool = start(span(a, b)) == a
+schema use running refused Invalid { detail: "`Span a` needs an ordered `a`" }
+  fn f (s: Span ZonedDateTime) -> Bool = true

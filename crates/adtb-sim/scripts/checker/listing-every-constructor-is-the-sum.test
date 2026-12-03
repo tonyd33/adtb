@@ -1,0 +1,3 @@
+# Listing every constructor is the sum.
+schema use running
+  fn f (g: Identity) -> Identity.(EmailPass | Google | Apple) = g

@@ -1,0 +1,10 @@
+# A constructor binder has the row type.
+schema use running
+  fn f (i: Identity) -> Identity = match i | Google g -> g | EmailPass e -> e | Apple a -> a
+schema use running
+  fn f (i: Identity) -> Set (Identity.Google) = match i | Google g -> [g] | EmailPass _ -> [] | Apple _ -> []
+schema use running
+  fn f (i: Identity) -> Set (Key identities.Google) = match i
+             | Google g -> [key g] | EmailPass _ -> [] | Apple _ -> []
+schema use running refused Invalid { detail: "`key` needs a row whose relation is known here, found a value of Option.Some I64" }
+  fn f (o: Option I64) -> I64 = match o | Some s -> key s | None -> 0

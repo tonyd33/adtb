@@ -1,0 +1,18 @@
+# A match on a constructor set cases over the set.
+schema use running
+  fn f (o: Identity.OAuth) -> Text = match o | Google g -> g.gid | Apple a -> a.sub
+probe kernel fn f
+----
+Lam(o0, Tm(0)): Identity.(Google | Apple) -> Text
+. Let(ξ1, Tm(0), Tm(1)): Text
+. . Var(o0): Identity.(Google | Apple)
+. . Case { scrutinee: Tm(0), arms: [(1, ξ2, Tm(1)), (2, ξ3, Tm(2))] }: Text
+. . . Var(ξ1): Identity.(Google | Apple)
+. . . Let(g4, Tm(0), Tm(1)): Text
+. . . . Var(ξ2): Identity.Google
+. . . . Field(Tm(0), "gid"): Text
+. . . . . Var(g4): Identity.Google
+. . . Let(a5, Tm(0), Tm(1)): Text
+. . . . Var(ξ3): Identity.Apple
+. . . . Field(Tm(0), "sub"): Text
+. . . . . Var(a5): Identity.Apple

@@ -1,0 +1,26 @@
+# Adhoc wildcards cover the remaining constructors.
+schema use running
+probe type with i: Identity
+  match i | Google g -> g.gid | _ -> "other"
+----
+Text
+
+probe type
+  from i in identities select match i | Google g -> g.gid | _ -> "other"
+----
+Set Text
+
+probe type with i: Identity
+  match i | Google g -> g.gid | x -> display_name(x)
+----
+Text
+
+probe type with i: Identity
+  match i | Google g -> g.gid | _ -> "other" | Apple a -> a.sub
+----
+Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+
+probe type with i: Identity
+  match i | Google g -> g.gid
+----
+Invalid { detail: "match does not cover `EmailPass _`" }

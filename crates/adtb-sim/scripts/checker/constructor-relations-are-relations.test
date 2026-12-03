@@ -1,0 +1,16 @@
+# Constructor relations are relations.
+schema use running
+  fn f () -> Set (Identity.Google) = identities.Google
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Identity.Google
+. Rel(identities, Some([1])): Set Identity.Google
+
+schema use running
+  fn rs () -> Set Identity = from i in identities select i
+  fn f () -> Set (Identity.Google) = rs().Google
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Identity.Google
+. Restrict(Tm(0), [1]): Set Identity.Google
+. . Call { func: rs, type_args: [], args: [] }: Set Identity

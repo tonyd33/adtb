@@ -1,0 +1,8 @@
+# A scalar match ends with a wildcard or binder.
+schema use running refused Invalid { detail: "a match on Text does not cover every value: literal patterns never cover a scalar, so end it with `_` or a binder" }
+  fn f (c: Text) -> I64 = match c | "US" -> 0 | "CA" -> 1
+schema use running refused Invalid { detail: "a match on I64 does not cover every value: literal patterns never cover a scalar, so end it with `_` or a binder" }
+  fn f (b: Bool, n: I64) -> I64 = match n | 0 -> 0
+schema use running
+  type Email = new Text
+  fn f (e: Email) -> I64 = match e | _ -> 0

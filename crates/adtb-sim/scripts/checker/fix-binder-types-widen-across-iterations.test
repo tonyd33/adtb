@@ -1,0 +1,25 @@
+# Fix binder types widen across iterations.
+schema use running
+  fn f () -> Set (Key identities.(Google | Apple)) =
+             fix r = (from g in identities.Google select key g)
+                   union (from x in r, a in identities.Apple select key a)
+             in r
+schema use running refused Invalid { detail: "expected Set (Key identities.Google), found Set (Key identities.(Google | Apple))" }
+  fn f () -> Set (Key identities.Google) =
+             fix r = (from g in identities.Google select key g)
+                   union (from x in r, a in identities.Apple select key a)
+             in r
+schema use running
+  fn f () -> Set (Key identities.OAuth) =
+             fix a = (from g in identities.Google select key g) union b,
+                 b = (from x in a select x) union (from p in identities.Apple select key p)
+             in a
+schema use running refused Invalid { detail: "expected Set (Key identities.Google), found Set (Key identities.(Google | Apple))" }
+  fn f () -> Set (Key identities.Google) =
+             fix a = (from g in identities.Google select key g) union b,
+                 b = (from x in a select x) union (from p in identities.Apple select key p)
+             in a
+schema use running refused Invalid { detail: "the operands of `union` have no common type: I64 and { v: I64 }" }
+  fn f () -> Set I64 =
+             fix a = [1] union (from x in a select { v: x })
+             in a

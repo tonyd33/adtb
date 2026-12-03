@@ -1,0 +1,16 @@
+# Text and booleans.
+schema use running
+probe type
+  "x"
+----
+Text
+
+probe type
+  true
+----
+Bool
+
+schema use running
+  fn f (a: Text, b: Text) -> Text = a ++ b
+schema use running refused Invalid { detail: "`++` concatenates two texts or two byte strings, found Text and I64" }
+  fn f (a: Text, b: I64) -> Text = a ++ b

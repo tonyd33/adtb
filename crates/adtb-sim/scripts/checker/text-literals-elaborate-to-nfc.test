@@ -1,0 +1,7 @@
+# Text literals elaborate to nfc.
+schema use running
+  fn f () -> Text = "café"
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Text
+. Const(Text("café")): Text

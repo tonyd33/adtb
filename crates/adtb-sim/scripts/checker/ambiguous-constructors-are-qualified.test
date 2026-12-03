@@ -1,0 +1,7 @@
+# Ambiguous constructors are qualified.
+schema use running
+  type Other = Google { x: I64 } | Nope
+           fn f () -> Other.Google = Other.Google { x: 1 }
+schema use running refused Invalid { detail: "`Google` is a constructor of `Identity` and `Other`; qualify it as `T.Google`" }
+  type Other = Google { x: I64 } | Nope
+           fn f (u: Key users, k: Key identities) -> I64 = count(x for x in [Google { id: k, user: u, gid: "g" }])

@@ -1,0 +1,21 @@
+# Anonymous sum constructors are numbered in name order.
+schema use running
+  fn ba () -> B { b: Text } | A { a: I64 } = B { b: "x" }
+           fn ab () -> A { a: I64 } | B { b: Text } = B { b: "x" }
+probe kernel fn ba
+----
+Lam(ξ0, Tm(0)): () -> A { a: I64 } | B { b: Text }
+. Ctor { ctor: 1, fields: [("b", Tm(0))] }: (A { a: I64 } | B { b: Text }).B
+. . Const(Text("x")): Text
+
+probe kernel fn ab
+----
+Lam(ξ0, Tm(0)): () -> A { a: I64 } | B { b: Text }
+. Ctor { ctor: 1, fields: [("b", Tm(0))] }: (A { a: I64 } | B { b: Text }).B
+. . Const(Text("x")): Text
+
+schema use running
+probe type with i: Identity
+  match i | Google g -> Zed { n: 1 } | Apple a -> Alpha | EmailPass e -> Zed { n: 2 }
+----
+Alpha | Zed { n: I64 }

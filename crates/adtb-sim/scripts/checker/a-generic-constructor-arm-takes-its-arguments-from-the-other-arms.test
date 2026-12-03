@@ -1,0 +1,16 @@
+# A generic constructor arm takes its arguments from the other arms.
+schema use running
+probe type with b: Bool
+  if b then None else Some { value: 1 }
+----
+Option I64
+
+probe type with b: Bool
+  if b then Some { value: 1 } else None
+----
+Option I64
+
+probe type with b: Bool
+  match b | true -> None | false -> Some { value: 1 }
+----
+Option I64

@@ -1,0 +1,12 @@
+# Signatures are written and bodies inferred.
+schema use running
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  query by_status (s: Status, since: Instant) -> Set ({ invoice: Key invoices }) =
+             from i in invoices where i.status == s and i.issued >= since
+             select { invoice: key i }
+register c2-1.0 pins 1 edition "2026-10"
+  import auth
+  query n () -> I64 = count(u for u in users)
+schema use running
+  fn n_users () -> I64 = count(u for u in users)

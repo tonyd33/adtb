@@ -1,0 +1,13 @@
+# An index path names a constructor of a sum field.
+schema use running refused Invalid { detail: "`Void` is not a constructor of Status" }
+  type Bill = { id: Key bills, status: Status }
+           relation bills : Bill key id generate sequence unique (status.Void.at)
+schema use running refused Invalid { detail: "Instant has no constructors to select" }
+  type Bill = { id: Key bills, at: Instant }
+           relation bills : Bill key id generate sequence unique (at.Paid)
+schema use running refused Invalid { detail: "Status.Paid has no field `ref`" }
+  type Bill = { id: Key bills, status: Status }
+           relation bills : Bill key id generate sequence unique (status.Paid.ref)
+schema use running refused Invalid { detail: "`.C` selects constructors of a set; a single value is examined by `match`" }
+  type Bill = { id: Key bills, status: Status }
+           relation bills : Bill key id generate sequence unique (lower(status.Paid.at))

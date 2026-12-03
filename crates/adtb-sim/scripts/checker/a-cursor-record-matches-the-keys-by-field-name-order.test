@@ -1,0 +1,10 @@
+# A cursor record matches the keys by field name order.
+schema use running
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  query feed_page (cursor: Option ({ zz: Key posts, aa: Instant })) -> Set Post =
+             from p in posts select p order by (p.created_at desc, key p) take 20 after cursor
+register c2-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `feed_page`: field `aa` of the `after` record is compared with an ordering key of Instant, found Key posts" }
+  import auth
+  query feed_page (cursor: Option ({ aa: Key posts, zz: Instant })) -> Set Post =
+             from p in posts select p order by (p.created_at desc, key p) take 20 after cursor

@@ -1,0 +1,6 @@
+# A prelude type before a brace takes a record argument.
+schema use running
+  fn f () -> Set { name: Text, n: I64 } = from u in users
+             select { name: u.name, n: count(i for i in u.<identities.user) }
+schema use running
+  fn f () -> Option { name: Text } = None

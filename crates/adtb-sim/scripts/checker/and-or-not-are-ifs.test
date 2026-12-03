@@ -1,0 +1,14 @@
+# And or not are ifs.
+schema use running
+  fn f (a: Bool, b: Bool) -> Bool = a and not b
+probe kernel fn f
+----
+Lam(a0, Tm(0)): Bool -> Bool -> Bool
+. Lam(b1, Tm(0)): Bool -> Bool
+. . If(Tm(0), Tm(1), Tm(2)): Bool
+. . . Var(a0): Bool
+. . . If(Tm(0), Tm(1), Tm(2)): Bool
+. . . . Var(b1): Bool
+. . . . Ctor { ctor: 0, fields: [] }: Bool
+. . . . Ctor { ctor: 1, fields: [] }: Bool
+. . . Ctor { ctor: 0, fields: [] }: Bool

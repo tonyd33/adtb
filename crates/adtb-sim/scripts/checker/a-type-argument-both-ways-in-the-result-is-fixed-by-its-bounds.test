@@ -1,0 +1,9 @@
+# A type argument both ways in the result is fixed by its bounds.
+schema use running refused Invalid { detail: "the type argument `a` of `idk` is not fixed by its arguments" }
+  fn idk [a] (x: a) -> a -> a = fn (y: a) -> y
+           fn wants (f: Key identities.Google -> Key identities) -> I64 = 1
+           fn g (k: Key identities.Google) -> I64 = wants(idk(k))
+schema use running
+  fn idk [a] (x: a) -> a -> a = fn (y: a) -> y
+           fn wants (f: Key identities -> Key identities) -> I64 = 1
+           fn g (k: Key identities.Google) -> I64 = wants(idk(k))

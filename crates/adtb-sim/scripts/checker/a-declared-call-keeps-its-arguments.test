@@ -1,0 +1,10 @@
+# A declared call keeps its arguments.
+schema use running
+  fn add (a: I64, b: I64) -> I64 = a + b
+           fn h () -> I64 = add(1, 2)
+probe kernel fn h
+----
+Lam(ξ0, Tm(0)): () -> I64
+. Call { func: add, type_args: [], args: [Tm(0), Tm(1)] }: I64
+. . Const(Int(1)): I64
+. . Const(Int(2)): I64

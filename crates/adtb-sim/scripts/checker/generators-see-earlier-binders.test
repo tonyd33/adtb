@@ -1,0 +1,10 @@
+# Generators see earlier binders.
+schema use running
+  fn f () -> Set ({ name: Text, id: Key identities }) = from u in users, i in u.<identities.user
+             select { name: u.name, id: key i }
+schema use running
+  fn f () -> Set (Key users) = from p in posts select p.author
+schema use running refused Invalid { detail: "expected Text, found User" }
+  fn f () -> Set Text = from u in users select u
+schema use running refused Invalid { detail: "a generator ranges over a set, found I64" }
+  fn f () -> Set Text = from u in 3 select u

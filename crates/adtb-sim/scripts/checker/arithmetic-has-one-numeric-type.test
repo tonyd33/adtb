@@ -1,0 +1,11 @@
+# Arithmetic has one numeric type.
+schema use running
+  fn f () -> Set I64 = from s in sales select i64(s.qty) * s.unit_cents
+schema use running refused Invalid { detail: "`*` does not apply to I32 and I64" }
+  fn f () -> Set I64 = from s in sales select s.qty * s.unit_cents
+schema use running refused Invalid { detail: "decimals have no `/` and no `%`; use `div` with a scale and a rounding" }
+  fn f (a: Decimal 2, b: Decimal 2) -> Decimal 2 = a / b
+schema use running
+  fn f (a: Decimal 2, b: Decimal 3) -> Decimal 5 = a * b
+schema use running
+  fn f (a: Decimal 2, b: Decimal 3) -> Decimal 3 = a + b

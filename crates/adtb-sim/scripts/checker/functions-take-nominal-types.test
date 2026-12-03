@@ -1,0 +1,5 @@
+# Functions take nominal types.
+schema use running
+  fn email_of (e: Identity.EmailPass) -> Text = e.email
+schema use running refused Invalid { detail: "Identity has no field `email`; only header fields are reached on the whole sum: match on the constructor" }
+  fn f (e: Identity) -> Text = e.email

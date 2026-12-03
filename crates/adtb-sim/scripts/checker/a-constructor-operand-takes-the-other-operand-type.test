@@ -1,0 +1,7 @@
+# A constructor operand takes the other operand type.
+schema use running
+  fn f (p: Option I64) -> Bool = p == None
+schema use running
+  fn f (p: Option I64) -> Bool = Some { value: 1 } == p
+schema use running
+  fn f (r: { a: I64 }) -> Bool = r == { a: 1 }

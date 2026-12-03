@@ -45,7 +45,7 @@ fn run(dir: &Path) {
 /// Returns how many tests the scripts of `area` are spread over.
 fn parts(area: &str) -> usize {
     match area {
-        "bundles" => 5,
+        "bundles" | "checker" => 5,
         "oplog" => 6,
         "catalog" | "registration" | "roles" => 2,
         _ => 1,
@@ -176,6 +176,31 @@ fn plans() {
 #[test]
 fn longkey() {
     run(&root().join("longkey"));
+}
+
+#[test]
+fn checker_0() {
+    run_part("checker", 0);
+}
+
+#[test]
+fn checker_1() {
+    run_part("checker", 1);
+}
+
+#[test]
+fn checker_2() {
+    run_part("checker", 2);
+}
+
+#[test]
+fn checker_3() {
+    run_part("checker", 3);
+}
+
+#[test]
+fn checker_4() {
+    run_part("checker", 4);
 }
 
 #[test]

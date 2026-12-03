@@ -1,0 +1,18 @@
+# Integer literals take the expected type.
+schema use running
+  fn f () -> I8 = 127
+schema use running refused Invalid { detail: "literal out of range of I8" }
+  fn f () -> I8 = 128
+schema use running
+  fn f () -> I8 = -128
+schema use running
+  fn f () -> Decimal 2 = 3
+schema use running
+  fn f () -> F32 = 3
+schema use running
+  fn f () -> F64 = 3
+schema use running
+probe type
+  1
+----
+I64

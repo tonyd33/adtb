@@ -1,0 +1,61 @@
+# A fix binder joins anonymous sums across its union operands.
+schema use running
+probe type
+  fix a = [Zed { n: 1 }] union (from x in a select Alpha) in a
+----
+Set (Alpha | Zed { n: I64 })
+
+probe kernel
+  fix a = [Zed { n: 1 }] union (from x in a select Alpha) in a
+----
+Fix([(a0, Tm(0))], Tm(1)): Set (Alpha | Zed { n: I64 })
+. Union(Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . Ctor { ctor: 1, fields: [("n", Tm(0))] }: (Alpha | Zed { n: I64 }).Zed
+. . . . Const(Int(1)): I64
+. . For(x1, Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . . Var(a0): Set (Alpha | Zed { n: I64 })
+. . . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . . Ctor { ctor: 0, fields: [] }: (Alpha | Zed { n: I64 }).Alpha
+. Var(a0): Set (Alpha | Zed { n: I64 })
+
+probe type
+  fix a = (from x in a select Zed { n: 1 }) union [Alpha] in a
+----
+Set (Alpha | Zed { n: I64 })
+
+probe kernel
+  fix a = (from x in a select Zed { n: 1 }) union [Alpha] in a
+----
+Fix([(a0, Tm(0))], Tm(1)): Set (Alpha | Zed { n: I64 })
+. Union(Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . For(x1, Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . . Var(a0): Set (Alpha | Zed { n: I64 })
+. . . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . . Ctor { ctor: 1, fields: [("n", Tm(0))] }: (Alpha | Zed { n: I64 }).Zed
+. . . . . Const(Int(1)): I64
+. . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . Ctor { ctor: 0, fields: [] }: (Alpha | Zed { n: I64 }).Alpha
+. Var(a0): Set (Alpha | Zed { n: I64 })
+
+probe type
+  fix a = [Zed { n: 1 }] union [Alpha] union (from x in a select x) in a
+----
+Set (Alpha | Zed { n: I64 })
+
+probe kernel
+  fix a = [Zed { n: 1 }] union [Alpha] union (from x in a select x) in a
+----
+Fix([(a0, Tm(0))], Tm(1)): Set (Alpha | Zed { n: I64 })
+. Union(Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . Union(Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . . Ctor { ctor: 1, fields: [("n", Tm(0))] }: (Alpha | Zed { n: I64 }).Zed
+. . . . . Const(Int(1)): I64
+. . . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . . Ctor { ctor: 0, fields: [] }: (Alpha | Zed { n: I64 }).Alpha
+. . For(x1, Tm(0), Tm(1)): Set (Alpha | Zed { n: I64 })
+. . . Var(a0): Set (Alpha | Zed { n: I64 })
+. . . Singleton(Tm(0)): Set (Alpha | Zed { n: I64 })
+. . . . Var(x1): Alpha | Zed { n: I64 }
+. Var(a0): Set (Alpha | Zed { n: I64 })

@@ -93,13 +93,21 @@ fn plans_refused() -> u64 {
 /// [`schema_migration`] replays it over the other module files, or the errors of the first that
 /// does not parse or check.
 pub fn migrations(body: &str) -> Result<Vec<String>, String> {
+    declared(body).map_err(|(module, ms)| match module {
+        Some(m) => format!("module {m}: {}", ms.join("; ")),
+        None => ms.join("\n"),
+    })
+}
+
+/// Returns the migrations [`migrations`] does, or the messages of the errors of the first module
+/// file that does not parse, each with its position, or that does not check, with its module.
+pub(crate) fn declared(body: &str) -> Result<Vec<String>, (Option<String>, Vec<String>)> {
     let texts = modules(body);
     let mut files = Vec::with_capacity(texts.len());
     for t in &texts {
-        let parsed = parse_schema(t, Options::default()).ok().map_err(|ds| {
-            let rendered: Vec<String> = ds.iter().map(|d| d.render(t)).collect();
-            rendered.join("\n")
-        })?;
+        let parsed = parse_schema(t, Options::default())
+            .ok()
+            .map_err(|ds| (None, ds.iter().map(|d| d.render(t)).collect()))?;
         files.push(parsed);
     }
     let mut out = Vec::with_capacity(files.len());
@@ -111,8 +119,8 @@ pub fn migrations(body: &str) -> Result<Vec<String>, String> {
             .map(|(_, f)| f.clone())
             .collect();
         let m = schema_migration(&texts[i], file, &others).map_err(|ds| {
-            let rendered: Vec<String> = ds.iter().map(|d| d.diag.message.clone()).collect();
-            format!("module {}: {}", file.module.text, rendered.join("; "))
+            let module = Some(file.module.text.clone());
+            (module, ds.into_iter().map(|d| d.diag.message).collect())
         })?;
         out.push(m);
     }

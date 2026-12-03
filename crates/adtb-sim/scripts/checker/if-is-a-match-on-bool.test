@@ -1,0 +1,11 @@
+# If is a match on bool.
+schema use running
+  fn f (b: Bool) -> I64 = if b then 1 else 0
+schema use running
+  fn f (b: Bool) -> I64 = match b | true -> 1 | false -> 0
+schema use running
+  fn f (b: Bool) -> I64 = match b | True -> 1 | False -> 0
+schema use running refused Invalid { detail: "match does not cover `False`" }
+  fn f (b: Bool) -> I64 = match b | true -> 1
+schema use running refused Invalid { detail: "expected Bool, found I64" }
+  fn f (b: I64) -> I64 = if b then 1 else 0

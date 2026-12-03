@@ -1,0 +1,9 @@
+# Adhoc free names are typed by their descriptors.
+schema use running
+probe type with u: Key users
+  from i in identities where i.user == u select i
+----
+Set Identity
+
+error Invalid { detail: "`u` is a parameter of this text, but the call supplies no value for it" }
+  from i in identities where i.user == u select i

@@ -1,0 +1,9 @@
+# A constructor pattern resolves against the scrutinee.
+schema use running refused Invalid { detail: "`Pending` is not a constructor of Identity" }
+  fn f (i: Identity) -> I64 = match i | Pending -> 1
+schema use running refused Invalid { detail: "`EmailPass` is not among the constructors of Identity.(Google | Apple)" }
+  fn f (o: Identity.OAuth) -> I64 = match o | Google g -> 1 | Apple a -> 2 | EmailPass e -> 3
+schema use running
+  fn f (o: Identity.(Google | Apple)) -> I64 = match o | Google g -> 1 | Apple a -> 2
+schema use running refused Invalid { detail: "`Google` is a constructor pattern, but Text has no constructors; match it with literals, `_` or a binder" }
+  fn f (c: Text) -> I64 = match c | Google g -> 1 | _ -> 2

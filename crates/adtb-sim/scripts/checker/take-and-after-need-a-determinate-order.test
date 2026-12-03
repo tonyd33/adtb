@@ -1,0 +1,33 @@
+# Take and after need a determinate order.
+schema use running
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  query page (cursor: Option (Key users)) -> Set User =
+             from u in users select u order by u.id take 50 after cursor
+register c2-1.0 pins 1 edition "2026-10"
+  import auth
+  query feed_page (cursor: Option ({ at: Instant, id: Key posts })) -> Set Post =
+             from p in posts select p order by (p.created_at desc, key p) take 20 after cursor
+register c3-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: `take` and `after` need a determinate order: include the row's key, or a field a key or unique covers" }
+  import auth
+  query q () -> Set User = from u in users select u order by u.name take 5
+probe type
+  from i in identities.EmailPass select i order by i.email take 5
+----
+Set Identity.EmailPass
+
+error Invalid { detail: "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers" }
+  from i in identities select i order by i.user take 5
+probe type
+  from p in posts select p.author order by p.author take 5
+----
+Set (Key users)
+
+register c4-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `feed_page`: field `id` of the `after` record is compared with an ordering key of Key posts, found Key users" }
+  import auth
+  query feed_page (cursor: Option ({ at: Instant, id: Key users })) -> Set Post =
+             from p in posts select p order by (p.created_at desc, key p) take 20 after cursor
+register c5-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `page`: expected Option (Key users), found Option Text" }
+  import auth
+  query page (cursor: Option Text) -> Set User =
+             from u in users select u order by u.id take 50 after cursor

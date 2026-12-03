@@ -1,0 +1,7 @@
+# Navigation follows a reference.
+schema use running
+  fn f () -> Set Text = from i in identities select i.user.name
+schema use running
+  fn f () -> Text = users.key(3).name
+schema use running refused Invalid { detail: "Option (Key employees) has no field `name`; a path stops at an `Option`: match it" }
+  fn f () -> Set Text = from e in employees select e.manager.name

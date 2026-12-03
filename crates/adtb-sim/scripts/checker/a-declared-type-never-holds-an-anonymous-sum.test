@@ -1,0 +1,7 @@
+# A declared type never holds an anonymous sum.
+schema use running refused Invalid { detail: "a declared field's type is a named type; declare a sum type for it" }
+  type Mark = { id: Key marks, v: Alpha | Zed { n: I64 } }
+           relation marks : Mark key id generate sequence
+schema use running refused Invalid { detail: "a declared field's type is a named type; declare a sum type for it" }
+  type Mark = { id: Key marks, v: Option (Alpha | Zed { n: I64 }) }
+           relation marks : Mark key id generate sequence

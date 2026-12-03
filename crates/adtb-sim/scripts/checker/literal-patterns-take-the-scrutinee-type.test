@@ -1,0 +1,11 @@
+# Literal patterns take the scrutinee type.
+schema use running
+  fn f (c: Text) -> I64 = match c | "US" -> 0 | "CA" -> 1 | _ -> 2
+schema use running
+  fn f (n: I32) -> I64 = match n | 1 -> 0 | -1 -> 1 | x -> 2
+schema use running refused Invalid { detail: "literal out of range of I8" }
+  fn f (n: I8) -> I64 = match n | 300 -> 0 | _ -> 1
+schema use running refused Invalid { detail: "expected Text, found I64" }
+  fn f (c: Text) -> I64 = match c | 1 -> 0 | _ -> 1
+schema use running refused Invalid { detail: "a literal pattern matches a scalar; Status is matched by its constructors" }
+  fn f (s: Status) -> I64 = match s | 1 -> 0 | _ -> 1

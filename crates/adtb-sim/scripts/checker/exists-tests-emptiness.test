@@ -1,0 +1,25 @@
+# Exists tests emptiness.
+schema use running
+  fn active () -> Set User = from u in users where exists i in u.<identities.user select u
+schema use running
+  fn f () -> Set User = from u in users where not exists i in u.<identities.user where i.user == key u select u
+schema use running
+  fn f (u: User) -> Bool = exists i in u.<identities.user
+probe kernel fn f
+----
+Lam(u0, Tm(0)): User -> Bool
+. Exists(Tm(0)): Bool
+. . For(i1, Tm(0), Tm(1)): Set ()
+. . . For(ξ2, Tm(0), Tm(1)): Set Identity
+. . . . Rel(identities, None): Set Identity
+. . . . If(Tm(0), Tm(1), Tm(2)): Set Identity
+. . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . Var(ξ2): Identity
+. . . . . . Field(Tm(0), "id"): Key users
+. . . . . . . Var(u0): User
+. . . . . Singleton(Tm(0)): Set Identity
+. . . . . . Var(ξ2): Identity
+. . . . . EmptySet: Set Identity
+. . . Singleton(Tm(0)): Set ()
+. . . . Record([]): ()

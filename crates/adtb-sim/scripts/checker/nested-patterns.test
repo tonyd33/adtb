@@ -1,0 +1,16 @@
+# Nested patterns.
+schema use running
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier c } -> c.name
+             | Shipped { via: Mail m }    -> m.tracking
+             | Pending                    -> "pending"
+schema use running refused Invalid { detail: "match does not cover `Shipped { via: Mail _ }`" }
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier c } -> c.name
+             | Pending                    -> "pending"
+schema use running
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier { name: "x" } } -> "x"
+             | Shipped { via: Courier c } -> c.name
+             | Shipped { via: Mail m }    -> m.tracking
+             | Pending                    -> "pending"

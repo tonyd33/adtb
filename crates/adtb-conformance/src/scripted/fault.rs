@@ -10,6 +10,7 @@ use adtb::{ArchiveTarget, Database, OpenOptions, Position, RestorePoint, restore
 use adtb_lang::evolve::Source;
 use adtb_sim::{Action, Match, OpLog, Plan, Planned, SimRuntime};
 
+use super::checked;
 use super::pages::{self, Names};
 use super::role::Sent;
 use super::session::{Differs, refused};
@@ -315,6 +316,8 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("locks", name) if !name.is_empty() && !name.contains(' ') => {
                 return Some(Head::ProbeLocks(name.to_owned()));
             }
+            ("type", rest) => return checked::probed(false, rest).map(Head::ProbeChecked),
+            ("kernel", rest) => return checked::probed(true, rest).map(Head::ProbeChecked),
             _ => return None,
         },
     ))
@@ -434,6 +437,12 @@ impl State {
     }
 
     /// Returns the file each open opens.
+    /// Make the file of the `schema` step at `line` the one every later open opens, none of its
+    /// pages or ids named yet.
+    pub(super) fn schema_file(&mut self, line: usize) {
+        self.opened = Opened::new(&format!("schema-{line}.adt"));
+    }
+
     pub(super) fn file(&self) -> &str {
         &self.opened.file
     }

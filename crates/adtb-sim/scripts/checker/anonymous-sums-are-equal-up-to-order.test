@@ -1,0 +1,5 @@
+# Anonymous sums are equal up to order.
+schema use running
+  fn f (x: A { a: I64 } | B { b: Text }) -> B { b: Text } | A { a: I64 } = x
+schema use running refused Invalid { detail: "expected A { a: I64 } | C { b: Text }, found A { a: I64 } | B { b: Text }" }
+  fn f (x: A { a: I64 } | B { b: Text }) -> A { a: I64 } | C { b: Text } = x

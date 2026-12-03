@@ -1,0 +1,11 @@
+# Group is never a written type.
+schema use running refused Invalid { detail: "`Group K T` is the type of a group binder and is never written; a group passed on is a `Set T`" }
+  fn f (g: Group (Key users) Order) -> I64 = 1
+schema use running refused Invalid { detail: "`Group K T` is the type of a group binder and is never written; a group passed on is a `Set T`" }
+  fn f () -> Set (Group (Key users) Order) = from o in orders group o by o.user into g select g
+schema use running refused Invalid { detail: "`Group K T` is the type of a group binder and is never written; a group passed on is a `Set T`" }
+  fn f () -> I64 = count(x for x in [fn (g: Group I64 I64) -> 1])
+schema use running
+register c1-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: `Group K T` is the type of a group binder and is never written; a group passed on is a `Set T`" }
+  import auth
+  query q (g: Group I64 I64) -> I64 = 1

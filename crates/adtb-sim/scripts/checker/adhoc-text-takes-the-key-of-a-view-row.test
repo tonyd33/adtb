@@ -1,0 +1,7 @@
+# Adhoc text takes the key of a view row.
+schema use running
+  fn all_follows () -> Set Follow = from f in follows select f
+probe type
+  from f in all_follows() select key f
+----
+Set (Key follows)

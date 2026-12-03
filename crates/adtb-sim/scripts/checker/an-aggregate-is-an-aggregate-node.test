@@ -1,0 +1,19 @@
+# An aggregate is an aggregate node.
+schema use running
+  fn f () -> I64 = sum(o.total for o in orders where o.qty > 1)
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> I64
+. Agg { op: Sum, var: o1, source: Tm(0), body: Tm(1) }: I64
+. . For(o2, Tm(0), Tm(1)): Set Order
+. . . Rel(orders, None): Set Order
+. . . If(Tm(0), Tm(1), Tm(2)): Set Order
+. . . . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . . . Field(Tm(0), "qty"): I64
+. . . . . . Var(o2): Order
+. . . . . Const(Int(1)): I64
+. . . . Singleton(Tm(0)): Set Order
+. . . . . Var(o2): Order
+. . . . EmptySet: Set Order
+. . Field(Tm(0), "total"): I64
+. . . Var(o1): Order

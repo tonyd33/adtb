@@ -1,0 +1,11 @@
+# Constructor names resolve against the expected type.
+schema use running
+  fn f () -> Option I64 = Some { value: 1 }
+schema use running
+  fn f () -> Option I64 = None
+schema use running
+  fn f () -> Status = Draft
+schema use running refused Invalid { detail: "`Bogus` is not a constructor of Status" }
+  fn f () -> Status = Bogus
+schema use running refused Invalid { detail: "expected Status, found Shipment.Pending" }
+  fn f () -> Status = Pending

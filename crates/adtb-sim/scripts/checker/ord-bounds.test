@@ -1,0 +1,7 @@
+# Ord bounds.
+schema use running
+  fn lt [a: Ord] (x: a, y: a) -> Bool = x < y
+schema use running refused Invalid { detail: "a has no order" }
+  fn lt [a] (x: a, y: a) -> Bool = x < y
+schema use running
+  fn eq [a] (x: a, y: a) -> Bool = x == y

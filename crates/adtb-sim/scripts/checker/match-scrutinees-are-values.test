@@ -1,0 +1,3 @@
+# Match scrutinees are values.
+schema use running refused Invalid { detail: "a match examines one value, found Set User; a set is ranged over" }
+  fn f () -> I64 = match users | User u -> 1

@@ -1,0 +1,12 @@
+# Generics solve from arguments.
+schema use running
+  fn or_else [a] (p: Option a, d: a) -> a = match p | None -> d | Some s -> s.value
+           fn latest [a: Ord] (xs: Set a) -> Option a = max(x for x in xs)
+           fn f (p: Option I32) -> I32 = or_else(p, 0)
+           fn g () -> Option Instant = latest(from p in posts select p.created_at)
+schema use running refused Invalid { detail: "ZonedDateTime does not satisfy the bound `a: Ord` of `latest`" }
+  fn latest [a: Ord] (xs: Set a) -> Option a = max(x for x in xs)
+           fn g (xs: Set ZonedDateTime) -> Option ZonedDateTime = latest(xs)
+schema use running refused Invalid { detail: "the type argument `a` of `or_else` has no solution: no type is above both I32 and Text" }
+  fn or_else [a] (p: Option a, d: a) -> a = match p | None -> d | Some s -> s.value
+           fn f (p: Option I32) -> I32 = or_else(p, "x")

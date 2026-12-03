@@ -1,0 +1,18 @@
+# Group into binds key and set.
+schema use running
+  fn f () -> Set ({ user: Key users, n: I64 }) =
+             from i in identities group i by i.user into g
+             select { user: g.key, n: count(x for x in g) }
+schema use running
+  fn f () -> Set ({ kind: Tag Identity, n: I64 }) =
+             from i in identities group i by tag(i) into g
+             select { kind: g.key, n: count(x for x in g) }
+schema use running
+  fn f () -> Set ({ user: Key users, bulk: Bool }) =
+             from o in orders group o by { user: o.user, bulk: o.qty > 10 } into g select g.key
+schema use running
+  fn f () -> Set (Set Order) = from o in orders group o by o.user into g select g
+schema use running
+  fn f () -> Set (Key users) = from o in orders group o by o.user into g where count(x for x in g) > 1 select g.key
+schema use running refused Invalid { detail: "a group binder has only `key`; `g` is used as a set of its rows" }
+  fn f () -> Set Text = from o in orders group o by o.user into g select g.name

@@ -1,0 +1,5 @@
+# A match names every constructor.
+schema use running refused Invalid { detail: "match does not cover `Apple _`" }
+  fn f (i: Identity) -> Text = match i | EmailPass e -> e.email | Google g -> g.gid
+schema use running
+  fn f (i: Identity) -> Text = match i | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub

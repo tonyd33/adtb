@@ -31,11 +31,11 @@ use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
 use super::txn::{self, Txns};
-use super::{Head, Step, plan};
+use super::{Head, Step, checked, plan};
 
 const FILE: &str = "app.adt";
 
-fn text(s: &str) -> String {
+pub(super) fn text(s: &str) -> String {
     print(&Value::text(s), &Form::Base(Base::Text)).expect("text prints")
 }
 
@@ -312,7 +312,10 @@ pub(super) fn arguments(db: &Database<SimRuntime>, step: &Step) -> Result<Vec<Va
 fn starts_process(head: &Head) -> bool {
     matches!(
         head,
-        Head::Migrate { .. } | Head::Reopen { .. } | Head::Probe(fault::Probed::Files(_))
+        Head::Migrate { .. }
+            | Head::Reopen { .. }
+            | Head::Schema { .. }
+            | Head::Probe(fault::Probed::Files(_))
     )
 }
 
@@ -365,6 +368,17 @@ impl Script {
                 (log, refused.clone(), *stored)
             }
             Head::Reopen { refused } => (self.log.clone(), refused.clone(), false),
+            Head::Schema { refused, .. } => match engine::declared(&first.body) {
+                Ok(log) => {
+                    self.faults.schema_file(first.line);
+                    (log, refused.clone(), false)
+                }
+                Err((_, ms)) => {
+                    let got = format!("Invalid {{ detail: {} }}", text(&ms.join("\n")));
+                    self.refused_as(&first, refused.as_ref(), got);
+                    return;
+                }
+            },
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
             | Head::Knob(..)
@@ -426,15 +440,9 @@ impl Script {
                     self.log
                         .truncate(usize::try_from(version).expect("a version") - 1);
                 }
-                match (open_value(&e), want) {
-                    (Err(unprintable), _) => self.out.push(Differs::at(&first, unprintable)),
-                    (Ok(got), Some(want)) if want == got => {}
-                    (Ok(got), Some(want)) => self.out.push(
-                        Differs::at(&first, "the open is refused otherwise").values(want, got),
-                    ),
-                    (Ok(got), None) => self
-                        .out
-                        .push(Differs::at(&first, format!("the open is refused: {got}"))),
+                match open_value(&e) {
+                    Err(unprintable) => self.out.push(Differs::at(&first, unprintable)),
+                    Ok(got) => self.refused_as(&first, want.as_ref(), got),
                 }
                 return;
             }
@@ -465,6 +473,19 @@ impl Script {
         if let Err(e) = self.faults.flip(rt) {
             self.out
                 .push(Differs::at(&first, format!("the flip fails: {e}")));
+        }
+    }
+
+    /// Compare the refusal `got` of the open `step` states with `want`.
+    fn refused_as(&mut self, step: &Step, want: Option<&String>, got: String) {
+        match want {
+            Some(want) if *want == got => {}
+            Some(want) => self
+                .out
+                .push(Differs::at(step, "the open is refused otherwise").values(want.clone(), got)),
+            None => self
+                .out
+                .push(Differs::at(step, format!("the open is refused: {got}"))),
         }
     }
 
@@ -568,7 +589,11 @@ impl Script {
     ) -> Result<(), Differs> {
         let conformance = |kind| Directive::new(step.line, kind, step.body.clone());
         match &step.head {
-            Head::Seed(_) | Head::Use(_) | Head::Migrate { .. } | Head::Reopen { .. } => {
+            Head::Seed(_)
+            | Head::Use(_)
+            | Head::Migrate { .. }
+            | Head::Reopen { .. }
+            | Head::Schema { .. } => {
                 unreachable!("read takes seeds and uses, and session takes opens")
             }
             Head::QueryMemory(_)
@@ -654,6 +679,7 @@ impl Script {
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
             Head::ProbeChecks(name) => plan::checks(db, step, name),
+            Head::ProbeChecked(probe) => checked::compare(db, step, probe),
             Head::ProbeLocks(name) => {
                 let txn = txns
                     .get(name)

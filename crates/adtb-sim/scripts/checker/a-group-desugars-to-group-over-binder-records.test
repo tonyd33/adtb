@@ -1,0 +1,27 @@
+# A group desugars to group over binder records.
+schema use running
+  fn f () -> Set (Key users) = from o in orders group o by o.user into g select g.key
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set (Key users)
+. Let(ξ1, Tm(0), Tm(1)): Set (Key users)
+. . Lam(ξ2, Tm(0)): { o: Order } -> Order
+. . . Let(o3, Tm(0), Tm(1)): Order
+. . . . Field(Tm(0), "o"): Order
+. . . . . Var(ξ2): { o: Order }
+. . . . Var(o3): Order
+. . For(g4, Tm(0), Tm(1)): Set (Key users)
+. . . Group { var: ξ5, source: Tm(0), by: Tm(1) }: Set { key: Key users, rows: Set { o: Order } }
+. . . . For(o6, Tm(0), Tm(1)): Set { o: Order }
+. . . . . Rel(orders, None): Set Order
+. . . . . Singleton(Tm(0)): Set { o: Order }
+. . . . . . Record([("o", Tm(0))]): { o: Order }
+. . . . . . . Var(o6): Order
+. . . . Let(o7, Tm(0), Tm(1)): Key users
+. . . . . Field(Tm(0), "o"): Order
+. . . . . . Var(ξ5): { o: Order }
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(o7): Order
+. . . Singleton(Tm(0)): Set (Key users)
+. . . . Field(Tm(0), "key"): Key users
+. . . . . Var(g4): { key: Key users, rows: Set { o: Order } }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::ast::{BundleItem, ExampleItem};
 use crate::capability::RootKind;
-use crate::kernel::{Const, Prim};
+use crate::kernel::Const;
 use crate::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
 use crate::schema::{Committed, build};
 
@@ -16,7 +16,6 @@ mod generic_solving;
 mod or_patterns;
 mod principal;
 mod row_provenance;
-mod runtime;
 mod type_laws;
 mod writes;
 
@@ -34,13 +33,52 @@ pub(super) fn steps() -> u64 {
     STEPS.with(Cell::get)
 }
 
+const RUNNING: &str = r"
+module auth
+type User = { id: Key users, name: Text }
+type Identity { id: Key identities, user: Key users }
+  = EmailPass { email: Text, hash: Bytes }
+  | Google    { gid: Text }
+  | Apple     { sub: Text }
+relation users : User key id generate sequence
+relation identities : Identity
+  key id generate uuidv7
+  unique (email) in EmailPass
+  unique (gid) in Google
+set OAuth of identities = Google | Apple
+fn display_name (i: Identity) -> Text = match i
+  | EmailPass e -> e.email
+  | Google g    -> g.gid
+  | Apple a     -> a.sub
+
+type Post = { id: Key posts, author: Key users, created_at: Instant, title: Text }
+type Phone = { id: Key phones, owner: Key users on delete cascade, seen: Instant }
+type Follow = { src: Key users, dst: Key users }
+type Employee = { id: Key employees, name: Text, manager: Option (Key employees) }
+type Order = { id: Key orders, user: Key users, total: I64, qty: I64 }
+type Reset = { id: Key resets, identity: Key identities.EmailPass on delete cascade }
+type Raw = { id: Key raws, n: I64 }
+relation posts : Post key id generate sequence
+relation phones : Phone key id generate sequence
+relation follows : Follow key (src, dst)
+relation employees : Employee key id generate sequence
+relation orders : Order key id generate sequence
+relation resets : Reset key id generate sequence
+relation raws : Raw key id generate sequence
+
+type Status = Draft | Sent { at: Instant } | Paid { at: Instant }
+type Invoice = { id: Key invoices, status: Status, issued: Instant }
+relation invoices : Invoice key id generate sequence
+type Via = Courier { name: Text } | Mail { tracking: Text }
+type Shipment = Pending | Shipped { via: Via }
+type Session = { id: Key sessions, owner: Option (Key users) }
+relation sessions : Session key id generate sequence
+type Sale = { id: Key sales, qty: I32, unit_cents: I64 }
+relation sales : Sale key id generate sequence
+";
+
 fn source(extra: &str) -> String {
-    let running = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/checker/running.schema"
-    ))
-    .expect("the checker running schema is readable");
-    format!("{running}\n{extra}")
+    format!("{RUNNING}\n{extra}")
 }
 
 fn schema(extra: &str) -> Result<Committed, Vec<String>> {
@@ -404,11 +442,24 @@ impl Printer<'_> {
     }
 }
 
+/// Returns each anonymous constructor value under `t` as its sum's constructor names, its name
+/// and its field names, sorted and distinct.
 fn anon_ctors(terms: &Terms, t: Tm) -> Vec<(Vec<String>, String, Vec<String>)> {
-    runtime::constructors(terms, t)
-        .into_iter()
-        .map(|(names, _, name, fields)| (names, name, fields))
-        .collect()
+    let mut out = Vec::new();
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        if let (Kind::Ctor { ctor, fields }, Ty::Sum { ctors, .. }) = (terms.kind(t), terms.ty(t)) {
+            out.push((
+                ctors.iter().map(|(c, _)| c.clone()).collect(),
+                ctors[*ctor as usize].0.clone(),
+                fields.iter().map(|(f, _)| f.clone()).collect(),
+            ));
+        }
+        stack.extend(terms.children(t));
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The body of function `name`, inside its `Lam`.
@@ -448,126 +499,11 @@ fn deref_flags(terms: &Terms, t: Tm) -> Vec<bool> {
 
 // Records, constructors and fields
 
-#[test]
-fn navigation_desugars_to_deref() {
-    runtime::probes("navigation_desugars_to_deref", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let body = body_of(s, p, fixture.text("body"));
-        assert_eq!(
-            deref_flags(&p.terms, body),
-            [fixture.number::<bool>("reference_deref")]
-        );
-        let c = program(fixture.text("text_2")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let body = body_of(s, p, fixture.text("body"));
-        let Kind::Field(inner, name) = p.terms.kind(body) else {
-            panic!("a field, found {:?}", p.terms.kind(body));
-        };
-        assert_eq!(name, fixture.text("expected_field"));
-        assert!(matches!(
-            p.terms.kind(*inner),
-            Kind::Deref { reference, .. } if *reference == fixture.number::<bool>("key_deref")
-        ));
-    });
-}
-
 // key
 
 // Navigation and backlinks
 
-#[test]
-fn a_backlink_desugars_to_a_filtered_comprehension() {
-    runtime::probes(
-        "a_backlink_desugars_to_a_filtered_comprehension",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap();
-            let (s, p) = (c.committed(), c.program());
-            let body = body_of(s, p, fixture.text("body"));
-            let Kind::For(_, src, inner) = p.terms.kind(body) else {
-                panic!("a for, found {:?}", p.terms.kind(body));
-            };
-            assert!(matches!(p.terms.kind(*src), Kind::Rel(..)));
-            let Kind::If(test, _, _) = p.terms.kind(*inner) else {
-                panic!("an if");
-            };
-            let Kind::Prim(Prim::Eq, args) = p.terms.kind(*test) else {
-                panic!("an equality");
-            };
-            assert!(
-                matches!(p.terms.kind(args[1]), Kind::Ctor { ctor, .. } if *ctor == fixture.number::<u32>("some_ctor"))
-            );
-        },
-    );
-}
-
 // Comprehensions and nested results
-
-#[test]
-fn a_comprehension_is_nested_for_if_singleton() {
-    runtime::probes("a_comprehension_is_nested_for_if_singleton", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let body = body_of(s, p, fixture.text("body"));
-        let Kind::For(_, src, inner) = p.terms.kind(body) else {
-            panic!("a for, found {:?}", p.terms.kind(body));
-        };
-        assert!(matches!(p.terms.kind(*src), Kind::Rel(..)));
-        let Kind::For(_, _, inner) = p.terms.kind(*inner) else {
-            panic!("a second for");
-        };
-        let Kind::If(_, yes, no) = p.terms.kind(*inner) else {
-            panic!("an if");
-        };
-        assert!(matches!(p.terms.kind(*yes), Kind::Singleton(_)));
-        assert!(matches!(p.terms.kind(*no), Kind::EmptySet));
-    });
-}
-
-#[test]
-fn exists_tests_emptiness() {
-    runtime::probes("exists_tests_emptiness", |fixture| {
-        let c = program(fixture.text("text_3")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        assert!(matches!(
-            p.terms.kind(body_of(s, p, fixture.text("body"))),
-            Kind::Exists(_)
-        ));
-    });
-}
-
-#[test]
-fn and_or_not_are_ifs() {
-    runtime::probes("and_or_not_are_ifs", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::If(_, rhs, f) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("an if");
-        };
-        assert!(
-            matches!(p.terms.kind(*f), Kind::Ctor { ctor, .. } if *ctor == fixture.number::<u32>("false_ctor"))
-        );
-        assert!(matches!(p.terms.kind(*rhs), Kind::If(..)));
-    });
-}
-
-#[test]
-fn constructor_relations_are_relations() {
-    runtime::probes("constructor_relations_are_relations", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        assert!(matches!(
-            p.terms.kind(body_of(s, p, fixture.text("body"))),
-            Kind::Rel(_, Some(_))
-        ));
-        let c = program(fixture.text("text_2")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        assert!(matches!(
-            p.terms.kind(body_of(s, p, fixture.text("body"))),
-            Kind::Restrict(..)
-        ));
-    });
-}
 
 // Result sums
 
@@ -588,268 +524,16 @@ fn a_constructor_of_four_thousand_fields_is_checked_for_coverage() {
 
 // Match
 
-#[test]
-fn a_match_on_a_relation_row_is_a_case_per_constructor() {
-    runtime::probes(
-        "a_match_on_a_relation_row_is_a_case_per_constructor",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap();
-            let (s, p) = (c.committed(), c.program());
-            let _ = body_of(s, p, fixture.text("body"));
-            let i = s
-                .functions
-                .iter()
-                .position(|f| f.name == fixture.text("function"))
-                .unwrap();
-            let Kind::Lam(_, body) = p.terms.kind(p.functions[i].unwrap()) else {
-                panic!("a lam");
-            };
-            let Kind::Let(_, _, case) = p.terms.kind(*body) else {
-                panic!("a let, found {:?}", p.terms.kind(*body));
-            };
-            let Kind::Case { arms, .. } = p.terms.kind(*case) else {
-                panic!("a case, found {:?}", p.terms.kind(*case));
-            };
-            assert_eq!(
-                arms.iter().map(|(c, _, _)| *c).collect::<Vec<_>>(),
-                fixture.numbers::<u32>("constructors")
-            );
-            for (_, x, arm) in arms {
-                let Kind::Let(z, y, _) = p.terms.kind(*arm) else {
-                    panic!("an arm binds its binder, found {:?}", p.terms.kind(*arm));
-                };
-                assert_ne!(z, x);
-                assert_eq!(p.terms.kind(*y), &Kind::Var(*x));
-            }
-        },
-    );
-}
-
-#[test]
-fn a_match_on_a_constructor_set_cases_over_the_set() {
-    runtime::probes(
-        "a_match_on_a_constructor_set_cases_over_the_set",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap();
-            let (s, p) = (c.committed(), c.program());
-            let Kind::Let(_, _, case) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-                panic!("a let");
-            };
-            let Kind::Case { arms, .. } = p.terms.kind(*case) else {
-                panic!("a case");
-            };
-            assert_eq!(
-                arms.iter().map(|(c, _, _)| *c).collect::<Vec<_>>(),
-                fixture.numbers::<u32>("constructors")
-            );
-        },
-    );
-}
-
-#[test]
-fn an_or_pattern_shares_its_body() {
-    runtime::probes("an_or_pattern_shares_its_body", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Let(_, _, case) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a let");
-        };
-        let Kind::Case { arms, .. } = p.terms.kind(*case) else {
-            panic!("a case");
-        };
-        let bodies: Vec<(Var, Tm)> = arms
-            .iter()
-            .filter(|(c, _, _)| *c != fixture.number::<u32>("excluded_ctor"))
-            .map(|(_, _, t)| match p.terms.kind(*t) {
-                Kind::Let(v, _, b) => (*v, *b),
-                k => panic!("a let, found {k:?}"),
-            })
-            .collect();
-        assert_eq!(bodies[0], bodies[1]);
-    });
-}
-
-#[test]
-fn a_scalar_match_is_a_chain_without_case() {
-    runtime::probes("a_scalar_match_is_a_chain_without_case", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Let(_, _, chain) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a let");
-        };
-        let Kind::If(test, _, rest) = p.terms.kind(*chain) else {
-            panic!("an if, found {:?}", p.terms.kind(*chain));
-        };
-        assert!(matches!(p.terms.kind(*test), Kind::Prim(Prim::Eq, _)));
-        assert!(matches!(p.terms.kind(*rest), Kind::If(..)));
-    });
-}
-
-#[test]
-fn a_match_on_a_key_derefs_it() {
-    runtime::probes("a_match_on_a_key_derefs_it", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        assert_eq!(
-            deref_flags(&p.terms, body_of(s, p, fixture.text("body"))),
-            [fixture.number::<bool>("reference_deref")]
-        );
-        let c = program(fixture.text("text_2")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Let(_, scrutinee, _) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a let");
-        };
-        assert!(matches!(
-            p.terms.kind(*scrutinee),
-            Kind::Deref { reference, .. } if *reference == fixture.number::<bool>("key_deref")
-        ));
-    });
-}
-
 // Patterns and binder types
 
 // Exhaustiveness
 
 // Grouping and aggregates
 
-#[test]
-fn a_group_desugars_to_group_over_binder_records() {
-    runtime::probes("a_group_desugars_to_group_over_binder_records", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Let(_, value, body) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a let of the grouped value");
-        };
-        assert!(matches!(p.terms.kind(*value), Kind::Lam(..)));
-        let Kind::For(_, src, _) = p.terms.kind(*body) else {
-            panic!("a for");
-        };
-        let Kind::Group { source, .. } = p.terms.kind(*src) else {
-            panic!("a group, found {:?}", p.terms.kind(*src));
-        };
-        assert!(matches!(p.terms.kind(*source), Kind::For(..)));
-    });
-}
-
 /// The aggregates reachable from `t`, each with whether its source has the nonempty type.
-fn agg_sources(terms: &Terms, t: Tm) -> Vec<(crate::kernel::Agg, bool)> {
-    let mut out = Vec::new();
-    let mut stack = vec![t];
-    while let Some(t) = stack.pop() {
-        if let Kind::Agg { op, source, .. } = terms.kind(t) {
-            out.push((*op, matches!(terms.ty(*source), Ty::NonEmpty(_))));
-        }
-        stack.extend(terms.children(t));
-    }
-    out.sort_by_key(|(_, nonempty)| *nonempty);
-    out
-}
-
-#[test]
-fn an_aggregate_over_a_group_has_a_nonempty_source() {
-    runtime::probes(
-        "an_aggregate_over_a_group_has_a_nonempty_source",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap();
-            let (s, p) = (c.committed(), c.program());
-            let expected = fixture.aggregates("aggregates");
-            assert_eq!(
-                agg_sources(&p.terms, body_of(s, p, fixture.text("body"))),
-                expected
-            );
-            if fixture.number::<bool>("normalize") {
-                let n = crate::norm::program(&c).expect("normalises");
-                let (_, body) = n.functions()[s
-                    .functions
-                    .iter()
-                    .position(|f| f.name == fixture.text("body"))
-                    .unwrap()]
-                .clone()
-                .expect("a normal form");
-                assert_eq!(agg_sources(n.terms(), body), expected);
-            }
-        },
-    );
-}
-
-#[test]
-fn constructor_fields_pair_with_their_written_names() {
-    runtime::probes(
-        "constructor_fields_pair_with_their_written_names",
-        |fixture| {
-            let (_, a) =
-                adhoc(&[], fixture.text("text")).unwrap_or_else(|e| panic!("refused: {e:?}"));
-            let Kind::Ctor { fields, .. } = a.terms.kind(a.items[0]) else {
-                panic!("a constructor, found {:?}", a.terms.kind(a.items[0]));
-            };
-            let int = |name: &str| {
-                let (_, t) = fields.iter().find(|(f, _)| f == name).expect("the field");
-                match a.terms.kind(*t) {
-                    Kind::Const(Const::Int(n)) => *n,
-                    k => panic!("an integer, found {k:?}"),
-                }
-            };
-            assert_eq!(
-                fixture.number::<i128>("total"),
-                int(fixture.text("total_field"))
-            );
-            assert_eq!(
-                fixture.number::<i128>("qty"),
-                int(fixture.text("qty_field"))
-            );
-        },
-    );
-}
-
-#[test]
-fn an_aggregate_is_an_aggregate_node() {
-    runtime::probes("an_aggregate_is_an_aggregate_node", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Agg { source, .. } = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("an agg");
-        };
-        assert!(matches!(p.terms.kind(*source), Kind::For(..)));
-    });
-}
-
 // Ordering and limits
 
-#[test]
-fn top_is_a_set_at_any_depth() {
-    runtime::probes("top_is_a_set_at_any_depth", |fixture| {
-        let parsed = parse_schema(&source(fixture.text("text_3")), Options::default());
-        assert_eq!(
-            parsed
-                .diags
-                .iter()
-                .map(|d| d.message.as_str())
-                .collect::<Vec<_>>(),
-            fixture.text("parse_refusal").lines().collect::<Vec<_>>(),
-            "exact parser diagnostic set"
-        );
-        let c = program(fixture.text("text_4")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        assert!(matches!(
-            p.terms.kind(body_of(s, p, fixture.text("body"))),
-            Kind::Top { .. }
-        ));
-    });
-}
-
 // Recursion
-
-#[test]
-fn fix_is_a_kernel_fix() {
-    runtime::probes("fix_is_a_kernel_fix", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Fix(binds, _) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a fix");
-        };
-        assert_eq!(binds.len(), fixture.number::<usize>("binders"));
-    });
-}
 
 // Functions, generics and lambdas
 
@@ -867,132 +551,7 @@ fn fix_is_a_kernel_fix() {
 
 // Unary functions in the kernel
 
-#[test]
-fn a_function_is_one_lam_per_parameter() {
-    runtime::probes("a_function_is_one_lam_per_parameter", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let i = s
-            .functions
-            .iter()
-            .position(|f| f.name == fixture.text("function"))
-            .unwrap();
-        let Kind::Lam(_, inner) = p.terms.kind(p.functions[i].unwrap()) else {
-            panic!("a lam");
-        };
-        let Kind::Lam(_, body) = p.terms.kind(*inner) else {
-            panic!("a second lam, found {:?}", p.terms.kind(*inner));
-        };
-        assert!(matches!(p.terms.kind(*body), Kind::Prim(Prim::Add, _)));
-    });
-}
-
-#[test]
-fn a_view_is_a_lam_over_unit() {
-    runtime::probes("a_view_is_a_lam_over_unit", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let i = s
-            .functions
-            .iter()
-            .position(|f| f.name == fixture.text("function"))
-            .unwrap();
-        let Kind::Lam(x, _) = p.terms.kind(p.functions[i].unwrap()) else {
-            panic!("a lam");
-        };
-        assert_eq!(p.terms.var_info(*x).ty, Ty::Unit);
-    });
-}
-
-#[test]
-fn applying_a_function_value_nests_apps() {
-    runtime::probes("applying_a_function_value_nests_apps", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::App(inner, two) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("an app");
-        };
-        assert!(matches!(p.terms.kind(*two), Kind::Const(_)));
-        let Kind::App(g, _) = p.terms.kind(*inner) else {
-            panic!("a nested app, found {:?}", p.terms.kind(*inner));
-        };
-        assert!(matches!(p.terms.kind(*g), Kind::Var(_)));
-        let c = program(fixture.text("text_2")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::App(_, unit) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("an app");
-        };
-        assert_eq!(p.terms.ty(*unit), &Ty::Unit);
-    });
-}
-
-#[test]
-fn a_declared_call_keeps_its_arguments() {
-    runtime::probes("a_declared_call_keeps_its_arguments", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Call { args, .. } = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a call");
-        };
-        assert_eq!(args.len(), fixture.number::<usize>("arity"));
-    });
-}
-
-#[test]
-fn a_function_named_without_a_call_is_nested_lams_over_its_call() {
-    runtime::probes(
-        "a_function_named_without_a_call_is_nested_lams_over_its_call",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap();
-            let (s, p) = (c.committed(), c.program());
-            let Kind::Lam(_, inner) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-                panic!("a lam");
-            };
-            let Kind::Lam(_, call) = p.terms.kind(*inner) else {
-                panic!("a second lam");
-            };
-            assert!(
-                matches!(p.terms.kind(*call), Kind::Call { args, .. } if args.len() == fixture.number::<usize>("arity"))
-            );
-        },
-    );
-}
-
-#[test]
-fn a_lambda_of_several_parameters_is_nested_lams() {
-    runtime::probes("a_lambda_of_several_parameters_is_nested_lams", |fixture| {
-        let c = program(fixture.text("text")).unwrap();
-        let (s, p) = (c.committed(), c.program());
-        let Kind::Lam(_, inner) = p.terms.kind(body_of(s, p, fixture.text("body"))) else {
-            panic!("a lam");
-        };
-        assert!(matches!(p.terms.kind(*inner), Kind::Lam(..)));
-    });
-}
-
 // Group is never written
-
-#[test]
-fn text_literals_elaborate_to_nfc() {
-    runtime::probes("text_literals_elaborate_to_nfc", |fixture| {
-        let compiled = program(fixture.text("text")).expect("checks");
-        let (s, p) = (compiled.committed(), compiled.program());
-        assert_eq!(
-            p.terms.kind(body_of(s, p, fixture.text("body"))),
-            &Kind::Const(Const::Text(fixture.text("expected_text").to_string()))
-        );
-    });
-}
-
-fn index_path(s: &Schema, p: &Program, name: &str, i: usize) -> Vec<PathStep> {
-    let rel = RelId(
-        s.relations
-            .iter()
-            .position(|r| r.name == name)
-            .expect("bills") as u32,
-    );
-    p.index_fields[&(rel, i, 0)].path.clone()
-}
 
 #[test]
 fn an_index_scope_naming_every_constructor_reads_rows_of_the_whole_sum() {
@@ -1030,20 +589,6 @@ relation notes : Note
     };
     assert_eq!(Ok(()), declared(""));
     assert_eq!(Ok(()), declared(" in (Plain | Other)"));
-}
-
-#[test]
-fn an_index_field_through_a_value_level_constructor_names_its_path() {
-    runtime::probes(
-        "an_index_field_through_a_value_level_constructor_names_its_path",
-        |fixture| {
-            let c = program(fixture.text("text")).unwrap_or_else(|e| panic!("refused: {e:?}"));
-            let (s, p) = (c.committed(), c.program());
-            for (i, expected) in fixture.paths("paths").into_iter().enumerate() {
-                assert_eq!(expected, index_path(s, p, fixture.text("relation"), i));
-            }
-        },
-    );
 }
 
 #[test]

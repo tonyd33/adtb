@@ -1,0 +1,11 @@
+# Sum refuses a projection.
+schema use running
+  fn f () -> I64 = sum(o.total for o in orders)
+schema use running
+  fn f () -> I64 = sum(x.total for x in (from o in orders where o.qty > 1 select o))
+schema use running refused Invalid { detail: "`sum` ranges over rows, not over values a `select` may have merged; range over the rows and aggregate the field" }
+  fn f () -> I64 = sum(t for t in (from o in orders select o.total))
+schema use running
+  fn f (xs: Set I64) -> I64 = sum(x for x in xs)
+schema use running
+  fn f (u: User) -> I64 = sum(o.total for o in u.<orders.user)

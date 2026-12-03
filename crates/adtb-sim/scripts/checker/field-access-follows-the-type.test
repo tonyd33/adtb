@@ -1,0 +1,15 @@
+# Field access follows the type.
+schema use running
+  fn f (i: Identity) -> Key users = i.user
+schema use running
+  fn f (g: Identity.Google) -> Text = g.gid
+schema use running
+  fn f (o: Identity.OAuth) -> Key users = o.user
+schema use running refused Invalid { detail: "Identity.(Google | Apple) has no field `gid`" }
+  fn f (o: Identity.OAuth) -> Text = o.gid
+schema use running
+  fn f (r: { a: I64, b: Text }) -> Text = r.b
+schema use running refused Invalid { detail: "{ a: I64 } has no field `b`" }
+  fn f (r: { a: I64 }) -> Text = r.b
+schema use running refused Invalid { detail: "Identity has no field `gid`; only header fields are reached on the whole sum: match on the constructor" }
+  fn f (i: Identity) -> Text = i.gid

@@ -1,0 +1,36 @@
+# A nested pattern cases on the field.
+schema use running
+  fn f (s: Shipment) -> Text = match s
+             | Shipped { via: Courier c } -> c.name
+             | Shipped { via: Mail m }    -> m.tracking
+             | Pending                    -> "pending"
+probe kernel fn f
+----
+Lam(s0, Tm(0)): Shipment -> Text
+. Let(ξ1, Tm(0), Tm(1)): Text
+. . Var(s0): Shipment
+. . Case { scrutinee: Tm(0), arms: [(0, ξ2, Tm(1)), (1, ξ3, Tm(2))] }: Text
+. . . Var(ξ1): Shipment
+. . . Const(Text("pending")): Text
+. . . If(Tm(0), Tm(1), Tm(2)): Text
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ4, Tm(1)), (1, ξ5, Tm(2))] }: Bool
+. . . . . Field(Tm(0), "via"): Via
+. . . . . . Var(ξ3): Shipment.Shipped
+. . . . . Ctor { ctor: 1, fields: [] }: Bool
+. . . . . Ctor { ctor: 0, fields: [] }: Bool
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ6, Tm(1)), (1, ξ7, Tm(2))] }: Text
+. . . . . Field(Tm(0), "via"): Via
+. . . . . . Var(ξ3): Shipment.Shipped
+. . . . . Let(c8, Tm(0), Tm(1)): Text
+. . . . . . Var(ξ6): Via.Courier
+. . . . . . Field(Tm(0), "name"): Text
+. . . . . . . Var(c8): Via.Courier
+. . . . . Unreachable: Text
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ9, Tm(1)), (1, ξ10, Tm(2))] }: Text
+. . . . . Field(Tm(0), "via"): Via
+. . . . . . Var(ξ3): Shipment.Shipped
+. . . . . Unreachable: Text
+. . . . . Let(m11, Tm(0), Tm(1)): Text
+. . . . . . Var(ξ10): Via.Mail
+. . . . . . Field(Tm(0), "tracking"): Text
+. . . . . . . Var(m11): Via.Mail

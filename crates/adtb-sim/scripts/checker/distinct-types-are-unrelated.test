@@ -1,0 +1,14 @@
+# Distinct types are unrelated.
+schema use running refused Invalid { detail: "expected Text, found Email" }
+  type Email = new Text
+           fn f (e: Email) -> Text = e
+schema use running refused Invalid { detail: "expected I64, found I32" }
+  fn f (x: I32) -> I64 = x
+schema use running refused Invalid { detail: "expected { a: I64 }, found { a: I64, b: I64 }" }
+  fn f (x: { a: I64, b: I64 }) -> { a: I64 } = x
+schema use running refused Invalid { detail: "expected { k: Key identities }, found { k: Key identities.Google }" }
+  fn f (x: { k: Key identities.Google }) -> { k: Key identities } = x
+schema use running refused Invalid { detail: "expected Key posts, found Key users" }
+  fn f (x: Key users) -> Key posts = x
+schema use running refused Invalid { detail: "expected { id: Key users, name: Text }, found User" }
+  fn f (x: User) -> { id: Key users, name: Text } = x

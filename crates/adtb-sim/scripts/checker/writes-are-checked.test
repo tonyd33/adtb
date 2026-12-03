@@ -1,0 +1,6 @@
+# Writes are checked.
+schema use running
+probe type with u: Key users; g: Text
+  insert identities.Google { user: u, gid: g }
+----
+a write

@@ -1,0 +1,5 @@
+# Constraints are set queries.
+schema use running
+  constraint no_empty = from u in users where u.name == "" select u
+schema use running refused Invalid { detail: "a constraint is a query returning a set, here of type I64" }
+  constraint bad = count(u for u in users)

@@ -1,0 +1,7 @@
+# Wildcards do not match a sum.
+schema use running refused Invalid { detail: "`_` and a binder do not match a value of a sum; name the constructors of Identity" }
+  fn f (i: Identity) -> Text = match i | Google g -> g.gid | _ -> "other"
+schema use running refused Invalid { detail: "`_` and a binder do not match a value of a sum; name the constructors of Identity" }
+  fn f (i: Identity) -> Text = match i | x -> display_name(x)
+schema use running refused Invalid { detail: "`_` and a binder do not match a value of a sum; name the constructors of User" }
+  fn f (u: User) -> Text = match u | x -> x.name

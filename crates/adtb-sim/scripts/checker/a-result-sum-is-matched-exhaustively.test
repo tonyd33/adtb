@@ -1,0 +1,10 @@
+# A result sum is matched exhaustively.
+schema use running
+  fn rs () -> Set (A { n: I64 } | B { m: Text }) = [A { n: 1 }]
+           fn f () -> Set I64 = from r in rs() select match r | A a -> a.n | B b -> 0
+schema use running refused Invalid { detail: "match does not cover `B _`" }
+  fn rs () -> Set (A { n: I64 } | B { m: Text }) = [A { n: 1 }]
+           fn f () -> Set I64 = from r in rs() select match r | A a -> a.n
+schema use running refused Invalid { detail: "`A` is not among the constructors of (A { n: I64 } | B { m: Text } | C).(B | C)" }
+  fn rs () -> Set (A { n: I64 } | B { m: Text } | C) = [C]
+           fn f () -> Set Text = from r in rs().(B | C) select match r | B b -> b.m | C -> "c" | A _ -> "a"

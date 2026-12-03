@@ -1,0 +1,22 @@
+# Schemas the checker accepts and the engine refuses, its refusal naming no failure.
+schema use running
+  fn rs () -> Set (A { n: I64 } | B { m: Text } | C) = [C]
+           fn f () -> Set Text = from r in rs().(B | C) select match r | B b -> b.m | C -> "c"
+schema use running
+  fn rs () -> Set (A { n: I64 } | B { m: Text }) = [A { n: 1 }, B { m: "x" }]
+           fn f () -> Set (A { n: I64 } | B { m: Text }) = rs().A
+           fn g () -> Set I64 = from a in rs().A select a.n
+schema use running
+  fn f (i: Identity) -> Key users = match i | OAuth o -> o.user | EmailPass e -> e.user
+schema use running
+  fn f (i: Identity) -> Text = match i
+             | EmailPass e -> e.email
+             | OAuth o     -> display_name(o)
+schema use running
+  fn sign_ins () -> Set (Local { id: Key identities, email: Text }
+                                | Remote { id: Key identities, provider: Text }) =
+             from i in identities select match i
+               | EmailPass e -> Local  { id: key e, email: e.email }
+               | Google g    -> Remote { id: key g, provider: "google" }
+               | Apple a     -> Remote { id: key a, provider: "apple" }
+           fn remote () -> Set Text = from l in sign_ins().Remote select l.provider

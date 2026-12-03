@@ -1,0 +1,11 @@
+# Shared fields of a constructor set are reached.
+schema use running
+  type Shape = Circle { r: I64, name: Text } | Square { s: I64, name: Text } | Dot
+           fn f (x: Shape.(Circle | Square)) -> Text = x.name
+schema use running refused Invalid { detail: "Shape.(Circle | Square) has no field `r`" }
+  type Shape = Circle { r: I64, name: Text } | Square { s: I64, name: Text } | Dot
+           fn f (x: Shape.(Circle | Square)) -> I64 = x.r
+schema use running refused Invalid { detail: "Shape has no field `v`; only header fields are reached on the whole sum: match on the constructor" }
+  type Shape = Circle { v: I64 } | Square { v: Text }
+           fn f (x: Shape) -> I64 = match x | Circle c -> 1 | Square s -> 2
+           fn g (x: Shape.(Circle | Square)) -> I64 = x.v

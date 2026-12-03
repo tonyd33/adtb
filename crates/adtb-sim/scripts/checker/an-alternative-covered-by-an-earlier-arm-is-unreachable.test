@@ -1,0 +1,7 @@
+# An alternative covered by an earlier arm is unreachable.
+schema use running refused Invalid { detail: "this alternative is unreachable: the arms and alternatives before it cover every value it matches" }
+  fn f (i: Identity) -> I64 = match i | Google _ -> 1 | Google _ | Apple _ -> 2 | EmailPass _ -> 3
+schema use running
+  fn f (i: Identity) -> I64 = match i | Google g if g.gid == "x" -> 1 | Google _ | Apple _ -> 2 | EmailPass _ -> 3
+schema use running refused Invalid { detail: "this alternative is unreachable: the arms and alternatives before it cover every value it matches" }
+  fn f (c: Text) -> I64 = match c | "a" -> 1 | "b" | "a" -> 2 | _ -> 3

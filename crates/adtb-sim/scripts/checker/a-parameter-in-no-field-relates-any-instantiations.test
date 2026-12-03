@@ -1,0 +1,5 @@
+# A parameter in no field relates any instantiations.
+schema use running
+  type Phantom a = { id: Key phantoms }
+           relation phantoms : Phantom I64 key id generate sequence
+           fn f (x: Phantom I64) -> Phantom Text = x

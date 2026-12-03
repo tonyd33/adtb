@@ -1,0 +1,12 @@
+# Constructor fields pair with their written names.
+schema use running
+probe kernel
+  Order { qty: 2, total: 1, user: users.key(1), id: orders.key(1) }
+----
+Ctor { ctor: 0, fields: [("id", Tm(0)), ("qty", Tm(1)), ("total", Tm(2)), ("user", Tm(3))] }: Order
+. KeyOf(orders, Tm(0)): Key orders
+. . Const(Int(1)): I64
+. Const(Int(2)): I64
+. Const(Int(1)): I64
+. KeyOf(users, Tm(0)): Key users
+. . Const(Int(1)): I64

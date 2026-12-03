@@ -1,0 +1,9 @@
+# Collate takes a known versioned name.
+schema use running
+  fn f (t: Text) -> SortKey = collate(t, "de-u-ks-level2@cldr-49")
+schema use running refused Invalid { detail: "collation `de` names no version; write it as `name@version`" }
+  fn f (t: Text) -> SortKey = collate(t, "de")
+schema use running refused Invalid { detail: "collation `de@icu-1` names version `icu-1`; this database supports `cldr-49`" }
+  fn f (t: Text) -> SortKey = collate(t, "de@icu-1")
+schema use running refused Invalid { detail: "collation `de-u-zz-yes@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u-zz-yes@cldr-49")

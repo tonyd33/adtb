@@ -1,0 +1,5 @@
+# Named set patterns.
+schema use running refused Invalid { detail: "Identity.(Google | Apple) has no field `gid`" }
+  fn f (i: Identity) -> Text = match i | EmailPass e -> e.email | OAuth o -> o.gid
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (i: Identity) -> Text = match i | OAuth o -> display_name(o) | Google g -> g.gid | EmailPass e -> e.email

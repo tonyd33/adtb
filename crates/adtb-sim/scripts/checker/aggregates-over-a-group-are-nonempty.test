@@ -1,0 +1,17 @@
+# Aggregates over a group are nonempty.
+schema use running
+  fn f () -> Set ({ user: Key users, top: I64 }) =
+             from o in orders group o by o.user into g
+             select { user: g.key, top: max(x.total for x in g) }
+schema use running
+  fn f () -> Set ({ name: Text, top: Option I64 }) = from u in users
+             select { name: u.name,
+                      top: max(o.total for o in orders where o.user == key u) }
+schema use running refused Invalid { detail: "expected I64, found Option I64" }
+  fn f () -> Set ({ user: Key users, top: I64 }) =
+             from o in orders group o by o.user into g
+             select { user: g.key, top: max(x.total for x in g where x.qty > 1) }
+schema use running
+  fn f () -> Set (Option F64) = from o in orders group o by o.user into g select avg(f64(x.total) for x in g where x.qty > 1)
+schema use running
+  fn f () -> Set F64 = from o in orders group o by o.user into g select avg(f64(x.total) for x in g)

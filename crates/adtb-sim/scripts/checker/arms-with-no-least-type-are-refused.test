@@ -1,0 +1,16 @@
+# Arms with no least type are refused.
+schema use running
+probe type with b: Bool
+  match b | true -> None | false -> None
+----
+Invalid { detail: "the type argument `a` of `Option` is not known here; give the expected type" }
+
+probe type with b: Bool
+  if b then None else 1
+----
+Invalid { detail: "the type argument `a` of `Option` is not known here; give the expected type" }
+
+probe type with b: Bool; t: Instant
+  if b then Draft else Pending
+----
+Invalid { detail: "the branches of `if` have no common type: Status.Draft and Shipment.Pending" }

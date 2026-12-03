@@ -1,0 +1,16 @@
+# Fractional literals.
+schema use running
+  fn f () -> Decimal 2 = 1.25
+schema use running
+  fn f () -> Decimal 3 = 1.25
+schema use running refused Invalid { detail: "a literal with 2 fractional digits does not check against Decimal 1" }
+  fn f () -> Decimal 1 = 1.25
+schema use running refused Invalid { detail: "a fractional literal does not check against I64" }
+  fn f () -> I64 = 1.5
+schema use running
+  fn f () -> F64 = 1.5
+schema use running
+probe type
+  1.25
+----
+Decimal 2

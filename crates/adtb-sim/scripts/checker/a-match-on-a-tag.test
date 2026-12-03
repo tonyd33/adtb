@@ -1,0 +1,5 @@
+# A match on a tag.
+schema use running
+  fn f (i: Identity) -> I64 = match tag(i) | EmailPass -> 1 | Google -> 2 | Apple -> 3
+schema use running refused Invalid { detail: "match does not cover `Apple`" }
+  fn f (i: Identity) -> I64 = match tag(i) | EmailPass -> 1 | Google -> 2

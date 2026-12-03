@@ -1,0 +1,11 @@
+# Constructor rows are subtypes of their sum.
+schema use running
+  fn f (g: Identity.Google) -> Identity = g
+schema use running
+  fn f (g: Identity.Google) -> Identity.OAuth = g
+schema use running
+  fn f (g: Identity.(Google | Apple)) -> Identity.OAuth = g
+schema use running refused Invalid { detail: "expected Identity.Google, found Identity" }
+  fn f (g: Identity) -> Identity.Google = g
+schema use running refused Invalid { detail: "expected Identity.Google, found Identity.(Google | Apple)" }
+  fn f (g: Identity.OAuth) -> Identity.Google = g

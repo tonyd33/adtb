@@ -1,0 +1,12 @@
+# A function named without a call is nested lams over its call.
+schema use running
+  fn add (a: I64, b: I64) -> I64 = a + b
+           fn h () -> I64 -> I64 -> I64 = add
+probe kernel fn h
+----
+Lam(ξ0, Tm(0)): () -> I64 -> I64 -> I64
+. Lam(a1, Tm(0)): I64 -> I64 -> I64
+. . Lam(b2, Tm(0)): I64 -> I64
+. . . Call { func: add, type_args: [], args: [Tm(0), Tm(1)] }: I64
+. . . . Var(a1): I64
+. . . . Var(b2): I64

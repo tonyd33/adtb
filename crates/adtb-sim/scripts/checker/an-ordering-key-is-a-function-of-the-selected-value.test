@@ -1,0 +1,13 @@
+# An ordering key is a function of the selected value.
+schema use running
+error Invalid { detail: "an ordering key reads only the selected value, or fields the selected value holds unchanged" }
+  from u in users, p in posts select p order by u.name
+probe type
+  from u in users select { n: u.name } order by u.name
+----
+Set { n: Text }
+
+error Invalid { detail: "an ordering key has an ordered type, found Status" }
+  from i in invoices select i order by i.status
+error Invalid { detail: "an ordering key has an ordered type, found { n: Text }" }
+  from u in users select { n: u.name } order by { n: u.name }

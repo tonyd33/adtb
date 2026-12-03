@@ -1,0 +1,7 @@
+# A constructor application gives every field.
+schema use running
+  fn f (u: Key users, k: Key identities) -> Identity.Google = Google { id: k, user: u, gid: "g" }
+schema use running refused Invalid { detail: "field `gid` of `Google` is missing" }
+  fn f (u: Key users, k: Key identities) -> Identity.Google = Google { id: k, user: u }
+schema use running refused Invalid { detail: "`Google` has no field `sub`" }
+  fn f (u: Key users, k: Key identities) -> Identity.Google = Google { id: k, user: u, gid: "g", sub: "s" }

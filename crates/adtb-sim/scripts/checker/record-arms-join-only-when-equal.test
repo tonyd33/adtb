@@ -1,0 +1,14 @@
+# Record arms join only when equal.
+schema use running
+probe type with i: Identity
+  match i
+             | Google g    -> { sub: g.gid, team: g.gid }
+             | Apple a     -> { sub: a.sub }
+             | EmailPass e -> { sub: e.email }
+----
+Invalid { detail: "the arms have no common type: field team missing" }
+
+probe type with i: Identity
+  match i | Google g -> { n: 1 } | Apple a -> { n: a.sub } | EmailPass e -> { n: 2 }
+----
+Invalid { detail: "the arms have no common type: { n: I64 } and { n: Text }" }

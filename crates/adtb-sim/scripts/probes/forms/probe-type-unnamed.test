@@ -1,0 +1,5 @@
+schema use running
+probe type with x
+  1
+----
+I64

@@ -1,0 +1,14 @@
+# Guarded arms count for nothing.
+schema use running
+  fn f (i: Identity) -> Text = match i
+             | Google g if g.gid == "corp" -> "staff"
+             | Google _                    -> "guest"
+             | EmailPass _                 -> "guest"
+             | Apple _                     -> "guest"
+schema use running refused Invalid { detail: "match does not cover `Google _`" }
+  fn f (i: Identity) -> Text = match i
+             | Google g if g.gid == "root" -> "staff"
+             | EmailPass _                 -> "guest"
+             | Apple _                     -> "guest"
+schema use running refused Invalid { detail: "a match on Text does not cover every value: literal patterns never cover a scalar, so end it with `_` or a binder" }
+  fn f (c: Text) -> I64 = match c | x if x == "a" -> 1

@@ -1,0 +1,16 @@
+# Backlinks are sets.
+schema use running
+  fn f () -> Set ({ name: Text, n: I64 }) = from u in users
+             select { name: u.name, n: count(i for i in u.<identities.user) }
+schema use running
+  fn f (u: User) -> Set Identity = u.<identities.user
+schema use running
+  fn f (u: Key users) -> Set Identity = u.<identities.user
+schema use running refused Invalid { detail: "expected Identity, found Set Identity" }
+  fn f (u: User) -> Identity = u.<identities.user
+schema use running
+  fn f (u: User) -> Set Session = u.<sessions.owner
+schema use running
+  fn f (u: User) -> Set (Identity.Google) = u.<identities.Google.user
+schema use running refused Invalid { detail: "`user` references rows of `users`" }
+  fn f (p: Post) -> Set Identity = p.<identities.user

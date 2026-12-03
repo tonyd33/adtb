@@ -1,0 +1,4 @@
+# A result sum selection has a row type.
+schema use running refused Invalid { detail: "A { n: I64 } | B { m: Text } has no field `n`" }
+  fn rs () -> Set (A { n: I64 } | B { m: Text }) = [A { n: 1 }, B { m: "x" }]
+           fn g () -> Set I64 = from a in rs().(A | B) select a.n

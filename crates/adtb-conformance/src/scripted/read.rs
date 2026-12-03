@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use adtb_script::blocks;
 
+use super::checked;
 use super::fault::{self, Edit, Fault};
 use super::{Class, Head, Knob, Step, shown};
 
@@ -41,7 +42,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 40] = [
+const DIRECTIVES: [(&str, Reader); 41] = [
     ("seed", |rest| Some(Head::Seed(rest.parse().ok()?))),
     ("use", |rest| valued(rest).map(Head::Use)),
     ("option", option),
@@ -51,6 +52,7 @@ const DIRECTIVES: [(&str, Reader); 40] = [
             refused: refused(rest)?,
         })
     }),
+    ("schema", schema),
     ("role", |rest| valued(rest).map(Head::Role)),
     ("drop", drop_role),
     ("log", |rest| rest.is_empty().then_some(Head::Log)),
@@ -153,6 +155,18 @@ fn migrate(rest: &str) -> Option<Head> {
             stored: false,
         },
     })
+}
+
+fn schema(rest: &str) -> Option<Head> {
+    let (rest, refused) = match rest.strip_prefix("refused ") {
+        Some(v) => ("", Some(v.to_owned())),
+        None => split(rest, " refused "),
+    };
+    let fixture = match rest {
+        "" => None,
+        rest => Some(named(rest.strip_prefix("use ")?)?),
+    };
+    Some(Head::Schema { fixture, refused })
 }
 
 fn drop_role(rest: &str) -> Option<Head> {
@@ -392,6 +406,7 @@ impl Head {
             | Head::ProbePlan
             | Head::ProbeChecks(_)
             | Head::ProbeLocks(_)
+            | Head::ProbeChecked(_)
             | Head::Probe(_)
             | Head::Call {
                 ordinal: Some(_),
@@ -469,34 +484,27 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
                 }
         ) || matches!(
             &head,
-            Head::Bundle { fixture: None, .. } | Head::Register { fixture: None, .. }
-        );
+            Head::Bundle { fixture: None, .. }
+                | Head::Register { fixture: None, .. }
+                | Head::Schema { fixture: None, .. }
+        ) || matches!(&head, Head::ProbeChecked(p) if checked::bodied(p));
         let free = matches!(
             head,
             Head::Call {
                 ordinal: Some(_),
                 ..
             } | Head::Migrate { at: Some(_), .. }
+                | Head::Schema {
+                    fixture: Some(_),
+                    ..
+                }
         );
         if !free && bodied == b.body().trim().is_empty() {
             let needs = if bodied { "a body" } else { "no body" };
             return Err(format!("{at}:{}: `{}` takes {needs}", b.line(), b.head()));
         }
         let line = b.line();
-        let mut body = b.body().to_owned();
-        if let Head::Bundle {
-            fixture: Some(name),
-            ..
-        }
-        | Head::Register {
-            fixture: Some(name),
-            ..
-        } = &head
-        {
-            let fixture = root.join("fixtures").join(format!("{name}.bundle"));
-            body = fs::read_to_string(&fixture)
-                .map_err(|e| format!("{at}:{line}: {}: {e}", shown(root, &fixture)))?;
-        }
+        let body = fixture_body(root, &head, b.body()).map_err(|e| format!("{at}:{line}: {e}"))?;
         if let Head::Use(name) = &head {
             if uses.contains(name) {
                 return Err(format!(
@@ -533,6 +541,30 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
         });
     }
     Ok(out)
+}
+
+/// Returns the body of a step of `head` written with `body`: a bundle's fixture in its place, or
+/// a schema's fixture before it.
+fn fixture_body(root: &Path, head: &Head, body: &str) -> Result<String, String> {
+    let read = |name: &str, extension: &str| {
+        let fixture = root.join("fixtures").join(format!("{name}.{extension}"));
+        fs::read_to_string(&fixture).map_err(|e| format!("{}: {e}", shown(root, &fixture)))
+    };
+    match head {
+        Head::Bundle {
+            fixture: Some(name),
+            ..
+        }
+        | Head::Register {
+            fixture: Some(name),
+            ..
+        } => read(name, "bundle"),
+        Head::Schema {
+            fixture: Some(name),
+            ..
+        } => Ok(read(name, "schema")? + body),
+        _ => Ok(body.to_owned()),
+    }
 }
 
 /// Returns the migrations of `body`, each starting at a `module` line.

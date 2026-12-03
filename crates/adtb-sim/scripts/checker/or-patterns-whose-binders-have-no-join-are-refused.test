@@ -1,0 +1,6 @@
+# Or patterns whose binders have no join are refused.
+schema use running refused Invalid { detail: "`v` has no common type across the alternatives: I64 and Text" }
+  type Mixed = A { v: I64 } | B { v: Text }
+           fn f (m: Mixed) -> I64 = match m | A { v } | B { v } -> 1
+schema use running refused Invalid { detail: "every alternative of an or-pattern binds the same names" }
+  fn f (i: Identity) -> Key users = match i | EmailPass e | Google g -> e.user | Apple a -> a.user

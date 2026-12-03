@@ -1,0 +1,47 @@
+# An index field through a value level constructor names its path.
+schema use running
+  type Bill = { id: Key bills, status: Status, ship: Shipment, note: Text }
+  relation bills : Bill
+    key id generate sequence
+    unique (status.Paid.at)
+    index (ship.Shipped.via.Mail.tracking)
+    index (status.Paid)
+    unique (lower(note))
+probe kernel index bills
+----
+index 0 field 0 path [Field("status"), Ctor(2), Field("at")]
+Lam(ξ0, Tm(0)): Bill -> Instant
+. Case { scrutinee: Tm(0), arms: [(0, ξ1, Tm(1)), (1, ξ2, Tm(2)), (2, ξ3, Tm(3))] }: Instant
+. . Field(Tm(0), "status"): Status
+. . . Var(ξ0): Bill
+. . Unreachable: Instant
+. . Unreachable: Instant
+. . Field(Tm(0), "at"): Instant
+. . . Var(ξ3): Status.Paid
+index 1 field 0 path [Field("ship"), Ctor(1), Field("via"), Ctor(1), Field("tracking")]
+Lam(ξ0, Tm(0)): Bill -> Text
+. Case { scrutinee: Tm(0), arms: [(0, ξ1, Tm(1)), (1, ξ2, Tm(2))] }: Text
+. . Field(Tm(0), "ship"): Shipment
+. . . Var(ξ0): Bill
+. . Unreachable: Text
+. . Case { scrutinee: Tm(0), arms: [(0, ξ3, Tm(1)), (1, ξ4, Tm(2))] }: Text
+. . . Field(Tm(0), "via"): Via
+. . . . Var(ξ2): Shipment.Shipped
+. . . Unreachable: Text
+. . . Field(Tm(0), "tracking"): Text
+. . . . Var(ξ4): Via.Mail
+index 2 field 0 path [Field("status"), Ctor(2)]
+Lam(ξ0, Tm(0)): Bill -> Status.Paid
+. Case { scrutinee: Tm(0), arms: [(0, ξ1, Tm(1)), (1, ξ2, Tm(2)), (2, ξ3, Tm(3))] }: Status.Paid
+. . Field(Tm(0), "status"): Status
+. . . Var(ξ0): Bill
+. . Unreachable: Status.Paid
+. . Unreachable: Status.Paid
+. . Var(ξ3): Status.Paid
+index 3 field 0 path []
+Lam(self0, Tm(0)): Bill -> Text
+. Let(note1, Tm(0), Tm(1)): Text
+. . Field(Tm(0), "note"): Text
+. . . Var(self0): Bill
+. . Prim(Lower, [Tm(0)]): Text
+. . . Var(note1): Text

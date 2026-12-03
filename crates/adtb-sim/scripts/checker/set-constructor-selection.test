@@ -1,0 +1,7 @@
+# Set constructor selection.
+schema use running
+  fn f () -> Set (Identity.OAuth) = (from i in identities select i).OAuth
+schema use running refused Invalid { detail: "`Apple` is not among the constructors of Identity.Google" }
+  fn f () -> Set Identity = (from i in identities.Google select i).Apple
+schema use running refused Invalid { detail: "`.C` selects constructors of a set; a single value is examined by `match`" }
+  fn f (i: Identity) -> Identity = i.Google

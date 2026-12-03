@@ -1,0 +1,18 @@
+# A backlink desugars to a filtered comprehension.
+schema use running
+  fn f (u: User) -> Set Session = u.<sessions.owner
+probe kernel fn f
+----
+Lam(u0, Tm(0)): User -> Set Session
+. For(ξ1, Tm(0), Tm(1)): Set Session
+. . Rel(sessions, None): Set Session
+. . If(Tm(0), Tm(1), Tm(2)): Set Session
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "owner"): Option (Key users)
+. . . . . Var(ξ1): Session
+. . . . Ctor { ctor: 1, fields: [("value", Tm(0))] }: Option (Key users)
+. . . . . Field(Tm(0), "id"): Key users
+. . . . . . Var(u0): User
+. . . Singleton(Tm(0)): Set Session
+. . . . Var(ξ1): Session
+. . . EmptySet: Set Session

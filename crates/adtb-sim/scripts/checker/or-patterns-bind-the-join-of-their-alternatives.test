@@ -1,0 +1,9 @@
+# Or patterns bind the join of their alternatives.
+schema use running
+  fn f (i: Identity) -> Key users = match i | Google g | Apple g -> g.user | EmailPass e -> e.user
+schema use running
+  fn f (i: Identity) -> Identity = match i | Google g | Apple g -> g | EmailPass e -> e
+schema use running refused Invalid { detail: "expected Identity.Google, found Identity.(Google | Apple)" }
+  fn f (i: Identity) -> Identity.Google = match i | Google g | Apple g -> g | EmailPass e -> e
+schema use running
+  fn f (s: Status, t: Instant) -> Instant = match s | Sent { at } | Paid { at } -> at | Draft -> t

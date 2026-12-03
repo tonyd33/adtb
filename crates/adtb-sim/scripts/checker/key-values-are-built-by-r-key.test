@@ -1,0 +1,13 @@
+# Key values are built by r key.
+schema use running
+  fn f () -> Key users = users.key(3)
+schema use running
+  fn f (a: Key users, b: Key users) -> Key follows = follows.key(src: a, dst: b)
+schema use running refused Invalid { detail: "`follows` has a composite key; name its fields: `follows.key(src: ..., dst: ...)`" }
+  fn f (a: Key users) -> Key follows = follows.key(a)
+schema use running refused Invalid { detail: "expected I64, found Text" }
+  fn f () -> Key users = users.key("x")
+schema use running
+  fn f (k: Key users) -> I64 = value(k)
+schema use running
+  fn f (k: Key follows) -> { dst: Key users, src: Key users } = value(k)

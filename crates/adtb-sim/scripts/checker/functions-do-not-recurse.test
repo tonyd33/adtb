@@ -1,0 +1,6 @@
+# Functions do not recurse.
+schema use running refused Invalid { detail: "function `f` calls itself; recursion is written with `fix`" }
+  fn f () -> I64 = g()
+  fn g () -> I64 = f()
+schema use running refused Invalid { detail: "function `f` calls itself; recursion is written with `fix`" }
+  fn f () -> I64 = f()

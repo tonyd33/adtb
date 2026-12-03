@@ -1,0 +1,11 @@
+# Partial constructor sets join to their union.
+schema use running
+probe type with i: Identity
+  from x in identities select match x | Google g -> key g | Apple a -> key a | EmailPass e -> key e
+----
+Set (Key identities)
+
+probe type
+  (from g in identities.Google select g) union (from a in identities.Apple select a)
+----
+Set Identity.(Google | Apple)

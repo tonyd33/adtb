@@ -1,0 +1,240 @@
+# An aggregate over a group has a nonempty source.
+schema use running
+  fn f () -> Set ({ a: I64, b: Option I64 }) =
+                 from o in orders group o by o.user into g
+                 select { a: min(x.total for x in g), b: min(x.total for x in g where x.qty > 1) }
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
+. Let(ξ1, Tm(0), Tm(1)): Set { a: I64, b: Option I64 }
+. . Lam(ξ2, Tm(0)): { o: Order } -> Order
+. . . Let(o3, Tm(0), Tm(1)): Order
+. . . . Field(Tm(0), "o"): Order
+. . . . . Var(ξ2): { o: Order }
+. . . . Var(o3): Order
+. . For(g4, Tm(0), Tm(1)): Set { a: I64, b: Option I64 }
+. . . Group { var: ξ5, source: Tm(0), by: Tm(1) }: Set { key: Key users, rows: Set { o: Order } }
+. . . . For(o6, Tm(0), Tm(1)): Set { o: Order }
+. . . . . Rel(orders, None): Set Order
+. . . . . Singleton(Tm(0)): Set { o: Order }
+. . . . . . Record([("o", Tm(0))]): { o: Order }
+. . . . . . . Var(o6): Order
+. . . . Let(o7, Tm(0), Tm(1)): Key users
+. . . . . Field(Tm(0), "o"): Order
+. . . . . . Var(ξ5): { o: Order }
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(o7): Order
+. . . Singleton(Tm(0)): Set { a: I64, b: Option I64 }
+. . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Option I64 }
+. . . . . Agg { op: Min, var: ξ8, source: Tm(0), body: Tm(1) }: I64
+. . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x10, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): NonEmpty Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . . . Singleton(Tm(0)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Var(x10): Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . Let(ξ11, Tm(0), Tm(1)): I64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x12, Tm(0), Tm(1)): I64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . Var(x12): Order
+. . . . . Agg { op: Min, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
+. . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x15, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): Set Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . If(Tm(0), Tm(1), Tm(2)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . . . . . . . . Field(Tm(0), "qty"): I64
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . Const(Int(1)): I64
+. . . . . . . . . Singleton(Tm(0)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . . EmptySet: Set { x: Order, ξ: { o: Order } }
+. . . . . . Let(ξ16, Tm(0), Tm(1)): I64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x17, Tm(0), Tm(1)): I64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . Var(x17): Order
+
+schema use running
+  fn f () -> Set ({ a: I64, b: Option I64 }) =
+                 from o in orders group o by o.user into g
+                 select { a: max(x.total for x in g), b: max(x.total for x in g where x.qty > 1) }
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set { a: I64, b: Option I64 }
+. Let(ξ1, Tm(0), Tm(1)): Set { a: I64, b: Option I64 }
+. . Lam(ξ2, Tm(0)): { o: Order } -> Order
+. . . Let(o3, Tm(0), Tm(1)): Order
+. . . . Field(Tm(0), "o"): Order
+. . . . . Var(ξ2): { o: Order }
+. . . . Var(o3): Order
+. . For(g4, Tm(0), Tm(1)): Set { a: I64, b: Option I64 }
+. . . Group { var: ξ5, source: Tm(0), by: Tm(1) }: Set { key: Key users, rows: Set { o: Order } }
+. . . . For(o6, Tm(0), Tm(1)): Set { o: Order }
+. . . . . Rel(orders, None): Set Order
+. . . . . Singleton(Tm(0)): Set { o: Order }
+. . . . . . Record([("o", Tm(0))]): { o: Order }
+. . . . . . . Var(o6): Order
+. . . . Let(o7, Tm(0), Tm(1)): Key users
+. . . . . Field(Tm(0), "o"): Order
+. . . . . . Var(ξ5): { o: Order }
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(o7): Order
+. . . Singleton(Tm(0)): Set { a: I64, b: Option I64 }
+. . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Option I64 }
+. . . . . Agg { op: Max, var: ξ8, source: Tm(0), body: Tm(1) }: I64
+. . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x10, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): NonEmpty Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . . . Singleton(Tm(0)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Var(x10): Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . Let(ξ11, Tm(0), Tm(1)): I64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x12, Tm(0), Tm(1)): I64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . Var(x12): Order
+. . . . . Agg { op: Max, var: ξ13, source: Tm(0), body: Tm(1) }: Option I64
+. . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x15, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): Set Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . If(Tm(0), Tm(1), Tm(2)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . . . . . . . . Field(Tm(0), "qty"): I64
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . Const(Int(1)): I64
+. . . . . . . . . Singleton(Tm(0)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . . EmptySet: Set { x: Order, ξ: { o: Order } }
+. . . . . . Let(ξ16, Tm(0), Tm(1)): I64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x17, Tm(0), Tm(1)): I64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . Var(x17): Order
+
+schema use running
+  fn f () -> Set ({ a: F64, b: Option F64 }) =
+                 from o in orders group o by o.user into g
+                 select { a: avg(f64(x.total) for x in g), b: avg(f64(x.total) for x in g where x.qty > 1) }
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set { a: F64, b: Option F64 }
+. Let(ξ1, Tm(0), Tm(1)): Set { a: F64, b: Option F64 }
+. . Lam(ξ2, Tm(0)): { o: Order } -> Order
+. . . Let(o3, Tm(0), Tm(1)): Order
+. . . . Field(Tm(0), "o"): Order
+. . . . . Var(ξ2): { o: Order }
+. . . . Var(o3): Order
+. . For(g4, Tm(0), Tm(1)): Set { a: F64, b: Option F64 }
+. . . Group { var: ξ5, source: Tm(0), by: Tm(1) }: Set { key: Key users, rows: Set { o: Order } }
+. . . . For(o6, Tm(0), Tm(1)): Set { o: Order }
+. . . . . Rel(orders, None): Set Order
+. . . . . Singleton(Tm(0)): Set { o: Order }
+. . . . . . Record([("o", Tm(0))]): { o: Order }
+. . . . . . . Var(o6): Order
+. . . . Let(o7, Tm(0), Tm(1)): Key users
+. . . . . Field(Tm(0), "o"): Order
+. . . . . . Var(ξ5): { o: Order }
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(o7): Order
+. . . Singleton(Tm(0)): Set { a: F64, b: Option F64 }
+. . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: F64, b: Option F64 }
+. . . . . Agg { op: Avg, var: ξ8, source: Tm(0), body: Tm(1) }: F64
+. . . . . . For(ξ9, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x10, Tm(0), Tm(1)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): NonEmpty Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . . . Singleton(Tm(0)): NonEmpty { x: Order, ξ: { o: Order } }
+. . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Var(x10): Order
+. . . . . . . . . . Var(ξ9): { o: Order }
+. . . . . . Let(ξ11, Tm(0), Tm(1)): F64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x12, Tm(0), Tm(1)): F64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ8): { x: Order, ξ: { o: Order } }
+. . . . . . . . Prim(Convert { checked: false }, [Tm(0)]): F64
+. . . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . . Var(x12): Order
+. . . . . Agg { op: Avg, var: ξ13, source: Tm(0), body: Tm(1) }: Option F64
+. . . . . . For(ξ14, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . Field(Tm(0), "rows"): NonEmpty { o: Order }
+. . . . . . . . Var(g4): { key: Key users, rows: Set { o: Order } }
+. . . . . . . For(x15, Tm(0), Tm(1)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . Singleton(Tm(0)): Set Order
+. . . . . . . . . App(Tm(0), Tm(1)): Order
+. . . . . . . . . . Var(ξ1): { o: Order } -> Order
+. . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . If(Tm(0), Tm(1), Tm(2)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . . . . . . . . Field(Tm(0), "qty"): I64
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . Const(Int(1)): I64
+. . . . . . . . . Singleton(Tm(0)): Set { x: Order, ξ: { o: Order } }
+. . . . . . . . . . Record([("x", Tm(0)), ("ξ", Tm(1))]): { x: Order, ξ: { o: Order } }
+. . . . . . . . . . . Var(x15): Order
+. . . . . . . . . . . Var(ξ14): { o: Order }
+. . . . . . . . . EmptySet: Set { x: Order, ξ: { o: Order } }
+. . . . . . Let(ξ16, Tm(0), Tm(1)): F64
+. . . . . . . Field(Tm(0), "ξ"): { o: Order }
+. . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . Let(x17, Tm(0), Tm(1)): F64
+. . . . . . . . Field(Tm(0), "x"): Order
+. . . . . . . . . Var(ξ13): { x: Order, ξ: { o: Order } }
+. . . . . . . . Prim(Convert { checked: false }, [Tm(0)]): F64
+. . . . . . . . . Field(Tm(0), "total"): I64
+. . . . . . . . . . Var(x17): Order
+
+schema use running
+  fn f () -> Option I64 = min(o.total for o in orders)
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Option I64
+. Agg { op: Min, var: o1, source: Tm(0), body: Tm(1) }: Option I64
+. . Rel(orders, None): Set Order
+. . Field(Tm(0), "total"): I64
+. . . Var(o1): Order

@@ -1,0 +1,36 @@
+# Fix is a kernel fix.
+schema use running
+  fn f (me: Key users) -> Set (Key users) =
+             fix reach = (from f in follows where f.src == me select f.dst)
+                       union (from r in reach, f in follows where f.src == r select f.dst)
+             in reach
+probe kernel fn f
+----
+Lam(me0, Tm(0)): (Key users) -> Set (Key users)
+. Fix([(reach1, Tm(0))], Tm(1)): Set (Key users)
+. . Union(Tm(0), Tm(1)): Set (Key users)
+. . . For(f2, Tm(0), Tm(1)): Set (Key users)
+. . . . Rel(follows, None): Set Follow
+. . . . If(Tm(0), Tm(1), Tm(2)): Set (Key users)
+. . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . . Field(Tm(0), "src"): Key users
+. . . . . . . Var(f2): Follow
+. . . . . . Var(me0): Key users
+. . . . . Singleton(Tm(0)): Set (Key users)
+. . . . . . Field(Tm(0), "dst"): Key users
+. . . . . . . Var(f2): Follow
+. . . . . EmptySet: Set (Key users)
+. . . For(r3, Tm(0), Tm(1)): Set (Key users)
+. . . . Var(reach1): Set (Key users)
+. . . . For(f4, Tm(0), Tm(1)): Set (Key users)
+. . . . . Rel(follows, None): Set Follow
+. . . . . If(Tm(0), Tm(1), Tm(2)): Set (Key users)
+. . . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . . . Field(Tm(0), "src"): Key users
+. . . . . . . . Var(f4): Follow
+. . . . . . . Var(r3): Key users
+. . . . . . Singleton(Tm(0)): Set (Key users)
+. . . . . . . Field(Tm(0), "dst"): Key users
+. . . . . . . . Var(f4): Follow
+. . . . . . EmptySet: Set (Key users)
+. . Var(reach1): Set (Key users)

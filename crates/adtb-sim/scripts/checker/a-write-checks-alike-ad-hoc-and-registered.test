@@ -1,0 +1,29 @@
+# A write checks alike ad hoc and registered.
+schema use running
+  type Customer = { id: Key customers, name: Text }
+  relation customers : Customer key id generate sequence computed loud: Text = self.name ++ "!"
+  fn all_customers () -> Set Customer = from c in customers select c
+probe type
+  delete c in all_customers() where c.loud == "x!"
+----
+a write
+
+register c1-1.0 pins 1 edition "2026-10"
+  import auth
+  txn t () -> () = transact delete c in all_customers() where c.loud == "x!"
+probe type
+  update c in all_customers() where c.loud == "x!" set Customer { c with name: "y" }
+----
+a write
+
+register c2-1.0 pins 1 edition "2026-10"
+  import auth
+  txn t () -> () = transact update c in all_customers() where c.loud == "x!" set Customer { c with name: "y" }
+probe type
+  delete c in all_customers() where (match c | Customer x -> x.loud) == "x!"
+----
+a write
+
+register c3-1.0 pins 1 edition "2026-10"
+  import auth
+  txn t () -> () = transact delete c in all_customers() where (match c | Customer x -> x.loud) == "x!"

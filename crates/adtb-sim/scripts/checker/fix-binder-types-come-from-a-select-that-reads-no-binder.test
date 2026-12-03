@@ -1,0 +1,19 @@
+# Fix binder types come from a select that reads no binder.
+schema use running
+probe type
+  fix x = from r in x, f in follows where f.src == r select f.dst in x
+----
+Set (Key users)
+
+schema use running
+  fn f () -> Set (Key users) =
+             fix a = from x in b, f in follows where f.src == x select f.dst,
+                 b = from y in a select y
+             in b
+schema use running
+  fn f () -> Set (Key users) =
+             fix a = (from x in a, f in follows where f.src == x select f.dst)
+                   union [users.key(1)]
+             in a
+schema use running refused Invalid { detail: "the type of `a` is not known: give it a `union` operand whose `select` does not read the `fix` binders" }
+  fn f () -> Set (Key users) = fix a = from x in a, f in follows where f.src == x select x in a

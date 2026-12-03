@@ -1,0 +1,5 @@
+# A bare constructor is nullary.
+schema use running refused Invalid { detail: "`Google` has fields; match any of its values with `Google _`" }
+  fn f (i: Identity) -> I64 = match i | Google -> 1 | EmailPass _ -> 2 | Apple _ -> 3
+schema use running
+  fn f (s: Status) -> I64 = match s | Draft -> 1 | Sent _ -> 2 | Paid p -> 3

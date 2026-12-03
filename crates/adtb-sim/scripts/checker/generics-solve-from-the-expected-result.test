@@ -1,0 +1,7 @@
+# Generics solve from the expected result.
+schema use running
+  fn none [a] () -> Option a = None
+           fn h () -> Option I64 = none()
+schema use running refused Invalid { detail: "the type argument `a` of `none` is not known here" }
+  fn none [a] () -> Option a = None
+           fn h () -> I64 = count(x for x in [none()])

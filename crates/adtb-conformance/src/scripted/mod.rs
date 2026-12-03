@@ -22,6 +22,12 @@
 //! - `migrate stored`: as `migrate`, the open applying the body's migrations as a restore
 //!   replays a dump's log, as stored text, never judged as new text.
 //! - `reopen [refused VALUE]`: the file reopened with the same log.
+//! - `schema [use NAME] [refused VALUE]`: a new file opened with the schema the body's module
+//!   files declare, after the text of `fixtures/NAME.schema` with `use NAME`, each module file
+//!   one migration of the log as a conformance script's `schema` makes it; every later open
+//!   opens that file. VALUE is the open refusal in textual syntax, or `Invalid { detail: D }` for
+//!   a schema that does not parse or check, D a text of its messages one per line, and then no
+//!   file is opened.
 //! - `log`: the body's migrations appended to the log the next open applies.
 //! - `bundle HEADER [use NAME] [refused VALUE]`: the bundle file of `HEADER` and the body, or
 //!   of `fixtures/NAME.bundle`, registered at the next open; with no HEADER the file
@@ -172,6 +178,19 @@
 //!   catalog stores them. A heap id counts from 0 at one past the highest id a structure of a
 //!   relation the engine declares holds, its history included, and is negative below it; the
 //!   heaps of those relations show `heap` alone.
+//! - `probe type [with NAME: TYPE; ...]`: the body, ad hoc text, checked against the schema of
+//!   the open database, each NAME a parameter of type TYPE; the rows are the type of each of its
+//!   items as a signature writes it, or one row `Invalid { detail: D }` when it does not parse or
+//!   check, D a text of its messages one per line.
+//! - `probe kernel [with NAME: TYPE; ...]`, `probe kernel fn NAME`, `probe kernel index NAME`:
+//!   the rows are the kernel term of each item of the body checked as `probe type` checks it, of
+//!   function NAME, or, for each index field of relation NAME, a row `index I field J path P`,
+//!   then the term of its value. A term is one row per node in preorder, each `. ` once per depth
+//!   below the root, then the node's kind as its debug form without the site of a call, each
+//!   child as `Tm(I)` for the Ith node one deeper below it, each variable as its name and the
+//!   order of its first occurrence in the term, each relation and function by its name; then `: `
+//!   and the node's type as a signature writes it, `NonEmpty` in place of `Set` for a nonempty
+//!   set.
 //! - `probe locks NAME`: the rows are the read locks transaction NAME holds, sorted, each `tuple
 //!   REL.CTOR`, `page REL.CTOR`, `heap REL.CTOR` or `scan REL.CTOR` for a lock on a version, a
 //!   page or the whole of the heap of CTOR, or `range REL CLAUSE over CTOR | ...` or `index REL
@@ -214,6 +233,7 @@
 //! directories.
 //!
 
+mod checked;
 mod clock;
 mod fault;
 mod pages;
@@ -263,6 +283,10 @@ enum Head {
         stored: bool,
     },
     Reopen {
+        refused: Option<String>,
+    },
+    Schema {
+        fixture: Option<String>,
         refused: Option<String>,
     },
     Role(String),
@@ -321,6 +345,7 @@ enum Head {
     ProbePlan,
     ProbeChecks(String),
     ProbeLocks(String),
+    ProbeChecked(checked::Checked),
     Error(String),
     Adhoc(String),
     Failed(String),

@@ -1,0 +1,20 @@
+# Applying a function value nests apps.
+schema use running
+  fn ap (g: I64 -> I64 -> I64) -> I64 = g(1, 2)
+probe kernel fn ap
+----
+Lam(g0, Tm(0)): (I64 -> I64 -> I64) -> I64
+. App(Tm(0), Tm(1)): I64
+. . App(Tm(0), Tm(1)): I64 -> I64
+. . . Var(g0): I64 -> I64 -> I64
+. . . Const(Int(1)): I64
+. . Const(Int(2)): I64
+
+schema use running
+  fn ap (g: () -> I64) -> I64 = g()
+probe kernel fn ap
+----
+Lam(g0, Tm(0)): (() -> I64) -> I64
+. App(Tm(0), Tm(1)): I64
+. . Var(g0): () -> I64
+. . Record([]): ()

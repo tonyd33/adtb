@@ -1,0 +1,18 @@
+# Sum ranges over a set literal and a view of rows.
+schema use running
+  fn f () -> I64 = sum(x for x in [1, 2, 2, 3])
+schema use running
+probe type
+  sum(x for x in [1, 2, 2, 3])
+----
+I64
+
+schema use running
+  fn big () -> Set Order = from o in orders where o.total >= 100 select o
+  fn f () -> I64 = sum(x.total for x in big())
+schema use running
+  fn big () -> Set Order = from o in orders where o.total >= 100 select o
+probe type
+  sum(x.total for x in big())
+----
+I64

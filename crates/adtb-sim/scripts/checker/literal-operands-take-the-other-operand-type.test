@@ -1,0 +1,11 @@
+# Literal operands take the other operand type.
+schema use running
+  fn f () -> Set I32 = from s in sales select s.qty + 1
+schema use running
+  fn f () -> Set Bool = from s in sales select s.qty > 1
+schema use running
+  fn f (d: Decimal 2) -> Decimal 2 = d + 1.5
+schema use running
+  fn f (d: Decimal 2) -> Decimal 3 = d + 1.125
+schema use running refused Invalid { detail: "a fractional literal does not check against I32" }
+  fn f () -> Set I32 = from s in sales select s.qty + 1.5

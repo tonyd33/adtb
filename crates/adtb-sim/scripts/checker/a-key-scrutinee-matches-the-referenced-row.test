@@ -1,0 +1,14 @@
+# A key scrutinee matches the referenced row.
+schema use running
+  fn f () -> Set Text = from r in resets select match r.identity | EmailPass e -> e.email
+schema use running
+  fn f (k: Key identities) -> Key identities = match k | Google g -> key g | EmailPass e -> key e | Apple a -> key a
+schema use running refused Invalid { detail: "match does not cover `Apple _`" }
+  fn f (k: Key identities) -> Text = match k | Google g -> g.gid | EmailPass e -> e.email
+schema use running refused Invalid { detail: "a match on a key matches the referenced row by its constructor; `_` and a binder are not patterns for a key" }
+  fn f () -> Set Text = from r in resets select match r.identity | e -> e.email
+schema use running
+error Invalid { detail: "a match on a key matches the referenced row by its constructor; `_` and a binder are not patterns for a key" }
+  from r in resets select match r.identity | _ -> "x"
+schema use running
+  fn f (r: Reset) -> Key identities.EmailPass = match r.identity | EmailPass e -> key e

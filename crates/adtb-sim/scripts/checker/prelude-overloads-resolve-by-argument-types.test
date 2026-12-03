@@ -1,0 +1,37 @@
+# Prelude overloads resolve by argument types.
+schema use running
+  fn f (x: I32) -> I32 = abs(x)
+schema use running
+  fn f (x: Decimal 2) -> Decimal 2 = abs(x)
+schema use running refused Invalid { detail: "`abs` does not take Text" }
+  fn f (x: Text) -> Text = abs(x)
+schema use running
+  fn f (x: Decimal 2) -> I64 = i64(x, HalfEven)
+schema use running refused Invalid { detail: "`i64` of Decimal 2 takes a rounding: `i64(x, HalfEven)`" }
+  fn f (x: Decimal 2) -> I64 = i64(x)
+schema use running
+  fn f (x: I32) -> I64 = i64(x)
+schema use running
+  fn f (x: I64) -> Option I32 = checked_i32(x)
+schema use running
+  fn f (x: I64) -> Text = text(x)
+schema use running
+  fn f (x: Instant) -> Text = text(x)
+schema use running
+  fn f (a: I64, b: I64) -> Option I64 = checked_div(a, b)
+schema use running
+  fn f (a: I64) -> Option I64 = checked_add(a, 1)
+schema use running
+  fn f (a: Decimal 2, b: Decimal 2) -> Decimal 4 = div(a, b, 4, HalfEven)
+schema use running
+  fn f (s: Span Instant, t: Instant) -> Bool = covers(s, t)
+schema use running
+  fn f (s: Span Instant, t: Span Instant) -> Bool = covers(s, t)
+schema use running
+  fn f (s: Span Instant, t: Span Instant) -> Bool = overlaps(s, t)
+schema use running
+  fn f (d: Date) -> Option Date = add_period(d, months(1), Reject)
+schema use running
+  fn f (d: Date) -> Date = add_period(d, months(1), Clamp)
+schema use running
+  fn f (t: Text) -> Option I64 = I64.parse(t)

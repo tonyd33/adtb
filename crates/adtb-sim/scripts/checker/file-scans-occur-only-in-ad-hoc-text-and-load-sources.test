@@ -1,0 +1,9 @@
+# File scans occur only in ad hoc text and load sources.
+schema use running refused Invalid { detail: "`read_csv` reads files only in ad hoc text and in the source query of an insert" }
+  fn from_file () -> Set User = read_csv("u.csv", User)
+schema use running refused Invalid { detail: "`read_csv` reads files only in ad hoc text and in the source query of an insert" }
+  constraint bad = from u in read_csv("u.csv", User) select u
+schema use running
+register c1-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `from_file`: `read_csv` reads files only in ad hoc text and in the source query of an insert" }
+  import auth
+  query from_file () -> Set User = read_csv("u.csv", User)

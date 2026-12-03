@@ -1,0 +1,7 @@
+# Text patterns compare in nfc.
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (t: Text) -> I64 = match t | "café" -> 1 | "café" -> 2 | _ -> 0
+schema use running refused Invalid { detail: "this arm is unreachable: the arms before it cover every value it matches" }
+  fn f (t: Text) -> I64 = match t | "cafe\u{301}" -> 1 | "café" -> 2 | _ -> 0
+schema use running
+  fn f (t: Text) -> I64 = match t | "café" -> 1 | "cafe" -> 2 | _ -> 0

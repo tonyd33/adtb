@@ -1,0 +1,20 @@
+# A comprehension is nested for if singleton.
+schema use running
+  fn f () -> Set Text = from u in users, i in identities where i.user == key u select u.name
+probe kernel fn f
+----
+Lam(ξ0, Tm(0)): () -> Set Text
+. For(u1, Tm(0), Tm(1)): Set Text
+. . Rel(users, None): Set User
+. . For(i2, Tm(0), Tm(1)): Set Text
+. . . Rel(identities, None): Set Identity
+. . . If(Tm(0), Tm(1), Tm(2)): Set Text
+. . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(i2): Identity
+. . . . . Key(Tm(0)): Key users
+. . . . . . Var(u1): User
+. . . . Singleton(Tm(0)): Set Text
+. . . . . Field(Tm(0), "name"): Text
+. . . . . . Var(u1): User
+. . . . EmptySet: Set Text
