@@ -131,14 +131,14 @@ impl Inverting<'_> {
         let refs = check::schema_refs(&schema);
         let mut seen = BTreeSet::new();
         for a in clauses {
-            if !seen.insert(a.target.name.text.clone()) {
-                continue;
-            }
             let m = self.module_of(&a.target);
             for kind in ["fn", "constraint"] {
                 let Some(i) = before.find(kind, &m, &a.target.name.text) else {
                     continue;
                 };
+                if !seen.insert(self.before_m().decls[i].item) {
+                    continue;
+                }
                 let Some(d) = before.parsed(i) else { continue };
                 let h = header(&m).len();
                 let mut ranges = Vec::new();
@@ -800,7 +800,9 @@ fn fixed_text(at: &Inverting, v: &Fixed) -> R<Term> {
         out.push(" {");
         for (k, (_, name, x)) in fs.iter().enumerate() {
             let sep = if k > 0 { "," } else { "" };
-            out.push(format!("{sep} {}: ", at.text(*name)));
+            out.push(format!("{sep} "));
+            out.append(at.op_text(name.range())?);
+            out.push(": ");
             out.append(fixed_text(at, x)?);
         }
         out.push(" }");

@@ -1,0 +1,55 @@
+# A revert of a merge whose arms go to functions of one name in two modules puts back the arms of
+# each over the merged constructors, as an open replays the log too.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add module other
+  add type K = A | B
+  add type T { id: Key ts } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  define fn f (t: T) -> I64 = match t | A a -> 1 | B b -> 2 | C c -> 3
+  module other
+  define fn f (t: app::T) -> I64 = match t | A a -> 10 | B b -> 20 | C c -> 30
+
+run
+  insert ts.A { x: 1 }
+  insert ts.B { x: 2 }
+  insert ts.C { y: 3 }
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+    arm f: M m -> 7
+    arm other::f: M m -> 70
+
+query rowsort
+  from t in ts select { a: app::f(t), o: other::f(t) }
+----
+{ a: 3, o: 30 }
+{ a: 7, o: 70 }
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from t in ts select { a: app::f(t), o: other::f(t) }
+----
+{ a: 1, o: 10 }
+{ a: 2, o: 20 }
+{ a: 3, o: 30 }
+
+reopen
+
+query rowsort
+  from t in ts select { a: app::f(t), o: other::f(t) }
+----
+{ a: 1, o: 10 }
+{ a: 2, o: 20 }
+{ a: 3, o: 30 }

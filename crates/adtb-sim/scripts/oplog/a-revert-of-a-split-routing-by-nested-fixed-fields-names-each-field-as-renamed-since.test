@@ -1,0 +1,59 @@
+# A revert of a split whose routing fixes fields nested in a field's value, inside a prelude
+# constructor and a user one, names each user field it fixes by the name a later migration gave
+# it, and the prelude's by the name it was written with, as an open replays the log too.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type V = K { b: Bool } | L
+  add type W = M { u: V } | N
+  add type T { id: Key ts } = A { x: Text, w: Option W } | Z { x: Text }
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { x: "a", w: Some { value: M { u: K { b: true } } } }
+  insert ts.A { x: "b", w: Some { value: M { u: K { b: false } } } }
+  insert ts.A { x: "c", w: Some { value: M { u: L } } }
+  insert ts.A { x: "d", w: Some { value: N } }
+  insert ts.A { x: "e", w: None }
+
+migrate
+  module ts
+  split constructor T.A into P { x: Text } | Q { x: Text } | R { x: Text } | S { x: Text } | U { x: Text }
+    by match
+      | A { x, w: Some { value: M { u: K { b: true } } } } -> Q { x: x }
+      | A { x, w: Some { value: M { u: K { b: false } } } } -> R { x: x }
+      | A { x, w: Some { value: M { u: L } } } -> U { x: x }
+      | A { x, w: Some { value: N } } -> S { x: x }
+      | A { x, w: None } -> P { x: x }
+
+migrate
+  module ts
+  rename field W.M.u to v
+  rename field V.K.b to c
+
+migrate
+  module ts
+  revert 0002
+
+query rowsort
+  from t in ts.A select { x: t.x, w: t.w }
+----
+{ w: None, x: "e" }
+{ w: Some { value: M { v: K { c: False } } }, x: "b" }
+{ w: Some { value: M { v: K { c: True } } }, x: "a" }
+{ w: Some { value: M { v: L } }, x: "c" }
+{ w: Some { value: N }, x: "d" }
+
+reopen
+
+query rowsort
+  from t in ts.A select { x: t.x, w: t.w }
+----
+{ w: None, x: "e" }
+{ w: Some { value: M { v: K { c: False } } }, x: "b" }
+{ w: Some { value: M { v: K { c: True } } }, x: "a" }
+{ w: Some { value: M { v: L } }, x: "c" }
+{ w: Some { value: N }, x: "d" }
