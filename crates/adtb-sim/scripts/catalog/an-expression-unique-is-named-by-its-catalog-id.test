@@ -1,0 +1,30 @@
+# A unique with an expression among its fields is named `m::r.unique#n`, n the id of its index in
+# the catalog, scoped to a constructor set or not.
+schema
+  module app
+  type Row { id: I64, slug: Text } = Zulu | Alpha | Middle
+  relation rows : Row key id index (slug) unique (scalar_len(slug)) in Alpha
+query
+  from r in catalog::relations, i in catalog::indexes
+    where r.name == "rows" and i.relation == r.id and i.clause == "unique (scalar_len ( slug )) in Alpha"
+    select i.id
+----
+indexes.key(1026)
+run
+  insert rows.Alpha { id: 1, slug: "ab" }
+error Violated { constraint: "app::rows.unique#1026", report: 2 rows, redacted: 0 }
+  insert rows.Alpha { id: 2, slug: "cd" }
+schema
+  module app
+  type Row = { id: I64, slug: Text, other: Text }
+  relation rows : Row key id index (other) unique (slug, scalar_len(other))
+query
+  from r in catalog::relations, i in catalog::indexes
+    where r.name == "rows" and i.relation == r.id and i.clause == "unique (slug, scalar_len ( other ))"
+    select i.id
+----
+indexes.key(1026)
+run
+  insert rows { id: 1, slug: "same", other: "ab" }
+error Violated { constraint: "app::rows.unique#1026", report: 2 rows, redacted: 0 }
+  insert rows { id: 2, slug: "same", other: "cd" }

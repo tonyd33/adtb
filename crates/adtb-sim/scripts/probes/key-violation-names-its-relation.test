@@ -1,5 +1,4 @@
-# The relation of a KeyViolation, as the reference names it in the write fixtures' cases: the
-# engine qualifies it with its module.
+# The relation of a KeyViolation, unqualified: the engine qualifies it with its module.
 schema
   module app
   type User = { id: Key users, name: Text }

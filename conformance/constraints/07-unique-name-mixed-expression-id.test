@@ -5,7 +5,7 @@ schema
   relation rows : Row key id index (other) unique (slug, scalar_len(other))
 run
   insert rows { id: 1, slug: "same", other: "ab" }
-error Violated { report: 2 rows }
+error Violated { constraint: "app::rows.unique#1026", report: 2 rows }
   insert rows { id: 2, slug: "same", other: "cd" }
 query rowsort
   from r in rows select r

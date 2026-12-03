@@ -1,4 +1,5 @@
-# The engine refuses a unique in a named set of its own relation as a declaration needing itself.
+# A unique in a named set of some constructors of its relation is named by the set written as its
+# constructors. The engine refuses the declaration as needing itself.
 schema
   module app
   type Row { id: I64, slug: Text } = Zulu | Alpha | Middle
@@ -6,6 +7,8 @@ schema
   set Selected of rows = Zulu | Alpha
 run
   insert rows.Zulu { id: 1, slug: "same" }
+error Violated { constraint: "app::rows.unique(slug) in (Alpha | Zulu)", report: 2 rows, redacted: 0 }
+  insert rows.Alpha { id: 2, slug: "same" }
 query
   from r in rows select r
 ----

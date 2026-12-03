@@ -44,6 +44,10 @@ query
 ----
 -1
 query
+  7 % -2
+----
+1
+query
   try (1 / 0)
 ----
 Err { error: DivisionByZero }

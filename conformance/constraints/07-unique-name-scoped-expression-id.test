@@ -5,7 +5,7 @@ schema
   relation rows : Row key id index (slug) unique (scalar_len(slug)) in Alpha
 run
   insert rows.Alpha { id: 1, slug: "ab" }
-error Violated { report: 2 rows }
+error Violated { constraint: "app::rows.unique#1026", report: 2 rows }
   insert rows.Alpha { id: 2, slug: "cd" }
 query rowsort
   from r in rows select r

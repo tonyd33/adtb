@@ -1,0 +1,4 @@
+scripts/probes/unique-in-a-named-set-of-every-constructor-of-its-relation.test:3: the open is refused: Invalid { detail: "the declaration needs itself through the declarations it names" }
+scripts/probes/unique-in-a-named-set-of-every-constructor-of-its-relation.test:8: no database is open: `migrate` or `reopen` first
+scripts/probes/unique-in-a-named-set-of-every-constructor-of-its-relation.test:10: no database is open: `migrate` or `reopen` first
+scripts/probes/unique-in-a-named-set-of-every-constructor-of-its-relation.test:12: no database is open: `migrate` or `reopen` first

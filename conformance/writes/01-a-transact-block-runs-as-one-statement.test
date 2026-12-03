@@ -1,5 +1,5 @@
-# The body of a registered transaction runs as one statement: the reference runs it as checked and
-# the engine as its normal form, and both leave one new user.
+# A transact block runs as one statement: the reference runs it as checked and the engine as its
+# normal form, and both leave one new user.
 schema
   module app
   
