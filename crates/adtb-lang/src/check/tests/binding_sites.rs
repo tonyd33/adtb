@@ -4,8 +4,8 @@ use crate::kernel::Search;
 
 const FS: &str = "fn fs () -> Set Follow = from f in follows where f.src != f.dst select f";
 
-/// Returns the checked bodies of schema text `extra`, which checking and normalising validate to
-/// bind each variable once.
+/// Returns the checked bodies of schema text `extra`, failing the test when it is refused or does
+/// not normalise.
 fn checked_once(extra: &str) -> Compiled {
     program(extra).unwrap_or_else(|e| panic!("{extra}\nrefused: {e:?}"))
 }

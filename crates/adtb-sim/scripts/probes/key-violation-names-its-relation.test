@@ -1,0 +1,20 @@
+# The relation of a KeyViolation, as the reference names it in the write fixtures' cases: the
+# engine qualifies it with its module.
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+run
+  insert users { id: users.key(1), name: "ann" }
+error KeyViolation { relation: "users", key: "users.key(1)" }
+  insert users { id: users.key(1), name: "ann" }
+error KeyViolation { relation: "users", key: "users.key(9)" }
+  (insert users { id: users.key(9), name: "a" }, insert users { id: users.key(9), name: "b" })
+error KeyViolation { relation: "users", key: "users.key(1)" }
+  (update u in users where key u == users.key(1) set User { u with name: "x" },
+   update u in users where key u == users.key(1) set User { u with name: "y" })
+error KeyViolation { relation: "users", key: "users.key(9)" }
+  (insert users { id: users.key(9), name: "a" },
+   insert users { id: users.key(9), name: "b" }
+   unless conflict on key
+   else update old set old)

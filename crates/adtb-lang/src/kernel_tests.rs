@@ -1475,7 +1475,16 @@ fn validate_accepts_a_min_over_a_nonempty_source_at_its_body_type_or_an_option_o
 #[test]
 fn validate_normal_refuses_each_term_the_normal_form_excludes() {
     let fx = Fixture::new();
-    let normal: [(&str, Build); 5] = [
+    let normal: [(&str, Build); 6] = [
+        ("`x` is bound by two terms", |_, terms| {
+            let x = terms.var("x", int());
+            let empty = terms.add(Kind::EmptySet, set(int()));
+            let read = terms.add(Kind::Var(x), int());
+            let body = terms.add(Kind::Singleton(read), set(int()));
+            let inner = terms.add(Kind::For(x, empty, body), set(int()));
+            let outer = terms.add(Kind::For(x, empty, inner), set(int()));
+            (outer, Vec::new(), inner)
+        }),
         ("a `Lam` remains", |_, terms| {
             let x = terms.var("x", int());
             let read = terms.add(Kind::Var(x), int());
@@ -1527,7 +1536,7 @@ fn validate_normal_refuses_each_term_the_normal_form_excludes() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(5, normal.len());
+    assert_eq!(6, normal.len());
 }
 
 #[test]

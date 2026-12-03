@@ -1,4 +1,5 @@
-# An update that changes nothing has an empty change set.
+# An update that changes nothing has an empty change set: a constraint on the rows it deletes
+# holds.
 schema
   module app
   
@@ -68,6 +69,7 @@ schema
   constraint frozen_notes = from n in deleted(notes) where n.body == "frozen" select n
   check name_short on users (scalar_len(name) < 20)
   check divides on raws (10 / n != 0)
+  constraint unchanged_identities = from i in deleted(identities) select i
 run
   insert users from [User { id: users.key(1), name: "ann" }, User { id: users.key(2), name: "bo" }, User { id: users.key(3), name: "cy" }, User { id: users.key(4), name: "dee" }]
   insert identities from [EmailPass { id: identities.key(uuid("00000000-0000-7000-8000-000000000001")), user: users.key(1), email: "ann@example.com", hash: bytes("h1") }, Google { id: identities.key(uuid("00000000-0000-7000-8000-000000000002")), user: users.key(1), gid: "g-ann" }, Google { id: identities.key(uuid("00000000-0000-7000-8000-000000000003")), user: users.key(2), gid: "g-bo" }, Google { id: identities.key(uuid("00000000-0000-7000-8000-000000000004")), user: users.key(1), gid: "s-bo" }, EmailPass { id: identities.key(uuid("00000000-0000-7000-8000-000000000005")), user: users.key(2), email: "Bo@Example.com", hash: bytes("h2") }]

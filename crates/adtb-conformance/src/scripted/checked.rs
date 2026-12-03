@@ -71,8 +71,7 @@ pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
     check_schema(built).map_err(|_| "the schema does not check".into())
 }
 
-/// Returns why compiled schema `c` does not normalise, if it does not. Normalising validates
-/// each body, each variable bound once among them.
+/// Returns why compiled schema `c` does not normalise, if it does not.
 pub(super) fn sound(c: &Compiled) -> Result<(), String> {
     norm::program(c)
         .map(drop)

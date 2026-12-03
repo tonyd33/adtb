@@ -70,9 +70,16 @@ fn check_program(s: Committed) -> Result<Compiled, Vec<String>> {
     }
 }
 
-/// Normalise ad hoc `a`, failing the test when it does not.
+/// Normalise ad hoc `a` and validate its items and commands together, failing the test when either
+/// fails.
 fn adhoc_normalises(c: &Compiled<&Committed>, a: &Adhoc) {
-    crate::norm::adhoc(c, a).unwrap_or_else(|e| panic!("normalises: {e:?}"));
+    let n = crate::norm::adhoc(c, a).unwrap_or_else(|e| panic!("normalises: {e:?}"));
+    let together = crate::kernel::validate_normal(c.committed(), n.terms(), &n.roots());
+    assert_eq!(
+        Ok(()),
+        together,
+        "the items and commands of one text, together"
+    );
 }
 
 fn accepts(extra: &str) {
