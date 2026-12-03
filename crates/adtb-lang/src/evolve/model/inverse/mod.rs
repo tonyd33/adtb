@@ -60,13 +60,15 @@ pub(in crate::evolve::model) enum Inverse {
         members: Vec<u64>,
         of: String,
     },
-    /// Drop each unique and index of `drops`, then apply operator `op` as `how` says, setting
-    /// each check of `checks` to its text in the same step, then the operators of `adds`, each a
-    /// text whose names are held by id applied in the migration's module; `of` is the text of the
-    /// operator inverted.
+    /// Drop each unique and index of `drops`, then apply operator `op` with each arm clause of
+    /// `arms` after it as `how` says, setting each check of `checks` to its text in the same step,
+    /// then the operators of `adds`, each a text whose names are held by id applied in the
+    /// migration's module; `arms` holds each clause with the function or constraint it gives
+    /// arms to; `of` is the text of the operator inverted.
     Restructure {
         drops: Vec<u64>,
         op: Term,
+        arms: Vec<(Obj, Term)>,
         adds: Term,
         how: Undo,
         checks: Vec<(u64, Term)>,

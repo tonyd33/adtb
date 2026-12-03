@@ -8,8 +8,8 @@
 //! KIND reaches the shape, else the first. OUTCOME is `refused`, or `commits` and the
 //! constructors of the relation it keeps, each its name and fields, `k` of the second sum, `q`
 //! an optional reference to the relation, `q.I.J` one selecting the constructors of indexes I
-//! and J, and any other `I64`, then after `; ` a `check` or
-//! `unique` over a field of constructors by index. Texts write `{t}` for the relation's type,
+//! and J, and any other `I64`, then after `; ` a `check`, a
+//! `unique` or a `default` of value 1 over a field of constructors by index. Texts write `{t}` for the relation's type,
 //! `{r}` for the relation, `{k}` for the second sum, `{c}` for a check, `{g}` for a function,
 //! `{v}` for the migration's version and `{w}` for the version two after it. An operator
 //! `drop type {k}` is drawn, in the shape or after it in its migration, only while
@@ -257,10 +257,13 @@ impl Model {
             defaults: Vec::new(),
         };
         if let [what, field, at @ ..] = clause.split(' ').collect::<Vec<_>>().as_slice() {
-            let ctors = at.iter().map(|c| c.parse().expect("a constructor index"));
+            let ctors: Vec<usize> = at
+                .iter()
+                .map(|c| c.parse().expect("a constructor index"))
+                .collect();
             let mut clause = Clause {
                 field: (*field).to_owned(),
-                ctors: Some(ctors.collect()),
+                ctors: Some(ctors.clone()),
                 name: String::new(),
             };
             match *what {
@@ -269,6 +272,10 @@ impl Model {
                     rel.checks.push(clause);
                 }
                 "unique" => rel.uniques.push(clause),
+                "default" => {
+                    let fill = |c| (c, clause.field.clone(), "1".to_owned());
+                    rel.defaults.extend(ctors.into_iter().map(fill));
+                }
                 other => unreachable!("`{other}` is no clause a shape keeps"),
             }
         }

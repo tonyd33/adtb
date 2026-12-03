@@ -401,14 +401,13 @@ fn imaged(b: &Covers, field: FieldImage<'_>, reached: &mut Reached) -> Result<St
     Ok(what)
 }
 
-/// Count `what` in `reached` when `reached_it`.
 fn count_if(reached_it: bool, what: &'static str, reached: &mut Reached) {
     if reached_it {
         *reached.counts.entry(what).or_default() += 1;
     }
 }
 
-/// Returns whether element `e` of a unique or index is a field's name.
+/// Returns whether element `e` of a unique or index is a bare identifier.
 fn bare(e: &str) -> bool {
     e.chars().all(|c| c.is_alphanumeric() || c == '_')
 }

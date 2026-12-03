@@ -546,6 +546,7 @@ impl Cx<'_> {
             Op::AddIndex { relation, .. } => Ok(vec![Inverse::Restructure {
                 drops: vec![at.index_added(*relation)?],
                 op: Term::default(),
+                arms: Vec::new(),
                 adds: Term::default(),
                 how: Undo::Written,
                 checks: Vec::new(),

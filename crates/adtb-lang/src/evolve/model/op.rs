@@ -641,7 +641,7 @@ impl<'a> Resolving<'a> {
         let m = self.module_of(q);
         match self.model.find(&m, kind, &q.name.text) {
             Some(item) => {
-                if let Some(obj) = self.named_obj(item) {
+                if let Some(obj) = self.model.named_obj(item) {
                     self.tie(q.name.span, obj);
                 }
                 Ok(item)
@@ -1126,19 +1126,21 @@ impl<'a> Resolving<'a> {
     }
 }
 
-impl Resolving<'_> {
+impl Model {
     /// Returns the object a declaration names, for a name that names it.
-    fn named_obj(&self, item: Item) -> Option<Obj> {
+    pub(super) fn named_obj(&self, item: Item) -> Option<Obj> {
         match item {
             Item::Type(x) | Item::Relation(x) => Some((Space::Shared, x)),
             Item::Set(x) => Some((Space::Set, x)),
             Item::Fn(x) | Item::Aggregate(x) => Some((Space::Function, x)),
             Item::Constraint(x) | Item::Check(x) => Some((Space::Constraint, x)),
-            Item::Store(v) => Some((Space::Function, self.model.stores[&v].function)),
+            Item::Store(v) => Some((Space::Function, self.stores[&v].function)),
             Item::Held(..) => None,
         }
     }
+}
 
+impl Resolving<'_> {
     fn found(&self, span: Span, obj: Option<Obj>) -> Option<u64> {
         let (space, id) = obj?;
         Some(self.tied(span, space, id))
@@ -1231,7 +1233,7 @@ impl Resolving<'_> {
         let item = kinds
             .iter()
             .find_map(|&k| self.model.find(&m, k, &q.name.text));
-        self.found(q.name.span, item.and_then(|i| self.named_obj(i)));
+        self.found(q.name.span, item.and_then(|i| self.model.named_obj(i)));
     }
 
     fn found_arm_targets<'x>(&self, arms: impl IntoIterator<Item = &'x ast::ArmClause>) {

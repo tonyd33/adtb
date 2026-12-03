@@ -358,3 +358,11 @@ add field {t}.A.q: Option (Key {r}) on delete clear fill None
 add relation {r} : {t} key id generate sequence
 then
 revert {v}
+
+shape DefaultsShared AddDefault commits A x | B x | C y; default x 0 1
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add default {r}.A.x = 1
+add default {r}.B.x = 1
+then
+revert {v}

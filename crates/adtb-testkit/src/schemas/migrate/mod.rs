@@ -292,6 +292,9 @@ pub enum Reach {
     /// An `add field` into a type an earlier operator of its migration adds, while the type
     /// waits on the relation a later operator adds, then a revert of it.
     FieldIntoWaiting,
+    /// An `add default` naming its constructor, of a field of the name and value of the defaults
+    /// earlier operators of its migration gave each other constructor holding that field.
+    DefaultsShared,
 }
 
 impl Reach {
@@ -328,7 +331,7 @@ impl Reach {
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.
-    pub const STRUCTURAL: [Reach; 25] = [
+    pub const STRUCTURAL: [Reach; 26] = [
         Reach::MergeBy,
         Reach::MergeByConstant,
         Reach::SplitGuarded,
@@ -354,6 +357,7 @@ impl Reach {
         Reach::EveryCtorCheck,
         Reach::SplitFixedNested,
         Reach::FieldIntoWaiting,
+        Reach::DefaultsShared,
     ];
 
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a

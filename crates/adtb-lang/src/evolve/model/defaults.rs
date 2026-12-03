@@ -64,6 +64,12 @@ impl Defaults {
         self.0.values().any(|h| h.id == id)
     }
 
+    /// Returns the value of the default of field `f` and the names of the migration's text its
+    /// clause copies.
+    pub(super) fn held(&self, f: u64) -> Option<(&Term, &ClauseNames)> {
+        self.0.get(&f).map(|h| (&h.value, &h.from))
+    }
+
     /// Returns the id of the default of field `f`.
     pub(super) fn id_of(&self, f: u64) -> Option<u64> {
         self.0.get(&f).map(|h| h.id)

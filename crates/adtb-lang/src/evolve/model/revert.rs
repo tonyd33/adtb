@@ -356,12 +356,16 @@ impl Model {
         match inv {
             Inverse::Restructure {
                 drops,
-                op,
+                mut op,
+                arms,
                 adds,
                 how,
                 checks,
                 of,
-            } => self.restructure(run, (drops, op, adds, how, checks), &of, gone, undone),
+            } => {
+                arms.into_iter().for_each(|(_, a)| op.append(a));
+                self.restructure(run, (drops, op, adds, how, checks), &of, gone, undone)
+            }
             Inverse::Apply { text, of } | Inverse::RestoreIndex { text, of, .. } => {
                 let text = self.spell_copies(&text, &of, gone)?;
                 self.undo_ops(run, run.module(), text, How::Written, &[], undone)

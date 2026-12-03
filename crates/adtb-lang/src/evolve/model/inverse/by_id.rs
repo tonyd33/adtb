@@ -135,6 +135,7 @@ impl Inverse {
             Inverse::Restructure {
                 drops,
                 op,
+                arms,
                 adds,
                 how,
                 checks,
@@ -142,6 +143,10 @@ impl Inverse {
             } => {
                 all(Space::Index, drops);
                 term(op);
+                for ((space, owner), t) in arms {
+                    id(*space, owner);
+                    term(t);
+                }
                 term(adds);
                 match how {
                     Undo::UpFrom(cs) => all(Space::Shared, cs),
@@ -330,12 +335,15 @@ impl DeclOf {
 }
 
 impl Inverse {
-    /// Remove each check, constraint arm and set membership the step sets beside its own
-    /// objects whose object `gone` holds.
+    /// Remove each check, arm and set membership of an object of `gone` that the step restores
+    /// beside its own objects.
     pub(super) fn shed(&mut self, gone: &BTreeSet<Obj>) {
         let kept = |id| !gone.contains(&(Space::Constraint, id));
         match self {
-            Inverse::Restructure { checks, .. } => checks.retain(|c| kept(c.0)),
+            Inverse::Restructure { checks, arms, .. } => {
+                checks.retain(|c| kept(c.0));
+                arms.retain(|(o, _)| !gone.contains(o));
+            }
             Inverse::Readd { joins, arms, .. } => {
                 joins.retain(|&s| !gone.contains(&(Space::Set, s)));
                 arms.retain(|a| kept(a.0));

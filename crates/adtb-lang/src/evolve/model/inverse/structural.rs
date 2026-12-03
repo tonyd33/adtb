@@ -110,10 +110,16 @@ impl Inverting<'_> {
     }
 
     /// Returns the `arm` clauses that put back, for each declaration an `arm` of `clauses`
-    /// names, its arms over a constructor of type `t` of `ctors` as `before` declares them.
-    fn restored_arms(&self, clauses: &[ast::ArmClause], t: u64, ctors: &[u64]) -> R<Term> {
+    /// names, its arms over a constructor of type `t` of `ctors` as `before` declares them, each
+    /// by the function or constraint it gives arms to.
+    fn restored_arms(
+        &self,
+        clauses: &[ast::ArmClause],
+        t: u64,
+        ctors: &[u64],
+    ) -> R<Vec<(Obj, Term)>> {
         let before = self.before();
-        let mut out = Term::default();
+        let mut out = Vec::new();
         if clauses.is_empty() {
             return Ok(out);
         }
@@ -136,7 +142,10 @@ impl Inverting<'_> {
                 let Some(i) = before.find(kind, &m, &a.target.name.text) else {
                     continue;
                 };
-                if !seen.insert(self.before_m().decls[i].item) {
+                let item = self.before_m().decls[i].item;
+                let held = || Failed::Broken(fault(format!("an arm clause names {item:?}")));
+                let owner = self.before_m().named_obj(item).ok_or_else(held)?;
+                if !seen.insert(owner) {
                     continue;
                 }
                 let Some(d) = before.parsed(i) else { continue };
@@ -155,10 +164,11 @@ impl Inverting<'_> {
                     });
                 }
                 for r in ranges {
-                    out.push("\n  arm ");
-                    out.append(self.qualified(&a.target, a.target.name.span.end as usize)?);
-                    out.push(": ");
-                    out.append(self.decl_range(i, r)?);
+                    let mut arm = Term::from("\n  arm ");
+                    arm.append(self.qualified(&a.target, a.target.name.span.end as usize)?);
+                    arm.push(": ");
+                    arm.append(self.decl_range(i, r)?);
+                    out.push((owner, arm));
                 }
             }
         }
@@ -203,13 +213,13 @@ impl Inverting<'_> {
         Ok((text, ctor.fields.clone().unwrap_or_default()))
     }
 
-    /// Returns the step applying `op`, the inverse operator, as `how` says, after dropping the
-    /// clauses the operator created over the relations of type `ty`, then the steps adding back
-    /// those it removed.
+    /// Returns the step applying `op`, the inverse operator, with the arm clauses of `arms`, as
+    /// `how` says, after dropping the clauses the operator created over the relations of type
+    /// `ty`, then the steps adding back those it removed.
     fn restructure(
         &self,
         ty: &QName,
-        op: Term,
+        (op, arms): (Term, Vec<(Obj, Term)>),
         how: Undo,
         checks: Vec<(u64, Term)>,
     ) -> R<Vec<Inverse>> {
@@ -217,6 +227,7 @@ impl Inverting<'_> {
         let mut out = vec![Inverse::Restructure {
             drops,
             op,
+            arms,
             adds: Term::default(),
             how,
             checks,
@@ -244,24 +255,22 @@ impl Cx<'_> {
         let mut typed = Term::from(format!("{}::", at.module_of(&ty)));
         typed.push_name(&ty.name.text, Space::Shared, Some(image.ty()));
         let named = image.named();
-        let (mut text, how) = match op {
+        let mut arms = at.restored_arms(clauses, image.ty(), named)?;
+        let (text, how) = match op {
             Structural::Split => (self.split_back(at, image, typed)?, Undo::Derived),
             Structural::Merge => (self.merge_back(at, image, typed)?, Undo::Written),
             Structural::Nest => {
-                let (text, products) = nest_back(at, image, typed, clauses)?;
+                let (text, products) = nest_back(at, image, typed, &mut arms)?;
                 (text, Undo::Unnest(image.ty(), products))
             }
             Structural::Unnest => (unnest_back(at, image, typed)?, Undo::Written),
         };
-        if op != Structural::Nest {
-            text.append(at.restored_arms(clauses, image.ty(), named)?);
-        }
         let checks = if op == Structural::Split {
             Vec::new()
         } else {
             self.carried_checks_back(at, image.ty(), named)?
         };
-        let mut out = at.restructure(&ty, text, how, checks)?;
+        let mut out = at.restructure(&ty, (text, arms), how, checks)?;
         if matches!(op, Structural::Merge | Structural::Nest) {
             out.push(self.placed_back(at, image.ty(), named)?);
         }
@@ -461,7 +470,8 @@ impl Cx<'_> {
                 op.append(ty);
                 op.push(".");
                 op.append(ctor_spelled(before, &m, t, &c.text));
-                let mut out = at.restructure(&path.ty, op, Undo::Written, Vec::new())?;
+                let mut out =
+                    at.restructure(&path.ty, (op, Vec::new()), Undo::Written, Vec::new())?;
                 out.push(at.reorder(moved));
                 Ok(out)
             }
@@ -507,7 +517,8 @@ impl Cx<'_> {
                             "the log does not hold the constructor",
                         )]
                     })?;
-                let mut out = at.restructure(&path.ty, op, Undo::UpFrom(from), Vec::new())?;
+                let mut out =
+                    at.restructure(&path.ty, (op, Vec::new()), Undo::UpFrom(from), Vec::new())?;
                 out.push(at.reorder(moved));
                 Ok(out)
             }
@@ -656,6 +667,7 @@ impl Cx<'_> {
             out.push(Inverse::Restructure {
                 drops,
                 op: Term::default(),
+                arms: Vec::new(),
                 adds,
                 how: Undo::Written,
                 checks: Vec::new(),
@@ -751,15 +763,15 @@ fn over(schema: &Schema, ty: &Ty, def: TypeId) -> bool {
     }
 }
 
-/// Returns the unnest undoing the nest of `image`, with the arms of `clauses` put back, and each
-/// value constructor it brings up with the name of the source it was.
+/// Returns the unnest undoing the nest of `image`, without its restored arms, and each value
+/// constructor it brings up with the name of the source it was, naming in each arm of `arms`
+/// that value constructor in place of the source.
 fn nest_back(
     at: &Inverting,
     image: &Image,
     typed: Term,
-    clauses: &[ast::ArmClause],
+    arms: &mut [(Obj, Term)],
 ) -> R<(Term, Vec<(u64, String)>)> {
-    let mut arms = at.restored_arms(clauses, image.ty(), image.named())?;
     let mut products = Vec::new();
     for &s in image.named() {
         let Some(v) = image.held(s) else {
@@ -767,7 +779,9 @@ fn nest_back(
                 "the image of a nest holds no value constructor of source {s}"
             ))));
         };
-        arms = arms.aliased(Space::Shared, s, v);
+        for (_, a) in arms.iter_mut() {
+            *a = std::mem::take(a).aliased(Space::Shared, s, v);
+        }
         products.push((v, at.ctor_name(Before, s)?.to_string()));
     }
     let mut op = Term::from("unnest constructor ");
@@ -776,7 +790,6 @@ fn nest_back(
         ".{}",
         at.ctor_name(After, first(image.products(), image.op(), "product")?)?
     ));
-    op.append(arms);
     Ok((op, products))
 }
 

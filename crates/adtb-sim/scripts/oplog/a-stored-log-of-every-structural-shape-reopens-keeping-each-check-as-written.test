@@ -14,7 +14,7 @@
 # 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
 # 22 SplitFixedNested as Split, 23 WiderSelection as Merge, 24 WiderSelection as Merge,
 # 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest,
-# 28 FieldIntoWaiting as AddField.
+# 28 FieldIntoWaiting as AddField, 29 DefaultsShared as AddDefault.
 seed 1
 
 migrate stored
@@ -279,6 +279,11 @@ migrate stored
   add type T28 { id: Key r28, n: I64 } = A { x: I64 } | B { y: I64 }
   add field T28.A.q: Option (Key r28) on delete clear fill None
   add relation r28 : T28 key id generate sequence
+  module app
+  add type T29 { id: Key r29, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r29 : T29 key id generate sequence
+  add default r29.A.x = 1
+  add default r29.B.x = 1
 
 query rowsort
   from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text

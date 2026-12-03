@@ -1,0 +1,90 @@
+# Defaults each naming its constructor, of a field of one name and value that every constructor
+# holding the field then has, commit as one clause, in the migration adding their module and in a
+# later one. Rows written without the field take the value, a reopen keeps each default, a revert
+# of the later migration drops its defaults and a revert of that revert gives them back.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type W { id: Key ws, n: I64 } = A { } | C { g: I64, h: I64 } | D { g: I64, h: I64 } | E { g: I64 }
+  add relation ws : W key id generate sequence
+  add default ws.C.g = 1
+  add default ws.D.g = 1
+  add default ws.E.g = 1
+
+migrate
+  module ts
+  add default ws.C.h = 2
+  add default ws.D.h = 2
+
+run
+  insert ws.C { n: 1 }
+  insert ws.D { n: 2 }
+  insert ws.E { n: 3 }
+
+query rowsort
+  from w in ws select match w | A a -> { n: a.n, g: 0, h: 0 } | C c -> { n: c.n, g: c.g, h: c.h } | D d -> { n: d.n, g: d.g, h: d.h } | E e -> { n: e.n, g: e.g, h: 0 }
+----
+{ g: 1, h: 0, n: 3 }
+{ g: 1, h: 2, n: 1 }
+{ g: 1, h: 2, n: 2 }
+
+query rowsort
+  from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }
+----
+{ ctor: "C", field: "g", text: "1" }
+{ ctor: "C", field: "h", text: "2" }
+{ ctor: "D", field: "g", text: "1" }
+{ ctor: "D", field: "h", text: "2" }
+{ ctor: "E", field: "g", text: "1" }
+
+reopen
+
+query rowsort
+  from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }
+----
+{ ctor: "C", field: "g", text: "1" }
+{ ctor: "C", field: "h", text: "2" }
+{ ctor: "D", field: "g", text: "1" }
+{ ctor: "D", field: "h", text: "2" }
+{ ctor: "E", field: "g", text: "1" }
+
+migrate
+  module ts
+  revert 0002
+
+query rowsort
+  from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }
+----
+{ ctor: "C", field: "g", text: "1" }
+{ ctor: "D", field: "g", text: "1" }
+{ ctor: "E", field: "g", text: "1" }
+
+error Invalid { detail: "field `h` of `C` is missing, and `ws` has no default for it" }
+  insert ws.C { n: 4 }
+
+migrate
+  module ts
+  revert 0003
+
+run
+  insert ws.D { n: 5 }
+
+query rowsort
+  from w in ws select match w | A a -> { n: a.n, g: 0, h: 0 } | C c -> { n: c.n, g: c.g, h: c.h } | D d -> { n: d.n, g: d.g, h: d.h } | E e -> { n: e.n, g: e.g, h: 0 }
+----
+{ g: 1, h: 0, n: 3 }
+{ g: 1, h: 2, n: 1 }
+{ g: 1, h: 2, n: 2 }
+{ g: 1, h: 2, n: 5 }
+
+query rowsort
+  from d in catalog::defaults, f in catalog::fields.Payload, c in catalog::constructors where d.field == key f and f.ctor == key c and d.dropped == None select { ctor: c.name, field: f.name, text: d.text }
+----
+{ ctor: "C", field: "g", text: "1" }
+{ ctor: "C", field: "h", text: "2" }
+{ ctor: "D", field: "g", text: "1" }
+{ ctor: "D", field: "h", text: "2" }
+{ ctor: "E", field: "g", text: "1" }

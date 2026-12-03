@@ -401,13 +401,8 @@ impl<'a> Lifting<'a> {
                     ix += 1;
                 }
                 RelationClause::Default { ctor, field, value } => {
-                    let value = match value {
-                        ast::DefaultValue::Generate(g) => {
-                            Term::text(&format!("generate {}", g.text))
-                        }
-                        ast::DefaultValue::Expr(e) => self.term(e.span),
-                    };
                     let td = self.schema.ty(def);
+                    let was = m.relations.get(&id).map(|r| &r.defaults);
                     for f in td.default_fields(ctor.as_ref().map(|c| c.text.as_str()), &field.text)
                     {
                         let ids = self.schema.ids();
@@ -415,8 +410,28 @@ impl<'a> Lifting<'a> {
                         else {
                             return Err(missing("a default"));
                         };
-                        let from = [ctor.as_ref().and_then(|c| self.from(c)), self.from(field)];
-                        fills.push((fid.raw(), did.raw(), value.clone(), from));
+                        let held = was.and_then(|d| d.held(fid.raw()));
+                        let value = match value {
+                            ast::DefaultValue::Generate(g) => {
+                                Term::text(&format!("generate {}", g.text))
+                            }
+                            ast::DefaultValue::Expr(e) => {
+                                // A held value prints as the text at `e.span`.
+                                let own = held.map(|(t, _)| t.fine(m, e.span.start as usize));
+                                let fine = own.as_deref().unwrap_or(self.fine);
+                                Term::lift(
+                                    self.text,
+                                    e.span.range(),
+                                    (self.names, self.ahead),
+                                    fine,
+                                )
+                            }
+                        };
+                        let from = match held {
+                            Some((_, from)) => from.clone(),
+                            None => [ctor.as_ref().and_then(|c| self.from(c)), self.from(field)],
+                        };
+                        fills.push((fid.raw(), did.raw(), value, from));
                     }
                 }
                 RelationClause::Computed(n, ty, e) => {
