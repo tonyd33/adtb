@@ -46,7 +46,7 @@
 "crates/adtb-exec" = 11575
 "crates/adtb-heap" = 59344
 "crates/adtb-heap-cap" = 4988
-"crates/adtb-lang" = 127640
+"crates/adtb-lang" = 128624
 "crates/adtb-reference" = 36710
 "crates/adtb-script" = 1806
 "crates/adtb-server" = 3539
