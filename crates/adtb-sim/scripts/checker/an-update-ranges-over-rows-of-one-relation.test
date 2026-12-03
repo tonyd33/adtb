@@ -1,0 +1,11 @@
+# An update ranges over rows of one relation.
+use writes
+probe type
+  update x in (from g in identities.Google select g.gid) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Text holds none" }
+
+probe type
+  delete g in (from u in users group u by u.name into g select g)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set (Set User) holds none" }

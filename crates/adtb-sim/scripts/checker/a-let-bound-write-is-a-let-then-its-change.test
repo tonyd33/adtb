@@ -1,0 +1,45 @@
+# A let bound write is a let then its change.
+use writes
+probe kernel with n: Text
+  transact
+             let u = insert users { name: n }
+             return key u
+----
+Transact(Tm(0), TxnOptions { retry: None, read_only: false, deferrable: false, durability: None }): Key users
+. Let(u0, Tm(0), Tm(1)): Key users
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . Fresh(Sequence, users): Key users
+. . . Var(n1): Text
+. . Block(Tm(0), Tm(1)): Key users
+. . . Insert(users, Tm(0)): a write
+. . . . Singleton(Tm(0)): Set User
+. . . . . Var(u0): User
+. . . Key(Tm(0)): Key users
+. . . . Var(u0): User
+
+probe kernel with u: Key users; g2: Text
+  transact
+             let s = update g in identities.Google where g.user == u set Google { g with gid: g2 }
+             return s
+----
+Transact(Tm(0), TxnOptions { retry: None, read_only: false, deferrable: false, durability: None }): Set Identity.Google
+. LetBang(s0, Tm(0), Tm(1)): Set Identity.Google
+. . Replace(identities, Tm(0), Tm(1)): a write
+. . . For(g1, Tm(0), Tm(1)): Set Identity.Google
+. . . . Rel(identities, Some([1])): Set Identity.Google
+. . . . If(Tm(0), Tm(1), Tm(2)): Set Identity.Google
+. . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . Var(g1): Identity.Google
+. . . . . . Var(u2): Key users
+. . . . . Singleton(Tm(0)): Set Identity.Google
+. . . . . . Var(g1): Identity.Google
+. . . . . EmptySet: Set Identity.Google
+. . . Lam(g3, Tm(0)): Identity.Google -> Identity
+. . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . Var(g24): Text
+. . . . . Field(Tm(0), "id"): Key identities.Google
+. . . . . . Var(g3): Identity.Google
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(g3): Identity.Google
+. . Var(s0): Set Identity.Google

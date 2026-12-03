@@ -1,0 +1,8 @@
+# A registered transaction keeps volatile reads out of its writes.
+use writes
+register t1-1.0 pins 1 edition "2026-10" error Invalid { detail: "txn `t`: a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }
+  import auth
+  txn t () -> () =
+    transact
+      let n = count(s for s in sys::sessions)
+      insert users { name: text(n) }

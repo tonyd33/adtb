@@ -1,0 +1,75 @@
+# Upserts of the spec.
+use writes
+probe kernel with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (gid) in Google
+           else update old set Google { old with user: u }
+----
+Upsert { rel: identities, rows: Tm(0), on: Unique(1), old: old0, new: new1, otherwise: Tm(1), single: true }: a write
+. Singleton(Tm(0)): Set Identity.Google
+. . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . Var(g2): Text
+. . . Fresh(Uuidv7, identities): Key identities
+. . . Var(u3): Key users
+. Replace(identities, Tm(0), Tm(1)): a write
+. . Singleton(Tm(0)): Set Identity.Google
+. . . Var(old0): Identity.Google
+. . Lam(old4, Tm(0)): Identity.Google -> Identity
+. . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . Field(Tm(0), "gid"): Text
+. . . . . Var(old4): Identity.Google
+. . . . Field(Tm(0), "id"): Key identities.Google
+. . . . . Var(old4): Identity.Google
+. . . . Var(u3): Key users
+
+probe kernel with u: Key users; g: Text; k: Key identities
+  insert identities.Google { id: k, user: u, gid: g }
+           unless conflict on key
+           else match old
+             | Google o    -> update o set Google { o with gid: g }
+             | EmailPass e -> fail "identity is email"
+             | Apple a     -> fail "identity is apple"
+----
+Upsert { rel: identities, rows: Tm(0), on: Key, old: old0, new: new1, otherwise: Tm(1), single: true }: a write
+. Singleton(Tm(0)): Set Identity.Google
+. . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . Var(g2): Text
+. . . Var(k3): Key identities
+. . . Var(u4): Key users
+. Let(ξ5, Tm(0), Tm(1)): a write
+. . Var(old0): Identity
+. . Case { scrutinee: Tm(0), arms: [(0, ξ6, Tm(1)), (1, ξ7, Tm(2)), (2, ξ8, Tm(3))] }: a write
+. . . Var(ξ5): Identity
+. . . Let(e9, Tm(0), Tm(1)): a write
+. . . . Var(ξ6): Identity.EmailPass
+. . . . Fail(Tm(0)): a write
+. . . . . Const(Text("identity is email")): Text
+. . . Let(o10, Tm(0), Tm(1)): a write
+. . . . Var(ξ7): Identity.Google
+. . . . Replace(identities, Tm(0), Tm(1)): a write
+. . . . . Singleton(Tm(0)): Set Identity.Google
+. . . . . . Var(o10): Identity.Google
+. . . . . Lam(o11, Tm(0)): Identity.Google -> Identity
+. . . . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . . . Var(g2): Text
+. . . . . . . Field(Tm(0), "id"): Key identities.Google
+. . . . . . . . Var(o11): Identity.Google
+. . . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . . Var(o11): Identity.Google
+. . . Let(a12, Tm(0), Tm(1)): a write
+. . . . Var(ξ8): Identity.Apple
+. . . . Fail(Tm(0)): a write
+. . . . . Const(Text("identity is apple")): Text
+
+probe type
+  insert identities.Google from (
+             from x in imports.Oauth select { user: x.user, gid: x.sub })
+           unless conflict on (gid) in Google
+           else update old set Google { old with user: new.user }
+----
+a write
+
+probe type with n: Text
+  insert tags { name: n } unless conflict on (lower(name)) else update old set old
+----
+a write

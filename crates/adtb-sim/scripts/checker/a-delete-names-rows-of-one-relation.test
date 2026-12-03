@@ -1,0 +1,34 @@
+# A delete names rows of one relation.
+use writes
+probe kernel with u: Key users
+  delete s in logins.Revoked where s.user == u
+----
+Delete(logins, Tm(0)): a write
+. For(s0, Tm(0), Tm(1)): Set Login.Revoked
+. . Rel(logins, Some([1])): Set Login.Revoked
+. . If(Tm(0), Tm(1), Tm(2)): Set Login.Revoked
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "user"): Key users
+. . . . . Var(s0): Login.Revoked
+. . . . Var(u1): Key users
+. . . Singleton(Tm(0)): Set Login.Revoked
+. . . . Var(s0): Login.Revoked
+. . . EmptySet: Set Login.Revoked
+
+probe type
+  delete s in logins.Revoked
+----
+a write
+
+probe type with g: Text
+  delete s in (from s in logins.Active, i in identities.Google
+                        where s.identity == key i and i.gid == g select s)
+----
+a write
+
+probe type with u: Key users
+  transact
+             delete d in badges where d.owner == u
+             delete x in users where key x == u
+----
+()

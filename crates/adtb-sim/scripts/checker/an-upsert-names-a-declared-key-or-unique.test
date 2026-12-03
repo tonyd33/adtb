@@ -1,0 +1,15 @@
+# An upsert names a declared key or unique.
+use writes
+probe type with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (user) in Google
+           else update old set old
+----
+Invalid { detail: "`unless conflict on` names no key or unique declared on `identities`" }
+
+probe type with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (gid) in Apple
+           else update old set old
+----
+Invalid { detail: "`unless conflict on` names no key or unique declared on `identities`" }

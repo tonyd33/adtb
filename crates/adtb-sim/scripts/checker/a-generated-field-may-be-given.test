@@ -1,0 +1,6 @@
+# A generated field may be given.
+use writes
+probe type with n: Text; g: Text; u: Key users
+  insert users { id: users.key(42), name: n }
+----
+a write

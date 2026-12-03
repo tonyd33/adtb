@@ -1,0 +1,7 @@
+# Defaults reach the select of an insert query and its match arms.
+use writes
+probe type
+  insert logins from (
+             from x in users select match 1 | 1 -> Revoked { user: key x } | _ -> Revoked { user: key x })
+----
+a write

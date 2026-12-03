@@ -1,0 +1,39 @@
+# Update and delete name snapshot rows.
+use writes
+probe type with n: Text; m: Text
+  transact
+             let u = insert users { name: n }
+             update u set User { u with name: m }
+----
+Invalid { detail: "`update u` needs `u` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `u` is not a row of the snapshot" }
+
+probe type with n: Text
+  transact
+             let u = insert users { name: n }
+             delete u
+----
+Invalid { detail: "`delete u` needs `u` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `u` is not a row of the snapshot" }
+
+probe type with p: User
+  update p set p
+----
+Invalid { detail: "`update p` needs `p` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `p` is not a row of the snapshot" }
+
+probe type with p: User
+  delete p
+----
+Invalid { detail: "`delete p` needs `p` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `p` is not a row of the snapshot" }
+
+probe type with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (gid) in Google
+           else update new set new
+----
+Invalid { detail: "`update new` needs `new` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `new` is not a row of the snapshot" }
+
+probe type
+  transact
+             let us = from x in users select x
+             delete us
+----
+Invalid { detail: "`delete us` needs `us` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `us` is not a row of the snapshot" }

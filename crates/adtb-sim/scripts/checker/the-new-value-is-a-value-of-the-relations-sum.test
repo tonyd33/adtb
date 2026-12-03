@@ -1,0 +1,6 @@
+# The new value is a value of the relations sum.
+use writes
+probe type
+  update g in identities.Google set User { id: users.key(1), name: "x" }
+----
+Invalid { detail: "expected Identity, found User" }

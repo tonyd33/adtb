@@ -1,0 +1,39 @@
+# Update x where p updates when p holds, and p reads the row, never the function's parameter.
+use writes
+probe kernel
+  insert users { name: "a" } unless conflict on key else update old where old.name == "a" set old
+----
+Upsert { rel: users, rows: Tm(0), on: Key, old: old0, new: new1, otherwise: Tm(1), single: true }: a write
+. Singleton(Tm(0)): Set User
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . Fresh(Sequence, users): Key users
+. . . Const(Text("a")): Text
+. Replace(users, Tm(0), Tm(1)): a write
+. . If(Tm(0), Tm(1), Tm(2)): Set User
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(old0): User
+. . . . Const(Text("a")): Text
+. . . Singleton(Tm(0)): Set User
+. . . . Var(old0): User
+. . . EmptySet: Set User
+. . Lam(old2, Tm(0)): User -> User
+. . . Var(old2): User
+
+probe kernel
+  insert users { name: "a" } unless conflict on key else delete old where old.name == "a"
+----
+Upsert { rel: users, rows: Tm(0), on: Key, old: old0, new: new1, otherwise: Tm(1), single: true }: a write
+. Singleton(Tm(0)): Set User
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . Fresh(Sequence, users): Key users
+. . . Const(Text("a")): Text
+. Delete(users, Tm(0)): a write
+. . If(Tm(0), Tm(1), Tm(2)): Set User
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(old0): User
+. . . . Const(Text("a")): Text
+. . . Singleton(Tm(0)): Set User
+. . . . Var(old0): User
+. . . EmptySet: Set User

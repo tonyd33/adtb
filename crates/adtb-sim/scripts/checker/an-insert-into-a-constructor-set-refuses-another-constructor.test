@@ -1,0 +1,13 @@
+# An insert into a constructor set refuses another constructor.
+use writes
+probe type
+  insert identities.OAuth from (
+             from x in imports.Email select EmailPass { user: x.user, email: x.addr, hash: x.h })
+----
+Invalid { detail: "expected Identity.(Google | Apple), found Identity.EmailPass" }
+
+probe type
+  insert identities.Google from (
+             from x in imports.Email select EmailPass { user: x.user, email: x.addr, hash: x.h })
+----
+Invalid { detail: "expected Identity.Google, found Identity.EmailPass" }

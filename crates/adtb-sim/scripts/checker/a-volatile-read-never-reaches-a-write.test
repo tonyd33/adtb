@@ -1,0 +1,25 @@
+# A volatile read never reaches a write.
+use writes
+probe type
+  insert users from (from s in sys::sessions select { name: s.principal })
+----
+Invalid { detail: "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }
+
+probe type
+  delete u in users where exists s in sys::sessions where s.principal == u.name
+----
+Invalid { detail: "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }
+
+probe type
+  transact
+             let n = count(s for s in sys::sessions)
+             insert users { name: text(n) }
+----
+Invalid { detail: "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }
+
+probe type
+  transact
+             let busy = exists s in sys::sessions where s.principal == "x"
+             if busy then insert users { name: "x" } else skip
+----
+Invalid { detail: "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }

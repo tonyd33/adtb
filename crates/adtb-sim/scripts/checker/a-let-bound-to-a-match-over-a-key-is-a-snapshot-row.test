@@ -1,0 +1,11 @@
+# A let bound to a match over a key is a snapshot row.
+use writes
+probe type with k: Key identities
+  transact
+             let r = match k | EmailPass e -> e | Google g -> g | Apple a -> a
+             update r set match r
+               | EmailPass e -> e
+               | Google g    -> Google { g with gid: "x" }
+               | Apple a     -> a
+----
+()

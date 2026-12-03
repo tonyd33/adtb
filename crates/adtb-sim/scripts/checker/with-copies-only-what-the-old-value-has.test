@@ -1,0 +1,21 @@
+# With copies only what the old value has.
+use writes
+probe type
+  update g in identities.Google set Google { g with user: g.user }
+----
+a write
+
+probe type
+  update i in identities set Google { i with user: i.user }
+----
+Invalid { detail: "field `gid` of `Google` is missing, and `identities` has no default for it" }
+
+probe type
+  update s in shapes.Circle set Ring { s with w: 1 }
+----
+Invalid { detail: "field `r` of `Ring` is missing, and `shapes` has no default for it" }
+
+probe type
+  update s in shapes.Ring set Ring { s with w: 1 }
+----
+a write

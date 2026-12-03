@@ -1,0 +1,25 @@
+# Rejects go into a rejected row relation.
+use writes
+probe kernel
+  insert identities.Google from (
+             from r in imports.Oauth select Google { user: r.user, gid: r.sub })
+           rejects into google_rejects
+----
+Rejects { into: google_rejects, insert: Tm(0) }: a write
+. Insert(identities, Tm(0)): a write
+. . For(r0, Tm(0), Tm(1)): Set Identity.Google
+. . . Rel(imports, Some([1])): Set Import.Oauth
+. . . Singleton(Tm(0)): Set Identity.Google
+. . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . Field(Tm(0), "sub"): Text
+. . . . . . Var(r0): Import.Oauth
+. . . . . Fresh(Uuidv7, identities): Key identities
+. . . . . Field(Tm(0), "user"): Key users
+. . . . . . Var(r0): Import.Oauth
+
+probe type
+  insert identities.Google from (
+             from r in imports.Oauth select Google { user: r.user, gid: r.sub })
+           rejects into users
+----
+Invalid { detail: "`rejects into` names a relation of `RejectedRow`; `users` holds User" }

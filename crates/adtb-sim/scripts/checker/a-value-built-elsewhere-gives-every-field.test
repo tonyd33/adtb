@@ -1,0 +1,3 @@
+# A value built elsewhere gives every field.
+schema use running refused Invalid { detail: "field `id` of `User` is missing" }
+  fn f () -> Set User = from u in users select User { name: u.name }

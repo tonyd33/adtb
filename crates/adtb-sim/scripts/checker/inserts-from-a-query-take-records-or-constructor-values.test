@@ -1,0 +1,22 @@
+# Inserts from a query take records or constructor values.
+use writes
+probe type
+  insert identities.Google from (
+             from x in imports.Oauth select { user: x.user, gid: x.sub })
+----
+a write
+
+probe type
+  insert identities from (
+             from x in imports
+             select match x
+               | Email e -> EmailPass { user: e.user, email: e.addr, hash: e.h }
+               | Oauth o -> Google { user: o.user, gid: o.sub })
+----
+a write
+
+probe type
+  insert identities.OAuth from (
+             from x in imports.Oauth select Google { user: x.user, gid: x.sub })
+----
+a write

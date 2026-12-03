@@ -1,0 +1,15 @@
+# An upsert target lies within the unique.
+use writes
+probe type with u: Key users; e: Text; h: Bytes
+  insert identities.EmailPass { user: u, email: e, hash: h }
+           unless conflict on (gid) in Google
+           else update old set old
+----
+Invalid { detail: "the insert's constructors of Identity.EmailPass lie outside the constructors the unique ranges over" }
+
+probe type
+  insert identities from (from x in imports.Oauth select Google { user: x.user, gid: x.sub })
+           unless conflict on (gid) in Google
+           else update old set old
+----
+Invalid { detail: "the insert's constructors of Identity lie outside the constructors the unique ranges over" }

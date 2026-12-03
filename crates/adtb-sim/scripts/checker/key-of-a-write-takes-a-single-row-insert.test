@@ -1,0 +1,9 @@
+# Key of a write takes a single row insert.
+use writes
+probe type with g: Text
+  insert identities.Google { user: key (insert users from (from x in users select x)), gid: g }
+----
+Invalid { detail: "`key (...)` of a write takes a single-row insert: `key (insert r { ... })`" }
+
+schema use running refused Invalid { detail: "a write appears only where a change set is expected: in a transact block, a script or ad hoc text" }
+  fn f (n: Text) -> Key users = key (insert users { name: n })

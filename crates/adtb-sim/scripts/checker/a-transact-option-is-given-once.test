@@ -1,0 +1,7 @@
+# A transact option is given once.
+use writes
+probe type
+  transact retry 1 retry 2
+             return 1
+----
+Invalid { detail: "a `transact` option is given twice" }

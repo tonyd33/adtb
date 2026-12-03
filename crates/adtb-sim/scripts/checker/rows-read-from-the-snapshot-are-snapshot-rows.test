@@ -1,0 +1,42 @@
+# Rows read from the snapshot are snapshot rows.
+use writes
+probe type with k: Key users
+  match k | User v -> update v set User { v with name: "b" }
+----
+a write
+
+probe type with k: Key users
+  transact
+             let r = match k | User v -> v
+             update r set User { r with name: "b" }
+----
+()
+
+probe type with k: Key users
+  transact
+             let r = match k | User v -> v
+             delete r
+----
+()
+
+probe type with n: Text
+  transact
+             let u = insert users { name: n }
+             let r = match u | User v -> v
+             delete r
+----
+Invalid { detail: "`delete r` needs `r` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `r` is not a row of the snapshot" }
+
+probe type with n: Text
+  transact
+             let u = insert users { name: n }
+             match u | User v -> delete v
+----
+Invalid { detail: "`delete v` needs `v` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `v` is not a row of the snapshot" }
+
+probe type with u: Key users; g2: Text
+  transact
+             let s = update g in identities.Google where g.user == u set Google { g with gid: g2 }
+             delete x in s
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }

@@ -1,0 +1,10 @@
+# An insert fills a generated key.
+use writes
+probe kernel with n: Text; g: Text; u: Key users
+  insert users { name: n }
+----
+Insert(users, Tm(0)): a write
+. Singleton(Tm(0)): Set User
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . Fresh(Sequence, users): Key users
+. . . Var(n0): Text

@@ -1,0 +1,28 @@
+# Transact options are carried.
+use writes
+probe kernel
+  transact read_only deferrable
+             return count(i for i in identities)
+----
+Transact(Tm(0), TxnOptions { retry: None, read_only: true, deferrable: true, durability: None }): I64
+. Agg { op: Count, var: i0, source: Tm(0), body: Tm(1) }: I64
+. . Rel(identities, None): Set Identity
+. . Var(i0): Identity
+
+probe kernel with u: Key users; g: Text
+  transact retry 5 durability quorum
+             let i = insert identities.Google { user: u, gid: g }
+             return key i
+----
+Transact(Tm(0), TxnOptions { retry: Some(5), read_only: false, deferrable: false, durability: Some(Quorum) }): Key identities.Google
+. Let(i0, Tm(0), Tm(1)): Key identities.Google
+. . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . Var(g1): Text
+. . . Fresh(Uuidv7, identities): Key identities
+. . . Var(u2): Key users
+. . Block(Tm(0), Tm(1)): Key identities.Google
+. . . Insert(identities, Tm(0)): a write
+. . . . Singleton(Tm(0)): Set Identity.Google
+. . . . . Var(i0): Identity.Google
+. . . Key(Tm(0)): Key identities.Google
+. . . . Var(i0): Identity.Google

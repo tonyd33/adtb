@@ -1,0 +1,11 @@
+# An insert into a constructor relation fills its header key.
+use writes
+probe kernel with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+----
+Insert(identities, Tm(0)): a write
+. Singleton(Tm(0)): Set Identity.Google
+. . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . Var(g0): Text
+. . . Fresh(Uuidv7, identities): Key identities
+. . . Var(u1): Key users

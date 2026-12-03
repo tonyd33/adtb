@@ -1,0 +1,61 @@
+# Compound writes.
+use writes
+probe kernel
+  skip
+----
+Skip: a write
+
+probe kernel
+  fail "no"
+----
+Fail(Tm(0)): a write
+. Const(Text("no")): Text
+
+probe type
+  fail 1
+----
+Invalid { detail: "expected Text, found I64" }
+
+probe kernel with n: Text; g: Text; u: Key users
+  (insert users { name: n }, delete s in logins.Revoked)
+----
+Par([Tm(0), Tm(1)]): a write
+. Insert(users, Tm(0)): a write
+. . Singleton(Tm(0)): Set User
+. . . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . . Fresh(Sequence, users): Key users
+. . . . Var(n0): Text
+. Delete(logins, Tm(0)): a write
+. . Rel(logins, Some([1])): Set Login.Revoked
+
+probe kernel with c: Bool; n: Text
+  if c then insert users { name: n } else skip
+----
+If(Tm(0), Tm(1), Tm(2)): a write
+. Var(c0): Bool
+. Insert(users, Tm(0)): a write
+. . Singleton(Tm(0)): Set User
+. . . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . . Fresh(Sequence, users): Key users
+. . . . Var(n1): Text
+. Skip: a write
+
+probe kernel with s: Status; n: Text
+  match s | Draft -> skip | Sent x -> insert users { name: n } | Paid p -> fail "paid"
+----
+Let(ξ0, Tm(0), Tm(1)): a write
+. Var(s1): Status
+. Case { scrutinee: Tm(0), arms: [(0, ξ2, Tm(1)), (1, ξ3, Tm(2)), (2, ξ4, Tm(3))] }: a write
+. . Var(ξ0): Status
+. . Skip: a write
+. . Let(x5, Tm(0), Tm(1)): a write
+. . . Var(ξ3): Status.Sent
+. . . Insert(users, Tm(0)): a write
+. . . . Singleton(Tm(0)): Set User
+. . . . . Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . . . . . Fresh(Sequence, users): Key users
+. . . . . . Var(n6): Text
+. . Let(p7, Tm(0), Tm(1)): a write
+. . . Var(ξ4): Status.Paid
+. . . Fail(Tm(0)): a write
+. . . . Const(Text("paid")): Text

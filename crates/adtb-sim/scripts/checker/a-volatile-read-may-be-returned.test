@@ -1,0 +1,14 @@
+# A volatile read may be returned.
+use writes
+probe type
+  from s in sys::sessions select s.principal
+----
+Set Text
+
+probe type
+  transact
+             let open = from s in sys::sessions select s.principal
+             insert users { name: "x" }
+             return open
+----
+Set Text

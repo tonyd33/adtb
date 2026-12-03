@@ -1,0 +1,33 @@
+# A read only block never writes.
+use writes
+probe type with n: Text
+  transact read_only
+             insert users { name: n }
+----
+Invalid { detail: "a `read_only` block may not write" }
+
+probe type with n: Text
+  transact read_only
+             let u = insert users { name: n }
+             return key u
+----
+Invalid { detail: "a `read_only` block may not write" }
+
+probe type with n: Text
+  transact read_only
+             let k = key (insert users { name: n })
+             return k
+----
+Invalid { detail: "a `read_only` block may not write" }
+
+probe type
+  transact read_only durability local
+             return count(i for i in identities)
+----
+Invalid { detail: "a `read_only` block commits no writes, so it takes no `durability`" }
+
+probe type
+  transact read_only deferrable durability quorum
+             return count(i for i in identities)
+----
+Invalid { detail: "a `read_only` block commits no writes, so it takes no `durability`" }

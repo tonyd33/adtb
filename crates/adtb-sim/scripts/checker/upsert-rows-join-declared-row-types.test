@@ -1,0 +1,54 @@
+# Upsert rows join declared row types.
+use writes
+probe kernel with u: Key users; g: Text; k: Key identities
+  transact
+             let r = insert identities.Google { id: k, user: u, gid: g }
+                     unless conflict on key
+                     else match old
+                       | Google o    -> update o set o
+                       | EmailPass e -> update e set Apple { sub: g }
+                       | Apple a     -> skip
+             return r
+----
+Transact(Tm(0), TxnOptions { retry: None, read_only: false, deferrable: false, durability: None }): Identity
+. LetBang(r0, Tm(0), Tm(1)): Identity
+. . Upsert { rel: identities, rows: Tm(0), on: Key, old: old1, new: new2, otherwise: Tm(1), single: true }: a write
+. . . Singleton(Tm(0)): Set Identity.Google
+. . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . Var(g3): Text
+. . . . . Var(k4): Key identities
+. . . . . Var(u5): Key users
+. . . Let(ξ6, Tm(0), Tm(1)): a write
+. . . . Var(old1): Identity
+. . . . Case { scrutinee: Tm(0), arms: [(0, ξ7, Tm(1)), (1, ξ8, Tm(2)), (2, ξ9, Tm(3))] }: a write
+. . . . . Var(ξ6): Identity
+. . . . . Let(e10, Tm(0), Tm(1)): a write
+. . . . . . Var(ξ7): Identity.EmailPass
+. . . . . . Replace(identities, Tm(0), Tm(1)): a write
+. . . . . . . Singleton(Tm(0)): Set Identity.EmailPass
+. . . . . . . . Var(e10): Identity.EmailPass
+. . . . . . . Lam(e11, Tm(0)): Identity.EmailPass -> Identity
+. . . . . . . . Ctor { ctor: 2, fields: [("id", Tm(0)), ("sub", Tm(1)), ("user", Tm(2))] }: Identity.Apple
+. . . . . . . . . Field(Tm(0), "id"): Key identities.EmailPass
+. . . . . . . . . . Var(e11): Identity.EmailPass
+. . . . . . . . . Var(g3): Text
+. . . . . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . . . . Var(e11): Identity.EmailPass
+. . . . . Let(o12, Tm(0), Tm(1)): a write
+. . . . . . Var(ξ8): Identity.Google
+. . . . . . Replace(identities, Tm(0), Tm(1)): a write
+. . . . . . . Singleton(Tm(0)): Set Identity.Google
+. . . . . . . . Var(o12): Identity.Google
+. . . . . . . Lam(o13, Tm(0)): Identity.Google -> Identity
+. . . . . . . . Var(o13): Identity.Google
+. . . . . Let(a14, Tm(0), Tm(1)): a write
+. . . . . . Var(ξ9): Identity.Apple
+. . . . . . Skip: a write
+. . Var(r0): Identity
+
+probe type with u: Key users; g: Text
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (gid) in Google
+           else update old set Zed { n: 1 }
+----
+Invalid { detail: "expected Identity, found Zed { n: I64 }" }

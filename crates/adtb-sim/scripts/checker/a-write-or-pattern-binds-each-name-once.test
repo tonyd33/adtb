@@ -1,0 +1,9 @@
+# A write or pattern binds each name once.
+use writes
+probe type with s: Status; t: Instant; n: Text
+  match s
+             | Sent x | Paid x if x.at > t -> insert users { name: n }
+             | Sent _ | Paid _             -> skip
+             | Draft                       -> skip
+----
+a write

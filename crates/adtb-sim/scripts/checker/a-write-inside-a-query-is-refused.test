@@ -1,0 +1,3 @@
+# A write inside a query is refused.
+schema use running refused Invalid { detail: "a write appears only where a change set is expected: in a transact block, a script or ad hoc text" }
+  fn f (n: Text) -> Set User = from u in users where (insert users { name: n }) == u select u

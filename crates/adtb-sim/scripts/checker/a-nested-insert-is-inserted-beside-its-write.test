@@ -1,0 +1,20 @@
+# A nested insert is inserted beside its write.
+use writes
+probe kernel with n: Text; g: Text
+  insert identities.Google { user: key (insert users { name: n }), gid: g }
+----
+Let(ξ0, Tm(0), Tm(1)): a write
+. Ctor { ctor: 0, fields: [("id", Tm(0)), ("name", Tm(1))] }: User
+. . Fresh(Sequence, users): Key users
+. . Var(n1): Text
+. Par([Tm(0), Tm(1)]): a write
+. . Insert(users, Tm(0)): a write
+. . . Singleton(Tm(0)): Set User
+. . . . Var(ξ0): User
+. . Insert(identities, Tm(0)): a write
+. . . Singleton(Tm(0)): Set Identity.Google
+. . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . Var(g2): Text
+. . . . . Fresh(Uuidv7, identities): Key identities
+. . . . . Key(Tm(0)): Key users
+. . . . . . Var(ξ0): User

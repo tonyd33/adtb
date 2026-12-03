@@ -1,0 +1,8 @@
+# A block sees its lets and returns unit without return.
+use writes
+probe type with n: Text
+  transact
+                 let c = count(u for u in users)
+                 insert users { name: n }
+----
+()

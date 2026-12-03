@@ -1,0 +1,36 @@
+# Let binds four forms.
+use writes
+probe type with n: Text
+  transact
+    let x = skip
+    return 1
+----
+Invalid { detail: "`let` binds the rows of an insert, an upsert, an update or a delete; `skip`, `fail`, a write sequence, `if` or `match` binds none" }
+
+probe type with n: Text
+  transact
+    let x = fail "no"
+    return 1
+----
+Invalid { detail: "`let` binds the rows of an insert, an upsert, an update or a delete; `skip`, `fail`, a write sequence, `if` or `match` binds none" }
+
+probe type with n: Text
+  transact
+    let x = (insert users { name: n }, insert users { name: n })
+    return 1
+----
+Invalid { detail: "`let` binds the rows of an insert, an upsert, an update or a delete; `skip`, `fail`, a write sequence, `if` or `match` binds none" }
+
+probe type with n: Text
+  transact
+    let x = if true then insert users { name: n } else skip
+    return 1
+----
+Invalid { detail: "`let` binds the rows of an insert, an upsert, an update or a delete; `skip`, `fail`, a write sequence, `if` or `match` binds none" }
+
+probe type with n: Text
+  transact
+    let x = match 1 | 1 -> skip | _ -> skip
+    return 1
+----
+Invalid { detail: "`let` binds the rows of an insert, an upsert, an update or a delete; `skip`, `fail`, a write sequence, `if` or `match` binds none" }

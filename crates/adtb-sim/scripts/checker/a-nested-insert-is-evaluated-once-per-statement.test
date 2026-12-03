@@ -1,0 +1,37 @@
+# A nested insert is evaluated once per statement.
+use writes
+probe type
+  insert identities.Google from (
+             from x in imports.Oauth select { user: key (insert users { name: x.sub }), gid: x.sub })
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type
+  update g in identities.Google set Google { g with user: key (insert users { name: "a" }) }
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type
+  delete g in identities.Google where g.user == key (insert users { name: "a" })
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g }
+           unless conflict on (gid) in Google
+           else update old set Google { old with user: key (insert users { name: n }) }
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type with s: Status; n: Text; g: Text
+  match s
+             | Draft  -> skip
+             | Sent x -> insert identities.Google { user: key (insert users { name: n }), gid: g }
+             | Paid p -> skip
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type with c: Bool; n: Text; g: Text; u: Key users
+  insert identities.Google { user: if c then key (insert users { name: n }) else u, gid: g }
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }

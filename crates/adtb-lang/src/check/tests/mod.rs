@@ -220,26 +220,6 @@ fn query(extra: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the registered transaction `text` checked against the running schema extended by `extra`.
-fn txn_over(extra: &str, text: &str) -> Result<(Committed, Txn), String> {
-    let s = schema(extra).expect("the schema builds");
-    let items = parse_example(text, Options::default())
-        .ok()
-        .expect("parses");
-    let Some(ExampleItem::BundleItem(BundleItem::Txn(t))) = items.into_iter().next() else {
-        panic!("{text}\nis not a txn");
-    };
-    let module = s.module_named("auth").expect("module auth");
-    let program = check_schema(&s).expect("the schema checks");
-    match check_txn(&program, module, &t) {
-        Ok(t) => {
-            crate::norm::txn(&program, &t).unwrap_or_else(|e| panic!("normalises: {e:?}"));
-            Ok((s, t))
-        }
-        Err(d) => Err(d.message),
-    }
-}
-
 fn query_accepts(text: &str) {
     if let Err(e) = query("", text) {
         panic!("{text}\nrefused: {e}");
@@ -325,26 +305,6 @@ impl Printer<'_> {
             }
         }
     }
-}
-
-/// Returns each anonymous constructor value under `t` as its sum's constructor names, its name
-/// and its field names, sorted and distinct.
-fn anon_ctors(terms: &Terms, t: Tm) -> Vec<(Vec<String>, String, Vec<String>)> {
-    let mut out = Vec::new();
-    let mut stack = vec![t];
-    while let Some(t) = stack.pop() {
-        if let (Kind::Ctor { ctor, fields }, Ty::Sum { ctors, .. }) = (terms.kind(t), terms.ty(t)) {
-            out.push((
-                ctors.iter().map(|(c, _)| c.clone()).collect(),
-                ctors[*ctor as usize].0.clone(),
-                fields.iter().map(|(f, _)| f.clone()).collect(),
-            ));
-        }
-        stack.extend(terms.children(t));
-    }
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// The body of function `name`, inside its `Lam`.

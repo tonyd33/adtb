@@ -1,0 +1,11 @@
+# An updated own field without default is given.
+use writes
+probe type with k: Key identities
+  update i in identities where i.id == k set Apple { }
+----
+Invalid { detail: "field `sub` of `Apple` is missing, and `identities` has no default for it" }
+
+probe type
+  update x in users set User { name: "x" }
+----
+a write

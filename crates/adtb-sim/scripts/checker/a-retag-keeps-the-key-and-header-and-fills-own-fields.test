@@ -1,0 +1,63 @@
+# A retag keeps the key and header and fills own fields.
+use writes
+probe kernel with k: Key identities
+  update i in identities where i.id == k
+           set match i
+             | EmailPass e -> Google { gid: lookup(e.email) }
+             | Google g    -> g
+             | Apple a     -> a
+----
+Replace(identities, Tm(0), Tm(1)): a write
+. For(i0, Tm(0), Tm(1)): Set Identity
+. . Rel(identities, None): Set Identity
+. . If(Tm(0), Tm(1), Tm(2)): Set Identity
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "id"): Key identities
+. . . . . Var(i0): Identity
+. . . . Var(k1): Key identities
+. . . Singleton(Tm(0)): Set Identity
+. . . . Var(i0): Identity
+. . . EmptySet: Set Identity
+. Lam(i2, Tm(0)): Identity -> Identity
+. . Let(ξ3, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . Var(i2): Identity
+. . . Case { scrutinee: Tm(0), arms: [(0, ξ4, Tm(1)), (1, ξ5, Tm(2)), (2, ξ6, Tm(3))] }: Identity.(Google | Apple)
+. . . . Var(ξ3): Identity
+. . . . Let(e7, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . Var(ξ4): Identity.EmailPass
+. . . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . . Call { func: lookup, type_args: [], args: [Tm(0)] }: Text
+. . . . . . . Field(Tm(0), "email"): Text
+. . . . . . . . Var(e7): Identity.EmailPass
+. . . . . . Field(Tm(0), "id"): Key identities
+. . . . . . . Var(i2): Identity
+. . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . Var(i2): Identity
+. . . . Let(g8, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . Var(ξ5): Identity.Google
+. . . . . Var(g8): Identity.Google
+. . . . Let(a9, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . Var(ξ6): Identity.Apple
+. . . . . Var(a9): Identity.Apple
+
+probe kernel with u: Key users
+  update s in logins where s.user == u set Revoked { }
+----
+Replace(logins, Tm(0), Tm(1)): a write
+. For(s0, Tm(0), Tm(1)): Set Login
+. . Rel(logins, None): Set Login
+. . If(Tm(0), Tm(1), Tm(2)): Set Login
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "user"): Key users
+. . . . . Var(s0): Login
+. . . . Var(u1): Key users
+. . . Singleton(Tm(0)): Set Login
+. . . . Var(s0): Login
+. . . EmptySet: Set Login
+. Lam(s2, Tm(0)): Login -> Login
+. . Ctor { ctor: 1, fields: [("at", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Login.Revoked
+. . . Fresh(Clock, logins): Instant
+. . . Field(Tm(0), "id"): Key logins
+. . . . Var(s2): Login
+. . . Field(Tm(0), "user"): Key users
+. . . . Var(s2): Login

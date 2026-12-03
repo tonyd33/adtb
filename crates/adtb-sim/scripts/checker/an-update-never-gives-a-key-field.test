@@ -1,0 +1,16 @@
+# An update never gives a key field.
+use writes
+probe type with u: Key users; k: Key identities
+  update g in identities.Google where g.user == u set Google { g with id: k }
+----
+Invalid { detail: "the new value keeps the row's key: `id` is a key field of `identities` and is not given" }
+
+probe type with k: Key identities
+  update g in identities.Google set Google { id: k, gid: "x" }
+----
+Invalid { detail: "the new value keeps the row's key: `id` is a key field of `identities` and is not given" }
+
+probe type with k: Key users
+  update x in users set User { id: k, name: "x" }
+----
+Invalid { detail: "the new value keeps the row's key: `id` is a key field of `users` and is not given" }

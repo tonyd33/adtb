@@ -1,0 +1,38 @@
+# Delete actions are checked with the schema.
+schema use running refused Invalid { detail: "`on delete retag` is not allowed on header field `u`, which every constructor has" }
+  type H { id: Key hs, u: Key users on delete retag B {} } = A { a: I64 } | B { b: I64 }
+  relation hs : H key id generate sequence
+
+schema use running refused Invalid { detail: "`on delete retag A` needs a constructor without the field `u`" }
+  type H { id: Key hs } = A { u: Key users on delete retag A {} } | B { b: I64 }
+  relation hs : H key id generate sequence
+
+schema use running refused Invalid { detail: "the `on delete retag` actions of `H` differ; every retag action of one type is the same action" }
+  type H { id: Key hs } = A { u: Key users on delete retag B { b: 1 },
+                               v: Key users on delete retag B { b: 2 } }
+                        | B { b: I64 }
+  relation hs : H key id generate sequence
+
+schema use running refused Invalid { detail: "the payload of `on delete retag` is a record of literals" }
+  type H { id: Key hs } = A { u: Key users on delete retag B { b: 1 + 1 } } | B { b: I64 }
+  relation hs : H key id generate sequence
+
+schema use running refused Invalid { detail: "field `b` of `B` is missing, and `hs` has no default for it" }
+  type H { id: Key hs } = A { u: Key users on delete retag B {} } | B { b: I64 }
+  relation hs : H key id generate sequence
+
+schema use running refused Invalid { detail: "the `on delete retag` actions of `H` differ; every retag action of one type is the same action" }
+  type Q = X | Y
+  type H { id: Key hs } = A { u: Key users on delete retag B { q: X },
+                               v: Key users on delete retag B { q: Y } }
+                        | B { q: Q }
+  relation hs : H key id generate sequence
+
+schema use running
+  type H { id: Key hs } = A { u: Key users on delete retag B { s: Draft, o: None } }
+                        | B { s: Status, o: Option I64 }
+  relation hs : H key id generate sequence
+  type H2 { id: Key h2s } = A { u: Key users on delete retag B { b: 1 },
+                                v: Key users on delete retag B { b: 1 } }
+                          | B { b: I64 }
+  relation h2s : H2 key id generate sequence

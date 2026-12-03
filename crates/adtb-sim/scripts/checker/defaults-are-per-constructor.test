@@ -1,0 +1,16 @@
+# Defaults are per constructor.
+use writes
+probe kernel with u: Key users
+  insert logins.Revoked { user: u }
+----
+Insert(logins, Tm(0)): a write
+. Singleton(Tm(0)): Set Login.Revoked
+. . Ctor { ctor: 1, fields: [("at", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Login.Revoked
+. . . Fresh(Clock, logins): Instant
+. . . Fresh(Sequence, logins): Key logins
+. . . Var(u0): Key users
+
+probe type with u: Key users
+  insert logins.Active { user: u }
+----
+Invalid { detail: "field `identity` of `Active` is missing, and `logins` has no default for it" }

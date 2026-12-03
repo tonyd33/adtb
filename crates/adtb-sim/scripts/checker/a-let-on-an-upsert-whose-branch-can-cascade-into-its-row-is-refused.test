@@ -1,0 +1,28 @@
+# A let on an upsert whose branch can cascade into its row is refused.
+use writes
+probe type with u: Key users; k: Key logins
+  transact
+             let r = insert logins.Revoked { id: k, user: u }
+                     unless conflict on key
+                     else (update old set old, delete x in users where key x == u)
+             return r
+----
+Invalid { detail: "a `let` on an upsert binds exactly one row, and this else branch can delete it" }
+
+probe type with u: Key users; k: Key identities; g: Text
+  transact
+             let r = insert identities.Google { id: k, user: u, gid: g }
+                     unless conflict on key
+                     else (update old set old, delete x in users where key x == u)
+             return r
+----
+Identity
+
+probe type with u: Key users; k: Key logins
+  transact
+             let r = insert logins.Revoked { id: k, user: u }
+                     unless conflict on key
+                     else (update old set old, delete b in badges where b.owner == u)
+             return r
+----
+Login

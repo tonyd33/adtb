@@ -1,0 +1,25 @@
+# Update forms of the spec.
+use writes
+probe type with u: Key users
+  update i in identities where i.user == u
+           set match i
+             | EmailPass e -> EmailPass { e with hash: rehash(e.hash) }
+             | Google g    -> g
+             | Apple a     -> a
+----
+a write
+
+probe type with u: Key users
+  update g in (from g in identities.Google, x in imports.Oauth
+                        where g.gid == x.sub select g)
+           set Google { g with user: u }
+----
+a write
+
+probe type with k: Key customers
+  update c in customers where c.id == k
+           set Customer { c with address: match c.address
+                                            | US a   -> US { a with zip: "02139" }
+                                            | Intl i -> i }
+----
+a write

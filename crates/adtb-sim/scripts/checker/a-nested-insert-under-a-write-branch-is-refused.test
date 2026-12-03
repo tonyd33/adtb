@@ -1,0 +1,19 @@
+# A nested insert under a write branch is refused.
+use writes
+probe type with s: Status; n: Text; g: Text
+  match s
+             | Draft  -> insert identities.Google { user: key (insert users { name: n }), gid: g }
+             | Sent x -> skip
+             | Paid p -> skip
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type with c: Bool; n: Text; g: Text
+  if c then insert identities.Google { user: key (insert users { name: n }), gid: g } else skip
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }
+
+probe type with c: Bool; n: Text; g: Text
+  if c then skip else insert identities.Google { user: key (insert users { name: n }), gid: g }
+----
+Invalid { detail: "`key (insert ...)` is allowed only where it is evaluated once per statement: not under a comprehension, a lambda, a match arm, an `if` branch or the right operand of `and` or `or`, nor in an `update ... in`, a `delete ... in` or an upsert's else branch" }

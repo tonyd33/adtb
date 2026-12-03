@@ -1,0 +1,25 @@
+# Registered transactions.
+use writes
+register t1-1.0 pins 1 edition "2026-10"
+  import auth
+  txn sign_up (n: Text, g: Text) -> Key identities =
+    transact
+      let u = insert users { name: n }
+      let i = insert identities.Google { user: key u, gid: g }
+      return key i
+register t2-1.0 pins 1 edition "2026-10"
+  import auth
+  txn note (b: Text) -> () =
+    transact
+      insert notes { author: None, body: b }
+register t3-1.0 pins 1 edition "2026-10" error Invalid { detail: "txn `sign_up`: expected Text, found Key users" }
+  import auth
+  txn sign_up (n: Text) -> Text =
+    transact
+      let u = insert users { name: n }
+      return key u
+register t4-1.0 pins 1 edition "2026-10" error Invalid { detail: "txn `sign_up`: the block returns nothing, and its result is Key users" }
+  import auth
+  txn sign_up (n: Text) -> Key users =
+    transact
+      insert users { name: n }

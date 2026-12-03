@@ -1,0 +1,22 @@
+# A let on an upsert that can keep old binds at its type too.
+use writes
+probe type with u: Key users; g: Text; k: Key identities
+  transact
+                 let r = insert identities.Google { id: k, user: u, gid: g }
+                         unless conflict on key
+                         else match old
+                           | Google o    -> update o set o
+                           | EmailPass e -> skip
+                           | Apple a     -> skip
+                 return r
+----
+Identity
+
+probe type with u: Key users; g: Text
+  transact
+                 let r = insert identities.Google { user: u, gid: g }
+                         unless conflict on (gid) in Google
+                         else skip
+                 return r
+----
+Identity.Google

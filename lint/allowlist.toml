@@ -193,7 +193,7 @@
 "crates/adtb-lang/src/check/tests/adhoc.rs" = 3
 "crates/adtb-lang/src/check/tests/mod.rs" = 2
 "crates/adtb-lang/src/check/tests/row_provenance.rs" = 1
-"crates/adtb-lang/src/check/tests/writes.rs" = 3
+"crates/adtb-lang/src/check/tests/writes.rs" = 1
 "crates/adtb-lang/src/evolve_tests.rs" = 6
 "crates/adtb-lang/src/parse/tests.rs" = 3
 "crates/adtb-lang/src/resolve_tests.rs" = 1

@@ -1,0 +1,21 @@
+# Rejects need a single source generator.
+use writes
+probe type
+  insert identities.Google from (
+             from r in imports.Oauth, u in users where r.user == key u
+             select Google { user: r.user, gid: r.sub })
+           rejects into google_rejects
+----
+Invalid { detail: "`rejects into` needs rows from a comprehension with a single generator over a source relation or a file scan, so each row has one source record" }
+
+probe type
+  insert identities.Google from (from r in (from x in imports.Oauth select x)
+                                         select Google { user: r.user, gid: r.sub })
+           rejects into google_rejects
+----
+Invalid { detail: "`rejects into` needs rows from a comprehension with a single generator over a source relation or a file scan, so each row has one source record" }
+
+probe type with n: Text; g: Text; u: Key users
+  insert identities.Google { user: u, gid: g } rejects into google_rejects
+----
+Invalid { detail: "`rejects into` needs rows from a comprehension with a single generator over a source relation or a file scan, so each row has one source record" }

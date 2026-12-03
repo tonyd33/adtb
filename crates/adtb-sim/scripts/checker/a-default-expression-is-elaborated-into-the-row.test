@@ -1,0 +1,11 @@
+# A default expression is elaborated into the row.
+use writes
+probe kernel
+  insert counters { }
+----
+Insert(counters, Tm(0)): a write
+. Singleton(Tm(0)): Set Counter
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("label", Tm(1)), ("n", Tm(2))] }: Counter
+. . . Fresh(Sequence, counters): Key counters
+. . . Const(Text("x")): Text
+. . . Const(Int(0)): I64

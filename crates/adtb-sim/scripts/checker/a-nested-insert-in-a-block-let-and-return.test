@@ -1,0 +1,13 @@
+# A nested insert in a block let and return.
+use writes
+probe type with n: Text
+  transact
+                 let k = key (insert users { name: n })
+                 return k
+----
+Key users
+
+probe type with n: Text
+  transact return key (insert users { name: n })
+----
+Key users

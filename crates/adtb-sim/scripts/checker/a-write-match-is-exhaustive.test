@@ -1,0 +1,7 @@
+# A write match is exhaustive.
+use writes
+register t1-1.0 pins 1 edition "2026-10" error Invalid { detail: "txn `t`: match does not cover `Paid _`" }
+  import auth
+  txn t (s: Status) -> () =
+    transact
+      match s | Draft -> skip | Sent x -> skip

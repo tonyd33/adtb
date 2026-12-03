@@ -1,0 +1,39 @@
+# Let types of the four forms.
+use writes
+probe type with n: Text; g: Text
+  transact
+                 let u = insert users { name: n }
+                 let i = insert identities.Google { user: key u, gid: g }
+                 return key i
+----
+Key identities.Google
+
+probe type
+  transact
+                 let r = insert identities.Google from (
+                           from x in imports.Oauth select { user: x.user, gid: x.sub })
+                 return r
+----
+Set Identity.Google
+
+probe type with u: Key users; g2: Text
+  transact
+                 let s = update g in identities.Google where g.user == u
+                         set Google { g with gid: g2 }
+                 return s
+----
+Set Identity.Google
+
+probe type with u: Key users
+  transact
+                 let d = delete s in logins.Revoked where s.user == u
+                 return d
+----
+Set Login.Revoked
+
+probe type with n: Text
+  transact
+    let u = (insert users { name: n })
+    return u
+----
+User

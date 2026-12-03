@@ -1,0 +1,29 @@
+# The running schema with logins, badges, imports, notes, customers, counters, shapes and tags.
+schema use running
+  type Login { id: Key logins, user: Key users on delete cascade }
+    = Active  { identity: Key identities on delete retag Revoked {} }
+    | Revoked { at: Instant }
+  relation logins : Login
+    key id generate sequence
+    default Revoked.at = generate clock
+  type Badge = { id: Key badges, owner: Key users on delete restrict, label: Text }
+  relation badges : Badge key id generate sequence
+  type Import { id: Key imports } = Email { user: Key users, addr: Text, h: Bytes }
+                                  | Oauth { user: Key users, sub: Text }
+  relation imports : Import key id generate sequence
+  type Note = { id: Key notes, author: Option (Key users) on delete clear, body: Text }
+  relation notes : Note key id generate sequence
+  relation google_rejects : RejectedRow key (load, line)
+  type Address = US { zip: Text, street: Text } | Intl { country: Text, postcode: Text }
+  type Customer = { id: Key customers, name: Text, address: Address }
+  relation customers : Customer key id generate sequence
+  type Counter = { id: Key counters, n: I64, label: Text }
+  relation counters : Counter key id generate sequence
+    default n = 0
+    default label = "x"
+  type Shape { id: Key shapes } = Circle { r: I64 } | Ring { r: I64, w: I64 }
+  relation shapes : Shape key id generate sequence
+  type Label = { id: Key tags, name: Text }
+  relation tags : Label key id generate sequence unique (lower(name))
+  fn lookup (email: Text) -> Text = lower(email)
+  fn rehash (h: Bytes) -> Bytes = h

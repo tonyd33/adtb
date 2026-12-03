@@ -1,0 +1,60 @@
+# Update match arms join declared row types.
+use writes
+probe kernel with k: Key identities
+  transact
+             let r = update i in identities where i.id == k
+                     set match i
+                       | EmailPass e -> Google { gid: e.email }
+                       | Google g    -> Apple { sub: g.gid }
+                       | Apple a     -> a
+             return r
+----
+Transact(Tm(0), TxnOptions { retry: None, read_only: false, deferrable: false, durability: None }): Set Identity.(Google | Apple)
+. LetBang(r0, Tm(0), Tm(1)): Set Identity.(Google | Apple)
+. . Replace(identities, Tm(0), Tm(1)): a write
+. . . For(i1, Tm(0), Tm(1)): Set Identity
+. . . . Rel(identities, None): Set Identity
+. . . . If(Tm(0), Tm(1), Tm(2)): Set Identity
+. . . . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . . . Field(Tm(0), "id"): Key identities
+. . . . . . . Var(i1): Identity
+. . . . . . Var(k2): Key identities
+. . . . . Singleton(Tm(0)): Set Identity
+. . . . . . Var(i1): Identity
+. . . . . EmptySet: Set Identity
+. . . Lam(i3, Tm(0)): Identity -> Identity
+. . . . Let(ξ4, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . Var(i3): Identity
+. . . . . Case { scrutinee: Tm(0), arms: [(0, ξ5, Tm(1)), (1, ξ6, Tm(2)), (2, ξ7, Tm(3))] }: Identity.(Google | Apple)
+. . . . . . Var(ξ4): Identity
+. . . . . . Let(e8, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . . . Var(ξ5): Identity.EmailPass
+. . . . . . . Ctor { ctor: 1, fields: [("gid", Tm(0)), ("id", Tm(1)), ("user", Tm(2))] }: Identity.Google
+. . . . . . . . Field(Tm(0), "email"): Text
+. . . . . . . . . Var(e8): Identity.EmailPass
+. . . . . . . . Field(Tm(0), "id"): Key identities
+. . . . . . . . . Var(i3): Identity
+. . . . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . . . Var(i3): Identity
+. . . . . . Let(g9, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . . . Var(ξ6): Identity.Google
+. . . . . . . Ctor { ctor: 2, fields: [("id", Tm(0)), ("sub", Tm(1)), ("user", Tm(2))] }: Identity.Apple
+. . . . . . . . Field(Tm(0), "id"): Key identities
+. . . . . . . . . Var(i3): Identity
+. . . . . . . . Field(Tm(0), "gid"): Text
+. . . . . . . . . Var(g9): Identity.Google
+. . . . . . . . Field(Tm(0), "user"): Key users
+. . . . . . . . . Var(i3): Identity
+. . . . . . Let(a10, Tm(0), Tm(1)): Identity.(Google | Apple)
+. . . . . . . Var(ξ7): Identity.Apple
+. . . . . . . Var(a10): Identity.Apple
+. . Var(r0): Set Identity.(Google | Apple)
+
+probe type with k: Key identities
+  update i in identities where i.id == k
+           set match i
+             | EmailPass e -> Zed { n: 1 }
+             | Google g    -> Alpha
+             | Apple a     -> a
+----
+Invalid { detail: "expected Identity, found Zed { n: I64 }" }
