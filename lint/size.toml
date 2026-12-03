@@ -13,7 +13,7 @@
 
 [over]
 "crates/adtb-lang/src/evolve_law_tests.rs" = 10141
-"crates/adtb-lang/src/evolve_tests.rs" = 15108
+"crates/adtb-lang/src/evolve_tests.rs" = 13401
 "crates/adtb-sim/tests/export/quarantine.rs" = 13063
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14777
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10303
@@ -46,7 +46,7 @@
 "crates/adtb-exec" = 11575
 "crates/adtb-heap" = 59344
 "crates/adtb-heap-cap" = 4988
-"crates/adtb-lang" = 128624
+"crates/adtb-lang" = 115561
 "crates/adtb-reference" = 36710
 "crates/adtb-script" = 1806
 "crates/adtb-server" = 3539
