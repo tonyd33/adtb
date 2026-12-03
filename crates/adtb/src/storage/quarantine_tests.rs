@@ -24,7 +24,7 @@ use adtb_testkit::profile::assert_reached;
 
 use crate::test_world as harness;
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::scratch::Scratch;

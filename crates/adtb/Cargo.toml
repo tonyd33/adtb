@@ -12,13 +12,24 @@ adtb-file.workspace = true
 adtb-heap.workspace = true
 adtb-lang.workspace = true
 adtb-store.workspace = true
+adtb-reference = { workspace = true, optional = true }
+adtb-sim = { workspace = true, optional = true }
 adtb-sys.workspace = true
+adtb-testkit = { workspace = true, features = ["sim"], optional = true }
 blake3 = { version = "1.8.3", default-features = false }
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [features]
 latch-checks = ["adtb-heap/latch-checks", "adtb-sys/latch-checks"]
-testing = ["adtb-exec/testing", "adtb-heap/testing", "adtb-lang/testing", "adtb-store/testing"]
+testing = [
+  "adtb-exec/testing",
+  "adtb-heap/testing",
+  "adtb-lang/testing",
+  "adtb-store/testing",
+  "dep:adtb-reference",
+  "dep:adtb-sim",
+  "dep:adtb-testkit",
+]
 
 [lints]
 workspace = true

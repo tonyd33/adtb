@@ -14,7 +14,7 @@ use crate::storage::{
     Shape,
 };
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::damage::{DataFile, Files};

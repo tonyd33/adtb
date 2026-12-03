@@ -14,7 +14,7 @@ use crate::storage::{
 };
 use crate::test_world as harness;
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{Database, Error, FatalReason, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::common;

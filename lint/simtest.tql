@@ -3,7 +3,7 @@
 -- By body, under any name: a function with parameters or a return type, a closure bound by `let`
 -- and a macro definition whose text calls `Database::open`, `Database::open_in` or
 -- `Engine::open`, with or without a turbofish; and a `type` alias of `Database`, under which a
--- call is not seen. A test opens through adtb_simkit::open or test_world::fixture::Storage, or
+-- call is not seen. A test opens through adtb::test_world::open or test_world::fixture::Storage, or
 -- calls `Database::open_in` in its own body: a function a test attribute marks is never a site,
 -- and a closure in a test's body is. A site inside another counts once, as the outer one. Not
 -- seen: a helper with neither parameters nor a return type that opens through a path not named

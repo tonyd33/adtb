@@ -615,7 +615,7 @@ fn commit_user<R: Runtime>(db: &crate::Database<R>, id: i64) {
 /// crash.
 #[test]
 fn first_checkpoint_under_live_writers_keeps_every_acked_commit() {
-    use crate::test_world::load as open;
+    use crate::test_world::open;
     let log = || crate::Log::new([USERS]);
     let file = "checkpointed.adt";
     for seed in adtb_testkit::profile::sweep(40..42) {
@@ -679,7 +679,7 @@ fn first_checkpoint_under_live_writers_keeps_every_acked_commit() {
                 create: None,
                 ..open::options(2)
             };
-            let db = open::open_in(&rt, file, &log(), &none).unwrap();
+            let db = open::open(&rt, file, &log(), &none).unwrap();
             let rows = crate::test_world::api::query(&db, "from u in users select u.id");
             let rows: BTreeSet<i64> = rows
                 .iter()

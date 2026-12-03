@@ -13,7 +13,7 @@ use crate::storage::{
     PageKind, Pager, Pid,
 };
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{
     ArchiveTarget, CallOptions, CancelToken, Database, Error, FatalReason, Log, OpenOptions,
     Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions, proof_in, prove_in,
@@ -148,7 +148,7 @@ fn restored_rows(files: Files) -> Result<BTreeSet<i64>, Error> {
     let mut sim = Sim::with_files(2, Config::default(), files);
     process::run(&mut sim, |rt| {
         restore(&rt)?;
-        let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
         let rows = ids(&db);
         db.close().unwrap();
         Ok(rows)
@@ -232,7 +232,7 @@ fn a_backup_under_a_writer_restores_exactly_the_commits_acked_below_its_end() {
         let (end, rows) = process::run(&mut restored, |rt| {
             let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
             restore(&rt).unwrap();
-            let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
+            let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
             let rows = ids(&db);
             db.close().unwrap();
             (manifest.end, rows)
@@ -398,7 +398,7 @@ fn page_allocated_after_copy_rebuilt_from_log() {
     let mut restored = Sim::with_files(13, Config::default(), sim.files());
     process::run(&mut restored, |rt| {
         restore(&rt).unwrap();
-        let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
         assert_eq!(60, ids(&db).len());
         assert!(db.testing().probe().refusals().is_empty());
         assert_eq!(0, db.testing().verify_holding().unwrap().count());
@@ -681,8 +681,7 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
             assert_eq!(*want, got.map(drop), "{text}");
         }
         db.close().unwrap();
-        let reopened =
-            |name: &str| open::open_in(&rt, name, &Log::new([APP]), &no_create()).unwrap();
+        let reopened = |name: &str| open::open(&rt, name, &Log::new([APP]), &no_create()).unwrap();
         let (a, b) = (reopened("api0.adt"), reopened("text1.adt"));
         let (at_a, at_b) = (commit(&a, 10), commit(&b, 20));
         assert!(
@@ -1080,7 +1079,7 @@ fn history_truncates_at_capacity() {
     let mut sim = Sim::with_files(62, Config::default(), files);
     process::run(&mut sim, |rt| {
         restore(&rt).unwrap();
-        let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
         let t = db.testing();
         let on = |epoch, lsn| {
             t.probe().on_history(storage::Position {
@@ -1161,7 +1160,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         );
         rt.plan(Plan::new());
         assert!(before == rt.files(), "the failed proof read wrote");
-        let db = open::open_in(&rt, FILE, &log, &no_create()).unwrap();
+        let db = open::open(&rt, FILE, &log, &no_create()).unwrap();
         let restored_log = Match::kind(OpKind::Open).prefixed("copy.adt-log");
         let before = outside_source(&rt);
         rt.plan(fail_reads_after_open(&rt, restored_log));
@@ -1685,7 +1684,7 @@ fn a_backup_crashed_anywhere() {
             let published = image.keys().any(|p| p.starts_with("bk/"));
             let mut sim = Sim::with_files(at as u64, Config::default(), image);
             let retried = process::run(&mut sim, |rt| {
-                let db = open::open_in(&rt, FILE, &Log::new([APP]), &no_create()).unwrap();
+                let db = open::open(&rt, FILE, &Log::new([APP]), &no_create()).unwrap();
                 assert_eq!(rows_upto(SEARCH_ROWS), ids(&db), "{label}");
                 assert!(
                     db.testing().verify_holding().unwrap().next().is_none(),
@@ -1788,7 +1787,7 @@ fn assert_restore_state(base: &Files, files: &Files, crashed: bool, seed: u64, l
         if has_log && !has_file {
             return;
         }
-        let db = open::open_in(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
         assert_eq!(rows_upto(SEARCH_ROWS), ids(&db), "{label}");
         assert!(
             db.testing().verify_holding().unwrap().next().is_none(),
@@ -1934,7 +1933,7 @@ fn an_open_at_each_op_of_a_restore() {
                 &open_won
             };
             tally.fetch_add(1, Ordering::Relaxed);
-            let db = open::open_in(rt, COPY, &Log::new([APP]), &no_create())
+            let db = open::open(rt, COPY, &Log::new([APP]), &no_create())
                 .expect("the winner's database opens");
             let expected = if restored.is_ok() {
                 rows_upto(SEARCH_ROWS)
@@ -1986,7 +1985,7 @@ fn a_backup_refuses_a_block_of_another_file_in_the_log() {
     let foreign = theirs[name.as_str()][last..last + BLOCK].to_vec();
     let mut sim = Sim::with_files(10, Config::default(), ours.clone());
     process::run(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(&rt, FILE, &Log::new([APP]), &no_create()).unwrap();
         let mut io = rt.io();
         let file = common::open(&rt, &mut io, name, false).unwrap().0;
         common::write(&rt, &mut io, file, last as u64, &foreign).unwrap();

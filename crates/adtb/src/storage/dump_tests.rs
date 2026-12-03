@@ -11,7 +11,7 @@ use crate::runtime::{IoError, Op, OpKind, Runtime as _};
 use crate::storage::{self, Envelope, Lsn, Pager};
 use crate::test_world::api;
 use crate::test_world::grants;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{
     ArchiveTarget, CallOptions, Called, Capability, Database, Error, FatalReason, Log, OpenOptions,
     Position, Registration, RejectReason, RestorePoint, TxnOptions, restore_in, restore_report_in,
@@ -1018,7 +1018,7 @@ fn restored_as(files: &Files, log: &[String]) -> Restore {
         if got.is_err() {
             return (got, changed, Ok(Vec::new()));
         }
-        let copy = match open::open_in(&rt, COPY, &Log::new(log), &no_create()) {
+        let copy = match open::open(&rt, COPY, &Log::new(log), &no_create()) {
             Ok(copy) => copy,
             Err(e) => return (got, changed, Err(format!("{e:?}"))),
         };

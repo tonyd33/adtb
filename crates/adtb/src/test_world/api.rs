@@ -1,4 +1,4 @@
-//! Query a `Database` on the simulator from a unit test.
+//! Open and query a `Database` on the simulator from a test.
 
 use std::sync::Arc;
 use std::task::{Wake, Waker};
@@ -13,21 +13,21 @@ use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
 /// Returns each row of `rows`, printed, in order.
-pub(crate) fn printed(rows: DynRows) -> Vec<String> {
+pub fn printed(rows: DynRows) -> Vec<String> {
     let form = rows.form().clone();
     rows.map(|r| print(&r.expect("a row"), &form).expect("a row prints"))
         .collect()
 }
 
 /// Returns each row of `rows`, printed and sorted.
-pub(crate) fn sorted(rows: DynRows) -> Vec<String> {
+pub fn sorted(rows: DynRows) -> Vec<String> {
     let mut out = printed(rows);
     out.sort();
     out
 }
 
 /// Returns the one result of `text` run in `db`.
-pub(crate) fn result(db: &Database<SimRuntime>, text: &str) -> DynRows {
+pub fn result(db: &Database<SimRuntime>, text: &str) -> DynRows {
     let mut out = db
         .query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
@@ -36,28 +36,51 @@ pub(crate) fn result(db: &Database<SimRuntime>, text: &str) -> DynRows {
 }
 
 /// Returns each row of the one result of `text` run in `db`, printed and sorted.
-pub(crate) fn query(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
+pub fn query(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
     sorted(result(db, text))
 }
 
 /// Returns every result of `text` run in `db`.
-pub(crate) fn results(db: &Database<SimRuntime>, text: &str) -> Vec<DynRows> {
+pub fn results(db: &Database<SimRuntime>, text: &str) -> Vec<DynRows> {
     db.query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
 }
 
+/// Returns the rows of the last result of `text` run in `db`, printed in order.
+pub fn last(db: &Database<SimRuntime>, text: &str) -> Vec<String> {
+    printed(results(db, text).pop().expect("the text has a result"))
+}
+
 /// Returns the error `text` run in `db` fails with.
-pub(crate) fn failure(db: &Database<SimRuntime>, text: &str) -> Error {
+pub fn failure(db: &Database<SimRuntime>, text: &str) -> Error {
     match db.query_text(text, &[], &CallOptions::default()) {
         Ok(_) => panic!("`{text}` succeeds"),
         Err(e) => e,
     }
 }
 
+pub fn is_invalid(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Rejected {
+            reason: RejectReason::Invalid { .. }
+        }
+    )
+}
+
 /// Returns every result of `text` run in `t`.
-pub(crate) fn in_txn_results(t: &mut AdHocTransaction<'_, SimRuntime>, text: &str) -> Vec<DynRows> {
+pub fn in_txn_results(t: &mut AdHocTransaction<'_, SimRuntime>, text: &str) -> Vec<DynRows> {
     t.query_text(text, &[], &TxnCallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
+}
+
+/// Returns each row of the one result of `text` run in `t`, printed, in order.
+pub fn in_txn(t: &mut AdHocTransaction<'_, SimRuntime>, text: &str) -> Vec<String> {
+    let mut out = t
+        .query_text(text, &[], &TxnCallOptions::default())
+        .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
+    assert_eq!(1, out.len(), "`{text}` has one result");
+    printed(out.remove(0))
 }
 
 struct Unpark {
@@ -73,16 +96,12 @@ impl Wake for Unpark {
 
 /// Submit `text` for `session` as a task and drain it, returning the failure of the submission or
 /// the call.
-pub(crate) fn task(
-    rt: &SimRuntime,
-    session: &RoleSession<SimRuntime>,
-    text: &str,
-) -> Result<(), Error> {
+pub fn task(rt: &SimRuntime, session: &RoleSession<SimRuntime>, text: &str) -> Result<(), Error> {
     task_rows(rt, session, text).map(drop)
 }
 
 /// Submit `text` as [`task`] does. Returns each row as its debug form.
-pub(crate) fn task_rows(
+pub fn task_rows(
     rt: &SimRuntime,
     session: &RoleSession<SimRuntime>,
     text: &str,
@@ -91,7 +110,7 @@ pub(crate) fn task_rows(
 }
 
 /// Submit `text` as [`task_rows`] does, each free name bound by `params`.
-pub(crate) fn task_bound(
+pub fn task_bound(
     rt: &SimRuntime,
     session: &RoleSession<SimRuntime>,
     text: &str,
@@ -120,7 +139,7 @@ pub(crate) fn task_bound(
 }
 
 /// Returns the part a dump refused as damaged. Panics on any other outcome.
-pub(crate) fn damaged_dump_part<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
+pub fn damaged_dump_part<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
     match got {
         Err(Error::Rejected {
             reason: RejectReason::DumpDamaged { part },

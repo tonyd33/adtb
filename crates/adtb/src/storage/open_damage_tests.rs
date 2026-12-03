@@ -10,7 +10,7 @@ use crate::runtime::{IoError, OpKind};
 use crate::storage::ordered_for_test;
 use crate::storage::{Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine};
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, TxnOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::damage::{DataFile, Files};
@@ -82,7 +82,7 @@ fn seeded(seed: u64, pick: fn(&Database<SimRuntime>) -> Pid) -> (Files, Pid) {
     let mut sim = Sim::new(seed, Config::default());
     let mut page = None;
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         page = Some(pick(&db));
         db.close().unwrap();
@@ -116,7 +116,7 @@ fn assert_opens_for_verify(seed: u64, mut files: Files, page: Pid) {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     for round in 0..2 {
         finished(&mut sim, |rt| {
-            let db = open::open_in(&rt, FILE, &app(), &open::options(2))
+            let db = open::open(&rt, FILE, &app(), &open::options(2))
                 .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
             assert_only_verify_runs(&db, Some(page));
             db.close().unwrap();
@@ -134,7 +134,7 @@ fn a_flip_of_a_page_no_relation_holds_opens_for_verify_only_and_verify_names_it(
     let mut sim = Sim::with_files(1, Config::default(), files.clone());
     let mut pages = Vec::new();
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         pages = [
             roles_page,
             grants_page,
@@ -169,7 +169,7 @@ fn verify_of_an_unread_catalog_says_what_it_did_not_check() {
     DATA.flip(&mut files, page, 300 - HEADER_LEN);
     let mut sim = Sim::with_files(6, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let found = api::printed(db.verify(None).unwrap());
         assert_eq!(vec![UNREAD, NOT_KEPT], structure_places(&found));
         assert_eq!(
@@ -227,7 +227,7 @@ fn an_open_of_a_damaged_file_writes_only_the_mark() {
         let before = files[FILE].clone();
         let mut sim = Sim::with_files(seed, Config::default(), files);
         finished(&mut sim, |rt| {
-            open::open_in(&rt, FILE, &app(), &open::options(2))
+            open::open(&rt, FILE, &app(), &open::options(2))
                 .unwrap()
                 .close()
                 .unwrap();
@@ -242,7 +242,7 @@ fn an_open_of_a_damaged_file_writes_only_the_mark() {
         let list = with_pager(&mut sim, Pager::damage_list_page);
         let mut sim = Sim::with_files(seed, Config::default(), sim.files());
         finished(&mut sim, |rt| {
-            open::open_in(&rt, FILE, &app(), &open::options(2))
+            open::open(&rt, FILE, &app(), &open::options(2))
                 .unwrap()
                 .close()
                 .unwrap();
@@ -260,9 +260,9 @@ fn a_marked_open_refuses_a_diverged_log_and_opens_with_none() {
     DATA.flip(&mut files, page, 300 - HEADER_LEN);
     let mut sim = Sim::with_files(20, Config::default(), files);
     finished(&mut sim, |rt| {
-        let got = open::open_in(&rt, FILE, &Log::new([CLEAN]), &open::options(2));
+        let got = open::open(&rt, FILE, &Log::new([CLEAN]), &open::options(2));
         assert_diverged_at_1(got.map(drop));
-        let db = open::open_in(&rt, FILE, &none(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
         assert!(holds_users(&db), "the file's own committed migration reads");
         assert_only_verify_runs(&db, Some(page));
         db.close().unwrap();
@@ -291,7 +291,7 @@ fn a_marked_open_resolves_no_id() {
     });
     let before = sim.files()[FILE].clone();
     finished(&mut sim, |rt| {
-        open::open_in(&rt, FILE, &app(), &open::options(2))
+        open::open(&rt, FILE, &app(), &open::options(2))
             .unwrap()
             .close()
             .unwrap();
@@ -332,7 +332,7 @@ impl Crashes {
         let mut start = 0;
         let mut status = None;
         finished(&mut sim, |rt| {
-            let db = open::open_in(&rt, FILE, &none(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
             status = Some(status_page(&db));
             db.close().unwrap();
             start = rt.recorded();
@@ -370,7 +370,7 @@ impl Crashes {
         let mut sim = Sim::with_files(self.seed, Config::default(), self.image(flush));
         let mut migrated = false;
         finished(&mut sim, |rt| {
-            migrated = holds_users(&open::open_in(&rt, FILE, &none(), &open::options(2)).unwrap());
+            migrated = holds_users(&open::open(&rt, FILE, &none(), &open::options(2)).unwrap());
         });
         migrated
     }
@@ -421,7 +421,7 @@ fn opens_damaged(seed: u64, status: Pid, mut files: Files) -> Vec<(bool, bool)> 
     let mut read = Vec::new();
     for round in 0..2 {
         finished(&mut sim, |rt| {
-            let db = open::open_in(&rt, FILE, &none(), &open::options(2))
+            let db = open::open(&rt, FILE, &none(), &open::options(2))
                 .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
             read.push((holds_users(&db), catalog_read(&db)));
             assert_only_verify_runs(&db, Some(status));
@@ -452,7 +452,7 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
     );
     let mut aborted = Sim::with_files(c.seed, Config::default(), c.image(commit - 1));
     finished(&mut aborted, |rt| {
-        let db = open::open_in(&rt, FILE, &none(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
         assert!(!holds_users(&db), "recovery aborts the migration");
         db.close().unwrap();
     });
@@ -460,7 +460,7 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
     let (gone, gone_status) = with_old_segments_gone(34);
     let mut intact = Sim::with_files(34, Config::default(), gone.clone());
     finished(&mut intact, |rt| {
-        let db = open::open_in(&rt, FILE, &none(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &none(), &open::options(2)).unwrap();
         assert!(holds_users(&db), "the status page settles it");
         db.close().unwrap();
     });
@@ -504,8 +504,7 @@ fn a_file_whose_header_is_damaged_still_fails_open() {
     }
     let mut sim = Sim::with_files(32, Config::default(), files);
     finished(&mut sim, |rt| {
-        let Err(OpenError::Corrupt { detail }) =
-            open::open_in(&rt, FILE, &app(), &open::options(2))
+        let Err(OpenError::Corrupt { detail }) = open::open(&rt, FILE, &app(), &open::options(2))
         else {
             panic!("the open is refused Corrupt");
         };
@@ -553,7 +552,7 @@ fn dropping_a_transaction_on_a_damaged_commit_log_marks_the_database() {
         let mut sim = Sim::new(40, Config::default());
         let mut page = None;
         finished(&mut sim, |rt| {
-            let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
             page = Some(dropped_on_damage(&db, marked_first));
             db.close().unwrap();
         });
@@ -565,7 +564,7 @@ fn dropping_a_transaction_on_a_damaged_commit_log_marks_the_database() {
         DATA.flip(&mut files, pid, 300 - HEADER_LEN);
         let mut sim = Sim::with_files(40, Config::default(), files);
         finished(&mut sim, |rt| {
-            let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+            let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
             let damage = Damage::Checksum;
             assert_eq!(
                 Err(PageError { pid, damage }),
@@ -677,7 +676,7 @@ fn assert_real_opens_for_verify(path: &std::path::Path, log: &Log, checksum: Opt
 fn marked_by_hand(seed: u64) -> (Files, Pid) {
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         api::results(&db, r#"insert users { id: users.key(1), name: "a" }"#);
         db.role_authority().create_role("nobody").unwrap();
         db.close().unwrap();
@@ -703,7 +702,7 @@ fn a_sealed_marks_page_that_does_not_decode_quarantines_the_database() {
     crate::storage::seal(marks, page);
     let mut sim = Sim::with_files(61, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let none = CallOptions::default();
         for text in [SELECT, INSERT] {
             assert_eq!(
@@ -725,7 +724,7 @@ fn verify_of_a_marked_database_keeps_no_findings_and_writes_no_page() {
     let mut sim = Sim::with_files(50, Config::default(), files);
     let marked = vec![NOT_KEPT];
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         assert!(catalog_read(&db));
         let whole = api::printed(db.verify(None).unwrap());
         let holding = api::printed(db.testing().verify_holding().unwrap());
@@ -749,7 +748,7 @@ fn verify_of_a_marked_database_keeps_no_findings_and_writes_no_page() {
 
     let mut sim = Sim::new(53, Config::default());
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let t = db.testing();
         let heap = t.own_mark(t.heap("app::users", "User").unwrap()).unwrap();
         t.plant(Plant::Mark(heap)).unwrap();
@@ -764,7 +763,7 @@ fn a_call_refused_on_a_marked_database_writes_no_audit_row() {
     let before = files[FILE].clone();
     let mut sim = Sim::with_files(54, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let nobody = db.role_authority().session("nobody").unwrap();
         for text in ["verify", SELECT, "from nothing in nowhere select 1"] {
             let what = quarantined(api::task(&rt, &nobody, text));
@@ -791,7 +790,7 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
             ..Options::new(FILE)
         };
         Pager::create(rt.clone(), &options).unwrap().close();
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let name = "x".repeat(2000);
         for n in 2..80 {
             let insert = format!(r#"insert users {{ id: users.key({n}), name: "{name}" }}"#);
@@ -863,7 +862,7 @@ fn a_flip_of_any_page_kind_opens_and_verify_finds_it() {
         let mut sim = Sim::with_files(seed, Config::default(), flipped);
         for round in 0..2 {
             finished(&mut sim, |rt| {
-                let db = open::open_in(&rt, FILE, &app(), &open::options(2))
+                let db = open::open(&rt, FILE, &app(), &open::options(2))
                     .unwrap_or_else(|e| panic!("{page:?} {:?} round {round}: {e:?}", kinds[&page]));
                 let rows = api::printed(db.verify(None).unwrap());
                 assert_findings(&rows, Some(page));
@@ -904,7 +903,7 @@ fn a_row_that_does_not_decode_on_a_good_page_fails_open_unmarked() {
     for round in 0..2 {
         finished(&mut rounds, |rt| {
             let Err(OpenError::Corrupt { detail }) =
-                open::open_in(&rt, FILE, &app(), &open::options(2))
+                open::open(&rt, FILE, &app(), &open::options(2))
             else {
                 panic!("round {round}: the open is refused Corrupt");
             };
@@ -927,7 +926,7 @@ fn an_unreadable_page_fails_open_unmarked() {
     let marks = with_pager(&mut sim, Pager::quarantine_page);
     let mut pages = Vec::new();
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let picks = [
             roles_page,
             catalog_root,
@@ -944,7 +943,7 @@ fn an_unreadable_page_fails_open_unmarked() {
         finished(&mut sim, |rt| {
             let reads = Match::kind(OpKind::Read).offset(DATA.range(pid).start as u64);
             rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
-            let failed = match open::open_in(&rt, FILE, &app(), &open::options(2)) {
+            let failed = match open::open(&rt, FILE, &app(), &open::options(2)) {
                 Err(OpenError::Io(e)) => (e.kind(), e.to_string()),
                 other => panic!("{pid:?}: not an I/O failure: {:?}", other.map(drop)),
             };
@@ -967,7 +966,7 @@ fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
     let mut sim = Sim::with_files(42, Config::default(), files.clone());
     let mut page = None;
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         db.testing().plant(Plant::RefuseKeptStore).unwrap();
         assert!(!api::printed(db.verify(None).unwrap()).is_empty());
         assert_eq!(
@@ -991,7 +990,7 @@ fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
     DATA.flip(&mut files, page.unwrap(), 300 - HEADER_LEN);
     let mut sim = Sim::with_files(42, Config::default(), files);
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         assert_eq!(
             BTreeSet::from([Quarantine::Database]),
             db.testing().probe().marks(),
@@ -1007,7 +1006,7 @@ fn an_open_whose_walk_of_the_roots_heap_cannot_read_its_damaged_page_marks_nothi
     let mut sim = Sim::with_files(44, Config::default(), files);
     let marks = with_pager(&mut sim, Pager::quarantine_page);
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let damage = Damage::Checksum;
         db.testing().plant(Plant::Refuse { page, damage }).unwrap();
         assert_eq!(BTreeSet::new(), db.testing().probe().marks());
@@ -1016,7 +1015,7 @@ fn an_open_whose_walk_of_the_roots_heap_cannot_read_its_damaged_page_marks_nothi
     finished(&mut sim, |rt| {
         let reads = Match::kind(OpKind::Read).offset(DATA.range(page).start as u64);
         rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
-        let Err(OpenError::Io(e)) = open::open_in(&rt, FILE, &app(), &open::options(2)) else {
+        let Err(OpenError::Io(e)) = open::open(&rt, FILE, &app(), &open::options(2)) else {
             panic!("the open reads the page");
         };
         let unreadable = format!("page {} is unreadable", page.0);
@@ -1370,7 +1369,7 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
 fn a_check_reports_a_log_it_cannot_list() {
     let mut sim = Sim::with_files(28, Config::default(), with_users(1, 2));
     adtb_testkit::process::run(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         let lists = Match::kind(OpKind::List).prefixed(FILE);
         rt.plan(Plan::new().rule(lists, Action::Fail(IoError::Failed)));
         let t = db.testing();
@@ -1390,7 +1389,7 @@ fn a_check_reports_a_log_it_cannot_list() {
 fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
     let mut sim = Sim::new(64, Config::default());
     finished(&mut sim, |rt| {
-        let db = open::open_in(&rt, FILE, &app(), &open::options(2)).unwrap();
+        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
         for i in 1..=12000 {
             let name = format!("n{i}");
             api::results(
@@ -1408,7 +1407,7 @@ fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
             query_memory_bytes: Some(512 << 10),
             ..open::options(2)
         };
-        let failed = match open::open_in(&rt, FILE, &Log::new([APP, unique]), &options) {
+        let failed = match open::open(&rt, FILE, &Log::new([APP, unique]), &options) {
             Err(OpenError::Io(e)) => (e.kind(), e.to_string()),
             other => panic!("not an I/O failure: {:?}", other.map(drop)),
         };

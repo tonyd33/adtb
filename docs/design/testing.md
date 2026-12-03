@@ -20,11 +20,10 @@ test of `adtb`, beside the layer it tests.
 The harness the simulator's tests share is two crates (§5):
 `adtb-testkit`, which names no engine type, holds the crash loop,
 failure searches, byte damage, the loading of rows through a session,
-runs of a simulation and the isolation checker; `adtb-simkit` holds the opens, the loading
-of rows through the public API, the query helpers and the isolation
-workload over the engine. The component world, a pager and structures a test builds
-without a catalog, is `adtb`'s own test module `test_world`, for its
-unit tests.
+runs of a simulation and the isolation checker; `adtb-simkit` holds the isolation
+workload over the engine and passes on the opens, the loading of rows through the public API
+and the query helpers of `adtb`'s `test_world`. The component world, a pager and structures a
+test builds without a catalog, is the rest of `test_world`, for `adtb`'s unit tests.
 
 ## 1. Entry points
 
@@ -293,15 +292,17 @@ damage over the file layout, the loading of rows through any session
 that runs ad hoc statements, and runs of a simulation. It depends on
 `adtb-sim`, `adtb-sys`, `adtb-lang` and
 `adtb-reference` only, so `adtb`'s unit tests use it as `adtb-sim`'s
-tests do. `adtb-simkit` holds what names the
-engine, through the public API and `adtb::testing` only: the opens,
-the loading of rows, the query helpers and the isolation workload
-over the engine ([runtime.md §6](runtime.md#6-isolation-histories)).
+tests do. The opens, the loading of rows and the query helpers over
+the public API are `adtb::test_world::{open, load, api}`, built under
+`cfg(test)` and the feature `testing`, one copy that `adtb`'s unit tests
+use and `adtb-simkit` re-exports: a unit test of `adtb` cannot depend on
+`adtb-simkit`, which links a second `adtb`. `adtb-simkit` holds what
+else names the engine, through the public API and `adtb::testing` only:
+the isolation workload over the engine
+([runtime.md §6](runtime.md#6-isolation-histories)).
 Only unit tests of `adtb`, beside the layer they test, build a pager
-or a structure below the public API, with `test_world`. `test_world`
-repeats the opens, the loading of rows and the query helpers of
-`adtb-simkit` over the same public calls: a unit test of `adtb` cannot
-depend on `adtb-simkit`, which links a second `adtb`.
+or a structure below the public API, with the rest of `test_world`,
+under `cfg(test)` only.
 
 - The crash loop recognises a fatal I/O failure by the
   `adtb_sys::runtime::FatalIo` payload.
@@ -355,7 +356,8 @@ damage::DataFile::{new(name, page_size), range(page), bytes, page, page_mut,
                                              // page: impl Into<u64>, a Pid among them
 ```
 
-`adtb_simkit`:
+`adtb::test_world`, under `cfg(test)` and the feature `testing`, re-exported as
+`adtb_simkit::{open, load, api}`:
 
 ```text
 open::{FILE, options(workers), open, opened}
@@ -367,7 +369,7 @@ api::{printed, sorted, result, query, results, last, failure, is_invalid,
       in_txn_results, in_txn, task, task_rows, task_bound, damaged_dump_part}
 ```
 
-`adtb`'s `test_world`, under `cfg(test)`:
+`adtb`'s `test_world`, under `cfg(test)` but `open`, `load` and `api`:
 
 ```text
 PAGE, NAME, options(pool_frames), reopen(rt, &Options) -> Result<Pager, OpenError>
@@ -376,11 +378,6 @@ fixture::Storage::{create(rt, &Options), reopen(rt, &Layout), layout,
 fixture::Parts::{new, verify}                // a world a test keeps in its own fields
 recovery::verify_after_crash(&pager, &inventory)
 rows::{row_type, key_of, pair, replay, Op, Rows, Live}
-load::{FILE, options(workers), open_in, opened, open, open_with, rows_with_noise,
-       committed_noise, running_noise, files} // as adtb_simkit::{open, load}
-api::{printed, sorted, result, query, results, failure, is_invalid, in_txn_results,
-      task, task_rows, task_bound, damaged_dump_part, damaged_backup_part}
-                                             // as adtb_simkit::api
 grants::{catalog_relation, deploy_fields, create_role, deployment_grant,
          DeploymentRow, deployment_row}      // catalog rows of grants and roles
 support::{stored, to_val, to_ref, row_ty}

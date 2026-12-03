@@ -3,7 +3,7 @@
 
 use crate::test_world as harness;
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use adtb_testkit::process::{finished, run};
 
 use std::collections::BTreeSet;
@@ -16,7 +16,7 @@ use crate::{CallOptions, Database, Log, OpenError};
 use adtb_sim::{Config, Sim, SimRuntime};
 
 use crate::test_world::grants;
-use crate::test_world::load::options;
+use crate::test_world::open::options;
 use api::query;
 use harness::options as pager_options;
 
@@ -33,7 +33,7 @@ add relation payments : Payment
 ";
 
 fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
-    open::open_in(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
+    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
         .unwrap_or_else(|e| panic!("the database opens at {}: {e:?}", log.len()))
 }
 
@@ -58,7 +58,7 @@ fn after(seed: u64, later: &[&str], body: impl FnOnce(Result<Database<SimRuntime
     let mut log = vec![SHOP];
     log.extend_from_slice(later);
     run(&mut sim, |rt| {
-        body(open::open_in(
+        body(open::open(
             &rt,
             open::FILE,
             &Log::new(log.iter().copied()),

@@ -15,7 +15,7 @@ use adtb_testkit::search::Files;
 use crate::runtime::{IoError, OpKind};
 use crate::storage::{PageKind, Pid, kind, read_manifest};
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions,
     RestorePoint, TxnCallOptions, TxnOptions, restore_in,
@@ -153,7 +153,7 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
     match entry {
         Entry::Open => {
             window(true);
-            let db = match open::open_in(rt, FILE, &log(), &options()) {
+            let db = match open::open(rt, FILE, &log(), &options()) {
                 Ok(db) => db,
                 Err(OpenError::Io(e)) => {
                     window(false);

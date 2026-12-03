@@ -1,9 +1,11 @@
-//! Open a database of the declarations of module `app` on the simulator and load rows into it
-//! with statements, each row under versions no snapshot taken afterwards sees.
+//! Open a database of the declarations of module `app` and load rows into it with statements,
+//! each row under versions no snapshot taken afterwards sees.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use crate::runtime::Runtime;
+use crate::{AdHocTransaction, Database, Log, OpenOptions, TxnCallOptions, TxnOptions};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 use adtb_reference::Value;
@@ -11,64 +13,37 @@ use adtb_sim::SimRuntime;
 use adtb_testkit::corpus::migration;
 use adtb_testkit::load::{self, Files, Made, Running, Session, convert};
 
-use crate::runtime::Runtime;
-use crate::{
-    AdHocTransaction, CreateOptions, Database, Log, OpenError, OpenOptions, TxnCallOptions,
-    TxnOptions,
-};
-
-/// The data file a test's database lives in.
-pub(crate) const FILE: &str = "app.adt";
-
-/// Returns the options that open the database with `workers` workers, creating it if it does not
-/// exist.
-pub(crate) fn options(workers: usize) -> OpenOptions {
-    OpenOptions {
-        create: Some(CreateOptions::default()),
-        workers: Some(workers),
-        ..OpenOptions::default()
-    }
-}
-
-/// Open the database in `file` with the schema `log` and `options`.
-pub(crate) fn open_in(
-    rt: &SimRuntime,
-    file: &str,
-    log: &Log,
-    options: &OpenOptions,
-) -> Result<Database<SimRuntime>, OpenError> {
-    Database::open_in(rt.clone(), file, log, options)
-}
-
-/// Open the database as [`open_in`] does. Panics, naming `file`, when it fails.
-pub(crate) fn opened(
-    rt: &SimRuntime,
-    file: &str,
-    log: &Log,
-    options: &OpenOptions,
-) -> Database<SimRuntime> {
-    open_in(rt, file, log, options).unwrap_or_else(|e| panic!("{file} opens: {e:?}"))
-}
+use super::open::{self, FILE};
 
 /// Open the database in [`FILE`] whose first migration adds module `app` with `decls`, creating
 /// it if it does not exist.
-pub(crate) fn open(rt: &SimRuntime, decls: &str) -> Database<SimRuntime> {
-    open_with(rt, decls, &options(1))
+pub fn open(rt: &SimRuntime, decls: &str) -> Database<SimRuntime> {
+    open_with(rt, decls, &open::options(1))
 }
 
 /// Open the database as [`open`] does, with `options`.
-pub(crate) fn open_with(
-    rt: &SimRuntime,
-    decls: &str,
-    options: &OpenOptions,
-) -> Database<SimRuntime> {
+pub fn open_with(rt: &SimRuntime, decls: &str, options: &OpenOptions) -> Database<SimRuntime> {
     let m = migration(decls).expect("the declarations check");
-    opened(rt, FILE, &Log::new([m]), options)
+    open::opened(rt, FILE, &Log::new([m]), options)
+}
+
+/// Load `rows`, the rows of a reference database over `schema`, into `db` by relation name,
+/// as [`committed_noise`] does, then begin the transaction [`running_noise`] returns, holding the
+/// read-only transaction until its writes are done. Returns that transaction.
+///
+/// Postconditions: those of [`committed_noise`] and [`running_noise`], every committed noise
+/// version present.
+pub fn rows_with_noise<'a, R: Runtime>(
+    db: &'a Database<R>,
+    schema: &Schema,
+    rows: &adtb_reference::Database,
+) -> AdHocTransaction<'a, R> {
+    load::load(&Api(db), schema, rows, Running::Left).expect("the running transaction is returned")
 }
 
 /// Load `rows`, the rows of a reference database over `schema`, into `db` by relation name, as
 /// [`adtb_testkit::load::load`] does.
-pub(crate) fn committed_noise<R: Runtime>(
+pub fn committed_noise<R: Runtime>(
     db: &Database<R>,
     schema: &Schema,
     rows: &adtb_reference::Database,
@@ -78,7 +53,7 @@ pub(crate) fn committed_noise<R: Runtime>(
 
 /// Begin a transaction over `db`, loaded with `rows` as [`committed_noise`] loads them, as
 /// [`adtb_testkit::load::running`] does. It rolls back when dropped.
-pub(crate) fn running_noise<'a, R: Runtime>(
+pub fn running_noise<'a, R: Runtime>(
     db: &'a Database<R>,
     schema: &Schema,
     rows: &adtb_reference::Database,
@@ -96,7 +71,7 @@ thread_local! {
 ///
 /// Preconditions:
 /// - `options` start no background vacuum, and are the same at each call with `decls` and `rows`.
-pub(crate) fn files(
+pub fn files(
     decls: &str,
     schema: &Schema,
     rows: &adtb_reference::Database,

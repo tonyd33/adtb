@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::runtime::Runtime;
 use crate::storage::{self, HEADER_LEN, Lsn, Options, Pager, Pid};
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::testing::Knobs;
 use crate::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenOptions, RestorePoint,

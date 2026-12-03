@@ -1,6 +1,6 @@
 //! Open a database, or the pager of a component world, on the simulator from a test.
 
-use adtb::{CreateOptions, Database, Log, OpenError, OpenOptions};
+use crate::{CreateOptions, Database, Log, OpenError, OpenOptions};
 use adtb_sim::SimRuntime;
 
 /// The data file a test's database lives in unless the test names another.

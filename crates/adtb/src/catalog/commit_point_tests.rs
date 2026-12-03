@@ -27,7 +27,7 @@ use crate::test_world;
 use crate::test_world::api::{printed, query};
 use crate::test_world::fixture::Storage;
 use crate::test_world::grants;
-use crate::test_world::load::{FILE, open_in, opened, options};
+use crate::test_world::open::{self, FILE, opened, options};
 use crate::test_world::rows::{EMAIL, key_of, row_type};
 use crate::testing::Plant;
 use crate::verify::{self, Depth, Finding, Inventory, Problem, Sum};
@@ -285,7 +285,7 @@ const NOTE_IDS: &str = "from n in notes select n.id";
 /// Open the file at the migrations `texts`. Returns the failure of the open, or of a read of
 /// `notes` on the database it answers.
 fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
-    match open_in(rt, FILE, &log(texts), &options(1)) {
+    match open::open(rt, FILE, &log(texts), &options(1)) {
         Ok(db) => {
             let answered = call(&db, NOTE_IDS).err();
             db.close().expect("the database closes");

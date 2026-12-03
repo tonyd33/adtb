@@ -11,7 +11,7 @@ use crate::storage::{
     Pid, Position,
 };
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::common;

@@ -2,7 +2,7 @@
 //! simulator.
 
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use adtb_testkit::process::run;
 
 use crate::RejectReason;
@@ -17,11 +17,11 @@ use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use std::collections::BTreeSet;
 
-use crate::test_world::load::options;
+use crate::test_world::open::options;
 use api::query;
 
 fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
-    open::open_in(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
+    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
         .unwrap_or_else(|e| panic!("the database opens at {}: {e:?}", log.len()))
 }
 

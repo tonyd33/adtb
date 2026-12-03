@@ -16,7 +16,7 @@ use adtb_testkit::process::finished;
 
 use crate::test_world as harness;
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 
 use harness::options;
 

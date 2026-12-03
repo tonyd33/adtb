@@ -1,10 +1,16 @@
 //! Build the worlds of engine tests: an open database, its loads and grants, and the write path.
 
-pub(crate) mod api;
+pub mod api;
+#[cfg(test)]
 pub(crate) mod grants;
-pub(crate) mod load;
+pub mod load;
+pub mod open;
+#[cfg(test)]
 pub(crate) mod support;
+#[cfg(test)]
 pub(crate) mod write_path;
 
+#[cfg(test)]
 pub(crate) use adtb_heap::test_world::*;
+#[cfg(test)]
 pub(crate) use adtb_testkit::process::finished;

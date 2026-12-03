@@ -1,13 +1,13 @@
 //! The in-process API over the simulator: open, ad hoc text, interactive transactions and the
 //! retrying closure.
 
-use crate::test_world::load as open;
+use crate::test_world::open;
 use adtb_testkit::process::run;
 
 use crate::Log;
 use adtb_sim::{Config, Sim, SimRuntime};
 
-use crate::test_world::load::options;
+use crate::test_world::open::options;
 
 const SHOP: &str = r"module shop
 add module shop

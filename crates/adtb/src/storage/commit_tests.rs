@@ -11,7 +11,7 @@ use adtb_sim::{Action, Config, Ledger, Match, Outcome, Plan, Sim, SimRuntime};
 
 use crate::test_world as harness;
 use crate::test_world::api;
-use crate::test_world::load as open;
+use crate::test_world::open;
 use adtb_testkit::profile::assert_reached;
 use adtb_testkit::{crash, search};
 

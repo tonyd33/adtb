@@ -13,7 +13,7 @@ use crate::catalog::change;
 use crate::catalog::ids::rel_id;
 use crate::plan::HeapId;
 use crate::test_world::api::{printed, query};
-use crate::test_world::load::{self as open, options};
+use crate::test_world::open::{self, options};
 use crate::{CallOptions, Database, Error, Log, OpenError, OpenOptions, RejectReason};
 
 /// A schema object that holds state over the rows of `items` and calls an expression of a row.
@@ -284,7 +284,7 @@ fn case(seed: u64, d: Dependent, via: Via, body: Body, reopen: &OpenOptions) -> 
     let mut outcome = None;
     run(&mut sim, |rt| {
         let log = Log::new([first.as_str(), second.as_str()]);
-        outcome = Some(match open::open_in(&rt, open::FILE, &log, reopen) {
+        outcome = Some(match open::open(&rt, open::FILE, &log, reopen) {
             Err(OpenError::MigrationRefused { version, reason }) => {
                 assert_eq!(2, version, "{at}");
                 Outcome::Refused(reason)

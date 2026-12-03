@@ -19,7 +19,7 @@ use super::result::Completion;
 use super::task::{Request, Shared, State, TaskOptions};
 use crate::exec::Stopped;
 use crate::storage::Damage;
-use crate::test_world::load;
+use crate::test_world::open;
 use crate::testing::Plant;
 
 const APP: &str = "module app
@@ -89,11 +89,11 @@ struct Waiting<'a> {
 fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
     let mut sim = adtb_sim::Sim::new(6, adtb_sim::Config::default());
     adtb_testkit::process::run(&mut sim, |rt| {
-        let db = load::opened(
+        let db = open::opened(
             &rt,
             crate::test_world::NAME,
             &Log::new([APP]),
-            &load::options(2),
+            &open::options(2),
         );
         db.query_text(
             r#"insert users { name: "a" }"#,

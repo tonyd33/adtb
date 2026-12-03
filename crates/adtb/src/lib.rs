@@ -9,8 +9,8 @@ mod history_tests;
 #[cfg(test)]
 mod sharing_tests;
 mod storage;
-#[cfg(test)]
-mod test_world;
+#[cfg(any(test, feature = "testing"))]
+pub mod test_world;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod verify;

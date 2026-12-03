@@ -31,8 +31,8 @@ use fixture::{Fixture, variants};
 
 use crate::catalog::layout::field_type;
 use crate::test_world::finished;
-use crate::test_world::load;
 use crate::test_world::support::{row_ty, to_ref, to_val};
+use crate::test_world::{load, open};
 use adtb_testkit::seeds::{assert_reached, sweep};
 
 /// Returns `f` as [`planner`] answers it over a new database of `f`'s declarations, opening one
@@ -70,7 +70,7 @@ fn loaded(seed: u64, f: &Fixture) -> Sim {
 pub(crate) fn options() -> OpenOptions {
     OpenOptions {
         testing: Knobs::without_background_vacuum(),
-        ..load::options(1)
+        ..open::options(1)
     }
 }
 

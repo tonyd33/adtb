@@ -2,7 +2,7 @@
 //! against their declarations, called once per batch of rows from queries, writes and
 //! constraints.
 
-use crate::test_world::load as open;
+use crate::test_world::open;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -14,7 +14,7 @@ use crate::storage::Pager;
 use crate::{CallOptions, Database, Determinism, Error, HostError, HostFns, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 
-use crate::test_world::load::options;
+use crate::test_world::open::options;
 
 const NOTES: &str = r#"module shop
 add module shop
@@ -50,7 +50,7 @@ fn with(fns: HostFns) -> OpenOptions {
 }
 
 fn opened(rt: &SimRuntime, log: &[&str], fns: HostFns) -> Database<SimRuntime> {
-    open::open_in(rt, open::FILE, &Log::new(log.iter().copied()), &with(fns))
+    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &with(fns))
         .unwrap_or_else(|e| panic!("the database opens: {e:?}"))
 }
 

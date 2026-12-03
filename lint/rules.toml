@@ -163,11 +163,12 @@ include = [
   "crates/adtb-store/src/**/*_tests.rs",
   "crates/adtb-store/src/**/test_world/**/*.rs",
 ]
+exclude = ["crates/adtb/src/test_world/open.rs", "crates/adtb/src/test_world/load.rs"]
 
 [rule.rows.sim_test_opens]
 kind = "ratchet"
 why = "A test's own open helper copies how a database opens, so a change to the open reaches only the shared helpers."
-fix = "Open through `adtb_simkit::open` or `test_world::fixture::Storage`, or call `Database::open_in` in the test's own body; a helper of another name, a closure or a macro that opens does not count."
+fix = "Open through `adtb::test_world::open` or `load`, which `adtb_simkit` re-exports, or `test_world::fixture::Storage`, or call `Database::open_in` in the test's own body; a helper of another name, a closure or a macro that opens does not count."
 
 [[rule]]
 query = "holder-builders.tql"

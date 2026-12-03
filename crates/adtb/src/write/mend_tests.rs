@@ -20,7 +20,7 @@ use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, Threads};
 use crate::storage::{self, Pager};
 use crate::test_world::api::query;
-use crate::test_world::load::{FILE, opened, options};
+use crate::test_world::open::{FILE, opened, options};
 use crate::testing::Knobs;
 use crate::verify::{self, Depth, Mended, Problem};
 use crate::{CallOptions, Database, Log, OpenOptions};

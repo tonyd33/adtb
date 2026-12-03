@@ -4,7 +4,7 @@ use adtb_sim::{Action, Config, Match, Plan, Sim};
 use adtb_testkit::process;
 
 use crate::runtime::{IoError, OpKind};
-use crate::test_world::load::{self as open, options};
+use crate::test_world::open::{self, options};
 use crate::{ArchiveTarget, CallOptions, Error, FatalReason, Log, OpenOptions, Proof};
 use crate::{proof_in, prove_in};
 
