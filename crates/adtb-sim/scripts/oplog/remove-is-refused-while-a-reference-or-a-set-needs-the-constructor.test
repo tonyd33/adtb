@@ -1,0 +1,34 @@
+# Remove is refused while a reference or a set needs the constructor.
+schema use migrating
+
+migrate
+  module auth
+  add type Pin = { id: Key pins, login: Key identities.(Google | Apple) }
+  add relation pins : Pin key id generate sequence
+  deprecate identities.Apple
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Identity.Apple", detail: "`remove constructor Identity.Apple` is refused: field `Pin.login` references a constructor set that holds it" } } }
+  module auth
+  remove constructor Identity.Apple
+
+schema use migrating
+
+migrate
+  module auth
+  add set Only of identities = Apple
+  deprecate identities.Apple
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Identity.Apple", detail: "`remove constructor Identity.Apple` is refused: the named set `Only` of `identities` would become empty" } } }
+  module auth
+  remove constructor Identity.Apple
+
+schema use migrating
+
+migrate
+  module auth
+  add check sub_set on identities.Apple (scalar_len(sub) > 0)
+  deprecate identities.Apple
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Identity.Apple", detail: "`remove constructor Identity.Apple` is refused: check `sub_set` requires rows of `Apple` and has no image without it" } } }
+  module auth
+  remove constructor Identity.Apple

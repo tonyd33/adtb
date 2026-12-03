@@ -1,0 +1,25 @@
+# A split routing is checked exhaustive and typed.
+schema
+  module auth
+  type Provider = Google | Apple
+  type Identity { id: Key identities } = Mail { email: Text } | OAuth { provider: Provider, sub: Text }
+  relation identities : Identity key id generate uuidv7
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }", detail: "match does not cover `OAuth { provider: Apple }`" } } }
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }", detail: "expected Identity.(Google | Apple), found Identity.Mail" } } }
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Mail { email: sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor Identity.OAuth into Mail { x: Text } | Apple { sub: Text }", detail: "`Mail` is already a constructor of `Identity`" } } }
+  module auth
+  split constructor Identity.OAuth into Mail { x: Text } | Apple { sub: Text }
+    by match
+      | OAuth o -> Apple { sub: o.sub }

@@ -1,0 +1,22 @@
+# A merge product is declared when a source is.
+schema use migrating
+
+migrate
+  module auth
+  add constructor Identity.Corp { sub: Text }
+    joins identities.OAuth
+    arm display_name: Corp c -> c.sub
+    arm login_present: Corp c -> false
+
+migrate
+  module auth
+  add unique (sub) in identities.Corp
+  add type Kind = Apple | Corp
+  merge constructor Identity.(Apple | Corp) into Other { kind: Kind, sub: Text }
+    arm display_name: Other o -> o.sub
+    arm login_present: Other o -> false
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Other" select c.stage
+----
+Declared

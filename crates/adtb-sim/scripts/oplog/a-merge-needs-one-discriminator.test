@@ -1,0 +1,23 @@
+# A merge needs one discriminator.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { sub: Text }", detail: "the merged constructor `Social` has no discriminator: a field typed by a nullary sum whose constructors are exactly Google, Apple" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social { sub: Text }
+    by match
+      | Google g -> Social { sub: g.gid }
+      | Apple a  -> Social { sub: a.sub }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { provider: Provider, again: Again, sub: Text }", detail: "the merged constructor `Social` has more than one discriminator field" } } }
+  module auth
+  add type Provider = Google | Apple
+  add type Again = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, again: Again, sub: Text }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }", detail: "the routing gives the discriminator `provider` as each row's own constructor name" } } }
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Apple, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }

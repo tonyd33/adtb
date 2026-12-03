@@ -1,0 +1,15 @@
+# Revert restores write states.
+schema use migrating
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate
+  module auth
+  revert 0002
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Apple" select c.stage
+----
+Enabled

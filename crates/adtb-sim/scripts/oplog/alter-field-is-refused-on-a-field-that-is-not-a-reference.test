@@ -1,0 +1,14 @@
+# Alter field is refused on a field that is not a reference.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "alter field Identity.EmailPass.email on delete cascade", detail: "`on delete` is allowed only on a `Key` field or an `Option` of one" } } }
+  module auth
+  alter field Identity.EmailPass.email on delete cascade
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "alter field Identity.user on delete clear", detail: "`on delete clear` is allowed only on an `Option (Key ...)` field" } } }
+  module auth
+  alter field Identity.user on delete clear
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "alter field Identity.EmailPass.nothing on delete cascade", detail: "`Identity.EmailPass` has no field `nothing`" } } }
+  module auth
+  alter field Identity.EmailPass.nothing on delete cascade

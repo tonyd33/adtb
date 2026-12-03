@@ -1,0 +1,20 @@
+# A nest product is deprecated when every source is.
+schema
+  module auth
+  type T { id: Key r } = A | B | C
+  relation r : T key id generate sequence
+  type Inner = A | B
+
+migrate
+  module auth
+  deprecate r.A
+  deprecate r.B
+
+migrate
+  module auth
+  nest constructor T.(A | B) into D { inner: Inner }
+
+query
+  from c in catalog::ctor_states where c.relation.name == "r" and c.ctor.name == "D" select c.stage
+----
+Deprecated

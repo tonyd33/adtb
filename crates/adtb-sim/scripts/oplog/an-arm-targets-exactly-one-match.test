@@ -1,0 +1,30 @@
+# An arm targets exactly one match.
+schema use migrating
+
+migrate
+  module auth
+  redefine fn display_name (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+    | Apple a     -> a.sub
+  define fn both (i: Identity, j: Identity) -> Text =
+    (match i | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub)
+    ++ (match j | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub)
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp", detail: "`both` has more than one match over the constructors this arm is for; redefine it in the same migration instead" } } }
+  module auth
+  add constructor Identity.Corp
+    arm display_name: Corp c -> "c"
+    arm login_present: Corp c -> false
+    arm both: Corp c -> "c"
+
+schema use migrating
+
+migrate
+  module auth
+  define fn mail (e: Text) -> Text = e
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp", detail: "`mail` has no match over the constructors this arm is for; redefine it in the same migration instead" } } }
+  module auth
+  add constructor Identity.Corp
+    arm mail: Corp c -> "c"

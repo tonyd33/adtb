@@ -1,0 +1,42 @@
+# Drop type is refused while anything uses it.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop type Identity", detail: "`drop type Identity` is refused while relation `identities` uses it" } } }
+  module auth
+  drop type Identity
+
+migrate
+  module auth
+  add type Spare = A | B
+
+migrate
+  module auth
+  drop type Spare
+
+query
+  from t in catalog::types where t.module == "auth" and t.name == "Spare" and t.dropped == None select t.name
+----
+
+
+schema use migrating
+
+migrate
+  module auth
+  add type Tier = Free | Paid
+  add type Plan = { id: Key plans, tier: Tier }
+  add relation plans : Plan key id generate sequence
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop type Tier", detail: "`drop type Tier` is refused while field `Plan.tier` uses it" } } }
+  module auth
+  drop type Tier
+
+schema use migrating
+
+migrate
+  module auth
+  add type Tier = Free | Paid
+  define fn free () -> Tier = Free
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "drop type Tier", detail: "`drop type Tier` is refused while function `free` uses it" } } }
+  module auth
+  drop type Tier

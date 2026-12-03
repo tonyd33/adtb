@@ -1,0 +1,25 @@
+# A fill is typed and reads only its row.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Identity.EmailPass.verified: Bool fill 3", detail: "expected Bool, found I64" } } }
+  module auth
+  add field Identity.EmailPass.verified: Bool fill 3
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Identity.EmailPass.n: I64 fill count(u for u in users)", detail: "a fill must not read a relation" } } }
+  module auth
+  add field Identity.EmailPass.n: I64 fill count(u for u in users)
+
+migrate
+  module auth
+  add field Identity.EmailPass.n: I64 fill match | EmailPass e -> scalar_len(e.email)
+
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "move field Identity.EmailPass.email to Identity fill match", detail: "match does not cover `Apple _`" } } }
+  module auth
+  move field Identity.EmailPass.email to Identity fill match
+    | Google g -> g.gid
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "move field Identity.EmailPass.email to Identity fill \"\"", detail: "the fill of a move to the header is a `match` whose arms are the constructors that lack the field" } } }
+  module auth
+  move field Identity.EmailPass.email to Identity fill ""

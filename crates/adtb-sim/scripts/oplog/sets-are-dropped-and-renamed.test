@@ -1,0 +1,32 @@
+# Sets are dropped and renamed.
+schema use migrating
+
+migrate
+  module auth
+  rename set OAuth of identities to Federated
+
+query
+  from s in catalog::named_sets where s.relation.name == "identities" and s.name == "Federated" and s.dropped == None select s.name
+----
+"Federated"
+
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename set OAuth of identities to Google", detail: "`identities` already has a constructor or named set `Google`" } } }
+  module auth
+  rename set OAuth of identities to Google
+
+migrate
+  module auth
+  drop set OAuth of identities
+
+query
+  from s in catalog::named_sets where s.relation.name == "identities" and s.name == "OAuth" and s.dropped == None select s.name
+----
+
+
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop set Nope of identities", detail: "`identities` declares no named set `Nope`" } } }
+  module auth
+  drop set Nope of identities

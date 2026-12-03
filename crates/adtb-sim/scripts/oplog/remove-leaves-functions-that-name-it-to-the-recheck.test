@@ -1,0 +1,10 @@
+# Remove leaves functions that name it to the recheck.
+schema use migrating
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Identity.Apple", detail: "`Apple` is not a constructor of Identity" } } }
+  module auth
+  remove constructor Identity.Apple

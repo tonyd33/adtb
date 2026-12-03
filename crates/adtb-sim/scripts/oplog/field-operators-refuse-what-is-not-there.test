@@ -1,0 +1,22 @@
+# Field operators refuse what is not there.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop field Identity.EmailPass.nope", detail: "`Identity.EmailPass` has no field `nope`" } } }
+  module auth
+  drop field Identity.EmailPass.nope
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop field Identity.Nope.x", detail: "`Nope` is not a constructor of `Identity`" } } }
+  module auth
+  drop field Identity.Nope.x
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Identity.Google.gid: Text fill \"\"", detail: "`Identity.Google` already has a field `gid`" } } }
+  module auth
+  add field Identity.Google.gid: Text fill ""
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Identity.gid: Text fill \"\"", detail: "`Identity` already has a field `gid`" } } }
+  module auth
+  add field Identity.gid: Text fill ""
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "move field Identity.EmailPass.email to User fill match | Google g -> \"\" | Apple a -> \"\"", detail: "a field moves within its own type" } } }
+  module auth
+  move field Identity.EmailPass.email to User fill match | Google g -> "" | Apple a -> ""

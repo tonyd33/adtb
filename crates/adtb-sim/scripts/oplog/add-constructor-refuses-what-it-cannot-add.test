@@ -1,0 +1,22 @@
+# Add constructor refuses what it cannot add.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Google { x: Text }", detail: "`Google` is already a constructor of `Identity`" } } }
+  module auth
+  add constructor Identity.Google { x: Text }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.OAuth", detail: "`OAuth` is already a named set of `identities`" } } }
+  module auth
+  add constructor Identity.OAuth
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp joins users.Nope", detail: "`users` is not a relation variable of `Identity`" } } }
+  module auth
+  add constructor Identity.Corp joins users.Nope
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp joins identities.Nope", detail: "`identities` declares no named set `Nope`" } } }
+  module auth
+  add constructor Identity.Corp joins identities.Nope
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp arm nosuch: Corp c -> 1", detail: "module `auth` declares no schema function, constraint or computed field `nosuch`" } } }
+  module auth
+  add constructor Identity.Corp arm nosuch: Corp c -> 1

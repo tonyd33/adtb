@@ -1,0 +1,74 @@
+# Write states move by enable disable and deprecate.
+schema use migrating
+
+migrate
+  module auth
+  add constructor Identity.Corp
+    arm display_name: Corp c -> "c"
+    arm login_present: Corp c -> false
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "deprecate identities.Corp", detail: "`deprecate` applies only to an enabled constructor; `identities.Corp` is declared" } } }
+  module auth
+  deprecate identities.Corp
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "disable identities.Corp", detail: "`disable` moves an enabled constructor back to declared; `identities.Corp` is declared" } } }
+  module auth
+  disable identities.Corp
+
+migrate
+  module auth
+  enable identities.Corp
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Corp" select c.stage
+----
+Enabled
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "enable identities.Corp", detail: "`identities.Corp` is already enabled" } } }
+  module auth
+  enable identities.Corp
+
+migrate
+  module auth
+  disable identities.Corp
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Corp" select c.stage
+----
+Declared
+
+schema use migrating
+
+migrate
+  module auth
+  add constructor Identity.Corp
+    arm display_name: Corp c -> "c"
+    arm login_present: Corp c -> false
+  module auth
+  enable identities.Corp
+
+migrate
+  module auth
+  deprecate identities.Corp
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Corp" select c.stage
+----
+Deprecated
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "disable identities.Corp", detail: "`disable` moves an enabled constructor back to declared; `identities.Corp` is deprecated" } } }
+  module auth
+  disable identities.Corp
+
+migrate
+  module auth
+  enable identities.Corp
+
+query
+  from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Corp" select c.stage
+----
+Enabled
+
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "enable identities.OAuth", detail: "a lifecycle operator names one constructor: `r.C` or `T.C`" } } }
+  module auth
+  enable identities.OAuth

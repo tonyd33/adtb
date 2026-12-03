@@ -1,0 +1,31 @@
+# A relation added later takes the type state of a constructor.
+schema use migrating
+  type Badge { name: Text } = Plain | Color { rgb: I32 }
+  relation post_badges : Badge key name
+  relation user_badges : Badge key name
+  set Simple of post_badges = Plain
+
+migrate
+  module auth
+  add constructor Badge.Emoji { glyph: Text }
+  add relation team_badges : Badge key name
+
+query
+  from c in catalog::ctor_states where c.relation.name == "team_badges" and c.ctor.name == "Emoji" select c.stage
+----
+Declared
+
+query
+  from c in catalog::ctor_states where c.relation.name == "team_badges" and c.ctor.name == "Plain" select c.stage
+----
+Enabled
+
+migrate
+  module auth
+  enable Badge.Emoji
+  add relation more_badges : Badge key name
+
+query
+  from c in catalog::ctor_states where c.relation.name == "more_badges" and c.ctor.name == "Emoji" select c.stage
+----
+Enabled

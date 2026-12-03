@@ -1,0 +1,22 @@
+# A rename is refused when the new name is taken.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename type Identity to User", detail: "module `auth` already declares type `User`" } } }
+  module auth
+  rename type Identity to User
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename relation identities to users", detail: "module `auth` already declares `users`" } } }
+  module auth
+  rename relation identities to users
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename constructor Identity.Google to Apple", detail: "`Apple` is already a constructor of `Identity`" } } }
+  module auth
+  rename constructor Identity.Google to Apple
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename field Identity.EmailPass.hash to email", detail: "`Identity.EmailPass` already has a field `email`" } } }
+  module auth
+  rename field Identity.EmailPass.hash to email
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rename field Identity.EmailPass.hash to user", detail: "`Identity.EmailPass` already has a field `user`" } } }
+  module auth
+  rename field Identity.EmailPass.hash to user

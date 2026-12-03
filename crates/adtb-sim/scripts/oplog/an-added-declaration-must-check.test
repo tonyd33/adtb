@@ -1,0 +1,18 @@
+# An added declaration must check.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add type Bad = { id: Key nowhere }", detail: "no `nowhere` in scope" } } }
+  module auth
+  add type Bad = { id: Key nowhere }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add type User = { id: Key users }", detail: "module `auth` already declares type `User`" } } }
+  module auth
+  add type User = { id: Key users }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation sys::mine : User key id", detail: "a relation name is qualified only in the engine's own declarations" } } }
+  module auth
+  add relation sys::mine : User key id
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation mine : User key id volatile", detail: "`volatile` appears only in the engine's own declarations\ntype `User` is keyed by `Key users`, so it is the element type of `users` only" } } }
+  module auth
+  add relation mine : User key id volatile

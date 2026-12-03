@@ -1,0 +1,23 @@
+# Revert of a reference cycle drops both relations.
+schema use migrating
+
+migrate
+  module auth
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add relation teams : Team key id generate sequence
+  add type Member = { id: Key members, team: Key teams }
+  add relation members : Member key id generate sequence
+
+migrate
+  module auth
+  revert 0002
+
+query
+  from t in catalog::types where t.module == "auth" and t.name == "Team" and t.dropped == None select t.name
+----
+
+
+query
+  from r in catalog::relations where r.module == "auth" and r.name == "members" and r.dropped == None select r.name
+----
+

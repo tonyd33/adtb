@@ -1,0 +1,42 @@
+# A name outside a key type types against the operators before it.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add type Pair = { left: Later, right: Text }", detail: "no type `Later`" } } }
+  module auth
+  add type Pair = { left: Later, right: Text }
+  add type Later = { n: I64 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "define fn team_count () -> I64 = count(t for t in teams)", detail: "no `teams` in scope" } } }
+  module auth
+  define fn team_count () -> I64 = count(t for t in teams)
+  add type Team = { id: Key teams }
+  add relation teams : Team key id generate sequence
+  add unique (id) in teams
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "define fn nick (u: User) -> Text = u.nickname", detail: "User has no field `nickname`" } } }
+  module auth
+  define fn nick (u: User) -> Text = u.nickname
+  add field User.nickname: Text fill ""
+
+migrate
+  module auth
+  define fn team_count () -> I64 = 0
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "redefine fn team_count () -> I64 = count(t for t in teams)", detail: "no `teams` in scope" } } }
+  module auth
+  redefine fn team_count () -> I64 = count(t for t in teams)
+  add type Team = { id: Key teams }
+  add relation teams : Team key id generate sequence
+
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint no_teams = from t in teams select t", detail: "no `teams` in scope" } } }
+  module auth
+  add constraint no_teams = from t in teams select t
+  add type Team = { id: Key teams }
+  add relation teams : Team key id generate sequence
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field User.pair: Pair fill Pair { n: 0 }", detail: "no type `Pair`" } } }
+  module auth
+  add field User.pair: Pair fill Pair { n: 0 }
+  add type Pair = { n: I64 }

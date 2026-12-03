@@ -1,0 +1,13 @@
+# A match without the new arm fails the recheck.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp { domain: Text }", detail: "match does not cover `Corp _`\nmatch does not cover `Corp _`" } } }
+  module auth
+  add constructor Identity.Corp { domain: Text }
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    arm display_name: Corp c -> c.domain
+  drop constraint login_present
+  add constraint login_present = from i in identities.EmailPass where scalar_len(i.email) == 0 select i

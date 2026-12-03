@@ -1,0 +1,34 @@
+# A merge product is deprecated when every source is.
+schema
+  module auth
+  type T { id: Key r } = A | B | C
+  relation r : T key id generate sequence
+  type Tags = A | B
+
+migrate
+  module auth
+  deprecate r.A
+  deprecate r.B
+
+migrate
+  module auth
+  merge constructor T.(A | B) into D { tag: Tags }
+
+query
+  from c in catalog::ctor_states where c.relation.name == "r" and c.ctor.name == "D" select c.stage
+----
+Deprecated
+
+migrate
+  module auth
+  revert 0003
+
+query
+  from c in catalog::ctor_states where c.relation.name == "r" and c.ctor.name == "A" select c.stage
+----
+Deprecated
+
+query
+  from c in catalog::ctor_states where c.relation.name == "r" and c.ctor.name == "B" select c.stage
+----
+Deprecated

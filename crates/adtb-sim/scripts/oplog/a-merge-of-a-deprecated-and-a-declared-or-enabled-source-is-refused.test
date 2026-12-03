@@ -1,0 +1,20 @@
+# A merge of a deprecated and a declared or enabled source is refused.
+schema
+  module auth
+  type T { id: Key r } = A | B
+  relation r : T key id generate sequence
+  type Tags = A | B
+  type Other = A | E
+
+migrate
+  module auth
+  deprecate r.A
+  add constructor T.E
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into D { tag: Tags }", detail: "merging or nesting a deprecated constructor with one in another state is refused: `r.A` is deprecated" } } }
+  module auth
+  merge constructor T.(A | B) into D { tag: Tags }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | E) into D { tag: Other }", detail: "merging or nesting a deprecated constructor with one in another state is refused: `r.A` is deprecated" } } }
+  module auth
+  merge constructor T.(A | E) into D { tag: Other }

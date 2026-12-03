@@ -1,0 +1,6 @@
+# A late selection that never resolves is refused when the migration ends.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add relation regions : Region key id generate sequence", detail: "`Nowhere` is neither a constructor of `Region` nor a named set of `regions`" } } }
+  module auth
+  add module auth
+  add type Region { id: Key regions, parent: Option (Key regions.Nowhere) } = Wild | Town
+  add relation regions : Region key id generate sequence

@@ -1,0 +1,14 @@
+# Only a key type names a relation a later operator adds.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add relation teams : Team key id generate sequence", detail: "no type `Team`" } } }
+  module auth
+  add relation teams : Team key id generate sequence
+  add type Team = { id: Key teams, name: Text }
+
+migrate
+  module auth
+  add type Team = { id: Key teams, lead: Key members.Admin }
+  add relation teams : Team key id generate sequence
+  add type Member { id: Key members } = Plain { name: Text } | Admin { level: I32 }
+  add relation members : Member key id generate sequence

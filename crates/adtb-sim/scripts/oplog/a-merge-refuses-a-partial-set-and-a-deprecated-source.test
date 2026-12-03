@@ -1,0 +1,28 @@
+# A merge refuses a partial set and a deprecated source.
+schema use migrating
+
+migrate
+  module auth
+  add set Gg of identities = Google | EmailPass
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }", detail: "the merge is refused: the named set `Gg` of `identities` holds some but not all of its constructors" } } }
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+schema use migrating
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }", detail: "merging or nesting a deprecated constructor with one in another state is refused: `identities.Apple` is deprecated" } } }
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }

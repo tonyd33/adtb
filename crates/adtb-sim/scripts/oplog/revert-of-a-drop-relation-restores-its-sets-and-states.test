@@ -1,0 +1,29 @@
+# Revert of a drop relation restores its sets and states.
+schema use migrating
+  type Badge { name: Text } = Plain | Color { rgb: I32 }
+  relation post_badges : Badge key name
+  relation user_badges : Badge key name
+  set Simple of post_badges = Plain
+
+migrate
+  module auth
+  drop relation post_badges
+
+migrate
+  module auth
+  revert 0002
+
+query
+  from r in catalog::relations where r.module == "auth" and r.name == "post_badges" and r.dropped == None select r.name
+----
+"post_badges"
+
+query
+  from s in catalog::named_sets where s.relation.name == "post_badges" and s.name == "Simple" and s.dropped == None select s.name
+----
+"Simple"
+
+query
+  from c in catalog::ctor_states where c.relation.name == "post_badges" and c.ctor.name == "Plain" select c.stage
+----
+Enabled

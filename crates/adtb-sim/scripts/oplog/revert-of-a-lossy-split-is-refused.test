@@ -1,0 +1,16 @@
+# Revert of a lossy split is refused.
+schema
+  module auth
+  type Identity { id: Key identities } = Mail { email: Text } | OAuth { kind: Text, sub: Text }
+  relation identities : Identity key id generate uuidv7
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { kind: "g", sub } -> Google { gid: sub }
+      | OAuth o -> Apple { sub: o.sub }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the split of `OAuth` routes rows by a routing that is not invertible, so it has no inverse" } } }
+  module auth
+  revert 0002

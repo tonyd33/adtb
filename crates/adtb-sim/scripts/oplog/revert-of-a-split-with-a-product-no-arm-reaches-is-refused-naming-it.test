@@ -1,0 +1,15 @@
+# Revert of a split with a product no arm reaches is refused naming it.
+schema
+  module pay
+  type Payment { id: Key payments } = Cash { amount: I64 } | Card { last4: Text }
+  relation payments : Payment key id generate sequence
+
+migrate
+  module pay
+  split constructor Payment.Card into Visa { last4: Text } | Other { note: Text }
+    by match
+      | Card { last4 } -> Visa { last4: last4 }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the split of `Card` routes no row to `Other`, so it is lossy and has no inverse" } } }
+  module pay
+  revert 0002

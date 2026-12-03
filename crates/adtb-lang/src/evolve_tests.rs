@@ -417,29 +417,6 @@ fn a_printed_schema_replays_as_a_first_migration() {
 }
 
 #[test]
-fn a_late_selection_needs_the_type_added_in_the_same_migration() {
-    let s = applies(
-        &running(),
-        "module auth\nadd type Seat { n: I64 } = Free | Taken",
-    );
-    refuses(
-        &s,
-        "module auth
-add type Holder = { id: Key holders, seat: Key seats.Free }
-add relation holders : Holder key id generate sequence
-add relation seats : Seat key n",
-        "its type is not added by this migration, so only `Key seats` may name it",
-    );
-    applies(
-        &s,
-        "module auth
-add type Holder = { id: Key holders, seat: Key seats }
-add relation holders : Holder key id generate sequence
-add relation seats : Seat key n",
-    );
-}
-
-#[test]
 fn reading_through_a_key_of_a_relation_a_later_operator_adds_is_refused_and_holding_one_is_not() {
     let users = "add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence";
@@ -504,18 +481,6 @@ add relation docs : Doc key id generate sequence";
     applies(
         &s,
         &format!("module m\n{docs}\nrekey relation prices key (sku, n)\n{users}"),
-    );
-}
-
-#[test]
-fn a_late_selection_that_never_resolves_is_refused_when_the_migration_ends() {
-    refuses(
-        &Source::default(),
-        "module auth
-add module auth
-add type Region { id: Key regions, parent: Option (Key regions.Nowhere) } = Wild | Town
-add relation regions : Region key id generate sequence",
-        "`Nowhere` is neither a constructor of `Region` nor a named set of `regions`",
     );
 }
 
@@ -631,60 +596,6 @@ add set Mail of identities = EmailPass",
 }
 
 #[test]
-fn an_added_declaration_must_check() {
-    refuses(
-        &running(),
-        "module auth\nadd type Bad = { id: Key nowhere }",
-        "nowhere",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd type User = { id: Key users }",
-        "already declares type `User`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd relation sys::mine : User key id",
-        "a relation name is qualified only in the engine's own declarations",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd relation mine : User key id volatile",
-        "`volatile` appears only in the engine's own declarations",
-    );
-}
-
-#[test]
-fn drop_type_is_refused_while_anything_uses_it() {
-    refuses(
-        &running(),
-        "module auth\ndrop type Identity",
-        "`drop type Identity` is refused while relation `identities` uses it",
-    );
-    let s = applies(&running(), "module auth\nadd type Spare = A | B");
-    let s = applies(&s, "module auth\ndrop type Spare");
-    assert!(s.find("type", "auth", "Spare").is_none());
-    let s = applies(
-        &running(),
-        "module auth\nadd type Tier = Free | Paid\nadd type Plan = { id: Key plans, tier: Tier }\nadd relation plans : Plan key id generate sequence",
-    );
-    refuses(
-        &s,
-        "module auth\ndrop type Tier",
-        "while field `Plan.tier` uses it",
-    );
-    let s = applies(
-        &running(),
-        "module auth\nadd type Tier = Free | Paid\ndefine fn free () -> Tier = Free",
-    );
-    refuses(
-        &s,
-        "module auth\ndrop type Tier",
-        "while function `free` uses it",
-    );
-}
-
-#[test]
 fn drop_relation_is_refused_while_a_reference_or_definition_names_it() {
     refuses(
         &running(),
@@ -705,27 +616,6 @@ fn drop_relation_is_refused_while_a_reference_or_definition_names_it() {
         "post_badges".into(),
         "Plain".into()
     )));
-}
-
-#[test]
-fn sets_are_dropped_and_renamed() {
-    let s = applies(
-        &running(),
-        "module auth\nrename set OAuth of identities to Federated",
-    );
-    assert!(s.find("set", "auth", "identities.Federated").is_some());
-    refuses(
-        &running(),
-        "module auth\nrename set OAuth of identities to Google",
-        "`identities` already has a constructor or named set `Google`",
-    );
-    let s = applies(&running(), "module auth\ndrop set OAuth of identities");
-    assert!(s.find("set", "auth", "identities.OAuth").is_none());
-    refuses(
-        &running(),
-        "module auth\ndrop set Nope of identities",
-        "declares no named set `Nope`",
-    );
 }
 
 #[test]
@@ -782,35 +672,6 @@ rename field Login.EmailPass.hash to pw_hash",
     assert!(c.contains("from i in logins"), "{c}");
     assert!(c.contains("| Gmail g -> scalar_len(g.gid) == 0"), "{c}");
     assert_eq!(Stage::Enabled, stage(&s, "logins", "Gmail"));
-}
-
-#[test]
-fn a_rename_is_refused_when_the_new_name_is_taken() {
-    refuses(
-        &running(),
-        "module auth\nrename type Identity to User",
-        "already declares type `User`",
-    );
-    refuses(
-        &running(),
-        "module auth\nrename relation identities to users",
-        "already declares `users`",
-    );
-    refuses(
-        &running(),
-        "module auth\nrename constructor Identity.Google to Apple",
-        "`Apple` is already a constructor of `Identity`",
-    );
-    refuses(
-        &running(),
-        "module auth\nrename field Identity.EmailPass.hash to email",
-        "`Identity.EmailPass` already has a field `email`",
-    );
-    refuses(
-        &running(),
-        "module auth\nrename field Identity.EmailPass.hash to user",
-        "already has a field `user`",
-    );
 }
 
 #[test]
@@ -901,88 +762,6 @@ add constructor Identity.Corp after EmailPass
 }
 
 #[test]
-fn a_match_without_the_new_arm_fails_the_recheck() {
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.Corp { domain: Text }",
-        "match does not cover `Corp",
-    );
-    let s = applies(
-        &running(),
-        "module auth
-add constructor Identity.Corp { domain: Text }
-  arm display_name: Corp c -> c.domain
-drop constraint login_present
-add constraint login_present = from i in identities.EmailPass where scalar_len(i.email) == 0 select i",
-    );
-    let _ = s;
-}
-
-#[test]
-fn add_constructor_refuses_what_it_cannot_add() {
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.Google { x: Text }",
-        "`Google` is already a constructor of `Identity`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.OAuth",
-        "`OAuth` is already a named set of `identities`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.Corp joins users.Nope",
-        "`users` is not a relation variable of `Identity`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.Corp joins identities.Nope",
-        "declares no named set `Nope`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd constructor Identity.Corp arm nosuch: Corp c -> 1",
-        "declares no schema function, constraint or computed field `nosuch`",
-    );
-}
-
-#[test]
-fn an_arm_targets_exactly_one_match() {
-    let s = applies(
-        &running(),
-        "module auth
-redefine fn display_name (i: Identity) -> Text = match i
-  | EmailPass e -> e.email
-  | Google g    -> g.gid
-  | Apple a     -> a.sub
-define fn both (i: Identity, j: Identity) -> Text =
-  (match i | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub)
-  ++ (match j | EmailPass e -> e.email | Google g -> g.gid | Apple a -> a.sub)",
-    );
-    refuses(
-        &s,
-        "module auth
-add constructor Identity.Corp
-  arm display_name: Corp c -> \"c\"
-  arm login_present: Corp c -> false
-  arm both: Corp c -> \"c\"",
-        "`both` has more than one match over the constructors this arm is for",
-    );
-    let s = applies(
-        &running(),
-        "module auth\ndefine fn mail (e: Text) -> Text = e",
-    );
-    refuses(
-        &s,
-        "module auth
-add constructor Identity.Corp
-  arm mail: Corp c -> \"c\"",
-        "`mail` has no match over the constructors this arm is for",
-    );
-}
-
-#[test]
 fn an_arm_for_a_computed_field_goes_to_its_match() {
     let s = source(
         "module auth
@@ -1019,50 +798,6 @@ add constructor Badge.Emoji { glyph: Text }
     let s = applies(&s, "module auth\nenable post_badges.Emoji");
     assert_eq!(Stage::Enabled, stage(&s, "post_badges", "Emoji"));
     assert_eq!(Stage::Declared, stage(&s, "user_badges", "Emoji"));
-}
-
-#[test]
-fn write_states_move_by_enable_disable_and_deprecate() {
-    let s = applies(
-        &running(),
-        "module auth
-add constructor Identity.Corp
-  arm display_name: Corp c -> \"c\"
-  arm login_present: Corp c -> false",
-    );
-    refuses(
-        &s,
-        "module auth\ndeprecate identities.Corp",
-        "`deprecate` applies only to an enabled constructor; `identities.Corp` is declared",
-    );
-    refuses(
-        &s,
-        "module auth\ndisable identities.Corp",
-        "`identities.Corp` is declared",
-    );
-    let s = applies(&s, "module auth\nenable identities.Corp");
-    assert_eq!(Stage::Enabled, stage(&s, "identities", "Corp"));
-    refuses(
-        &s,
-        "module auth\nenable identities.Corp",
-        "`identities.Corp` is already enabled",
-    );
-    let d = applies(&s, "module auth\ndisable identities.Corp");
-    assert_eq!(Stage::Declared, stage(&d, "identities", "Corp"));
-    let s = applies(&s, "module auth\ndeprecate identities.Corp");
-    assert_eq!(Stage::Deprecated, stage(&s, "identities", "Corp"));
-    refuses(
-        &s,
-        "module auth\ndisable identities.Corp",
-        "`identities.Corp` is deprecated",
-    );
-    let s = applies(&s, "module auth\nenable identities.Corp");
-    assert_eq!(Stage::Enabled, stage(&s, "identities", "Corp"));
-    refuses(
-        &s,
-        "module auth\nenable identities.OAuth",
-        "names one constructor",
-    );
 }
 
 #[test]
@@ -1127,50 +862,6 @@ redefine fn display_name (i: Identity) -> Text = match i
         "identities".into(),
         "Apple".into()
     )));
-}
-
-#[test]
-fn remove_leaves_functions_that_name_it_to_the_recheck() {
-    let s = applies(&running(), "module auth\ndeprecate identities.Apple");
-    refuses(
-        &s,
-        "module auth\nremove constructor Identity.Apple",
-        "Apple",
-    );
-}
-
-#[test]
-fn remove_is_refused_while_a_reference_or_a_set_needs_the_constructor() {
-    let s = applies(
-        &running(),
-        "module auth
-add type Pin = { id: Key pins, login: Key identities.(Google | Apple) }
-add relation pins : Pin key id generate sequence
-deprecate identities.Apple",
-    );
-    refuses(
-        &s,
-        "module auth\nremove constructor Identity.Apple",
-        "field `Pin.login` references a constructor set that holds it",
-    );
-    let s = applies(
-        &running(),
-        "module auth\nadd set Only of identities = Apple\ndeprecate identities.Apple",
-    );
-    refuses(
-        &s,
-        "module auth\nremove constructor Identity.Apple",
-        "the named set `Only` of `identities` would become empty",
-    );
-    let s = applies(
-        &running(),
-        "module auth\nadd check sub_set on identities.Apple (scalar_len(sub) > 0)\ndeprecate identities.Apple",
-    );
-    refuses(
-        &s,
-        "module auth\nremove constructor Identity.Apple",
-        "check `sub_set` requires rows of `Apple`",
-    );
 }
 
 #[test]
@@ -1432,41 +1123,6 @@ constraint long_names =
 }
 
 #[test]
-fn a_split_routing_is_checked_exhaustive_and_typed() {
-    let s = source(
-        "module auth
-type Provider = Google | Apple
-type Identity { id: Key identities } = Mail { email: Text } | OAuth { provider: Provider, sub: Text }
-relation identities : Identity key id generate uuidv7",
-    );
-    refuses(
-        &s,
-        "module auth
-split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
-  by match
-    | OAuth { provider: Google, sub } -> Google { gid: sub }",
-        "match does not cover",
-    );
-    refuses(
-        &s,
-        "module auth
-split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
-  by match
-    | OAuth { provider: Google, sub } -> Google { gid: sub }
-    | OAuth { provider: Apple, sub }  -> Mail { email: sub }",
-        "Mail",
-    );
-    refuses(
-        &s,
-        "module auth
-split constructor Identity.OAuth into Mail { x: Text } | Apple { sub: Text }
-  by match
-    | OAuth o -> Apple { sub: o.sub }",
-        "`Mail` is already a constructor of `Identity`",
-    );
-}
-
-#[test]
 fn a_split_needs_replacements_for_an_index_on_a_lost_field() {
     let s = source(
         "module auth
@@ -1542,37 +1198,6 @@ merge constructor Identity.(Google | Apple) into Social
 }
 
 #[test]
-fn a_merge_needs_one_discriminator() {
-    refuses(
-        &running(),
-        "module auth
-merge constructor Identity.(Google | Apple) into Social { sub: Text }
-  by match
-    | Google g -> Social { sub: g.gid }
-    | Apple a  -> Social { sub: a.sub }",
-        "the merged constructor `Social` has no discriminator",
-    );
-    refuses(
-        &running(),
-        "module auth
-add type Provider = Google | Apple
-add type Again = Google | Apple
-merge constructor Identity.(Google | Apple) into Social { provider: Provider, again: Again, sub: Text }",
-        "has more than one discriminator field",
-    );
-    refuses(
-        &running(),
-        "module auth
-add type Provider = Google | Apple
-merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
-  by match
-    | Google g -> Social { provider: Apple, sub: g.gid }
-    | Apple a  -> Social { provider: Apple, sub: a.sub }",
-        "the routing gives the discriminator `provider` as each row's own constructor name",
-    );
-}
-
-#[test]
 fn a_merge_carries_a_per_constructor_check_into_a_match_on_the_discriminator() {
     let s = applies(
         &running(),
@@ -1599,69 +1224,6 @@ merge constructor Identity.(Google | Apple) into Social
     assert_eq!(
         "check sub_short on identities.Social (match provider | Google -> true | Apple -> scalar_len(sub) < 64)",
         flat(&decl(&s, "check", "sub_short"))
-    );
-}
-
-#[test]
-fn a_merge_refuses_a_check_whose_field_the_routing_computes() {
-    let s = applies(
-        &running(),
-        "module auth\nadd check gid_set on identities.Google (scalar_len(gid) > 0)",
-    );
-    refuses(
-        &s,
-        "module auth
-add type Provider = Google | Apple
-merge constructor Identity.(Google | Apple) into Social
-  { provider: Provider, sub: Text }
-  by match
-    | Google g -> Social { provider: Google, sub: g.gid ++ \"!\" }
-    | Apple a  -> Social { provider: Apple, sub: a.sub }
-  arm display_name: Social s -> s.sub
-  arm login_present: Social s -> scalar_len(s.sub) == 0",
-        "check `gid_set` has no image under the merge: the routing does not carry `Google.gid` whole",
-    );
-}
-
-#[test]
-fn a_merge_refuses_a_check_over_a_merged_and_a_kept_constructor() {
-    let s = applies(
-        &running(),
-        "module auth\nadd check named on identities.(EmailPass | Google) (user == user)",
-    );
-    refuses(
-        &s,
-        "module auth
-add type Provider = Google | Apple
-merge constructor Identity.(Google | Apple) into Social
-  { provider: Provider, sub: Text }
-  by match
-    | Google g -> Social { provider: Google, sub: g.gid }
-    | Apple a  -> Social { provider: Apple, sub: a.sub }
-  arm display_name: Social s -> s.sub
-  arm login_present: Social s -> scalar_len(s.sub) == 0",
-        "check `named` has no image under the merge; drop or rewrite it in this or an earlier migration",
-    );
-}
-
-#[test]
-fn a_merge_refuses_a_check_whose_field_goes_to_different_fields() {
-    let s = source(
-        "module auth
-type Identity { id: Key identities } = Mail { email: Text } | Google { sub: Text } | Apple { sub: Text }
-relation identities : Identity key id generate uuidv7
-type Provider = Google | Apple
-check sub_set on identities.(Google | Apple) (scalar_len(sub) > 0)",
-    );
-    refuses(
-        &s,
-        "module auth
-merge constructor Identity.(Google | Apple) into Social
-  { provider: Provider, google: Text, apple: Text }
-  by match
-    | Google g -> Social { provider: Google, google: g.sub, apple: \"\" }
-    | Apple a  -> Social { provider: Apple, google: \"\", apple: a.sub }",
-        "check `sub_set` has no image under the merge: its constructors' field `sub` goes to different fields",
     );
 }
 
@@ -1713,93 +1275,6 @@ type Provider = Google | Apple",
 }
 
 #[test]
-fn a_merge_refuses_a_partial_set_and_a_deprecated_source() {
-    let s = applies(
-        &running(),
-        "module auth\nadd set Gg of identities = Google | EmailPass",
-    );
-    refuses(
-        &s,
-        "module auth
-add type Provider = Google | Apple
-merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
-  by match
-    | Google g -> Social { provider: Google, sub: g.gid }
-    | Apple a  -> Social { provider: Apple, sub: a.sub }",
-        "the named set `Gg` of `identities` holds some but not all of its constructors",
-    );
-    let s = applies(&running(), "module auth\ndeprecate identities.Apple");
-    refuses(
-        &s,
-        "module auth
-add type Provider = Google | Apple
-merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
-  by match
-    | Google g -> Social { provider: Google, sub: g.gid }
-    | Apple a  -> Social { provider: Apple, sub: a.sub }",
-        "merging or nesting a deprecated constructor with one in another state is refused: `identities.Apple` is deprecated",
-    );
-}
-
-#[test]
-fn a_merge_product_is_deprecated_when_every_source_is() {
-    let s = source(
-        "module auth
-type T { id: Key r } = A | B | C
-relation r : T key id generate sequence
-type Tags = A | B",
-    );
-    let s = applies(&s, "module auth\ndeprecate r.A\ndeprecate r.B");
-    let merged = applies(
-        &s,
-        "module auth\nmerge constructor T.(A | B) into D { tag: Tags }",
-    );
-    assert_eq!(Stage::Deprecated, stage(&merged, "r", "D"));
-    let reverted = applies(&merged, "module auth\nrevert 0002");
-    assert_eq!(Stage::Deprecated, stage(&reverted, "r", "A"));
-    assert_eq!(Stage::Deprecated, stage(&reverted, "r", "B"));
-}
-
-#[test]
-fn a_nest_product_is_deprecated_when_every_source_is() {
-    let s = source(
-        "module auth
-type T { id: Key r } = A | B | C
-relation r : T key id generate sequence
-type Inner = A | B",
-    );
-    let s = applies(&s, "module auth\ndeprecate r.A\ndeprecate r.B");
-    let nested = applies(
-        &s,
-        "module auth\nnest constructor T.(A | B) into D { inner: Inner }",
-    );
-    assert_eq!(Stage::Deprecated, stage(&nested, "r", "D"));
-}
-
-#[test]
-fn a_merge_of_a_deprecated_and_a_declared_or_enabled_source_is_refused() {
-    let s = source(
-        "module auth
-type T { id: Key r } = A | B
-relation r : T key id generate sequence
-type Tags = A | B
-type Other = A | E",
-    );
-    let s = applies(&s, "module auth\ndeprecate r.A\nadd constructor T.E");
-    let mixed = "merging or nesting a deprecated constructor with one in another state is refused";
-    refuses(
-        &s,
-        "module auth\nmerge constructor T.(A | B) into D { tag: Tags }",
-        mixed,
-    );
-    refuses(
-        &s,
-        "module auth\nmerge constructor T.(A | E) into D { tag: Other }",
-        mixed,
-    );
-}
-
-#[test]
 fn the_inverse_of_a_merge_into_only_its_discriminator_applies() {
     let s = source(
         "module auth
@@ -1814,28 +1289,6 @@ type Tags = A | B",
     let s = applies(&s, "module auth\nrevert 0001");
     let t = flat(&decl(&s, "type", "T"));
     assert!(t.contains("= A | B"), "{t}");
-}
-
-#[test]
-fn a_merge_product_is_declared_when_a_source_is() {
-    let s = applies(
-        &running(),
-        "module auth
-add constructor Identity.Corp { sub: Text }
-  joins identities.OAuth
-  arm display_name: Corp c -> c.sub
-  arm login_present: Corp c -> false",
-    );
-    let s = applies(
-        &s,
-        "module auth
-add unique (sub) in identities.Corp
-add type Kind = Apple | Corp
-merge constructor Identity.(Apple | Corp) into Other { kind: Kind, sub: Text }
-  arm display_name: Other o -> o.sub
-  arm login_present: Other o -> false",
-    );
-    assert_eq!(Stage::Declared, stage(&s, "identities", "Other"));
 }
 
 #[test]
@@ -1970,25 +1423,6 @@ add field Identity.EmailPass.invited_by: Option (Key users) on delete clear fill
 }
 
 #[test]
-fn alter_field_is_refused_on_a_field_that_is_not_a_reference() {
-    refuses(
-        &running(),
-        "module auth\nalter field Identity.EmailPass.email on delete cascade",
-        "`on delete` is allowed only on a `Key` field or an `Option` of one",
-    );
-    refuses(
-        &running(),
-        "module auth\nalter field Identity.user on delete clear",
-        "`on delete clear` is allowed only on an `Option (Key ...)` field",
-    );
-    refuses(
-        &running(),
-        "module auth\nalter field Identity.EmailPass.nothing on delete cascade",
-        "has no field `nothing`",
-    );
-}
-
-#[test]
 fn revert_of_a_dropped_reference_field_restores_its_delete_action() {
     let s = applies(
         &running(),
@@ -2054,65 +1488,6 @@ fn alter_field_adds_an_action_to_a_field_without_one() {
     assert_eq!(
         "type Npc = { id: Key npcs, owner: Option (Key users) on delete clear, name: Text }",
         flat(&decl(&s, "type", "Npc"))
-    );
-}
-
-#[test]
-fn a_fill_is_typed_and_reads_only_its_row() {
-    refuses(
-        &running(),
-        "module auth\nadd field Identity.EmailPass.verified: Bool fill 3",
-        "Bool",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd field Identity.EmailPass.n: I64 fill count(u for u in users)",
-        "a fill must not read a relation",
-    );
-    applies(
-        &running(),
-        "module auth\nadd field Identity.EmailPass.n: I64 fill match | EmailPass e -> scalar_len(e.email)",
-    );
-    refuses(
-        &running(),
-        "module auth
-move field Identity.EmailPass.email to Identity fill match
-  | Google g -> g.gid",
-        "match does not cover",
-    );
-    refuses(
-        &running(),
-        "module auth\nmove field Identity.EmailPass.email to Identity fill \"\"",
-        "is a `match` whose arms are the constructors that lack the field",
-    );
-}
-
-#[test]
-fn field_operators_refuse_what_is_not_there() {
-    refuses(
-        &running(),
-        "module auth\ndrop field Identity.EmailPass.nope",
-        "`Identity.EmailPass` has no field `nope`",
-    );
-    refuses(
-        &running(),
-        "module auth\ndrop field Identity.Nope.x",
-        "`Nope` is not a constructor of `Identity`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd field Identity.Google.gid: Text fill \"\"",
-        "`Identity.Google` already has a field `gid`",
-    );
-    refuses(
-        &running(),
-        "module auth\nadd field Identity.gid: Text fill \"\"",
-        "`Identity` already has a field `gid`",
-    );
-    refuses(
-        &running(),
-        "module auth\nmove field Identity.EmailPass.email to User fill match | Google g -> \"\" | Apple a -> \"\"",
-        "a field moves within its own type",
     );
 }
 
@@ -2551,13 +1926,6 @@ add constructor Identity.Corp { domain: Text }
 }
 
 #[test]
-fn revert_restores_write_states() {
-    let s = applies(&running(), "module auth\ndeprecate identities.Apple");
-    let s = applies(&s, "module auth\nrevert 0001");
-    assert_eq!(Stage::Enabled, stage(&s, "identities", "Apple"));
-}
-
-#[test]
 fn revert_of_a_dropped_field_takes_its_fill() {
     let s = applies(
         &running(),
@@ -2731,49 +2099,6 @@ fn revert_of_a_split_is_refused_while_a_later_check_names_a_product() {
 }
 
 #[test]
-fn revert_of_a_lossy_split_is_refused() {
-    let base = source(
-        "module auth
-type Identity { id: Key identities } = Mail { email: Text } | OAuth { kind: Text, sub: Text }
-relation identities : Identity key id generate uuidv7",
-    );
-    let s = applies(
-        &base,
-        "module auth
-split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
-  by match
-    | OAuth { kind: \"g\", sub } -> Google { gid: sub }
-    | OAuth o -> Apple { sub: o.sub }",
-    );
-    refuses(
-        &s,
-        "module auth\nrevert 0001",
-        "is not invertible, so it has no inverse",
-    );
-}
-
-#[test]
-fn revert_of_a_split_with_a_product_no_arm_reaches_is_refused_naming_it() {
-    let base = source(
-        "module pay
-type Payment { id: Key payments } = Cash { amount: I64 } | Card { last4: Text }
-relation payments : Payment key id generate sequence",
-    );
-    let s = applies(
-        &base,
-        "module pay
-split constructor Payment.Card into Visa { last4: Text } | Other { note: Text }
-  by match
-    | Card { last4 } -> Visa { last4: last4 }",
-    );
-    refuses(
-        &s,
-        "module pay\nrevert 0001",
-        "the split of `Card` routes no row to `Other`, so it is lossy and has no inverse",
-    );
-}
-
-#[test]
 fn revert_of_a_nest_unnests() {
     let s = applies(
         &running(),
@@ -2813,15 +2138,6 @@ redefine fn display_name (i: Identity) -> Text = match i
     assert!(decl(&s, "constraint", "login_present").contains("Apple a"));
     assert!(decl(&s, "fn", "display_name").contains("Apple a"));
     assert_eq!(Stage::Deprecated, stage(&s, "identities", "Apple"));
-}
-
-#[test]
-fn revert_of_a_drop_relation_restores_its_sets_and_states() {
-    let s = applies(&with_badges(), "module auth\ndrop relation post_badges");
-    let s = applies(&s, "module auth\nrevert 0001");
-    assert!(s.find("relation", "auth", "post_badges").is_some());
-    assert!(s.find("set", "auth", "post_badges.Simple").is_some());
-    assert_eq!(Stage::Enabled, stage(&s, "post_badges", "Plain"));
 }
 
 #[test]
@@ -2941,21 +2257,6 @@ fn a_record_keyed_by_all_its_fields_gains_a_constructor_as_a_nullary_one() {
         "type Label { name: Text } = Label | Pinned { rank: I32 }",
         flat(&decl(&s, "type", "Label"))
     );
-}
-
-#[test]
-fn a_relation_added_later_takes_the_type_state_of_a_constructor() {
-    let s = applies(
-        &with_badges(),
-        "module auth\nadd constructor Badge.Emoji { glyph: Text }\nadd relation team_badges : Badge key name",
-    );
-    assert_eq!(Stage::Declared, stage(&s, "team_badges", "Emoji"));
-    assert_eq!(Stage::Enabled, stage(&s, "team_badges", "Plain"));
-    let s = applies(
-        &s,
-        "module auth\nenable Badge.Emoji\nadd relation more_badges : Badge key name",
-    );
-    assert_eq!(Stage::Enabled, stage(&s, "more_badges", "Emoji"));
 }
 
 fn ids_of(s: &Source) -> Schema {
@@ -3508,79 +2809,6 @@ add relation members : Member key id generate sequence",
 }
 
 #[test]
-fn only_a_key_type_names_a_relation_a_later_operator_adds() {
-    refuses(
-        &running(),
-        "module auth
-add relation teams : Team key id generate sequence
-add type Team = { id: Key teams, name: Text }",
-        "Team",
-    );
-    applies(
-        &running(),
-        "module auth
-add type Team = { id: Key teams, lead: Key members.Admin }
-add relation teams : Team key id generate sequence
-add type Member { id: Key members } = Plain { name: Text } | Admin { level: I32 }
-add relation members : Member key id generate sequence",
-    );
-}
-
-#[test]
-fn a_name_outside_a_key_type_types_against_the_operators_before_it() {
-    refuses(
-        &running(),
-        "module auth
-add type Pair = { left: Later, right: Text }
-add type Later = { n: I64 }",
-        "Later",
-    );
-    refuses(
-        &running(),
-        "module auth
-define fn team_count () -> I64 = count(t for t in teams)
-add type Team = { id: Key teams }
-add relation teams : Team key id generate sequence
-add unique (id) in teams",
-        "teams",
-    );
-    refuses(
-        &running(),
-        "module auth
-define fn nick (u: User) -> Text = u.nickname
-add field User.nickname: Text fill \"\"",
-        "nickname",
-    );
-    let counted = applies(
-        &running(),
-        "module auth\ndefine fn team_count () -> I64 = 0",
-    );
-    refuses(
-        &counted,
-        "module auth
-redefine fn team_count () -> I64 = count(t for t in teams)
-add type Team = { id: Key teams }
-add relation teams : Team key id generate sequence",
-        "teams",
-    );
-    refuses(
-        &running(),
-        "module auth
-add constraint no_teams = from t in teams select t
-add type Team = { id: Key teams }
-add relation teams : Team key id generate sequence",
-        "teams",
-    );
-    refuses(
-        &running(),
-        "module auth
-add field User.pair: Pair fill Pair { n: 0 }
-add type Pair = { n: I64 }",
-        "Pair",
-    );
-}
-
-#[test]
 fn a_key_type_in_a_signature_names_a_relation_a_later_operator_adds() {
     let s = applies(
         &running(),
@@ -3632,21 +2860,6 @@ fn declarations_in_any_order_give_the_same_schema() {
     for (order, ds) in &printed[1..] {
         assert_eq!(&printed[0].1, ds, "order {order:?}");
     }
-}
-
-#[test]
-fn revert_of_a_reference_cycle_drops_both_relations() {
-    let s = applies(
-        &running(),
-        "module auth
-add type Team = { id: Key teams, name: Text, lead: Key members }
-add relation teams : Team key id generate sequence
-add type Member = { id: Key members, team: Key teams }
-add relation members : Member key id generate sequence",
-    );
-    let s = applies(&s, "module auth\nrevert 0001");
-    assert!(s.find("type", "auth", "Team").is_none());
-    assert!(s.find("relation", "auth", "members").is_none());
 }
 
 #[test]

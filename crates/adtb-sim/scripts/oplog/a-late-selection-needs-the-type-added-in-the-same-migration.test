@@ -1,0 +1,18 @@
+# A late selection needs the type added in the same migration.
+schema use migrating
+
+migrate
+  module auth
+  add type Seat { n: I64 } = Free | Taken
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add type Holder = { id: Key holders, seat: Key seats.Free }", detail: "`seats` is added by a later operator and its type is not added by this migration, so only `Key seats` may name it" } } }
+  module auth
+  add type Holder = { id: Key holders, seat: Key seats.Free }
+  add relation holders : Holder key id generate sequence
+  add relation seats : Seat key n
+
+migrate
+  module auth
+  add type Holder = { id: Key holders, seat: Key seats }
+  add relation holders : Holder key id generate sequence
+  add relation seats : Seat key n
