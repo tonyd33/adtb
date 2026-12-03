@@ -1736,17 +1736,6 @@ fn each_target_form_is_granted_reprinted_in_id_order_and_revoked_by_its_text() {
         if let Some(row) = row {
             assert_eq!(row, got[0], "{written}");
         }
-        let schema = s.schema().unwrap();
-        assert_eq!(
-            Some(&s.grants[0].privilege),
-            Granted::read_target(
-                &schema,
-                Privilege::named(privilege).expect("a privilege"),
-                &got[0]
-            )
-            .as_ref(),
-            "{written}"
-        );
         let regrant = applies(
             &s,
             &format!("module auth\ngrant {privilege} {} to support", got[0]),
@@ -2032,25 +2021,6 @@ fn constructors_print_in_id_order_when_a_split_places_later_ids_first() {
 }
 
 #[test]
-fn a_target_reads_back_with_its_excepted_pairs_sorted_and_each_side_on_its_relation() {
-    let schema = grants().schema().unwrap();
-    let read =
-        |text| Granted::read_target(&schema, Privilege::Retag, text).expect("the target reads");
-    assert_eq!(
-        read("auth::identities -> auth::identities except (Apple -> Google, Google -> Apple)"),
-        read("auth::identities -> auth::identities except (Google -> Apple, Apple -> Google)"),
-    );
-    assert!(
-        Granted::read_target(
-            &schema,
-            Privilege::Retag,
-            "auth::identities -> auth::users except (Google -> User)"
-        )
-        .is_some()
-    );
-}
-
-#[test]
 fn an_update_revoke_without_a_field_list_takes_every_frozen_set() {
     let s = applies(
         &grants(),
@@ -2193,9 +2163,25 @@ fn a_retag_revoke_takes_its_except_pairs_in_any_order() {
     assert_eq!(Vec::<String>::new(), rows(&s));
 }
 
-/// Returns the target of a stored row of `privilege` with target text `text`.
+/// Returns the target a row of `privilege` with target text `text` holds: a call target as a
+/// stored row reads it, a relation target as a grant in a migration of `auth` resolves it.
 fn stored(schema: &Schema, privilege: Privilege, text: &str) -> RowTarget {
-    RowTarget::deployed(schema, privilege, text).expect("the text reads as a stored target")
+    if privilege == Privilege::Call {
+        return RowTarget::deployed(schema, privilege, text).expect("the text reads as a target");
+    }
+    let text = format!("{privilege} {text}");
+    let p = crate::parse::parse_privilege(&text)
+        .ok()
+        .expect("the target parses");
+    let (stated, _) = grant::log_privileges(
+        schema,
+        "auth",
+        &[p],
+        Statement::Grant,
+        Span::new(0, text.len()),
+    )
+    .expect("the target resolves");
+    RowTarget::Granted(stated[0].granted().clone())
 }
 
 /// Returns the call target of a stored row with target text `text`, held for the test's life.
@@ -2429,4 +2415,138 @@ fn a_whole_bundle_row_is_a_known_shape_to_a_family_row() {
         row("g", "owner", family),
         row("owner", "g", "web-1.0")
     ));
+}
+
+/// Returns every relation grant of a shape the printer writes on a relation of `schema`: each
+/// relation whole and on every set of its constructors, or with more than four each one, the
+/// first and last and all but the first; a `read` and an `update` with all covered fields or one,
+/// listed and frozen; an `insert`, a `delete`, a retag between any two targets of one relation
+/// with and without every other pair excepted, and a retag to the next relation.
+fn printed_grants(schema: &Schema) -> Vec<Granted> {
+    let ids = schema.ids();
+    let (mut out, mut wholes) = (Vec::new(), Vec::new());
+    for (rel, id) in ids.relation_ids() {
+        let def = schema.relation(rel).elem_def;
+        let ctors: Vec<u64> = ids.type_ctor_ids(def).map(|(_, c)| c.raw()).collect();
+        let n = ctors.len();
+        let mut sets: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+        if n <= 4 {
+            sets = (1..1usize << n)
+                .map(|mask| (0..n).filter(|i| mask & 1 << i != 0).collect())
+                .collect();
+        } else {
+            sets.extend([vec![0, n - 1], (1..n).collect()]);
+        }
+        let mut targets = vec![(GrantSel::Whole, ctors.clone())];
+        for set in sets {
+            let cs: Vec<u64> = set.into_iter().map(|i| ctors[i]).collect();
+            targets.push((GrantSel::Ctors(cs.iter().copied().collect()), cs));
+        }
+        let target = |sel: &GrantSel| GrantTarget {
+            relation: id.raw(),
+            sel: sel.clone(),
+        };
+        wholes.push((target(&GrantSel::Whole), ctors[0]));
+        for (sel, cs) in &targets {
+            let fields: Vec<u64> = ids
+                .type_field_ids(def)
+                .filter(|(f, _)| {
+                    f.ctor().is_none_or(|c| {
+                        let c = schema.ty(def).ctor_at(c).expect("a constructor");
+                        cs.contains(&ids.ctor_id(c).expect("a constructor id").raw())
+                    })
+                })
+                .map(|(_, f)| f.raw())
+                .collect();
+            let lists = std::iter::once(fields.clone()).chain(fields.iter().map(|&f| vec![f]));
+            for (list, listed) in lists.flat_map(|l| [(l.clone(), true), (l, false)]) {
+                let fs = GrantFields {
+                    ids: list.into_iter().collect(),
+                    listed,
+                };
+                out.push(Granted::Read(target(sel), fs.clone()));
+                out.push(Granted::Update(target(sel), fs));
+            }
+            out.push(Granted::Insert(target(sel)));
+            out.push(Granted::Delete(target(sel)));
+            for (to, ds) in &targets {
+                let pairs = cs.iter().flat_map(|&x| ds.iter().map(move |&y| (x, y)));
+                let except = pairs.filter(|(x, y)| x != y).collect();
+                out.push(Granted::Retag(target(sel), target(to), except));
+                out.push(Granted::Retag(
+                    target(sel),
+                    target(to),
+                    Ascending::default(),
+                ));
+            }
+        }
+    }
+    for (a, b) in wholes.iter().zip(&wholes[1..]) {
+        let except = [(a.1, b.1)].into_iter().collect();
+        out.push(Granted::Retag(a.0.clone(), b.0.clone(), except));
+    }
+    out
+}
+
+#[test]
+fn every_target_the_printer_writes_reads_back_as_a_stored_row_only_on_an_engine_relation() {
+    let schema = grants().schema().unwrap();
+    let ids = schema.ids();
+    let mut shapes = BTreeSet::new();
+    for g in printed_grants(&schema) {
+        let text = g.target_text(&schema).expect("a target prints");
+        let mut marks = Vec::new();
+        let (targets, fields) = match &g {
+            Granted::Read(t, fs) | Granted::Update(t, fs) => (vec![t], Some(fs)),
+            Granted::Insert(t) | Granted::Delete(t) => (vec![t], None),
+            Granted::Retag(a, b, except) => {
+                marks.push((!except.is_empty(), "excepted pairs"));
+                marks.push((a.relation != b.relation, "two relations"));
+                (vec![a, b], None)
+            }
+            Granted::CallFn(_) => unreachable!("the search writes relation grants"),
+        };
+        let engine = targets.iter().all(|t| {
+            let rel = ids.relation_of(CatRelId::from_raw(t.relation));
+            schema
+                .module(schema.relation(rel.expect("a relation")).module)
+                .engine
+        });
+        let read = RowTarget::deployed(&schema, g.privilege(), &text);
+        let want = engine.then(|| RowTarget::Granted(g.clone()));
+        assert_eq!(want, read, "{} {text}", g.privilege());
+        let noted = format!("{text} -- as printed");
+        let noted = RowTarget::deployed(&schema, g.privilege(), &noted);
+        assert_eq!(None, noted, "{} {text}", g.privilege());
+        for t in targets {
+            let several = matches!(&t.sel, GrantSel::Ctors(cs) if cs.len() > 1);
+            marks.push((several, "several constructors"));
+        }
+        if let Some(fs) = fields {
+            marks.push((fs.listed, "listed fields"));
+            for &f in &fs.ids {
+                let f = ids.field_of(CatFieldId::from_raw(f)).expect("a field");
+                let named = f.ctor().is_some() && schema.ty(f.def()).ctors().len() > 1;
+                marks.push((named, "a constructor's field"));
+            }
+        }
+        shapes.extend(
+            marks
+                .into_iter()
+                .map(|(holds, shape)| (engine, holds, shape)),
+        );
+    }
+    assert_eq!(20, shapes.len(), "{shapes:?}");
+    for text in [
+        "",
+        "catalog::roles to web",
+        "catalog::roles.Nothing",
+        "catalog::roles  frozen (name)",
+    ] {
+        assert_eq!(
+            None,
+            RowTarget::deployed(&schema, Privilege::Read, text),
+            "{text}"
+        );
+    }
 }

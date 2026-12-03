@@ -783,7 +783,7 @@ impl Parser<'_> {
         }))
     }
 
-    fn privilege(&mut self) -> PResult<Privilege> {
+    pub(super) fn privilege(&mut self) -> PResult<Privilege> {
         match self.tok().tok {
             Tok::Kw(Kw::Insert) => {
                 self.bump();

@@ -48,3 +48,6 @@ and of bundles, `cargo conformance --file-name crates/adtb-sim/scripts/oplog` an
 - Print a grant's target only through `Granted::text` (grant_text.rs): the catalog row and a
   refusal's suggested revoke share it, so the text a refusal prints is text the checker admits.
   A test of a printed statement runs that statement and expects it to apply.
+- Read a stored `Deployment` row's target back only as a grant of its privilege, through the
+  parser and `system_privilege` (`RowTarget::deployed`): a second reader of the text is a second
+  grammar that drifts from the one users write.

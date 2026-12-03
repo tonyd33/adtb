@@ -193,6 +193,10 @@ pub fn parse_type(src: &str, opts: Options) -> Parsed<Type> {
     run(src, opts, Parser::ty)
 }
 
+pub(crate) fn parse_privilege(src: &str) -> Parsed<Privilege> {
+    run(src, Options::default(), Parser::privilege)
+}
+
 /// Words that may start a top-level item, used to resynchronise after an error.
 const ITEM_WORDS: &[&str] = &[
     "add",

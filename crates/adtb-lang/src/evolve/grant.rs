@@ -994,9 +994,10 @@ pub enum RowTarget {
 
 impl RowTarget {
     /// Returns the target of a stored `Deployment` row of `privilege` whose target text is `text`:
-    /// a call target by its text, a relation target by the ids its text names in `schema`.
-    /// `None` for a capability, which takes no target, or a relation target `schema` does not
-    /// read.
+    /// a call target by its text, a relation target by the ids its text names in `schema`, read
+    /// as a deployment grant of `privilege` on `text`. `None` for a capability, which takes no
+    /// target, or a relation target that does not read as a grant on an engine relation of
+    /// `schema` or that [`Granted::target_text`] does not print back as `text` exactly.
     pub fn deployed(schema: &Schema, privilege: Privilege, text: &str) -> Option<RowTarget> {
         match privilege {
             Privilege::Call if family_query(text).is_some() => {
@@ -1004,7 +1005,13 @@ impl RowTarget {
             }
             Privilege::Call => Some(RowTarget::Bundle(text.to_owned())),
             Privilege::Capability(_) => None,
-            _ => Granted::read_target(schema, privilege, text).map(RowTarget::Granted),
+            _ => {
+                let statement = format!("{privilege} {text}");
+                let p = crate::parse::parse_privilege(&statement).ok().ok()?;
+                let read = system_privilege(schema, &statement, Statement::Grant, &p).ok()?;
+                let printed = read.target_text(schema)?;
+                (printed == text).then_some(RowTarget::Granted(read.privilege))
+            }
         }
     }
 

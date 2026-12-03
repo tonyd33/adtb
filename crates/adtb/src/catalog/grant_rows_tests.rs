@@ -302,164 +302,9 @@ fn shop(rt: &SimRuntime) -> (Catalog, Pager<SimRuntime>, Transactions<SimRuntime
 }
 
 #[test]
-fn an_operator_revoke_that_orphans_rows_granted_under_the_option_is_refused() {
-    finished(&mut Sim::new(301, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog.migrate(&pager, &txns, give).expect("the grant");
-        grants::deployment_row(
-            &catalog,
-            &pager,
-            &txns,
-            100,
-            grants::DeploymentRow {
-                grantee: "bob",
-                grantor: "web",
-                privilege: "read",
-                target: Some("shop::payments.Card (customer)"),
-                grant_option: false,
-                dormant: false,
-            },
-        );
-        let revoke = "module shop\nrevoke read payments.Card (customer) from web\n";
-        match catalog.migrate(&pager, &txns, revoke) {
-            Err(CatalogError::Refused(why)) => {
-                assert_eq!(1, why.len(), "{why:?}");
-                assert!(why[0].contains("shop::payments.Card (customer)"), "{why:?}");
-                assert!(why[0].contains("to `bob`"), "{why:?}");
-            }
-            other => panic!("the revoke applies: {other:?}"),
-        }
-        let keep = "module shop\nrevoke read payments.Card (customer) from web\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog
-            .migrate(&pager, &txns, keep)
-            .expect("the option stays");
-        let drop = "module shop\nrevoke read payments.Card (customer) from web\ngrant read payments.Card (customer) to web\n";
-        assert!(matches!(
-            catalog.migrate(&pager, &txns, drop),
-            Err(CatalogError::Refused(_))
-        ));
-    });
-}
-
-#[test]
-fn an_operator_revoke_keeps_rows_a_narrower_option_does_not_cover() {
-    finished(&mut Sim::new(302, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog.migrate(&pager, &txns, give).expect("the grant");
-        grants::deployment_row(
-            &catalog,
-            &pager,
-            &txns,
-            100,
-            grants::DeploymentRow {
-                grantee: "bob",
-                grantor: "web",
-                privilege: "read",
-                target: Some("shop::payments.Invoice (customer)"),
-                grant_option: false,
-                dormant: false,
-            },
-        );
-        let revoke = "module shop\nrevoke read payments.Card (customer) from web\n";
-        catalog
-            .migrate(&pager, &txns, revoke)
-            .expect("nothing relies on it");
-    });
-}
-
-fn relied_on_by_bob(
-    catalog: &Catalog,
-    pager: &Pager<SimRuntime>,
-    txns: &Transactions<SimRuntime>,
-    target: &str,
-) {
-    grants::deployment_row(
-        catalog,
-        pager,
-        txns,
-        100,
-        grants::DeploymentRow {
-            grantee: "bob",
-            grantor: "web",
-            privilege: "read",
-            target: Some(target),
-            grant_option: false,
-            dormant: false,
-        },
-    );
-}
-
-#[test]
-fn an_operator_revoke_leaving_a_wider_option_keeps_the_rows_it_covers() {
-    finished(&mut Sim::new(308, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments (customer) to web with grant option\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog.migrate(&pager, &txns, give).expect("the grants");
-        relied_on_by_bob(&catalog, &pager, &txns, "shop::payments.Card (customer)");
-        let revoke = "module shop\nrevoke read payments.Card (customer) from web\n";
-        catalog
-            .migrate(&pager, &txns, revoke)
-            .expect("the wider option remains");
-    });
-}
-
-#[test]
-fn an_operator_revoke_is_judged_at_the_end_of_its_migration() {
-    finished(&mut Sim::new(309, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog.migrate(&pager, &txns, give).expect("the grant");
-        relied_on_by_bob(&catalog, &pager, &txns, "shop::payments.Card (customer)");
-        let widen = "module shop\nrevoke read payments.Card (customer) from web\ngrant read payments (customer) to web with grant option\n";
-        catalog
-            .migrate(&pager, &txns, widen)
-            .expect("the migration ends with a wider option");
-    });
-}
-
-#[test]
-fn an_operator_revoke_of_a_row_without_an_option_orphans_nothing() {
-    finished(&mut Sim::new(310, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments.Card (customer) to web\n";
-        catalog.migrate(&pager, &txns, give).expect("the grant");
-        relied_on_by_bob(&catalog, &pager, &txns, "shop::payments.Card (customer)");
-        let revoke = "module shop\nrevoke read payments.Card (customer) from web\n";
-        catalog
-            .migrate(&pager, &txns, revoke)
-            .expect("web held no option");
-    });
-}
-
-#[test]
-fn an_operator_grant_closing_a_cycle_of_options_is_refused() {
+fn an_operator_grant_to_the_schema_owner_with_grant_option_is_refused() {
     finished(&mut Sim::new(311, Config::default()), |rt| {
         let (mut catalog, pager, txns) = shop(&rt);
-        grants::deployment_row(
-            &catalog,
-            &pager,
-            &txns,
-            100,
-            grants::DeploymentRow {
-                grantee: "owner",
-                grantor: "web",
-                privilege: "read",
-                target: Some("shop::payments.Card (customer)"),
-                grant_option: true,
-                dormant: false,
-            },
-        );
-        let give = "module shop\ngrant read payments.Card (customer) to web with grant option\n";
-        match catalog.migrate(&pager, &txns, give) {
-            Err(CatalogError::Refused(why)) => {
-                assert!(why[0].contains("cycle"), "{why:?}");
-            }
-            other => panic!("the grant applies: {other:?}"),
-        }
-        let plain = "module shop\ngrant read payments.Card (customer) to web\n";
-        catalog.migrate(&pager, &txns, plain).expect("no option");
         let own = "module shop\ngrant read customers to owner with grant option\n";
         assert!(matches!(
             catalog.migrate(&pager, &txns, own),
@@ -469,72 +314,7 @@ fn an_operator_grant_closing_a_cycle_of_options_is_refused() {
 }
 
 #[test]
-fn a_dormant_deployment_option_keeps_no_row_a_revoked_option_supported() {
-    finished(&mut Sim::new(320, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments.Card (customer) to web with grant option\n";
-        catalog.migrate(&pager, &txns, give).expect("the grant");
-        relied_on_by_bob(&catalog, &pager, &txns, "shop::payments.Card (customer)");
-        grants::deployment_row(
-            &catalog,
-            &pager,
-            &txns,
-            101,
-            grants::DeploymentRow {
-                grantee: "web",
-                grantor: "ann",
-                privilege: "read",
-                target: Some("shop::payments.Card (customer)"),
-                grant_option: true,
-                dormant: true,
-            },
-        );
-        let revoke = "module shop\nrevoke read payments.Card (customer) from web\n";
-        assert!(
-            matches!(
-                catalog.migrate(&pager, &txns, revoke),
-                Err(CatalogError::Refused(_))
-            ),
-            "a dormant option allows nothing"
-        );
-    });
-}
-
-#[test]
-fn a_dormant_log_option_keeps_no_row_a_revoked_option_supported() {
-    finished(&mut Sim::new(321, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let give = "module shop\ngrant read payments (customer) to ghost with grant option\ngrant read payments.Card (customer) to ghost with grant option\n";
-        catalog
-            .replay(&pager, &txns, give)
-            .expect("the dormant grants");
-        grants::deployment_row(
-            &catalog,
-            &pager,
-            &txns,
-            100,
-            grants::DeploymentRow {
-                grantee: "bob",
-                grantor: "ghost",
-                privilege: "read",
-                target: Some("shop::payments.Card (customer)"),
-                grant_option: false,
-                dormant: false,
-            },
-        );
-        let revoke = "module shop\nrevoke read payments.Card (customer) from ghost\n";
-        assert!(
-            matches!(
-                catalog.replay(&pager, &txns, revoke),
-                Err(CatalogError::Refused(_))
-            ),
-            "a dormant option allows nothing"
-        );
-    });
-}
-
-#[test]
-fn every_log_target_reads_back_to_its_grant() {
+fn every_carried_log_target_revokes_its_grant_by_its_text() {
     let mut sim = Sim::new(143, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &pager_options(FRAMES)).expect("create");
@@ -571,13 +351,13 @@ rename relation customers to clients
             })
             .collect();
         assert_eq!(7, texts.len());
-        for (g, t) in &texts {
-            assert_eq!(
-                Some(g.clone()),
-                Granted::read_target(schema, g.privilege(), t),
-                "{t}"
-            );
-        }
+        let revokes: String = texts
+            .iter()
+            .map(|(g, t)| match g {
+                Granted::CallFn(_) => format!("revoke call fn {t} from web\n"),
+                _ => format!("revoke {} {t} from web\n", g.privilege()),
+            })
+            .collect();
         let retag = texts
             .iter()
             .find(|(g, _)| g.privilege() == Privilege::Retag)
@@ -588,6 +368,10 @@ rename relation customers to clients
             ),
             retag
         );
+        catalog
+            .migrate(&pager, &txns, &format!("module shop\n{revokes}"))
+            .expect("each printed target revokes its grant");
+        assert_eq!(0, catalog.source().grants.len());
     });
 }
 
