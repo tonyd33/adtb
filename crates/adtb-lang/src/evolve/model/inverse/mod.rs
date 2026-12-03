@@ -629,7 +629,7 @@ impl Cx<'_> {
         // An unfilled step refuses the revert, so a fill it left untaken is not refused first.
         let unfilled =
             (steps.iter().flat_map(|(s, _)| s)).any(|s| matches!(s, Inverse::Unfilled { .. }));
-        if self.accepting && !self.replaying && !unfilled {
+        if self.new_text && !unfilled {
             self.untaken(migration, &fills)?;
         }
         Ok(Inverted {

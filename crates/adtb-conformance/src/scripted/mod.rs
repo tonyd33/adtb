@@ -19,6 +19,8 @@
 //! - `migrate [at V] [refused VALUE]`: the body's migrations, each starting at a `module` line,
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;
 //!   `at V` with no body reopens the file with the first V - 1.
+//! - `migrate stored`: as `migrate`, the open applying the body's migrations as a restore
+//!   replays a dump's log, as stored text, never judged as new text.
 //! - `reopen [refused VALUE]`: the file reopened with the same log.
 //! - `log`: the body's migrations appended to the log the next open applies.
 //! - `bundle HEADER [use NAME] [refused VALUE]`: the bundle file of `HEADER` and the body, or
@@ -255,6 +257,7 @@ enum Head {
     Migrate {
         at: Option<usize>,
         refused: Option<String>,
+        stored: bool,
     },
     Reopen {
         refused: Option<String>,

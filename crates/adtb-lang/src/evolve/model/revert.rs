@@ -204,7 +204,7 @@ impl Model {
                 text: run.text(),
                 span: run.span(),
                 copying: true,
-                accepting: run.is_accepting(),
+                new_text: run.is_new_text(),
                 replaying: self.replaying.is_some(),
             };
             let failed = std::cell::RefCell::new(None);
@@ -484,7 +484,7 @@ impl Model {
                 texts,
                 again,
                 of,
-            } => self.replay(run, (&logged, &texts), again, (&of, gone), undone),
+            } => self.replay((&logged, &texts), again, (&of, gone), undone),
         }
     }
 
@@ -538,7 +538,7 @@ impl Model {
                 ));
             }
         };
-        let mut sub = Run::new(&m, &full).accepting(run.is_accepting()).nested();
+        let mut sub = Run::new(&m, &full).accepting(run.is_new_text()).nested();
         let n = m.operators.len();
         for (k, op) in m.operators.iter().enumerate() {
             sub.begin(k, op.span);
@@ -836,7 +836,6 @@ impl Model {
     /// created it again under.
     fn replay(
         &mut self,
-        run: &mut Run,
         (logged, texts): (&Logged, &[Term]),
         again: Recreated,
         (of, gone): (&str, &Gone),
@@ -869,7 +868,7 @@ impl Model {
                 out = broken("a replayed operator's text holds no operator");
                 break;
             };
-            let mut sub = Run::new(&m, &text).accepting(run.is_accepting()).nested();
+            let mut sub = Run::new(&m, &text).nested();
             sub.begin(k, op.span);
             let before = self.clone();
             match self.operator(&mut sub, &op.kind) {

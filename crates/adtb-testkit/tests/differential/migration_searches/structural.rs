@@ -27,14 +27,37 @@ const REPLAYED: [(Kind, Reach); 3] = [
 ];
 
 /// Returns why migration `text`, refused over `source` as new text, does not apply and check as
-/// an open replays it from the log.
+/// an open replays it from the log, or leaves a check it adds with a predicate other than the
+/// one its `add check` writes.
 fn replayed(source: &Source, text: &str) -> Result<(), String> {
     let file = super::parsed(text)?;
     let next = (source.migrate(&file, text))
         .map_err(|e| format!("refused as an open replays it from the log: {e:?}"))?;
     next.check()
-        .map(drop)
-        .map_err(|ds| format!("does not check as an open replays it: {ds:?}"))
+        .map_err(|ds| format!("does not check as an open replays it: {ds:?}"))?;
+    let added = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("add check "));
+    let mut judged = 0;
+    for add in added {
+        let (name, rest) = add
+            .split_once(" on ")
+            .ok_or(format!("`{add}` names no scope"))?;
+        let at = rest
+            .find(" (")
+            .ok_or(format!("`{add}` writes no predicate"))?;
+        let (head, predicate) = (format!("check {name} on "), &rest[at..]);
+        let kept = next.decls.iter().find(|d| d.text.starts_with(&head));
+        match kept {
+            Some(d) if d.text.ends_with(predicate) => judged += 1,
+            Some(d) => return Err(format!("replays `{add}` as `{}`", d.text)),
+            None => return Err(format!("replays `{add}` as no check")),
+        }
+    }
+    if judged == 0 {
+        return Err("adds no check".into());
+    }
+    Ok(())
 }
 
 /// Returns the source migration `text` leaves over `source`, or the messages it is refused for.

@@ -394,9 +394,8 @@ struct Cx<'a> {
     span: Span,
     /// Whether the text it copies into the inverse is recorded as copies of `text`.
     copying: bool,
-    /// Whether the log does not yet hold the revert's migration; a fill no inverse takes is then
-    /// refused.
-    accepting: bool,
+    /// Whether the revert is new text to its run; a fill no inverse takes is then refused.
+    new_text: bool,
     /// Whether the revert is among the operators of a logged migration an inverse applies again;
     /// it then applies without its dependency gate.
     replaying: bool,

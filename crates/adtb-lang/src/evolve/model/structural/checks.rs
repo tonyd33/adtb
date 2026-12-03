@@ -241,12 +241,11 @@ impl Model {
     /// the fields of other constructors read there, under their one name; `None` when there is
     /// none.
     ///
-    /// Under `run` applying text the log does not hold, outside a revert's replay, refuse when a
-    /// route does not carry whole a source field the check reads, directly or through the
-    /// functions it calls, when the products hold one under different names or under another
-    /// name than a constructor beside the source in the check's scope, and when the check's reads
-    /// could not be judged and some source field is not carried whole. Otherwise return `None`
-    /// for each of those. Returns `None` for an unnest.
+    /// Where `run` is new text, refuse when a route does not carry whole a source field the check
+    /// reads, directly or through the functions it calls, when the products hold one under
+    /// different names or under another name than a constructor beside the source in the check's
+    /// scope, and when the check's reads could not be judged and some source field is not carried
+    /// whole. Otherwise return `None` for each of those. Returns `None` for an unnest.
     fn split_reads(
         &self,
         (run, pruned): (&mut Run, &mut Option<Pruned>),
@@ -260,7 +259,8 @@ impl Model {
         }
         // Only text the log does not hold is refused: a stored split these rules refuse replays
         // with the check's predicate as written.
-        let read = (run.is_accepting() && self.replaying.is_none())
+        let read = run
+            .is_new_text()
             .then(|| self.check_reads((run, pruned), (schema, refs), chk.file, image.ty()));
         let read = read.as_ref().map(|r| r.as_ref().map_err(String::as_str));
         let no_image = |why: String| match read {

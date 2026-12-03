@@ -1,0 +1,277 @@
+# Each migration below is stored as a restore replays a dump's log, never judged as new text, as
+# a log an earlier release wrote holds it: each structural shape the migration search draws that
+# commits or is refused only as new text, with the migrations after it that commit, each over a
+# relation of its own, and a revert with a fill no inverse takes. A split carrying a check that
+# reads a field its routing computes, and that revert, are refused as new text. Every open
+# replays the log, and each check keeps the text its migration left. The shapes, by the number
+# in their names:
+# 1 MergeBy as Merge, 2 MergeByConstant as Merge, 3 SplitGuarded as Split, 4 SplitIfRouted as Split,
+# 5 MergeCheckWhole as Merge, 6 NestUnnestUnique as Unnest, 7 RevertAfterProductRename as Unnest,
+# 8 UnnestHeaderCheck as Unnest, 9 ReadsUnjudged as Split, 10 RenameAfterCarry as Merge,
+# 11 RenameAfterCarry as Nest, 12 RenameAfterCarry as RenameField, 13 SplitRenamedCheck as Split,
+# 14 SplitCheckComputed as Split, 15 SplitCheckFnComputed as Split,
+# 16 UnnestRevertChecked as Unnest, 17 EveryCtorCheck as Split, 18 EveryCtorCheck as Split,
+# 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
+# 22 SplitFixedNested as Split.
+seed 1
+
+migrate stored
+  module app
+  add module app
+  module app
+  add type K1 = A | B
+  add type T1 { id: Key r1, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r1 : T1 key id generate sequence
+  merge constructor T1.(A | B) into M { k: K1, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  module app
+  add type K2 = A | B
+  add type T2 { id: Key r2, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r2 : T2 key id generate sequence
+  merge constructor T2.(A | B) into M { k: K2, x: I64, v: I64 }
+    by match
+      | A a -> M { k: A, x: a.x, v: 0 }
+      | B b -> M { k: B, x: b.x, v: 0 }
+  module app
+  add type T3 { id: Key r3, n: I64 } = A { x: I64 } | B { y: I64 }
+  add relation r3 : T3 key id generate sequence
+  split constructor T3.A into P { x: I64 } | Q { x: I64 }
+    by match
+      | A { x } if x > 0 -> P { x: x }
+      | A { x } -> Q { x: x }
+  module app
+  add type T4 { id: Key r4, n: I64 } = A { x: I64 } | B { y: I64 }
+  add relation r4 : T4 key id generate sequence
+  split constructor T4.A into P { x: I64 } | Q { x: I64 }
+    by match
+      | A { x } -> if x > 0 then P { x: x } else Q { x: x }
+  module app
+  add type K5 = A | B
+  add type T5 { id: Key r5, n: I64 } = A { x: I64 } | B { x: I64 } | C { x: I64 } | D { y: I64 }
+  add relation r5 : T5 key id generate sequence
+  add check c5 on r5.(A | B | C) (x >= (-2))
+  merge constructor T5.(A | B) into M { k: K5, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  module app
+  add type K6 = B { x: I64 } | C { y: I64 }
+  add type T6 { id: Key r6, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r6 : T6 key id generate sequence
+  add unique (x) in r6.B
+  nest constructor T6.(B | C) into N { inner: K6 }
+  unnest constructor T6.N
+  module app
+  add type K7 = B { x: I64 } | C { y: I64 }
+  add type T7 { id: Key r7, n: I64 } = A { z: I64 } | N { inner: K7 }
+  add relation r7 : T7 key id generate sequence
+  unnest constructor T7.N
+  module app
+  rename field T7.B.x to w
+  module app
+  add type K8 = B { x: I64 } | C { y: I64 }
+  add type T8 { id: Key r8, n: I64 } = A { x: I64 } | N { inner: K8 }
+  add relation r8 : T8 key id generate sequence
+  add check c8 on r8.N (n >= (-2))
+  unnest constructor T8.N
+  module app
+  add type K9 = A | B
+  add type T9 { id: Key r9, n: I64 } = A { x: I64, z: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r9 : T9 key id generate sequence
+  define fn g9 (t: T9) -> I64 = match t | A _ -> 1 | B _ -> 2 | C _ -> 3
+  add check c9 on r9.(A | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)
+  split constructor T9.C into C1 { y: I64 } | C2 { y: I64 }
+    by match
+      | C { y } -> if y > 1 then C1 { y: y } else C2 { y: y }
+  split constructor T9.A into A1 { x: I64 } | A2 { x: I64 }
+    by match
+      | A { x, z } -> if z > 1 then A1 { x: x } else A2 { x: x }
+  redefine fn g9 (t: T9) -> I64 = match t | A1 _ -> 1 | A2 _ -> 1 | B _ -> 2 | C1 _ -> 3 | C2 _ -> 3
+  module app
+  add type K10 = A | B
+  add type T10 { id: Key r10, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r10 : T10 key id generate sequence
+  add check c10 on r10.(A | B) (x >= (-2))
+  merge constructor T10.(A | B) into M { k: K10, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  rename field T10.M.x to w
+  module app
+  add type K11 = A { x: I64 } | B { x: I64 }
+  add type T11 { id: Key r11, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r11 : T11 key id generate sequence
+  add check c11 on r11.A (x >= (-2))
+  nest constructor T11.(A | B) into N { k: K11 }
+  rename field K11.A.x to w
+  module app
+  add type K12 = A | B
+  add type T12 { id: Key r12, n: I64 } = A { x: I64 } | B { z: I64 } | C { y: I64 }
+  add relation r12 : T12 key id generate sequence
+  add check c12 on r12.B (z >= (-2))
+  merge constructor T12.(A | B) into M { k: K12, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.z }
+  rename field T12.M.x to w
+  module app
+  add type K13 = G | F
+  add type T13 { id: Key r13, n: I64 } = S { p: K13, sub: I64 } | E { e: I64 }
+  add relation r13 : T13 key id generate sequence
+  add check c13 on r13.S (sub >= (-2))
+  split constructor T13.S into G { gid: I64 } | F { gid: I64 }
+    by match
+      | S { p: G, sub } -> G { gid: sub }
+      | S { p: F, sub } -> F { gid: sub }
+  module app
+  add type U = { id: Key us, a: I64 }
+  add relation us : U key id generate sequence
+  module app
+  add check cu on us (a >= 0)
+
+migrate refused MigrationRefused { version: 18, reason: Rejected { reason: SchemaRefused { operator: "split constructor T14.S into G { sub: I64 } | F { sub: I64 }", detail: "check `c14` has no image under the split: the routing does not carry `S.sub` whole" } } }
+  module app
+  add type K14 = G | F
+  add type T14 { id: Key r14, n: I64 } = S { p: K14, sub: I64 } | E { e: I64 }
+  add relation r14 : T14 key id generate sequence
+  add check c14 on r14.S (sub >= (-2))
+  split constructor T14.S into G { sub: I64 } | F { sub: I64 }
+    by match
+      | S { p: G, sub } -> G { sub: sub + 1 }
+      | S { p: F, sub } -> F { sub: sub }
+
+migrate refused MigrationRefused { version: 18, reason: Rejected { reason: SchemaRefused { operator: "revert 0017", detail: "no inverse of migration 0017 needs `fill U.a`" } } }
+  module app
+  revert 0017
+    fill U.a = 0
+
+migrate stored
+  module app
+  revert 0017
+    fill U.a = 0
+  module app
+  add type K14 = G | F
+  add type T14 { id: Key r14, n: I64 } = S { p: K14, sub: I64 } | E { e: I64 }
+  add relation r14 : T14 key id generate sequence
+  add check c14 on r14.S (sub >= (-2))
+  split constructor T14.S into G { sub: I64 } | F { sub: I64 }
+    by match
+      | S { p: G, sub } -> G { sub: sub + 1 }
+      | S { p: F, sub } -> F { sub: sub }
+  module app
+  add type K15 = G | F
+  add type T15 { id: Key r15, n: I64 } = S { p: K15, sub: I64 } | E { e: I64 }
+  add relation r15 : T15 key id generate sequence
+  define fn g15 (k: Key r15) -> Set I64 = from x in r15.S where x.id == k select x.sub
+  add check c15 on r15.S (exists v in g15(id) where v >= (-2))
+  split constructor T15.S into G { sub: I64 } | F { sub: I64 }
+    by match
+      | S { p: G, sub } -> G { sub: sub + 1 }
+      | S { p: F, sub } -> F { sub: sub }
+  module app
+  add type K16 = B { x: I64 } | C { y: I64 }
+  module app
+  add type T16 { id: Key r16, n: I64 } = A { x: I64 } | N { inner: K16 }
+  add relation r16 : T16 key id generate sequence
+  add check c16 on r16.N (n >= (-2))
+  module app
+  unnest constructor T16.N
+  module app
+  revert 0023
+  module app
+  add type T17 { id: Key r17, n: I64 } = A { x: I64 } | B { x: I64 }
+  add relation r17 : T17 key id generate sequence
+  add check c17 on r17.(A | B) (n >= (-2))
+  split constructor T17.A into P { x: I64 } | Q { x: I64 }
+    by match
+      | A { x } if x > 0 -> P { x: x }
+      | A { x } -> Q { x: x }
+  module app
+  revert 0025
+  module app
+  add type T18 { id: Key r18, n: I64 } = A { x: I64 }
+  add relation r18 : T18 key id generate sequence
+  add check c18 on r18.A (n >= (-2))
+  split constructor T18.A into P { x: I64 } | Q { x: I64 }
+    by match
+      | A { x } if x > 0 -> P { x: x }
+      | A { x } -> Q { x: x }
+  module app
+  revert 0027
+  module app
+  add type K19 = A | B
+  add type T19 { id: Key r19, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r19 : T19 key id generate sequence
+  add check c19 on r19.(A | B | C) (n >= (-2))
+  merge constructor T19.(A | B) into M { k: K19, x: I64 }
+    by match
+      | A a -> M { k: A, x: a.x }
+      | B b -> M { k: B, x: b.x }
+  module app
+  revert 0029
+  module app
+  add type K20 = B | C
+  add type T20 { id: Key r20, n: I64 } = A { x: I64 } | B | C
+  add relation r20 : T20 key id generate sequence
+  add check c20 on r20.(A | B | C) (n >= (-2))
+  nest constructor T20.(B | C) into N { k: K20 }
+  module app
+  revert 0031
+  module app
+  add type K21 = B { x: I64 } | C { y: I64 }
+  add type T21 { id: Key r21, n: I64 } = A { x: I64 } | N { inner: K21 }
+  add relation r21 : T21 key id generate sequence
+  add check c21 on r21.(A | N) (n >= (-2))
+  unnest constructor T21.N
+  module app
+  revert 0033
+  module app
+  add type K22 a = J { v: a } | L
+  add type T22 { id: Key r22, n: I64 } = A { x: I64, w: Option (K22 Bool) } | C { x: I64, u: K22 (Option Bool) }
+  add relation r22 : T22 key id generate sequence
+  split constructor T22.A into P { x: I64 } | Q { x: I64 } | R { x: I64 } | U { x: I64 }
+    by match
+      | A { x, w: Some { value: J { v: true } } } -> P { x: x }
+      | A { x, w: Some { value: J { v: false } } } -> Q { x: x }
+      | A { x, w: Some { value: L } } -> R { x: x }
+      | A { x, w: None } -> U { x: x }
+  split constructor T22.C into D { x: I64 } | E { x: I64 } | F { x: I64 } | G { x: I64 }
+    by match
+      | C { x, u: J { v: Some { value: true } } } -> D { x: x }
+      | C { x, u: J { v: Some { value: false } } } -> E { x: x }
+      | C { x, u: J { v: None } } -> F { x: x }
+      | C { x, u: L } -> G { x: x }
+  module app
+  revert 0035
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check c10 on r10.M (w >= (-2))"
+"check c11 on r11.N (match k | A { w: x } -> (x >= (-2)) | B { x } -> true)"
+"check c12 on r12.M (match k | A -> true | B -> w >= (-2))"
+"check c13 on r13.(G | F) (gid >= (-2))"
+"check c14 on r14.(G | F) (sub >= (-2))"
+"check c15 on r15.(G | F) (exists v in g15(id) where v >= (-2))"
+"check c16 on r16.N (n >= (-2))"
+"check c5 on r5.(M | C) (x >= (-2))"
+"check c8 on r8.(B | C) (n >= (-2))"
+"check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
+
+reopen
+
+query rowsort
+  from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
+----
+"check c10 on r10.M (w >= (-2))"
+"check c11 on r11.N (match k | A { w: x } -> (x >= (-2)) | B { x } -> true)"
+"check c12 on r12.M (match k | A -> true | B -> w >= (-2))"
+"check c13 on r13.(G | F) (gid >= (-2))"
+"check c14 on r14.(G | F) (sub >= (-2))"
+"check c15 on r15.(G | F) (exists v in g15(id) where v >= (-2))"
+"check c16 on r16.N (n >= (-2))"
+"check c5 on r5.(M | C) (x >= (-2))"
+"check c8 on r8.(B | C) (n >= (-2))"
+"check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"

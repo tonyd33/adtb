@@ -6,7 +6,19 @@ use crate::storage::{self, Pager, Pid};
 use crate::testing::Site;
 use crate::write;
 
-use super::{Database, Engine};
+use super::{CreateOptions, Database, Engine};
+
+impl CreateOptions {
+    /// Returns the options under which an open applies the migrations of its log past the
+    /// file's own as a restore replays a dump's log: as stored text, not judged as new text, each
+    /// grant to a role that does not exist dormant.
+    pub fn replaying() -> CreateOptions {
+        CreateOptions {
+            after: None,
+            replay: Some(std::collections::BTreeSet::new()),
+        }
+    }
+}
 
 impl<R: Runtime> Database<R> {
     /// Returns the surface tests observe this database through.

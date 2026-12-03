@@ -647,6 +647,9 @@ impl Model {
     }
 
     /// Resolve operator `op` and apply it. Returns it resolved.
+    ///
+    /// A refusal a stored migration may not have met applies only where `run.is_new_text()`
+    /// holds: every open replays the log through here.
     pub(super) fn operator(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(ResolvedOp, Maps)> {
         self.operator_as(run, op).map(|(_, r, m)| (r, m))
     }

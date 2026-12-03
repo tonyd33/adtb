@@ -11,7 +11,8 @@ use adtb::runtime::{Clock, Done, Io, Op, Runtime, Threads};
 use adtb::testing::{Knobs, Limits};
 use adtb::version_hash;
 use adtb::{
-    CallOptions, Database, Error, HostFns, Log, OpenError, OpenOptions, Registration, Value,
+    CallOptions, CreateOptions, Database, Error, HostFns, Log, OpenError, OpenOptions,
+    Registration, Value,
 };
 use adtb_lang::evolve::Source;
 use adtb_lang::parse::{Options, parse_migration};
@@ -342,8 +343,12 @@ impl Script {
         self.next += 1;
         rt.disarm();
         self.handles = Handles::default();
-        let (log, refused) = match &first.head {
-            Head::Migrate { at, refused } => {
+        let (log, refused, stored) = match &first.head {
+            Head::Migrate {
+                at,
+                refused,
+                stored,
+            } => {
                 let mut log = self.log.clone();
                 if let Some(v) = at
                     && v - 1 > log.len()
@@ -357,9 +362,9 @@ impl Script {
                 }
                 log.truncate(at.map_or(log.len(), |v| v - 1));
                 log.extend(read::migrations(&first.body));
-                (log, refused.clone())
+                (log, refused.clone(), *stored)
             }
-            Head::Reopen { refused } => (self.log.clone(), refused.clone()),
+            Head::Reopen { refused } => (self.log.clone(), refused.clone(), false),
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
             | Head::Knob(..)
@@ -393,6 +398,11 @@ impl Script {
         };
         let options = OpenOptions {
             registrations: self.registrations(&log),
+            create: if stored {
+                Some(CreateOptions::replaying())
+            } else {
+                self.options.create.clone()
+            },
             ..self.options.clone()
         };
         let opened = Database::open_in(

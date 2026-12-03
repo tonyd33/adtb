@@ -131,17 +131,26 @@ fn refused(rest: &str) -> Option<Option<String>> {
 }
 
 fn migrate(rest: &str) -> Option<Head> {
+    if rest == "stored" {
+        return Some(Head::Migrate {
+            at: None,
+            refused: None,
+            stored: true,
+        });
+    }
     Some(match rest.strip_prefix("at ") {
         Some(at) => {
             let (v, rest) = at.split_once(' ').unwrap_or((at, ""));
             Head::Migrate {
                 at: Some(v.parse().ok().filter(|&v| v > 0)?),
                 refused: refused(rest)?,
+                stored: false,
             }
         }
         None => Head::Migrate {
             at: None,
             refused: refused(rest)?,
+            stored: false,
         },
     })
 }

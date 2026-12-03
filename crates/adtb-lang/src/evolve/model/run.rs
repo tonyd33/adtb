@@ -152,8 +152,10 @@ impl<'a> Run<'a> {
         Run { accepting, ..self }
     }
 
-    /// Returns whether the run applies text the log does not yet hold.
-    pub(super) fn is_accepting(&self) -> bool {
+    /// Returns whether the run applies text the log does not yet hold, and so whether a refusal
+    /// for new text applies. False under a replay of the log and for the operators of a logged
+    /// migration an inverse applies again.
+    pub(super) fn is_new_text(&self) -> bool {
         self.accepting
     }
 

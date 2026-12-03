@@ -26,8 +26,12 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   reason its shape states, or leaves the declarations its model predicts and each migration
   after it in its shape commits or is refused as stated: once a shape and kind by default, eight
   times under deep. A broken shape its `REPLAYED` lists, refused only as new text, must also
-  apply and check through `Source::migrate`, as an open replays a log holding it. It prints each shape a switch holds off as skipped. Under deep the engine search draws those of them its `STRUCTURAL` lists, in
-  four slots after each case's others.
+  apply and check through `Source::migrate`, as an open replays a log holding it, keeping the
+  predicate the operator adding the check writes. A shape that commits or that `REPLAYED`
+  lists also goes, as drawn, in
+  `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`.
+  It prints each shape a switch holds off as skipped. Under deep the engine search draws those
+  of them its `STRUCTURAL` lists, in four slots after each case's others.
 - A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right
