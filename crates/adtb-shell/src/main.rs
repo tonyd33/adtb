@@ -4,7 +4,7 @@ mod schema;
 mod session;
 mod text;
 
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -12,6 +12,7 @@ use adtb::{ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, Proof, R
 use adtb_lang::textual::print;
 use adtb_lang::types::{Base, Ty};
 use clap::{Parser, Subcommand};
+use zeroize::Zeroizing;
 
 use session::{Command, Session};
 use text::Shape;
@@ -91,8 +92,13 @@ enum Tool {
         file: PathBuf,
         #[arg(value_name = "TARGET", help = "the dump directory")]
         target: PathBuf,
-        #[arg(long, value_name = "KEY", help = "encrypt under the passphrase KEY")]
-        encrypt: Option<String>,
+        #[arg(
+            long = "encrypt-with",
+            value_name = "PATH",
+            help = "encrypt under the passphrase the file PATH holds, or standard input to its \
+                    end when PATH is -, less one trailing line feed"
+        )]
+        encrypt_with: Option<PathBuf>,
         #[arg(
             long = "schema",
             value_name = "FILE",
@@ -109,11 +115,12 @@ enum Tool {
         #[arg(value_name = "PATH", help = "the new database file")]
         path: PathBuf,
         #[arg(
-            long,
-            value_name = "KEY",
-            help = "decrypt a dump under the passphrase KEY"
+            long = "decrypt-with",
+            value_name = "PATH",
+            help = "decrypt a dump under the passphrase the file PATH holds, or standard input \
+                    to its end when PATH is -, less one trailing line feed"
         )]
-        decrypt: Option<String>,
+        decrypt_with: Option<PathBuf>,
         #[arg(
             long = "to-position",
             value_name = "EPOCH/LSN",
@@ -150,23 +157,33 @@ fn main() -> ExitCode {
             Tool::Dump {
                 file,
                 target,
-                encrypt,
+                encrypt_with,
                 log: paths,
-            } => written(file, (target, encrypt.as_deref()), "dump", paths),
+            } => passphrase("--encrypt-with", encrypt_with.as_deref()).and_then(|key| {
+                written(
+                    file,
+                    (target, key.as_deref().map(String::as_str)),
+                    "dump",
+                    paths,
+                )
+            }),
             Tool::Restore {
                 source,
                 path,
-                decrypt,
+                decrypt_with,
                 to_position,
                 to_time,
                 before_version,
-            } => restored(
-                (source, decrypt.as_deref()),
-                path,
-                to_position.as_deref(),
-                to_time.is_some(),
-                *before_version,
-            ),
+            } => passphrase("--decrypt-with", decrypt_with.as_deref()).and_then(|key| {
+                let key = key.map(|mut k| adtb::Passphrase::new(std::mem::take(&mut *k)));
+                restored(
+                    (source, key.as_ref()),
+                    path,
+                    to_position.as_deref(),
+                    to_time.is_some(),
+                    *before_version,
+                )
+            }),
         };
         return match done {
             Ok(true) => ExitCode::SUCCESS,
@@ -276,7 +293,7 @@ fn written(
 /// instant if `timed`, or `before` a version, and print the pages its manifest lists as copied
 /// damaged. Returns true, or why it could not run.
 fn restored(
-    (source, key): (&Path, Option<&str>),
+    (source, key): (&Path, Option<&adtb::Passphrase>),
     path: &Path,
     position: Option<&str>,
     timed: bool,
@@ -290,14 +307,45 @@ fn restored(
         (None, None) if timed => RestorePoint::Version(0),
         (None, None) => RestorePoint::Latest,
     };
-    let key = key.map(|k| adtb::Passphrase::new(k.to_owned()));
-    let damaged = adtb::restore_decrypted(&archive, path, to, OpenOptions::default(), key.as_ref())
+    let damaged = adtb::restore_decrypted(&archive, path, to, OpenOptions::default(), key)
         .map_err(|e| failed(&e))?;
     let mut out = io::stdout();
     for page in damaged {
         writeln!(out, "page {page} was copied damaged").map_err(|e| failed(&e))?;
     }
     Ok(true)
+}
+
+/// Returns the passphrase the file `path` holds, or standard input to its end when `path` is `-`,
+/// less one trailing line feed; none without `path`; or why it could not be read, naming `flag`.
+///
+/// Postconditions:
+/// - The buffer it returns is zeroed when dropped.
+fn passphrase(flag: &str, path: Option<&Path>) -> Result<Option<Zeroizing<String>>, String> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let failed = |e: &dyn std::fmt::Display| format!("{flag} {}: {e}", path.display());
+    let mut bytes = Zeroizing::new(Vec::new());
+    let read = match path.to_str() {
+        Some("-") => io::stdin().lock().read_to_end(&mut bytes).map(drop),
+        _ => std::fs::read(path).map(|b| *bytes = b),
+    };
+    read.map_err(|e| failed(&e))?;
+    let mut text = match String::from_utf8(std::mem::take(&mut *bytes)) {
+        Ok(text) => Zeroizing::new(text),
+        Err(e) => {
+            drop(Zeroizing::new(e.into_bytes()));
+            return Err(failed(&"the passphrase is not UTF-8 text"));
+        }
+    };
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    if text.is_empty() {
+        return Err(failed(&"the passphrase is empty"));
+    }
+    Ok(Some(text))
 }
 
 /// Returns the position that `EPOCH/LSN` writes.

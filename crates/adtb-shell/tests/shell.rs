@@ -795,6 +795,93 @@ fn dump_and_restore_of_a_dump_exit_as_documented_and_keep_the_rows() {
 }
 
 #[test]
+fn a_dump_encrypted_from_a_passphrase_file_restores_from_standard_input() {
+    let (_dir, schema, file) = scratch("dump_encrypted");
+    create(&schema, &file);
+    seed(&file);
+    let dir = file.parent().unwrap();
+    std::fs::write(dir.join("key"), "s3\ncret\n").unwrap();
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let (db, schema) = (at("db.adt"), at("schema.adt"));
+    let dump = ["dump", &db, &at("dump"), "--encrypt-with", &at("key")];
+    let ran = adtb(&[&dump[..], &["--schema", &schema]].concat(), "");
+    assert_eq!(Some(0), ran.status.code(), "{ran:?}");
+    let refused = adtb(&["restore", &at("dump"), &at("plain.adt")], "");
+    assert_eq!(Some(2), refused.status.code(), "{refused:?}");
+    let encrypted = "the dump is encrypted: its restore needs a passphrase";
+    assert_eq!(format!("{}: {encrypted}\n", at("dump")), stderr(&refused));
+    assert!(!dir.join("plain.adt").exists());
+    let restore = [
+        "restore",
+        &at("dump"),
+        &at("copy.adt"),
+        "--decrypt-with",
+        "-",
+    ];
+    let wrong = adtb(&restore, "s3cret\n");
+    assert_eq!(Some(2), wrong.status.code(), "{wrong:?}");
+    let damaged = "the dump's part `manifest` is damaged";
+    assert_eq!(format!("{}: {damaged}\n", at("dump")), stderr(&wrong));
+    assert!(!dir.join("copy.adt").exists());
+    let restored = adtb(&restore, "s3\ncret\n");
+    assert_eq!(Some(0), restored.status.code(), "{restored:?}");
+    let rows = stdout(&run(&dir.join("copy.adt"), SIGN_INS));
+    assert_eq!(stdout(&run(&file, SIGN_INS)), rows);
+    assert_eq!(3, rows.len());
+}
+
+#[test]
+fn a_passphrase_that_cannot_be_read_or_is_empty_is_refused_before_anything_is_written() {
+    let (_dir, schema, file) = scratch("dump_passphrase");
+    create(&schema, &file);
+    let dir = file.parent().unwrap();
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    std::fs::write(at("empty"), "").unwrap();
+    std::fs::write(at("newline"), "\n").unwrap();
+    std::fs::write(at("latin1"), b"caf\xe9").unwrap();
+    let (empty, none) = (
+        "the passphrase is empty",
+        "No such file or directory (os error 2)",
+    );
+    let cases = [
+        ("dump", at("empty"), "", empty),
+        ("dump", at("newline"), "", empty),
+        ("dump", "-".to_owned(), "", empty),
+        ("dump", "-".to_owned(), "\n", empty),
+        ("dump", at("none"), "", none),
+        ("dump", at("."), "", "Is a directory (os error 21)"),
+        ("dump", at("latin1"), "", "the passphrase is not UTF-8 text"),
+        ("restore", "-".to_owned(), "", empty),
+        ("restore", at("none"), "", none),
+    ];
+    for (tool, path, stdin, cause) in cases {
+        let flag = if tool == "dump" {
+            "--encrypt-with"
+        } else {
+            "--decrypt-with"
+        };
+        let ran = adtb(&[tool, &at("db.adt"), &at("out"), flag, &path], stdin);
+        assert_eq!(
+            Some(2),
+            ran.status.code(),
+            "{tool} {path} {stdin:?}: {ran:?}"
+        );
+        assert_eq!(format!("{flag} {path}: {cause}\n"), stderr(&ran));
+        assert!(!dir.join("out").exists(), "{tool} {path}");
+    }
+}
+
+#[test]
+fn the_old_passphrase_flags_are_rejected_by_the_parser() {
+    for (tool, flag) in [("dump", "--encrypt"), ("restore", "--decrypt")] {
+        let ran = adtb(&[tool, "a", "b", flag, "s3cret"], "");
+        assert_eq!(Some(2), ran.status.code(), "{ran:?}");
+        let unexpected = format!("error: unexpected argument '{flag}' found");
+        assert_eq!(Some(unexpected.as_str()), stderr(&ran).lines().next());
+    }
+}
+
+#[test]
 fn restore_reads_a_relative_source_from_the_working_directory() {
     let (_dir, schema, file) = scratch("restore_relative");
     let dir = file.parent().unwrap().to_owned();

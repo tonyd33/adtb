@@ -977,7 +977,7 @@ those were wrapped under and every listed DEK version.
 
 A logical dump ([interop.md](interop.md#6-dump-and-restore)) is
 plaintext, whether or not the database is encrypted, unless it is
-written with `--encrypt KEY` (`dump to "path" encrypt key`), which
+written with `--encrypt-with PATH` (`dump to "path" encrypt key`), which
 seals it under a key derived from the passphrase `key`, a `Text`, by
 Argon2id with a salt and parameters the dump's manifest records. A
 restore of it needs the same passphrase, given as `restore from
@@ -985,13 +985,17 @@ restore of it needs the same passphrase, given as `restore from
 plaintext dump or a backup, the restore is refused with `Invalid`
 before anything is written. The passphrase is a parameter of the
 text, never written in it: a text whose `encrypt` or `decrypt` operand
-is anything but a parameter is refused. The names of an encrypted
+is anything but a parameter is refused. The `adtb` tool takes no secret
+on its command line, where other users of the host can read it: its
+`--encrypt-with` and `--decrypt-with` flags name a file holding the
+passphrase, or `-` for standard input
+([interop.md §6.1](interop.md#61-a-logical-dump)). The names of an encrypted
 dump's entries, which name modules, relations, constructors and
 bundles, and their sizes stay visible. A dump needs `maintain` and `read` on every
 relation it dumps; its security section (roles, verifiers, deployment
 grants, peer mappings) is written only for a holder of `schema`.
 
-Rulings: security/encrypt/page, security/integrity/aead, security/nonce/random, security/keys/wrapped, security/kek/passphrase, security/kek/kms, security/kek/host, security/backup-crypt/as-stored, spec/dump-key/passphrase, spec/restore-key/decrypt-clause-invalid, security/dump-key-audit/param-only-omitted
+Rulings: security/encrypt/page, security/integrity/aead, security/nonce/random, security/keys/wrapped, security/kek/passphrase, security/kek/kms, security/kek/host, security/backup-crypt/as-stored, spec/dump-key/passphrase, spec/restore-key/decrypt-clause-invalid, security/dump-key-audit/param-only-omitted, spec/cli-secret/file
 
 ## 10. Tenancy
 

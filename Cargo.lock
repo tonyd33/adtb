@@ -149,6 +149,7 @@ dependencies = [
  "adtb-lang",
  "adtb-testkit",
  "clap",
+ "zeroize",
 ]
 
 [[package]]
