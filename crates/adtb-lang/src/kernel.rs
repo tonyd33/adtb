@@ -19,8 +19,8 @@ mod valid;
 pub use build::Build;
 
 pub use valid::{
-    Body, Invalid, Valid, ValidTerms, assert_normal, assert_valid, validate, validate_node,
-    validate_normal, validate_placed, validate_typed,
+    Body, Invalid, Valid, ValidTerms, assert_valid, validate, validate_node, validate_normal,
+    validate_placed, validate_typed,
 };
 pub(crate) use valid::{assert_valid_bounded, validate_bounded};
 

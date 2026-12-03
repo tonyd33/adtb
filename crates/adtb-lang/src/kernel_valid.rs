@@ -313,15 +313,6 @@ pub(crate) fn assert_valid_bounded(
     }
 }
 
-/// Panic naming the first term reachable from `roots` that fails [`validate`] or
-/// [`validate_normal`], when built with debug assertions or the `testing` feature.
-pub fn assert_normal(schema: &Schema, terms: &Terms, roots: &[(Tm, Vec<Var>)]) {
-    if cfg!(any(debug_assertions, feature = "testing")) {
-        refused(schema, terms, validate(schema, terms, roots));
-        refused(schema, terms, validate_normal(schema, terms, roots));
-    }
-}
-
 /// Check every term reachable from `roots` against the typing invariants of its kind, its
 /// variables bound by whatever runs it.
 pub fn validate_typed(schema: &Schema, terms: &Terms, roots: &[Tm]) -> Result<(), Invalid> {

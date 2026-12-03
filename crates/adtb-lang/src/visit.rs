@@ -126,19 +126,6 @@ pub fn each_write_expr<'a>(w: &'a Write, f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
-/// Call `f` on every expression of a transact block.
-pub fn each_block_expr<'a>(b: &'a TransactBlock, f: &mut dyn FnMut(&'a Expr)) {
-    for item in &b.items {
-        match item {
-            BlockItem::Let(_, LetValue::Expr(e)) => each_expr(e, f),
-            BlockItem::Let(_, LetValue::Write(w)) | BlockItem::Write(w) => each_write_expr(w, f),
-        }
-    }
-    if let Some(r) = &b.ret {
-        each_expr(r, f);
-    }
-}
-
 fn call_args<'a>(args: &'a CallArgs, f: &mut dyn FnMut(&'a Expr)) {
     match args {
         CallArgs::List(es) => es.iter().for_each(|x| each_expr(x, f)),

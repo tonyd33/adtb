@@ -182,8 +182,6 @@ pub fn decimal_in_range(coefficient: i128) -> bool {
 /// Built-in type and bound names; no type or type parameter may take one.
 pub const RESERVED_TYPE_NAMES: &[&str] = &["Set", "Key", "Group", "Eq", "Ord", "Hash", "Num"];
 
-pub const BOUNDS: &[&str] = &["Eq", "Ord", "Hash", "Num"];
-
 /// Returns whether `name` names a prelude type: a scalar, a built-in type constructor or a prelude sum.
 pub fn is_prelude_type(name: &str) -> bool {
     static NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
