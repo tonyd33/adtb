@@ -16,10 +16,8 @@ probe type
 ----
 Set Identity.EmailPass
 
-probe type
+error Invalid { detail: "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers" }
   from i in identities select i order by i.user take 5
-----
-Invalid { detail: "`take` and `after` need a determinate order: include the row's key, or a field a key or unique covers" }
 probe type
   from p in posts select p.author order by p.author take 5
 ----

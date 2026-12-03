@@ -11,9 +11,8 @@ register c1-1.0 pins 1 edition "2026-10"
 register c2-1.0 pins 1 edition "2026-10"
   import auth
   query q () -> Set Text = from u in users select u.name order by u.name desc
-schema use running refused Invalid { detail: "`order by` is allowed only on the outermost comprehension of a registered query or an ad hoc statement" }
-  fn f () -> Set User = from u in users select u order by u.name
-schema use running
 register c3-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: `order by` is allowed only on the outermost comprehension of a registered query or an ad hoc statement" }
   import auth
   query q () -> Set (Set User) = from x in users select (from u in users select u order by u.name)
+schema use running refused Invalid { detail: "`order by` is allowed only on the outermost comprehension of a registered query or an ad hoc statement" }
+  fn f () -> Set User = from u in users select u order by u.name

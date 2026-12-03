@@ -437,13 +437,13 @@ impl State {
         }
     }
 
-    /// Returns the file each open opens.
     /// Make the file of the `schema` step at `line` the one every later open opens, none of its
     /// pages or ids named yet.
     pub(super) fn schema_file(&mut self, line: usize) {
         self.opened = Opened::new(&format!("schema-{line}.adt"));
     }
 
+    /// Returns the file each open opens.
     pub(super) fn file(&self) -> &str {
         &self.opened.file
     }

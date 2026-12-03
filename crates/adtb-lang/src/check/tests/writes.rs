@@ -66,7 +66,7 @@ fn run(params: &[(&str, &str)], text: &str) -> Result<(Committed, Adhoc), Vec<St
     let program = check_schema(&s).expect("the schema checks");
     match check_adhoc(&program, &items, &tys) {
         Ok(a) => {
-            adhoc_one_binding_site(&program, &a);
+            adhoc_normalises(&program, &a);
             Ok((s, a))
         }
         Err(ds) => Err(ds.into_iter().map(|d| d.message).collect()),
@@ -1088,14 +1088,13 @@ fn compound_writes() {
 
 #[test]
 fn a_write_or_pattern_binds_each_name_once() {
-    let (_, a) = ok(
+    ok(
         &[("s", "Status"), ("t", "Instant"), ("n", "Text")],
         "match s
            | Sent x | Paid x if x.at > t -> insert users { name: n }
            | Sent _ | Paid _             -> skip
            | Draft                       -> skip",
     );
-    assert_one_binding_site("checked", &a.terms, &adhoc_roots(&a.items, &a.commands));
 }
 
 #[test]

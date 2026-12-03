@@ -22,14 +22,16 @@
 //! - `migrate stored`: as `migrate`, the open applying the body's migrations as a restore
 //!   replays a dump's log, as stored text, never judged as new text.
 //! - `reopen [refused VALUE]`: the file reopened with the same log.
-//! - `schema [use NAME] [refused VALUE]`: a new file opened with the schema the body's module
-//!   files declare, after the text of `fixtures/NAME.schema` with `use NAME`, each module file
-//!   one migration of the log as a conformance script's `schema` makes it; every later open
-//!   opens that file. VALUE is the open refusal in textual syntax, or `Invalid { detail: D }` for
-//!   a schema that does not parse or check, D a text of its messages one per line, and then no
-//!   file is opened. Without `refused`, when every step up to the next open is a `probe type` or
-//!   `probe kernel`, no file is opened and those steps check against the schema the front end
-//!   builds of the module files.
+//! - `schema [use NAME] [refused VALUE]`: the log becomes one migration per module file the body
+//!   declares, after the text of `fixtures/NAME.schema` with `use NAME`, as a conformance
+//!   script's `schema` makes it, and every later open opens a new file of this step. VALUE is
+//!   the open refusal in textual syntax, or `Invalid { detail: D }` for a schema that does not
+//!   parse or check, D a text of its messages one per line, a position in it counted from the
+//!   body's first line when the body continues the fixture's last module; then the log is
+//!   unchanged and nothing opens. A schema that checks must also normalise, or the step
+//!   differs. The step opens the file at once, creating it, unless it has no `refused` and every step up to the
+//!   next open is a `probe type` or `probe kernel`: then nothing opens, those steps read the
+//!   schema the front end builds of the module files, and the next open creates the file.
 //! - `log`: the body's migrations appended to the log the next open applies.
 //! - `bundle HEADER [use NAME] [refused VALUE]`: the bundle file of `HEADER` and the body, or
 //!   of `fixtures/NAME.bundle`, registered at the next open; with no HEADER the file
@@ -181,9 +183,10 @@
 //!   relation the engine declares holds, its history included, and is negative below it; the
 //!   heaps of those relations show `heap` alone.
 //! - `probe type [with NAME: TYPE; ...]`: the body, ad hoc text, checked against the schema of
-//!   the open database, each NAME a parameter of type TYPE; the rows are the type of each of its
-//!   items as a signature writes it, or one row `Invalid { detail: D }` when it does not parse or
-//!   check, D a text of its messages one per line.
+//!   the open database, or of the `schema` step before it when that opened nothing, each NAME a
+//!   parameter of type TYPE; the rows are the type of each of its items as a signature writes
+//!   it, or one row `Invalid { detail: D }` when it does not parse or check, D a text of its
+//!   messages one per line.
 //! - `probe kernel [with NAME: TYPE; ...]`, `probe kernel fn NAME`, `probe kernel index NAME`:
 //!   the rows are the kernel term of each item of the body checked as `probe type` checks it, of
 //!   function NAME, or, for each index field of relation NAME, a row `index I field J path P`,
@@ -287,6 +290,7 @@ enum Head {
     Reopen {
         refused: Option<String>,
     },
+    /// `fixture` is the text of the fixture once read.
     Schema {
         fixture: Option<String>,
         refused: Option<String>,

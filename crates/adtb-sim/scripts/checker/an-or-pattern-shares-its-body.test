@@ -20,11 +20,4 @@ Lam(i0, Tm(0)): Identity -> Key users
 . . . . . Var(ξ9): Identity.Apple
 . . . . Field(Tm(0), "user"): Key users
 . . . . . Var(g6): Identity.(Google | Apple)
-. . . Let(g6, Tm(0), Tm(1)): Key users
-. . . . Case { scrutinee: Tm(0), arms: [(0, ξ7, Tm(1)), (1, ξ8, Tm(2)), (2, ξ9, Tm(3))] }: Identity.(Google | Apple)
-. . . . . Var(ξ1): Identity
-. . . . . Unreachable: Identity.(Google | Apple)
-. . . . . Var(ξ8): Identity.Google
-. . . . . Var(ξ9): Identity.Apple
-. . . . Field(Tm(0), "user"): Key users
-. . . . . Var(g6): Identity.(Google | Apple)
+. . . row 10

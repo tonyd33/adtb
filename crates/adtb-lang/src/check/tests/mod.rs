@@ -33,49 +33,7 @@ pub(super) fn steps() -> u64 {
     STEPS.with(Cell::get)
 }
 
-const RUNNING: &str = r"
-module auth
-type User = { id: Key users, name: Text }
-type Identity { id: Key identities, user: Key users }
-  = EmailPass { email: Text, hash: Bytes }
-  | Google    { gid: Text }
-  | Apple     { sub: Text }
-relation users : User key id generate sequence
-relation identities : Identity
-  key id generate uuidv7
-  unique (email) in EmailPass
-  unique (gid) in Google
-set OAuth of identities = Google | Apple
-fn display_name (i: Identity) -> Text = match i
-  | EmailPass e -> e.email
-  | Google g    -> g.gid
-  | Apple a     -> a.sub
-
-type Post = { id: Key posts, author: Key users, created_at: Instant, title: Text }
-type Phone = { id: Key phones, owner: Key users on delete cascade, seen: Instant }
-type Follow = { src: Key users, dst: Key users }
-type Employee = { id: Key employees, name: Text, manager: Option (Key employees) }
-type Order = { id: Key orders, user: Key users, total: I64, qty: I64 }
-type Reset = { id: Key resets, identity: Key identities.EmailPass on delete cascade }
-type Raw = { id: Key raws, n: I64 }
-relation posts : Post key id generate sequence
-relation phones : Phone key id generate sequence
-relation follows : Follow key (src, dst)
-relation employees : Employee key id generate sequence
-relation orders : Order key id generate sequence
-relation resets : Reset key id generate sequence
-relation raws : Raw key id generate sequence
-
-type Status = Draft | Sent { at: Instant } | Paid { at: Instant }
-type Invoice = { id: Key invoices, status: Status, issued: Instant }
-relation invoices : Invoice key id generate sequence
-type Via = Courier { name: Text } | Mail { tracking: Text }
-type Shipment = Pending | Shipped { via: Via }
-type Session = { id: Key sessions, owner: Option (Key users) }
-relation sessions : Session key id generate sequence
-type Sale = { id: Key sales, qty: I32, unit_cents: I64 }
-relation sales : Sale key id generate sequence
-";
+const RUNNING: &str = include_str!("../../../../adtb-sim/scripts/fixtures/running.schema");
 
 fn source(extra: &str) -> String {
     format!("{RUNNING}\n{extra}")
@@ -105,92 +63,16 @@ fn program(extra: &str) -> Result<Compiled, Vec<String>> {
 fn check_program(s: Committed) -> Result<Compiled, Vec<String>> {
     match check_schema(s) {
         Ok(c) => {
-            assert_one_binding_site("checked", &c.program().terms, &program_roots(c.program()));
-            one_binding_site(&c);
+            crate::norm::program(&c).unwrap_or_else(|e| panic!("normalises: {e:?}"));
             Ok(c)
         }
         Err(ds) => Err(ds.into_iter().map(|d| d.diag.message).collect()),
     }
 }
 
-/// Assert that no variable of `terms` has two binding sites among the terms under `roots`.
-pub(crate) fn assert_one_binding_site(what: &str, terms: &Terms, roots: &[Tm]) {
-    if let Some((v, a, b)) = terms.rebound(roots.iter().copied()) {
-        panic!(
-            "{what}: `{}` is bound at two binding sites, {:?} and {:?}",
-            terms.var_info(v).name,
-            terms.kind(a),
-            terms.kind(b)
-        );
-    }
-}
-
-/// Returns the checked bodies of `p`.
-pub(crate) fn program_roots(p: &Program) -> Vec<Tm> {
-    p.functions
-        .iter()
-        .flatten()
-        .chain(p.domains.values().map(|(_, t)| t))
-        .chain(p.retags.values())
-        .chain(p.defaults.values())
-        .chain(p.computed.values().map(|(_, t)| t))
-        .chain(p.index_fields.values().map(|f| &f.value))
-        .copied()
-        .chain(p.constraints().map(|(_, t)| t))
-        .chain(p.checks().map(|(_, t)| t))
-        .chain(
-            p.aggregates
-                .iter()
-                .flatten()
-                .flat_map(|a| [a.init, a.step, a.merge, a.finish]),
-        )
-        .collect()
-}
-
-/// Assert that every variable of the normal forms of the bodies of `p` has one binding site.
-fn one_binding_site(c: &Compiled) {
-    let n = crate::norm::program(c).unwrap_or_else(|e| panic!("normalises: {e:?}"));
-    let roots: Vec<Tm> = n
-        .functions()
-        .iter()
-        .flatten()
-        .map(|(_, t)| t)
-        .chain(n.domains().values().map(|(_, t)| t))
-        .chain(n.retags().values().map(|(_, t)| t))
-        .chain(n.defaults().values())
-        .chain(n.computed().values().map(|(_, t)| t))
-        .chain(n.index_fields().values().map(|(_, f)| &f.value))
-        .copied()
-        .chain(n.constraints().map(|(_, t)| t))
-        .chain(n.checks().map(|(_, t)| t))
-        .chain(
-            n.aggregates()
-                .iter()
-                .flatten()
-                .flat_map(|a| [a.init(), a.step().1, a.merge().1, a.finish().1]),
-        )
-        .collect();
-    assert_one_binding_site("normalised", n.terms(), &roots);
-}
-
-/// Returns the items and command terms of ad hoc text.
-pub(crate) fn adhoc_roots(items: &[Tm], commands: &[AdhocCommand]) -> Vec<Tm> {
-    items
-        .iter()
-        .copied()
-        .chain(commands.iter().flat_map(|c| c.command.terms()))
-        .collect()
-}
-
-/// Assert that every variable of the normal forms of ad hoc `a` has one binding site.
-fn adhoc_one_binding_site(c: &Compiled<&Committed>, a: &Adhoc) {
-    assert_one_binding_site("checked", &a.terms, &adhoc_roots(&a.items, &a.commands));
-    let n = crate::norm::adhoc(c, a).unwrap_or_else(|e| panic!("normalises: {e:?}"));
-    assert_one_binding_site(
-        "normalised",
-        n.terms(),
-        &adhoc_roots(n.items(), n.commands()),
-    );
+/// Normalise ad hoc `a`, failing the test when it does not.
+fn adhoc_normalises(c: &Compiled<&Committed>, a: &Adhoc) {
+    crate::norm::adhoc(c, a).unwrap_or_else(|e| panic!("normalises: {e:?}"));
 }
 
 fn accepts(extra: &str) {
@@ -281,7 +163,7 @@ fn adhoc_in(
     let program = check_schema(&s).expect("the schema checks");
     match check_adhoc_recording(&program, &items, &tys, &known, None) {
         Ok(a) => {
-            adhoc_one_binding_site(&program, &a);
+            adhoc_normalises(&program, &a);
             Ok((s, a))
         }
         Err(ds) => Err(ds.into_iter().map(|d| d.message).collect()),
@@ -311,7 +193,7 @@ fn adhoc_over(extra: &str, text: &str) -> Result<Adhoc, Vec<String>> {
     let items = parse_adhoc(text, Options::default()).ok().expect("parsed");
     let a = check_adhoc(&program, &items, &BTreeMap::new())
         .map_err(|ds| ds.into_iter().map(|d| d.message).collect::<Vec<_>>())?;
-    adhoc_one_binding_site(&program, &a);
+    adhoc_normalises(&program, &a);
     Ok(a)
 }
 
@@ -327,9 +209,7 @@ fn query(extra: &str, text: &str) -> Result<(), String> {
     let module = s.module_named("auth").expect("module auth");
     let program = check_schema(&s).expect("the schema checks");
     let checked = check_query(&program, module, &q).map_err(|d| d.message)?;
-    assert_one_binding_site("checked", &checked.terms, &[checked.term]);
-    let n = crate::norm::query(&program, &checked).unwrap_or_else(|e| panic!("normalises: {e:?}"));
-    assert_one_binding_site("normalised", n.terms(), &[n.body()]);
+    crate::norm::query(&program, &checked).unwrap_or_else(|e| panic!("normalises: {e:?}"));
     Ok(())
 }
 
@@ -346,9 +226,7 @@ fn txn_over(extra: &str, text: &str) -> Result<(Committed, Txn), String> {
     let program = check_schema(&s).expect("the schema checks");
     match check_txn(&program, module, &t) {
         Ok(t) => {
-            assert_one_binding_site("checked", t.terms(), &[t.term()]);
-            let n = crate::norm::txn(&program, &t).unwrap_or_else(|e| panic!("normalises: {e:?}"));
-            assert_one_binding_site("normalised", n.terms(), &[n.body()]);
+            crate::norm::txn(&program, &t).unwrap_or_else(|e| panic!("normalises: {e:?}"));
             Ok((s, t))
         }
         Err(d) => Err(d.message),

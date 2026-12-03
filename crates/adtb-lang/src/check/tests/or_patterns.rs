@@ -24,11 +24,6 @@ fn f (w: W) -> I64 = match w
   | A { p: Cash _ }   -> 0
   | B                 -> 1";
 
-/// Assert that no variable of the checked bodies of `p` has two binding sites.
-fn checked_once(p: &Program) {
-    assert_one_binding_site("checked", &p.terms, &program_roots(p));
-}
-
 /// Returns function `f` of `text` checked and normalised, each printed in full.
 fn printed(text: &str) -> (String, String) {
     let c = program(text).unwrap();
@@ -52,16 +47,13 @@ fn every_match_binder_has_one_binding_site() {
         "fn rs () -> Set (A { n: I64 } | B { n: I64 } | C) = [C]
          fn f () -> Set I64 = from r in rs() select match r | A x | B x -> x.n | C -> 0",
     ] {
-        let c = program(text).unwrap();
-        let p = c.program();
-        checked_once(p);
+        program(text).unwrap();
     }
-    let (_, a) = adhoc(
+    adhoc(
         &[("i", "Identity")],
         "match i | Google g -> g.gid | x -> display_name(x)",
     )
     .unwrap();
-    assert_one_binding_site("checked", &a.terms, &adhoc_roots(&a.items, &a.commands));
 }
 
 #[test]

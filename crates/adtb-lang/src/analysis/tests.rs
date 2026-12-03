@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::ast::{BundleItem, ExampleItem};
-use crate::check::tests::{adhoc_roots, assert_one_binding_site, program_roots};
 use crate::check::{Checker, Compiled, check_adhoc, check_query, check_schema, check_txn};
 use crate::kernel::{Agg, Const, Prim, Var};
 use crate::norm::{NormalAdhoc, NormalProgram, NormalQuery};
@@ -53,10 +52,7 @@ fn schema(extra: &str) -> Committed {
 
 fn program(extra: &str) -> Result<Compiled, Vec<String>> {
     match check_schema(schema(extra)) {
-        Ok(c) => {
-            assert_one_binding_site("checked", c.program().terms(), &program_roots(c.program()));
-            Ok(c)
-        }
+        Ok(c) => Ok(c),
         Err(ds) => Err(ds.into_iter().map(|d| d.diag.message).collect()),
     }
 }
@@ -116,10 +112,7 @@ pub(super) fn adhoc(
     let items = parsed.ok().expect("parsed");
     let program = check_schema(&s).expect("the schema checks");
     match check_adhoc(&program, &items, &tys) {
-        Ok(a) => {
-            assert_one_binding_site("checked", a.terms(), &adhoc_roots(a.items(), a.commands()));
-            Ok((s, a))
-        }
+        Ok(a) => Ok((s, a)),
         Err(ds) => Err(ds.into_iter().map(|d| d.message).collect()),
     }
 }

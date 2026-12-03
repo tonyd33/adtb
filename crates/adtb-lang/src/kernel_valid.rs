@@ -136,8 +136,36 @@ pub(crate) fn validate_bounded(
     Ok(())
 }
 
+/// Returns a variable that two terms reachable from `roots` bind, with the second of them.
+fn rebound(terms: &Terms, roots: &[(Tm, Vec<Var>)]) -> Option<(Var, Tm)> {
+    let mut seen = HashSet::new();
+    let mut bound = HashSet::new();
+    let mut stack: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let k = terms.kind(t);
+        if !matches!(k, Kind::Var(_)) {
+            let mut again = None;
+            k.with_vars(&mut |v| {
+                if !bound.insert(v) {
+                    again = again.or(Some(v));
+                }
+                v
+            });
+            if let Some(v) = again {
+                return Some((v, t));
+            }
+        }
+        stack.extend(k.children());
+    }
+    None
+}
+
 /// Check that every term reachable from `roots` is in normal form: no `Lam` but the new-value
-/// function of a `Replace`, no `App`, no `Call` but of a Wasm or host function, and no `Only`.
+/// function of a `Replace`, no `App`, no `Call` but of a Wasm or host function, no `Only`, and no
+/// variable bound by two terms.
 #[deny(
     clippy::wildcard_enum_match_arm,
     clippy::match_wildcard_for_single_variants
@@ -147,6 +175,11 @@ pub fn validate_normal(
     terms: &Terms,
     roots: &[(Tm, Vec<Var>)],
 ) -> Result<(), Invalid> {
+    if let Some((v, at)) = rebound(terms, roots) {
+        let name = &terms.var_info(v).name;
+        let reason = format!("`{name}` is bound by two terms");
+        return Err(Invalid { at, reason });
+    }
     let mut replacing = HashSet::new();
     let mut seen = HashSet::new();
     let mut todo: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();

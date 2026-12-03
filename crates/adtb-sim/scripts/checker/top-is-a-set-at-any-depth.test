@@ -6,7 +6,7 @@ schema use running
                                 (from p in posts where p.author == key u select p) }
 schema use running refused Invalid { detail: "`top` needs a determinate order: include the row's key, or a field a key or unique covers" }
   fn f (u: User) -> Set Post = top 3 by p.created_at (from p in posts where p.author == key u select p)
-schema use running refused Invalid { detail: "42:47: expected the operand of `top`, a comprehension starting with `from`, found `xs`" }
+schema use running refused Invalid { detail: "1:47: expected the operand of `top`, a comprehension starting with `from`, found `xs`" }
   fn f (xs: Set Post) -> Set Post = top 3 by 1 (xs)
 schema use running
   fn f () -> Set Post = top 3 by key p (from p in posts select p)

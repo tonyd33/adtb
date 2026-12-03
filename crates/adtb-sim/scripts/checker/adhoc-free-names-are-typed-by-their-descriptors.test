@@ -5,7 +5,5 @@ probe type with u: Key users
 ----
 Set Identity
 
-probe type
+error Invalid { detail: "`u` is a parameter of this text, but the call supplies no value for it" }
   from i in identities where i.user == u select i
-----
-Invalid { detail: "`u` is a parameter of this text, but the call supplies no value for it" }

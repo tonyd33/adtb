@@ -8,9 +8,7 @@ schema use running refused Invalid { detail: "match does not cover `Apple _`" }
 schema use running refused Invalid { detail: "a match on a key matches the referenced row by its constructor; `_` and a binder are not patterns for a key" }
   fn f () -> Set Text = from r in resets select match r.identity | e -> e.email
 schema use running
-probe type
+error Invalid { detail: "a match on a key matches the referenced row by its constructor; `_` and a binder are not patterns for a key" }
   from r in resets select match r.identity | _ -> "x"
-----
-Invalid { detail: "a match on a key matches the referenced row by its constructor; `_` and a binder are not patterns for a key" }
 schema use running
   fn f (r: Reset) -> Key identities.EmailPass = match r.identity | EmailPass e -> key e

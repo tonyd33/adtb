@@ -2,14 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use adtb::Database;
+
 use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Checker, Compiled, check_adhoc, check_schema};
 use adtb_lang::kernel::{Terms, Tm, Var};
+use adtb_lang::norm;
 use adtb_lang::parse::{Options, parse_adhoc, parse_type};
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, FnTypes, build};
 use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
+use adtb_sim::SimRuntime;
 
 use super::Step;
 use super::session::{Differs, text};
@@ -53,10 +57,26 @@ pub(super) fn bodied(probe: &Checked) -> bool {
     matches!(probe, Checked::Type(_) | Checked::Kernel(_))
 }
 
-/// Returns the compiled schema module `files` declare, none when it does not build or check.
-pub(super) fn built(files: Vec<SchemaFile>) -> Option<Compiled> {
+/// Returns the compiled schema `db` holds.
+pub(super) fn held(db: &Database<SimRuntime>) -> Result<Compiled, String> {
+    let committed = db.testing().source().committed();
+    let committed = committed.map_err(|e| format!("the schema is not committed: {e}"))?;
+    check_schema(committed).map_err(|_| "the open database's schema does not check".into())
+}
+
+/// Returns the compiled schema module `files` declare.
+pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
     let files: Vec<(FileId, SchemaFile)> = (0..).map(FileId).zip(files).collect();
-    check_schema(build(&files).ok()?).ok()
+    let built = build(&files).map_err(|_| "the schema does not build")?;
+    check_schema(built).map_err(|_| "the schema does not check".into())
+}
+
+/// Returns why compiled schema `c` does not normalise, if it does not. Normalising validates
+/// each body, each variable bound once among them.
+pub(super) fn sound(c: &Compiled) -> Result<(), String> {
+    norm::program(c)
+        .map(drop)
+        .map_err(|e| format!("the schema does not normalise: {e:?}"))
 }
 
 /// Compare what `probe` prints of schema `c` with the step's rows.
@@ -155,13 +175,21 @@ fn index(c: &Compiled, name: &str) -> Result<Vec<String>, String> {
 /// child written `Tm(I)` for the Ith row below it at one more depth, each variable as its name
 /// and the order of its first occurrence and each relation and function of `s` by its name, then
 /// `: ` and its type, `NonEmpty` in place of `Set` for a nonempty set. Each row starts with `. `
-/// once per depth.
+/// once per depth. A node with children met again is one row `row N`, N the row it was first
+/// printed at, counted from 1 at `t`.
 fn printed(s: &Committed, terms: &Terms, t: Tm, out: &mut Vec<String>) {
     let mut names: BTreeMap<Var, u32> = BTreeMap::new();
+    let mut rows: BTreeMap<Tm, usize> = BTreeMap::new();
+    let base = out.len();
     let mut stack = vec![(t, 0)];
     while let Some((t, depth)) = stack.pop() {
         let kind = terms.kind(t);
         let children = kind.children();
+        if let (Some(row), false) = (rows.get(&t), children.is_empty()) {
+            out.push(format!("{}row {row}", ". ".repeat(depth)));
+            continue;
+        }
+        rows.insert(t, out.len() - base + 1);
         let placed: Vec<Tm> = (0..children.len()).map(|i| Tm(i as u32)).collect();
         let mut vars = Vec::new();
         let kind = kind.with_children(&placed).with_vars(&mut |v| {

@@ -4,11 +4,10 @@ use crate::kernel::Search;
 
 const FS: &str = "fn fs () -> Set Follow = from f in follows where f.src != f.dst select f";
 
-/// Assert that the checked bodies of schema text `extra` bind each variable once, and return them.
+/// Returns the checked bodies of schema text `extra`, which checking and normalising validate to
+/// bind each variable once.
 fn checked_once(extra: &str) -> Compiled {
-    let c = program(extra).unwrap_or_else(|e| panic!("{extra}\nrefused: {e:?}"));
-    assert_one_binding_site("checked", &c.program().terms, &program_roots(c.program()));
-    c
+    program(extra).unwrap_or_else(|e| panic!("{extra}\nrefused: {e:?}"))
 }
 
 /// Returns the normal form of function `name` of `p`.
@@ -44,7 +43,6 @@ fn a_presented_query_binds_its_element_apart_from_its_generator() {
         ),
     ] {
         let (_, a) = adhoc(params, text).unwrap_or_else(|e| panic!("{text}\nrefused: {e:?}"));
-        assert_one_binding_site("checked", &a.terms, &adhoc_roots(&a.items, &a.commands));
         let Kind::Present {
             var, source, keys, ..
         } = a.terms.kind(a.items[0])
@@ -124,10 +122,7 @@ fn a_for_over_a_generator_binds_it_afresh_in_one_root() {
     let text = format!(
         "{FS}\nfn g () -> I64 = count(y for y in fs()) + count(z for z in (from x in fs() select key x))"
     );
-    let c = checked_once(&text);
-    let s = c.committed();
-    let n = crate::norm::program(&c).expect("normalises");
-    assert_one_binding_site("normalised", n.terms(), &[normal_body(s, &n, "g")]);
+    checked_once(&text);
 }
 
 #[test]
@@ -140,14 +135,8 @@ fn a_for_over_a_generator_binds_it_afresh_across_roots() {
     let c = checked_once(&text);
     let s = c.committed();
     let n = crate::norm::program(&c).expect("normalises");
-    for name in ["a", "b"] {
-        assert_one_binding_site("normalised", n.terms(), &[normal_body(s, &n, name)]);
-    }
-    assert_one_binding_site(
-        "normalised",
-        n.terms(),
-        &[normal_body(s, &n, "a"), normal_body(s, &n, "b")],
-    );
+    let roots = ["a", "b"].map(|name| (normal_body(s, &n, name), Vec::new()));
+    assert_eq!(Ok(()), crate::kernel::validate_normal(s, n.terms(), &roots));
 }
 
 #[test]

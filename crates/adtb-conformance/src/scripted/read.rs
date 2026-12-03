@@ -455,7 +455,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
         .map_err(|u| format!("{at}:{}: {}", u.line(), u.message()))?;
     let mut out = Vec::new();
     for b in found {
-        let Some((prefix, head)) = directive(b.head()) else {
+        let Some((prefix, mut head)) = directive(b.head()) else {
             return Err(format!(
                 "{at}:{}: `{}` is not a directive",
                 b.line(),
@@ -504,7 +504,8 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
             return Err(format!("{at}:{}: `{}` takes {needs}", b.line(), b.head()));
         }
         let line = b.line();
-        let body = fixture_body(root, &head, b.body()).map_err(|e| format!("{at}:{line}: {e}"))?;
+        let body =
+            fixture_body(root, &mut head, b.body()).map_err(|e| format!("{at}:{line}: {e}"))?;
         if let Head::Use(name) = &head {
             if uses.contains(name) {
                 return Err(format!(
@@ -543,9 +544,9 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
     Ok(out)
 }
 
-/// Returns the body of a step of `head` written with `body`: a bundle's fixture in its place, or
-/// a schema's fixture before it.
-fn fixture_body(root: &Path, head: &Head, body: &str) -> Result<String, String> {
+/// Returns the body of a step of `head` written with `body`, a bundle's fixture in its place.
+/// A schema's fixture name in `head` becomes the fixture's text.
+fn fixture_body(root: &Path, head: &mut Head, body: &str) -> Result<String, String> {
     let read = |name: &str, extension: &str| {
         let fixture = root.join("fixtures").join(format!("{name}.{extension}"));
         fs::read_to_string(&fixture).map_err(|e| format!("{}: {e}", shown(root, &fixture)))
@@ -562,7 +563,10 @@ fn fixture_body(root: &Path, head: &Head, body: &str) -> Result<String, String> 
         Head::Schema {
             fixture: Some(name),
             ..
-        } => Ok(read(name, "schema")? + body),
+        } => {
+            *name = read(name, "schema")?;
+            Ok(body.to_owned())
+        }
         _ => Ok(body.to_owned()),
     }
 }

@@ -308,6 +308,18 @@ pub(super) fn arguments(db: &Database<SimRuntime>, step: &Step) -> Result<Vec<Va
     Ok(args)
 }
 
+/// Returns `message` with the line of the position it starts with, `LINE:COLUMN: `, counted
+/// `skip` lines later.
+fn shifted(message: &str, skip: usize) -> String {
+    let at = message
+        .split_once(':')
+        .and_then(|(l, rest)| Some((l.parse::<usize>().ok()?, rest)));
+    match at {
+        Some((line, rest)) if line > skip => format!("{}:{rest}", line - skip),
+        _ => message.to_owned(),
+    }
+}
+
 /// Returns whether a step of `head` ends the process before it: an open, or a step that runs
 /// with the database closed.
 fn starts_process(head: &Head) -> bool {
@@ -335,8 +347,6 @@ struct Script {
     positions: BTreeMap<String, String>,
     clock: clock::Clock,
     faults: fault::State,
-    /// The schema the front end built of the last `schema` step's module files.
-    built: Option<Compiled>,
     out: Vec<Differs>,
 }
 
@@ -371,22 +381,46 @@ impl Script {
                 (log, refused.clone(), *stored)
             }
             Head::Reopen { refused } => (self.log.clone(), refused.clone(), false),
-            Head::Schema { refused, .. } => match engine::declared(&first.body) {
-                Ok((log, files)) => {
-                    self.built = checked::built(files);
-                    if refused.is_none() && self.checked_only() {
-                        self.checked();
+            Head::Schema { fixture, refused } => {
+                let fixture = fixture.as_deref().unwrap_or_default();
+                match engine::declared(&format!("{fixture}{}", first.body)) {
+                    Ok((log, files)) => {
+                        let built = checked::built(files);
+                        let sound = built
+                            .as_ref()
+                            .map_err(Clone::clone)
+                            .and_then(checked::sound);
+                        self.out.extend(sound.err().map(|e| Differs::at(&first, e)));
+                        self.faults.schema_file(first.line);
+                        if let (None, true, Ok(c)) = (refused, self.checked_only(), &built) {
+                            self.log = log;
+                            return self.checked(c);
+                        }
+                        (log, refused.clone(), false)
+                    }
+                    Err((module, ms)) => {
+                        let before = |l: &&str| !l.starts_with("module ");
+                        let skip = if first.body.starts_with("module ") {
+                            0
+                        } else {
+                            fixture.lines().skip_while(before).count()
+                        };
+                        let ms: Vec<String> = ms
+                            .into_iter()
+                            .map(|m| {
+                                if module.is_none() {
+                                    shifted(&m, skip)
+                                } else {
+                                    m
+                                }
+                            })
+                            .collect();
+                        let got = format!("Invalid {{ detail: {} }}", text(&ms.join("\n")));
+                        self.refused_as(&first, refused.as_ref(), got);
                         return;
                     }
-                    self.faults.schema_file(first.line);
-                    (log, refused.clone(), false)
                 }
-                Err((_, ms)) => {
-                    let got = format!("Invalid {{ detail: {} }}", text(&ms.join("\n")));
-                    self.refused_as(&first, refused.as_ref(), got);
-                    return;
-                }
-            },
+            }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
             | Head::Knob(..)
@@ -492,27 +526,18 @@ impl Script {
             .all(|s| matches!(s.head, Head::ProbeChecked(_)))
     }
 
-    /// Run each `probe type` and `probe kernel` step up to the next open, opening no database.
-    fn checked(&mut self) {
+    /// Run each `probe type` and `probe kernel` step up to the next open against schema `c`,
+    /// opening no database.
+    fn checked(&mut self, c: &Compiled) {
         while let Some(step) = self.steps.get(self.next).cloned() {
             let Head::ProbeChecked(probe) = &step.head else {
                 break;
             };
             self.next += 1;
             let compared = self.resolved(step.clone());
-            let compared = compared.and_then(|s| self.compare(&s, probe));
+            let compared = compared.and_then(|s| checked::compare(c, &s, probe));
             self.out.extend(compared.err());
         }
-    }
-
-    /// Compare what `probe` prints of the schema of the last `schema` step with `step`'s rows.
-    fn compare(&self, step: &Step, probe: &checked::Checked) -> Result<(), Differs> {
-        let message = "no `schema` step before it built a schema";
-        let c = self
-            .built
-            .as_ref()
-            .ok_or_else(|| Differs::at(step, message))?;
-        checked::compare(c, step, probe)
     }
 
     /// Compare the refusal `got` of the open `step` states with `want`.
@@ -718,7 +743,9 @@ impl Script {
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
             Head::ProbeChecks(name) => plan::checks(db, step, name),
-            Head::ProbeChecked(probe) => self.compare(step, probe),
+            Head::ProbeChecked(probe) => checked::held(db)
+                .map_err(|e| Differs::at(step, e))
+                .and_then(|c| checked::compare(&c, step, probe)),
             Head::ProbeLocks(name) => {
                 let txn = txns
                     .get(name)
@@ -869,7 +896,6 @@ fn run_steps(root: &Path, path: &Path, steps: Vec<Step>, clock: clock::Clock) ->
         positions: BTreeMap::new(),
         clock,
         faults: fault::State::new(FILE),
-        built: None,
         out: Vec::new(),
     };
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
