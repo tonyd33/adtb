@@ -31,7 +31,7 @@ pub(super) struct Run<'a> {
     /// resolves, by the operator.
     late: Vec<(usize, Late)>,
     /// Whether the log does not yet hold the migration.
-    accepting: bool,
+    new_text: bool,
     /// Whether the run applies the migration's own operators, whose copies of its text are
     /// named; false for the operators of an inverse.
     copying: bool,
@@ -111,7 +111,7 @@ impl<'a> Run<'a> {
             span: Span { start: 0, end: 0 },
             wrote: Wrote::default(),
             late: Vec::new(),
-            accepting: false,
+            new_text: false,
             copying: true,
             noted: Names::default(),
         }
@@ -147,16 +147,16 @@ impl<'a> Run<'a> {
         std::mem::take(&mut self.noted)
     }
 
-    /// Returns the run, applying text the log does not yet hold when `accepting`.
-    pub(super) fn accepting(self, accepting: bool) -> Run<'a> {
-        Run { accepting, ..self }
+    /// Returns the run, applying text the log does not yet hold when `new_text`.
+    pub(super) fn new_text(self, new_text: bool) -> Run<'a> {
+        Run { new_text, ..self }
     }
 
     /// Returns whether the run applies text the log does not yet hold, and so whether a refusal
     /// for new text applies. False under a replay of the log and for the operators of a logged
     /// migration an inverse applies again.
     pub(super) fn is_new_text(&self) -> bool {
-        self.accepting
+        self.new_text
     }
 
     /// Note that the operator being applied wrote `late`. Returns the empty text its canonical

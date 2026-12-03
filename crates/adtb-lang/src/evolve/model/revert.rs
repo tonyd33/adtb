@@ -538,7 +538,7 @@ impl Model {
                 ));
             }
         };
-        let mut sub = Run::new(&m, &full).accepting(run.is_new_text()).nested();
+        let mut sub = Run::new(&m, &full).new_text(run.is_new_text()).nested();
         let n = m.operators.len();
         for (k, op) in m.operators.iter().enumerate() {
             sub.begin(k, op.span);

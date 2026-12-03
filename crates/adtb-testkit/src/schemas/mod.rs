@@ -8,7 +8,7 @@ mod migrate;
 
 use adtb_lang::schema::canonical_unique_name;
 use draw::Draw;
-pub use migrate::{Kind, Migration, Op, ROLE, Reach, Rows};
+pub use migrate::{Kind, Migration, Op, ROLE, Reach, Rows, Stated, stated};
 
 use crate::Rng;
 
@@ -30,11 +30,6 @@ const SET: &str = "Pair";
 /// Whether a migration drops an index over constructors listing them in the reverse of the
 /// order its clause writes them.
 const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
-
-/// Whether a merge's product field references its relation by a selection naming the merged
-/// constructors. The checker refuses the merge: without `by` for a field with no counterpart,
-/// with `by` for a source no longer a constructor.
-const SEARCH_WIDER_SELECTION: bool = false;
 
 /// Whether a `remove constructor` narrows a check over the constructor and another. A revert of
 /// the remove leaves the check narrowed.

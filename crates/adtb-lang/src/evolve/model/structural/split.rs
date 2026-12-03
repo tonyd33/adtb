@@ -97,17 +97,12 @@ impl Model {
         whole: bool,
     ) -> Res<Routing> {
         let mut probe = self.clone();
-        probe.reselect_products(run, t, sources, made)?;
+        let mode = Mode::structural("the routing", false);
+        probe.reselect_products(run, t, sources, made, mode)?;
         if let TypeBody::Ctors(cs) = &mut probe.types.get_mut(&t).expect("the type").body {
             cs.extend(made);
         }
-        let mut edits = probe.reselect(
-            built,
-            t,
-            sources,
-            made,
-            Mode::structural("the routing", false),
-        )?;
+        let mut edits = probe.reselect(built, t, sources, made, mode)?;
         edits.extend(probe.reselect_rows(built, t, (sources, made), "the routing", whole)?);
         edits.extend(probe.arm_writes(run, built, t, (sources, &[]), given)?.0);
         probe.edit_decls(edits)?;
@@ -204,7 +199,7 @@ impl Model {
     }
 
     /// Put the products `made` in place of the constructors `sources` of type `t` in the
-    /// reference types of the products' own fields.
+    /// reference types of the products' own fields, as `mode` reselects.
     ///
     /// Preconditions:
     /// - `made` are constructors of `t` that its body does not yet list.
@@ -214,6 +209,7 @@ impl Model {
         t: u64,
         sources: &[u64],
         made: &[u64],
+        mode: Mode,
     ) -> Res<()> {
         let mut probe = self.clone();
         if let TypeBody::Ctors(cs) = &mut probe.types.get_mut(&t).expect("the type").body {
@@ -234,7 +230,7 @@ impl Model {
         if !names_source {
             return Ok(());
         }
-        let edits = probe.reselect(&pre, t, sources, made, Mode::structural("the split", false))?;
+        let edits = probe.reselect(&pre, t, sources, made, mode)?;
         probe.edit_decls(edits)?;
         for &p in made {
             for f in self.ctors[&p].fields.clone().unwrap_or_default() {

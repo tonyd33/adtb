@@ -75,6 +75,9 @@ pub enum DenialIdx {
 /// Constructor indices into a type's declaration order, sorted and distinct.
 pub type CtorSet = Vec<u32>;
 
+/// Whether two key selections of a relation are alike, `None` to compare them as written.
+pub(crate) type KeysAlike<'a> = dyn Fn(&RelRef, (&KeyCtors, &KeyCtors)) -> Option<bool> + 'a;
+
 /// The constructors a row check's declaration selects. A selection of every constructor ranges
 /// over the same rows and reads the same fields as none; the two differ only in the declaration's
 /// text.
@@ -771,22 +774,28 @@ impl Ty {
     /// Returns whether `self` and `other` are equal when a late key selection counts as every
     /// constructor.
     pub fn alike(&self, other: &Ty) -> bool {
-        let all =
-            |a: &[Ty], b: &[Ty]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.alike(y));
+        self.alike_keyed(other, &|_, _| None)
+    }
+
+    /// Returns whether `self` and `other` are alike as [`Ty::alike`] states, except that two key
+    /// selections of one relation are alike as `keys` returns where it returns `Some`.
+    pub(crate) fn alike_keyed(&self, other: &Ty, keys: &KeysAlike<'_>) -> bool {
+        let eq = |x: &Ty, y: &Ty| x.alike_keyed(y, keys);
+        let all = |a: &[Ty], b: &[Ty]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| eq(x, y));
         let fields = |a: &[(String, Ty)], b: &[(String, Ty)]| {
-            a.len() == b.len() && a.iter().zip(b).all(|((m, x), (n, y))| m == n && x.alike(y))
+            a.len() == b.len() && a.iter().zip(b).all(|((m, x), (n, y))| m == n && eq(x, y))
         };
         match (self, other) {
             (Ty::Key { rel: r1, ctors: c1 }, Ty::Key { rel: r2, ctors: c2 }) => {
                 r1 == r2
-                    && match (c1, c2) {
+                    && keys(r1, (c1, c2)).unwrap_or(match (c1, c2) {
                         (KeyCtors::Only(a), KeyCtors::Only(b)) => a == b,
                         (KeyCtors::All | KeyCtors::Late(_), KeyCtors::All | KeyCtors::Late(_)) => {
                             true
                         }
                         (KeyCtors::Only(_), KeyCtors::All | KeyCtors::Late(_))
                         | (KeyCtors::All | KeyCtors::Late(_), KeyCtors::Only(_)) => false,
-                    }
+                    })
             }
             (
                 Ty::Data {
@@ -802,9 +811,9 @@ impl Ty {
             ) => d1 == d2 && c1 == c2 && all(a1, a2),
             (Ty::Set(x), Ty::Set(y))
             | (Ty::NonEmpty(x), Ty::NonEmpty(y))
-            | (Ty::Tag(x), Ty::Tag(y)) => x.alike(y),
+            | (Ty::Tag(x), Ty::Tag(y)) => eq(x, y),
             (Ty::Group(k1, t1), Ty::Group(k2, t2)) | (Ty::Fn(k1, t1), Ty::Fn(k2, t2)) => {
-                k1.alike(k2) && t1.alike(t2)
+                eq(k1, k2) && eq(t1, t2)
             }
             (Ty::Record(x), Ty::Record(y)) => fields(x, y),
             (Ty::Sum { ctors: x, sel: s1 }, Ty::Sum { ctors: y, sel: s2 }) => {

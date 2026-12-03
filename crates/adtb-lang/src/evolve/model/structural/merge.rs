@@ -5,6 +5,7 @@ use super::{ctor_in, def_in};
 use crate::ast::{self, CtorSel};
 use crate::evolve::carry::Structural;
 use crate::evolve::model::op::{Fail, Res, broken, refuse_at};
+use crate::evolve::model::reselect::Mode;
 use crate::evolve::model::run::Run;
 use crate::evolve::model::*;
 use crate::evolve::{Merged, RowMap};
@@ -134,7 +135,9 @@ impl Model {
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
         self.paths_image(t, &sources, "the merge")?;
-        let (probed, mfields) = self.probed(run, t, into)?;
+        let c = self.new_ctor(run, t, &m, into.record.as_deref());
+        self.reselect_products(run, t, &sources, &[c], Mode::structural("the merge", true))?;
+        let (probed, mfields) = self.probed(run, t, c)?;
         let disc = named_disc(probed.schema(), &mfields, into, &names);
         let disc = match arms {
             Some(_) if derived => None,
@@ -143,7 +146,6 @@ impl Model {
         if let (Some(a), Some((d, _))) = (arms, &disc) {
             own_names(a, d)?;
         }
-        let c = self.new_ctor(run, t, &m, into.record.as_deref());
         let tags = match (&disc, arms) {
             (Some((d, tags)), _) => {
                 let d = self.field_of(t, Some(c), d);
@@ -159,8 +161,8 @@ impl Model {
         let image = match arms {
             Some(a) => self.routed_image((Structural::Merge, t), (&sources, &[c]), &named, a, tags),
             None => {
-                let td = schema.ty(def);
-                self.by_name_image((t, td), (&sources, c), &named, &mfields, tags)?
+                let ps = probed.schema();
+                self.by_name_image((t, ps), (&sources, c), &named, &mfields, tags)?
             }
         };
         let map = match (arms, &disc) {

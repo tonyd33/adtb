@@ -197,18 +197,17 @@ impl Source {
     }
 
     /// Apply migration `m` as [`Source::migrate_keeping`] does, refusing as [`Source::accept`]
-    /// does when `accepting`, naming its text when `naming`. Returns the source it leaves,
+    /// does when `new_text`, naming its text when `naming`. Returns the source it leaves,
     /// checked, and the migration as the model applied it.
     pub(super) fn migrating(
         &self,
         m: &MigrationFile,
         text: &str,
         kept: &[Kept],
-        accepting: bool,
+        new_text: bool,
         naming: bool,
     ) -> Result<(Source, Compiled<Schema>, model::Migrated), Failed> {
-        let got =
-            model::migrated(self, m, text, kept, accepting, naming).map_err(Failed::Broken)?;
+        let got = model::migrated(self, m, text, kept, new_text, naming).map_err(Failed::Broken)?;
         let refusals = got.refusals(m);
         let mut next = got.source();
         next.settled();

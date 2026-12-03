@@ -7,7 +7,8 @@
 //! after it, after a line `then`, or `refused` when it is refused. The last operator of kind
 //! KIND reaches the shape, else the first. OUTCOME is `refused`, or `commits` and the
 //! constructors of the relation it keeps, each its name and fields, `k` of the second sum, `q`
-//! an optional reference to the relation and any other `I64`, then after `; ` a `check` or
+//! an optional reference to the relation, `q.I.J` one selecting the constructors of indexes I
+//! and J, and any other `I64`, then after `; ` a `check` or
 //! `unique` over a field of constructors by index. Texts write `{t}` for the relation's type,
 //! `{r}` for the relation, `{k}` for the second sum, `{c}` for a check, `{g}` for a function,
 //! `{v}` for the migration's version and `{w}` for the version two after it. An operator
@@ -110,6 +111,21 @@ fn shapes() -> &'static [Drawn] {
     })
 }
 
+/// A way to draw a shape: the shape, its kind, whether it commits, its operators and each
+/// migration after it with whether it is refused.
+pub type Stated = (
+    Reach,
+    Kind,
+    bool,
+    &'static [String],
+    &'static [(String, bool)],
+);
+
+/// Returns each way to draw a shape `shapes.txt` states, in its order.
+pub fn stated() -> impl Iterator<Item = Stated> {
+    (shapes().iter()).map(|d| (d.reach, d.kind, d.kept.is_some(), &d.ops[..], &d.then[..]))
+}
+
 impl Reach {
     /// Returns the kinds a shape of [`Reach::STRUCTURAL`] is drawn as.
     pub fn kinds(self) -> Vec<Kind> {
@@ -196,12 +212,20 @@ impl Model {
         }
         let (ctors, clause) = kept.split_once("; ").unwrap_or((kept, ""));
         let i = self.s.rels.len();
-        let field = |f: &str| match f {
-            "k" => Field::new(f, Ty::Tag(k.clone(), sum.clone())),
-            "q" => Field {
-                action: Action::Clear,
-                ..Field::new(f, Ty::OptRef(i, Scope::All))
-            },
+        let field = |f: &str| match f.split('.').collect::<Vec<_>>().as_slice() {
+            ["k"] => Field::new(f, Ty::Tag(k.clone(), sum.clone())),
+            ["q", at @ ..] => {
+                let at = at.iter().map(|c| c.parse().expect("a constructor index"));
+                let scope = if at.len() == 0 {
+                    Scope::All
+                } else {
+                    Scope::Ctors(at.collect())
+                };
+                Field {
+                    action: Action::Clear,
+                    ..Field::new("q", Ty::OptRef(i, scope))
+                }
+            }
             _ => Field::new(f, Ty::Int),
         };
         let ctors: Vec<Ctor> = ctors

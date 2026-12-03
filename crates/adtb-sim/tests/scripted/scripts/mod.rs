@@ -46,7 +46,7 @@ fn run(dir: &Path) {
 fn parts(area: &str) -> usize {
     match area {
         "bundles" => 5,
-        "oplog" => 4,
+        "oplog" => 6,
         "catalog" | "registration" | "roles" => 2,
         _ => 1,
     }
@@ -86,6 +86,16 @@ fn oplog_2() {
 #[test]
 fn oplog_3() {
     run_part("oplog", 3);
+}
+
+#[test]
+fn oplog_4() {
+    run_part("oplog", 4);
+}
+
+#[test]
+fn oplog_5() {
+    run_part("oplog", 5);
 }
 
 #[test]

@@ -253,7 +253,7 @@ impl Migrated {
 impl Model {
     /// Apply migration `m`, whose text is `text`, numbered one past the model's version, putting
     /// back after each operator every constraint and check of `kept` it drops, with its catalog
-    /// id, and with a `revert` refusing a fill no inverse takes when `accepting`; naming its text
+    /// id, and with a `revert` refusing a fill no inverse takes when `new_text`; naming its text
     /// when `naming`.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(in crate::evolve) fn migrate_keeping(
@@ -261,11 +261,11 @@ impl Model {
         m: &MigrationFile,
         text: &str,
         kept: &[Kept],
-        accepting: bool,
+        new_text: bool,
         naming: bool,
     ) -> Result<Migrated, String> {
         let module = m.module.text.as_str();
-        let mut run = Run::new(m, text).accepting(accepting);
+        let mut run = Run::new(m, text).new_text(new_text);
         let mut model = self.clone();
         model.new_memo();
         model.version += 1;
@@ -648,8 +648,7 @@ impl Model {
 
     /// Resolve operator `op` and apply it. Returns it resolved.
     ///
-    /// A refusal a stored migration may not have met applies only where `run.is_new_text()`
-    /// holds: every open replays the log through here.
+    /// Apply a refusal for new text only where `run.is_new_text()` holds.
     pub(super) fn operator(&mut self, run: &mut Run, op: &OperatorKind) -> Res<(ResolvedOp, Maps)> {
         self.operator_as(run, op).map(|(_, r, m)| (r, m))
     }

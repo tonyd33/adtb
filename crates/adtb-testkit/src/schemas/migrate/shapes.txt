@@ -223,26 +223,44 @@ split constructor {t}.S into G { sub: I64 } | F { sub: I64 }
     | S { p: G, sub } -> G { sub: sub + 1 }
     | S { p: F, sub } -> F { sub: sub }
 
-shape WiderSelection Merge commits M k q | C y
+shape WiderSelection Merge commits M k q.0.1 | C y | D z
 add type {k} = A | B
-add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
 add relation {r} : {t} key id generate sequence
 merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(A | B | C)) on delete clear }
 
-shape WiderSelection Merge commits M k q | C y
+shape WiderSelection Merge commits M k q.0.1 | C y | D z
 add type {k} = A | B
-add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
 add relation {r} : {t} key id generate sequence
 merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(M | C)) on delete clear }
 
-shape WiderSelection Merge commits M k q | C y
+shape WiderSelection Merge commits M k q.0.1 | C y | D z
 add type {k} = A | B
-add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
 add relation {r} : {t} key id generate sequence
 merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}.(A | B | C)) on delete clear }
   by match
     | A a -> M { k: A, q: a.q }
     | B b -> M { k: B, q: b.q }
+
+shape WiderSelection Merge commits M k q | C y | D z
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C | D)) on delete clear } | B { q: Option (Key {r}) on delete clear } | C { y: I64 } | D { z: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}) on delete clear }
+
+shape WiderSelection Nest commits N k | C q.0.1 | D z
+add type {k} = A { x: I64 } | B { x: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { q: Option (Key {r}.(A | B | C)) on delete clear } | D { z: I64 }
+add relation {r} : {t} key id generate sequence
+nest constructor {t}.(A | B) into N { k: {k} }
+
+shape WiderSelection Merge refused
+add type {k} = A | B
+add type {t} { id: Key {r}, n: I64 } = A { q: Option (Key {r}.(A | B | C)) on delete clear } | B { q: Option (Key {r}.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
+add relation {r} : {t} key id generate sequence
+merge constructor {t}.(A | B) into M { k: {k}, q: Option (Key {r}) on delete clear }
 
 shape UnnestRevertChecked Unnest commits
 add type {k} = B { x: I64 } | C { y: I64 }

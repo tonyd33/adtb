@@ -1,0 +1,131 @@
+# A reference type naming a set that holds every merged or nested constructor and others names
+# the product in their place, in a merge's own product fields as elsewhere, and a merge without
+# `by` matches a field's type after that replacement, so a field selecting every constructor
+# matches none selecting fewer. A set naming some but not all of them is refused, and a revert
+# restores the set as written.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B | C)) on delete clear } | B { u: Option (Key ts.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation ts : T key id generate sequence
+  add type O = { id: Key os, w: Key ts.(A | B | C) }
+  add relation os : O key id generate sequence
+
+run
+  insert ts.C { n: 1 }
+  insert ts from (from x in ts.C select A { u: Some { value: key x } })
+  insert ts from (from x in ts.A select B { u: Some { value: key x } })
+  insert ts.D { z: 1 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | C)) on delete clear }", detail: "the merge is refused: type `T` selects `ts.(A | C)`, some but not all of its constructors" } } }
+  module app
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | C)) on delete clear }
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B | C)) on delete clear }
+
+query rowsort
+  from x in ts.M select { id: x.id, k: x.k, u: x.u }
+----
+{ id: ts.key(2), k: A, u: Some { value: ts.key(1) } }
+{ id: ts.key(3), k: B, u: Some { value: ts.key(2) } }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "w") select f.field_type
+----
+"Key ts.(M | C)"
+"Option (Key ts.(M | C))"
+
+error Invalid { detail: "expected Key ts.(M | C), found Key ts.D" }
+  insert ts from (from x in ts.D select M { k: A, u: Some { value: key x } })
+
+run
+  insert ts from (from x in ts.M where x.k == B select M { k: A, u: Some { value: key x } })
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "w") select f.field_type
+----
+"Key ts.(A | B | C)"
+"Option (Key ts.(A | B | C))"
+
+query
+  count(x for x in ts.A)
+----
+2
+
+query
+  count(x for x in ts.B)
+----
+1
+
+migrate
+  module app
+  add type T2 { id: Key t2s } = A { u: Option (Key t2s.(A | B | C)) on delete clear } | B { u: Option (Key t2s.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation t2s : T2 key id generate sequence
+  merge constructor T2.(A | B) into M { k: K, u: Option (Key t2s.(A | B | C)) on delete clear }
+    by match
+      | A a -> M { k: A, u: a.u }
+      | B b -> M { k: B, u: b.u }
+  add type T3 { id: Key t3s } = A { u: Option (Key t3s.(A | B | C)) on delete clear } | B { u: Option (Key t3s.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation t3s : T3 key id generate sequence
+  merge constructor T3.(A | B) into M { k: K, u: Option (Key t3s.(M | C)) on delete clear }
+  add type T6 { id: Key t6s } = A { u: Option (Key t6s.(A | B | C)) on delete clear } | B { u: Option (Key t6s) on delete clear } | C { n: I64 }
+  add relation t6s : T6 key id generate sequence
+  merge constructor T6.(A | B) into M { k: K, u: Option (Key t6s) on delete clear }
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "merge constructor T7.(A | B) into M { k: K, u: Option (Key t7s) on delete clear }", detail: "field `A.u` has no counterpart in `M`" } } }
+  module app
+  add type T7 { id: Key t7s } = A { u: Option (Key t7s.(A | B | C)) on delete clear } | B { u: Option (Key t7s.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation t7s : T7 key id generate sequence
+  merge constructor T7.(A | B) into M { k: K, u: Option (Key t7s) on delete clear }
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "nest constructor T5.(A | B) into N { inner: V }", detail: "the nest is refused: type `T5` selects `t5s.(A | C)`, some but not all of its constructors" } } }
+  module app
+  add type V = A { x: I64 } | B { x: I64 }
+  add type T5 { id: Key t5s } = A { x: I64 } | B { x: I64 } | C { u: Option (Key t5s.(A | C)) on delete clear }
+  add relation t5s : T5 key id generate sequence
+  nest constructor T5.(A | B) into N { inner: V }
+
+migrate
+  module app
+  add type V = A { x: I64 } | B { x: I64 }
+  add type T4 { id: Key t4s } = A { x: I64 } | B { x: I64 } | C { u: Option (Key t4s.(A | B | C)) on delete clear } | D { z: I64 }
+  add relation t4s : T4 key id generate sequence
+  add type O4 = { id: Key o4s, v: Key t4s.(A | B), w: Key t4s.(B | A | D) }
+  add relation o4s : O4 key id generate sequence
+  nest constructor T4.(A | B) into N { inner: V }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v" or f.name == "w") select f.field_type
+----
+"Key t4s.(N | D)"
+"Key t4s.N"
+"Key ts.(A | B | C)"
+"Option (Key t2s.(M | C))"
+"Option (Key t3s.(M | C))"
+"Option (Key t4s.(N | C))"
+"Option (Key t6s)"
+"Option (Key ts.(A | B | C))"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v" or f.name == "w") select f.field_type
+----
+"Key t4s.(N | D)"
+"Key t4s.N"
+"Key ts.(A | B | C)"
+"Option (Key t2s.(M | C))"
+"Option (Key t3s.(M | C))"
+"Option (Key t4s.(N | C))"
+"Option (Key t6s)"
+"Option (Key ts.(A | B | C))"

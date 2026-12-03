@@ -3,8 +3,8 @@
 # commits or is refused only as new text, with the migrations after it that commit, each over a
 # relation of its own, and a revert with a fill no inverse takes. A split carrying a check that
 # reads a field its routing computes, and that revert, are refused as new text. Every open
-# replays the log, and each check keeps the text its migration left. The shapes, by the number
-# in their names:
+# replays the log, each check keeps the text its migration left and each reference the type its
+# migration gave it. The shapes, by the number in their names:
 # 1 MergeBy as Merge, 2 MergeByConstant as Merge, 3 SplitGuarded as Split, 4 SplitIfRouted as Split,
 # 5 MergeCheckWhole as Merge, 6 NestUnnestUnique as Unnest, 7 RevertAfterProductRename as Unnest,
 # 8 UnnestHeaderCheck as Unnest, 9 ReadsUnjudged as Split, 10 RenameAfterCarry as Merge,
@@ -12,7 +12,8 @@
 # 14 SplitCheckComputed as Split, 15 SplitCheckFnComputed as Split,
 # 16 UnnestRevertChecked as Unnest, 17 EveryCtorCheck as Split, 18 EveryCtorCheck as Split,
 # 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
-# 22 SplitFixedNested as Split.
+# 22 SplitFixedNested as Split, 23 WiderSelection as Merge, 24 WiderSelection as Merge,
+# 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest.
 seed 1
 
 migrate stored
@@ -245,6 +246,34 @@ migrate stored
       | C { x, u: L } -> G { x: x }
   module app
   revert 0035
+  module app
+  add type K23 = A | B
+  add type T23 { id: Key r23, n: I64 } = A { q: Option (Key r23.(A | B | C)) on delete clear } | B { q: Option (Key r23.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
+  add relation r23 : T23 key id generate sequence
+  merge constructor T23.(A | B) into M { k: K23, q: Option (Key r23.(A | B | C)) on delete clear }
+  module app
+  add type K24 = A | B
+  add type T24 { id: Key r24, n: I64 } = A { q: Option (Key r24.(A | B | C)) on delete clear } | B { q: Option (Key r24.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
+  add relation r24 : T24 key id generate sequence
+  merge constructor T24.(A | B) into M { k: K24, q: Option (Key r24.(M | C)) on delete clear }
+  module app
+  add type K25 = A | B
+  add type T25 { id: Key r25, n: I64 } = A { q: Option (Key r25.(A | B | C)) on delete clear } | B { q: Option (Key r25.(A | B | C)) on delete clear } | C { y: I64 } | D { z: I64 }
+  add relation r25 : T25 key id generate sequence
+  merge constructor T25.(A | B) into M { k: K25, q: Option (Key r25.(A | B | C)) on delete clear }
+    by match
+      | A a -> M { k: A, q: a.q }
+      | B b -> M { k: B, q: b.q }
+  module app
+  add type K26 = A | B
+  add type T26 { id: Key r26, n: I64 } = A { q: Option (Key r26.(A | B | C | D)) on delete clear } | B { q: Option (Key r26) on delete clear } | C { y: I64 } | D { z: I64 }
+  add relation r26 : T26 key id generate sequence
+  merge constructor T26.(A | B) into M { k: K26, q: Option (Key r26) on delete clear }
+  module app
+  add type K27 = A { x: I64 } | B { x: I64 }
+  add type T27 { id: Key r27, n: I64 } = A { x: I64 } | B { x: I64 } | C { q: Option (Key r27.(A | B | C)) on delete clear } | D { z: I64 }
+  add relation r27 : T27 key id generate sequence
+  nest constructor T27.(A | B) into N { k: K27 }
 
 query rowsort
   from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
@@ -259,6 +288,15 @@ query rowsort
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
 "check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
+
+query rowsort
+  from f in catalog::fields where f.name == "q" and f.dropped == None select f.field_type
+----
+"Option (Key r23.(M | C))"
+"Option (Key r24.(M | C))"
+"Option (Key r25.(M | C))"
+"Option (Key r26)"
+"Option (Key r27.(N | C))"
 
 reopen
 
@@ -275,3 +313,12 @@ query rowsort
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
 "check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
+
+query rowsort
+  from f in catalog::fields where f.name == "q" and f.dropped == None select f.field_type
+----
+"Option (Key r23.(M | C))"
+"Option (Key r24.(M | C))"
+"Option (Key r25.(M | C))"
+"Option (Key r26)"
+"Option (Key r27.(N | C))"

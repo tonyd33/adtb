@@ -1,0 +1,30 @@
+# A stored log whose migration merges a constructor `B` of one type and then splits a constructor
+# `B` of another, whose product field selects `B`, opens and reopens with the split's products in
+# that selection.
+seed 1
+
+migrate stored
+  module app
+  add module app
+  add type K = B | X
+  add type V { id: Key vs } = B { n: I64 } | X { n: I64 }
+  add relation vs : V key id generate sequence
+  add type T { id: Key ts } = A { n: I64 } | B { u: Option (Key ts.(B | C)) on delete clear, b: Bool } | C { k: Text }
+  add relation ts : T key id generate sequence
+  module app
+  merge constructor V.(B | X) into M { k: K, n: I64 }
+  split constructor T.B into E { u: Option (Key ts.(B | C)) on delete clear, b: Bool }
+    by match
+      | B c -> E { u: c.u, b: c.b }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.(E | C))"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.(E | C))"

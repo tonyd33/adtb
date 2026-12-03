@@ -847,10 +847,15 @@ rows it covered, or the merge is refused naming it:
   selection names some but not all of them are refused.
 
 Every named set containing all merged constructors contains the new
-one; a named set containing some but not all of them is refused, and
-so is a reference type naming such a set. A reference type naming
-exactly the merged set (`Key identities.(Google | Apple)`) is retyped
-to `Key identities.Social`. Grants follow §6.5. A merge is refused
+one in their place, and a reference type naming a set that holds every
+merged constructor names the new one in their place, in the new
+constructor's own fields as elsewhere: `Key identities.(Google |
+Apple)` is retyped to `Key identities.Social`, and `Key
+identities.(EmailPass | Google | Apple)` to `Key
+identities.(EmailPass | Social)`. A merge without `by` matches a
+field's type after this replacement. A named set or reference type
+naming some but not all of the merged constructors is refused. Grants
+follow §6.5. A merge is refused
 while a stored value of `Tag Identity` names a merged constructor.
 
 A merge is exact when its `by match` is invertible by the condition of
@@ -905,8 +910,9 @@ Matches over the outer type change shape and are rechecked: a nest
 takes `arm` clauses as a merge does (§4.7), one for every schema
 function, computed field and match-scoped constraint whose match names
 the nested constructors, and is refused at the recheck without them. A
-reference type naming a set that contains some but not all nested
-constructors is refused. A nest is refused while a stored value of
+reference type naming a set that holds every nested constructor names
+the new constructor in their place, as a merge does; one naming some
+but not all of them is refused. A nest is refused while a stored value of
 `Tag Identity` names a nested constructor.
 
 `unnest constructor Identity.Social` is the inverse: the value-level

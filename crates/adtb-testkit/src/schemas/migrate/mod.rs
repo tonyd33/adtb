@@ -17,6 +17,7 @@ mod structural;
 
 use rows::Effect;
 pub use rows::Rows;
+pub use shapes::{Stated, stated};
 
 /// The role every drawn grant names; the database must hold it.
 pub const ROLE: &str = "support";
@@ -273,7 +274,8 @@ pub enum Reach {
     /// A broken split computing a product field of the name of a source field a check reads
     /// through a function it calls.
     SplitCheckFnComputed,
-    /// A merge whose product field references the relation by a selection naming the sources.
+    /// A merge or nest of the constructors a reference selects beside another, a merge's
+    /// product field among those references.
     WiderSelection,
     /// A check over a nesting constructor, then an unnest of it and a revert of the unnest.
     UnnestRevertChecked,
@@ -353,7 +355,6 @@ impl Reach {
     /// Returns whether a migration may be drawn in the shape: no switch holds it off.
     pub fn drawn(self) -> bool {
         match self {
-            Reach::WiderSelection => super::SEARCH_WIDER_SELECTION,
             Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,
             _ => true,
         }

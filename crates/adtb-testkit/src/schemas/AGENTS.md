@@ -29,7 +29,9 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   apply and check through `Source::migrate`, as an open replays a log holding it, keeping the
   predicate the operator adding the check writes. A shape that commits or that `REPLAYED`
   lists also goes, as drawn, in
-  `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`.
+  `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`,
+  numbered in its header; `the_stored_log_script_holds_each_shape_that_commits_or_replays` fails
+  on a shape it misses and on a number naming no shape.
   It prints each shape a switch holds off as skipped. Under deep the engine search draws those
   of them its `STRUCTURAL` lists, in four slots after each case's others.
 - A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,

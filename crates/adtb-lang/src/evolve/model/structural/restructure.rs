@@ -79,8 +79,9 @@ impl Model {
         let whole = matches!(op, Structural::Merge | Structural::Nest);
         let stages = self.restated(built, t, sources, whole)?;
         self.defaults_image(built, image, op.the())?;
+        let mode = Mode::structural(op.the(), whole);
         if op == Structural::Split {
-            self.reselect_products(run, t, sources, products)?;
+            self.reselect_products(run, t, sources, products, mode)?;
         }
         let plan = self.carry_plan(run, built, op, t, (sources, products));
         let mut edits = self.carried_checks(run, built, image)?;
@@ -97,7 +98,6 @@ impl Model {
         if let Some(rows) = rows {
             edits.extend(rows?);
         }
-        let mode = Mode::structural(op.the(), whole);
         edits.extend(self.reselect(built, t, sources, products, mode)?);
         let routing = match r.routing {
             Some(a) => {

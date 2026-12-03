@@ -1,0 +1,66 @@
+# A reference selection naming a constructor a split or merge of the same migration replaces names
+# the products of that constructor's own type, whatever constructors of other types the
+# migration replaces under the same name, and every open replays the log so.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B | C)) on delete clear } | B { u: Option (Key ts.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us } = A { u: Option (Key us.(A | B | C)) on delete clear } | B { u: Option (Key us.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation us : U key id generate sequence
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B | C)) on delete clear }
+  merge constructor U.(A | B) into M { k: K, u: Option (Key us.(A | B | C)) on delete clear }
+
+migrate
+  module app
+  add type KV = B | X
+  add type V { id: Key vs } = B { n: I64 } | X { n: I64 }
+  add relation vs : V key id generate sequence
+  add type S { id: Key ss } = A { n: I64 } | B { u: Option (Key ss.(B | C)) on delete clear, b: Bool } | C { k: Text }
+  add relation ss : S key id generate sequence
+
+migrate
+  module app
+  merge constructor V.(B | X) into M { k: KV, n: I64 }
+  split constructor S.B into E { u: Option (Key ss.(B | C)) on delete clear, b: Bool }
+    by match
+      | B c -> E { u: c.u, b: c.b }
+
+migrate
+  module app
+  add type W { id: Key ws } = A { n: I64 } | B { u: Option (Key ws.(B | C)) on delete clear, b: Bool } | C { k: Text }
+  add relation ws : W key id generate sequence
+  add type Y { id: Key ys } = A { n: I64 } | B { u: Option (Key ys.(B | C)) on delete clear, b: Bool } | C { k: Text }
+  add relation ys : Y key id generate sequence
+
+migrate
+  module app
+  split constructor W.B into E { u: Option (Key ws.(B | C)) on delete clear, b: Bool }
+    by match
+      | B c -> E { u: c.u, b: c.b }
+  split constructor Y.B into F { u: Option (Key ys.(B | C)) on delete clear, b: Bool }
+    by match
+      | B c -> F { u: c.u, b: c.b }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ss.(E | C))"
+"Option (Key ts.(M | C))"
+"Option (Key us.(M | C))"
+"Option (Key ws.(E | C))"
+"Option (Key ys.(F | C))"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ss.(E | C))"
+"Option (Key ts.(M | C))"
+"Option (Key us.(M | C))"
+"Option (Key ws.(E | C))"
+"Option (Key ys.(F | C))"

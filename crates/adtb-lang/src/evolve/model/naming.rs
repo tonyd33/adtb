@@ -23,9 +23,9 @@ pub(super) struct Naming {
     missing: Vec<Diag>,
     /// The migration's text.
     text: Arc<str>,
-    /// Each constructor a split of the migration replaced, by name, with the names of its
+    /// Each constructor a split or merge of the migration replaced, by name, with the ids of its
     /// products.
-    split: Vec<(String, Vec<String>)>,
+    split: Vec<(String, Vec<u64>)>,
     /// The `default` clauses of each relation declaration an operator copies, by the start of
     /// the copy.
     defaults: BTreeMap<usize, Vec<WrittenDefault>>,
@@ -72,7 +72,7 @@ fn copy_decl(
     (text, range, decl, printed): (&str, Range<usize>, Option<&ast::Decl>, &[Vec<u64>]),
     (migration, from, ours): (&str, Range<usize>, Option<&[WrittenDefault]>),
     unnamed: bool,
-    split: &[(String, Vec<String>)],
+    split: &[(String, Vec<u64>)],
 ) {
     let (Some(ours), Some(ast::Decl::Relation(rd))) = (ours, decl) else {
         let theirs = (text, range);
@@ -181,8 +181,10 @@ impl Naming {
 /// `unnamed`. Push onto `missing` a refusal at `from` when the ranges do not hold the same tokens.
 /// The tokens inside a range of `cut`, of `text` first and of `migration` second, take no part.
 ///
-/// A name of `migration` of a constructor `split` replaced may stand where `text` holds its
-/// products, one or several between `|`, parenthesized or not; it names them all.
+/// A name of `migration` of a constructor `split` replaced may stand where `text` holds names
+/// `names` resolves to its products, one or several between `|`, parenthesized or not; it names
+/// them all. Within one parenthesized selection, a later `| C` of such a constructor with the
+/// same products names nothing.
 #[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn copy_tokens(
     (out, missing): (&mut Names, &mut Vec<Diag>),
@@ -190,7 +192,7 @@ fn copy_tokens(
     (text, range): (&str, Range<usize>),
     (migration, from): (&str, Range<usize>),
     unnamed: bool,
-    split: &[(String, Vec<String>)],
+    split: &[(String, Vec<u64>)],
     cut: [&[Range<usize>]; 2],
 ) {
     let toks = |s: &str, r: &Range<usize>, cut: &[Range<usize>]| -> Vec<(String, Range<usize>)> {
@@ -212,26 +214,32 @@ fn copy_tokens(
     let mut pairs = Vec::new();
     let mut retyped = Vec::new();
     let mut i = 0;
-    for (word, a) in &ours {
+    let (mut k, mut named) = (0, Vec::new());
+    while let Some((word, a)) = ours.get(k) {
+        k += 1;
+        if matches!(word.as_str(), "(" | ")") {
+            named.clear();
+        }
+        let next = ours.get(k).map(|(n, _)| n);
+        let skip = |(c, p): &(String, Vec<u64>)| Some(c) == next && named.contains(&p);
+        if word == "|" && split.iter().any(skip) {
+            k += 1;
+            continue;
+        }
         if theirs.get(i).is_some_and(|(t, _)| t == word) {
             pairs.push((theirs[i].1.clone(), a.clone()));
             i += 1;
             continue;
         }
-        let Some((_, products)) = split.iter().find(|(c, _)| c == word) else {
+        let Some(((spans, took), products)) = (split.iter().filter(|(c, _)| c == word))
+            .find_map(|(_, p)| Some((products_at(&theirs[i.min(theirs.len())..], p, names)?, p)))
+        else {
             i = usize::MAX;
             break;
         };
-        match products_at(&theirs[i.min(theirs.len())..], products) {
-            Some((spans, took)) => {
-                retyped.push((spans, a.clone()));
-                i += took;
-            }
-            None => {
-                i = usize::MAX;
-                break;
-            }
-        }
+        retyped.push((spans, a.clone()));
+        named.push(products);
+        i += took;
     }
     if i != theirs.len() {
         missing.push(Diag::new(
@@ -253,30 +261,31 @@ fn copy_tokens(
 }
 
 /// Returns the range of each product name `toks` starts with, as `P`, `P | Q` or `(P | Q)` with
-/// every name one of `products`, and the number of tokens they take. Unparenthesized, the
-/// products end before a `|` followed by a name not among them.
+/// every name one `names` resolves to one of `products`, and the number of tokens they take.
+/// Unparenthesized, the products end before a `|` followed by a name not among them.
 fn products_at(
     toks: &[(String, Range<usize>)],
-    products: &[String],
+    products: &[u64],
+    names: &Names,
 ) -> Option<(Vec<Range<usize>>, usize)> {
+    let product = |(_, r): &(String, Range<usize>)| {
+        let ids = names.ids_within(r.clone()).find(|(x, _, _)| x == r);
+        ids.is_some_and(|(_, ids, _)| products.iter().any(|&p| ids.contains(&(Space::Shared, p))))
+    };
     let open = toks.first().is_some_and(|(t, _)| t == "(");
     let mut at = usize::from(open);
     let mut spans = Vec::new();
     loop {
-        let (name, span) = toks.get(at)?;
-        if !products.contains(name) {
+        let tok = toks.get(at)?;
+        if !product(tok) {
             return None;
         }
-        spans.push(span.clone());
+        spans.push(tok.1.clone());
         at += 1;
         if toks.get(at).is_none_or(|(t, _)| t != "|") {
             break;
         }
-        if !open
-            && toks
-                .get(at + 1)
-                .is_none_or(|(next, _)| !products.contains(next))
-        {
+        if !open && toks.get(at + 1).is_none_or(|next| !product(next)) {
             break;
         }
         at += 1;
@@ -318,12 +327,20 @@ impl Model {
     /// declarations it leaves, and those of earlier operators still unnamed once those
     /// declarations resolve every name the copy's declaration writes.
     pub(super) fn name_copies(&mut self, run: &mut Run, op: &Operator, resolved: &ResolvedOp) {
-        if let OperatorKind::SplitConstructor { path, into, .. } = &op.kind {
-            let products = into.iter().map(|c| c.name.text.clone()).collect();
-            self.naming.split.push((path.ctor.text.clone(), products));
-        }
         let mut unpaired = Vec::new();
         let made = self.copies_of(run, op, resolved, &mut unpaired);
+        let sources = match &op.kind {
+            OperatorKind::SplitConstructor { path, .. } => std::slice::from_ref(&path.ctor),
+            OperatorKind::MergeConstructor { sel, .. } => sel.idents(),
+            _ => &[],
+        };
+        let mut products = Vec::new();
+        for (_, at) in &made {
+            if let At::Ctors { first, .. } = at {
+                products.push(*first);
+            }
+        }
+        (self.naming.split).extend(sources.iter().map(|s| (s.text.clone(), products.clone())));
         self.naming.missing.extend(unpaired);
         if let (OperatorKind::AddRelation(r), Resolved::AddRelation { relation, .. }) =
             (&op.kind, &resolved.op)

@@ -106,7 +106,8 @@ impl Model {
         };
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
-        let (probed, nfields) = self.probed(run, t, into)?;
+        let c = self.new_ctor(run, t, &n, Some(fields));
+        let (probed, nfields) = self.probed(run, t, c)?;
         let ps = probed.schema();
         let inner = &nfields[0].ty;
         if !holds_sources(schema, ps, def, &src_ix, inner) {
@@ -129,7 +130,6 @@ impl Model {
             return broken("a nesting field's sum without an id");
         };
         self.paths_image(t, &sources, "the nest")?;
-        let c = self.new_ctor(run, t, &n, Some(fields));
         let image = self.nest_image(t, (&sources, c), &named, sum)?;
         let r = Restructure::new(built, image, (None, arms), None);
         self.apply_structural(run, r)

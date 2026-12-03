@@ -192,3 +192,67 @@ fn each_structural_shape_applies_as_predicted() {
         }
     }
 }
+
+/// The engine script storing each shape that commits or that `REPLAYED` lists as a log an
+/// earlier release wrote, each numbered in its header and drawn with names ending in its number.
+const STORED: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test"
+);
+
+#[test]
+fn the_stored_log_script_holds_each_shape_that_commits_or_replays() {
+    let script = std::fs::read_to_string(STORED).unwrap_or_else(|e| panic!("{STORED}: {e}"));
+    let header: Vec<&str> = (script.lines())
+        .skip_while(|l| !l.ends_with("by the number in their names:"))
+        .skip(1)
+        .map_while(|l| l.strip_prefix("# "))
+        .collect();
+    let mut numbered: Vec<(String, String)> = (header.join(" ").trim_end_matches('.'))
+        .split(", ")
+        .filter_map(|e| e.split_once(' '))
+        .map(|(n, label)| (n.to_owned(), label.to_owned()))
+        .collect();
+    let (mut missing, mut held) = (Vec::new(), 0);
+    for (reach, kind, commits, ops, then) in schemas::stated() {
+        if !commits && !REPLAYED.contains(&(kind, reach)) {
+            continue;
+        }
+        let label = format!("{reach:?} as {kind:?}");
+        let Some(at) = numbered.iter().position(|(_, l)| *l == label) else {
+            missing.push(format!("{label}: no number in the header"));
+            continue;
+        };
+        let (n, _) = numbered.remove(at);
+        let named = |text: &str| {
+            let names = [
+                ("{t}", "T"),
+                ("{r}", "r"),
+                ("{k}", "K"),
+                ("{c}", "c"),
+                ("{g}", "g"),
+            ];
+            let text = (names.iter()).fold(text.to_owned(), |t, (from, to)| {
+                t.replace(from, &format!("{to}{n}"))
+            });
+            let lines: Vec<String> = text.lines().map(|l| format!("  {l}")).collect();
+            format!("  module app\n{}\n", lines.join("\n"))
+        };
+        let after = then
+            .iter()
+            .filter(|(t, refused)| !refused && !t.contains("{v}") && !t.contains("{w}"));
+        for text in std::iter::once(ops.join("\n")).chain(after.map(|(t, _)| t.clone())) {
+            if script.contains(&named(&text)) {
+                held += 1;
+            } else {
+                missing.push(format!("{label} as {n}: no migration\n{}", named(&text)));
+            }
+        }
+    }
+    let unlisted = numbered
+        .iter()
+        .map(|(n, l)| format!("{n} {l}: no shape of `shapes.txt`"));
+    missing.extend(unlisted);
+    assert!(missing.is_empty(), "{STORED}:\n{}", missing.join("\n"));
+    assert!(held > 0, "{STORED} holds no shape");
+}

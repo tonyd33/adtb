@@ -4,9 +4,11 @@ use crate::evolve::RowMap;
 use crate::evolve::carry::{Given, Reaches, Structural};
 use crate::evolve::ctor::arm_branches;
 use crate::evolve::model::op::{Res, broken, refuse};
+use crate::evolve::model::reselect::reselected;
 use crate::evolve::model::*;
-use crate::schema::{FieldDef, Schema, TypeDef};
+use crate::schema::{FieldDef, Schema};
 use crate::span::Span;
+use crate::types::{KeyCtors, RelRef};
 
 /// What a structural operator replaces and makes in one type, by catalog id.
 #[derive(Debug)]
@@ -496,10 +498,11 @@ impl Model {
     /// Returns the image of a merge without routing of `sources` of type `t`, named in the order
     /// of `named`, into `c`, whose fields `mfields` gives, told apart by `tags`: each source field
     /// given whole to the field of `c` of its name. Refuse a field of a source or of `c` with no
-    /// counterpart of its name and type, as `td`, the type before the merge, declares the sources.
+    /// counterpart of its name and of its type once a set holding every source names `c`, as `ps`
+    /// types them.
     pub(super) fn by_name_image(
         &self,
-        (t, td): (u64, &TypeDef),
+        (t, ps): (u64, &Schema),
         (sources, c): (&[u64], u64),
         named: &[u64],
         mfields: &[FieldDef],
@@ -510,6 +513,22 @@ impl Model {
             .iter()
             .map(|x| self.fields[&x.1].name.as_str())
             .collect();
+        let def = super::def_in(ps, t);
+        let td = ps.ty(def);
+        let ix = |s: &u64| u64::from(super::ctor_in(ps, *s));
+        let src: Vec<u64> = sources.iter().map(ix).collect();
+        let merged = |k: &KeyCtors| -> BTreeSet<u64> {
+            let set: Vec<u64> = match k {
+                KeyCtors::Only(set) => set.iter().map(|&x| x.into()).collect(),
+                _ => (0..td.ctors().len() as u64).collect(),
+            };
+            let out = reselected(&set, &src, &[ix(&c)], true).flatten();
+            out.unwrap_or(set).into_iter().collect()
+        };
+        let keys = |r: &RelRef, (a, b): (&KeyCtors, &KeyCtors)| match r {
+            RelRef::Declared(r) if ps.relation(*r).elem_def == def => Some(merged(a) == merged(b)),
+            _ => None,
+        };
         let mut routes = Vec::new();
         for &s in sources {
             let name = &self.ctors[&s].name;
@@ -522,7 +541,7 @@ impl Model {
                     .find(|g| g.name == f.name && !discs.contains(&g.name.as_str()));
                 let to = self.field_of(t, Some(c), &f.name);
                 match (counterpart, self.field_of(t, Some(s), &f.name), to) {
-                    (Some(g), Some(from), Some(to)) if g.ty.alike(&f.ty) => {
+                    (Some(g), Some(from), Some(to)) if g.ty.alike_keyed(&f.ty, &keys) => {
                         carried.push((Path::whole(from), Path::whole(to)));
                     }
                     _ => {

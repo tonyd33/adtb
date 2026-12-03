@@ -31,15 +31,15 @@ impl Recorded {
 
 impl Source {
     /// Apply migration `m` as [`Source::accept`] does, or as [`Source::migrate`] does when not
-    /// `accepting`, applying each operator once. Returns the source it leaves, checked, and the
+    /// `new_text`, applying each operator once. Returns the source it leaves, checked, and the
     /// steps and resolved operators of that one application.
     pub fn record(
         &self,
         m: &MigrationFile,
         text: &str,
-        accepting: bool,
+        new_text: bool,
     ) -> Result<Migrated, Failed> {
-        let (next, checked, mut got) = self.migrating(m, text, &[], accepting, true)?;
+        let (next, checked, mut got) = self.migrating(m, text, &[], new_text, true)?;
         let steps = got.op_steps(m);
         let unavailable = next.unavailable(&m.operators);
         let resolved = match got.names() {

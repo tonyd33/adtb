@@ -289,20 +289,19 @@ impl Model {
         c
     }
 
-    /// Returns the declarations built with constructor `into` added to type `t`, and its fields
-    /// as they build.
-    fn probed(&self, run: &mut Run, t: u64, into: &ast::CtorDef) -> Res<(Built, Vec<FieldDef>)> {
+    /// Returns the declarations built with constructor `c` added to type `t`, and its fields as
+    /// they build.
+    fn probed(&self, run: &mut Run, t: u64, c: u64) -> Res<(Built, Vec<FieldDef>)> {
         let mut probe = self.clone();
-        let pc = probe.new_ctor(run, t, &into.name.text, into.record.as_deref());
         if let TypeBody::Ctors(cs) = &mut probe.types.get_mut(&t).expect("the type").body {
-            cs.push(pc);
+            cs.push(c);
         }
         let probed = match probe.built(&[], &run.ahead(&probe)) {
             Ok((b, _)) => b,
             Err(ds) => return refuse(ds[0].diag.message.clone()),
         };
         let ps = probed.schema();
-        let fields = ps.ty(def_in(ps, t)).ctors()[ctor_in(ps, pc) as usize]
+        let fields = ps.ty(def_in(ps, t)).ctors()[ctor_in(ps, c) as usize]
             .fields
             .clone();
         Ok((probed, fields))
