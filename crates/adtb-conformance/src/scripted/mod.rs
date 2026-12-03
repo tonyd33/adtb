@@ -27,7 +27,9 @@
 //!   one migration of the log as a conformance script's `schema` makes it; every later open
 //!   opens that file. VALUE is the open refusal in textual syntax, or `Invalid { detail: D }` for
 //!   a schema that does not parse or check, D a text of its messages one per line, and then no
-//!   file is opened.
+//!   file is opened. Without `refused`, when every step up to the next open is a `probe type` or
+//!   `probe kernel`, no file is opened and those steps check against the schema the front end
+//!   builds of the module files.
 //! - `log`: the body's migrations appended to the log the next open applies.
 //! - `bundle HEADER [use NAME] [refused VALUE]`: the bundle file of `HEADER` and the body, or
 //!   of `fixtures/NAME.bundle`, registered at the next open; with no HEADER the file

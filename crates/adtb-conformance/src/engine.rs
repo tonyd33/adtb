@@ -93,15 +93,21 @@ fn plans_refused() -> u64 {
 /// [`schema_migration`] replays it over the other module files, or the errors of the first that
 /// does not parse or check.
 pub fn migrations(body: &str) -> Result<Vec<String>, String> {
-    declared(body).map_err(|(module, ms)| match module {
-        Some(m) => format!("module {m}: {}", ms.join("; ")),
-        None => ms.join("\n"),
-    })
+    declared(body)
+        .map(|(log, _)| log)
+        .map_err(|(module, ms)| match module {
+            Some(m) => format!("module {m}: {}", ms.join("; ")),
+            None => ms.join("\n"),
+        })
 }
 
-/// Returns the migrations [`migrations`] does, or the messages of the errors of the first module
-/// file that does not parse, each with its position, or that does not check, with its module.
-pub(crate) fn declared(body: &str) -> Result<Vec<String>, (Option<String>, Vec<String>)> {
+/// The module a schema's messages are about, none for one that does not parse, and the messages.
+pub(crate) type Unchecked = (Option<String>, Vec<String>);
+
+/// Returns the migrations [`migrations`] does and the module files they come from, or the
+/// messages of the errors of the first module file that does not parse, each with its position,
+/// or that does not check, with its module.
+pub(crate) fn declared(body: &str) -> Result<(Vec<String>, Vec<SchemaFile>), Unchecked> {
     let texts = modules(body);
     let mut files = Vec::with_capacity(texts.len());
     for t in &texts {
@@ -124,7 +130,7 @@ pub(crate) fn declared(body: &str) -> Result<Vec<String>, (Option<String>, Vec<S
         })?;
         out.push(m);
     }
-    Ok(out)
+    Ok((out, files))
 }
 
 /// Run directive `d` on `db`. Returns how its outcome differs from what it states.

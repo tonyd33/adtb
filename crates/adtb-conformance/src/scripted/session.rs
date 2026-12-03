@@ -14,6 +14,7 @@ use adtb::{
     CallOptions, CreateOptions, Database, Error, HostFns, Log, OpenError, OpenOptions,
     Registration, Value,
 };
+use adtb_lang::check::Compiled;
 use adtb_lang::evolve::Source;
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::textual::{Form, print};
@@ -334,6 +335,8 @@ struct Script {
     positions: BTreeMap<String, String>,
     clock: clock::Clock,
     faults: fault::State,
+    /// The schema the front end built of the last `schema` step's module files.
+    built: Option<Compiled>,
     out: Vec<Differs>,
 }
 
@@ -369,7 +372,12 @@ impl Script {
             }
             Head::Reopen { refused } => (self.log.clone(), refused.clone(), false),
             Head::Schema { refused, .. } => match engine::declared(&first.body) {
-                Ok(log) => {
+                Ok((log, files)) => {
+                    self.built = checked::built(files);
+                    if refused.is_none() && self.checked_only() {
+                        self.checked();
+                        return;
+                    }
                     self.faults.schema_file(first.line);
                     (log, refused.clone(), false)
                 }
@@ -474,6 +482,37 @@ impl Script {
             self.out
                 .push(Differs::at(&first, format!("the flip fails: {e}")));
         }
+    }
+
+    /// Returns whether every step up to the next open is a `probe type` or `probe kernel`.
+    fn checked_only(&self) -> bool {
+        self.steps[self.next..]
+            .iter()
+            .take_while(|s| !starts_process(&s.head))
+            .all(|s| matches!(s.head, Head::ProbeChecked(_)))
+    }
+
+    /// Run each `probe type` and `probe kernel` step up to the next open, opening no database.
+    fn checked(&mut self) {
+        while let Some(step) = self.steps.get(self.next).cloned() {
+            let Head::ProbeChecked(probe) = &step.head else {
+                break;
+            };
+            self.next += 1;
+            let compared = self.resolved(step.clone());
+            let compared = compared.and_then(|s| self.compare(&s, probe));
+            self.out.extend(compared.err());
+        }
+    }
+
+    /// Compare what `probe` prints of the schema of the last `schema` step with `step`'s rows.
+    fn compare(&self, step: &Step, probe: &checked::Checked) -> Result<(), Differs> {
+        let message = "no `schema` step before it built a schema";
+        let c = self
+            .built
+            .as_ref()
+            .ok_or_else(|| Differs::at(step, message))?;
+        checked::compare(c, step, probe)
     }
 
     /// Compare the refusal `got` of the open `step` states with `want`.
@@ -679,7 +718,7 @@ impl Script {
             | Head::Probe(_) => self.faults.step(rt, db, step),
             Head::Restore(restore) => self.faults.restore(rt, &self.options, step, restore),
             Head::ProbeChecks(name) => plan::checks(db, step, name),
-            Head::ProbeChecked(probe) => checked::compare(db, step, probe),
+            Head::ProbeChecked(probe) => self.compare(step, probe),
             Head::ProbeLocks(name) => {
                 let txn = txns
                     .get(name)
@@ -830,6 +869,7 @@ fn run_steps(root: &Path, path: &Path, steps: Vec<Step>, clock: clock::Clock) ->
         positions: BTreeMap::new(),
         clock,
         faults: fault::State::new(FILE),
+        built: None,
         out: Vec::new(),
     };
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {

@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use adtb::Database;
+use adtb_lang::ast::SchemaFile;
 use adtb_lang::check::{Checker, Compiled, check_adhoc, check_schema};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::parse::{Options, parse_adhoc, parse_type};
 use adtb_lang::resolve::Visible;
-use adtb_lang::schema::{Committed, FnTypes};
+use adtb_lang::schema::{Committed, FnTypes, build};
+use adtb_lang::span::FileId;
 use adtb_lang::types::Ty;
-use adtb_sim::SimRuntime;
 
 use super::Step;
 use super::session::{Differs, text};
@@ -53,30 +53,20 @@ pub(super) fn bodied(probe: &Checked) -> bool {
     matches!(probe, Checked::Type(_) | Checked::Kernel(_))
 }
 
-/// Compare what `probe` prints of the schema `db` holds with the step's rows.
-pub(super) fn compare(
-    db: &Database<SimRuntime>,
-    step: &Step,
-    probe: &Checked,
-) -> Result<(), Differs> {
+/// Returns the compiled schema module `files` declare, none when it does not build or check.
+pub(super) fn built(files: Vec<SchemaFile>) -> Option<Compiled> {
+    let files: Vec<(FileId, SchemaFile)> = (0..).map(FileId).zip(files).collect();
+    check_schema(build(&files).ok()?).ok()
+}
+
+/// Compare what `probe` prints of schema `c` with the step's rows.
+pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), Differs> {
     let at = |e: String| Differs::at(step, e);
-    let committed = db
-        .testing()
-        .source()
-        .committed()
-        .map_err(|e| at(format!("the schema is not committed: {e}")))?;
-    let compiled = check_schema(committed).map_err(|ds| {
-        let messages: Vec<String> = ds.into_iter().map(|d| d.diag.message).collect();
-        at(format!(
-            "the schema does not check: {}",
-            messages.join("; ")
-        ))
-    })?;
     let got = match probe {
-        Checked::Type(params) => adhoc(&compiled, &step.body, params, false).map_err(at)?,
-        Checked::Kernel(params) => adhoc(&compiled, &step.body, params, true).map_err(at)?,
-        Checked::Function(name) => function(&compiled, name).map_err(at)?,
-        Checked::Index(name) => index(&compiled, name).map_err(at)?,
+        Checked::Type(params) => adhoc(c, &step.body, params, false).map_err(at)?,
+        Checked::Kernel(params) => adhoc(c, &step.body, params, true).map_err(at)?,
+        Checked::Function(name) => function(c, name).map_err(at)?,
+        Checked::Index(name) => index(c, name).map_err(at)?,
     };
     if got == step.rows {
         return Ok(());
@@ -96,22 +86,25 @@ fn adhoc(
     let checker = Checker::of_adhoc(s, Visible::all(s));
     let mut tys = BTreeMap::new();
     for (name, ty) in params {
-        let parsed = parse_type(ty, Options::default())
+        let resolved = parse_type(ty, Options::default())
             .ok()
-            .map_err(|_| format!("`{ty}` is not a type"))?;
-        let resolved = checker
-            .resolve_type(&parsed, FnTypes::Allowed)
-            .map_err(|d| format!("`{ty}`: {}", d.message))?;
+            .ok()
+            .and_then(|t| checker.resolve_type(&t, FnTypes::Allowed).ok())
+            .ok_or_else(|| format!("`{ty}` is no type"))?;
         tys.insert(name.clone(), resolved);
     }
-    let invalid = |ms: Vec<String>| vec![format!("Invalid {{ detail: {} }}", text(&ms.join("\n")))];
-    let items = match parse_adhoc(body, Options::default()).ok() {
-        Ok(items) => items,
-        Err(ds) => return Ok(invalid(ds.into_iter().map(|d| d.message).collect())),
-    };
-    let a = match check_adhoc(c, &items, &tys) {
+    let checked = parse_adhoc(body, Options::default())
+        .ok()
+        .and_then(|items| check_adhoc(c, &items, &tys));
+    let a = match checked {
         Ok(a) => a,
-        Err(ds) => return Ok(invalid(ds.into_iter().map(|d| d.message).collect())),
+        Err(ds) => {
+            let ms: Vec<String> = ds.into_iter().map(|d| d.message).collect();
+            return Ok(vec![format!(
+                "Invalid {{ detail: {} }}",
+                text(&ms.join("\n"))
+            )]);
+        }
     };
     let terms = a.terms();
     let s = a.schema(s);
@@ -181,12 +174,16 @@ fn printed(s: &Committed, terms: &Terms, t: Tm, out: &mut Vec<String>) {
         for (n, name) in vars {
             line = line.replace(&format!("Var({n})"), &format!("{name}{n}"));
         }
-        let line = match line.split_once(", site: Site(") {
+        let mut line = match line.split_once(", site: Site(") {
             Some((head, tail)) => head.to_owned() + tail.split_once(')').map_or("", |(_, t)| t),
             None => line,
         };
-        let line = named(&line, "RelId(", |i| s.relations.get(i).map(|r| &r.name));
-        let line = named(&line, "FnId(", |i| s.functions.get(i).map(|f| &f.name));
+        for (i, r) in s.relations.iter().enumerate() {
+            line = line.replace(&format!("RelId({i})"), &r.name);
+        }
+        for (i, f) in s.functions.iter().enumerate() {
+            line = line.replace(&format!("FnId({i})"), &f.name);
+        }
         let ty = match terms.ty(t) {
             ty @ Ty::NonEmpty(_) => s.show_ty(ty).replacen("Set", "NonEmpty", 1),
             ty => s.show_ty(ty),
@@ -194,30 +191,4 @@ fn printed(s: &Committed, terms: &Terms, t: Tm, out: &mut Vec<String>) {
         out.push(format!("{}{line}: {ty}", ". ".repeat(depth)));
         stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
     }
-}
-
-/// Returns `line` with each `PREFIX N)` written as the name `name` gives N, where it gives one.
-fn named<'a>(line: &str, prefix: &str, name: impl Fn(usize) -> Option<&'a String>) -> String {
-    let mut out = String::new();
-    let mut rest = line;
-    while let Some(at) = rest.find(prefix) {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + prefix.len()..];
-        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let found = after[digits..]
-            .starts_with(')')
-            .then(|| after[..digits].parse().ok());
-        match found.flatten().and_then(&name) {
-            Some(n) => {
-                out.push_str(n);
-                rest = &after[digits + 1..];
-            }
-            None => {
-                out.push_str(prefix);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }

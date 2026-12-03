@@ -33,8 +33,10 @@ schema use running
   type Named = { name: Text }
   relation named : Named key name
   fn made () -> Set Named = from u in users select Named { name: u.name }
-error Invalid { detail: "`key` needs a row whose relation is known here, found a value of Named" }
+probe type
   from n in made() select key n
+----
+Invalid { detail: "`key` needs a row whose relation is known here, found a value of Named" }
 register c5-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: `key` needs a row whose relation is known here, found a value of Named" }
   import auth
   query q () -> Set (Key named) = from n in made() select key n
@@ -45,8 +47,10 @@ schema use running
   type Customer = { id: Key customers, name: Text }
   relation customers : Customer key id generate sequence computed loud: Text = self.name ++ "!"
   fn made () -> Set Customer = from u in users select Customer { id: customers.key(1), name: u.name }
-error Invalid { detail: "Customer has no field `loud`" }
+probe type
   from c in made() select c.loud
+----
+Invalid { detail: "Customer has no field `loud`" }
 register c7-1.0 pins 1 edition "2026-10" error Invalid { detail: "query `q`: Customer has no field `loud`" }
   import auth
   query q () -> Set Text = from c in made() select c.loud

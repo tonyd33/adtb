@@ -2,5 +2,7 @@
 schema use running
   fn f () -> Set Identity = (from g in identities.Google select g) union (from e in identities.EmailPass select e)
 schema use running
-error Invalid { detail: "the operands of `union` have no common type: Set Text and Set (Key users)" }
+probe type
   (from u in users select u.name) union (from u in users select key u)
+----
+Invalid { detail: "the operands of `union` have no common type: Set Text and Set (Key users)" }

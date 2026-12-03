@@ -7,7 +7,11 @@ probe type
 ----
 Option.Some I64
 
-error Invalid { detail: "the type argument `a` of `Option` is not known here; give the expected type" }
+probe type
   None
-error Invalid { detail: "the type argument `a` of `Result` is not known here; give the expected type" }
+----
+Invalid { detail: "the type argument `a` of `Option` is not known here; give the expected type" }
+probe type
   Err { error: 1 }
+----
+Invalid { detail: "the type argument `a` of `Result` is not known here; give the expected type" }
