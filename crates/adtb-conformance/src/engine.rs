@@ -141,7 +141,7 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
             .query_text(d.body(), &[], &CallOptions::default())
             .map(drop)
             .map_err(|e| refusal_of(d.line(), &e)),
-        Kind::Error { reason } => match ended(db, d.line(), d.body())? {
+        Kind::Error { reason, fields } => match ended(db, d.line(), d.body())? {
             Ended::Succeeded => Err(differ(
                 d.line(),
                 format!("succeeds, not refused with {reason}"),
@@ -150,7 +150,16 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 d.line(),
                 format!("a statement before the last is refused with {}", shown(&e)),
             )),
-            Ended::Refused(e) if name(&e) == *reason => Ok(()),
+            Ended::Refused(e) if name(&e) == *reason => {
+                let got = e.value().to_string();
+                let got = got
+                    .strip_prefix(&format!("{} {{ reason: ", ctor(&e)))
+                    .unwrap_or(&got);
+                let got = got.strip_suffix(" }").unwrap_or(got);
+                crate::unlisted(fields, got).map_or(Ok(()), |m| {
+                    Err(differ(d.line(), format!("refused with {got}: {m}")))
+                })
+            }
             Ended::Refused(e) => Err(differ(
                 d.line(),
                 format!("refused with {}, not {reason}", shown(&e)),
@@ -374,6 +383,15 @@ fn name(e: &Error) -> String {
         .next()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Returns the constructor of error `e`.
+fn ctor(e: &Error) -> &'static str {
+    match e {
+        Error::Retry { .. } => "Retry",
+        Error::Rejected { .. } => "Rejected",
+        Error::Fatal { .. } => "Fatal",
+    }
 }
 
 fn shown(e: &Error) -> String {

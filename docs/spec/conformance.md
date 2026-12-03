@@ -39,6 +39,7 @@ error Invalid
 | `run` | Statements executed in order; each must succeed |
 | `query` | A query whose result rows follow `----`, one per line in textual value syntax; `rowsort` compares them as a set |
 | `error C` | A statement or query that must be refused with the reason constructor `C` of [catalog.md](catalog.md#4-error-sums) (here `Invalid`: the text fails to type-check) |
+| `error C { f: v, ... }` | As `error C`, and each field the braces list must hold the value written for it |
 
 Values are written in the textual syntax of
 [interop.md](interop.md#1-textual-value-syntax).
@@ -62,6 +63,11 @@ Without `schema`, the database holds only the prelude.
   and the last is refused with `C`. Its text is one ad hoc text, so
   none of its statements commits
   ([queries.md §16](queries.md#16-ad-hoc-statements)).
+- `error C { f: v, ... }` lists fields of the reason `C`, each value in
+  the textual syntax, and a `report` as `N rows`, its number of rows. A
+  listed field must hold exactly its value; a field not listed may hold
+  any value. A test lists only fields whose value this specification
+  states.
 - A `query` that changes the database differs from its script.
 
 The suite holds one directory per part of this specification, named

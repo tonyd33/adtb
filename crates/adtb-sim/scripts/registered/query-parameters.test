@@ -1,0 +1,115 @@
+# Registered queries called with option, sum, instant and key arguments give the rows of the
+# query bodies with those values.
+schema
+  module app
+  type User = { id: Key users, name: Text }
+  type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate sequence
+  type Post = { id: Key posts, author: Key users, created_at: Instant, title: Text }
+  relation posts : Post key id generate sequence
+  type Status = Draft | Sent { at: Instant } | Paid { at: Instant }
+  type Invoice = { id: Key invoices, status: Status, issued: Instant }
+  relation invoices : Invoice key id generate sequence
+  fn no_user () -> Option (Key users) = None
+  fn no_cursor () -> Option ({ at: Instant, id: Key posts }) = None
+  fn no_text () -> Option Text = None
+  fn no_instant () -> Option Instant = None
+run
+  insert users from [User { id: users.key(1), name: "ann" }, User { id: users.key(2), name: "bo" }, User { id: users.key(3), name: "cy" }]
+  insert identities from [EmailPass { id: identities.key(1), user: users.key(1), email: "ann@example.com" }, Google { id: identities.key(2), user: users.key(1), gid: "g-ann" }, Google { id: identities.key(3), user: users.key(2), gid: "root" }, Apple { id: identities.key(4), user: users.key(2), sub: "a-bo" }]
+  insert posts from (from epoch in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []), each in ([Post { id: posts.key(1), author: users.key(1), created_at: (epoch + micros(10)), title: "hello" }, Post { id: posts.key(2), author: users.key(1), created_at: (epoch + micros(20)), title: "again" }, Post { id: posts.key(3), author: users.key(2), created_at: (epoch + micros(30)), title: "bo's" }, Post { id: posts.key(4), author: users.key(1), created_at: (epoch + micros(40)), title: "fourth" }, Post { id: posts.key(5), author: users.key(1), created_at: (epoch + micros(50)), title: "fifth" }]) select each)
+  insert invoices from (from epoch in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []), each in ([Invoice { id: invoices.key(1), status: Draft, issued: (epoch + micros(10)) }, Invoice { id: invoices.key(2), status: Sent { at: (epoch + micros(10)) }, issued: (epoch + micros(20)) }, Invoice { id: invoices.key(3), status: Draft, issued: (epoch + micros(30)) }]) select each)
+# `login_key` 1, `by_status` 2, `page` 3, `feed_page` 4, `search` 5.
+loose app
+  import app
+  query login_key (u: Key users) -> Set (ByEmail { email: Text } | ByGoogle { gid: Text }) =
+    from i in identities.(EmailPass | Google) where i.user == u
+    select match i
+      | EmailPass e -> ByEmail { email: e.email }
+      | Google g    -> ByGoogle { gid: g.gid }
+  query by_status (s: Status, since: Instant) -> Set Invoice =
+    from i in invoices where i.status == s and i.issued >= since select i
+  query page (cursor: Option (Key users)) -> Set User =
+    from u in users select u order by u.id take 50 after cursor
+  query feed_page (cursor: Option ({ at: Instant, id: Key posts })) -> Set Post =
+    from p in posts select p order by (p.created_at desc, key p) take 20 after cursor
+  query search (name: Option Text, after: Option Instant) -> Set Post =
+    from p in posts
+    where match name  | None -> true | Some { value: n } -> p.title == n
+    where match after | None -> true | Some { value: t } -> p.created_at > t
+    select p
+reopen
+
+call app 1 rowsort
+  users.key(1)
+----
+ByEmail { email: "ann@example.com" }
+ByGoogle { gid: "g-ann" }
+
+call app 2 rowsort
+  Draft
+  from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select e + micros(15)
+----
+Invoice { id: invoices.key(3), status: Draft, issued: 1970-01-01T00:00:00.000030Z }
+
+call app 2 rowsort
+  from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select Sent { at: e + micros(10) }
+  from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select e
+----
+Invoice { id: invoices.key(2), status: Sent { at: 1970-01-01T00:00:00.000010Z }, issued: 1970-01-01T00:00:00.000020Z }
+
+call app 3 rowsort
+  no_user()
+----
+User { id: users.key(1), name: "ann" }
+User { id: users.key(2), name: "bo" }
+User { id: users.key(3), name: "cy" }
+
+call app 3 rowsort
+  Some { value: users.key(1) }
+----
+User { id: users.key(2), name: "bo" }
+User { id: users.key(3), name: "cy" }
+
+call app 4 rowsort
+  no_cursor()
+----
+Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }
+Post { id: posts.key(4), author: users.key(1), created_at: 1970-01-01T00:00:00.000040Z, title: "fourth" }
+Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }
+Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }
+Post { id: posts.key(1), author: users.key(1), created_at: 1970-01-01T00:00:00.000010Z, title: "hello" }
+
+call app 4 rowsort
+  from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select Some { value: { at: e + micros(40), id: posts.key(4) } }
+----
+Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }
+Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }
+Post { id: posts.key(1), author: users.key(1), created_at: 1970-01-01T00:00:00.000010Z, title: "hello" }
+
+call app 5 rowsort
+  Some { value: "again" }
+  no_instant()
+----
+Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }
+
+call app 5 rowsort
+  no_text()
+  from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select Some { value: e + micros(35) }
+----
+Post { id: posts.key(4), author: users.key(1), created_at: 1970-01-01T00:00:00.000040Z, title: "fourth" }
+Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }
+
+call app 5 rowsort
+  no_text()
+  no_instant()
+----
+Post { id: posts.key(1), author: users.key(1), created_at: 1970-01-01T00:00:00.000010Z, title: "hello" }
+Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }
+Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }
+Post { id: posts.key(4), author: users.key(1), created_at: 1970-01-01T00:00:00.000040Z, title: "fourth" }
+Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }

@@ -250,7 +250,7 @@ impl Run {
                 }
                 Ok(())
             }
-            Kind::Error { reason } => {
+            Kind::Error { reason, fields } => {
                 let before = self.db.clone();
                 let outcome = self.statements(d.body(), true);
                 self.db = before;
@@ -268,7 +268,12 @@ impl Run {
                     ));
                 }
                 match ended.last() {
-                    Some(Ended::Refused(r, _)) if r == reason => Ok(()),
+                    Some(Ended::Refused(r, detail)) if r == reason => {
+                        match unlisted(fields, detail) {
+                            None => Ok(()),
+                            Some(m) => Err(differ(d.line(), format!("refused with {detail}: {m}"))),
+                        }
+                    }
                     Some(Ended::Refused(r, detail)) => Err(differ(
                         d.line(),
                         format!("refused with {r}, not {reason}: {detail}"),
@@ -441,30 +446,100 @@ impl Run {
     }
 }
 
-/// Returns the reason constructor an abort is refused with, and its detail.
+/// Returns the reason constructor an abort is refused with, and its detail: for a rejection or a
+/// fault, the reason in textual syntax.
 fn refusal(a: Abort) -> (String, String) {
-    match a {
-        Abort::Fault(f) => ("Faulted".into(), format!("{f:?}")),
-        Abort::Limit(l) => ("StatementLimit".into(), format!("{l:?}")),
-        Abort::Reject(r) => {
-            let name = match &r {
-                Rejection::Violated { .. } => "Violated",
-                Rejection::KeyViolation { .. } => "KeyViolation",
-                Rejection::KeyChanged { .. } => "KeyChanged",
-                Rejection::NotOpen { .. } => "NotOpen",
-                Rejection::UserError { .. } => "UserError",
-                Rejection::BadInput { .. } => "BadInput",
-                Rejection::RowTooLarge { .. } => "RowTooLarge",
-                Rejection::KeyTooLarge { .. } => "KeyTooLarge",
-            };
-            (name.into(), format!("{r:?}"))
+    let t = |s: &str| shown_text(s);
+    let (name, fields) = match a {
+        Abort::Fault(f) => ("Faulted", format!("fault: {f:?}")),
+        Abort::Limit(l) => return ("StatementLimit".into(), format!("{l:?}")),
+        Abort::Reject(r) => match r {
+            Rejection::Violated { constraint, report } => (
+                "Violated",
+                format!(
+                    "constraint: {}, report: {} rows",
+                    t(&constraint),
+                    report.len()
+                ),
+            ),
+            Rejection::KeyViolation { relation, key } => (
+                "KeyViolation",
+                format!("relation: {}, key: {}", t(&relation), t(&key)),
+            ),
+            Rejection::KeyChanged { relation } => {
+                ("KeyChanged", format!("relation: {}", t(&relation)))
+            }
+            Rejection::NotOpen { ctor, stage } => (
+                "NotOpen",
+                format!("ctor: {}, stage: {}", t(&ctor), t(&format!("{stage:?}"))),
+            ),
+            Rejection::UserError { message } => ("UserError", format!("message: {}", t(&message))),
+            Rejection::BadInput {
+                source,
+                line,
+                detail,
+            } => (
+                "BadInput",
+                format!(
+                    "source: {}, line: {line}, detail: {}",
+                    t(&source),
+                    t(&detail)
+                ),
+            ),
+            Rejection::RowTooLarge {
+                relation,
+                ctor,
+                size,
+                limit,
+            } => (
+                "RowTooLarge",
+                format!(
+                    "relation: {}, ctor: {}, size: {size}, limit: {limit}",
+                    t(&relation),
+                    t(&ctor)
+                ),
+            ),
+            Rejection::KeyTooLarge {
+                relation,
+                ctor,
+                index,
+                size,
+                limit,
+            } => (
+                "KeyTooLarge",
+                format!(
+                    "relation: {}, ctor: {}, index: {}, size: {size}, limit: {limit}",
+                    t(&relation),
+                    t(&ctor),
+                    t(&index)
+                ),
+            ),
+        },
+        Abort::NotYet(form) => {
+            let detail = format!("the interpreter does not evaluate {form}");
+            return ("NotYet".into(), detail);
         }
-        Abort::NotYet(form) => (
-            "NotYet".into(),
-            format!("the interpreter does not evaluate {form}"),
-        ),
-        Abort::Internal(what) => ("Internal".into(), what),
-    }
+        Abort::Internal(what) => return ("Internal".into(), what),
+    };
+    (name.into(), format!("{name} {{ {fields} }}"))
+}
+
+/// Returns text `s` in textual syntax.
+fn shown_text(s: &str) -> String {
+    let form = adtb_lang::textual::Form::Base(adtb_lang::types::Base::Text);
+    adtb_lang::textual::print(&adtb::Value::text(s), &form).unwrap_or_default()
+}
+
+/// Returns how reason `got`, in textual syntax, differs from each field `want` lists, if it does.
+pub(crate) fn unlisted(want: &[(String, String)], got: &str) -> Option<String> {
+    let (_, fields) = adtb_script::reason(got).unwrap_or_default();
+    want.iter().find_map(
+        |(name, value)| match fields.iter().find(|(n, _)| n == name) {
+            Some((_, v)) if v == value => None,
+            Some((_, v)) => Some(format!("its {name} is {v}, not {value}")),
+            None => Some(format!("it has no field {name}")),
+        },
+    )
 }
 
 /// Returns the script error of an expected row that repeats an earlier one.

@@ -91,7 +91,9 @@ fn an_unused_deref_through_every_row_a_check_reads_faults_on_a_key_naming_no_row
     for s in sections(&cases) {
         let name = s.kind.as_str();
         let (reference, engine) = differences(&s.text, s.part("dangling"), s.part("named"));
-        if reference != no_such_row("NoSuchRow") || engine != no_such_row("fault `NoSuchRow`") {
+        if reference != no_such_row("Faulted { fault: NoSuchRow }")
+            || engine != no_such_row("fault `NoSuchRow`")
+        {
             failures.push(format!(
                 "{name}: reference {reference:?}, engine {engine:?}"
             ));

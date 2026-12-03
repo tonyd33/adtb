@@ -21,8 +21,11 @@ pub enum Kind {
         list: bool,
         rows: Vec<String>,
     },
+    /// A refusal with the reason constructor `reason` and, of each field listed, the value as its
+    /// text.
     Error {
         reason: String,
+        fields: Vec<(String, String)>,
     },
 }
 
@@ -244,7 +247,7 @@ pub fn parse(text: &str) -> Result<Script, Unread> {
 type Reader = fn(&[&str]) -> Option<Kind>;
 
 /// The directives of a conformance file, each by its first word.
-const DIRECTIVES: [(&str, Reader); 4] = [
+const DIRECTIVES: [(&str, Reader); 3] = [
     ("schema", |rest| rest.is_empty().then_some(Kind::Schema)),
     ("run", |rest| rest.is_empty().then_some(Kind::Run)),
     ("query", |rest| {
@@ -260,21 +263,57 @@ const DIRECTIVES: [(&str, Reader); 4] = [
             rows: Vec::new(),
         })
     }),
-    ("error", |rest| match rest {
-        [reason] if reason.chars().all(char::is_alphanumeric) => Some(Kind::Error {
-            reason: (*reason).to_owned(),
-        }),
-        _ => None,
-    }),
 ];
 
 /// Returns the first word of each directive of a conformance file.
 pub fn directive_words() -> impl Iterator<Item = &'static str> {
-    DIRECTIVES.iter().map(|(word, _)| *word)
+    DIRECTIVES.iter().map(|(word, _)| *word).chain(["error"])
+}
+
+/// Returns the constructor of reason `text`, `C` or `C { NAME: VALUE, ... }`, and each field it
+/// lists with its value's text.
+pub fn reason(text: &str) -> Option<(String, Vec<(String, String)>)> {
+    let (ctor, fields) = match text.split_once(" { ") {
+        Some((ctor, rest)) => (ctor, fields(rest.strip_suffix(" }")?)?),
+        None => (text, Vec::new()),
+    };
+    let named = !ctor.is_empty() && ctor.chars().all(char::is_alphanumeric);
+    named.then(|| (ctor.to_owned(), fields))
+}
+
+/// Returns each `NAME: VALUE` of `text`, split at each `, ` outside a text literal and brackets.
+fn fields(text: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let (mut depth, mut quoted, mut escaped, mut start) = (0usize, false, false, 0);
+    let mut field = |part: &str| -> Option<()> {
+        let (name, value) = part.split_once(": ")?;
+        out.push((name.to_owned(), value.to_owned()));
+        Some(())
+    };
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '(' | '[' | '{' if !quoted => depth += 1,
+            ')' | ']' | '}' if !quoted => depth = depth.checked_sub(1)?,
+            ',' if !quoted && depth == 0 => {
+                field(text[start..i].trim())?;
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    field(text[start..].trim())?;
+    Some(out)
 }
 
 /// Returns the directive `line` starts, its rows not yet read.
 fn kind(line: &str) -> Option<Kind> {
+    if let Some(rest) = line.strip_prefix("error ") {
+        let (reason, fields) = reason(rest.trim_end())?;
+        return Some(Kind::Error { reason, fields });
+    }
     let words: Vec<&str> = line.split_whitespace().collect();
     let (first, rest) = words.split_first()?;
     let (_, read) = DIRECTIVES.iter().find(|(word, _)| word == first)?;
