@@ -1,0 +1,66 @@
+# An add field into a type an earlier operator of the migration added, waiting on the relation a
+# later operator adds, prints its field between the type's constructors. The migration commits,
+# a revert drops the type again, and a revert of that revert adds it back as written.
+seed 1
+
+migrate
+  module app
+  add module app
+
+migrate
+  module app
+  add type T { id: Key ts } = A { u: I64 } | B { v: I64 }
+  add field T.A.w: Option I64 fill None
+  add relation ts : T key id generate sequence
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v" or f.name == "w") select { n: f.name, t: f.field_type }
+----
+{ n: "u", t: "I64" }
+{ n: "v", t: "I64" }
+{ n: "w", t: "Option I64" }
+
+run
+  insert ts.A { u: 1, w: Some { value: 2 } }
+  insert ts.B { v: 3 }
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", n: a.u } | B b -> { c: "B", n: b.v }
+----
+{ c: "A", n: 1 }
+{ c: "B", n: 3 }
+
+reopen
+
+query rowsort
+  from t in ts.A select { u: t.u, w: t.w }
+----
+{ u: 1, w: Some { value: 2 } }
+
+run
+  delete t in ts
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.dropped == None and (c.name == "A" or c.name == "B") select c.name
+----
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v" or f.name == "w") select { n: f.name, t: f.field_type }
+----
+{ n: "u", t: "I64" }
+{ n: "v", t: "I64" }
+{ n: "w", t: "Option I64" }
+
+reopen
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", n: a.u } | B b -> { c: "B", n: b.v }
+----

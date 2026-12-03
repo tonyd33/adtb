@@ -1,5 +1,6 @@
-# A merge's text names its sources by their ids before it, and its product field's selection of
-# two sources of one product names nothing. A revert of the merge makes its sources again under
+# A merge's text names its sources by their ids before it. Its product field's selection names the
+# product at the first of its sources, nothing at the later one and each other constructor as
+# itself. A revert of the merge makes its sources again under
 # new ids, so a revert of that revert, after an open replays the log, spells each source by the
 # name it was written with and merges the sources made again.
 seed 1
@@ -28,6 +29,8 @@ B at 36: Shared 1029
 K at 51: Shared 1024
 Option at 57: Shared 3
 ts at 69: Shared 1032
+A at 73: Shared 1033
+C at 81: Shared 1030
 
 query rowsort
   from c in catalog::constructors where c.id >= catalog::constructors.key(1027) select { id: c.id, name: c.name, dropped: c.dropped }
@@ -85,6 +88,8 @@ B at 36: Shared 1029
 K at 51: Shared 1024
 Option at 57: Shared 3
 ts at 69: Shared 1032
+A at 73: Shared 1033
+C at 81: Shared 1030
 
 query rowsort
   from x in ts.M select { id: x.id, k: x.k, u: x.u }

@@ -1,0 +1,40 @@
+# A merge's product field selects two of its sources and another constructor. After a revert of the
+# merge and a rename of that other constructor, a revert of the revert merges the sources made
+# again, and the product field selects the product and the other constructor under its new name,
+# before and after an open.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B | C)) on delete clear } | B { u: Option (Key ts.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation ts : T key id generate sequence
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B | C)) on delete clear }
+
+migrate
+  module app
+  revert 0002
+
+migrate
+  module app
+  rename constructor T.C to E
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.(M | E))"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.(M | E))"

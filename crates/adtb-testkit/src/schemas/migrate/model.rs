@@ -290,7 +290,6 @@ impl Model {
             ctors.push(r.ctors[c].clone());
             stages.push(r.states[c]);
         }
-        let whole = |cs: &[usize]| cs.len() == n;
         let r = &mut self.s.rels[i];
         r.ctors = ctors;
         r.states = stages;
@@ -315,7 +314,6 @@ impl Model {
         r.retag = r.retag.and_then(|d| map[d].first().copied());
         for clauses in [&mut r.uniques, &mut r.indexes, &mut r.checks] {
             clauses.retain_mut(|k| match &k.ctors {
-                Some(cs) if whole(cs) => true,
                 Some(cs) => {
                     let cs = remapped(&map, cs);
                     let kept = !cs.is_empty();

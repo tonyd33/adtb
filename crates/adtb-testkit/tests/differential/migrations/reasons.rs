@@ -14,6 +14,7 @@ fn broken(kind: Kind, reach: Option<Reach>) -> &'static [&'static str] {
         (Kind::Merge, Some(Reach::MergeCheckSplitField)) => &[
             "check `*` has no image under the merge: its constructors' field `*` goes to different fields",
         ],
+        (Kind::Merge, Some(Reach::WiderSelection)) => &["field `*` has no counterpart in `M`"],
         (Kind::Nest, Some(Reach::CheckBesideKept)) => {
             &["check `*` has no image under the nest: it ranges over a constructor the nest keeps"]
         }

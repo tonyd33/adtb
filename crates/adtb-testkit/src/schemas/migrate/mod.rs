@@ -289,6 +289,9 @@ pub enum Reach {
     /// a split routed by arms fixing a field to `Some` values a field of a type's parameter
     /// holds, then a revert of them.
     SplitFixedNested,
+    /// An `add field` into a type an earlier operator of its migration adds, while the type
+    /// waits on the relation a later operator adds, then a revert of it.
+    FieldIntoWaiting,
 }
 
 impl Reach {
@@ -325,7 +328,7 @@ impl Reach {
     ];
 
     /// The shapes of structural operators each drawn over a relation of its own.
-    pub const STRUCTURAL: [Reach; 24] = [
+    pub const STRUCTURAL: [Reach; 25] = [
         Reach::MergeBy,
         Reach::MergeByConstant,
         Reach::SplitGuarded,
@@ -350,6 +353,7 @@ impl Reach {
         Reach::UnnestDefaultByName,
         Reach::EveryCtorCheck,
         Reach::SplitFixedNested,
+        Reach::FieldIntoWaiting,
     ];
 
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a
@@ -779,6 +783,9 @@ struct Model {
     unbuilt: bool,
     /// The shape the operator drawn next steers toward.
     want: Option<Reach>,
+    /// The way to draw the shape `want` names, by its position among those `shapes.txt` states
+    /// for it and the kind drawn; any when `None`.
+    way: Option<usize>,
     /// The added sums whose constructors an unnest of this migration made relation-level, which
     /// it drops only while `SEARCH_DROP_UNNESTED_TYPE` holds.
     unnested: Vec<String>,
@@ -948,7 +955,29 @@ impl Case {
     pub fn migration(
         &self,
         seed: u64,
+        want: (Kind, bool, Option<Reach>),
+        version: u64,
+    ) -> Option<Migration> {
+        self.drawn(seed, want, None, version)
+    }
+
+    /// Returns the migration [`Case::migration`] draws with `seed` toward structural shape
+    /// `reach` as `kind`, its first operators the way to draw them `shapes.txt` states at `way`
+    /// among those for `reach` and `kind`; `None` when it states none there.
+    pub fn shaped(
+        &self,
+        seed: u64,
+        (kind, reach, way): (Kind, Reach, usize),
+        version: u64,
+    ) -> Option<Migration> {
+        self.drawn(seed, (kind, false, Some(reach)), Some(way), version)
+    }
+
+    fn drawn(
+        &self,
+        seed: u64,
         (kind, broke, want): (Kind, bool, Option<Reach>),
+        way: Option<usize>,
         version: u64,
     ) -> Option<Migration> {
         let mut rng = Rng::new(seed);
@@ -958,6 +987,7 @@ impl Case {
             version,
             unbuilt: false,
             want,
+            way,
             unnested: Vec::new(),
         };
         let mut ops = m.draw(&mut rng, kind, broke)?;

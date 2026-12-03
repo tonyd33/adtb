@@ -351,3 +351,10 @@ split constructor {t}.C into D { x: I64 } | E { x: I64 } | F { x: I64 } | G { x:
     | C { x, u: L } -> G { x: x }
 then
 revert {v}
+
+shape FieldIntoWaiting AddField commits A x q | B y
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { y: I64 }
+add field {t}.A.q: Option (Key {r}) on delete clear fill None
+add relation {r} : {t} key id generate sequence
+then
+revert {v}

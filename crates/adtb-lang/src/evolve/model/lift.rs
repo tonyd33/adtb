@@ -415,7 +415,8 @@ impl<'a> Lifting<'a> {
                         else {
                             return Err(missing("a default"));
                         };
-                        fills.push((fid.raw(), did.raw(), value.clone()));
+                        let from = [ctor.as_ref().and_then(|c| self.from(c)), self.from(field)];
+                        fills.push((fid.raw(), did.raw(), value.clone(), from));
                     }
                 }
                 RelationClause::Computed(n, ty, e) => {

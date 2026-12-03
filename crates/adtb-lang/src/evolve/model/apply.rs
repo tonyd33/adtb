@@ -272,7 +272,6 @@ impl Model {
         model.lifted.clear();
         model.expecting(m);
         model.naming = naming::Naming::default();
-        model.terms_mut(&mut Term::forget_origin);
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
         let mut maps = Vec::new();
@@ -383,7 +382,7 @@ impl Model {
             });
         }
         let names = (naming && checks).then(|| {
-            model.name_late();
+            model.name_late(run.is_new_text());
             let copied = std::mem::take(&mut model.naming).into_names()?;
             let mut names = run.take_noted();
             names.extend(copied);

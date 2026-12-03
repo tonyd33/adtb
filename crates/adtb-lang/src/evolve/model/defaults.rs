@@ -17,12 +17,17 @@ use crate::span::FileId;
 #[derive(Clone, Debug, Default)]
 pub(super) struct Defaults(BTreeMap<u64, Held>);
 
-/// The default of one field: its id and its value.
+/// The default of one field: its id, its value and the names of the migration's text the
+/// constructor and field names of its clause copy.
 #[derive(Clone, Debug)]
 struct Held {
     id: u64,
     value: Term,
+    from: ClauseNames,
 }
+
+/// The names of the migration's text a `default` clause's constructor and field names copy.
+pub(super) type ClauseNames = [Option<Range<usize>>; 2];
 
 /// A `default` clause as printed: the fields it fills, in declaration order, and the constructor
 /// it names, `None` when it names none.
@@ -40,13 +45,14 @@ enum Unimaged {
 }
 
 impl Defaults {
-    /// Returns the defaults `fills` lists, each a field, its default's id and its value.
+    /// Returns the defaults `fills` lists, each a field, its default's id, its value and the
+    /// names its clause copies.
     ///
     /// Fail when a field is listed twice.
-    pub(super) fn lifted(fills: Vec<(u64, u64, Term)>) -> Result<Defaults, String> {
+    pub(super) fn lifted(fills: Vec<(u64, u64, Term, ClauseNames)>) -> Result<Defaults, String> {
         let mut out = BTreeMap::new();
-        for (field, id, value) in fills {
-            if out.insert(field, Held { id, value }).is_some() {
+        for (field, id, value, from) in fills {
+            if out.insert(field, Held { id, value, from }).is_some() {
                 return Err(format!("field {field} has two defaults"));
             }
         }
@@ -126,12 +132,13 @@ impl Model {
         let rel = &self.relations[&r];
         for g in self.default_groups(r) {
             let first = g.fields[0];
+            let [ctor, field] = rel.defaults.0[&first].from.clone();
             out.push("\n  default ");
             if let Some(c) = g.ctor {
-                out.push(&self.ctors[&c].name);
+                out.name(&self.ctors[&c].name, ctor);
                 out.push(".");
             }
-            out.push(&self.fields[&first].name);
+            out.name(&self.fields[&first].name, field);
             out.push(" = ");
             out.term(&rel.defaults.0[&first].value, self);
             let rest: Vec<&Term> = g.fields[1..]
@@ -271,6 +278,7 @@ impl Model {
             let held = Held {
                 id,
                 value: value.clone(),
+                from: ClauseNames::default(),
             };
             let rel = self
                 .relations
@@ -397,8 +405,8 @@ impl Model {
             for &f in to {
                 let id = self.fresh(Space::Default);
                 let rel = self.relations.get_mut(&r).expect("a relation variable");
-                let value = rel.defaults.0[&from].value.clone();
-                rel.defaults.0.insert(f, Held { id, value });
+                let Held { value, from, .. } = rel.defaults.0[&from].clone();
+                rel.defaults.0.insert(f, Held { id, value, from });
             }
         }
     }
@@ -433,9 +441,9 @@ impl Model {
                 .into_iter()
                 .filter(|f| own.contains(f))
                 .collect();
-            let mut put: BTreeMap<u64, Term> = BTreeMap::new();
+            let mut put: BTreeMap<u64, (Term, ClauseNames)> = BTreeMap::new();
             for &f in &on {
-                let value = self.relations[&r].defaults.0[&f].value.clone();
+                let Held { value, from, .. } = self.relations[&r].defaults.0[&f].clone();
                 let images = match self.default_images(r, f, image) {
                     Ok(images) => images,
                     Err(Unimaged::Uncarried) => {
@@ -454,13 +462,14 @@ impl Model {
                     }
                 };
                 for g in images {
-                    put.entry(g).or_insert_with(|| value.clone());
+                    put.entry(g)
+                        .or_insert_with(|| (value.clone(), from.clone()));
                 }
             }
-            for (g, value) in put {
+            for (g, (value, from)) in put {
                 let id = self.fresh(Space::Default);
                 let rel = self.relations.get_mut(&r).expect("a relation variable");
-                rel.defaults.0.insert(g, Held { id, value });
+                rel.defaults.0.insert(g, Held { id, value, from });
             }
         }
         Ok(())

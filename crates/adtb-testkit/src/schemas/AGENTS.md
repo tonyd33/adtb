@@ -24,8 +24,9 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   `Reach::STRUCTURAL` over a relation its migration adds, as each kind
   `Reach::kinds` gives it, applies it with no engine, and fails unless each is refused for the
   reason its shape states, or leaves the declarations its model predicts and each migration
-  after it in its shape commits or is refused as stated: once a shape and kind by default, eight
-  times under deep. A broken shape its `REPLAYED` lists, refused only as new text, must also
+  after it in its shape commits or is refused as stated: each way `shapes.txt` states to draw a
+  shape as a kind, once by default, eight times under deep, and each way that commits or that
+  `REPLAYED` lists named at least once. A broken shape its `REPLAYED` lists, refused only as new text, must also
   apply and check through `Source::migrate`, as an open replays a log holding it, keeping the
   predicate the operator adding the check writes. A shape that commits or that `REPLAYED`
   lists also goes, as drawn, in

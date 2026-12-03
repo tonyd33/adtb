@@ -35,8 +35,9 @@ struct Drawn {
 }
 
 /// The kind of an operator by the words its text starts with.
-const KINDS: [(&str, Kind); 13] = [
+const KINDS: [(&str, Kind); 14] = [
     ("add type", Kind::AddType),
+    ("add field", Kind::AddField),
     ("add relation", Kind::AddRelation),
     ("add check", Kind::AddCheck),
     ("add unique", Kind::AddUnique),
@@ -147,7 +148,10 @@ impl Model {
             .iter()
             .filter(|d| d.reach == reach && d.kind == kind)
             .collect();
-        let d = *rng.pick_some(&can)?;
+        let d = match self.way {
+            Some(k) => *can.get(k)?,
+            None => *rng.pick_some(&can)?,
+        };
         let n = self.fresh("");
         let names = |text: &str| {
             [

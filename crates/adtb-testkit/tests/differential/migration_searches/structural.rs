@@ -152,13 +152,17 @@ fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Returns the migration of shape `reach` drawn as `kind` over the schema of the case of `seed`,
-/// the first step alone, with the source of that schema.
-fn drawn(seed: u64, reach: Reach, kind: Kind) -> Result<Option<(Source, Migration)>, String> {
+/// Returns the migration of shape `reach` drawn as `kind` the way `shapes.txt` states at `way`
+/// among those for them, over the schema of the case of `seed`, the first step alone, with the
+/// source of that schema.
+fn drawn(
+    seed: u64,
+    (reach, kind, way): (Reach, Kind, usize),
+) -> Result<Option<(Source, Migration)>, String> {
     let case = schemas::case(seed, 0);
     let source = applied(&Source::default(), &corpus::migration(&case.decls())?)?
         .map_err(|why| format!("the checker refuses the schema: {why:?}"))?;
-    let m = case.migration(seed, (kind, false, Some(reach)), 2);
+    let m = case.shaped(seed, (kind, reach, way), 2);
     let m = m.and_then(|m| m.prefix(1));
     Ok(
         m.filter(|m| m.ops().iter().any(|o| o.reach() == Some(reach)))
@@ -173,26 +177,33 @@ fn each_structural_shape_applies_as_predicted() {
     let mut failures = Vec::new();
     for reach in Reach::STRUCTURAL {
         for kind in reach.kinds() {
-            let name = format!("{reach:?} as {kind:?}");
-            let (mut hits, mut names) = (0, 0);
-            for seed in (first..).take(wanted() * TRIES) {
-                if hits == wanted() {
-                    break;
+            let ways = schemas::stated().filter(|(r, k, ..)| (*r, *k) == (reach, kind));
+            for (way, (.., commits, _, _)) in ways.enumerate() {
+                let name = format!("{reach:?} as {kind:?}, way {way}");
+                let (mut hits, mut names) = (0, 0);
+                for seed in (first..).take(wanted() * TRIES) {
+                    if hits == wanted() {
+                        break;
+                    }
+                    match drawn(seed, (reach, kind, way)) {
+                        Ok(Some((source, m))) => match judged(&source, &m) {
+                            Ok(was_named) => {
+                                hits += 1;
+                                names += usize::from(was_named);
+                            }
+                            Err(e) => {
+                                failures.push(format!("seed {seed}, {name}: {e}\n{}", m.text()));
+                            }
+                        },
+                        Ok(None) => {}
+                        Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
+                    }
                 }
-                match drawn(seed, reach, kind) {
-                    Ok(Some((source, m))) => match judged(&source, &m) {
-                        Ok(was_named) => {
-                            hits += 1;
-                            names += usize::from(was_named);
-                        }
-                        Err(e) => failures.push(format!("seed {seed}, {name}: {e}\n{}", m.text())),
-                    },
-                    Ok(None) => {}
-                    Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
+                reached.insert(name.clone(), hits);
+                if commits || REPLAYED.contains(&(kind, reach)) {
+                    named.insert(name, names);
                 }
             }
-            reached.insert(name.clone(), hits);
-            named.insert(name, names);
         }
     }
     eprintln!("structural shapes judged: {reached:?}, named: {named:?}");
@@ -200,17 +211,10 @@ fn each_structural_shape_applies_as_predicted() {
     for (name, hits) in reached {
         profile::assert_reached(&name, hits, wanted());
     }
-    let mut checked = 0;
-    for (reach, kind, commits, ..) in schemas::stated() {
-        if commits || REPLAYED.contains(&(kind, reach)) {
-            let name = format!("{reach:?} as {kind:?}");
-            if let Some(&n) = named.get(&name) {
-                profile::assert_reached(&format!("{name}, named"), n, 1);
-                checked += 1;
-            }
-        }
+    for (name, &n) in &named {
+        profile::assert_reached(&format!("{name}, named"), n, 1);
     }
-    profile::assert_reached("shapes that commit or replay", checked, 1);
+    profile::assert_reached("ways that commit or replay", named.len(), 1);
 }
 
 /// The engine script storing each shape that commits or that `REPLAYED` lists as a log an

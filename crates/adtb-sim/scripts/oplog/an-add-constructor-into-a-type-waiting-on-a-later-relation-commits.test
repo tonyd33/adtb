@@ -1,0 +1,33 @@
+# An add constructor into a type an earlier operator of the migration added, waiting on the
+# relation a later operator adds, prints its constructor between the type's constructors. The
+# migration commits and writes reach each constructor before and after an open.
+seed 1
+
+migrate
+  module app
+  add module app
+
+migrate
+  module app
+  add type T { id: Key ts } = A { u: I64 } | B { v: I64 }
+  add constructor T.C { w: Option I64 } after A
+  add relation ts : T key id generate sequence
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v" or f.name == "w") select { n: f.name, t: f.field_type }
+----
+{ n: "u", t: "I64" }
+{ n: "v", t: "I64" }
+{ n: "w", t: "Option I64" }
+
+run
+  insert ts.A { u: 1 }
+  insert ts.B { v: 3 }
+
+reopen
+
+query rowsort
+  from t in ts select match t | A a -> { c: "A", n: a.u } | C c -> { c: "C", n: 0 } | B b -> { c: "B", n: b.v }
+----
+{ c: "A", n: 1 }
+{ c: "B", n: 3 }

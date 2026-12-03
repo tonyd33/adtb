@@ -103,9 +103,15 @@ pub(super) fn sel_range(text: &str, idents: &[ast::Ident]) -> Range<usize> {
 impl Model {
     /// Returns a selection of the constructors `ctors`: `C`, or `(C | D)`.
     pub(super) fn selection(&self, ctors: &[u64]) -> Term {
+        self.selection_copying(ctors, |_| None)
+    }
+
+    /// Returns a selection of the constructors `ctors`, each name copying the range of the
+    /// migration's text `from` gives its constructor.
+    fn selection_copying(&self, ctors: &[u64], from: impl Fn(u64) -> Option<Range<usize>>) -> Term {
         let names = ctors
             .iter()
-            .map(|&c| Term::name((Space::Shared, c), &self.ctors[&c].name));
+            .map(|&c| Term::name((Space::Shared, c), &self.ctors[&c].name).copying(from(c)));
         if ctors.len() == 1 {
             return Term::concat(names);
         }
@@ -275,10 +281,21 @@ impl Model {
                         Some(Some(out)) if out.is_empty() => {}
                         Some(Some(out)) => {
                             let range = sel_range(built.text(file), idents);
+                            let fine = self.origins_at(j);
+                            let from = |c: u64| {
+                                let (x, _) = idents.iter().zip(&names).find(|(_, n)| {
+                                    if gone.contains(n) {
+                                        by.contains(&c)
+                                    } else {
+                                        **n == c
+                                    }
+                                })?;
+                                term::fine_at(&fine, &x.span.range(), false)
+                            };
                             edits.push(Edit {
                                 decl: j,
                                 range: range.start - h..range.end - h,
-                                with: self.selection(&out),
+                                with: self.selection_copying(&out, from),
                             });
                         }
                     }

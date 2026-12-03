@@ -13,7 +13,8 @@
 # 16 UnnestRevertChecked as Unnest, 17 EveryCtorCheck as Split, 18 EveryCtorCheck as Split,
 # 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
 # 22 SplitFixedNested as Split, 23 WiderSelection as Merge, 24 WiderSelection as Merge,
-# 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest.
+# 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest,
+# 28 FieldIntoWaiting as AddField.
 seed 1
 
 migrate stored
@@ -274,6 +275,10 @@ migrate stored
   add type T27 { id: Key r27, n: I64 } = A { x: I64 } | B { x: I64 } | C { q: Option (Key r27.(A | B | C)) on delete clear } | D { z: I64 }
   add relation r27 : T27 key id generate sequence
   nest constructor T27.(A | B) into N { k: K27 }
+  module app
+  add type T28 { id: Key r28, n: I64 } = A { x: I64 } | B { y: I64 }
+  add field T28.A.q: Option (Key r28) on delete clear fill None
+  add relation r28 : T28 key id generate sequence
 
 query rowsort
   from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
@@ -297,6 +302,7 @@ query rowsort
 "Option (Key r25.(M | C))"
 "Option (Key r26)"
 "Option (Key r27.(N | C))"
+"Option (Key r28)"
 
 reopen
 
@@ -322,3 +328,4 @@ query rowsort
 "Option (Key r25.(M | C))"
 "Option (Key r26)"
 "Option (Key r27.(N | C))"
+"Option (Key r28)"

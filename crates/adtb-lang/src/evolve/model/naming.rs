@@ -111,6 +111,39 @@ fn harvest(out: &mut Names, names: &Names, fine: &[Fine], from: &Range<usize>) {
     }
 }
 
+/// Returns whether `names`, of a build of a file holding declaration `p` after a header of `h`
+/// bytes, resolve to an object a name of a term the copy `from` of the migration's text wrote
+/// that no piece copying the migration's text prints. The copy wrote each term holding a piece
+/// copying part of `from`, and each term holding no piece whose innermost holder copies `from`.
+/// A name of an arm an operator wrote is that arm's.
+fn unnamed(names: &Names, p: &Printed, h: usize, from: &Range<usize>) -> bool {
+    let within = |r: &Range<usize>, n: &Range<usize>| r.start <= n.start && n.end <= r.end;
+    names.ids_within(h..usize::MAX).any(|(n, ..)| {
+        let n = n.start - h..n.end - h;
+        let fine = p.fine().iter().map(|(r, o, _)| (r, o));
+        let Some(t) = p
+            .terms()
+            .iter()
+            .filter(|t| within(t, &n))
+            .min_by_key(|t| t.len())
+        else {
+            return false;
+        };
+        if fine.clone().any(|(r, _)| within(r, &n)) || p.arms().iter().any(|(_, r)| within(r, &n)) {
+            return false;
+        }
+        let mut copied = fine.filter(|(r, _)| within(t, r)).peekable();
+        let holders = p.origins().iter().filter(|(r, _)| within(r, &n));
+        let inner = holders.clone().map(|(r, _)| r.len()).min();
+        match copied.peek() {
+            Some(_) => copied.any(|(_, o)| within(from, o)),
+            None => holders
+                .filter(|(r, _)| Some(r.len()) == inner)
+                .any(|(_, o)| o == from),
+        }
+    })
+}
+
 /// Returns whether file `file` of `built`, whose names are `names`, writes a name `built` does not
 /// resolve to an object: one it does not declare, or a relation variable a later operator adds.
 fn waits(built: &Built, file: FileId, names: &Names) -> bool {
@@ -127,8 +160,12 @@ impl Model {
     }
 
     /// Returns each of the copies `froms` of the migration's text the declarations hold, with
-    /// the first file holding it: whole, or a piece of a term copying part of it.
-    fn copies<'a>(&self, froms: impl Iterator<Item = &'a Range<usize>>) -> Vec<Placed> {
+    /// the first file holding it: whole, or a piece of a term copying part of it. Returns too
+    /// each declaration as printed, declaration `i` at index `i`.
+    fn copies<'a>(
+        &self,
+        froms: impl Iterator<Item = &'a Range<usize>>,
+    ) -> (Vec<Placed>, Vec<Printed>) {
         let printed: Vec<_> = (0..self.decls.len())
             .map(|i| self.print_mapped(i))
             .collect();
@@ -138,7 +175,8 @@ impl Model {
         };
         let at = |from: &Range<usize>| printed.iter().position(|p| holds(p, from));
         let placed = |from: &Range<usize>| Some((from.clone(), FileId(at(from)? as u32)));
-        froms.filter_map(placed).collect()
+        let placed = froms.filter_map(placed).collect();
+        (placed, printed)
     }
 
     /// Name the copies of the migration's text the operator just applied made in the
@@ -148,26 +186,35 @@ impl Model {
         let mut made = run.copies().to_vec();
         made.dedup();
         let pending = self.naming.pending.iter().map(|(f, ..)| f);
-        let placed = self.copies(made.iter().chain(pending));
+        let (placed, printed) = self.copies(made.iter().chain(pending));
         let mut naming = std::mem::take(&mut self.naming);
         let at = |from: &Range<usize>| placed.iter().any(|(f, _)| f == from);
         (naming.pending).extend(made.iter().map(|from| (from.clone(), None, at(from))));
         naming.made.extend(made.iter().cloned());
         if let Ok((built, _)) = self.built(&[], &run.ahead(self)) {
-            self.name_pending(&mut naming, &built, (&placed, &made), false);
+            let new_text = run.is_new_text();
+            self.name_pending(
+                &mut naming,
+                &built,
+                (&placed, &printed, &made),
+                (false, new_text),
+            );
         }
         self.naming = naming;
     }
 
     /// Name the copies still unnamed in the declarations the migration leaves.
-    pub(super) fn name_late(&mut self) {
+    pub(super) fn name_late(&mut self, new_text: bool) {
         if self.naming.pending.is_empty() {
             return;
         }
-        let placed = self.copies(self.naming.pending.iter().map(|(f, ..)| f));
+        let (placed, printed) = self.copies(self.naming.pending.iter().map(|(f, ..)| f));
         let mut naming = std::mem::take(&mut self.naming);
         match self.built(&[], &[]) {
-            Ok((built, _)) => self.name_pending(&mut naming, &built, (&placed, &[]), true),
+            Ok((built, _)) => {
+                let places = (placed.as_slice(), printed.as_slice(), &[][..]);
+                self.name_pending(&mut naming, &built, places, (true, new_text));
+            }
             Err(_) => naming
                 .missing
                 .extend(naming.pending.drain(..).map(|(from, ..)| {
@@ -183,13 +230,15 @@ impl Model {
     /// Name each pending copy of `naming` whose declaration `built` resolves every name of, or
     /// every one when `last`, and hold for the others the names `built` resolves in them, naming
     /// a copy of `made` by them too. Name each `placed` lacks by the names held for it, noting it
-    /// as missing when none are.
+    /// as missing when none are. When `new_text`, note as missing each copy `built` resolves a
+    /// name of that no piece copying the migration's text prints, the declarations printed as
+    /// `printed`.
     fn name_pending(
         &self,
         naming: &mut Naming,
         built: &Built,
-        (placed, made): (&[Placed], &[Range<usize>]),
-        last: bool,
+        (placed, printed, made): (&[Placed], &[Printed], &[Range<usize>]),
+        (last, new_text): (bool, bool),
     ) {
         let mut kept = Vec::new();
         for (from, named, was_placed) in std::mem::take(&mut naming.pending) {
@@ -214,6 +263,14 @@ impl Model {
             let (names, fine) = (built.names(file), self.origins_at(file.0 as usize));
             let mut held = Names::default();
             harvest(&mut held, &names, &fine, &from);
+            let h = format!("module {}\n", self.decls[file.0 as usize].module).len();
+            if new_text && unnamed(&names, &printed[file.0 as usize], h, &from) {
+                let why = "an operator rewrote a name of this operand's text in the declarations without the text it copies, so its names do not resolve";
+                naming
+                    .missing
+                    .push(Diag::new(Span::new(from.start, from.end), why));
+                continue;
+            }
             for (r, by) in built.ahead_ranges(file) {
                 let at = term::fine_at(&fine, &r, false);
                 let at = at.filter(|o| from.start <= o.start && o.end <= from.end);

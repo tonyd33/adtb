@@ -216,21 +216,6 @@ impl Term {
         Term::of(vec![Piece::Text(s.to_string(), at)])
     }
 
-    /// Forget the ranges of a migration's text the pieces copy.
-    pub(super) fn forget_origin(&mut self) {
-        for p in &mut self.0 {
-            match p {
-                Piece::Text(_, from) => *from = None,
-                Piece::Name { from, .. }
-                | Piece::Added { from, .. }
-                | Piece::Dropped { from, .. } => {
-                    *from = None;
-                }
-                Piece::Copy { .. } | Piece::Arm { .. } => {}
-            }
-        }
-    }
-
     /// Returns each range of the term as `model` prints it from `start` that a piece copying
     /// the migration's text takes, with the range it copies.
     pub(super) fn fine(&self, model: &Model, start: usize) -> Vec<Fine> {
