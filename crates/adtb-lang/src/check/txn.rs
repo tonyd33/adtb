@@ -257,7 +257,7 @@ pub fn check_txn_in(
         terms: c.terms,
         term,
     };
-    crate::analysis::txn_diag(compiled, &txn, t.span)?;
+    crate::analysis::query_diag(compiled, &txn.terms, txn.term, t.span)?;
     crate::kernel::assert_valid(schema, &txn.terms, &[(txn.term, Vec::new())]);
     Ok(txn)
 }

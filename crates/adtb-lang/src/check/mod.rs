@@ -915,7 +915,7 @@ pub fn check_query_in(
         terms: c.terms,
         term,
     };
-    crate::analysis::query_diag(compiled, &query, q.span)?;
+    crate::analysis::query_diag(compiled, &query.terms, query.term, q.span)?;
     crate::kernel::assert_valid(schema, &query.terms, &[(query.term, Vec::new())]);
     Ok(query)
 }

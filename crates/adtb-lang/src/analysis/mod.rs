@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::capability::{self, Judge, Reach, RootKind};
-use crate::check::{Adhoc, AsSchema, Compiled, Query, Txn};
+use crate::check::{Adhoc, AsSchema, Compiled};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, Root};
 use crate::schema::{DefaultValue, Schema};
@@ -235,24 +235,17 @@ fn judged(
     Ok(())
 }
 
-/// Normalise a checked registered query and apply the acceptance rules over its normal form.
-pub(crate) fn query_diag(c: &Compiled<impl AsSchema>, q: &Query, span: Span) -> Result<(), Diag> {
+/// Normalise checked registered query or transaction `term` and apply the acceptance rules over
+/// its normal form.
+pub(crate) fn query_diag(
+    c: &Compiled<impl AsSchema>,
+    terms: &Terms,
+    term: Tm,
+    span: Span,
+) -> Result<(), Diag> {
     let schema = c.schema();
-    system::program(c, q.terms(), [q.term()], span)?;
-    judged(schema, &Judge::new(c), RootKind::Query, q.terms(), q.term())
-        .map_err(|m| Diag::new(span, m))?;
-    let n = norm::registered(c, q.terms(), q.term(), RootKind::Query)
-        .map_err(|e| diag(schema, span, e))?;
-    accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))
-}
-
-/// Normalise a checked registered transaction and apply the acceptance rules over its normal form.
-pub(crate) fn txn_diag(c: &Compiled<impl AsSchema>, t: &Txn, span: Span) -> Result<(), Diag> {
-    let schema = c.schema();
-    system::program(c, t.terms(), [t.term()], span)?;
-    judged(schema, &Judge::new(c), RootKind::Query, t.terms(), t.term())
-        .map_err(|m| Diag::new(span, m))?;
-    let n = norm::registered(c, t.terms(), t.term(), RootKind::Query)
-        .map_err(|e| diag(schema, span, e))?;
+    system::program(c, terms, [term], span)?;
+    judged(schema, &Judge::new(c), RootKind::Query, terms, term).map_err(|m| Diag::new(span, m))?;
+    let n = norm::registered(c, terms, term, RootKind::Query).map_err(|e| diag(schema, span, e))?;
     accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))
 }
