@@ -329,6 +329,22 @@ impl DeclOf {
     }
 }
 
+impl Inverse {
+    /// Remove each check, constraint arm and set membership the step sets beside its own
+    /// objects whose object `gone` holds.
+    pub(super) fn shed(&mut self, gone: &BTreeSet<Obj>) {
+        let kept = |id| !gone.contains(&(Space::Constraint, id));
+        match self {
+            Inverse::Restructure { checks, .. } => checks.retain(|c| kept(c.0)),
+            Inverse::Readd { joins, arms, .. } => {
+                joins.retain(|&s| !gone.contains(&(Space::Set, s)));
+                arms.retain(|a| kept(a.0));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Model {
     /// Refuse step `inv` of a revert when it names by id an object the model lacks and `late`,
     /// the source after the reverted migration, holds.

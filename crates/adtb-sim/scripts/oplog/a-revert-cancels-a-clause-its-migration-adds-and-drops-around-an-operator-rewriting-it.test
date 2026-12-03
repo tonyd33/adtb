@@ -1,0 +1,158 @@
+# A migration that adds a check, a constraint or a named set, rewrites it by a merge, a nest or
+# the removal of a constructor, and drops it reverts to the schema and rows before it, and a
+# revert of that revert applies it again.
+seed 1
+use empty
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts, n: I64 } = A { }
+  add relation ts : T key id generate sequence
+  add type U { id: Key us, n: I64 } = A { } | C { g: I64 } | D { g: I64 }
+  add relation us : U key id generate sequence
+  add type V { id: Key vs, n: I64 } = A { } | C { g: I64 } | D { g: I64 }
+  add relation vs : V key id generate sequence
+  add check pos on ts (n > 0)
+  add set Q of us = A | D
+
+run
+  insert ts.A { n: 1 }
+  insert us.A { n: 2 }
+  insert us.D { n: 3, g: -1 }
+  insert vs.D { n: 4, g: 5 }
+
+migrate
+  module ts
+  deprecate us.C
+  deprecate vs.C
+
+migrate
+  module ts
+  add constructor T.C { g: I64 }
+  add constructor T.D { g: I64 }
+  add check k on ts.(C | D) (g >= (-2))
+  add type K = C | D
+  merge constructor T.(C | D) into CD { k: K, g: I64 }
+  drop check k
+
+migrate
+  module ts
+  add constructor T.E { g: I64 }
+  add constructor T.F { g: I64 }
+  add check j on ts.(E | F) (g >= 0)
+  add type L = E { g: I64 } | F { g: I64 }
+  nest constructor T.(E | F) into N { inner: L }
+  drop check j
+
+migrate
+  module ts
+  add set S of us = C | D
+  add constraint neg = from v in vs where (match v | A a -> false | C c -> c.g < 0 | D d -> d.g < 0) select v
+  remove constructor U.C
+  remove constructor V.C
+  drop set S of us
+  drop constraint neg
+
+run
+  insert ts.A { n: 5 }
+
+migrate
+  module ts
+  revert 0005
+
+migrate
+  module ts
+  revert 0004
+
+migrate
+  module ts
+  revert 0003
+
+reopen
+
+query rowsort
+  from c in catalog::constructors, t in catalog::types
+    where c.sum == t.id and t.module == "ts" and c.dropped == None and t.dropped == None
+    select { t: t.name, c: c.name, p: c.position }
+----
+{ c: "A", p: 1, t: "T" }
+{ c: "A", p: 1, t: "U" }
+{ c: "A", p: 1, t: "V" }
+{ c: "C", p: 2, t: "U" }
+{ c: "C", p: 2, t: "V" }
+{ c: "D", p: 3, t: "U" }
+{ c: "D", p: 3, t: "V" }
+
+query rowsort
+  from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }
+----
+{ n: "pos", t: "check pos on ts (n > 0)" }
+
+query rowsort
+  from s in catalog::named_sets where s.dropped == None select s.name
+----
+"Q"
+
+query rowsort
+  from s in catalog::ctor_states, c in catalog::constructors, r in catalog::relations
+    where s.ctor == c.id and s.relation == r.id and (r.name == "us" or r.name == "vs")
+    select { r: r.name, c: c.name, s: s.stage }
+----
+{ c: "A", r: "us", s: Enabled }
+{ c: "A", r: "vs", s: Enabled }
+{ c: "C", r: "us", s: Deprecated }
+{ c: "C", r: "vs", s: Deprecated }
+{ c: "D", r: "us", s: Enabled }
+{ c: "D", r: "vs", s: Enabled }
+
+query rowsort
+  from t in ts select { n: t.n }
+----
+{ n: 1 }
+{ n: 5 }
+
+query rowsort
+  from u in us select match u | A a -> { n: a.n, g: 0 } | C c -> { n: c.n, g: c.g } | D d -> { n: d.n, g: d.g }
+----
+{ g: -1, n: 3 }
+{ g: 0, n: 2 }
+
+query rowsort
+  from v in vs select match v | A a -> { n: a.n, g: 0 } | C c -> { n: c.n, g: c.g } | D d -> { n: d.n, g: d.g }
+----
+{ g: 5, n: 4 }
+
+migrate
+  module ts
+  revert 0008
+
+migrate
+  module ts
+  revert 0006
+
+reopen
+
+query rowsort
+  from c in catalog::constructors, t in catalog::types
+    where c.sum == t.id and t.module == "ts" and c.dropped == None and t.dropped == None
+    select { t: t.name, c: c.name, p: c.position }
+----
+{ c: "A", p: 1, t: "T" }
+{ c: "A", p: 1, t: "U" }
+{ c: "A", p: 1, t: "V" }
+{ c: "C", p: 1, t: "K" }
+{ c: "CD", p: 2, t: "T" }
+{ c: "D", p: 2, t: "K" }
+{ c: "D", p: 2, t: "U" }
+{ c: "D", p: 2, t: "V" }
+
+query rowsort
+  from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }
+----
+{ n: "pos", t: "check pos on ts (n > 0)" }
+
+query rowsort
+  from s in catalog::named_sets where s.dropped == None select s.name
+----
+"Q"

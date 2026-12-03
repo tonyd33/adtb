@@ -508,13 +508,12 @@ impl Transient {
         Transient { objects, cancelled }
     }
 
-    /// Drop from `steps` each step naming by id only transient objects.
+    /// Shed from each step of `steps` the transient objects it restores beside its own, then
+    /// drop each step naming by id only transient objects.
     fn drop_named(&self, steps: &mut [Undoing]) {
-        if self.objects.is_empty() {
-            return;
-        }
         for (step, _) in steps {
-            step.retain(|inv| {
+            step.retain_mut(|inv| {
+                inv.shed(&self.objects);
                 let (named, _) = inv.named();
                 named.is_empty() || !named.iter().all(|o| self.objects.contains(o))
             });

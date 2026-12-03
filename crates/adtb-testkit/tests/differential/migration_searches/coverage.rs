@@ -50,6 +50,8 @@ struct Covers {
     scope: Option<BTreeSet<String>>,
     /// Its text without its scope.
     what: String,
+    /// A unique's, index's or default's word and the text of each element.
+    elems: Option<(&'static str, Vec<String>)>,
     text: String,
     rows: BTreeSet<Vec<Value>>,
     /// A delete action, and the name of its field.
@@ -95,7 +97,7 @@ fn covers(
                 .map(|(k, _)| k.clone())
                 .collect()
         };
-        let mut push = |obj, id: Option<u64>, what: String, cs: Option<&[u32]>, rows, action| {
+        let mut push = |obj, id: Option<u64>, (what, elems), cs: Option<&[u32]>, rows, action| {
             if let Some(id) = id {
                 let scope = scope_of(cs);
                 let shown = scope.as_ref().map_or(String::new(), |s| {
@@ -112,6 +114,7 @@ fn covers(
                     scope,
                     text: format!("{}: {what}{shown}", rel.name),
                     what,
+                    elems,
                     rows,
                     action,
                 });
@@ -120,7 +123,7 @@ fn covers(
         push(
             Obj::Key,
             ids.key_id(r).map(u64::from),
-            format!("key ({})", rel.key.join(", ")),
+            (format!("key ({})", rel.key.join(", ")), None),
             None,
             within(None, &[]),
             None,
@@ -139,7 +142,7 @@ fn covers(
             push(
                 obj,
                 ids.index_id(r, at).map(u64::from),
-                format!("{verb} ({})", elems.join(", ")),
+                clause(verb, elems.iter().map(|e| (*e).to_owned()).collect()),
                 x.scope.as_deref(),
                 within(x.scope.as_deref(), &roots),
                 None,
@@ -149,7 +152,7 @@ fn covers(
             push(
                 Obj::Set,
                 ids.set_id(r, &s.name).map(u64::from),
-                format!("set {}", s.name),
+                (format!("set {}", s.name), None),
                 Some(&s.ctors),
                 within(Some(&s.ctors), &[]),
                 None,
@@ -161,7 +164,7 @@ fn covers(
             push(
                 Obj::Default,
                 ids.default_id(r, d.field).map(u64::from),
-                format!("default {name}"),
+                clause("default", vec![name.clone()]),
                 scope.as_deref(),
                 within(scope.as_deref(), &[name]),
                 None,
@@ -171,7 +174,7 @@ fn covers(
             push(
                 Obj::Computed,
                 ids.computed_id(r, at).map(u64::from),
-                format!("computed {}", c.name),
+                (format!("computed {}", c.name), None),
                 None,
                 within(None, &[]),
                 None,
@@ -192,7 +195,7 @@ fn covers(
             push(
                 Obj::Action,
                 Some(u64::from(id)),
-                format!("{name} on delete {acts}"),
+                (format!("{name} on delete {acts}"), None),
                 scope.as_deref(),
                 within(scope.as_deref(), std::slice::from_ref(&name)),
                 Some((acts, name)),
@@ -237,6 +240,7 @@ fn checks(schema: &Schema, all: &BTreeMap<u64, Held>) -> Vec<Covers> {
                 what: format!("check {}", k.name),
                 text: format!("{}: check {} {scope:?}", rel.name, k.name),
                 scope,
+                elems: None,
                 action: None,
             });
         }
@@ -308,6 +312,7 @@ fn constraints(schema: &Schema, names: &[Names], all: &BTreeMap<u64, Held>) -> V
             what: format!("constraint {}", k.name),
             text: format!("{}: constraint {} {scope:?}", rels[&rel], k.name),
             scope,
+            elems: None,
             action: None,
         });
     }
@@ -363,6 +368,51 @@ impl Named {
     }
 }
 
+/// Returns the text without its scope of a clause of word `verb` and elements `elems`, with
+/// both.
+fn clause(verb: &'static str, elems: Vec<String>) -> (String, Option<(&'static str, Vec<String>)>) {
+    (
+        format!("{verb} ({})", elems.join(", ")),
+        Some((verb, elems)),
+    )
+}
+
+/// Returns the text without its scope of the image of `b` over the constructors it ranges over: a
+/// unique's, index's or default's elements that are fields under the names `field` gives them,
+/// else its own, counting in `reached` an image naming a field by another name.
+fn imaged(b: &Covers, field: FieldImage<'_>, reached: &mut Reached) -> Result<String, String> {
+    let (Some((verb, elems)), Some(from)) = (&b.elems, &b.scope) else {
+        return Ok(b.what.clone());
+    };
+    let unnamed = |e: String| format!("`{}` has no field image: {e}", b.text);
+    let mut out = Vec::new();
+    for e in elems {
+        if !bare(e) {
+            out.push(e.clone());
+            continue;
+        }
+        match Named::of(field(&b.rel_name, from, e).map_err(unnamed)?) {
+            Named::One(n) => out.push(n),
+            Named::By(by) => return Err(unnamed(format!("`{e}` takes the names {by:?}"))),
+        }
+    }
+    let what = clause(verb, out).0;
+    count_if(what != b.what, RENAMED, reached);
+    Ok(what)
+}
+
+/// Count `what` in `reached` when `reached_it`.
+fn count_if(reached_it: bool, what: &'static str, reached: &mut Reached) {
+    if reached_it {
+        *reached.counts.entry(what).or_default() += 1;
+    }
+}
+
+/// Returns whether element `e` of a unique or index is a field's name.
+fn bare(e: &str) -> bool {
+    e.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
 /// Returns the count naming a clause of `obj` re-scoped.
 fn re_scoped(obj: Obj) -> &'static str {
     match obj {
@@ -382,7 +432,7 @@ fn re_scoped(obj: Obj) -> &'static str {
 /// as the image of those rows, or whose constructors they do not range over as their `image`,
 /// each side with the rows of each relation by its catalog id. A delete action's field is found
 /// on the `now` side by its id, else by the name `field` gives it; one `field` fails to name
-/// is uncovered.
+/// is uncovered. A re-scoped unique, index or default names each field as `field` does.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn uncovered(
     (was, rows_was): &Covered,
@@ -428,12 +478,8 @@ fn uncovered(
         reached.judged.insert(b.obj);
         *reached.counts.entry("a clause judged").or_default() += 1;
         let before = &rows_was[&b.rel];
-        if rows.iter().any(|k| before[k].0 != after[k].0) {
-            *reached
-                .counts
-                .entry("rows that change constructor")
-                .or_default() += 1;
-        }
+        let moved = rows.iter().any(|k| before[k].0 != after[k].0);
+        count_if(moved, "rows that change constructor", reached);
         let same = |a: &&Covers| a.rel == b.rel && a.obj == b.obj;
         let mapped = b
             .scope
@@ -442,9 +488,16 @@ fn uncovered(
         if let Some((_, to)) = mapped {
             *reached.counts.entry("a clause re-scoped").or_default() += 1;
             *reached.counts.entry(re_scoped(b.obj)).or_default() += 1;
+            let what = match imaged(b, field, reached) {
+                Ok(w) => w,
+                Err(e) => {
+                    out.push(e);
+                    continue;
+                }
+            };
             let named = |a: &Covers| match (&a.action, &image_name) {
                 (Some(x), Some(y)) => y.names(&x.1, a.scope.as_ref()),
-                _ => a.what == b.what,
+                _ => a.what == what,
             };
             let parts: Vec<&Covers> = now
                 .iter()
@@ -602,6 +655,10 @@ const FLOORS: [&str; 6] = [
     "a merge with an empty side",
 ];
 
+/// The count of a re-scoped unique, index or default whose image names a field by another name,
+/// reached under the profile `deep`.
+const RENAMED: &str = "a re-scoped clause naming a renamed field";
+
 /// The clauses of a constructor a split, merge, nest or unnest replaces that the generator
 /// draws with every switch off, each counted re-scoped under the profile `deep`.
 const RE_SCOPED: [Obj; 6] = [
@@ -699,12 +756,22 @@ fn reverted(
         |rel: &str, cs: &BTreeSet<String>, f: &str| -> Result<BTreeMap<String, String>, String> {
             let mut found = BTreeSet::new();
             for w in &was.0 {
-                let (Some((_, name)), Some(scope)) = (&w.action, &w.scope) else {
+                let Some(scope) = &w.scope else {
                     continue;
                 };
+                let names: Vec<&String> = match (&w.action, &w.elems) {
+                    (Some((_, name)), _) => vec![name],
+                    (None, Some((_, elems))) => elems.iter().filter(|e| bare(e)).collect(),
+                    (None, None) => continue,
+                };
                 let (r, image) = m.ctors(&w.rel_name, scope)?;
-                if r == rel && !image.is_disjoint(cs) && m.field(&w.rel_name, scope, name)? == f {
-                    found.insert(name.clone());
+                if r != rel || image.is_disjoint(cs) {
+                    continue;
+                }
+                for name in names {
+                    if m.field(&w.rel_name, scope, name)? == f {
+                        found.insert(name.clone());
+                    }
                 }
             }
             let mut found = found.into_iter();
@@ -898,6 +965,7 @@ fn a_rewritten_clause_covers_the_image_of_the_rows_it_covered() {
         for o in RE_SCOPED {
             profile::assert_reached(re_scoped(o), n(re_scoped(o)), 1);
         }
+        profile::assert_reached(RENAMED, n(RENAMED), 1);
         let all = [
             Obj::Key,
             Obj::Unique,

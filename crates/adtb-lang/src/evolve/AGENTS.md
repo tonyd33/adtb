@@ -21,7 +21,8 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
 - A revert builds its inverses in `model/inverse/`. `Transient::of` decides from the states,
   before any inverse is built, which steps touch only objects the migration both adds and drops;
   those steps are cancelled and their inverses never built, since an inverse can refuse while
-  built, as one demanding a fill does.
+  built, as one demanding a fill does. A kept step sheds each such object it sets beside its own,
+  as a merge's inverse does a check the migration added and dropped, and keeps the rest.
 - The revert law: a revert right after an exact migration restores its schema and rows, and a
   revert of that revert applies it again.
 - An inverse holds after any later migration too: it restores what its migration dropped by id
