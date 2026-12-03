@@ -1,0 +1,21 @@
+# Empty union context does not guess types or allow incompatible operands.
+use provenance
+probe type
+  [] union []
+----
+Invalid { detail: "the type of `[]` is not known here" }
+
+probe type
+  left union [1]
+----
+Invalid { detail: "the operands of `union` have no common type: Set Row and Set I64" }
+
+probe type
+  [1] union left
+----
+Invalid { detail: "the operands of `union` have no common type: Set I64 and Set Row" }
+
+probe type
+  (from x in left group x by x.id into g select (g union []))
+----
+Set (Set Row)

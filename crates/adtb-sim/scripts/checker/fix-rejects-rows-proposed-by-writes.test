@@ -1,0 +1,31 @@
+# Fix rejects rows proposed by writes.
+use provenance
+probe type
+  transact let staged = insert left from left let rows = fix rows = staged union rows in rows update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = insert left from left let rows = fix rows = staged union rows in rows delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = update x in left set x let rows = fix rows = staged union rows in rows update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = update x in left set x let rows = fix rows = staged union rows in rows delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = delete x in left let rows = fix rows = staged union rows in rows update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = delete x in left let rows = fix rows = staged union rows in rows delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }

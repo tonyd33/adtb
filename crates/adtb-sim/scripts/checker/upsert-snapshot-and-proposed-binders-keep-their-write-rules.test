@@ -1,0 +1,21 @@
+# Upsert snapshot and proposed binders keep their write rules.
+use provenance
+probe type
+  insert left Row { id: 1, public: "a", secret: "b" } unless conflict on key else update old set old
+----
+a write
+
+probe type
+  insert left Row { id: 1, public: "a", secret: "b" } unless conflict on key else delete old
+----
+a write
+
+probe type
+  insert left Row { id: 1, public: "a", secret: "b" } unless conflict on key else update new set new
+----
+Invalid { detail: "`update new` needs `new` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `new` is not a row of the snapshot" }
+
+probe type
+  insert left Row { id: 1, public: "a", secret: "b" } unless conflict on key else delete new
+----
+Invalid { detail: "`delete new` needs `new` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `new` is not a row of the snapshot" }

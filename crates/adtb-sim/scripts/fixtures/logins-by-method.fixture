@@ -1,0 +1,17 @@
+# The running schema with logins by password, single sign-on or passkey, and bills.
+schema use running
+  type Login { id: Key logins, user: Key users }
+    = Password { email: Text }
+    | Sso      { issuer: Text, subject: Text }
+    | Passkey  { credential: Bytes }
+  relation logins : Login
+    key id generate sequence
+    unique (lower(email)) in Password
+    index (user) in (Sso | Passkey)
+    index (issuer, subject) in Sso
+    index (user)
+  set Federated of logins = Sso | Passkey
+
+  type Settled = Open | Paid { receipt: Text }
+  type Bill = { id: Key bills, state: Settled }
+  relation bills : Bill key id generate sequence unique (state.Paid.receipt)

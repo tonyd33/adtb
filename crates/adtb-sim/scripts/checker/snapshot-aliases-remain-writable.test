@@ -1,0 +1,31 @@
+# Snapshot aliases remain writable.
+use provenance
+probe type
+  transact let source = left let alias = source let rows = fix rows = alias union rows in rows update x in rows set x
+----
+()
+
+probe type
+  transact let source = left let alias = source let rows = fix rows = alias union rows in rows delete x in rows
+----
+()
+
+probe type
+  transact let row = match left.key(1) | Row x -> x let alias = row update alias set alias
+----
+()
+
+probe type
+  transact let row = match left.key(1) | Row x -> x let alias = row delete alias
+----
+()
+
+probe type
+  match left.key(1) | Row x -> update x set x
+----
+a write
+
+probe type
+  transact let row = insert left Row { id: 1, public: "a", secret: "b" } match row | Row x -> delete x
+----
+Invalid { detail: "`delete x` needs `x` bound to a row of the snapshot, by a generator, an upsert's `old` or a match over one; `x` is not a row of the snapshot" }

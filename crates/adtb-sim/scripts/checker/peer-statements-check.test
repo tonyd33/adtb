@@ -1,0 +1,9 @@
+# Peer statements check.
+schema use running
+probe type
+  map peer "CN=*.web.internal" on tls_main to web
+----
+
+probe type
+  unmap peer 1 on tls_main
+----

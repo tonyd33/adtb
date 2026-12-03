@@ -1,0 +1,16 @@
+# Reindex with no in is refused unless one index has those fields.
+use logins-by-method
+probe type
+  reindex logins index (user)
+----
+Invalid { detail: "`logins` declares several indexes with these fields; `in` names the constructor set of one" }
+
+probe type
+  reindex logins index (nosuch)
+----
+Invalid { detail: "`logins` declares no index or unique with these fields" }
+
+probe type
+  reindex logins index (id)
+----
+Invalid { detail: "`logins` declares no index or unique with these fields" }

@@ -1,0 +1,28 @@
+# Role statements check.
+schema use running
+probe type
+  create role web
+----
+
+probe type
+  drop role web
+----
+
+probe type with p: Text
+  alter role web password p
+----
+
+probe type
+  alter role web password "hunter2"
+----
+Invalid { detail: "the password is a parameter of the text, never written in it" }
+
+probe type with p: I64
+  alter role web password p
+----
+Invalid { detail: "expected Text, found I64" }
+
+probe type
+  alter role web password p
+----
+Invalid { detail: "`p` is a parameter of this text, but the call supplies no value for it" }

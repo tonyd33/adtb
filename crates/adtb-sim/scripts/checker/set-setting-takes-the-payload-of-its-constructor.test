@@ -1,0 +1,28 @@
+# Set setting takes the payload of its constructor.
+schema use running
+probe type
+  set setting StatementLimit = { limit: None }
+----
+
+probe type
+  set setting StatementLimit = { limit: Some { value: 5s } }
+----
+
+probe type
+  set setting VacuumBudget = { io: 0.2, cpu: 0.5 }
+----
+
+probe type
+  set setting Nope = { limit: None }
+----
+Invalid { detail: "`Nope` is not a constructor of `catalog::Setting`" }
+
+probe type
+  set setting VacuumBudget = { io: 0.2 }
+----
+Invalid { detail: "expected { cpu: F64, io: F64 }, found { io: F64 }" }
+
+probe type
+  set setting ConflictLog = { rows: "many" }
+----
+Invalid { detail: "expected I64, found Text" }

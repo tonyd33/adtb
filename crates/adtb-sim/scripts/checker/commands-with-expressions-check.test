@@ -1,0 +1,67 @@
+# Commands with expressions check.
+schema use running
+probe type
+  export (from i in identities.Google select i) to "google.parquet"
+----
+
+probe type
+  export (from u in users select u) to "users.csv" sums text
+----
+
+probe type
+  export (from u in nosuch select u) to "x"
+----
+Invalid { detail: "`nosuch` is a parameter of this text, but the call supplies no value for it" }
+
+probe type
+  export 1 to "x"
+----
+Invalid { detail: "`export` takes a set, found I64" }
+
+probe type
+  archive audit through 991204 to "audit.arrow"
+----
+
+probe type
+  archive audit through "x" to "audit.arrow"
+----
+Invalid { detail: "expected I64, found Text" }
+
+probe type with k: Text
+  dump to "d" encrypt k
+----
+
+probe type
+  dump to "d"
+----
+
+probe type with k: Text; p: Position
+  restore from "d" to "f" decrypt k at position p
+----
+
+probe type with k: I64
+  restore from "d" to "f" decrypt k
+----
+Invalid { detail: "expected Text, found I64" }
+
+probe type
+  restore from "d" to "f" before version 12
+----
+
+probe type with t: Instant
+  restore from "d" to "f" at instant t
+----
+
+probe type with p: Position
+  restore from "d" to "f" at position p
+----
+
+probe type with t: I64
+  restore from "d" to "f" at instant t
+----
+Invalid { detail: "expected Instant, found I64" }
+
+probe type with t: Instant
+  restore from "d" to "f" at position t
+----
+Invalid { detail: "expected Position, found Instant" }

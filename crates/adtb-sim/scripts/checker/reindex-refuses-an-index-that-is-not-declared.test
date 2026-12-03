@@ -1,0 +1,41 @@
+# Reindex refuses an index that is not declared.
+use logins-by-method
+probe type
+  reindex logins index (email) in Password
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (upper(email)) in Password
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (user) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (user) in (Password | Sso)
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (subject, issuer) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (issuer) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (id) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (subject) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }

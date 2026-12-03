@@ -1,0 +1,16 @@
+# Reindex still type checks its fields and scope.
+use logins-by-method
+probe type
+  reindex logins index (email) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (user) in Nope
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex logins index (nosuch) in Sso
+----
+Invalid { detail: "`logins` declares no index or unique with these fields in this constructor set" }

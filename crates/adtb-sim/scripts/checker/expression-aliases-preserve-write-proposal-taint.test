@@ -1,0 +1,31 @@
+# Expression aliases preserve write proposal taint, directly or through an alias.
+use provenance
+probe type
+  transact let staged = update x in left set x let alias = staged let rows = alias update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = insert left Row { id: 1, public: "a", secret: "b" } let rows = fix rows = [staged] union rows in rows update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = update x in left set x let alias = staged let rows = alias delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = insert left Row { id: 1, public: "a", secret: "b" } let rows = fix rows = [staged] union rows in rows delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = update x in left set x let rows = staged update x in rows set x
+----
+Invalid { detail: "`update x in R` ranges over rows of the snapshot, and these are rows a write proposes" }
+
+probe type
+  transact let staged = update x in left set x let rows = staged delete x in rows
+----
+Invalid { detail: "`delete x in R` ranges over rows of the snapshot, and these are rows a write proposes" }

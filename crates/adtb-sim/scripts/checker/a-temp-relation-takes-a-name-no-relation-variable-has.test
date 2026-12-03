@@ -1,0 +1,11 @@
+# A temp relation takes a name no relation variable has.
+schema use running
+probe type
+  temp relation users : { a: I64 }
+----
+Invalid { detail: "module `auth` declares `users`; a temp relation takes a name no module the text reads declares" }
+
+probe type
+  temp relation display_name : { a: I64 }
+----
+Invalid { detail: "module `auth` declares `display_name`; a temp relation takes a name no module the text reads declares" }

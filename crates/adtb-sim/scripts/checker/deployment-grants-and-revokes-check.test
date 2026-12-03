@@ -1,0 +1,33 @@
+# Deployment grants and revokes check.
+schema use running
+probe type
+  grant adhoc to analyst
+----
+
+probe type
+  grant monitor, cancel to oncall
+----
+
+probe type
+  grant schema to deployer with grant option
+----
+
+probe type
+  grant call web-2.4 to web
+----
+
+probe type
+  grant call web-2.4::login_key to support
+----
+
+probe type
+  grant call web::login_key to app
+----
+
+probe type
+  revoke adhoc from analyst
+----
+
+probe type
+  revoke call web-2.4 from web
+----

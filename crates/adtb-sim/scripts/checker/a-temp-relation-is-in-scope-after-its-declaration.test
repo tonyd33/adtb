@@ -1,0 +1,33 @@
+# A temp relation is in scope after its declaration.
+schema use running
+probe type
+  temp relation raw : { kind: Text, user: I64 }
+  from r in raw select r.kind
+----
+Set Text
+
+probe type
+  temp relation stage : RejectedRow key (load, line)
+  insert stage from (from t in read_csv("x.csv", RejectedRow) select t)
+  update s in stage where s.line == 3 set RejectedRow { s with reason: "fixed" }
+  delete s in stage where s.line == 4
+  from s in stage select s.raw
+----
+a write
+a write
+a write
+Set Text
+
+probe type
+  temp relation raw : { kind: Text, n: I64 }
+  insert raw from (from u in users select { kind: u.name, n: 1 })
+  from r in raw where r.n > 0 select r.kind
+----
+a write
+Set Text
+
+probe type
+  temp relation copies : User key id
+  from c in copies select c.name
+----
+Set Text

@@ -1,0 +1,75 @@
+# Temp relations check.
+schema use running
+probe type
+  temp relation raw : { kind: Text, user: I64, email: Text }
+----
+
+probe type
+  temp relation rejects : RejectedRow key (load, line)
+----
+
+probe type
+  temp relation copies : User key id
+----
+
+probe type
+  temp relation ids : Identity key id
+----
+
+probe type
+  temp relation r : Nope
+----
+Invalid { detail: "no type `Nope`" }
+
+probe type
+  temp relation t : User key id
+  vacuum t
+----
+Invalid { detail: "`vacuum` takes a stored relation; `t` is a temp relation" }
+
+probe type
+  temp relation t : User key id
+  reindex t
+----
+Invalid { detail: "`reindex` takes a stored relation; `t` is a temp relation" }
+
+probe type
+  temp relation r : { a: I64 } key b
+----
+Invalid { detail: "key field `b` is not a field of { a: I64 }, or not one every constructor has" }
+
+probe type
+  temp relation r : Identity key email
+----
+Invalid { detail: "key field `email` is not a field of Identity, or not one every constructor has" }
+
+probe type
+  temp relation r : { a: I64 } key (a, a)
+----
+Invalid { detail: "key field `a` is named twice" }
+
+probe type
+  temp relation r : I64
+----
+Invalid { detail: "a temp relation holds a declared sum or an anonymous record, found I64" }
+
+probe type
+  temp relation r : Set User
+----
+Invalid { detail: "a temp relation holds a declared sum or an anonymous record, found Set User" }
+
+probe type
+  temp relation r : { a: I64 } key a generate sequence
+----
+Invalid { detail: "a generated key is one field of type `Key` of its own relation, and no type names a temp relation" }
+
+probe type
+  temp relation r : { a: I64 } key a generate nope
+----
+Invalid { detail: "`nope` is not a key generator; use `sequence` or `uuidv7`" }
+
+probe type
+  temp relation r : { a: I64 }
+  temp relation r : { b: I64 }
+----
+Invalid { detail: "temp relation `r` is declared twice" }

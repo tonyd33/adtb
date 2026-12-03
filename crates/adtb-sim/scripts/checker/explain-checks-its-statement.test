@@ -1,0 +1,23 @@
+# Explain checks its statement.
+schema use running
+probe type
+  explain from u in users select u
+----
+
+probe type
+  explain analyze insert users { name: "a" }
+----
+
+probe type
+  explain transact insert users { name: "a" }
+----
+
+probe type
+  explain from u in nosuch select u
+----
+Invalid { detail: "`nosuch` is a parameter of this text, but the call supplies no value for it" }
+
+probe type
+  explain insert users { nope: 1 }
+----
+Invalid { detail: "`User` has no field `nope`" }

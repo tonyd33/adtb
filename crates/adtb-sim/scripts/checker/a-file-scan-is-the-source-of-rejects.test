@@ -1,0 +1,8 @@
+# A file scan is the source of rejects.
+schema use running
+probe type
+  temp relation rejects : RejectedRow key (load, line)
+  insert users from (from r in read_csv("u.csv", User) select User { id: r.id, name: r.name })
+  rejects into rejects
+----
+a write

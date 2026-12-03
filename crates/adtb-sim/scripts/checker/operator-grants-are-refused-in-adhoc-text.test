@@ -1,0 +1,41 @@
+# Operator grants are refused in adhoc text.
+schema use running
+probe type
+  grant read identities.EmailPass (user, email) to support
+----
+Invalid { detail: "a grant of `read` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant insert identities.Google to web_owner
+----
+Invalid { detail: "a grant of `insert` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant update users (name) to web_owner
+----
+Invalid { detail: "a grant of `update` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant delete posts to web_owner
+----
+Invalid { detail: "a grant of `delete` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant retag identities.Google -> identities.Apple to web_owner
+----
+Invalid { detail: "a grant of `retag` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant call fn display_name to web
+----
+Invalid { detail: "`grant call fn` is a schema operator; write it in a migration" }
+
+probe type
+  revoke insert identities.Google from web_owner
+----
+Invalid { detail: "a revoke of `insert` on a relation variable of the schema is a schema operator; write it in a migration" }
+
+probe type
+  grant adhoc, delete posts to web
+----
+Invalid { detail: "a grant of `delete` on a relation variable of the schema is a schema operator; write it in a migration" }

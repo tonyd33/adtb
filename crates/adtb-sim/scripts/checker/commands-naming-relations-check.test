@@ -1,0 +1,46 @@
+# Commands naming relations check.
+schema use running
+probe type
+  vacuum users
+----
+
+probe type
+  verify
+----
+
+probe type
+  verify identities
+----
+
+probe type
+  reindex users
+----
+
+probe type
+  reindex identities index (email) in EmailPass online
+----
+
+probe type
+  vacuum nosuch
+----
+Invalid { detail: "no `nosuch` in scope" }
+
+probe type
+  verify display_name
+----
+Invalid { detail: "`display_name` is not a relation" }
+
+probe type
+  reindex nosuch
+----
+Invalid { detail: "no `nosuch` in scope" }
+
+probe type
+  reindex identities index (email) in Nope
+----
+Invalid { detail: "`identities` declares no index or unique with these fields in this constructor set" }
+
+probe type
+  reindex identities index (nosuch) in EmailPass
+----
+Invalid { detail: "`identities` declares no index or unique with these fields in this constructor set" }

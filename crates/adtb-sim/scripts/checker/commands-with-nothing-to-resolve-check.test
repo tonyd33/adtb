@@ -1,0 +1,45 @@
+# Commands with nothing to resolve check.
+schema use running
+probe type
+  compact
+----
+
+probe type
+  finalize upgrade
+----
+
+probe type
+  print schema
+----
+
+probe type
+  rotate key dek
+----
+
+probe type
+  rotate key kek "kms://k"
+----
+
+probe type
+  destroy key dek 3
+----
+
+probe type
+  backup to "b" incremental
+----
+
+probe type
+  register bundle "web-2.4.adt"
+----
+
+probe type
+  apply migrations "0013.adt" "0014.adt"
+----
+
+probe type
+  retire bundle web-2.4
+----
+
+probe type
+  supersede bundle web-2.3 by web-2.4
+----

@@ -1,0 +1,81 @@
+# Fix rejects mixed constructed and unanchored rows.
+use provenance
+probe type
+  update x in (fix rows = left union right union rows in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union right union rows in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix a = b, b = left union right union a in a) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix a = b, b = left union right union a in a)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = left union [Row { id: 1, public: "a", secret: "b" }] union rows in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union [Row { id: 1, public: "a", secret: "b" }] union rows in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = left union (from x in rows select Row { x with public: "copy" }) in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union (from x in rows select Row { x with public: "copy" }) in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = left union (from x in rows select rebuild(x)) in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union (from x in rows select rebuild(x)) in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = left union rows in from x in rows select Row { x with public: "copy" }) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union rows in from x in rows select Row { x with public: "copy" })
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = from x in rows, seed in left select seed in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = from x in rows, seed in left select seed in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  update x in (fix rows = left union (fix inner = right union rows in inner) in rows) set x
+----
+Invalid { detail: "`update x in R` ranges over rows of one relation variable, and Set Row holds none" }
+
+probe type
+  delete x in (fix rows = left union (fix inner = right union rows in inner) in rows)
+----
+Invalid { detail: "`delete x in R` ranges over rows of one relation variable, and Set Row holds none" }

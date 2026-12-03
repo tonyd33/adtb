@@ -1,0 +1,13 @@
+# A temp relation of a sum of several constructors declares its key.
+schema use running
+probe type
+  temp relation ids : Identity
+  from i in ids select i
+----
+Invalid { detail: "a temp relation of a sum of several constructors declares its key\n`ids` is a parameter of this text, but the call supplies no value for it" }
+
+probe type
+  temp relation ids : Identity key id
+  from i in ids select i
+----
+Set Identity

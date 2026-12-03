@@ -1,0 +1,56 @@
+# File scans read at the declared row type.
+schema use running
+probe type
+  from r in read_csv("users.csv", User) select r.name
+----
+Set Text
+
+probe type
+  from r in read_parquet("logs/*.parquet", User) select r.name
+----
+Set Text
+
+probe type
+  from r in read_ndjson("u.ndjson", Identity) select r
+----
+Set Identity
+
+probe type
+  from r in read_arrow("u.arrow", User) select r
+----
+Set User
+
+probe type
+  from r in read_csv("users-old.csv", User) pins 3 (c41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41e) select r.name
+----
+Set Text
+
+probe type
+  read_csv("x.csv", Nope)
+----
+Invalid { detail: "no type `Nope`" }
+
+probe type
+  read_csv("x.csv", Text)
+----
+Invalid { detail: "`read_csv` takes a declared record or sum type as its row type" }
+
+probe type
+  read_csv("x.csv", Option)
+----
+Invalid { detail: "`read_csv` takes a declared record or sum type as its row type" }
+
+probe type
+  read_csv(3, User)
+----
+Invalid { detail: "expected Text, found I64" }
+
+probe type
+  read_csv("x.csv")
+----
+Invalid { detail: "`read_csv` takes 2 arguments, given 1" }
+
+probe type
+  display_name(i) pins 3 (c41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41ec41e)
+----
+Invalid { detail: "only a file scan takes `pins`" }

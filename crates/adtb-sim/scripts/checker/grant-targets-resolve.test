@@ -1,0 +1,36 @@
+# Grant targets resolve.
+schema use running
+probe type
+  grant read nosuch to support
+----
+Invalid { detail: "no `nosuch` in scope" }
+
+probe type
+  grant read display_name to support
+----
+Invalid { detail: "`display_name` is not a relation" }
+
+probe type
+  grant read identities.Nope to support
+----
+Invalid { detail: "`Nope` is neither a constructor of `Identity` nor a named set of `identities`" }
+
+probe type
+  grant call fn nosuch to web
+----
+Invalid { detail: "no `nosuch` in scope" }
+
+probe type
+  grant call fn users to web
+----
+Invalid { detail: "`users` is not a function" }
+
+probe type
+  grant read catalog::nosuch to oncall
+----
+Invalid { detail: "module `catalog` declares no `nosuch`" }
+
+probe type
+  grant read nosuch::plans to oncall
+----
+Invalid { detail: "no module `nosuch`" }

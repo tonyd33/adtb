@@ -1,0 +1,86 @@
+# A fix keeps the rows of one relation through identity, filters, aliases and mutual binders.
+use provenance
+probe type
+  update x in (fix rows = left union rows in rows) set x
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in rows) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = left union (from x in rows where x.id > 0 select x) in rows) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union (from x in rows where x.id > 0 select x) in rows)
+----
+a write
+
+probe type
+  update x in (fix a = b, b = c, c = left union (from x in a select x) in a) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix a = b, b = c, c = left union (from x in a select x) in a)
+----
+a write
+
+probe type
+  update x in (fix rows = left_rows() union rows in rows) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left_rows() union rows in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = left union (from x in rows, y in fixed_rows(x) select y) in rows) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union (from x in rows, y in fixed_rows(x) select y) in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows.Row in rows.Row) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows.Row in rows.Row)
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in from x in rows where key x == left.key(x.id) select x) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in from x in rows where key x == left.key(x.id) select x)
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in (fix alias = rows union alias in alias)) set Row { x with public: "changed" }
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in (fix alias = rows union alias in alias))
+----
+a write

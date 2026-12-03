@@ -177,22 +177,6 @@ fn adhoc_in(
     }
 }
 
-fn adhoc_accepts(params: &[(&str, &str)], text: &str) {
-    if let Err(errs) = adhoc(params, text) {
-        panic!("{text}\nrefused: {errs:?}");
-    }
-}
-
-fn adhoc_refuses(params: &[(&str, &str)], text: &str, needle: &str) {
-    match adhoc(params, text) {
-        Ok(_) => panic!("{text}\naccepted; expected an error containing {needle:?}"),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{text}\nno error containing {needle:?} in {errs:?}"
-        ),
-    }
-}
-
 /// Check ad hoc `text` against the running schema extended by `extra`.
 fn adhoc_over(extra: &str, text: &str) -> Result<Adhoc, Vec<String>> {
     let s = schema(extra).expect("the schema builds");

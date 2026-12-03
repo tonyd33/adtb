@@ -1,0 +1,81 @@
+# Fix preserves empty recursive arms and body unions.
+use provenance
+probe type
+  update x in (fix rows = left union rows union [] in rows) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows union [] in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = [] union left union rows in rows) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = [] union left union rows in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in (rows union [])) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in (rows union []))
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in ([] union rows)) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in ([] union rows))
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in (([] union []) union rows)) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in (([] union []) union rows))
+----
+a write
+
+probe type
+  update x in (fix rows = left union rows in (rows union ([] union []))) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union rows in (rows union ([] union [])))
+----
+a write
+
+probe type
+  update x in (fix rows = left union (if True then rows else []) in rows) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union (if True then rows else []) in rows)
+----
+a write
+
+probe type
+  update x in (fix rows = left union (fix empty = from x in empty, y in left select y in empty) in rows) set x
+----
+a write
+
+probe type
+  delete x in (fix rows = left union (fix empty = from x in empty, y in left select y in empty) in rows)
+----
+a write

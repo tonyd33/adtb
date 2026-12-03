@@ -1,0 +1,21 @@
+# Engine names are reached only qualified.
+schema use running
+probe type
+  from c in catalog::constructors select c.name
+----
+Set Text
+
+probe type
+  from s in sys::sessions select s.principal
+----
+Set Text
+
+probe type
+  from c in constructors select c.name
+----
+Invalid { detail: "`constructors` is a parameter of this text, but the call supplies no value for it" }
+
+probe type
+  from w in wait_samples select w.at
+----
+Invalid { detail: "`wait_samples` is a parameter of this text, but the call supplies no value for it" }

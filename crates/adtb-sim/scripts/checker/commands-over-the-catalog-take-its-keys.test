@@ -1,0 +1,32 @@
+# Commands over the catalog take its keys.
+schema use running
+probe type
+  pin plan catalog::plans.key(8812)
+----
+
+probe type with p: Key catalog::plans
+  unpin plan p
+----
+
+probe type
+  cancel call sys::calls.key(812)
+----
+
+probe type with s: Key sys::sessions
+  terminate session s
+----
+
+probe type
+  pin plan users.key(1)
+----
+Invalid { detail: "expected Key catalog::plans, found Key users" }
+
+probe type with c: Key sys::sessions
+  cancel call c
+----
+Invalid { detail: "expected Key sys::calls, found Key sys::sessions" }
+
+probe type with s: I64
+  terminate session s
+----
+Invalid { detail: "expected Key sys::sessions, found I64" }

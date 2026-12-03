@@ -1,0 +1,9 @@
+# Two relations of one row type and functions returning their rows.
+schema
+  module app
+  type Row = { id: I64, public: Text, secret: Text }
+  relation left : Row key id
+  relation right : Row key id
+  fn left_rows () -> Set Row = left
+  fn fixed_rows (x: Row) -> Set Row = left
+  fn rebuild (x: Row) -> Row = Row { x with public: "copy" }

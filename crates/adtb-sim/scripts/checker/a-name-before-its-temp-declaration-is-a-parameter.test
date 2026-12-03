@@ -1,0 +1,7 @@
+# A name before its temp declaration is a parameter.
+schema use running
+probe type
+  from r in raw select r
+  temp relation raw : { a: I64 }
+----
+Invalid { detail: "`raw` is a parameter of this text, but the call supplies no value for it" }

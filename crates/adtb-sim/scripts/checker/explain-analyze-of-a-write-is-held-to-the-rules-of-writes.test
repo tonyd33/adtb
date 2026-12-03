@@ -1,0 +1,10 @@
+# Explain analyze of a write is held to the rules of writes.
+schema use running
+probe type
+  explain analyze insert users from (from s in sys::sessions select { name: s.principal })
+----
+Invalid { detail: "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on" }
+
+probe type
+  explain from s in sys::sessions select s.principal
+----

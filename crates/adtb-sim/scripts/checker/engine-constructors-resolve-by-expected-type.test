@@ -1,0 +1,11 @@
+# Engine constructors resolve by expected type.
+schema use running
+probe type
+  from s in catalog::ctor_states where s.stage == Enabled select s.ctor
+----
+Set (Key catalog::constructors)
+
+probe type
+  from s in catalog::ctor_states where s.stage == catalog::CtorStage.Enabled select s.ctor
+----
+Set (Key catalog::constructors)

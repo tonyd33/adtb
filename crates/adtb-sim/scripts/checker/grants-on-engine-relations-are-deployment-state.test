@@ -1,0 +1,17 @@
+# Grants on engine relations are deployment state.
+schema use running
+probe type
+  grant read catalog::plans to oncall
+----
+
+probe type
+  grant read catalog::constructors to analyst
+----
+
+probe type
+  revoke read sys::sessions from analyst
+----
+
+probe type
+  grant read catalog::bundles.(Bundle) to analyst
+----
