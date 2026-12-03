@@ -609,17 +609,7 @@ fn solved(sol: &[Option<Ty>]) -> Vec<Ty> {
 }
 
 pub(super) fn mentions(t: &Ty, i: u32) -> bool {
-    match t {
-        Ty::Param(j) => *j == i,
-        Ty::Data { args, .. } => args.iter().any(|a| mentions(a, i)),
-        Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => mentions(x, i),
-        Ty::Group(a, b) | Ty::Fn(a, b) => mentions(a, i) || mentions(b, i),
-        Ty::Record(fs) => fs.iter().any(|(_, x)| mentions(x, i)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, x)| mentions(x, i))),
-        _ => false,
-    }
+    t.mentions(&|x| *x == Ty::Param(i))
 }
 
 /// The types the arguments and the expected result give one type parameter: types it must be

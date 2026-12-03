@@ -414,28 +414,9 @@ fn retag_into(schema: &Schema, def: TypeId, c: u32) -> Option<String> {
 }
 
 fn mentions_def(t: &Ty, def: TypeId) -> bool {
-    match t {
-        Ty::Data { def: d, args, .. } => *d == def || args.iter().any(|a| mentions_def(a, def)),
-        Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => mentions_def(x, def),
-        Ty::Group(a, b) | Ty::Fn(a, b) => mentions_def(a, def) || mentions_def(b, def),
-        Ty::Record(fs) => fs.iter().any(|(_, x)| mentions_def(x, def)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, x)| mentions_def(x, def))),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
-    }
+    t.mentions(&|x| matches!(x, Ty::Data { def: d, .. } if *d == def))
 }
 
 fn mentions_rel(t: &Ty, rel: RelId) -> bool {
-    match t {
-        Ty::Key { rel: r, .. } => *r == RelRef::Declared(rel),
-        Ty::Data { args, .. } => args.iter().any(|a| mentions_rel(a, rel)),
-        Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => mentions_rel(x, rel),
-        Ty::Group(a, b) | Ty::Fn(a, b) => mentions_rel(a, rel) || mentions_rel(b, rel),
-        Ty::Record(fs) => fs.iter().any(|(_, x)| mentions_rel(x, rel)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, x)| mentions_rel(x, rel))),
-        Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => false,
-    }
+    t.mentions(&|x| matches!(x, Ty::Key { rel: r, .. } if *r == RelRef::Declared(rel)))
 }

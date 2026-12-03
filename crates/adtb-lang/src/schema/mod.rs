@@ -1453,32 +1453,13 @@ fn no_type(text: &str) -> String {
     format!("no type `{text}`; did you mean `{meant}`?")
 }
 
+/// Returns whether `ty` names a type parameter, whose values can hold anything.
 pub fn has_param(ty: &Ty) -> bool {
-    match ty {
-        Ty::Param(_) => true,
-        Ty::Data { args, .. } => args.iter().any(has_param),
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => has_param(t),
-        Ty::Group(k, t) | Ty::Fn(k, t) => has_param(k) || has_param(t),
-        Ty::Record(fs) => fs.iter().any(|(_, t)| has_param(t)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, t)| has_param(t))),
-        Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
-    }
+    ty.mentions(&|t| matches!(t, Ty::Param(_)))
 }
 
 fn mentions_key(ty: &Ty) -> bool {
-    match ty {
-        Ty::Key { .. } => true,
-        Ty::Data { args, .. } => args.iter().any(mentions_key),
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => mentions_key(t),
-        Ty::Group(k, t) | Ty::Fn(k, t) => mentions_key(k) || mentions_key(t),
-        Ty::Record(fs) => fs.iter().any(|(_, t)| mentions_key(t)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, t)| mentions_key(t))),
-        Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => false,
-    }
+    ty.mentions(&|t| matches!(t, Ty::Key { .. }))
 }
 
 fn collect_defs(ty: &Ty, out: &mut Vec<TypeId>) {

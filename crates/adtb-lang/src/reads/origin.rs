@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Bodies, dead, declared, parameters};
 use crate::kernel::{Agg, Kind, Terms, Tm, Transition, Var};
-use crate::schema::Schema;
+use crate::schema::{Schema, has_param};
 use crate::types::{FnId, RelId, Ty, TypeId};
 
 /// The state of the database a row is read at. Rows of one relation in one known state are equal
@@ -551,20 +551,4 @@ fn typed(schema: &Schema, ty: &Ty, mut f: Flow) -> Flow {
         .retain(|o| defs.contains(&schema.relation(o.rel).elem_def));
     f.unknown &= schema.relations.iter().any(|r| defs.contains(&r.elem_def));
     f
-}
-
-/// Returns whether `ty` names a type parameter, whose values can hold anything.
-fn has_param(ty: &Ty) -> bool {
-    match ty {
-        Ty::Param(_) => true,
-        Ty::Data { args, .. } => args.iter().any(has_param),
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => has_param(t),
-        Ty::Group(k, v) | Ty::Fn(k, v) => has_param(k) || has_param(v),
-        Ty::Record(fs) => fs.iter().any(|(_, t)| has_param(t)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .flat_map(|(_, fs)| fs)
-            .any(|(_, t)| has_param(t)),
-        Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
-    }
 }
