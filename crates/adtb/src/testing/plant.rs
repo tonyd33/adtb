@@ -38,6 +38,9 @@ pub enum Plant {
     DropEntry { index: Object, entry: Entry },
     /// Swap two entries of leaf `page` of the tree of `index`, breaking its order.
     MisorderLeaf { index: Object, page: Pid },
+    /// Make the leftmost leaf of the tree of `index` the last page of its level, so the leaves
+    /// right of it are reached only by their downlinks. Answers [`Planted::Page`], that leaf.
+    EndLeftmostLeaf { index: Object },
     /// Mark the version at `at` of `heap` hot-updated with successor `next`.
     NextTid { heap: Object, at: Tid, next: Tid },
     /// Free `page` in the allocation bitmap, whatever still names it.
@@ -137,6 +140,9 @@ impl<R: Runtime> Testing<'_, R> {
                 changed(self.index_object(index)?.delete(pager, &entry)?)?;
             }
             Plant::MisorderLeaf { index, page } => self.tree(index)?.misorder_leaf(pager, page)?,
+            Plant::EndLeftmostLeaf { index } => {
+                return Ok(Planted::Page(self.tree(index)?.end_leftmost_leaf(pager)?));
+            }
             Plant::NextTid { heap, at, next } => {
                 self.heap_object(heap)?.plant_next(pager, at, next)?;
             }

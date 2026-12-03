@@ -91,9 +91,13 @@ pub struct Depth {
     /// Check every page and the whole retained log as the pager does. Without it, only the pages
     /// the structures read are verified, as every read verifies them.
     pub log: bool,
-    /// Check every index's own structure and its entries against the heaps. Without it, the
-    /// indexes are read only for the pages they own.
+    /// Check every index's own structure, and with `contents` its entries against the heaps.
+    /// Without it, the indexes are read only for the pages they own.
     pub indexes: bool,
+    /// Check every heap's rows and version chains, every large-value store's counts and writers,
+    /// every directory's settled entries and every index entry. Without it, only the checks that
+    /// decide which pages a structure owns run, and the pager checks each page a structure owns.
+    contents: bool,
 }
 
 impl Depth {
@@ -101,15 +105,24 @@ impl Depth {
     pub const FULL: Depth = Depth {
         log: true,
         indexes: true,
+        contents: true,
     };
     pub const STRUCTURE: Depth = Depth {
         log: false,
         indexes: true,
+        contents: true,
     };
     /// What a live run of `verify` cannot check exactly: the heaps, large values and allocation.
     pub const FILE: Depth = Depth {
         log: false,
         indexes: false,
+        contents: true,
+    };
+    /// The pages each structure owns, each checked by the pager, and so the pages leaked.
+    pub const OWNERSHIP: Depth = Depth {
+        log: false,
+        indexes: true,
+        contents: false,
     };
 }
 
@@ -185,10 +198,32 @@ struct Walk<'p, R: Runtime> {
     findings: Vec<Finding>,
     owners: BTreeMap<Pid, String>,
     complete: bool,
-    indexes: bool,
+    depth: Depth,
 }
 
-impl<R: Runtime> Walk<'_, R> {
+impl<'p, R: Runtime> Walk<'p, R> {
+    fn new(pager: &'p Pager<R>, depth: Depth) -> Self {
+        Walk {
+            pager,
+            findings: Vec::new(),
+            owners: BTreeMap::new(),
+            complete: true,
+            depth,
+        }
+    }
+
+    fn report(self, log: Vec<LogFinding>, commits: Vec<u64>) -> Report {
+        let mut findings = self.findings;
+        findings.sort();
+        findings.dedup();
+        Report {
+            findings,
+            log,
+            commits,
+            complete: self.complete,
+        }
+    }
+
     fn found(&mut self, pid: Pid, problem: Problem) {
         self.findings.push(Finding { pid, problem });
     }
@@ -207,6 +242,33 @@ impl<R: Runtime> Walk<'_, R> {
             if let Some(other) = self.owners.insert(pid, name.to_owned()) {
                 self.found(pid, Problem::Shared(other, name.to_owned()));
             }
+            if !self.depth.contents
+                && let Err(e) = self.pager.read(pid)
+            {
+                self.damaged(e);
+            }
+        }
+    }
+
+    fn owned(&mut self, name: &str, pages: Result<Vec<Pid>, PageError>) {
+        match pages {
+            Ok(pages) => self.own(name, pages),
+            Err(e) => self.damaged(e),
+        }
+    }
+
+    fn listed(
+        &mut self,
+        found: Result<Vec<(Pid, String)>, PageError>,
+        problem: impl Fn(String) -> Problem,
+    ) {
+        match found {
+            Ok(found) => {
+                for (pid, what) in found {
+                    self.found(pid, problem(what));
+                }
+            }
+            Err(e) => self.damaged(e),
         }
     }
 
@@ -242,7 +304,7 @@ impl<R: Runtime> Walk<'_, R> {
     }
 
     fn tree(&mut self, name: &str, tree: BTree) {
-        if self.indexes
+        if self.depth.indexes
             && let Err(e) = tree.verify(self.pager)
         {
             self.tree_error(name, tree.root(), e);
@@ -255,29 +317,20 @@ impl<R: Runtime> Walk<'_, R> {
 
     fn heap(&mut self, heap: &Heap) {
         let name = format!("heap {}", heap.id());
-        match heap.check(self.pager) {
-            Ok(problems) => {
-                for (pid, what) in problems {
-                    self.structure(pid, format!("{name}: {what}"));
-                }
-            }
-            Err(e) => self.damaged(e),
+        let contents = self.depth.contents;
+        let named = |what| format!("{name}: {what}");
+        self.listed(heap.check(self.pager), |what| {
+            Problem::Structure(named(what))
+        });
+        if contents {
+            self.listed(heap.unsettled(self.pager), |what| {
+                Problem::Unsettled(named(what))
+            });
         }
-        match heap.unsettled(self.pager) {
-            Ok(found) => {
-                for (pid, what) in found {
-                    self.found(pid, Problem::Unsettled(format!("{name}: {what}")));
-                }
-            }
-            Err(e) => self.damaged(e),
-        }
-        match heap.owned_pages(self.pager) {
-            Ok(pages) => self.own(&name, pages),
-            Err(e) => self.damaged(e),
-        }
+        self.owned(&name, heap.owned_pages(self.pager));
         match heap.pages(self.pager) {
             Ok(pages) => {
-                for pid in pages {
+                for pid in pages.into_iter().filter(|_| contents) {
                     if let Err(e) = heap.check_rows(self.pager, pid) {
                         self.damaged(e);
                     }
@@ -360,6 +413,23 @@ impl<R: Runtime> Walk<'_, R> {
 
     fn large(&mut self, large: LargeStore, heaps: &[&Heap]) {
         let name = format!("large-value store {}", large.id());
+        if self.depth.contents {
+            self.counts(large, heaps, &name);
+        }
+        let named = |what| format!("{name}: {what}");
+        self.listed(large.check(self.pager), |what| {
+            Problem::Structure(named(what))
+        });
+        if self.depth.contents {
+            self.listed(large.unsettled(self.pager), |what| {
+                Problem::Unsettled(named(what))
+            });
+        }
+        self.owned(&name, large.owned_pages(self.pager));
+    }
+
+    /// Check the count of each value of `large` against the versions of `heaps` pointing at it.
+    fn counts(&mut self, large: LargeStore, heaps: &[&Heap], name: &str) {
         let mut versions = Some(BTreeMap::<Tid, u32>::new());
         for heap in heaps {
             match heap.out_of_line(self.pager) {
@@ -400,26 +470,6 @@ impl<R: Runtime> Walk<'_, R> {
             }
             Err(e) => self.damaged(e),
         }
-        match large.check(self.pager) {
-            Ok(problems) => {
-                for (pid, what) in problems {
-                    self.structure(pid, format!("{name}: {what}"));
-                }
-            }
-            Err(e) => self.damaged(e),
-        }
-        match large.unsettled(self.pager) {
-            Ok(found) => {
-                for (pid, what) in found {
-                    self.found(pid, Problem::Unsettled(format!("{name}: {what}")));
-                }
-            }
-            Err(e) => self.damaged(e),
-        }
-        match large.owned_pages(self.pager) {
-            Ok(pages) => self.own(&name, pages),
-            Err(e) => self.damaged(e),
-        }
     }
 
     /// Check that every chunk of `large` names a writer the commit log reserves.
@@ -450,7 +500,7 @@ impl<R: Runtime> Walk<'_, R> {
             let tree = index.tree();
             let name = format!("index {}", tree.owner());
             self.tree(&name, tree);
-            if !self.indexes {
+            if !self.depth.indexes || !self.depth.contents {
                 continue;
             }
             match entries(self.pager, &heaps, index, &broken) {
@@ -558,26 +608,12 @@ pub fn stores<'a, R: Runtime>(inventory: &Inventory<'a, R>) -> Vec<(LargeStore, 
 /// Check `store` and `heaps` alone: each heap's pages, rows and directory, and the store's
 /// chunks, directory and counts against the versions of `heaps`. Reports no page leaked.
 pub fn verify_store<R: Runtime>(pager: &Pager<R>, store: LargeStore, heaps: &[&Heap]) -> Report {
-    let mut walk = Walk {
-        pager,
-        findings: Vec::new(),
-        owners: BTreeMap::new(),
-        complete: true,
-        indexes: false,
-    };
+    let mut walk = Walk::new(pager, Depth::FILE);
     for heap in heaps {
         walk.heap(heap);
     }
     walk.large(store, heaps);
-    let mut findings = walk.findings;
-    findings.sort();
-    findings.dedup();
-    Report {
-        findings,
-        log: Vec::new(),
-        commits: Vec::new(),
-        complete: walk.complete,
-    }
+    walk.report(Vec::new(), Vec::new())
 }
 
 /// Check the whole file against `inventory`: every page and the retained log as the pager checks
@@ -599,13 +635,7 @@ pub fn verify_with<R: Runtime>(
     inventory: &Inventory<'_, R>,
     depth: Depth,
 ) -> Report {
-    let mut walk = Walk {
-        pager,
-        findings: Vec::new(),
-        owners: BTreeMap::new(),
-        complete: true,
-        indexes: depth.indexes,
-    };
+    let mut walk = Walk::new(pager, depth);
     let mut log = Vec::new();
     let mut commits = Vec::new();
     if depth.log {
@@ -626,18 +656,19 @@ pub fn verify_with<R: Runtime>(
     if let Some(txns) = inventory.transactions {
         walk.commit_log(&txns.commit_log());
     }
+    let checked = inventory.transactions.filter(|_| depth.contents);
     for sum in &inventory.sums {
         walk.sum(sum);
         let heaps: Vec<&Heap> = sum.heaps.iter().map(|(_, h)| *h).collect();
         for (_, heap) in &sum.heaps {
-            if let Some(txns) = inventory.transactions {
+            if let Some(txns) = checked {
                 walk.chains(heap, &heaps, txns);
             }
         }
     }
     for (store, heaps) in stores(inventory) {
         walk.large(store, &heaps);
-        if let Some(txns) = inventory.transactions {
+        if let Some(txns) = checked {
             walk.chunk_writers(store, txns);
         }
     }
@@ -646,13 +677,5 @@ pub fn verify_with<R: Runtime>(
     }
     walk.own("the caller", inventory.pages.iter().copied());
     walk.allocation();
-    let mut findings = walk.findings;
-    findings.sort();
-    findings.dedup();
-    Report {
-        findings,
-        log,
-        commits,
-        complete: walk.complete,
-    }
+    walk.report(log, commits)
 }

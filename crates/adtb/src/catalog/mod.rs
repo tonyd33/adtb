@@ -708,7 +708,7 @@ impl Catalog {
         }
         let changing = Root::read(&pager.read(catalog.root)?).changing();
         if changing != Changing::None {
-            let freed = catalog.free_leaked(pager, &txns, &[]);
+            let freed = catalog.free_unreached(pager, &txns);
             let lowered = freed.and_then(|f| {
                 let stores = [catalog.large, catalog.kept.large()];
                 verify::lower_overcounted(pager, &stores, &f.report)?;
@@ -882,11 +882,12 @@ impl Catalog {
         self.heaps.is_empty()
     }
 
-    /// Free every page the catalog's structures do not reach, first counting each version on a
-    /// page of a heap of `gone` off the large values it points at. A page whose versions it
-    /// could not count off is freed with its heads left overcounted, and so is a page it cannot
-    /// read while `gone` is not empty: [`Freed::counted`] is then false. Then remove the mark on
-    /// each heap and index no structure holds; [`Freed::released`] is false when that fails.
+    /// Free every page the catalog's structures do not reach, as a walk of the pages each
+    /// structure owns finds them, first counting each version on a page of a heap of `gone` off
+    /// the large values it points at. A page whose versions it could not count off is freed with its heads left overcounted,
+    /// and so is a page it cannot read while `gone` is not empty: [`Freed::counted`] is then
+    /// false. Then remove the mark on each heap and index no structure holds; [`Freed::released`]
+    /// is false when that fails.
     ///
     /// Errors:
     /// - The damage found, freeing nothing, if a damaged page keeps it from finding
@@ -900,9 +901,33 @@ impl Catalog {
         txns: &Transactions<R>,
         gone: &[Arc<Heap>],
     ) -> Result<Freed, Error> {
+        self.free_walked(pager, txns, gone, Walked::Owned)
+    }
+
+    /// Free every page the catalog's structures do not reach as [`Catalog::free_leaked`] does,
+    /// with no heap gone, by a walk that also finds each large-value head counting more versions
+    /// than point at it.
+    fn free_unreached<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+    ) -> Result<Freed, Error> {
+        self.free_walked(pager, txns, &[], Walked::Counted)
+    }
+
+    fn free_walked<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+        gone: &[Arc<Heap>],
+        walked: Walked,
+    ) -> Result<Freed, Error> {
+        let depth = match walked {
+            Walked::Owned => Depth::OWNERSHIP,
+            Walked::Counted => Depth::STRUCTURE,
+        };
         let structures = self.structures();
-        let report =
-            { verify::verify_with(pager, &structures.inventory(Some(txns)), Depth::STRUCTURE) };
+        let report = verify::verify_with(pager, &structures.inventory(Some(txns)), depth);
         if !report.complete {
             return Err(unfinished(&report));
         }
@@ -1257,6 +1282,15 @@ struct Migrating<'a, R: Runtime> {
     made: RefCell<Vec<Arc<Heap>>>,
     /// The next structure id the transaction gives: one past the highest it took.
     top: Cell<u32>,
+}
+
+/// How a free of leaked pages walks the structures. Each walk checks every tree's shape.
+#[derive(Clone, Copy)]
+enum Walked {
+    /// Only what decides which pages each structure owns.
+    Owned,
+    /// Also each large-value head counting more versions than point at it.
+    Counted,
 }
 
 /// What [`Catalog::free_leaked`] did.

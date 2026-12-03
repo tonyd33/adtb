@@ -145,7 +145,9 @@
 //!   unreserved`, the version inserted by that id, keeping its deleter; `slot N writer
 //!   unreserved`, the large value's chunk in slot N written by that id; `slot N count C`,
 //!   the large value's head in slot N counting C versions. On an index, `entry N again at slot S`:
-//!   the index's entry N added again, naming slot S of the page its own names.
+//!   the index's entry N added again, naming slot S of the page its own names; `leftmost leaf
+//!   ends its level`, the right link and high key of the index's leftmost leaf cleared, so the
+//!   leaves right of it are reached only by their downlinks.
 //! - `leak PAGE`: a page of the kind and owner of PAGE allocated, zero, that no structure names.
 //! - `free PAGE`: the page freed in the allocation bitmap, whatever still names it.
 //! - `crash at KIND PATH`: the process crashes at the first device op of KIND on PATH, before

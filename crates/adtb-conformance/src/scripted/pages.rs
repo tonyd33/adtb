@@ -27,7 +27,7 @@ const FLAGS: [(Flags, &str); 5] = [
 /// Make the edit `body` states to page `pid`, which `page` names: on a heap, directory or store
 /// page `kind KIND`, `entry N names PAGE`, `no map`, or `slot N` followed by `broken`,
 /// `deleter unreserved`, `inserter unreserved`, `writer unreserved` or `count C`; on an index `entry N again at slot S`, entry N of the
-/// index added again naming slot S of its page. Names in `names` the page the edit names besides
+/// index added again naming slot S of its page, or `leftmost leaf ends its level`. Names in `names` the page the edit names besides
 /// and the transaction id it writes.
 pub(super) fn scribble(
     t: Testing<'_, SimRuntime>,
@@ -46,6 +46,17 @@ pub(super) fn scribble(
             let slot = slot.parse().map_err(|_| bad())?;
             let (held, name) = again(t, page, at, slot)?;
             names.name_page(held, name);
+            return Ok(());
+        }
+        ["leftmost", "leaf", "ends", "its", "level"] => {
+            let Page::Index { relation, clause } = page else {
+                return Err(format!("`{page}` names no index"));
+            };
+            let index = t.index(relation, clause).ok_or("no such index")?;
+            let planted = t.plant(Plant::EndLeftmostLeaf { index });
+            let leaf = planted.map_err(|e| format!("the edit is not made: {e:?}"))?;
+            let leaf = leaf.page().ok_or("the edit answers no page")?;
+            names.name_page(leaf, format!("the leftmost leaf of {page}"));
             return Ok(());
         }
         ["kind", kind] => Edit::Kind(kind_named(kind).ok_or_else(bad)?),

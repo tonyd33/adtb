@@ -104,7 +104,6 @@ struct Known {
 
 const BLANK_OPEN: &str = "freed-lost-write-fails-open";
 const APPLIES_UNDER_MARK: &str = "migrate-applies-under-mark";
-const UNMAPPED_INDEX_LEAF: &str = "migrate-lost-index-leaf-unmapped-mark";
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
 /// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
 const KNOWN: &[Known] = &[
@@ -129,7 +128,7 @@ const KNOWN: &[Known] = &[
         what: "applies a migration under a whole-database mark",
         ticket: APPLIES_UNDER_MARK,
         seed: 6,
-        at: 606,
+        at: 607,
         then: None,
     },
     Known {
@@ -163,40 +162,22 @@ const KNOWN: &[Known] = &[
         )),
     },
     Known {
-        vacuum: true,
-        fault: Fault::LostEarlier,
+        vacuum: false,
+        fault: Fault::Recycled,
         kind: Kind::Engine,
         owner: None,
-        consumer: Consumer::Read,
-        what: "refused the database with a Database mark the faults do not map to",
-        ticket: UNMAPPED_INDEX_LEAF,
-        seed: 1008,
-        at: 689,
-        then: None,
-    },
-    Known {
-        vacuum: true,
-        fault: Fault::LostEarlier,
-        kind: Kind::Engine,
-        owner: None,
-        consumer: Consumer::Read,
-        what: "by key: refused the database with a Database mark the faults do not map to",
-        ticket: UNMAPPED_INDEX_LEAF,
-        seed: 1008,
-        at: 689,
-        then: None,
-    },
-    Known {
-        vacuum: true,
-        fault: Fault::LostEarlier,
-        kind: Kind::Engine,
-        owner: None,
-        consumer: Consumer::Verify,
-        what: "a mark the faults do not map to",
-        ticket: UNMAPPED_INDEX_LEAF,
-        seed: 1008,
-        at: 689,
-        then: None,
+        consumer: Consumer::Settle,
+        what: "the open fails",
+        ticket: BLANK_OPEN,
+        seed: 2,
+        at: 603,
+        then: Some((
+            Point {
+                at: 639,
+                injection: Injection::Unreadable { lasting: true },
+            },
+            Kind::DamageList,
+        )),
     },
 ];
 

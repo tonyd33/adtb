@@ -186,10 +186,7 @@ struct Findings {
 fn findings(rt: &SimRuntime, what: &str) -> Findings {
     let (pager, catalog, txns) = catalog_at(rt);
     assert!(!changing(&pager), "{what}: the open ends the change");
-    let depth = Depth {
-        log: true,
-        indexes: true,
-    };
+    let depth = Depth::FULL;
     let report = verify::verify_with(&pager, &catalog.structures().inventory(Some(&txns)), depth);
     pager.close();
     assert!(report.complete, "{what}: {:?}", report.findings);
@@ -241,10 +238,7 @@ fn unmended<T>(
     };
     let (pager, _) = Pager::open(rt.clone(), &options).expect("the file reopens");
     let (catalog, txns) = Catalog::load(rt.clone(), &pager).expect("the catalog loads");
-    let depth = Depth {
-        log: true,
-        indexes: true,
-    };
+    let depth = Depth::FULL;
     let report = verify::verify_with(&pager, &catalog.structures().inventory(Some(&txns)), depth);
     let left = changing(&pager);
     let read = read(&pager, &catalog, &txns);

@@ -419,6 +419,26 @@ impl BTree {
         Ok(())
     }
 
+    /// Make the leftmost leaf the last page of its level, its right link and high key cleared, so
+    /// the leaves right of it are reached only by their downlinks. Returns the leaf. Plants a
+    /// fault for a test of the checks.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "testing"))]
+    pub fn end_leftmost_leaf<R: Runtime>(&self, pager: &Pager<R>) -> Result<Pid, Error> {
+        let pid = self.descend(pager, self.root(), &[], 0)?.pid;
+        let (items, low) = visit(pager, self.owner(), pid, |n| {
+            let items: Vec<Item> = leaf::entries(n)?.into_iter().map(Item::entry).collect();
+            Ok((items, n.low()?.map(<[u8]>::to_vec)))
+        })?;
+        let bounds = node::Bounds {
+            low: low.as_deref(),
+            high: None,
+            right: None,
+        };
+        pager.update(&[pid], |p| node::build(p[0], 0, &items, bounds))?;
+        Ok(pid)
+    }
+
     /// Finish every split whose page lacks its downlink, as [`BTree::repair_with`] does with
     /// nothing held and no stop.
     #[cfg(any(test, feature = "testing"))]
