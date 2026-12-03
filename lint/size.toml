@@ -42,12 +42,12 @@
 "crates/adtb" = 183195
 "crates/adtb-codegen" = 775
 "crates/adtb-codegen-tests" = 4440
-"crates/adtb-conformance" = 44925
+"crates/adtb-conformance" = 44920
 "crates/adtb-exec" = 11575
 "crates/adtb-heap" = 59344
 "crates/adtb-heap-cap" = 4988
 "crates/adtb-lang" = 127640
-"crates/adtb-reference" = 36911
+"crates/adtb-reference" = 36710
 "crates/adtb-script" = 1806
 "crates/adtb-server" = 3539
 "crates/adtb-shell" = 6808
