@@ -690,6 +690,7 @@ impl Model {
             let names = built.names(file);
             let ahead = built.ahead_ranges(file);
             let module = self.decls[i].module.clone();
+            let (_, fine) = self.origins_at(i);
             Lifting::new(
                 built.schema(),
                 file,
@@ -698,6 +699,7 @@ impl Model {
                 &ahead,
                 &module,
             )
+            .copying(&fine)
             .decl(self, d)
             .unwrap_or_else(|e| panic!("a held declaration lifts once it builds: {e}"));
             let lifted = self.decls.pop().expect("the lifted declaration");

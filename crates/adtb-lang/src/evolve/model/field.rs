@@ -68,9 +68,8 @@ impl Model {
         let ctor = self.ctors.get(&owner).map(|c| c.name.clone());
         let written = Self::field_written(built, file, ctor.as_deref(), &self.fields[&f].name)?;
         let (names, ahead) = (built.names(file), built.ahead_ranges(file));
-        let origins = self.origins_at(file.0 as usize);
-        let lift =
-            |span: Span| Term::lift(built.text(file), span.range(), (&names, &ahead), &origins);
+        let (_, fine) = self.origins_at(file.0 as usize);
+        let lift = |span: Span| Term::lift(built.text(file), span.range(), (&names, &ahead), &fine);
         let held = self.fields.get_mut(&f).expect("the field");
         held.ty = lift(written.ty.span);
         held.action = written.on_delete.as_ref().map(|a| lift(a.span));

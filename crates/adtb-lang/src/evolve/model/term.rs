@@ -22,36 +22,74 @@ pub(super) enum Bound {
 /// A range of a printed declaration and the range of the migration's text it copies.
 pub(super) type Origin = (Range<usize>, Range<usize>);
 
-/// Text written in the language, each name in it held as the objects it resolves to, with the
-/// range of the text of the migration being applied it copies, when it is such a copy.
+/// A range of a printed declaration a piece of a term prints and the range of the migration's
+/// text the piece copies: `None` for text copied byte for byte, else whether the name it copies
+/// is a pun.
+pub(super) type Fine = (Range<usize>, Range<usize>, Option<bool>);
+
+/// Returns the range of the migration's text that range `r` of a printed declaration copies by
+/// `fine`: the whole name a name piece starting at `r` copies, unless `text`, or the bytes text
+/// copied byte for byte holding `r` copies.
+pub(super) fn fine_at(fine: &[Fine], r: &Range<usize>, text: bool) -> Option<Range<usize>> {
+    fine.iter().find_map(|(p, o, kind)| match kind {
+        Some(_) => (!text && p.start == r.start && r.end <= p.end).then(|| o.clone()),
+        None => (p.start <= r.start && r.end <= p.end)
+            .then(|| o.start + r.start - p.start..o.start + r.end - p.start),
+    })
+}
+
+/// Give each name of `new` copying no range of the migration's text the range the name of `old`
+/// holding its objects copies, else the range the first name of `old` whose objects no name of
+/// `new` holds copies.
+fn carry(old: &[Piece], new: &mut [Piece]) {
+    let named = |p: &Piece| match p {
+        Piece::Name { ids, from, .. } => Some((ids.clone(), from.clone())),
+        _ => None,
+    };
+    let old: Vec<_> = old.iter().filter_map(named).collect();
+    let now: Vec<_> = new.iter().filter_map(named).map(|(ids, _)| ids).collect();
+    let first = old.iter().find(|(ids, _)| !now.contains(ids));
+    for p in new {
+        if let Piece::Name {
+            ids,
+            from: from @ None,
+            ..
+        } = p
+        {
+            let by = old.iter().find(|(o, _)| o == ids).or(first);
+            *from = by.and_then(|(_, f)| f.clone());
+        }
+    }
+}
+
+/// Text written in the language, each name in it held as the objects it resolves to, and each
+/// piece with the range of the text of the migration being applied it copies, when it copies one.
 #[derive(Clone, Debug, Default)]
-pub(in crate::evolve) struct Term(Vec<Piece>, Option<Range<usize>>);
+pub(in crate::evolve) struct Term(Vec<Piece>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Piece {
-    Text(String),
+    /// Text, a byte for byte copy of the migration's text from the offset it holds when it is
+    /// one.
+    Text(String, Option<usize>),
     /// Text copied from the text of the migration being applied, at `from`.
-    Copy {
-        text: String,
-        from: Range<usize>,
-    },
+    Copy { text: String, from: Range<usize> },
     /// Text of the arm `key` an operator wrote, held apart until the declarations build.
-    Arm {
-        key: u64,
-        text: String,
-    },
+    Arm { key: u64, text: String },
     /// A name resolving to `ids`, as `written`; `pun` when it also stands for a variable of
-    /// that name.
+    /// that name. `from` is the name of the migration's text it copies, when it copies one.
     Name {
         ids: Vec<Obj>,
         written: String,
         pun: bool,
+        from: Option<Range<usize>>,
     },
     /// The name of the relation variable of the model's [`super::AheadM`] that `by` adds, before
     /// `by` adds it.
     Added {
         by: Adder,
         written: String,
+        from: Option<Range<usize>>,
     },
     /// A name whose objects an operator dropped, by their keys, until an operator adds an
     /// object of one of those keys.
@@ -59,6 +97,7 @@ enum Piece {
         keys: Vec<ObjectKey>,
         written: String,
         pun: bool,
+        from: Option<Range<usize>>,
     },
 }
 
@@ -66,7 +105,7 @@ impl Piece {
     /// Returns the text the piece holds as written.
     fn written(&self) -> &str {
         match self {
-            Piece::Text(s)
+            Piece::Text(s, _)
             | Piece::Copy { text: s, .. }
             | Piece::Arm { text: s, .. }
             | Piece::Added { written: s, .. }
@@ -77,17 +116,19 @@ impl Piece {
 
     fn print(&self, model: &Model) -> String {
         match self {
-            Piece::Text(s)
+            Piece::Text(s, _)
             | Piece::Copy { text: s, .. }
             | Piece::Arm { text: s, .. }
             | Piece::Dropped { written: s, .. } => s.clone(),
-            Piece::Added { by, written } => model
+            Piece::Added { by, written, .. } => model
                 .ahead
                 .iter()
                 .find(|a| a.by == *by)
                 .map_or(written, |a| &a.name)
                 .clone(),
-            Piece::Name { ids, written, pun } => {
+            Piece::Name {
+                ids, written, pun, ..
+            } => {
                 let now = match ids.iter().find_map(|&o| model.name(o)) {
                     Some(now) => now,
                     None => written,
@@ -104,13 +145,13 @@ impl Piece {
 
 impl Term {
     /// Returns the text at `range` of `text`, each name `names` resolves there held by its ids,
-    /// and each name `ahead` holds by what adds its relation variable, copying the origin of the
-    /// narrowest range of `origins` holding `range`.
+    /// and each name `ahead` holds by what adds its relation variable, each piece copying the
+    /// range of the migration's text `fine` gives it.
     pub(super) fn lift(
         text: &str,
         range: Range<usize>,
         (names, ahead): (&Names, &[(Range<usize>, Adder)]),
-        origins: &[Origin],
+        fine: &[Fine],
     ) -> Term {
         let mut found: Vec<(Range<usize>, Piece)> = names
             .ids_within(range.clone())
@@ -119,6 +160,7 @@ impl Term {
                     ids: ids.iter().copied().collect(),
                     written: text[r.clone()].to_string(),
                     pun,
+                    from: fine_at(fine, &r, false),
                 };
                 (r, piece)
             })
@@ -130,6 +172,7 @@ impl Term {
                         let piece = Piece::Added {
                             by: *by,
                             written: text[r.clone()].to_string(),
+                            from: fine_at(fine, r, false),
                         };
                         (r.clone(), piece)
                     }),
@@ -138,48 +181,87 @@ impl Term {
         found.sort_by_key(|(r, _)| (r.start, r.end));
         let mut pieces = Vec::new();
         let mut at = range.start;
+        let plain = |r: Range<usize>| {
+            let from = fine_at(fine, &r, true).map(|f| f.start);
+            Piece::Text(text[r].to_string(), from)
+        };
         for (r, piece) in found {
             if r.start < at {
                 continue;
             }
             if r.start > at {
-                pieces.push(Piece::Text(text[at..r.start].to_string()));
+                pieces.push(plain(at..r.start));
             }
             pieces.push(piece);
             at = r.end;
         }
         if at < range.end {
-            pieces.push(Piece::Text(text[at..range.end].to_string()));
+            pieces.push(plain(at..range.end));
         }
-        let from = origins
-            .iter()
-            .filter(|(p, _)| p.start <= range.start && range.end <= p.end)
-            .min_by_key(|(p, _)| p.len());
-        Term(pieces, from.map(|(_, from)| from.clone()))
+        Term(pieces)
     }
 
     fn of(pieces: Vec<Piece>) -> Term {
-        Term(pieces, None)
+        Term(pieces)
     }
 
     /// Returns plain text holding no name.
     pub(super) fn text(s: &str) -> Term {
-        Term::of(vec![Piece::Text(s.to_string())])
+        Term::of(vec![Piece::Text(s.to_string(), None)])
     }
 
-    /// Returns `s`, a copy of range `from` of the migration's text when `from` is `Some`.
-    pub(super) fn copied(s: &str, from: Option<Range<usize>>) -> Term {
-        Term(vec![Piece::Text(s.to_string())], from)
+    /// Returns text `s`, a byte for byte copy of the migration's text from `at` when it is
+    /// `Some`.
+    pub(super) fn verbatim(s: &str, at: Option<usize>) -> Term {
+        Term::of(vec![Piece::Text(s.to_string(), at)])
     }
 
-    /// Forget the range of a migration's text the term copies.
+    /// Forget the ranges of a migration's text the pieces copy.
     pub(super) fn forget_origin(&mut self) {
-        self.1 = None;
+        for p in &mut self.0 {
+            match p {
+                Piece::Text(_, from) => *from = None,
+                Piece::Name { from, .. }
+                | Piece::Added { from, .. }
+                | Piece::Dropped { from, .. } => {
+                    *from = None;
+                }
+                Piece::Copy { .. } | Piece::Arm { .. } => {}
+            }
+        }
     }
 
-    /// Returns the range of the migration's text the term copies, none when it is no such copy.
-    pub(super) fn origin(&self) -> &[Range<usize>] {
-        self.1.as_slice()
+    /// Returns each range of the term as `model` prints it from `start` that a piece copying
+    /// the migration's text takes, with the range it copies.
+    pub(super) fn fine(&self, model: &Model, start: usize) -> Vec<Fine> {
+        let mut out = Vec::new();
+        let mut at = start;
+        for p in &self.0 {
+            let n = p.print(model).len();
+            let copied = match p {
+                Piece::Text(_, Some(o)) => Some((*o..o + n, None)),
+                Piece::Name {
+                    from: Some(f), pun, ..
+                }
+                | Piece::Dropped {
+                    from: Some(f), pun, ..
+                } => Some((f.clone(), Some(*pun))),
+                Piece::Added { from: Some(f), .. } => Some((f.clone(), Some(false))),
+                _ => None,
+            };
+            out.extend(copied.map(|(o, kind)| (at..at + n, o, kind)));
+            at += n;
+        }
+        out
+    }
+
+    /// Returns the range of the migration's text the term copies byte for byte, when it is one
+    /// piece of text that does.
+    pub(super) fn origin(&self) -> Option<Range<usize>> {
+        match self.0.as_slice() {
+            [Piece::Text(s, Some(o))] => Some(*o..o + s.len()),
+            _ => None,
+        }
     }
 
     /// Returns the text `s` of arm `key`.
@@ -214,6 +296,7 @@ impl Term {
             ids,
             written: written.to_string(),
             pun: false,
+            from: None,
         }])
     }
 
@@ -223,6 +306,7 @@ impl Term {
             ids: vec![obj],
             written: written.to_string(),
             pun: false,
+            from: None,
         }])
     }
 
@@ -233,6 +317,7 @@ impl Term {
             ids: vec![obj],
             written: written.to_string(),
             pun: true,
+            from: None,
         }])
     }
 
@@ -258,7 +343,8 @@ impl Term {
         range: Range<usize>,
         with: Term,
     ) -> Result<(), String> {
-        let mut out = Vec::new();
+        let (mut out, mut gone) = (Vec::new(), Vec::new());
+        let mut put = 0..0;
         let mut with = Some(with.0);
         let mut start = 0;
         for p in std::mem::take(&mut self.0) {
@@ -272,15 +358,22 @@ impl Term {
             } else {
                 let head = range.start > start;
                 let tail = range.end < end;
-                if (head || tail) && !matches!(p, Piece::Text(_)) {
-                    return Err("a replacement inside a name".into());
-                }
+                let at = match &p {
+                    Piece::Text(_, at) => *at,
+                    _ if head || tail => return Err("a replacement inside a name".into()),
+                    _ => None,
+                };
                 if head {
-                    out.push(Piece::Text(text[..range.start - start].to_string()));
+                    out.push(Piece::Text(text[..range.start - start].to_string(), at));
                 }
-                out.extend(with.take().into_iter().flatten());
+                if let Some(w) = with.take() {
+                    put = out.len()..out.len() + w.len();
+                    out.extend(w);
+                }
+                gone.push(p);
                 if tail {
-                    out.push(Piece::Text(text[range.end - start..].to_string()));
+                    let k = range.end - start;
+                    out.push(Piece::Text(text[k..].to_string(), at.map(|a| a + k)));
                 }
             }
             start = end;
@@ -291,13 +384,14 @@ impl Term {
             }
             out.extend(rest);
         }
+        carry(&gone, &mut out[put]);
         self.0 = out;
         Ok(())
     }
 
     /// Returns a term of the pieces of each of `terms` in order.
     pub(super) fn concat(terms: impl IntoIterator<Item = Term>) -> Term {
-        Term(terms.into_iter().flat_map(|t| t.0).collect(), None)
+        Term(terms.into_iter().flat_map(|t| t.0).collect())
     }
 
     /// Returns each name of the term as `model` names its objects now, with the objects it holds.
@@ -354,6 +448,16 @@ impl Term {
                 .all(|(a, b)| std::mem::discriminant(a) == std::mem::discriminant(b))
     }
 
+    /// Returns the term with each name copying range `from` of the migration's text.
+    pub(super) fn copying(mut self, from: Option<Range<usize>>) -> Term {
+        for p in &mut self.0 {
+            if let Piece::Name { from: f, .. } = p {
+                f.clone_from(&from);
+            }
+        }
+        self
+    }
+
     /// Returns what the name at piece `at` resolves to, `None` when that piece is no name.
     pub(super) fn bound_at(&self, at: usize) -> Option<Bound> {
         match self.0.get(at)? {
@@ -391,7 +495,7 @@ impl Term {
             .iter()
             .flat_map(|p| match p {
                 Piece::Name { ids, .. } => ids.as_slice(),
-                Piece::Text(_)
+                Piece::Text(..)
                 | Piece::Copy { .. }
                 | Piece::Arm { .. }
                 | Piece::Added { .. }
@@ -426,7 +530,7 @@ impl Term {
             };
             match pair.get(1) {
                 None => out.push(ids.as_slice()),
-                Some(Piece::Text(s)) if s.trim_start().starts_with('.') => {
+                Some(Piece::Text(s, _)) if s.trim_start().starts_with('.') => {
                     out.push(ids.as_slice());
                     if s.trim() != "." {
                         break;
@@ -445,7 +549,6 @@ impl Term {
                 .get((2 * k).saturating_sub(1)..)
                 .unwrap_or_default()
                 .to_vec(),
-            None,
         )
     }
 
@@ -466,13 +569,18 @@ impl Term {
     /// Hold each name of the relation variable `by` adds by `relation`, its id.
     pub(super) fn added(&mut self, by: Adder, relation: u64) {
         for p in &mut self.0 {
-            if let Piece::Added { by: k, written } = p
+            if let Piece::Added {
+                by: k,
+                written,
+                from,
+            } = p
                 && *k == by
             {
                 *p = Piece::Name {
                     ids: vec![(Space::Shared, relation)],
                     written: std::mem::take(written),
                     pun: false,
+                    from: from.take(),
                 };
             }
         }
@@ -488,7 +596,12 @@ impl Term {
     ) {
         for p in &mut self.0 {
             match p {
-                Piece::Name { ids, written, pun } => {
+                Piece::Name {
+                    ids,
+                    written,
+                    pun,
+                    from,
+                } => {
                     if ids.iter().any(|&o| live(o) || o.1 < FIRST_LOG_ID) {
                         ids.retain(|&o| live(o) || o.1 < FIRST_LOG_ID);
                         continue;
@@ -497,19 +610,26 @@ impl Term {
                         keys: ids.iter().filter_map(|o| was.get(o).cloned()).collect(),
                         written: std::mem::take(written),
                         pun: *pun,
+                        from: from.take(),
                     };
                 }
-                Piece::Dropped { keys, written, pun } => {
+                Piece::Dropped {
+                    keys,
+                    written,
+                    pun,
+                    from,
+                } => {
                     let ids: Vec<Obj> = keys.iter().filter_map(|k| now.get(k).copied()).collect();
                     if !ids.is_empty() {
                         *p = Piece::Name {
                             ids,
                             written: std::mem::take(written),
                             pun: *pun,
+                            from: from.take(),
                         };
                     }
                 }
-                Piece::Text(_) | Piece::Copy { .. } | Piece::Arm { .. } | Piece::Added { .. } => {}
+                Piece::Text(..) | Piece::Copy { .. } | Piece::Arm { .. } | Piece::Added { .. } => {}
             }
         }
     }
@@ -520,7 +640,7 @@ impl Term {
         let mut at = 0;
         for (o, from) in &w.copies {
             if *o > at {
-                self.0.push(Piece::Text(w.text[at..*o].to_string()));
+                self.0.push(Piece::Text(w.text[at..*o].to_string(), None));
             }
             let end = o + from.len();
             self.0.push(Piece::Copy {
@@ -530,7 +650,7 @@ impl Term {
             at = end;
         }
         if at < w.text.len() {
-            self.0.push(Piece::Text(w.text[at..].to_string()));
+            self.0.push(Piece::Text(w.text[at..].to_string(), None));
         }
     }
 
@@ -540,6 +660,7 @@ impl Term {
             ids: id.map(|id| (space, id)).into_iter().collect(),
             written: written.to_string(),
             pun: false,
+            from: None,
         });
     }
 
@@ -567,17 +688,20 @@ impl Term {
                 continue;
             }
             if r.start > from {
-                self.0.push(Piece::Text(text[from..r.start].to_string()));
+                self.0
+                    .push(Piece::Text(text[from..r.start].to_string(), None));
             }
             self.0.push(Piece::Name {
                 ids: ids.iter().copied().collect(),
                 written: text[r.clone()].to_string(),
                 pun,
+                from: None,
             });
             from = r.end;
         }
         if from < range.end {
-            self.0.push(Piece::Text(text[from..range.end].to_string()));
+            self.0
+                .push(Piece::Text(text[from..range.end].to_string(), None));
         }
     }
 
@@ -632,11 +756,13 @@ impl Term {
                     text: text.clone(),
                     copies: vec![(0, from.clone())],
                 }),
-                Piece::Text(s)
+                Piece::Text(s, _)
                 | Piece::Arm { text: s, .. }
                 | Piece::Added { written: s, .. }
                 | Piece::Dropped { written: s, .. } => out.push(s),
-                Piece::Name { ids, written, pun } => {
+                Piece::Name {
+                    ids, written, pun, ..
+                } => {
                     if let Some(kind) = ids
                         .iter()
                         .filter(|i| !now.contains_key(i))

@@ -286,13 +286,13 @@ impl Model {
                 }
             }
             if mode.clauses {
-                let rel = self.relations.get_mut(&r).expect("a relation variable");
-                let scoped: Vec<(usize, Vec<u64>)> = rel
+                let scoped: Vec<(usize, Vec<u64>, _)> = self.relations[&r]
                     .indexes()
-                    .filter_map(|(k, h)| Some((k, h.listed_ctors()?)))
+                    .filter_map(|(k, h)| Some((k, h.listed_ctors()?, h.rescoped(self, gone, by))))
                     .collect();
+                let rel = self.relations.get_mut(&r).expect("a relation variable");
                 let ctors = &self.ctors;
-                for (k, names) in scoped {
+                for (k, names, parts) in scoped {
                     match reselected(&names, gone, by, mode.whole) {
                         None => {}
                         Some(None) => {
@@ -306,9 +306,15 @@ impl Model {
                         }
                         Some(Some(out)) if out.is_empty() => {}
                         Some(Some(out)) => {
+                            let was = parts.unwrap_or_default();
                             let parts = out
                                 .iter()
-                                .map(|&c| Part::held((Space::Shared, c), &ctors[&c].name))
+                                .map(|&c| {
+                                    let obj = (Space::Shared, c);
+                                    let at = was.iter().find(|p| p.obj() == Some(obj));
+                                    Part::held(obj, &ctors[&c].name)
+                                        .copying(at.and_then(Part::origin))
+                                })
                                 .collect();
                             rel.rescope(k, parts);
                         }

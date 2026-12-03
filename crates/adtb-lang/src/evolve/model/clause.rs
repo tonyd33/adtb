@@ -60,7 +60,7 @@ impl Model {
             &ahead,
             &module,
         )
-        .copying(&origins)
+        .copying(&origins.1)
         .decl(self, d)
         .map_err(Fail::Broken)?;
         self.decls.pop();

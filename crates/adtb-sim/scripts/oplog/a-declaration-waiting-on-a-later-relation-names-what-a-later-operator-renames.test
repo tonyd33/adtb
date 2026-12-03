@@ -1,0 +1,41 @@
+# A declaration naming a relation a later operator of the migration adds names each object its
+# text names by id, so a later operator renaming one of them applies and the declaration names it
+# under its new name.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type T = { id: Key ts, n: I64 }
+  add relation ts : T key id generate sequence
+
+migrate
+  module app
+  add type O = { id: Key os, t: Key ts, p: Option (Key ps) on delete clear }
+  add relation os : O key id generate sequence
+  rename relation ts to us
+  add type P = { id: Key ps }
+  add relation ps : P key id generate sequence
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "t" or f.name == "p") select f.field_type
+----
+"Key us"
+"Option (Key ps)"
+
+run
+  insert us { n: 1 }
+  insert os from (from x in us select { t: key x, p: None })
+
+query rowsort
+  from o in os select { t: o.t }
+----
+{ t: us.key(1) }
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "t" or f.name == "p") select f.field_type
+----
+"Key us"
+"Option (Key ps)"

@@ -71,7 +71,7 @@ pub(super) fn replacements(
                 sel_text(&names.iter().map(|n| n.text.clone()).collect::<Vec<_>>())
             ),
             kind,
-            Term::copied(elems, run.copied(span.range())),
+            Term::verbatim(elems, run.copied(span.range()).map(|r| r.start)),
             names,
         ));
     }
@@ -304,8 +304,8 @@ impl Model {
                         },
                     )
                     .collect::<Res<Vec<Part>>>()?;
-                let from = elems.origin().first().filter(|_| Some(r) == first);
-                let elems = Term::copied(&elems.print(self), from.cloned());
+                let from = elems.origin().filter(|_| Some(r) == first);
+                let elems = Term::verbatim(&elems.print(self), from.map(|f| f.start));
                 let clause = NewIndex::new(*kind, vec![elems], Some(parts), Vec::new());
                 let k = rewrite.append(r, clause);
                 if Some(r) == first {

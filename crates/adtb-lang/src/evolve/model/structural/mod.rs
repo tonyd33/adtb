@@ -260,7 +260,14 @@ impl Model {
     ) -> u64 {
         let c = self.fresh(Space::Shared);
         let from = run.copied(ctor_extent(run.text(), name, fields.is_some()));
+        if from.is_some() {
+            self.naming.declare_in(name.span.range(), run.module());
+        }
+        let copied = from.is_some();
         self.naming.hold(Holder::Ctor(c), from);
+        let written = |s: crate::span::Span| {
+            Term::verbatim(&run.text()[s.range()], copied.then_some(s.start as usize))
+        };
         let fields = fields.map(|fs| {
             fs.iter()
                 .map(|f| {
@@ -270,11 +277,8 @@ impl Model {
                         FieldM {
                             owner: c,
                             name: f.name.text.clone(),
-                            ty: Term::text(&run.text()[f.ty.span.range()]),
-                            action: f
-                                .on_delete
-                                .as_ref()
-                                .map(|a| Term::text(&run.text()[a.span.range()])),
+                            ty: written(f.ty.span),
+                            action: f.on_delete.as_ref().map(|a| written(a.span)),
                         },
                     );
                     id

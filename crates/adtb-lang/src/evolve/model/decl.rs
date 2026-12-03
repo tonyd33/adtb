@@ -88,7 +88,8 @@ impl Model {
             );
         }
         let at = FileId(self.decls.len() as u32);
-        let from = decl.origin().first();
+        let h = format!("module {}\n", run.module()).len();
+        let (from, fine) = (decl.origin(), decl.fine(self, h));
         let decl = SourceDecl {
             module: run.module().to_string(),
             text: decl.print(self),
@@ -105,7 +106,7 @@ impl Model {
                 }
                 let (resolved, clauses) = self.hold(run, kind, name, decl.text);
                 let held = self.decls.last().expect("the held declaration").item;
-                self.naming.hold(Holder::Decl(held), from.cloned());
+                self.naming.hold(Holder::Decl(held), from);
                 return Ok((resolved, clauses));
             }
         };
@@ -125,10 +126,11 @@ impl Model {
             &ahead,
             run.module(),
         )
+        .copying(&fine)
         .decl(self, d)
         .map_err(Fail::Broken)?;
         let item = self.decls.last().expect("the added declaration").item;
-        self.naming.hold(Holder::Decl(item), from.cloned());
+        self.naming.hold(Holder::Decl(item), from);
         let decl = match built.canonical(at)? {
             Some(decl) => decl,
             None => run.late(Late::Decl(item)),
@@ -303,6 +305,7 @@ impl Model {
         };
         let names = built.names(file);
         let ahead = built.ahead_ranges(file);
+        let (_, fine) = self.origins_at(at);
         let lifting = Lifting::new(
             built.schema(),
             file,
@@ -310,7 +313,8 @@ impl Model {
             &names,
             &ahead,
             run.module(),
-        );
+        )
+        .copying(&fine);
         let body = lifting.body(&d.name, d.span);
         self.functions.insert(function, body);
         Ok((

@@ -271,7 +271,7 @@ impl Model {
         model.version += 1;
         model.lifted.clear();
         model.expecting(m);
-        model.naming = naming::Naming::of(text);
+        model.naming = naming::Naming::default();
         model.terms_mut(&mut Term::forget_origin);
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
@@ -311,11 +311,12 @@ impl Model {
                     if let Resolved::AddRelation { relation, .. } = r.op {
                         next.mark(by, Added::As(relation));
                         next.terms_mut(&mut |t| t.added(by, relation));
+                        next.naming.added(by, relation);
                     }
                     next.keep(&model, kept);
                     next.rebind(&model);
                     if naming {
-                        next.name_copies(&mut run, op, &r);
+                        next.name_copies(&mut run);
                     }
                     steps.push(run.keep());
                     model = next;
@@ -382,7 +383,7 @@ impl Model {
             });
         }
         let names = (naming && checks).then(|| {
-            model.name_late(&mut run);
+            model.name_late();
             let copied = std::mem::take(&mut model.naming).into_names()?;
             let mut names = run.take_noted();
             names.extend(copied);
@@ -642,7 +643,7 @@ impl Model {
             &[],
             &self.decls[i].module.clone(),
         )
-        .copying(&origins)
+        .copying(&origins.1)
         .decl(self, d)?;
         self.decls.pop();
         built.canonical(file).map(Some).map_err(Fail::reason)
@@ -710,8 +711,10 @@ impl Model {
                 function,
                 rest,
                 from,
+                name,
             } => {
                 self.naming.hold(Holder::Decl(Item::Fn(function)), [from]);
+                self.naming.declare_in(name, run.module());
                 plain(self.redefine_fn(run, function, rest)?)
             }
             Op::Drop(item) => plain(self.drop(run, item)?),

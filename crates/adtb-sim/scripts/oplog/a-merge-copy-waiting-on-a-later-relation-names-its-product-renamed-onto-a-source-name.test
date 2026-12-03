@@ -1,0 +1,35 @@
+# A merge whose product names a relation a later operator of the migration adds names each
+# constructor its product fields select by id, so a later rename of the product onto the name of
+# one of its sources applies.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type K = A | B
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B | C)) on delete clear } | B { u: Option (Key ts.(A | B | C)) on delete clear } | C { n: I64 } | D { z: I64 }
+  add relation ts : T key id generate sequence
+
+migrate
+  module app
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B | C)) on delete clear, v: Option (Key ps) on delete clear }
+    by match
+      | A a -> M { k: A, u: a.u, v: None }
+      | B b -> M { k: B, u: b.u, v: None }
+  rename constructor T.M to A
+  add type P = { id: Key ps }
+  add relation ps : P key id generate sequence
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v") select f.field_type
+----
+"Option (Key ps)"
+"Option (Key ts.(A | C))"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (f.name == "u" or f.name == "v") select f.field_type
+----
+"Option (Key ps)"
+"Option (Key ts.(A | C))"

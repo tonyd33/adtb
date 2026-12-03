@@ -138,32 +138,8 @@ impl Model {
                 .iter()
                 .map(|f| &rel.defaults.0[f].value)
                 .collect();
-            out.alias(&rest);
+            out.alias(&rest, self);
         }
-    }
-
-    /// Returns the fields each `default` clause of relation variable `r` fills, in the order
-    /// [`Model::print_defaults`] prints the clauses.
-    pub(super) fn default_clause_fields(&self, r: u64) -> Vec<Vec<u64>> {
-        self.default_groups(r)
-            .into_iter()
-            .map(|g| g.fields)
-            .collect()
-    }
-
-    /// Returns the fields each `default` clause of `decl`, a declaration of relation variable
-    /// `r`, fills, in clause order, none for a clause naming no field `r` has.
-    pub(super) fn written_default_fields(&self, r: u64, decl: &ast::RelationDecl) -> Vec<Vec<u64>> {
-        decl.clauses
-            .iter()
-            .filter_map(|c| match c {
-                RelationClause::Default { ctor, field, .. } => Some(
-                    self.default_targets(r, ctor.as_ref(), &field.text)
-                        .unwrap_or_default(),
-                ),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Returns the fields of relation variable `r` that have a default, in the order

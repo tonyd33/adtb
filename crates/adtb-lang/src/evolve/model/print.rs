@@ -14,6 +14,8 @@ pub(super) struct Printed {
     arms: Vec<(u64, std::ops::Range<usize>)>,
     /// Each range of the text that copies the migration's text, with the range it copies.
     origins: Vec<Origin>,
+    /// Each range of the text a piece of a term copying the migration's text prints.
+    fine: Vec<Fine>,
     /// Whether a scope naming a set the migration dropped prints that set's name, as a refusal
     /// shows it. Otherwise it prints the constructors the set reached, as a build reads them.
     named: bool,
@@ -49,8 +51,21 @@ impl Printed {
         &self.origins
     }
 
+    /// Returns each range of the text a piece of a term copying the migration's text prints,
+    /// with the range it copies.
+    pub(super) fn fine(&self) -> &[Fine] {
+        &self.fine
+    }
+
     pub(super) fn push(&mut self, s: &str) {
         self.text.push_str(s);
+    }
+
+    /// Append name `s`, a copy of name `from` of the migration's text when it is `Some`.
+    pub(super) fn name(&mut self, s: &str, from: Option<std::ops::Range<usize>>) {
+        let start = self.text.len();
+        self.text.push_str(s);
+        (self.fine).extend(from.map(|f| (start..self.text.len(), f, Some(false))));
     }
 
     /// Record that the text from `start` on copies each of `from`, ranges of the migration's
@@ -64,7 +79,7 @@ impl Printed {
     pub(super) fn term(&mut self, t: &Term, model: &Model) {
         let start = self.text.len();
         self.text.push_str(&t.print(model));
-        self.copies(start, t.origin());
+        self.fine.extend(t.fine(model, start));
         self.terms.push(start..self.text.len());
         self.arms.extend(
             t.arm_ranges(model)
@@ -75,11 +90,11 @@ impl Printed {
 
     /// Take the range of the last term printed again for each of `terms`, as copies of the
     /// migration's text where they are.
-    pub(super) fn alias(&mut self, terms: &[&Term]) {
+    pub(super) fn alias(&mut self, terms: &[&Term], model: &Model) {
         let last = self.terms.last().cloned().expect("a term printed");
         for t in terms {
             self.terms.push(last.clone());
-            self.copies(last.start, t.origin());
+            self.fine.extend(t.fine(model, last.start));
         }
     }
 
@@ -124,7 +139,12 @@ impl Model {
             }
             Item::Held(_, k) => out.push(&self.held[&k].text),
         }
-        out.copies(0, self.naming.origins(Holder::Decl(self.decls[i].item)));
+        let from = self.naming.origins(Holder::Decl(self.decls[i].item));
+        if let Item::Held(..) = self.decls[i].item {
+            out.fine
+                .extend(from.iter().map(|f| (0..f.len(), f.clone(), None)));
+        }
+        out.copies(0, from);
         out
     }
 

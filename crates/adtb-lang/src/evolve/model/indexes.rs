@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 
 use super::op::{Res, refuse};
 use super::print::Printed;
@@ -50,12 +50,13 @@ enum ScopeIds {
 }
 
 /// A constructor or named set a scope names, with the name it prints once the model holds no
-/// object of its id.
+/// object of its id, and the name of the migration's text it copies, when it copies one.
 #[derive(Clone, Debug)]
 pub(super) enum Part {
     Held {
         obj: Obj,
         written: String,
+        from: Option<Range<usize>>,
     },
     /// A named set an operator of the migration dropped, by its catalog key, until an operator
     /// adds a set of that key; `reach` is the constructors it held.
@@ -63,6 +64,7 @@ pub(super) enum Part {
         key: ObjectKey,
         reach: Vec<u64>,
         written: String,
+        from: Option<Range<usize>>,
     },
 }
 
@@ -242,11 +244,25 @@ impl Part {
         Part::Held {
             obj,
             written: written.to_string(),
+            from: None,
         }
     }
 
+    /// Returns the part copying name `to` of the migration's text.
+    pub(super) fn copying(mut self, to: Option<Range<usize>>) -> Part {
+        let (Part::Held { from, .. } | Part::Gone { from, .. }) = &mut self;
+        *from = to;
+        self
+    }
+
+    /// Returns the name of the migration's text the part copies.
+    pub(super) fn origin(&self) -> Option<Range<usize>> {
+        let (Part::Held { from, .. } | Part::Gone { from, .. }) = self;
+        from.clone()
+    }
+
     /// Returns the object it names, `None` for a dropped set.
-    fn obj(&self) -> Option<Obj> {
+    pub(super) fn obj(&self) -> Option<Obj> {
         match self {
             Part::Held { obj, .. } => Some(*obj),
             Part::Gone { .. } => None,
@@ -274,9 +290,9 @@ impl Part {
     }
 
     /// Returns the part as `model` names it.
-    fn print<'a>(&'a self, model: &'a Model) -> &'a str {
+    pub(super) fn print<'a>(&'a self, model: &'a Model) -> &'a str {
         match self {
-            Part::Held { obj, written } => model.name(*obj).unwrap_or(written),
+            Part::Held { obj, written, .. } => model.name(*obj).unwrap_or(written),
             Part::Gone { written, .. } => written,
         }
     }
@@ -528,7 +544,7 @@ impl Held {
                 }
                 seen.push(o);
                 out.push(if o.0 == Space::Shared && by.contains(&o.1) {
-                    Part::held(o, &model.ctors[&o.1].name)
+                    Part::held(o, &model.ctors[&o.1].name).copying(p.origin())
                 } else {
                     p.clone()
                 });
@@ -642,12 +658,13 @@ impl Held {
         };
         for p in parts {
             match p {
-                Part::Held { obj, written } if !live(*obj) => {
+                Part::Held { obj, written, from } if !live(*obj) => {
                     if let Some(key) = was.get(obj) {
                         *p = Part::Gone {
                             key: key.clone(),
                             reach: reach(*obj),
                             written: key.name().unwrap_or(written).to_string(),
+                            from: from.take(),
                         };
                     }
                 }
@@ -655,9 +672,9 @@ impl Held {
                     key,
                     written,
                     reach,
-                    ..
+                    from,
                 } => match now.get(key) {
-                    Some(&obj) => *p = Part::held(obj, written),
+                    Some(&obj) => *p = Part::held(obj, written).copying(from.take()),
                     None => reach.retain(|&c| live((Space::Shared, c))),
                 },
                 Part::Held { .. } => {}
@@ -1226,26 +1243,28 @@ impl Model {
         let ScopeIds::Parts(parts) = &h.scope else {
             return;
         };
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: Vec<(&str, Option<Range<usize>>)> = Vec::new();
         for p in parts {
             match p {
                 Part::Gone { reach, .. } if !out.named() => {
                     for c in reach {
                         match self.ctors.get(c) {
-                            Some(c) => names.push(&c.name),
+                            Some(c) => names.push((&c.name, None)),
                             None => out.broken(
                                 "a dropped set's reach names a constructor the model lacks",
                             ),
                         }
                     }
                 }
-                _ => names.push(p.print(self)),
+                _ => names.push((p.print(self), p.origin())),
             }
         }
         let listed = names.len() > 1;
-        out.push(" in ");
-        out.push(if listed { "(" } else { "" });
-        out.push(&names.join(" | "));
+        out.push(if listed { " in (" } else { " in " });
+        for (k, (name, from)) in names.into_iter().enumerate() {
+            out.push(if k > 0 { " | " } else { "" });
+            out.name(name, from);
+        }
         out.push(if listed { ")" } else { "" });
     }
 

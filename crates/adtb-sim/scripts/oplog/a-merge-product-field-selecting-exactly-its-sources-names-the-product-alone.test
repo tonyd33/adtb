@@ -1,0 +1,26 @@
+# A merge whose product's own field selects exactly the constructors it merges names the product
+# there, the selection standing as the product alone, and every open replays the log so.
+seed 1
+
+migrate
+  module app
+  add module app
+  add type T { id: Key ts } = A { u: Option (Key ts.(A | B)) on delete clear, n: I64 } | B { u: Option (Key ts.(A | B)) on delete clear, n: I64 } | C { n: I64 }
+  add relation ts : T key id generate sequence
+
+migrate
+  module app
+  add type K = A | B
+  merge constructor T.(A | B) into M { k: K, u: Option (Key ts.(A | B)) on delete clear, n: I64 }
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.M)"
+
+reopen
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and f.name == "u" select f.field_type
+----
+"Option (Key ts.M)"

@@ -102,8 +102,9 @@ pub(super) enum Op {
     RedefineFn {
         function: u64,
         rest: Term,
-        /// The range of the migration's text the definition copies.
+        /// The range of the migration's text the definition copies, and of the name it declares.
         from: Range<usize>,
+        name: Range<usize>,
     },
     Drop(Item),
     Rename {
@@ -800,7 +801,7 @@ impl<'a> Resolving<'a> {
 
     /// Returns the text of the migration at `span` as a term.
     fn written(&self, span: Span) -> Term {
-        Term::copied(&self.text[span.range()], Some(self.copy(span)))
+        Term::verbatim(&self.text[span.range()], Some(self.copy(span).start))
     }
 
     /// Returns `op` with the names it writes resolved, or why it does not apply.
@@ -862,8 +863,12 @@ impl<'a> Resolving<'a> {
                 match self.model.find(self.module, Kind::Fn, &f.name.text) {
                     Some(Item::Fn(function)) => Ok(Op::RedefineFn {
                         function,
-                        rest: Term::text(&self.text[f.name.span.end as usize..f.span.end as usize]),
+                        rest: Term::verbatim(
+                            &self.text[f.name.span.end as usize..f.span.end as usize],
+                            Some(f.name.span.end as usize),
+                        ),
                         from: self.copy(f.span),
+                        name: f.name.span.range(),
                     }),
                     _ => {
                         self.model.unheld(self.module, Kind::Fn, &f.name.text)?;
@@ -902,9 +907,10 @@ impl<'a> Resolving<'a> {
             } => Ok(Op::AddField {
                 part: self.part(path)?,
                 name: path.field.clone(),
-                ty: Term::text(&self.text[ty.span.range()]),
+                ty: Term::verbatim(&self.text[ty.span.range()], Some(ty.span.start as usize)),
                 action: on_delete.as_ref().map(|_| {
-                    Term::text(&self.text[action_span(self.text, ty.span, *decl).range()])
+                    let span = action_span(self.text, ty.span, *decl);
+                    Term::verbatim(&self.text[span.range()], Some(span.start as usize))
                 }),
                 fill: fill.clone(),
                 from: self.copy(*decl),

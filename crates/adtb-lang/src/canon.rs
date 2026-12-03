@@ -37,6 +37,12 @@ impl Names {
         self.modules.insert((span.start, span.end), name);
     }
 
+    /// Record that the identifier at `span` declares an object of module `module`.
+    pub fn declare(&mut self, span: Span, module: &str) {
+        self.modules
+            .insert((span.start, span.end), Some(module.to_string()));
+    }
+
     /// Record the object a checked body names at `span`: its catalog id, and its module unless it
     /// is a field or a `match`.
     pub fn note(&mut self, schema: &Schema, span: Span, r: &Ref) {
@@ -135,18 +141,19 @@ impl Names {
         }
     }
 
-    /// Record at `to` the objects the names of `from` at each of `spans` resolve to, in the
-    /// module of the first.
-    pub fn gather(&mut self, from: &Names, spans: &[Range<usize>], to: Range<usize>) {
-        let key = |r: &Range<usize>| (r.start as u32, r.end as u32);
-        let at = key(&to);
-        if let Some(m) = spans.first().and_then(|r| from.modules.get(&key(r))) {
-            self.modules.insert(at, m.clone());
+    /// Copy the name of `from` that starts `range` and ends within it onto `to`, a pun when
+    /// `pun`.
+    pub fn rename(&mut self, from: &Names, range: Range<usize>, to: Range<usize>, pun: bool) {
+        let (lo, hi) = (range.start as u32, range.end as u32);
+        let key = (to.start as u32, to.end as u32);
+        if let Some((_, m)) = from.modules.range((lo, lo)..=(lo, hi)).next() {
+            self.modules.insert(key, m.clone());
         }
-        for r in spans {
-            if let Some(ids) = from.ids.get(&key(r)) {
-                self.ids.entry(at).or_default().extend(ids.iter().copied());
-            }
+        if let Some((_, ids)) = from.ids.range((lo, lo)..=(lo, hi)).next() {
+            self.ids.entry(key).or_default().extend(ids.iter().copied());
+        }
+        if pun {
+            self.puns.insert(key);
         }
     }
 
@@ -446,29 +453,37 @@ fn relation_ref_refs(
 /// The names inside bodies (function bodies, constraints, checks, domains, defaults, computed and index
 /// fields, retag records and aggregate parts) are the checker's, as [`crate::check::schema_refs`] reports them.
 pub fn decl_names(schema: &Schema, module: ModuleId, d: &Decl, names: &mut Names) {
-    let mut own = |span: Span| names.qualify(schema, span, module);
-    match d {
-        Decl::Type(t) => {
-            own(t.name.span);
-            if let TypeBody::Ctors(cs) = &t.body {
-                cs.iter().for_each(|c| own(c.name.span));
-            }
+    for span in declared(d) {
+        names.qualify(schema, span, module);
+    }
+    if let Decl::Fn(f) = d {
+        for b in f.type_params.iter().flat_map(|p| &p.bounds) {
+            names.qualify(schema, b.span, PRELUDE);
         }
-        Decl::Relation(r) => own(r.name.name.span),
-        Decl::Set(s) => own(s.name.span),
-        Decl::Fn(f) => {
-            own(f.name.span);
-            for b in f.type_params.iter().flat_map(|p| &p.bounds) {
-                names.qualify(schema, b.span, PRELUDE);
-            }
-        }
-        Decl::Constraint(c) => own(c.name.span),
-        Decl::Check(c) => own(c.name.span),
-        Decl::Store(_) => {}
-        Decl::Aggregate(a) => own(a.name.span),
     }
     for (span, r) in decl_refs(schema, module, d) {
         names.note(schema, span, &r);
+    }
+}
+
+/// Returns the span of each name declaration `d` declares: its own, and each of its
+/// constructors'.
+pub fn declared(d: &Decl) -> Vec<Span> {
+    match d {
+        Decl::Type(t) => {
+            let ctors = match &t.body {
+                TypeBody::Ctors(cs) => cs.iter().map(|c| c.name.span).collect(),
+                _ => Vec::new(),
+            };
+            [vec![t.name.span], ctors].concat()
+        }
+        Decl::Relation(r) => vec![r.name.name.span],
+        Decl::Set(s) => vec![s.name.span],
+        Decl::Fn(f) => vec![f.name.span],
+        Decl::Constraint(c) => vec![c.name.span],
+        Decl::Check(c) => vec![c.name.span],
+        Decl::Store(_) => Vec::new(),
+        Decl::Aggregate(a) => vec![a.name.span],
     }
 }
 

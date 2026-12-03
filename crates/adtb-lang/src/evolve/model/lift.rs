@@ -71,8 +71,8 @@ pub(super) struct Lifting<'a> {
     /// operator.
     ahead: &'a [(std::ops::Range<usize>, Adder)],
     module: &'a str,
-    /// Each range of the text that copies the migration's text, with the range it copies.
-    origins: &'a [Origin],
+    /// Each range of the text a piece of a term copying the migration's text prints.
+    fine: &'a [Fine],
 }
 
 fn missing(what: &str) -> String {
@@ -95,19 +95,23 @@ impl<'a> Lifting<'a> {
             names,
             ahead,
             module,
-            origins: &[],
+            fine: &[],
         }
     }
 
-    /// Returns the lifting giving each term the origin `origins` gives the narrowest range of
-    /// the text holding it.
-    pub(super) fn copying(self, origins: &'a [Origin]) -> Lifting<'a> {
-        Lifting { origins, ..self }
+    /// Returns the lifting giving each piece the range of the migration's text `fine` gives it.
+    pub(super) fn copying(self, fine: &'a [Fine]) -> Lifting<'a> {
+        Lifting { fine, ..self }
+    }
+
+    /// Returns the name of the migration's text a piece printing `name` copies.
+    fn from(&self, name: &ast::Ident) -> Option<std::ops::Range<usize>> {
+        term::fine_at(self.fine, &name.span.range(), false)
     }
 
     fn term(&self, span: Span) -> Term {
         let resolved = (self.names, self.ahead);
-        Term::lift(self.text, span.range(), resolved, self.origins)
+        Term::lift(self.text, span.range(), resolved, self.fine)
     }
 
     /// Returns whether the token before `span` is `(`.
@@ -148,6 +152,17 @@ impl<'a> Lifting<'a> {
 
     /// Add declaration `d` to `m`, after its others.
     pub(super) fn decl(&self, m: &mut Model, d: &AstDecl) -> Result<(), String> {
+        let mut outside = crate::canon::declared(d);
+        match d {
+            AstDecl::Set(s) => outside.push(s.relation.span),
+            AstDecl::Store(s) => outside.push(s.operand_span()),
+            _ => {}
+        }
+        for s in outside {
+            if let Some(from) = term::fine_at(self.fine, &s.range(), true) {
+                m.naming.declare(from, self.names, s.range());
+            }
+        }
         let found = Found::new(self.schema, self.file);
         let item = match d {
             AstDecl::Type(t) => Item::Type(self.ty(m, &found, t)?),
@@ -304,13 +319,13 @@ impl<'a> Lifting<'a> {
             .filter_map(|f| self.schema.ids().field_id(f))
             .map(|f| (Space::Field, f.raw()))
             .collect();
-        Term::names(ids, &name.text)
+        Term::names(ids, &name.text).copying(self.from(name))
     }
 
     /// Returns a name of the constructor or named set `name` of relation `rel`.
     fn scope_name(&self, rel: RelId, name: &ast::Ident) -> Term {
         match self.scope_part(rel, name) {
-            Ok(Part::Held { obj, .. }) => Term::name(obj, &name.text),
+            Ok(Part::Held { obj, .. }) => Term::name(obj, &name.text).copying(self.from(name)),
             _ => Term::text(&name.text),
         }
     }
@@ -319,7 +334,7 @@ impl<'a> Lifting<'a> {
     fn scope_part(&self, rel: RelId, name: &ast::Ident) -> Result<Part, String> {
         let ids = self.schema.ids();
         if let Some(s) = ids.set_id(rel, &name.text) {
-            return Ok(Part::held((Space::Set, s.raw()), &name.text));
+            return Ok(Part::held((Space::Set, s.raw()), &name.text).copying(self.from(name)));
         }
         let td = self.schema.ty(self.schema.relation(rel).elem_def);
         let found = td
@@ -327,7 +342,7 @@ impl<'a> Lifting<'a> {
             .find(|&c| td.ctor_def(c).name == name.text)
             .and_then(|c| ids.ctor_id(c))
             .ok_or_else(|| missing("a constructor or named set of a scope"))?;
-        Ok(Part::held((Space::Shared, found.raw()), &name.text))
+        Ok(Part::held((Space::Shared, found.raw()), &name.text).copying(self.from(name)))
     }
 
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
