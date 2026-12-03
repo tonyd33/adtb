@@ -674,18 +674,24 @@ impl Ty {
         let mut stack = vec![self];
         while let Some(t) = stack.pop() {
             nodes += 1;
-            match t {
-                Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => {}
-                Ty::Data { args, .. } => stack.extend(args),
-                Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => stack.push(x),
-                Ty::Group(a, b) | Ty::Fn(a, b) => stack.extend([&**a, &**b]),
-                Ty::Record(fields) => stack.extend(fields.iter().map(|(_, f)| f)),
-                Ty::Sum { ctors, .. } => {
-                    stack.extend(ctors.iter().flat_map(|(_, fs)| fs.iter().map(|(_, f)| f)));
-                }
-            }
+            stack.extend(t.children());
         }
         nodes
+    }
+
+    /// Returns the types the type holds directly, in the order it writes them.
+    pub fn children(&self) -> Vec<&Ty> {
+        match self {
+            Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => Vec::new(),
+            Ty::Data { args, .. } => args.iter().collect(),
+            Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => vec![&**x],
+            Ty::Group(a, b) | Ty::Fn(a, b) => vec![&**a, &**b],
+            Ty::Record(fields) => fields.iter().map(|(_, f)| f).collect(),
+            Ty::Sum { ctors, .. } => ctors
+                .iter()
+                .flat_map(|(_, fs)| fs.iter().map(|(_, f)| f))
+                .collect(),
+        }
     }
 
     /// Returns whether the type's tree has at most `limit` nodes and `height` levels, visiting at
@@ -701,18 +707,7 @@ impl Ty {
                 return false;
             };
             left = rest;
-            let under: Vec<&Ty> = match t {
-                Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => Vec::new(),
-                Ty::Data { args, .. } => args.iter().collect(),
-                Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => vec![&**x],
-                Ty::Group(a, b) | Ty::Fn(a, b) => vec![&**a, &**b],
-                Ty::Record(fields) => fields.iter().map(|(_, f)| f).collect(),
-                Ty::Sum { ctors, .. } => ctors
-                    .iter()
-                    .flat_map(|(_, fs)| fs.iter().map(|(_, f)| f))
-                    .collect(),
-            };
-            stack.extend(under.into_iter().map(|x| (x, level + 1)));
+            stack.extend(t.children().into_iter().map(|x| (x, level + 1)));
         }
         true
     }
@@ -829,14 +824,10 @@ impl Ty {
     pub fn params_named(&self) -> u32 {
         match self {
             Ty::Param(i) => i + 1,
-            Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => 0,
-            Ty::Data { args, .. } => args.iter().map(Ty::params_named).max().unwrap_or(0),
-            Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => t.params_named(),
-            Ty::Group(k, t) | Ty::Fn(k, t) => k.params_named().max(t.params_named()),
-            Ty::Record(fs) => fs.iter().map(|(_, t)| t.params_named()).max().unwrap_or(0),
-            Ty::Sum { ctors, .. } => ctors
-                .iter()
-                .flat_map(|(_, fs)| fs.iter().map(|(_, t)| t.params_named()))
+            t => t
+                .children()
+                .into_iter()
+                .map(Ty::params_named)
                 .max()
                 .unwrap_or(0),
         }
@@ -848,17 +839,6 @@ impl Ty {
 
     /// Returns whether `part` holds of this type or of a type it holds.
     pub fn mentions(&self, part: &impl Fn(&Ty) -> bool) -> bool {
-        part(self)
-            || match self {
-                Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
-                Ty::Data { args, .. } => args.iter().any(|t| t.mentions(part)),
-                Ty::Fn(p, r) => p.mentions(part) || r.mentions(part),
-                Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => t.mentions(part),
-                Ty::Group(k, t) => k.mentions(part) || t.mentions(part),
-                Ty::Record(fs) => fs.iter().any(|(_, t)| t.mentions(part)),
-                Ty::Sum { ctors, .. } => ctors
-                    .iter()
-                    .any(|(_, fs)| fs.iter().any(|(_, t)| t.mentions(part))),
-            }
+        part(self) || self.children().into_iter().any(|t| t.mentions(part))
     }
 }

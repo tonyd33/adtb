@@ -1266,23 +1266,8 @@ fn arms_bind_rows(terms: &Terms, scrutinee: Tm, arms: &[(u32, Var, Tm)]) -> bool
 
 /// Add every declared type a value of `ty` holds at any depth, through no reference.
 fn rows_in(ty: &Ty, out: &mut BTreeSet<TypeId>) {
-    match ty {
-        Ty::Data { def, args, .. } => {
-            out.insert(*def);
-            for a in args {
-                rows_in(a, out);
-            }
-        }
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => rows_in(t, out),
-        Ty::Group(k, v) | Ty::Fn(k, v) => {
-            rows_in(k, out);
-            rows_in(v, out);
-        }
-        Ty::Record(fs) => fs.iter().for_each(|(_, t)| rows_in(t, out)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .flat_map(|(_, fs)| fs)
-            .for_each(|(_, t)| rows_in(t, out)),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => {}
+    if let Ty::Data { def, .. } = ty {
+        out.insert(*def);
     }
+    ty.children().into_iter().for_each(|t| rows_in(t, out));
 }

@@ -14,26 +14,16 @@ impl Cx<'_> {
 
 /// Collect the relation and constructor set of every `Key` type in `t`.
 pub(super) fn key_types(t: &Ty, out: &mut Vec<(RelRef, Option<CtorSet>)>) {
-    match t {
-        Ty::Key { rel, ctors } => out.push((
+    if let Ty::Key { rel, ctors } = t {
+        out.push((
             *rel,
             match ctors {
                 KeyCtors::All | KeyCtors::Late(_) => None,
                 KeyCtors::Only(cs) => Some(cs.clone()),
             },
-        )),
-        Ty::Data { args, .. } => args.iter().for_each(|a| key_types(a, out)),
-        Ty::Set(x) | Ty::NonEmpty(x) | Ty::Tag(x) => key_types(x, out),
-        Ty::Group(a, b) | Ty::Fn(a, b) => {
-            key_types(a, out);
-            key_types(b, out);
-        }
-        Ty::Record(fs) => fs.iter().for_each(|(_, x)| key_types(x, out)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .for_each(|(_, fs)| fs.iter().for_each(|(_, x)| key_types(x, out))),
-        Ty::Base(_) | Ty::Param(_) | Ty::Unit | Ty::Change => {}
+        ));
     }
+    t.children().into_iter().for_each(|c| key_types(c, out));
 }
 
 /// Returns the field an index element `e` names first, and the rest of it from the dot after
