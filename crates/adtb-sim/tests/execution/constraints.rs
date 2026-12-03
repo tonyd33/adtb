@@ -1,6 +1,3 @@
-#[path = "constraints/names.rs"]
-mod names;
-
 use std::collections::BTreeSet;
 
 use adtb::Value as Val;

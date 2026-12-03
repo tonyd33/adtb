@@ -1,0 +1,338 @@
+# An index, unique or interval index element whose type contains a set or function type is refused,
+# naming its type, except a set of key-form elements under a plain index.
+schema refused Invalid { detail: "index element `[ n ]` of `items0` has type Set I64, which has no key form: a unique or interval index element is not a set" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique ([n])
+schema refused Invalid { detail: "index element `[ n ]` of `items0` has type Set I64, which has no key form: a unique or interval index element is not a set" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index ([n])
+schema refused Invalid { detail: "index element `{ a : [ n ] }` of `items0` has type { a: Set I64 }, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index ({ a: [n] })
+schema refused Invalid { detail: "index element `{ a : [ n ] }` of `items0` has type { a: Set I64 }, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique ({ a: [n] })
+schema refused Invalid { detail: "index element `{ a : [ n ] }` of `items0` has type { a: Set I64 }, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index ({ a: [n] })
+schema refused Invalid { detail: "index element `Some { value : [ n ] }` of `items0` has type Option.Some (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (Some { value: [n] })
+schema refused Invalid { detail: "index element `Some { value : [ n ] }` of `items0` has type Option.Some (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique (Some { value: [n] })
+schema refused Invalid { detail: "index element `Some { value : [ n ] }` of `items0` has type Option.Some (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index (Some { value: [n] })
+schema refused Invalid { detail: "index element `anonset ( n )` of `items0` has type A { n: Set I64 } | B, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (anonset(n))
+schema refused Invalid { detail: "index element `anonset ( n )` of `items0` has type A { n: Set I64 } | B, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique (anonset(n))
+schema refused Invalid { detail: "index element `anonset ( n )` of `items0` has type A { n: Set I64 } | B, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index (anonset(n))
+schema refused Invalid { detail: "index element `[ { a : n } ]` of `items0` has type Set { a: I64 }, which has no key form: a unique or interval index element is not a set" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique ([{ a: n }])
+schema refused Invalid { detail: "index element `[ { a : n } ]` of `items0` has type Set { a: I64 }, which has no key form: a unique or interval index element is not a set" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index ([{ a: n }])
+schema refused Invalid { detail: "index element `[ [ n ] ]` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index ([[n]])
+schema refused Invalid { detail: "index element `[ [ n ] ]` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique ([[n]])
+schema refused Invalid { detail: "index element `[ [ n ] ]` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index ([[n]])
+schema refused Invalid { detail: "index element `from x in [ n ] group x by x into g select g` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (from x in [n] group x by x into g select g)
+schema refused Invalid { detail: "index element `from x in [ n ] group x by x into g select g` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique (from x in [n] group x by x into g select g)
+schema refused Invalid { detail: "index element `from x in [ n ] group x by x into g select g` of `items0` has type Set (Set I64), which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index (from x in [n] group x by x into g select g)
+schema refused Invalid { detail: "index element `fn ( x : I64 ) -> x + n` of `items0` has type I64 -> I64, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (fn (x: I64) -> x + n)
+schema refused Invalid { detail: "index element `fn ( x : I64 ) -> x + n` of `items0` has type I64 -> I64, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique (fn (x: I64) -> x + n)
+schema refused Invalid { detail: "index element `fn ( x : I64 ) -> x + n` of `items0` has type I64 -> I64, which has no key form: its type contains a set or function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index (fn (x: I64) -> x + n)
+schema refused Invalid { detail: "a field never has a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index ({ a: fn (x: I64) -> x + n })
+schema refused Invalid { detail: "a field never has a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique ({ a: fn (x: I64) -> x + n })
+schema refused Invalid { detail: "a field never has a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index ({ a: fn (x: I64) -> x + n })
+schema refused Invalid { detail: "a type argument is a value type, never a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index (Some { value: fn (x: I64) -> x + n })
+schema refused Invalid { detail: "a type argument is a value type, never a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    unique (Some { value: fn (x: I64) -> x + n })
+schema refused Invalid { detail: "a type argument is a value type, never a function type" }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    interval index (Some { value: fn (x: I64) -> x + n })

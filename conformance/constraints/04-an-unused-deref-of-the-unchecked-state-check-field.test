@@ -1,0 +1,18 @@
+# An unused deref in a constraint or check reading check field faults NoSuchRow on a key naming no row.
+schema
+  module test
+  type User = { id: Key users, name: Text, boss: Key users }
+  type Phone = { id: Key phones, owner: Key users, seen: I64 }
+  relation users : User key id generate sequence
+  relation phones : Phone key id generate sequence
+    computed probe: I64 = { a: self.owner.name, b: self.seen }.b
+  fn all_phones () -> Set Phone = from p in phones select p
+  fn seens () -> Set I64 = from p in phones select { a: p.owner.name, b: p.seen }.b
+  check pos on phones ({ a: owner.name, b: seen >= 0 }.b)
+run
+  insert users { id: users.key(1), name: "a", boss: users.key(1) }
+  insert phones { id: phones.key(1), owner: users.key(1), seen: 1 }
+error Faulted { fault: NoSuchRow }
+  insert phones { id: phones.key(2), owner: users.key(99), seen: 1 }
+run
+  insert phones { id: phones.key(2), owner: users.key(1), seen: 1 }

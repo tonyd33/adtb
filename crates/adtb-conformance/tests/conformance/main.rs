@@ -1,12 +1,9 @@
 mod cli;
 mod engine;
 mod engine_runner;
-mod index_elements;
 mod probe;
 mod runner;
 mod suite;
-mod unchecked_state;
-mod upsert_results;
 
 use std::collections::BTreeSet;
 use std::fs;

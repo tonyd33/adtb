@@ -1,0 +1,1699 @@
+# A `let` on a single-row upsert binds the row its branch leaves: a read of its field is refused
+# unless every completion binds a row of the inserted constructor, and a branch that can delete
+# the row is refused.
+schema
+  module test
+  type Note { id: Key notes } = Plain { body: Text } | Link { url: Text }
+  relation notes : Note key id generate sequence
+  type Copy = { id: Key copies, text: Text }
+  relation copies : Copy key id generate sequence
+# plain-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-unfiltered
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-unfiltered
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-target-only
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"x"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "x" }
+Plain { id: notes.key(9), body: "other" }
+# link-target-only
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"x"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "x" }
+Plain { id: notes.key(9), body: "other" }
+# plain-same
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set old
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set old
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-same
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set old
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old set old
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-filter-true
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 1 set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 1 set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-filter-true
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 1 set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 1 set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-filter-false
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 2 set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 2 set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-filter-false
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 2 set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where 1 == 2 set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-filter-on-old
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where key old == notes.key(9) set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where key old == notes.key(9) set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-filter-on-old
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where key old == notes.key(9) set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update old where key old == notes.key(9) set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-ranged-all
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"x"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "x" }
+Plain { id: notes.key(9), body: "x" }
+# link-ranged-all
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "x" }
+# plain-ranged-match
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "a" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "a" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"x"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "x" }
+Plain { id: notes.key(9), body: "other" }
+# link-ranged-match
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "a" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "a" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-ranged-miss
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "zzz" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "zzz" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-ranged-miss
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "zzz" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "zzz" set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-ranged-other
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "other" set Plain { body: "z" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "other" set Plain { body: "z" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "z" }
+# link-ranged-other
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "other" set Plain { body: "z" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Plain where x.body == "other" set Plain { body: "z" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "z" }
+# plain-ranged-link
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Link set Link { url: "y" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Link set Link { url: "y" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-ranged-link
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Link set Link { url: "y" }
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else update x in notes.Link set Link { url: "y" }
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"y"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "y" }
+Plain { id: notes.key(9), body: "other" }
+# plain-delete
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-delete
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-delete-filter
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old where 1 == 2
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old where 1 == 2
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-delete-filter
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old where 1 == 2
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete old where 1 == 2
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-delete-ranged
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete x in notes where 1 == 2
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete x in notes where 1 == 2
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-delete-ranged
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete x in notes where 1 == 2
+    insert copies { id: copies.key(1), text: w.body }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete x in notes where 1 == 2
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-delete-other
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete c in copies
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete c in copies
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-delete-other
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete c in copies
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else delete c in copies
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-write-true
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-write-true
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-write-false
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-write-false
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-write-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-write-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-fail-taken
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-fail-taken
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 2 then update old set new else fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-two-writes
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else update old set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-two-writes
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old set new else update old set Plain { body: "x" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-if-filter-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old where 1 == 2 set new else update old set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old where 1 == 2 set new else update old set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-if-filter-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old where 1 == 2 set new else update old set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else if 1 == 1 then update old where 1 == 2 set new else update old set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-both
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set Plain { p with body: "m" } | Link l -> update l set Plain { body: "m" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"m"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "m" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-both
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set Plain { p with body: "m" } | Link l -> update l set Plain { body: "m" }
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"m"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "m" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-link-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-link-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> skip
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> skip
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-plain-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-plain-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-filter-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p where 1 == 2 set new | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p where 1 == 2 set new | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-filter-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p where 1 == 2 set new | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p where 1 == 2 set new | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-fail-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-fail-arm
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p -> update p set new | Link l -> fail "x"
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-new
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match new | Plain p -> update old set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-new
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match new | Plain p -> update old set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-or
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain o | Link o -> update o set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-or
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain o | Link o -> update o set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-guard
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "a" -> update p set new | Plain p -> update p set Plain { body: "x" } | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-guard
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "a" -> update p set new | Plain p -> update p set Plain { body: "x" } | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-match-guard-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "zzz" -> update p set new | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "zzz" -> update p set new | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-match-guard-skip
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "zzz" -> update p set new | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else match old | Plain p if p.body == "zzz" -> update p set new | Plain p -> skip | Link l -> update l set new
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-seq-write
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old set new, skip)
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# link-seq-write
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old set new, skip)
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+"new"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "new" }
+Plain { id: notes.key(9), body: "other" }
+# plain-seq-filter
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, skip)
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, skip)
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"a"
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-seq-filter
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error Invalid
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, skip)
+    insert copies { id: copies.key(1), text: w.body }
+run
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, skip)
+    insert copies { id: copies.key(1), text: match w | Plain p -> p.body | Link l -> l.url }
+query
+  from c in copies select c.text
+----
+"u"
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }
+# plain-seq-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Plain { id: notes.key(1), body: "a" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, fail "x")
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Plain { id: notes.key(1), body: "a" }
+Plain { id: notes.key(9), body: "other" }
+# link-seq-fail
+run
+  delete n in notes
+  delete c in copies
+run
+  insert notes.Link { id: notes.key(1), url: "u" }
+  insert notes.Plain { id: notes.key(9), body: "other" }
+error UserError { message: "x" }
+  transact
+    let w = insert notes.Plain { id: notes.key(1), body: "new" }
+      unless conflict on key else (update old where 1 == 2 set new, fail "x")
+    insert copies { id: copies.key(1), text: w.body }
+query
+  from c in copies select c.text
+----
+
+query rowsort
+  from n in notes select n
+----
+Link { id: notes.key(1), url: "u" }
+Plain { id: notes.key(9), body: "other" }

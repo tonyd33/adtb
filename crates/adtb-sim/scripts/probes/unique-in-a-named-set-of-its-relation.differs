@@ -1,0 +1,3 @@
+scripts/probes/unique-in-a-named-set-of-its-relation.test:2: the open is refused: Invalid { detail: "the declaration needs itself through the declarations it names" }
+scripts/probes/unique-in-a-named-set-of-its-relation.test:7: no database is open: `migrate` or `reopen` first
+scripts/probes/unique-in-a-named-set-of-its-relation.test:9: no database is open: `migrate` or `reopen` first

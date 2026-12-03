@@ -1,0 +1,12 @@
+# The engine refuses a unique in a named set of its own relation as a declaration needing itself.
+schema
+  module app
+  type Row { id: I64, slug: Text } = Zulu | Alpha | Middle
+  relation rows : Row key id unique (slug) in Selected
+  set Selected of rows = Zulu | Alpha
+run
+  insert rows.Zulu { id: 1, slug: "same" }
+query
+  from r in rows select r
+----
+Zulu { id: 1, slug: "same" }

@@ -1,0 +1,79 @@
+# An index, unique or interval index element of I32, bare, in a record or in a sum, is admitted and keys
+# its rows: a unique refuses a second row with an equal element.
+schema
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64, v: I32 }
+  relation items0 : Item0 key id
+    index (v)
+  type Item1 = { id: I64, n: I64, v: I32 }
+  relation items1 : Item1 key id
+    unique (v)
+  type Item2 = { id: I64, n: I64, v: I32 }
+  relation items2 : Item2 key id
+    index ({ a: v })
+  type Item3 = { id: I64, n: I64, v: I32 }
+  relation items3 : Item3 key id
+    unique ({ a: v })
+  type Item4 = { id: I64, n: I64, v: I32 }
+  relation items4 : Item4 key id
+    index (Some { value: v })
+  type Item5 = { id: I64, n: I64, v: I32 }
+  relation items5 : Item5 key id
+    unique (Some { value: v })
+run
+  insert others { id: others.key(1) }
+run
+  insert items0 { id: 1, n: 1, v: 1 }
+run
+  insert items0 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items0)
+----
+2
+run
+  insert items1 { id: 1, n: 1, v: 1 }
+error Violated
+  insert items1 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items1)
+----
+1
+run
+  insert items2 { id: 1, n: 1, v: 1 }
+run
+  insert items2 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items2)
+----
+2
+run
+  insert items3 { id: 1, n: 1, v: 1 }
+error Violated
+  insert items3 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items3)
+----
+1
+run
+  insert items4 { id: 1, n: 1, v: 1 }
+run
+  insert items4 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items4)
+----
+2
+run
+  insert items5 { id: 1, n: 1, v: 1 }
+error Violated
+  insert items5 { id: 2, n: 1, v: 1 }
+query
+  count(i for i in items5)
+----
+1

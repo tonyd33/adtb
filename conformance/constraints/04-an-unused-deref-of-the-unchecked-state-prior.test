@@ -1,0 +1,20 @@
+# An unused deref in a constraint or check reading prior faults NoSuchRow on a key naming no row.
+schema
+  module test
+  type User = { id: Key users, name: Text, boss: Key users }
+  type Phone = { id: Key phones, owner: Key users, seen: I64 }
+  relation users : User key id generate sequence
+  relation phones : Phone key id generate sequence
+    computed probe: I64 = { a: self.owner.name, b: self.seen }.b
+  fn all_phones () -> Set Phone = from p in phones select p
+  fn seens () -> Set I64 = from p in phones select { a: p.owner.name, b: p.seen }.b
+  constraint c = from p in prior(phones) where { a: p.owner.name, b: p.seen == 5 }.b select p
+run
+  insert users { id: users.key(1), name: "a", boss: users.key(1) }
+  insert phones { id: phones.key(1), owner: users.key(1), seen: 1 }
+error Faulted { fault: NoSuchRow }
+  transact
+    delete p in phones where key p == phones.key(1)
+    delete u in users where key u == users.key(1)
+run
+  delete p in phones where key p == phones.key(1)

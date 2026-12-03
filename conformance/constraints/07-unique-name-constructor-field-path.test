@@ -1,0 +1,14 @@
+# A unique over a constructor field path is named by the path.
+schema
+  module app
+  type Login = Google { gid: Text } | Local { name: Text }
+  type Row = { id: I64, login: Login }
+  relation rows : Row key id unique (login.Google.gid)
+run
+  insert rows { id: 1, login: Google { gid: "same" } }
+error Violated { constraint: "app::rows.unique(login.Google.gid)", report: 2 rows }
+  insert rows { id: 2, login: Google { gid: "same" } }
+query rowsort
+  from r in rows select r
+----
+Row { id: 1, login: Google { gid: "same" } }

@@ -1,0 +1,13 @@
+# A unique with an expression among its fields is refused as Violated.
+schema
+  module app
+  type Row = { id: I64, slug: Text, other: Text }
+  relation rows : Row key id index (other) unique (slug, scalar_len(other))
+run
+  insert rows { id: 1, slug: "same", other: "ab" }
+error Violated { report: 2 rows }
+  insert rows { id: 2, slug: "same", other: "cd" }
+query rowsort
+  from r in rows select r
+----
+Row { id: 1, slug: "same", other: "ab" }

@@ -1,0 +1,13 @@
+# A unique is named by its constructors in code-point order, declared Alpha, Middle, Zulu, scope single.
+schema
+  module app
+  type Row { id: I64, slug: Text } = Alpha | Middle | Zulu
+  relation rows : Row key id unique (slug) in Alpha
+run
+  insert rows.Alpha { id: 1, slug: "same" }
+error Violated { constraint: "app::rows.unique(slug) in Alpha", report: 2 rows }
+  insert rows.Alpha { id: 2, slug: "same" }
+query rowsort
+  from r in rows select r
+----
+Alpha { id: 1, slug: "same" }

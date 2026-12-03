@@ -88,11 +88,9 @@ fn every_source_of_the_binary_is_a_module() {
         assert_eq!(unreached, Vec::<&PathBuf>::new(), "{binary}");
         reached_all.extend(reached);
     }
-    for (binary, through_path) in [
-        ("execution", "constraints/names.rs"),
-        ("storage", "io_contract/faults.rs"),
-    ] {
-        let file = tests.join(binary).join(through_path);
-        assert!(reached_all.contains(&file), "{through_path} is not reached");
-    }
+    let file = tests.join("storage").join("io_contract/faults.rs");
+    assert!(
+        reached_all.contains(&file),
+        "io_contract/faults.rs is not reached"
+    );
 }

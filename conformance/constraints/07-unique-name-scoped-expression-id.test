@@ -1,0 +1,13 @@
+# A scoped unique over an expression is refused as Violated.
+schema
+  module app
+  type Row { id: I64, slug: Text } = Zulu | Alpha | Middle
+  relation rows : Row key id index (slug) unique (scalar_len(slug)) in Alpha
+run
+  insert rows.Alpha { id: 1, slug: "ab" }
+error Violated { report: 2 rows }
+  insert rows.Alpha { id: 2, slug: "cd" }
+query rowsort
+  from r in rows select r
+----
+Alpha { id: 1, slug: "ab" }

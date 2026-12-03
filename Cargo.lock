@@ -160,7 +160,6 @@ dependencies = [
  "adtb-conformance",
  "adtb-heap-cap",
  "adtb-lang",
- "adtb-reference",
  "adtb-simkit",
  "adtb-sys",
  "adtb-testkit",

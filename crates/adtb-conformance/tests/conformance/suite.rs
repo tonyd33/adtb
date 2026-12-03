@@ -28,7 +28,8 @@ fn passes(dir: &Path) {
 }
 
 #[test]
-fn the_walk_of_each_corpus_selects_cases_and_finds_no_problem() {
+fn the_walk_of_each_corpus_selects_cases_finds_no_problem_and_runs_each_conformance_file_in_a_part()
+{
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (format, dir) in [
         (Format::Conformance, runner::CONFORMANCE),
@@ -39,6 +40,30 @@ fn the_walk_of_each_corpus_selects_cases_and_finds_no_problem() {
         let problems: Vec<String> = selection.problems().iter().map(Found::shown).collect();
         assert_eq!(Vec::<String>::new(), problems, "{dir}");
         assert!(!selection.cases().is_empty(), "{dir} holds cases");
+        if dir != runner::CONFORMANCE {
+            continue;
+        }
+        let (reference, engine) = (include_str!("suite.rs"), include_str!("engine.rs"));
+        let unrun: Vec<String> = selection
+            .cases()
+            .iter()
+            .filter_map(|c| {
+                let under = c
+                    .path()
+                    .strip_prefix(&root)
+                    .expect("a case lies under its root");
+                let part = under.iter().next().and_then(|p| p.to_str())?;
+                let run = under.iter().count() > 1
+                    && reference.contains(&format!("passes(&part(\"{part}\"));"))
+                    && engine.contains(&format!("conforms(\"{part}\");"));
+                (!run).then(|| under.display().to_string())
+            })
+            .collect();
+        assert_eq!(
+            Vec::<String>::new(),
+            unrun,
+            "files in no part both sides run"
+        );
     }
 }
 

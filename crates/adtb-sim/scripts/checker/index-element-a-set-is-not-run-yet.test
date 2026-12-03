@@ -1,0 +1,26 @@
+# An index element that is a set of key-form elements is admitted by the checker, one entry for each
+# element, and refused by the engine as not run yet.
+schema refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "", detail: "index element `[ n ]` of `items0` is a set: an index with an entry for each element of a set does not run in this engine yet" } } }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index ([n])
+schema refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "", detail: "index element `[ { a : n } ]` of `items0` is a set: an index with an entry for each element of a set does not run in this engine yet" } } }
+  module test
+  type Pt = { x: I64, y: I64 }
+  type Email = new Text
+  type Shape = Dot | Line { len: I64 }
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  fn anon (n: I64) -> (A { n: I64 } | B) = A { n: n }
+  fn anonset (n: I64) -> (A { n: Set I64 } | B) = A { n: [n] }
+  type Item0 = { id: I64, n: I64 }
+  relation items0 : Item0 key id
+    index ([{ a: n }])
