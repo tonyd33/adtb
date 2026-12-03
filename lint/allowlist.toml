@@ -222,7 +222,6 @@
 "crates/adtb-sim/tests/server/server_commands.rs" = 3
 "crates/adtb-sim/tests/server/server_files.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 1
-"crates/adtb/src/catalog/grant_rows_tests.rs" = 1
 "crates/adtb/src/exec/exec_tests.rs" = 1
 "crates/adtb/src/history_tests.rs" = 1
 "crates/adtb/src/storage/backup_tests.rs" = 2

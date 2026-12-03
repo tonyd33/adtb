@@ -1,0 +1,51 @@
+# A registration refused at an open, after the open's migration committed, fails the open and
+# keeps the whole migration: its fill reads in every row, the catalog records no change in
+# progress, and verify finds nothing, the out-of-line values of its rows' heads counted once.
+use long
+
+migrate
+  module app
+  add module app
+  add type Note = { id: Key notes, title: Text, body: Text }
+  add relation notes : Note key id generate sequence
+  add index (title) in notes
+
+run
+  transact
+    insert notes { title: "t0", body: "b0" ++ long::x1000() ++ long::x1000() ++ long::x1000() }
+    insert notes { title: "t1", body: "b1" ++ long::x1000() ++ long::x1000() ++ long::x1000() }
+    insert notes { title: "t2", body: "b2" ++ long::x1000() ++ long::x1000() ++ long::x1000() }
+    insert notes { title: "t3", body: "b3" ++ long::x1000() ++ long::x1000() ++ long::x1000() }
+
+loose notes-1
+  import app
+  query ranks () -> Set I64 = from n in notes select n.grade
+migrate refused RegistrationRefused { bundle: "notes-1", reason: Rejected { reason: Invalid { detail: "query `ranks`: Note has no field `grade`" } } }
+  module app
+  drop index (title) in notes
+  add field Note.rank: I64 fill 7
+
+reopen
+
+query rowsort
+  from n in notes where n.rank == 7 select n.title
+----
+"t0"
+"t1"
+"t2"
+"t3"
+
+query
+  count(m for m in catalog::migrations)
+----
+3
+
+probe catalog
+----
+change None
+next heap 6
+app::notes.Note heap 3
+app::notes key id over Note
+
+probe holding verify
+----

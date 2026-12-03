@@ -31,10 +31,7 @@ use crate::test_world::load::{FILE, open_in, opened, options};
 use crate::test_world::rows::{EMAIL, key_of, row_type};
 use crate::testing::Plant;
 use crate::verify::{self, Depth, Finding, Inventory, Problem, Sum};
-use crate::{
-    CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, Registration,
-    RejectReason,
-};
+use crate::{CallOptions, Database, Error, FatalReason, Log};
 
 const SEED: u64 = 71;
 
@@ -1764,36 +1761,4 @@ fn a_heap_entry_failing_a_release_or_settle_after_its_update_fails_and_skips_no_
         retain_settles > 0,
         "no entry raised counts ahead of its update"
     );
-}
-
-#[test]
-fn a_registration_refused_after_a_migration_committed_fails_the_open_and_keeps_the_migration() {
-    let refused = Registration::new(
-        "notes-1",
-        "import app\nquery ranks () -> Set I64 = from n in notes select n.grade\n",
-    );
-    let mut sim = created_at(&[NOTES]);
-    run(&mut sim, |rt| {
-        let db = opened(&rt, FILE, &log(&[NOTES]), &options(1));
-        write(&db, &inserts(""));
-        db.close().expect("the database closes");
-    });
-    let got = run(&mut sim, |rt| {
-        let options = OpenOptions {
-            registrations: vec![refused.clone()],
-            ..options(1)
-        };
-        open_in(&rt, FILE, &log(&[NOTES, RANKED]), &options).map(drop)
-    });
-    let Err(OpenError::RegistrationRefused { bundle, reason }) = got else {
-        panic!("the open is no refused registration: {got:?}");
-    };
-    let invalid = Error::Rejected {
-        reason: RejectReason::Invalid {
-            detail: "query `ranks`: Note has no field `grade`".into(),
-        },
-    };
-    assert_eq!(("notes-1".to_owned(), invalid), (bundle, reason));
-    assert_eq!(2, run(&mut sim, |rt| unmended(&rt, version).1));
-    assert_eq!(ROWS, run(&mut sim, |rt| ranked(&rt, "after the refusal")));
 }

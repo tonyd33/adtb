@@ -291,28 +291,6 @@ fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() 
     }
 }
 
-/// Returns a catalog at `SHOP` with roles `web` and `bob`.
-fn shop(rt: &SimRuntime) -> (Catalog, Pager<SimRuntime>, Transactions<SimRuntime>) {
-    let pager = Pager::create(rt.clone(), &pager_options(FRAMES)).expect("create");
-    let (mut catalog, txns) = Catalog::create(rt.clone(), &pager).expect("the catalog");
-    catalog.migrate(&pager, &txns, SHOP).expect("the schema");
-    grants::create_role(&catalog, &pager, &txns, 1, "web");
-    grants::create_role(&catalog, &pager, &txns, 2, "bob");
-    (catalog, pager, txns)
-}
-
-#[test]
-fn an_operator_grant_to_the_schema_owner_with_grant_option_is_refused() {
-    finished(&mut Sim::new(311, Config::default()), |rt| {
-        let (mut catalog, pager, txns) = shop(&rt);
-        let own = "module shop\ngrant read customers to owner with grant option\n";
-        assert!(matches!(
-            catalog.migrate(&pager, &txns, own),
-            Err(CatalogError::Refused(_))
-        ));
-    });
-}
-
 #[test]
 fn every_carried_log_target_revokes_its_grant_by_its_text() {
     let mut sim = Sim::new(143, Config::default());

@@ -1,0 +1,6 @@
+# An operator grant to the schema owner, with the grant option, refuses the migration.
+use shop
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "`read` on `shop::customers frozen (id, name)` with grant option to `owner` would close a cycle of grant options" } } }
+  module shop
+  grant read customers to owner with grant option
