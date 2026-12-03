@@ -35,11 +35,6 @@ const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
 /// the remove leaves the check narrowed.
 const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
 
-/// Whether a migration unnests a constructor whose nesting field has a default while a product
-/// holds a field of that name. The checker refuses the unnest typing the default against that
-/// field, not for the default having no image.
-const SEARCH_UNNEST_DEFAULT_TEXT: bool = false;
-
 /// Whether a migration drops the second sum of a shape after unnesting its constructors. A revert
 /// of the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
 const SEARCH_DROP_UNNESTED_TYPE: bool = false;

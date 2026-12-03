@@ -925,9 +925,9 @@ over the header fields to every product; any other unique or index
 over the field is refused. A check whose scope holds the unnested
 constructor and whose predicate reads the field is refused, naming the
 check and the field: the check the nest above writes refuses
-`unnest constructor Identity.Social`. A default on a field of the
-unnested constructor moves to each product holding that field, and is
-refused when none does. An unnest takes `arm` clauses as a split does (§4.6), one per new
+`unnest constructor Identity.Social`. A default on the unnested
+constructor's field has no image, the field being gone, and is refused,
+naming it. An unnest takes `arm` clauses as a split does (§4.6), one per new
 constructor for every dependent whose match names the unnested
 constructor, and is refused at the recheck without them. An unnest is
 refused while a stored value of `Tag Identity` names the unnested
@@ -1140,7 +1140,7 @@ inverse: `revert` of a migration containing one is refused. A restore
 replays schema operators and skips scripts, since the restored data
 is the state after them ([interop.md](interop.md#6-dump-and-restore)).
 
-Rulings: evolution/add, evolution/remove, evolution/rename, evolution/split, evolution/merge, evolution/move-field, evolution/nest, evolution/split-routing/match-route, evolution/merge-tag/discriminator, evolution/hoist/default, evolution/remove-rows/restrict, evolution/remove-rows/merge-first, evolution/remove-rows/deprecate, evolution/log-ops, evolution/scripted, surface/ctor-set/growth/declare, constraint/scope/new-ctor/arm-in-add, derived/defaults/backfill/separate, spec/evolution/deprecated-value/same-path, spec/evolution/product-state/source-state, spec/evolution/new-ids/listed-order, spec/evolution/ctor-order/placed, spec/evolution/arm-target/scrutinee-set, spec/evolution/product-position/first-source, spec/late-relation-state/type-state, spec/record-add-ctor/allowed, spec/evolution/split-inverse/every-product, spec/evolution/split-self-ref/product-set, spec/evolution/field-action/field-type-and-alter, spec/capabilities/caller-script/refused, constraint/evolve/carry-rules/unnest-check/refuse
+Rulings: evolution/add, evolution/remove, evolution/rename, evolution/split, evolution/merge, evolution/move-field, evolution/nest, evolution/split-routing/match-route, evolution/merge-tag/discriminator, evolution/hoist/default, evolution/remove-rows/restrict, evolution/remove-rows/merge-first, evolution/remove-rows/deprecate, evolution/log-ops, evolution/scripted, surface/ctor-set/growth/declare, constraint/scope/new-ctor/arm-in-add, derived/defaults/backfill/separate, spec/evolution/deprecated-value/same-path, spec/evolution/product-state/source-state, spec/evolution/new-ids/listed-order, spec/evolution/ctor-order/placed, spec/evolution/arm-target/scrutinee-set, spec/evolution/product-position/first-source, spec/late-relation-state/type-state, spec/record-add-ctor/allowed, spec/evolution/split-inverse/every-product, spec/evolution/split-self-ref/product-set, spec/evolution/field-action/field-type-and-alter, spec/capabilities/caller-script/refused, constraint/evolve/carry-rules/unnest-check/refuse, constraint/evolve/carry-rules/nesting-default/refuse
 
 ## 5. Inverses and revert
 

@@ -141,12 +141,11 @@ impl Reach {
 
 impl Model {
     /// Returns the operators of shape `reach` drawn as an operator of `kind`, applying them to
-    /// the model when the shape commits; `None` when a switch holds the shape off or it is not
-    /// drawn as `kind`.
+    /// the model when the shape commits; `None` when it is not drawn as `kind`.
     pub(super) fn shape(&mut self, rng: &mut Rng, kind: Kind, reach: Reach) -> Option<Vec<Op>> {
         let can: Vec<&Drawn> = shapes()
             .iter()
-            .filter(|d| d.reach == reach && d.kind == kind && reach.drawn())
+            .filter(|d| d.reach == reach && d.kind == kind)
             .collect();
         let d = *rng.pick_some(&can)?;
         let n = self.fresh("");

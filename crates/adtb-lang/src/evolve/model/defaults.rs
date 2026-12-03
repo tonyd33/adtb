@@ -488,8 +488,7 @@ impl Model {
 
     /// Returns the product fields `image` takes field `f` of one of its sources to, its default as
     /// relation variable `r` holds it taken there. A split or merge takes a field only to the
-    /// product fields a route gives it whole; an unnest to each product's field of its name; a
-    /// nest to none.
+    /// product fields a route gives it whole; a nest or unnest to none.
     ///
     /// Fail with `Uncarried` when a split or merge carries `f` whole to no product field, and
     /// with `Unlike` when it has no other image: under a merge, a source lacks a default of the
@@ -497,8 +496,7 @@ impl Model {
     fn default_images(&self, r: u64, f: u64, image: &Image) -> Result<Vec<u64>, Unimaged> {
         let made = image.products();
         let images: Vec<u64> = match image.op() {
-            Structural::Nest => Vec::new(),
-            Structural::Unnest => image.named_as(self, f),
+            Structural::Nest | Structural::Unnest => Vec::new(),
             Structural::Split => {
                 let images: Vec<u64> = made
                     .iter()

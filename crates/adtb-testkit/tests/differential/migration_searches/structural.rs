@@ -154,10 +154,6 @@ fn each_structural_shape_applies_as_predicted() {
     let mut reached = BTreeMap::new();
     let mut failures = Vec::new();
     for reach in Reach::STRUCTURAL {
-        if !reach.drawn() {
-            reached.insert(format!("{reach:?}"), None);
-            continue;
-        }
         for kind in reach.kinds() {
             let name = format!("{reach:?} as {kind:?}");
             let mut hits = 0;
@@ -174,22 +170,17 @@ fn each_structural_shape_applies_as_predicted() {
                     Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
                 }
             }
-            reached.insert(name, Some(hits));
+            reached.insert(name, hits);
         }
     }
-    let shown = reached.iter().map(|(name, hits)| match hits {
-        Some(n) => format!("{name}: {n}"),
-        None => format!("{name}: skipped"),
-    });
+    let shown = reached.iter().map(|(name, hits)| format!("{name}: {hits}"));
     eprintln!(
         "structural shapes judged: {}",
         shown.collect::<Vec<_>>().join(", ")
     );
     assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
     for (name, hits) in reached {
-        if let Some(hits) = hits {
-            profile::assert_reached(&name, hits, wanted());
-        }
+        profile::assert_reached(&name, hits, wanted());
     }
 }
 

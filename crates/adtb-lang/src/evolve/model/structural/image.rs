@@ -399,14 +399,6 @@ impl Image {
         };
         Some((f, self.sources.iter().map(value).collect::<Option<_>>()?))
     }
-
-    /// Returns each product field of the name of source field `f`: where an unnest takes the
-    /// default of its nesting field.
-    pub(in crate::evolve::model) fn named_as(&self, model: &Model, f: u64) -> Vec<u64> {
-        let name = &model.fields[&f].name;
-        let held = |p: &u64| model.field_of(self.ty, Some(*p), name);
-        self.products.iter().filter_map(held).collect()
-    }
 }
 
 impl Model {

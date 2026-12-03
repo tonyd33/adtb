@@ -21,7 +21,7 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   variant: add a new shape to one.
 - `each_structural_shape_applies_as_predicted`, in
   `crates/adtb-testkit/tests/differential/migration_searches/structural.rs`, draws each shape of
-  `Reach::STRUCTURAL` no switch holds off over a relation its migration adds, as each kind
+  `Reach::STRUCTURAL` over a relation its migration adds, as each kind
   `Reach::kinds` gives it, applies it with no engine, and fails unless each is refused for the
   reason its shape states, or leaves the declarations its model predicts and each migration
   after it in its shape commits or is refused as stated: once a shape and kind by default, eight
@@ -32,8 +32,7 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`,
   numbered in its header; `the_stored_log_script_holds_each_shape_that_commits_or_replays` fails
   on a shape it misses and on a number naming no shape.
-  It prints each shape a switch holds off as skipped. Under deep the engine search draws those
-  of them its `STRUCTURAL` lists, in four slots after each case's others.
+  Under deep the engine search draws the shapes its `STRUCTURAL` lists, in four slots after each case's others.
 - A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right

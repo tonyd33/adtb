@@ -352,14 +352,6 @@ impl Reach {
         Reach::SplitFixedNested,
     ];
 
-    /// Returns whether a migration may be drawn in the shape: no switch holds it off.
-    pub fn drawn(self) -> bool {
-        match self {
-            Reach::UnnestDefaultByName => super::SEARCH_UNNEST_DEFAULT_TEXT,
-            _ => true,
-        }
-    }
-
     /// Returns whether the shape is an operator whose inverse refuses while it is built, on a
     /// type the migration adds and drops.
     pub fn transient(self) -> bool {

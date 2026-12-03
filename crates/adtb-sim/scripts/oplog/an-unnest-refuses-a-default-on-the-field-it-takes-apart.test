@@ -1,0 +1,39 @@
+# An unnest is refused, naming the default, while a default fills the unnested constructor's
+# field: the field is gone, whether a product holds no field of its name, one of another scalar
+# type or one of another sum. Dropping the default admits the unnest.
+seed 1
+use empty
+
+migrate
+  module app
+  add module app
+  add type K = B { inner: I64 } | C { y: I64 }
+  add type J = E | F
+  add type L = G { inner: J } | H { y: I64 }
+  add type M = P { x: I64 } | Q { y: I64 }
+  add type T { id: Key ts, n: I64 } = A { x: I64 } | N { inner: K }
+  add type U { id: Key us, n: I64 } = A { x: I64 } | N { inner: L }
+  add type V { id: Key vs, n: I64 } = A { x: I64 } | N { inner: M }
+  add relation ts : T key id generate sequence
+  add relation us : U key id generate sequence
+  add relation vs : V key id generate sequence
+  add default ts.N.inner = K.C { y: 1 }
+  add default us.N.inner = L.H { y: 1 }
+  add default vs.N.inner = M.Q { y: 1 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor T.N", detail: "the unnest is refused: the default of `ts.N.inner` has no image under it" } } }
+  module app
+  unnest constructor T.N
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor U.N", detail: "the unnest is refused: the default of `us.N.inner` has no image under it" } } }
+  module app
+  unnest constructor U.N
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "unnest constructor V.N", detail: "the unnest is refused: the default of `vs.N.inner` has no image under it" } } }
+  module app
+  unnest constructor V.N
+
+migrate
+  module app
+  drop default ts.N.inner
+  unnest constructor T.N
