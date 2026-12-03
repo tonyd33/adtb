@@ -1,0 +1,14 @@
+# A field named alone is a header field or one every constructor declares.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant read identities.(Google | Apple) (gid) to support", detail: "`gid` is not a field every constructor of the set declares; write it as `C.gid`" } } }
+  module auth
+  grant read identities.(Google | Apple) (gid) to support
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant read identities.Google (Apple.sub) to support", detail: "`Apple` is not a constructor this grant covers" } } }
+  module auth
+  grant read identities.Google (Apple.sub) to support

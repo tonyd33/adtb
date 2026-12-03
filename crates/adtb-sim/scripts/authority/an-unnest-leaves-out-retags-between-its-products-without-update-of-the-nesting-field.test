@@ -1,0 +1,85 @@
+# An unnest leaves out retags between its products without update of the nesting field.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+
+migrate
+  module auth
+  grant retag identities.Social -> identities.(Social | EmailPass) to ops
+
+migrate
+  module auth
+  unnest constructor Identity.Social
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.(Google | Apple) -> auth::identities.(EmailPass | Google | Apple) except (Google -> Apple, Apple -> Google)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+  module auth
+  grant retag identities.Social -> identities.(Social | EmailPass) to ops
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Social -> auth::identities.(EmailPass | Social)"
+
+migrate
+  module auth
+  unnest constructor Identity.Social
+
+migrate
+  module auth
+  revert 0004
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Social -> auth::identities.(EmailPass | Social)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+
+migrate
+  module auth
+  grant retag identities.Social -> identities.(Social | EmailPass), update identities.Social (login) to ops
+
+migrate
+  module auth
+  unnest constructor Identity.Social
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.(Google | Apple) -> auth::identities.(EmailPass | Google | Apple)"
+"ops update auth::identities.(Google | Apple) (Google.gid, Apple.sub)"

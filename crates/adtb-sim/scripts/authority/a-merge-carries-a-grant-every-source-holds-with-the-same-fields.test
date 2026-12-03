@@ -1,0 +1,30 @@
+# A merge carries a grant every source holds with the same fields.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple), delete identities.OAuth to support
+  grant read identities.(EmailPass | Google | Apple) (user) to web
+  grant read identities to audit
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"audit read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Social.provider, Social.sub)"
+"support delete auth::identities.OAuth"
+"support read auth::identities.Social frozen (id, user, Social.provider, Social.sub)"
+"web read auth::identities.(EmailPass | Social) (user, Social.provider)"

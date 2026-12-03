@@ -1,0 +1,27 @@
+# A function grant is revoked by its text.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  define fn shown (n: Text) -> Text = n
+
+migrate
+  module auth
+  grant call fn shown to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----
+"auth::shown"
+
+migrate
+  module auth
+  revoke call fn auth::shown from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

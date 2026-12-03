@@ -1,0 +1,23 @@
+# A grant with a field list covers the listed fields only.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant update identities.(Google | Apple) (user) to support
+  grant read identities.EmailPass (email, hash) to support
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.EmailPass (EmailPass.email, EmailPass.hash)"
+"support update auth::identities.(Google | Apple) (user)"

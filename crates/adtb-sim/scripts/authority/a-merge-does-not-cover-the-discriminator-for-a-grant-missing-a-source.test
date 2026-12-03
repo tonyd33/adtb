@@ -1,0 +1,35 @@
+# A merge does not cover the discriminator for a grant missing a source.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+  grant read identities.Social (sub) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.EmailPass frozen (id, user, EmailPass.email, EmailPass.hash)"
+"support read auth::identities.Social (Social.sub)"

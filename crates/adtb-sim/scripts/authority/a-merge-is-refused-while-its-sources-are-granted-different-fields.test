@@ -1,0 +1,18 @@
+# A merge is refused while its sources are granted different fields.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple) to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: "apple" }

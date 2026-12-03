@@ -1,0 +1,84 @@
+# A split excepts retags within a set that held only its source.
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities.Federated -> identities.Federated to ops
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Federated -> auth::identities.Federated except (Google -> Apple, Apple -> Google)"
+
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities.Federated -> identities.Federated to ops
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Federated -> auth::identities.Federated"
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Federated -> auth::identities.Federated"
+
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities.Federated -> identities.Federated, update identities.Federated to ops
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Federated -> auth::identities.Federated"
+"ops update auth::identities.Federated frozen (id, user, Google.gid, Apple.sub)"

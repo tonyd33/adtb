@@ -1,0 +1,25 @@
+# A split does not cover a field one routing carries and another computes.
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.OAuth to support
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } if sub == "" -> Google { gid: "none" }
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(Google | Apple) frozen (id, user, Apple.sub)"

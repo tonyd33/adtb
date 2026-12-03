@@ -1,0 +1,48 @@
+# A rename reverts with its grants.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google to support
+
+migrate
+  module auth
+  rename constructor Identity.Google to Gmail
+  rename field Identity.Gmail.gid to mail
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.Google frozen (id, user, Google.gid)"
+
+migrate
+  module auth
+  rename constructor Identity.Google to Gmail
+  rename field Identity.Gmail.gid to mail
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.Google frozen (id, user, Google.gid)"

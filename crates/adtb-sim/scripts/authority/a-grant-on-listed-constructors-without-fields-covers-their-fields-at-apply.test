@@ -1,0 +1,40 @@
+# A grant on listed constructors without fields covers their fields at apply.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google) frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid)"
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+  add field Identity.note: Text fill ""
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google) frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid)"
+
+migrate
+  module auth
+  add constructor Identity.Github { login: Text }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google) frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid)"

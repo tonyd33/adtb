@@ -1,0 +1,19 @@
+# An update revoke without a field list takes every frozen set.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant update identities.Google frozen (id) to support
+  grant update identities.Google frozen (id, user) to support
+
+migrate
+  module auth
+  revoke update identities.Google from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

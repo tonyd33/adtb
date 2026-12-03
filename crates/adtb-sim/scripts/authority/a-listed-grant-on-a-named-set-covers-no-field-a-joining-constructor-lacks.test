@@ -1,0 +1,31 @@
+# A listed grant on a named set covers no field a joining constructor lacks.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text, hash: Bytes }
+    | Google    { sub: Text, label: Text }
+    | Apple     { sub: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate uuidv7
+  set OAuth of identities = Google | Apple
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.OAuth (user, sub) to support
+
+migrate
+  module auth
+  add constructor Identity.Github { login: Text, label: Text }
+    joins identities.OAuth
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.OAuth (user, Google.sub, Apple.sub)"

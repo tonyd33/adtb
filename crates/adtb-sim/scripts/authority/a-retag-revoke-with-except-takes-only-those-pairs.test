@@ -1,0 +1,40 @@
+# A retag revoke with except takes only those pairs.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities -> identities except (Google -> Apple) to ops
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke retag identities -> identities except (Apple -> Google) from ops", detail: "`revoke retag identities -> identities except (Apple -> Google) from ops` matches no grant `ops` holds" } } }
+  module auth
+  revoke retag identities -> identities except (Apple -> Google) from ops
+
+migrate
+  module auth
+  revoke retag identities -> identities except (Google -> Apple) from ops
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities -> identities except (Google -> Apple) to ops
+
+migrate
+  module auth
+  revoke retag identities -> identities from ops
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

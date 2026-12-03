@@ -1,0 +1,92 @@
+# An added constructor and field revert with their grants.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities to support
+
+migrate
+  module auth
+  add constructor Identity.Github { login: Text }
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+
+migrate
+  module auth
+  add constructor Identity.Github { login: Text }
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities to support
+
+migrate
+  module auth
+  add field Identity.Google.verified: Bool fill false
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+
+migrate
+  module auth
+  add field Identity.Google.verified: Bool fill false
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"

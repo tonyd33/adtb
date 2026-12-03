@@ -1,0 +1,28 @@
+# A nest is refused while its sources are granted in part.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }", detail: "the nest of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple) (Google.gid) to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }", detail: "the nest of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }

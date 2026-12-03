@@ -1,0 +1,98 @@
+# A remove drops the grants on the removed constructor or field.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple), delete identities.Apple to support
+  grant read identities.EmailPass to web
+  grant retag identities.Google -> identities.Apple to ops
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate
+  module auth
+  remove constructor Identity.Apple
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.Google frozen (id, user, Google.gid)"
+"web read auth::identities.EmailPass frozen (id, user, EmailPass.email, EmailPass.hash)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple), delete identities.Apple to support
+  grant read identities.EmailPass to web
+  grant retag identities.Google -> identities.Apple to ops
+  module auth
+  deprecate identities.Apple
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Google -> auth::identities.Apple"
+"support delete auth::identities.Apple"
+"support read auth::identities.(Google | Apple) frozen (id, user, Google.gid, Apple.sub)"
+"web read auth::identities.EmailPass frozen (id, user, EmailPass.email, EmailPass.hash)"
+
+migrate
+  module auth
+  remove constructor Identity.Apple
+
+migrate
+  module auth
+  revert 0004
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Google -> auth::identities.Apple"
+"support delete auth::identities.Apple"
+"support read auth::identities.(Google | Apple) frozen (id, user, Google.gid, Apple.sub)"
+"web read auth::identities.EmailPass frozen (id, user, EmailPass.email, EmailPass.hash)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple), delete identities.Apple to support
+  grant read identities.EmailPass to web
+  grant retag identities.Google -> identities.Apple to ops
+  module auth
+  deprecate identities.Apple
+
+migrate
+  module auth
+  drop field Identity.EmailPass.hash
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities.Google -> auth::identities.Apple"
+"support delete auth::identities.Apple"
+"support read auth::identities.(Google | Apple) frozen (id, user, Google.gid, Apple.sub)"
+"web read auth::identities.EmailPass frozen (id, user, EmailPass.email)"

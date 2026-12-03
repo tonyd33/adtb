@@ -1,0 +1,34 @@
+# Constructors print in id order when a split places later ids first.
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  add constructor Identity.Later { at: Text }
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+migrate
+  module auth
+  grant insert identities.(Google | Later) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----
+"auth::identities.(Later | Google)"
+
+migrate
+  module auth
+  revoke insert auth::identities.(Later | Google) from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

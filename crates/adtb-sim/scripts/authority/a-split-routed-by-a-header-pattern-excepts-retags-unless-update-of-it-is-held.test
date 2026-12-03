@@ -1,0 +1,68 @@
+# A split routed by a header pattern excepts retags unless update of it is held.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  type Provider = Google | Apple
+  type Identity { id: Key identities, user: Key users, region: Text }
+    = EmailPass { email: Text, hash: Bytes }
+    | OAuth     { provider: Provider, sub: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate uuidv7
+  set Federated of identities = OAuth
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities -> identities, update identities.OAuth (provider, sub) to ops
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Eu { sub: Text } | Us { sub: Text }
+    by match
+      | OAuth { region: "eu", sub } -> Eu { sub: sub }
+      | OAuth { sub } -> Us { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities -> auth::identities except (Eu -> Us, Us -> Eu)"
+"ops update auth::identities.(Eu | Us) (Eu.sub, Us.sub)"
+
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  type Provider = Google | Apple
+  type Identity { id: Key identities, user: Key users, region: Text }
+    = EmailPass { email: Text, hash: Bytes }
+    | OAuth     { provider: Provider, sub: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate uuidv7
+  set Federated of identities = OAuth
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities -> identities, update identities.OAuth (region) to ops
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Eu { sub: Text } | Us { sub: Text }
+    by match
+      | OAuth { region: "eu", sub } -> Eu { sub: sub }
+      | OAuth { sub } -> Us { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"ops retag auth::identities -> auth::identities"
+"ops update auth::identities.(Eu | Us) (region)"

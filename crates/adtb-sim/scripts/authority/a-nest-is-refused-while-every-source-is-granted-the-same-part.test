@@ -1,0 +1,36 @@
+# A nest is refused while every source is granted the same part.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  type Login = Google { gid: Text, label: Text } | Apple { sub: Text, label: Text }
+  type GoogleLogin = Google { gid: Text, label: Text }
+  type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text, hash: Bytes }
+    | Google    { gid: Text, label: Text }
+    | Apple     { sub: Text, label: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate uuidv7
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(Google | Apple) (label) to web
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "nest constructor Identity.(Google | Apple) into Social { login: Login }", detail: "the nest of `Google`, `Apple` into `Social` cannot carry the `read` grant of `web` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `web` in the same migration" } } }
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: Login }
+
+migrate
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: Login }
+  grant read identities.Social (login) to web
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"web read auth::identities.Social (Social.login)"

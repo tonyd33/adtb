@@ -1,0 +1,29 @@
+# A split gives each product the grants on the fields it carries whole.
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.OAuth, insert identities.OAuth to support
+  grant read identities.Federated (user, sub) to web
+  grant read identities to audit
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"audit read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+"support insert auth::identities.(Google | Apple)"
+"support read auth::identities.(Google | Apple) frozen (id, user, Google.gid, Apple.sub)"
+"web read auth::identities.Federated (user, Google.gid, Apple.sub)"

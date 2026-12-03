@@ -1,0 +1,9 @@
+module auth
+type User = { id: Key users, name: Text }
+type Provider = Google | Apple
+type Identity { id: Key identities, user: Key users }
+  = EmailPass { email: Text, hash: Bytes }
+  | OAuth     { provider: Provider, sub: Text }
+relation users : User key id generate sequence
+relation identities : Identity key id generate uuidv7
+set Federated of identities = OAuth

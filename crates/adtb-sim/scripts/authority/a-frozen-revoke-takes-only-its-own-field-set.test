@@ -1,0 +1,20 @@
+# A frozen revoke takes only its own field set.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google frozen (id) to support
+  grant read identities.Google frozen (id, user) to support
+
+migrate
+  module auth
+  revoke read identities.Google frozen (id) from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----
+"auth::identities.Google frozen (id, user)"

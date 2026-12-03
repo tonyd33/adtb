@@ -1,0 +1,52 @@
+# A merge gives update of the discriminator only with retags between the sources.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant update identities.(Google | Apple), read identities.(Google | Apple) to support
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.Social frozen (id, user, Social.provider, Social.sub)"
+"support update auth::identities.Social frozen (id, user, Social.sub)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant update identities.(Google | Apple), retag identities.OAuth -> identities.OAuth to support
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support retag auth::identities.OAuth -> auth::identities.OAuth"
+"support update auth::identities.Social frozen (id, user, Social.provider, Social.sub)"

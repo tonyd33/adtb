@@ -1,0 +1,113 @@
+# A moved field keeps its grants.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google | Apple) (user) to support
+  grant read identities.Google to web
+
+migrate
+  module auth
+  move field Identity.Google.gid to Identity fill match
+    | EmailPass e -> e.email
+    | Apple a -> a.sub
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google | Apple) (user)"
+"web read auth::identities.Google frozen (id, user, gid)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google | Apple) (user) to support
+  grant read identities.Google to web
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google | Apple) (user)"
+"web read auth::identities.Google frozen (id, user, Google.gid)"
+
+migrate
+  module auth
+  move field Identity.Google.gid to Identity fill match
+    | EmailPass e -> e.email
+    | Apple a -> a.sub
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google | Apple) (user)"
+"web read auth::identities.Google frozen (id, user, Google.gid)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google | Apple) (user) to support
+  grant read identities.Google to web
+  module auth
+  move field Identity.Google.gid to Identity fill match
+    | EmailPass e -> e.email
+    | Apple a -> a.sub
+
+migrate
+  module auth
+  move field Identity.gid to Identity.(Google | Apple)
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google | Apple) (user)"
+"web read auth::identities.Google frozen (id, user, Google.gid)"
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  move field Identity.Google.gid to Identity fill match
+    | EmailPass e -> e.email
+    | Apple a -> a.sub
+  grant read identities to audit
+
+migrate
+  module auth
+  move field Identity.gid to Identity.(Google | Apple)
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"audit read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub, Apple.gid)"

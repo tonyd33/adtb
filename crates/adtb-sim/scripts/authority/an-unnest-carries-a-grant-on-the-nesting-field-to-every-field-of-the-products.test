@@ -1,0 +1,27 @@
+# An unnest carries a grant on the nesting field to every field of the products.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+
+migrate
+  module auth
+  grant read identities.Social to support
+  grant read identities.Social (user) to web
+
+migrate
+  module auth
+  unnest constructor Identity.Social
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(Google | Apple) frozen (id, user, Google.gid, Apple.sub)"
+"web read auth::identities.(Google | Apple) (user)"

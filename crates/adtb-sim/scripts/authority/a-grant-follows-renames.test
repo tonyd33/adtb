@@ -1,0 +1,35 @@
+# A grant follows renames.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google (gid), retag identities.Google -> identities.OAuth to support
+
+migrate
+  module auth
+  rename constructor Identity.Google to Gmail
+  rename field Identity.Gmail.gid to mail
+  rename set OAuth of identities to Federated
+  rename relation identities to logins
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::logins.Gmail (Gmail.mail)"
+"support retag auth::logins.Gmail -> auth::logins.Federated"
+
+migrate
+  module auth
+  revoke read logins.Gmail (mail), retag logins.Gmail -> logins.Federated from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----

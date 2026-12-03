@@ -1,0 +1,18 @@
+# A retag revoke takes its except pairs in any order.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities -> identities except (Google -> Apple, Apple -> Google) to ops
+
+migrate
+  module auth
+  revoke retag identities -> identities except (Apple -> Google, Google -> Apple) from ops
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

@@ -1,0 +1,23 @@
+# A revoke resolves to row form before it compares.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.EmailPass (user, email) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----
+"auth::identities.EmailPass (user, EmailPass.email)"
+
+migrate
+  module auth
+  revoke read auth::identities.EmailPass (EmailPass.email, user) from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log select match g.target | Some t -> t.value | None -> ""
+----

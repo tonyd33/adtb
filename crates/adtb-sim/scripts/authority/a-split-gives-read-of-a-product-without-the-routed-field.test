@@ -1,0 +1,24 @@
+# A split gives read of a product without the routed field.
+schema use federated
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.OAuth (user, sub) to web
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"web read auth::identities.(Google | Apple) (user, Google.gid, Apple.sub)"
