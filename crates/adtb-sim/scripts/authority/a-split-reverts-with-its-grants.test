@@ -11,25 +11,6 @@ migrate
   grant read identities to audit with grant option
   grant retag identities.EmailPass -> identities.Federated to web
 
-migrate
-  module auth
-  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
-    by match
-      | OAuth { provider: Google, sub } -> Google { gid: sub }
-      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
-
-schema use federated
-role support
-role web
-role ops
-role audit
-
-migrate
-  module auth
-  grant read identities.OAuth, delete identities.(EmailPass | OAuth) to support
-  grant read identities to audit with grant option
-  grant retag identities.EmailPass -> identities.Federated to web
-
 query rowsort
   from g in catalog::grants where g.kind == Log
     select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")

@@ -10,26 +10,6 @@ migrate
   grant read identities.(Google | Apple), update identities.OAuth to support
   grant read identities.Google (gid) to web
 
-migrate
-  module auth
-  merge constructor Identity.(Google | Apple) into Social
-    { provider: Provider, sub: Text }
-    by match
-      | Google g -> Social { provider: Google, sub: g.gid }
-      | Apple a  -> Social { provider: Apple, sub: a.sub }
-  grant read identities.Social (sub) to web
-
-schema use granting
-role support
-role web
-role ops
-role audit
-
-migrate
-  module auth
-  grant read identities.(Google | Apple), update identities.OAuth to support
-  grant read identities.Google (gid) to web
-
 query rowsort
   from g in catalog::grants where g.kind == Log
     select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
