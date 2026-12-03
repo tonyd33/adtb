@@ -1,7 +1,6 @@
 use std::ops::Range;
 
 use super::field::Applied;
-use super::indexes::Part;
 use super::op::{Fail, Res, broken, refuse};
 use super::run::{Built, Run};
 use super::*;
@@ -288,7 +287,7 @@ impl Model {
             if mode.clauses {
                 let scoped: Vec<(usize, Vec<u64>, _)> = self.relations[&r]
                     .indexes()
-                    .filter_map(|(k, h)| Some((k, h.listed_ctors()?, h.rescoped(self, gone, by))))
+                    .filter_map(|(k, h)| Some((k, h.listed_ctors()?, h.rescoped(self, gone, by)?)))
                     .collect();
                 let rel = self.relations.get_mut(&r).expect("a relation variable");
                 let ctors = &self.ctors;
@@ -305,19 +304,7 @@ impl Model {
                             ));
                         }
                         Some(Some(out)) if out.is_empty() => {}
-                        Some(Some(out)) => {
-                            let was = parts.unwrap_or_default();
-                            let parts = out
-                                .iter()
-                                .map(|&c| {
-                                    let obj = (Space::Shared, c);
-                                    let at = was.iter().find(|p| p.obj() == Some(obj));
-                                    Part::held(obj, &ctors[&c].name)
-                                        .copying(at.and_then(Part::origin))
-                                })
-                                .collect();
-                            rel.rescope(k, parts);
-                        }
+                        Some(Some(_)) => rel.rescope(k, parts),
                     }
                 }
             }

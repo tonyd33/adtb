@@ -517,7 +517,8 @@ impl Held {
     }
 
     /// Returns the scope's parts with `by` in place of each constructor of `gone` it lists, each
-    /// listed once, `None` when it lists none of `gone`.
+    /// listed once and each constructor written as `model` names it, `None` when it lists none of
+    /// `gone`.
     pub(super) fn rescoped(&self, model: &Model, gone: &[u64], by: &[u64]) -> Option<Vec<Part>> {
         let parts = self.scope.parts();
         let lists = |p: &Part| {
@@ -543,7 +544,7 @@ impl Held {
                     continue;
                 }
                 seen.push(o);
-                out.push(if o.0 == Space::Shared && by.contains(&o.1) {
+                out.push(if o.0 == Space::Shared {
                     Part::held(o, &model.ctors[&o.1].name).copying(p.origin())
                 } else {
                     p.clone()
