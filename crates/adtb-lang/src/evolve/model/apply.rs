@@ -634,7 +634,7 @@ impl Model {
         let d = built
             .decl(file)
             .ok_or("a declaration the model printed does not parse")?;
-        let (names, origins) = (built.names(file), self.origins_at(i));
+        let (names, fine) = (built.names(file), self.origins_at(i));
         Lifting::new(
             built.schema(),
             file,
@@ -643,7 +643,7 @@ impl Model {
             &[],
             &self.decls[i].module.clone(),
         )
-        .copying(&origins.1)
+        .copying(&fine)
         .decl(self, d)?;
         self.decls.pop();
         built.canonical(file).map(Some).map_err(Fail::reason)

@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use super::print::Printed;
 use super::run::{Built, Run};
 use super::*;
 use crate::canon::Names;
@@ -117,27 +118,23 @@ fn waits(built: &Built, file: FileId, names: &Names) -> bool {
 }
 
 impl Model {
-    /// Returns the range of the text of file `i` of a build of the declarations each copy of the
-    /// migration's text takes there, and each piece of a term copying it, with the range it
-    /// copies.
-    pub(super) fn origins_at(&self, i: usize) -> (Vec<Origin>, Vec<Fine>) {
+    /// Returns the range of the text of file `i` of a build of the declarations each piece of a
+    /// term copying the migration's text takes there, with the range it copies.
+    pub(super) fn origins_at(&self, i: usize) -> Vec<Fine> {
         let h = format!("module {}\n", self.decls[i].module).len();
-        let printed = self.print_mapped(i);
-        let at = |(p, from): &Origin| (h + p.start..h + p.end, from.clone());
         let fine = |(p, from, kind): &Fine| (h + p.start..h + p.end, from.clone(), *kind);
-        (
-            printed.origins().iter().map(at).collect(),
-            printed.fine().iter().map(fine).collect(),
-        )
+        self.print_mapped(i).fine().iter().map(fine).collect()
     }
 
     /// Returns each of the copies `froms` of the migration's text the declarations hold, with
     /// the first file holding it: whole, or a piece of a term copying part of it.
     fn copies<'a>(&self, froms: impl Iterator<Item = &'a Range<usize>>) -> Vec<Placed> {
-        let printed: Vec<_> = (0..self.decls.len()).map(|i| self.origins_at(i)).collect();
-        let holds = |(whole, fine): &(Vec<Origin>, Vec<Fine>), from: &Range<usize>| {
-            whole.iter().any(|(_, f)| f == from)
-                || (fine.iter()).any(|(_, o, _)| from.start <= o.start && o.end <= from.end)
+        let printed: Vec<_> = (0..self.decls.len())
+            .map(|i| self.print_mapped(i))
+            .collect();
+        let holds = |p: &Printed, from: &Range<usize>| {
+            p.origins().iter().any(|(_, f)| f == from)
+                || (p.fine().iter()).any(|(_, o, _)| from.start <= o.start && o.end <= from.end)
         };
         let at = |from: &Range<usize>| printed.iter().position(|p| holds(p, from));
         let placed = |from: &Range<usize>| Some((from.clone(), FileId(at(from)? as u32)));
@@ -214,7 +211,7 @@ impl Model {
                     .push(Diag::new(Span::new(from.start, from.end), why));
                 continue;
             };
-            let (names, (_, fine)) = (built.names(file), self.origins_at(file.0 as usize));
+            let (names, fine) = (built.names(file), self.origins_at(file.0 as usize));
             let mut held = Names::default();
             harvest(&mut held, &names, &fine, &from);
             for (r, by) in built.ahead_ranges(file) {

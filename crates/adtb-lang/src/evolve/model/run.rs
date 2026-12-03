@@ -690,7 +690,7 @@ impl Model {
             let names = built.names(file);
             let ahead = built.ahead_ranges(file);
             let module = self.decls[i].module.clone();
-            let (_, fine) = self.origins_at(i);
+            let fine = self.origins_at(i);
             Lifting::new(
                 built.schema(),
                 file,

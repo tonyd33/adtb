@@ -305,7 +305,7 @@ impl Model {
         };
         let names = built.names(file);
         let ahead = built.ahead_ranges(file);
-        let (_, fine) = self.origins_at(at);
+        let fine = self.origins_at(at);
         let lifting = Lifting::new(
             built.schema(),
             file,
