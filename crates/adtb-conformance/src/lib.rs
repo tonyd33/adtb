@@ -2,9 +2,10 @@
 //! or the engine.
 //!
 //! A script is a sequence of directives. A directive line starts in the first column; its body
-//! is the lines below it indented by two spaces. The rows of a `query` follow a `----` line, one
-//! per line, unindented, and end at a blank line, a comment or the next directive. Lines starting with `#`
-//! between directives are comments.
+//! is the lines below it indented by two spaces. The rows of a `query`, and of a `run` that states
+//! the value of its last statement, follow a `----` line, one per line, unindented, and end at a
+//! blank line, a comment or the next directive. Lines starting with `#` between directives are
+//! comments.
 //! Use `query list` to require a reference List result in exact order. The engine runner
 //! reports this expectation as unobservable because its result interface exposes rows.
 
@@ -240,15 +241,21 @@ impl Run {
     fn directive(&mut self, d: &Directive) -> Result<(), Difference> {
         match d.kind() {
             Kind::Schema => unreachable!("handled by the caller"),
-            Kind::Run => {
-                for (i, ended) in self.statements(d.body(), true)?.0.into_iter().enumerate() {
+            Kind::Run { rows } => {
+                let (ended, _) = self.statements(d.body(), true)?;
+                for (i, ended) in ended.iter().enumerate() {
                     if let Ended::Refused(reason, detail) = ended {
                         let message =
                             format!("statement {} is refused with {reason}: {detail}", i + 1);
-                        return Err(refused(d.line(), message, &reason, &detail));
+                        return Err(refused(d.line(), message, reason, detail));
                     }
                 }
-                Ok(())
+                match (rows, ended.last()) {
+                    (Some(rows), Some(Ended::Ok(v, ty))) => {
+                        self.compare(d.line(), v, ty, false, rows)
+                    }
+                    _ => Ok(()),
+                }
             }
             Kind::Error { reason, fields } => {
                 let before = self.db.clone();
@@ -484,19 +491,6 @@ fn refusal(a: Abort) -> (String, String) {
                     "source: {}, line: {line}, detail: {}",
                     t(&source),
                     t(&detail)
-                ),
-            ),
-            Rejection::RowTooLarge {
-                relation,
-                ctor,
-                size,
-                limit,
-            } => (
-                "RowTooLarge",
-                format!(
-                    "relation: {}, ctor: {}, size: {size}, limit: {limit}",
-                    t(&relation),
-                    t(&ctor)
                 ),
             ),
             Rejection::KeyTooLarge {

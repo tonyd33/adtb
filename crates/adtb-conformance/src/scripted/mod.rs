@@ -51,7 +51,7 @@
 //!   statement, given in order; only the last may be refused, with VALUE.
 //! - `register HEADER [use NAME] [error VALUE]`: the bundle file `bundle` states, registered
 //!   now.
-//! - `run`, `query [rowsort]`: as in a conformance script.
+//! - `run`, `query [rowsort]`: as in a conformance script, a `run` stating no rows.
 //! - `command [rowsort]`: the body, a command or other text, one call in process, its one result
 //!   compared with the rows as a `query`'s.
 //! - `plan`: the body, one explain sent as a `command` is, its plan document compared with the

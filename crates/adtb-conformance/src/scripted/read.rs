@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use adtb_script::blocks;
+use adtb_script::{Rows, blocks};
 
 use super::checked;
 use super::fault::{self, Edit, Fault};
@@ -420,8 +420,12 @@ impl Head {
 }
 
 /// Returns whether the directive `line` states is followed by expected rows.
-pub(super) fn takes_rows(line: &str) -> bool {
-    directive(line).is_some_and(|(_, head)| head.takes_rows())
+pub(super) fn takes_rows(line: &str) -> Rows {
+    if directive(line).is_some_and(|(_, head)| head.takes_rows()) {
+        Rows::Required
+    } else {
+        Rows::Never
+    }
 }
 
 /// Returns whether `line` states a directive.

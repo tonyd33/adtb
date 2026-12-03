@@ -11,23 +11,18 @@ use adtb_lang::kernel::{Agg, Const, FileFormat, Kind, Terms, Tm, Transition, Var
 use adtb_lang::schema::prelude::ctor;
 use adtb_lang::schema::{Committed, TypeDefKind};
 use adtb_lang::textual::PrintError;
-use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty, TypeId};
+use adtb_lang::types::{Base, CtorSet, FnId, RelId, RelRef, Ty};
 
 use crate::big::Big;
 use crate::num::{digits38, in_range};
 use crate::observe::{Observe, Whole};
 use crate::prim;
-use crate::stmt::{Rejection, Stage, Stmt};
+use crate::stmt::{Rejection, Stmt};
 use crate::unicode::Compiled;
 use crate::value::{Value, canon32, canon64};
 
 /// A database: the rows of each constructor relation, by relation variable and constructor index.
 pub type Database = BTreeMap<(RelId, u32), BTreeSet<Value>>;
-
-/// Returns, for a row of a constructor of a relation with a field whose stored length passes the
-/// value limit, that length and the value limit; for any other row, the size of its stored form
-/// and the row limit that constructor's rows must fit; all in bytes.
-pub type RowLimit<'a> = dyn Fn(RelId, u32, &Value) -> (usize, usize) + 'a;
 
 /// A constructor of the prelude sum `Fault`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,15 +202,6 @@ pub struct Closure {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Measure<'a>(pub(crate) &'a RowLimit<'a>);
-
-impl std::fmt::Debug for Measure<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Measure")
-    }
-}
-
-#[derive(Clone, Copy)]
 pub(crate) struct Source<'a>(pub(crate) &'a dyn Files);
 
 /// An observer, with the elements the generators of a `for` bound before the one under way.
@@ -249,8 +235,6 @@ pub struct Interpreter<'a> {
     caller: Option<Value>,
     change: Option<&'a Change>,
     pub(crate) fix_limit: usize,
-    pub(crate) closed: BTreeMap<(TypeId, u32), Stage>,
-    pub(crate) row_limit: Option<Measure<'a>>,
     files: Option<Source<'a>>,
     pub(crate) compiled: Rc<Compiled>,
 }
@@ -264,8 +248,6 @@ impl<'a> Interpreter<'a> {
             caller: None,
             change: None,
             fix_limit: 10_000,
-            closed: BTreeMap::new(),
-            row_limit: None,
             files: None,
             compiled: Rc::default(),
         }
@@ -281,12 +263,6 @@ impl<'a> Interpreter<'a> {
     /// empty change.
     pub fn with_change(mut self, change: &'a Change) -> Self {
         self.change = Some(change);
-        self
-    }
-
-    /// Set the constructors not open for writes, each with its stage.
-    pub fn with_closed(mut self, closed: BTreeMap<(TypeId, u32), Stage>) -> Self {
-        self.closed = closed;
         self
     }
 
@@ -317,12 +293,6 @@ impl<'a> Interpreter<'a> {
             }),
             adtb_file::Error::NotYet(what) => Abort::NotYet(what.to_string()),
         })
-    }
-
-    /// Set the measure of stored rows; without one no row is too large.
-    pub fn with_row_limit(mut self, limit: &'a RowLimit<'a>) -> Self {
-        self.row_limit = Some(Measure(limit));
-        self
     }
 
     /// Set how many steps a `fix` may take before the statement is rejected for its limit.

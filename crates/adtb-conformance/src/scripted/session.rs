@@ -765,7 +765,7 @@ impl Script {
                 .role_authority()
                 .create_role(name)
                 .map_err(|e| Differs::at(step, format!("the role is refused: {}", e.value()))),
-            Head::Run => engine::directive(db, &conformance(Kind::Run))
+            Head::Run => engine::directive(db, &conformance(Kind::Run { rows: None }))
                 .map_err(|d| Differs::at(step, d.message)),
             Head::Query { rowsort } => {
                 let kind = Kind::Query {

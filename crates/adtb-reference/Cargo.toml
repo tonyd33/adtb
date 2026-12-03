@@ -25,7 +25,3 @@ workspace = true
 
 [package.metadata.adtb]
 test-support = true
-
-[package.metadata.cargo-shear]
-# Test modules included by a path attribute.
-ignored-paths = ["tests/runtime/mod.rs"]

@@ -547,7 +547,7 @@ fn conformance_results_inhabit_their_types() {
                 Some(f) => f,
                 None => fx.insert(conformance_schema("").expect("the prelude checks")),
             };
-            let keep = *d.kind() == conformance::Kind::Run;
+            let keep = matches!(d.kind(), conformance::Kind::Run { .. });
             if let Ok(items) = parse_adhoc(d.body(), Options::default()).ok() {
                 statements(
                     fx,

@@ -203,17 +203,17 @@ fn query() -> Kind {
 fn script(schema: &str, data: Option<&str>, text: &str, items: &[AdhocItem]) -> Script {
     let mut directives = vec![directive(SCHEMA, Kind::Schema, schema)];
     if let Some(data) = data.filter(|d| !d.trim().is_empty()) {
-        directives.push(directive(DATA, Kind::Run, data));
+        directives.push(directive(DATA, Kind::Run { rows: None }, data));
     }
     match query_start(text, items) {
         Some(at) => {
             let (before, last) = text.split_at(at);
             if !before.trim().is_empty() {
-                directives.push(directive(BEFORE, Kind::Run, before));
+                directives.push(directive(BEFORE, Kind::Run { rows: None }, before));
             }
             directives.push(directive(TEXT, query(), last));
         }
-        None => directives.push(directive(TEXT, Kind::Run, text)),
+        None => directives.push(directive(TEXT, Kind::Run { rows: None }, text)),
     }
     Script::new(directives)
 }
@@ -558,7 +558,10 @@ mod tests {
             (Ended::Rows(Vec::new()), "[]".into()),
             outcome(&[], TEXT, &query())
         );
-        assert_eq!((Ended::Ok, "ok".into()), outcome(&[], TEXT, &Kind::Run));
+        assert_eq!(
+            (Ended::Ok, "ok".into()),
+            outcome(&[], TEXT, &Kind::Run { rows: None })
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ use adtb_lang::schema::{OnDelete, Stage as SchemaStage, TypeDefKind};
 use adtb_lang::types::{CtorSet, KeyCtors, RelId, RelRef, Ty, TypeId};
 
 use crate::eval::{
-    Abort, Arena, Change, Database, Env, Interpreter, Measure, R, Run, bool_of, internal, into_set,
+    Abort, Arena, Change, Database, Env, Interpreter, R, Run, bool_of, internal, into_set,
 };
 use crate::stmt::{Eff, Effects, Outcome, Rejection, Stage};
 use crate::textual::print;
@@ -271,37 +271,12 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Refuse the first new row of `plus` whose stored form the row limit measures as too large.
-    fn check_size(&self, plus: &Database) -> R<()> {
-        let Some(Measure(measure)) = self.row_limit else {
-            return Ok(());
-        };
-        for (&(r, c), rows) in plus {
-            for v in rows {
-                let (size, limit) = measure(r, c, v);
-                if size > limit {
-                    let rel = self.schema.relation(r);
-                    let ctor = self.schema.ty(rel.elem_def).ctors()[c as usize]
-                        .name
-                        .clone();
-                    return Err(Abort::Reject(Rejection::RowTooLarge {
-                        relation: rel.name.clone(),
-                        ctor,
-                        size: i64::try_from(size).unwrap_or(i64::MAX),
-                        limit: i64::try_from(limit).unwrap_or(i64::MAX),
-                    }));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Refuse an inserted or retagged row in a constructor not open for writes, and a stored
     /// value of a value-level constructor not open for writes that the pre-state row of its key
     /// does not hold at the same path.
     fn check_open(&self, plus: &Database) -> R<()> {
         let schema = self.schema;
-        if self.closed.is_empty() && schema.all_enabled() {
+        if schema.all_enabled() {
             return Ok(());
         }
         let closed = |t: TypeId, c: u32, at: Option<RelId>| -> Option<Stage> {
@@ -312,7 +287,7 @@ impl Interpreter<'_> {
             match stage {
                 SchemaStage::Declared => Some(Stage::Declared),
                 SchemaStage::Deprecated => Some(Stage::Deprecated),
-                SchemaStage::Enabled => self.closed.get(&(t, c)).copied(),
+                SchemaStage::Enabled => None,
             }
         };
         for ((r, c), rows) in plus {
@@ -442,7 +417,6 @@ impl Run<'_, '_> {
         }
         let delta = normalise(delta);
         it.check_open(&delta.plus)?;
-        it.check_size(&delta.plus)?;
         let db = apply(d, &delta);
         let change = Change {
             prior: d.clone(),

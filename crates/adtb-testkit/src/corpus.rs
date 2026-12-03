@@ -68,7 +68,7 @@ impl Script {
             let body = d.body();
             match d.kind() {
                 Kind::Schema => schema = Some(body.to_owned()),
-                Kind::Run => load.extend(statements(body)?),
+                Kind::Run { .. } => load.extend(statements(body)?),
                 Kind::Query { .. } if allowed(body) => queries.push(body.trim().to_owned()),
                 Kind::Query { .. } | Kind::Error { .. } => {}
             }

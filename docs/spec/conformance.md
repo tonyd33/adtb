@@ -37,6 +37,7 @@ error Invalid
 | --- | --- |
 | `schema` | Declarations applied to an empty database as one migration |
 | `run` | Statements executed in order; each must succeed |
+| `run` with `----` | As `run`, and the value of its last statement must be the rows that follow, as a `query`'s are |
 | `query` | A query whose result rows follow `----`, one per line in textual value syntax; `rowsort` compares them as a set |
 | `error C` | A statement or query that must be refused with the reason constructor `C` of [catalog.md](catalog.md#4-error-sums) (here `Invalid`: the text fails to type-check) |
 | `error C { f: v, ... }` | As `error C`, and each field the braces list must hold the value written for it |
@@ -59,6 +60,8 @@ Without `schema`, the database holds only the prelude.
   delivered in any order, so a script orders them determinately or
   uses `rowsort`.
 - A result that is not a set is one row.
+- A `run` followed by `----` states the value of its last statement
+  in rows, as a `query` does; its statements commit as a `run`'s do.
 - `error C` runs its statements in order: each but the last succeeds,
   and the last is refused with `C`. Its text is one ad hoc text, so
   none of its statements commits

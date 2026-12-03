@@ -1,9 +1,9 @@
 //! The reader of conformance files and engine scripts.
 //!
 //! A script is a sequence of directives. A directive line starts in the first column; its body
-//! is the lines below it indented by two spaces. The rows of a `query` follow a `----` line, one
-//! per line, unindented, and end at a blank line, a comment or the next directive. Lines starting
-//! with `#` between directives are comments.
+//! is the lines below it indented by two spaces. The rows of a `query`, and of a `run` that states
+//! them, follow a `----` line, one per line, unindented, and end at a blank line, a comment or the
+//! next directive. Lines starting with `#` between directives are comments.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +15,11 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Schema,
-    Run,
+    /// Statements run in order, and the rows of the last one's value when the directive states
+    /// them.
+    Run {
+        rows: Option<Vec<String>>,
+    },
     Query {
         rowsort: bool,
         list: bool,
@@ -127,24 +131,32 @@ impl Block {
         &self.body
     }
 
-    /// Returns the rows after `----`, read only for a head `takes_rows` accepts.
+    /// Returns the rows after `----`, read only for a head that takes them.
     pub fn rows(&self) -> &[String] {
         &self.rows
     }
 
-    /// Returns the 1-based line of the `----` before the rows, for a head `takes_rows` accepts.
+    /// Returns the 1-based line of the `----` before the rows, for a head that took rows.
     pub fn dashes(&self) -> Option<usize> {
         self.dashes
     }
 }
 
-/// Returns the blocks of a script: each directive line, its indented body and, for a head
-/// `takes_rows` accepts, the rows after `----`. Rows end at a blank line, a comment or a line
+/// Whether a directive's head is followed by rows after `----`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    Never,
+    Optional,
+    Required,
+}
+
+/// Returns the blocks of a script: each directive line, its indented body and, as `takes_rows`
+/// says of its head, the rows after `----`. Rows end at a blank line, a comment or a line
 /// `starts` accepts as a directive.
 pub fn blocks(
     text: &str,
     starts: impl Fn(&str) -> bool,
-    takes_rows: impl Fn(&str) -> bool,
+    takes_rows: impl Fn(&str) -> Rows,
 ) -> Result<Vec<Block>, Unread> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
@@ -169,8 +181,10 @@ pub fn blocks(
         }
         let mut rows = Vec::new();
         let mut dashes = None;
-        if takes_rows(line) {
-            if lines.get(i) != Some(&"----") {
+        let dashed = lines.get(i) == Some(&"----");
+        let rows_of = takes_rows(line);
+        if rows_of == Rows::Required || rows_of == Rows::Optional && dashed {
+            if !dashed {
                 let word = line.split(' ').next().unwrap_or_default();
                 return Err(Unread::at(
                     n,
@@ -209,7 +223,11 @@ fn next_is_body(lines: &[&str]) -> bool {
 
 /// Returns the blocks of the conformance file `text`.
 pub fn conformance_blocks(text: &str) -> Result<Vec<Block>, Unread> {
-    let takes_rows = |line: &str| matches!(kind(line), Some(Kind::Query { .. }));
+    let takes_rows = |line: &str| match kind(line) {
+        Some(Kind::Query { .. }) => Rows::Required,
+        Some(Kind::Run { .. }) => Rows::Optional,
+        _ => Rows::Never,
+    };
     blocks(text, |line| kind(line).is_some(), takes_rows)
 }
 
@@ -222,6 +240,9 @@ pub fn parse(text: &str) -> Result<Script, Unread> {
                 rowsort,
                 list,
                 rows: b.rows,
+            },
+            Some(Kind::Run { .. }) => Kind::Run {
+                rows: b.dashes.map(|_| b.rows),
             },
             Some(k) => k,
             None => {
@@ -249,7 +270,9 @@ type Reader = fn(&[&str]) -> Option<Kind>;
 /// The directives of a conformance file, each by its first word.
 const DIRECTIVES: [(&str, Reader); 3] = [
     ("schema", |rest| rest.is_empty().then_some(Kind::Schema)),
-    ("run", |rest| rest.is_empty().then_some(Kind::Run)),
+    ("run", |rest| {
+        rest.is_empty().then_some(Kind::Run { rows: None })
+    }),
     ("query", |rest| {
         let (rowsort, list) = match rest {
             [] => (false, false),

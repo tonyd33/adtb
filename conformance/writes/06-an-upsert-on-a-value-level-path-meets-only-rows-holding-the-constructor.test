@@ -1,0 +1,28 @@
+# An upsert on a value level path meets only rows holding the constructor.
+schema
+  module app
+  type Status = Draft | Paid { ref: Text }
+  type Invoice = { id: Key invoices, status: Status, n: I64 }
+  relation invoices : Invoice key id generate sequence unique (status.Paid.ref)
+run
+  insert invoices { status: Paid { ref: "r1" }, n: 1 }
+run
+  insert invoices { status: Paid { ref: "r1" }, n: 2 }
+  unless conflict on (status.Paid.ref)
+  else update old set Invoice { old with n: old.n + 10 }
+query
+  count(x for x in invoices)
+----
+1
+query
+  from i in invoices select i.n
+----
+11
+run
+  insert invoices { status: Draft, n: 5 }
+  unless conflict on (status.Paid.ref)
+  else update old set Invoice { old with n: 0 }
+query
+  count(x for x in invoices)
+----
+2

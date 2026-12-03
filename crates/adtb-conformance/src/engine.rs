@@ -137,10 +137,7 @@ pub(crate) fn declared(body: &str) -> Result<(Vec<String>, Vec<SchemaFile>), Unc
 pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Difference> {
     match d.kind() {
         Kind::Schema => unreachable!("handled by the caller"),
-        Kind::Run => db
-            .query_text(d.body(), &[], &CallOptions::default())
-            .map(drop)
-            .map_err(|e| refusal_of(d.line(), &e)),
+        Kind::Run { rows } => ran(db, d, rows.as_deref()),
         Kind::Error { reason, fields } => match ended(db, d.line(), d.body())? {
             Ended::Succeeded => Err(differ(
                 d.line(),
@@ -221,6 +218,32 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
             }
         }
     }
+}
+
+/// Run the statements of `d` on `db`. Returns how the value of the last differs from `rows`,
+/// when they are stated.
+fn ran<R: Runtime>(
+    db: &Database<R>,
+    d: &Directive,
+    rows: Option<&[String]>,
+) -> Result<(), Difference> {
+    let mut got = db
+        .query_text(d.body(), &[], &CallOptions::default())
+        .map_err(|e| refusal_of(d.line(), &e))?;
+    let Some(rows) = rows else {
+        return Ok(());
+    };
+    let (form, vals) = match got.pop() {
+        None => (
+            Form::of(db.schema(), &Ty::Unit),
+            vec![Value::record(Vec::new())],
+        ),
+        Some(last) => (
+            last.form().clone(),
+            values(last).map_err(|e| differ(d.line(), format!("a row fails: {}", shown(&e))))?,
+        ),
+    };
+    compare(d.line(), &form, vals, false, rows)
 }
 
 /// Returns whether `body` is one `read_only deferrable` block, which writes nothing and does not

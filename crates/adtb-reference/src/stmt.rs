@@ -42,13 +42,6 @@ pub enum Rejection {
         line: i64,
         detail: String,
     },
-    /// A new row of constructor `ctor` of `relation` stores in `size` bytes, over `limit`.
-    RowTooLarge {
-        relation: String,
-        ctor: String,
-        size: i64,
-        limit: i64,
-    },
     KeyTooLarge {
         relation: String,
         ctor: String,

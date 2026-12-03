@@ -1,0 +1,12 @@
+# A unique over a value level path constrains only rows holding the constructor.
+schema
+  module app
+  type Status = Draft | Paid { ref: Text }
+  type Invoice = { id: Key invoices, status: Status }
+  relation invoices : Invoice key id generate sequence unique (status.Paid.ref)
+run
+  (insert invoices { status: Draft }, insert invoices { status: Draft })
+run
+  insert invoices { status: Paid { ref: "r1" } }
+error Violated { constraint: "app::invoices.unique(status.Paid.ref)", report: 2 rows }
+  insert invoices { status: Paid { ref: "r1" } }

@@ -1,0 +1,47 @@
+# A deprecated constructor refuses a new row of it and a new value of it, and a row or a field
+# already holding it is written in place.
+migrate
+  module app
+  add module app
+  add type Address = US { zip: Text, street: Text } | Intl { country: Text, postcode: Text }
+  add type Customer = { id: Key customers, name: Text, address: Address }
+  add relation customers : Customer key id generate sequence
+  add type Mark { id: Key marks } = Plain { label: Text } | Apple { sub: Text }
+  add relation marks : Mark key id generate sequence
+
+run
+  insert customers { id: customers.key(1), name: "c", address: US { zip: "10001", street: "s" } }
+  insert customers { id: customers.key(2), name: "d", address: Intl { country: "fr", postcode: "75001" } }
+  insert marks.Apple { id: marks.key(1), sub: "a" }
+  insert marks.Plain { id: marks.key(2), label: "p" }
+
+migrate
+  module app
+  deprecate Address.Intl
+  deprecate marks.Apple
+
+error NotOpen { ctor: "Address.Intl", stage: "Deprecated" }
+  update c in customers where c.id == customers.key(1)
+  set Customer { c with address: Intl { country: "de", postcode: "1" } }
+
+error NotOpen { ctor: "marks.Apple", stage: "Deprecated" }
+  insert marks.Apple { sub: "b" }
+
+error NotOpen { ctor: "marks.Apple", stage: "Deprecated" }
+  update m in marks.Plain set Apple { sub: "x" }
+
+run
+  update c in customers where c.id == customers.key(2) set Customer { c with name: "e" }
+  update a in marks.Apple set Apple { a with sub: "a2" }
+
+query rowsort
+  from c in customers select c
+----
+Customer { id: customers.key(1), name: "c", address: US { zip: "10001", street: "s" } }
+Customer { id: customers.key(2), name: "e", address: Intl { country: "fr", postcode: "75001" } }
+
+query rowsort
+  from m in marks select m
+----
+Plain { id: marks.key(2), label: "p" }
+Apple { id: marks.key(1), sub: "a2" }

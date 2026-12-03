@@ -2,17 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use adtb_lang::ast::{AdhocItem, BundleItem, ExampleItem};
-use adtb_lang::check::{
-    Checker, Compiled, Program, check_adhoc, check_query, check_schema, check_txn,
-};
-use adtb_lang::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
+use adtb_lang::ast::AdhocItem;
+use adtb_lang::check::{Checker, Compiled, Program, check_adhoc, check_schema};
+use adtb_lang::parse::{Options, parse_adhoc, parse_schema, parse_type};
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, States, ValueDef, build, build_with};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{RelId, Ty, TypeId};
 use adtb_reference::{
-    Abort, Database, Fault, InMemory, Interpreter, Outcome, Rejection, Stage, Supply, Value,
+    Abort, Database, Fault, InMemory, Interpreter, Outcome, Rejection, Supply, Value,
 };
 
 #[derive(Debug)]
@@ -21,8 +19,6 @@ pub struct Fixture {
     compiled: Compiled,
     pub db: Database,
     pub supply: Supply,
-    /// The constructors not open for writes.
-    pub closed: BTreeMap<(TypeId, u32), Stage>,
     /// The files a file scan reads.
     pub files: InMemory,
 }
@@ -42,7 +38,6 @@ impl Fixture {
                 .unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}")),
             db: Database::new(),
             supply: Supply::default(),
-            closed: BTreeMap::new(),
             files: InMemory::default(),
         }
     }
@@ -54,7 +49,6 @@ impl Fixture {
             compiled,
             db: Database::new(),
             supply: Supply::default(),
-            closed: BTreeMap::new(),
             files: InMemory::default(),
         }
     }
@@ -90,17 +84,6 @@ impl Fixture {
         );
         self.restage(|states| {
             states.set_relation(key.0, key.1, stage);
-        });
-    }
-
-    /// Rebuild the schema with constructor `c` of type `t` in write state `stage` as a value, its
-    /// ids unchanged.
-    ///
-    /// Preconditions: the fixture was made by [`Fixture::new`].
-    pub fn stage_value(&mut self, (t, c): (TypeId, u32), stage: adtb_lang::schema::Stage) {
-        let key = self.ctor_id(t, c);
-        self.restage(|states| {
-            states.set_value(key, stage);
         });
     }
 
@@ -154,9 +137,7 @@ impl Fixture {
     }
 
     pub fn interp(&self) -> Interpreter<'_> {
-        Interpreter::new(self.schema(), self.program(), &self.db)
-            .with_closed(self.closed.clone())
-            .with_files(&self.files)
+        Interpreter::new(self.schema(), self.program(), &self.db).with_files(&self.files)
     }
 
     /// Add to relation `rel` the rows the set expression `rows` denotes.
@@ -297,7 +278,6 @@ impl Fixture {
         for (i, (&item, &normal_item)) in adhoc.items().iter().zip(normal.items()).enumerate() {
             let run = |db: &Database, terms, item, supply: &mut Supply| {
                 Interpreter::new(schema, program, db)
-                    .with_closed(self.closed.clone())
                     .with_files(&self.files)
                     .run(terms, item, &[], supply)
             };
@@ -353,53 +333,6 @@ impl Fixture {
         }
     }
 
-    /// Call the registered transaction `decl` with `args`; when it succeeds, its state becomes
-    /// the fixture's database.
-    pub fn call_txn(&mut self, decl: &str, args: Vec<Value>) -> Result<Outcome, Abort> {
-        let items = parse_example(decl, Options::default())
-            .ok()
-            .unwrap_or_else(|ds| panic!("`{decl}` does not parse: {ds:?}"));
-        let [ExampleItem::BundleItem(BundleItem::Txn(t))] = items.as_slice() else {
-            panic!("`{decl}` is one transaction")
-        };
-        let module = self.schema().module_named("app").expect("the module");
-        let txn = check_txn(&self.compiled, module, t)
-            .unwrap_or_else(|d| panic!("`{decl}` does not check: {}", d.message));
-        let normal = adtb_lang::norm::txn(&self.compiled, &txn)
-            .unwrap_or_else(|e| panic!("`{decl}` has no normal form: {e:?}"));
-        let normal_bound: Vec<_> = if normal.params().len() == args.len() {
-            normal
-                .params()
-                .iter()
-                .copied()
-                .zip(args.iter().cloned())
-                .collect()
-        } else {
-            normal
-                .params()
-                .iter()
-                .map(|p| (*p, Value::unit()))
-                .collect()
-        };
-        let mut normal_supply = self.supply.clone();
-        let normal_out = self.interp().run(
-            normal.terms(),
-            normal.body(),
-            &normal_bound,
-            &mut normal_supply,
-        );
-        let mut supply = std::mem::take(&mut self.supply);
-        let out = self
-            .interp()
-            .run_call(txn.terms(), txn.term(), args, &mut supply);
-        self.supply = supply;
-        assert_eq!(out, normal_out, "`{decl}` and its normal form agree");
-        if let Ok(o) = &out {
-            self.db = o.db.clone();
-        }
-        out
-    }
-
     /// Returns the rows of relation `rel`.
     pub fn table(&self, rel: &str) -> Value {
         let r = self.rel(rel);
@@ -419,20 +352,6 @@ impl Fixture {
     pub fn value(&self, text: &str) -> Value {
         self.eval(text)
             .unwrap_or_else(|a| panic!("`{text}` aborts: {a:?}"))
-    }
-
-    /// Call the registered query `decl` with `args`.
-    pub fn call_query(&self, decl: &str, args: Vec<Value>) -> Result<Value, Abort> {
-        let items = parse_example(decl, Options::default())
-            .ok()
-            .unwrap_or_else(|ds| panic!("`{decl}` does not parse: {ds:?}"));
-        let [ExampleItem::BundleItem(BundleItem::Query(q))] = items.as_slice() else {
-            panic!("`{decl}` is one query")
-        };
-        let module = self.schema().module_named("app").expect("the module");
-        let query = check_query(&self.compiled, module, q)
-            .unwrap_or_else(|d| panic!("`{decl}` does not check: {}", d.message));
-        self.interp().apply(query.terms(), query.term(), args)
     }
 
     /// Returns the one element of the set `text` denotes.
