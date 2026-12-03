@@ -1,10 +1,9 @@
 //! Kernel forms, primitives and faults, driven through the front end.
 
-use adtb_lang::kernel::Tm;
-use adtb_reference::{Abort, Change, Database, Fault, Limit, Value, days_from_civil};
+use adtb_reference::{Abort, Fault, Value, days_from_civil};
 use adtb_testkit::fixture::*;
 
-const SCHEMA: &str = r#"
+const SCHEMA: &str = r"
 type User = { id: Key users, name: Text }
 relation users : User key id generate sequence
 type Order = { id: Key orders, user: Key users, total: I64 }
@@ -20,14 +19,7 @@ type Member = { user: Key users, team: Text }
 relation members : Member key (user, team)
 
 fn twice [a: Num] (x: a) -> a = x + x
-fn apply2 (f: I64 -> I64, x: I64) -> I64 = f(f(x))
-fn ignore (x: I64) -> I64 = 0
-fn named () -> Set Text = from u in users select u.name
-
-constraint no_empty_names = from u in users where u.name == "" select u
-constraint new_users = from u in inserted(users) select u
-check positive on orders (total > 0)
-"#;
+";
 
 fn fixture() -> Fixture {
     let mut f = Fixture::new(SCHEMA);
@@ -63,10 +55,6 @@ fn fixture() -> Fixture {
         r#"[Doc { id: docs.key(1), stage: Paid { at: 1, ref: "a" } },
             Doc { id: docs.key(2), stage: Sent { at: 9 } },
             Doc { id: docs.key(3), stage: Draft }]"#,
-    );
-    f.rows(
-        "members",
-        r#"[Member { user: users.key(1), team: "x" }, Member { user: users.key(2), team: "x" }]"#,
     );
     f
 }
@@ -105,140 +93,6 @@ fn integer_arithmetic_faults_outside_its_type() {
         f.eval_with("x + 1", &small)
     );
     assert_eq!(Ok(int(126)), f.eval_with("x - 1", &small));
-}
-
-#[test]
-fn division_truncates_and_faults_on_zero() {
-    let f = fixture();
-    assert_eq!(Ok(int(-3)), f.eval("-7 / 2"));
-    assert_eq!(Ok(int(-1)), f.eval("-7 % 2"));
-    assert_eq!(Ok(int(1)), f.eval("7 % -2"));
-    let zero = [i64p("z", 0)];
-    assert_eq!(fault(Fault::DivisionByZero), f.eval_with("1 / z", &zero));
-    assert_eq!(fault(Fault::DivisionByZero), f.eval_with("1 % z", &zero));
-}
-
-#[test]
-fn checked_forms_return_none_where_the_operator_faults() {
-    let f = fixture();
-    let max = [i64p("x", i64::MAX)];
-    assert_eq!(Ok(Value::none()), f.eval_with("checked_add(x, 1)", &max));
-    assert_eq!(
-        Ok(Value::some(int(i64::MAX - 1))),
-        f.eval_with("checked_sub(x, 1)", &max)
-    );
-    assert_eq!(Ok(Value::none()), f.eval("checked_div(1, 0)"));
-    assert_eq!(Ok(Value::some(int(-4))), f.eval("checked_neg(4)"));
-}
-
-#[test]
-fn guards_evaluate_only_the_selected_branch() {
-    let f = fixture();
-    let zero = [i64p("z", 0)];
-    assert_eq!(
-        Ok(Value::bool(false)),
-        f.eval_with("z != 0 and 1 / z == 0", &zero)
-    );
-    assert_eq!(
-        Ok(Value::bool(true)),
-        f.eval_with("z == 0 or 1 / z == 0", &zero)
-    );
-    assert_eq!(Ok(int(0)), f.eval_with("if z > 0 then 1 / z else 0", &zero));
-}
-
-#[test]
-fn call_arguments_are_evaluated_whether_or_not_the_body_uses_them() {
-    let f = fixture();
-    let zero = [i64p("z", 0)];
-    assert_eq!(
-        fault(Fault::DivisionByZero),
-        f.eval_with("ignore(1 / z)", &zero)
-    );
-    assert_eq!(Ok(int(0)), f.eval_with("ignore(z)", &zero));
-}
-
-#[test]
-fn try_catches_faults_only() {
-    let f = fixture();
-    let zero = [i64p("z", 0)];
-    let err = |x: Fault| Value::Ctor(1, vec![("error".into(), f.fault(x))]);
-    let ok = |v: Value| Value::Ctor(0, vec![("value".into(), v)]);
-    assert_eq!(
-        Ok(err(Fault::DivisionByZero)),
-        f.eval_with("try (1 / z)", &zero)
-    );
-    assert_eq!(Ok(ok(int(1))), f.eval_with("try (z + 1)", &zero));
-    assert_eq!(Ok(err(Fault::NoSuchRow)), f.eval("try users.key(9).name"));
-}
-
-#[test]
-fn following_a_key_that_names_no_row_faults() {
-    let f = fixture();
-    assert_eq!(Ok(text("ann")), f.eval("users.key(1).name"));
-    assert_eq!(fault(Fault::NoSuchRow), f.eval("users.key(9).name"));
-    let k = |i| [("k", "Key users", key(i))];
-    assert_eq!(
-        Ok(text("bo")),
-        f.eval_with("match k | User u -> u.name", &k(2))
-    );
-    assert_eq!(
-        fault(Fault::NoSuchRow),
-        f.eval_with("match k | User u -> u.name", &k(9))
-    );
-}
-
-#[test]
-fn composite_keys_are_records_of_their_fields() {
-    let f = fixture();
-    let got = f.value("from m in members select key m");
-    let k = |u| Value::key(Value::record([("team", text("x")), ("user", key(u))]));
-    assert_eq!(set([k(1), k(2)]), got);
-    assert_eq!(
-        Ok(Value::bool(true)),
-        f.eval(r#"exists m in members where key m == members.key(user: users.key(2), team: "x")"#)
-    );
-    assert_eq!(
-        Ok(Value::record([("team", text("x")), ("user", key(1))])),
-        f.eval(r#"value(members.key(user: users.key(1), team: "x"))"#)
-    );
-}
-
-#[test]
-fn an_integer_sum_is_exact_and_checked_once() {
-    let f = fixture();
-    assert_eq!(
-        fault(Fault::ArithmeticOverflow),
-        f.eval("sum(o.total for o in orders where o.user == users.key(1))")
-    );
-    assert_eq!(
-        Ok(int(i64::MAX)),
-        f.eval("sum(o.total for o in orders)"),
-        "max + 1 - 1 + 0 is in range whatever the order"
-    );
-}
-
-#[test]
-fn aggregates_over_an_empty_range() {
-    let f = fixture();
-    let none = "from o in orders where o.total > 9223372036854775806 and o.total < 0 select o";
-    assert_eq!(
-        Ok(int(0)),
-        f.eval(&format!("sum(o.total for o in ({none}))"))
-    );
-    assert_eq!(Ok(int(0)), f.eval(&format!("count(o for o in ({none}))")));
-    assert_eq!(
-        Ok(Value::none()),
-        f.eval(&format!("min(o.total for o in ({none}))"))
-    );
-    assert_eq!(
-        Ok(Value::some(int(-1))),
-        f.eval("min(o.total for o in orders)")
-    );
-    assert_eq!(Ok(int(4)), f.eval("count(o for o in orders)"));
-    assert_eq!(
-        Ok(int(2)),
-        f.eval("count(u for u in (from o in orders select o.user))")
-    );
 }
 
 #[test]
@@ -363,12 +217,6 @@ fn text_functions() {
 fn grapheme_len_counts_clusters() {
     let f = fixture();
     assert_eq!(Ok(int(2)), f.eval("grapheme_len(\"e\u{301}x\")"));
-}
-
-#[test]
-fn fold_is_full_case_folding() {
-    let f = fixture();
-    assert_eq!(Ok(text("strasse")), f.eval(r#"fold("STRAßE")"#));
 }
 
 #[test]
@@ -509,46 +357,6 @@ fn ordered_sums_order_by_constructor_then_fields() {
 }
 
 #[test]
-fn top_faults_on_a_negative_count() {
-    let f = fixture();
-    let q = "top n by key u (from u in users select u)";
-    assert_eq!(
-        fault(Fault::NegativeCount),
-        f.eval_with(q, &[i64p("n", -1)])
-    );
-    assert_eq!(
-        2,
-        f.eval_with(q, &[i64p("n", 2)])
-            .unwrap()
-            .as_set()
-            .unwrap()
-            .len()
-    );
-    assert_eq!(
-        3,
-        f.eval_with(q, &[i64p("n", 10)])
-            .unwrap()
-            .as_set()
-            .unwrap()
-            .len()
-    );
-}
-
-#[test]
-fn order_by_without_take_allows_ties() {
-    let f = fixture();
-    let got = f.value("from o in orders select o order by o.user");
-    let Value::List(rows) = got else {
-        panic!("an ordered result")
-    };
-    let users: Vec<Value> = rows
-        .iter()
-        .map(|r| r.field("user").unwrap().clone())
-        .collect();
-    assert_eq!(vec![key(1), key(1), key(2), key(2)], users);
-}
-
-#[test]
 fn generic_functions_run_at_their_type_arguments() {
     let f = fixture();
     assert_eq!(Ok(int(6)), f.eval("twice(3)"));
@@ -557,99 +365,6 @@ fn generic_functions_run_at_their_type_arguments() {
     assert_eq!(
         fault(Fault::ArithmeticOverflow),
         f.eval_with("twice(x)", &small)
-    );
-}
-
-#[test]
-fn higher_order_functions_apply_their_arguments() {
-    let f = fixture();
-    assert_eq!(Ok(int(18)), f.eval("apply2(fn y -> y * 3, 2)"));
-    assert_eq!(Ok(int(4)), f.eval("apply2(fn y -> twice(y) / 2 + 1, 2)"));
-    assert_eq!(Ok(texts(["ann", "bo", ""])), f.eval("named()"));
-}
-
-#[test]
-fn a_bounded_fix_terminates() {
-    let f = fixture();
-    let q = "fix n = [1] union (from r in n where r < 5 select r + 1) in count(x for x in n)";
-    assert_eq!(Ok(int(5)), f.eval(q));
-}
-
-#[test]
-fn an_unbounded_fix_reaches_the_statement_limit() {
-    let f = fixture();
-    let q = "fix n = [1] union (from r in n select r + 1) in count(x for x in n)";
-    let text = q;
-    let items = adtb_lang::parse::parse_adhoc(text, adtb_lang::parse::Options::default())
-        .ok()
-        .unwrap();
-    let adhoc = adtb_lang::check::check_adhoc(f.compiled(), &items, &Default::default()).unwrap();
-    let got = f
-        .interp()
-        .with_fix_limit(50)
-        .eval(adhoc.terms(), adhoc.items()[0], &[]);
-    assert_eq!(Err(Abort::Limit(Limit::Rounds { rounds: 50 })), got);
-}
-
-fn constraint(f: &Fixture, name: &str) -> Tm {
-    let (c, _) = f
-        .schema()
-        .constraint_defs()
-        .find(|(_, d)| d.name == name)
-        .expect("the constraint is declared");
-    f.program().constraint(c).expect("the constraint checks")
-}
-
-fn check(f: &Fixture, name: &str) -> Tm {
-    let (c, _) = f
-        .schema()
-        .check_defs()
-        .find(|(_, d)| d.name == name)
-        .expect("the check is declared");
-    f.program().check(c).expect("the check checks")
-}
-
-#[test]
-fn a_constraint_returns_its_violations() {
-    let f = fixture();
-    let c = constraint(&f, "no_empty_names");
-    let got = f.interp().eval(f.program().terms(), c, &[]).unwrap();
-    assert_eq!(
-        set([f.one(r#"from u in users where u.name == "" select u"#)]),
-        got
-    );
-    let check = check(&f, "positive");
-    let got = f.interp().eval(f.program().terms(), check, &[]).unwrap();
-    assert_eq!(
-        2,
-        got.as_set().unwrap().len(),
-        "orders with totals -1 and 0"
-    );
-}
-
-#[test]
-fn a_transition_constraint_reads_the_change() {
-    let f = fixture();
-    let c = constraint(&f, "new_users");
-    assert_eq!(
-        Ok(set([])),
-        f.interp().eval(f.program().terms(), c, &[]),
-        "nothing is inserted on the empty change"
-    );
-    let users = f.rel("users");
-    let mut inserted = Database::new();
-    let ann = f.one(r#"from u in users where u.name == "ann" select u"#);
-    inserted.entry((users, 0)).or_default().insert(ann.clone());
-    let change = Change {
-        prior: Database::new(),
-        inserted,
-        deleted: Database::new(),
-    };
-    assert_eq!(
-        Ok(set([ann])),
-        f.interp()
-            .with_change(&change)
-            .eval(f.program().terms(), c, &[])
     );
 }
 

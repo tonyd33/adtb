@@ -40,8 +40,8 @@ query
 10
 11
 110
-# Without a rejects relation the load fails with BadInput.
-error BadInput
+# Without a rejects relation the load fails with BadInput naming the file and the record.
+error BadInput { source: "data/bad.csv", line: 2 }
   insert identities.Google from (
     from r in read_csv("data/bad.csv", GoogleRow)
     select Google { id: identities.key(200 + value(r.id)), user: r.user, gid: r.gid })
