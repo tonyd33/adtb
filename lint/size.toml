@@ -32,7 +32,7 @@
 "crates/adtb-heap" = 55209
 "crates/adtb-lang" = 367125
 "crates/adtb-server" = 3223
-"crates/adtb-shell" = 3622
+"crates/adtb-shell" = 3858
 "crates/adtb-store" = 112432
 "crates/adtb-sys" = 20951
 "crates/adtb-tree-sitter" = 107
@@ -50,7 +50,7 @@
 "crates/adtb-reference" = 47483
 "crates/adtb-script" = 1442
 "crates/adtb-server" = 3539
-"crates/adtb-shell" = 6111
+"crates/adtb-shell" = 6808
 "crates/adtb-sim" = 305777
 "crates/adtb-simkit" = 6764
 "crates/adtb-store" = 58207
