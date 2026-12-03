@@ -26,15 +26,24 @@ const REPLAYED: [(Kind, Reach); 3] = [
     (Kind::Split, Reach::ReadsUnjudged),
 ];
 
-/// Returns why migration `text`, refused over `source` as new text, does not apply and check as
-/// an open replays it from the log, or leaves a check it adds with a predicate other than the
-/// one its `add check` writes.
+/// Returns why the names of the last migration of `source`'s log do not resolve.
+fn named(source: &Source) -> Result<(), String> {
+    let last = (source.log().last()).ok_or("the log holds no migration")?;
+    last.names()
+        .map(drop)
+        .map_err(|e| format!("its logged names do not resolve: {e:?}"))
+}
+
+/// Returns why migration `text`, refused over `source` as new text, does not apply, check and
+/// name its text as an open replays it from the log, or leaves a check it adds with a predicate
+/// other than the one its `add check` writes.
 fn replayed(source: &Source, text: &str) -> Result<(), String> {
     let file = super::parsed(text)?;
     let next = (source.migrate(&file, text))
         .map_err(|e| format!("refused as an open replays it from the log: {e:?}"))?;
     next.check()
         .map_err(|ds| format!("does not check as an open replays it: {ds:?}"))?;
+    named(&next).map_err(|e| format!("as an open replays it, {e}"))?;
     let added = text
         .lines()
         .filter_map(|l| l.trim().strip_prefix("add check "));
@@ -61,20 +70,25 @@ fn replayed(source: &Source, text: &str) -> Result<(), String> {
 }
 
 /// Returns the source migration `text` leaves over `source`, recorded as the engine records new
-/// text, or the messages it is refused for. Fail when it applies but its names do not resolve.
+/// text, or the messages it is refused for. Fail when it applies but its names do not resolve,
+/// as it records it or as its log entry gives them.
 fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
     match source.record(&file, text, true) {
-        Ok((next, _, r)) => (r.resolved().map(|_| Ok(next)))
-            .map_err(|ds| format!("applies but is not named: {ds:?}")),
+        Ok((next, _, r)) => {
+            r.resolved()
+                .map_err(|ds| format!("applies but is not named: {ds:?}"))?;
+            named(&next).map_err(|e| format!("applies but {e}"))?;
+            Ok(Ok(next))
+        }
         Err(Judged::Refused(r)) => Ok(Err(super::messages(&r))),
         Err(Judged::Broken(d)) => Err(format!("the migration model fails: {}", d.message)),
     }
 }
 
-/// Returns why migration `m`, drawn over `source`, or a migration following it in its shape, is
-/// not judged as predicted.
-fn judged(source: &Source, m: &Migration) -> Result<(), String> {
+/// Returns whether migration `m`, drawn over `source`, was named, or why it, or a migration
+/// following it in its shape, is not judged as predicted.
+fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
     let mut held = vec![source.clone()];
     match (m.broken(), applied(source, &m.text())?) {
         (Some(b), Err(why)) => {
@@ -84,8 +98,10 @@ fn judged(source: &Source, m: &Migration) -> Result<(), String> {
                 format!("refused for another reason: wants {want}, gives {why:?}")
             })?;
             return match op.reach() {
-                Some(r) if REPLAYED.contains(&(op.kind(), r)) => replayed(source, &m.text()),
-                _ => Ok(()),
+                Some(r) if REPLAYED.contains(&(op.kind(), r)) => {
+                    replayed(source, &m.text()).map(|()| true)
+                }
+                _ => Ok(false),
             };
         }
         (Some(b), Ok(_)) => return Err(format!("admits broken `{}`", m.ops()[b].text())),
@@ -113,7 +129,7 @@ fn judged(source: &Source, m: &Migration) -> Result<(), String> {
                 if !why.iter().any(|w| reasons::reverted(w, &depends)) {
                     return Err(format!("`{text}` is refused for another reason: {why:?}"));
                 }
-                return Ok(());
+                return Ok(true);
             }
             (Ok(next), false) => {
                 if let Some(v) = text.strip_prefix("module app\nrevert ") {
@@ -133,7 +149,7 @@ fn judged(source: &Source, m: &Migration) -> Result<(), String> {
             (Ok(_), true) => return Err(format!("`{text}` commits")),
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Returns the migration of shape `reach` drawn as `kind` over the schema of the case of `seed`,
@@ -153,33 +169,48 @@ fn drawn(seed: u64, reach: Reach, kind: Kind) -> Result<Option<(Source, Migratio
 #[test]
 fn each_structural_shape_applies_as_predicted() {
     let first = seeds_of(1).start;
-    let mut reached = BTreeMap::new();
+    let (mut reached, mut named) = (BTreeMap::new(), BTreeMap::new());
     let mut failures = Vec::new();
     for reach in Reach::STRUCTURAL {
         for kind in reach.kinds() {
             let name = format!("{reach:?} as {kind:?}");
-            let mut hits = 0;
+            let (mut hits, mut names) = (0, 0);
             for seed in (first..).take(wanted() * TRIES) {
                 if hits == wanted() {
                     break;
                 }
                 match drawn(seed, reach, kind) {
                     Ok(Some((source, m))) => match judged(&source, &m) {
-                        Ok(()) => hits += 1,
+                        Ok(was_named) => {
+                            hits += 1;
+                            names += usize::from(was_named);
+                        }
                         Err(e) => failures.push(format!("seed {seed}, {name}: {e}\n{}", m.text())),
                     },
                     Ok(None) => {}
                     Err(e) => failures.push(format!("seed {seed}, {name}: {e}")),
                 }
             }
-            reached.insert(name, hits);
+            reached.insert(name.clone(), hits);
+            named.insert(name, names);
         }
     }
-    eprintln!("structural shapes judged: {reached:?}");
+    eprintln!("structural shapes judged: {reached:?}, named: {named:?}");
     assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
     for (name, hits) in reached {
         profile::assert_reached(&name, hits, wanted());
     }
+    let mut checked = 0;
+    for (reach, kind, commits, ..) in schemas::stated() {
+        if commits || REPLAYED.contains(&(kind, reach)) {
+            let name = format!("{reach:?} as {kind:?}");
+            if let Some(&n) = named.get(&name) {
+                profile::assert_reached(&format!("{name}, named"), n, 1);
+                checked += 1;
+            }
+        }
+    }
+    profile::assert_reached("shapes that commit or replay", checked, 1);
 }
 
 /// The engine script storing each shape that commits or that `REPLAYED` lists as a log an

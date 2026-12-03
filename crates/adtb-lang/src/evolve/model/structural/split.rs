@@ -38,7 +38,7 @@ fn scope_names(s: &CtorScope) -> Vec<ast::Ident> {
 
 /// A unique or index a split states: its text, its kind, its elements as written, and the
 /// names of its scope.
-pub(super) type Stated = (String, IndexKind, String, Vec<ast::Ident>);
+pub(super) type Stated = (String, IndexKind, Term, Vec<ast::Ident>);
 
 /// Returns the replacements `given` states, each with its text, and its arms.
 pub(super) fn replacements(
@@ -71,7 +71,7 @@ pub(super) fn replacements(
                 sel_text(&names.iter().map(|n| n.text.clone()).collect::<Vec<_>>())
             ),
             kind,
-            elems.to_string(),
+            Term::copied(elems, run.copied(span.range())),
             names,
         ));
     }
@@ -256,7 +256,7 @@ impl Model {
         self.paths_image(t, &[c], "the split")?;
         let made: Vec<u64> = into
             .iter()
-            .map(|d| self.new_ctor(run, t, &d.name.text, d.record.as_deref()))
+            .map(|d| self.new_ctor(run, t, &d.name, d.record.as_deref()))
             .collect();
         let image = self.routed_image(
             (Structural::Split, t),
@@ -304,7 +304,9 @@ impl Model {
                         },
                     )
                     .collect::<Res<Vec<Part>>>()?;
-                let clause = NewIndex::new(*kind, vec![Term::text(elems)], Some(parts), Vec::new());
+                let from = elems.origin().first().filter(|_| Some(r) == first);
+                let elems = Term::copied(&elems.print(self), from.cloned());
+                let clause = NewIndex::new(*kind, vec![elems], Some(parts), Vec::new());
                 let k = rewrite.append(r, clause);
                 if Some(r) == first {
                     replaced_at.push(k);

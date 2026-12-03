@@ -67,9 +67,10 @@ impl Model {
         let owner = self.fields[&f].owner;
         let ctor = self.ctors.get(&owner).map(|c| c.name.clone());
         let written = Self::field_written(built, file, ctor.as_deref(), &self.fields[&f].name)?;
-        let names = built.names(file);
-        let ahead = built.ahead_ranges(file);
-        let lift = |span: Span| Term::lift(built.text(file), span.range(), &names, &ahead);
+        let (names, ahead) = (built.names(file), built.ahead_ranges(file));
+        let origins = self.origins_at(file.0 as usize);
+        let lift =
+            |span: Span| Term::lift(built.text(file), span.range(), (&names, &ahead), &origins);
         let held = self.fields.get_mut(&f).expect("the field");
         held.ty = lift(written.ty.span);
         held.action = written.on_delete.as_ref().map(|a| lift(a.span));
@@ -209,7 +210,7 @@ impl Model {
         &mut self,
         run: &mut Run,
         (t, ctor): (u64, Option<u64>),
-        field: &ast::Ident,
+        (field, from): (&ast::Ident, std::ops::Range<usize>),
         ty: Term,
         action: Option<Term>,
         fill: &Fill,
@@ -225,6 +226,7 @@ impl Model {
             );
         }
         let id = self.fresh(Space::Field);
+        self.naming.hold(Holder::Field(id), [from]);
         let owner = ctor.unwrap_or(t);
         self.fields.insert(
             id,

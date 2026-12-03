@@ -6,10 +6,8 @@ use super::print::Printed;
 use super::term::Bound;
 use super::*;
 use crate::ast::Expr;
-use crate::canon::Names;
 use crate::evolve::Clause;
 use crate::ids::{KeyKind, ObjectKey, Owner};
-use crate::schema::Adder;
 use crate::schema::same::{self, Atom, Place, Said, Tree};
 
 /// The clauses of a relation variable in written order, each unique and index held beside the
@@ -302,15 +300,8 @@ impl ScopeIds {
 }
 
 impl Elem {
-    /// Returns element `e` of `text`, each name in it held as `names` resolves it and each name
-    /// `ahead` holds by what adds its relation variable, with its tree.
-    pub(super) fn lift(
-        text: &str,
-        e: &Expr,
-        names: &Names,
-        ahead: &[(std::ops::Range<usize>, Adder)],
-    ) -> Elem {
-        let term = Term::lift(text, e.span.range(), names, ahead);
+    /// Returns element `e`, lifted as `term`, with its tree.
+    pub(super) fn lift(term: Term, e: &Expr) -> Elem {
         let tree = term.tree(e.span.start as usize, e);
         Elem { term, tree }
     }

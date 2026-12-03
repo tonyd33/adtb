@@ -521,7 +521,6 @@
 "crates/adtb-lang/src/evolve/model/inverse/of_op.rs" = 1
 "crates/adtb-lang/src/evolve/model/lift.rs" = 1
 "crates/adtb-lang/src/evolve/model/moved.rs" = 1
-"crates/adtb-lang/src/evolve/model/naming.rs" = 2
 "crates/adtb-lang/src/evolve/model/op.rs" = 2
 "crates/adtb-lang/src/evolve/model/reselect.rs" = 3
 "crates/adtb-lang/src/evolve/model/revert.rs" = 2

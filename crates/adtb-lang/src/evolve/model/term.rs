@@ -19,9 +19,13 @@ pub(super) enum Bound {
     Keys(BTreeSet<ObjectKey>),
 }
 
-/// Text written in the language, each name in it held as the objects it resolves to.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::evolve) struct Term(Vec<Piece>);
+/// A range of a printed declaration and the range of the migration's text it copies.
+pub(super) type Origin = (Range<usize>, Range<usize>);
+
+/// Text written in the language, each name in it held as the objects it resolves to, with the
+/// range of the text of the migration being applied it copies, when it is such a copy.
+#[derive(Clone, Debug, Default)]
+pub(in crate::evolve) struct Term(Vec<Piece>, Option<Range<usize>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Piece {
@@ -100,12 +104,13 @@ impl Piece {
 
 impl Term {
     /// Returns the text at `range` of `text`, each name `names` resolves there held by its ids,
-    /// and each name `ahead` holds by what adds its relation variable.
+    /// and each name `ahead` holds by what adds its relation variable, copying the origin of the
+    /// narrowest range of `origins` holding `range`.
     pub(super) fn lift(
         text: &str,
         range: Range<usize>,
-        names: &Names,
-        ahead: &[(Range<usize>, Adder)],
+        (names, ahead): (&Names, &[(Range<usize>, Adder)]),
+        origins: &[Origin],
     ) -> Term {
         let mut found: Vec<(Range<usize>, Piece)> = names
             .ids_within(range.clone())
@@ -146,17 +151,40 @@ impl Term {
         if at < range.end {
             pieces.push(Piece::Text(text[at..range.end].to_string()));
         }
-        Term(pieces)
+        let from = origins
+            .iter()
+            .filter(|(p, _)| p.start <= range.start && range.end <= p.end)
+            .min_by_key(|(p, _)| p.len());
+        Term(pieces, from.map(|(_, from)| from.clone()))
+    }
+
+    fn of(pieces: Vec<Piece>) -> Term {
+        Term(pieces, None)
     }
 
     /// Returns plain text holding no name.
     pub(super) fn text(s: &str) -> Term {
-        Term(vec![Piece::Text(s.to_string())])
+        Term::of(vec![Piece::Text(s.to_string())])
+    }
+
+    /// Returns `s`, a copy of range `from` of the migration's text when `from` is `Some`.
+    pub(super) fn copied(s: &str, from: Option<Range<usize>>) -> Term {
+        Term(vec![Piece::Text(s.to_string())], from)
+    }
+
+    /// Forget the range of a migration's text the term copies.
+    pub(super) fn forget_origin(&mut self) {
+        self.1 = None;
+    }
+
+    /// Returns the range of the migration's text the term copies, none when it is no such copy.
+    pub(super) fn origin(&self) -> &[Range<usize>] {
+        self.1.as_slice()
     }
 
     /// Returns the text `s` of arm `key`.
     pub(super) fn arm(key: u64, s: &str) -> Term {
-        Term(vec![Piece::Arm {
+        Term::of(vec![Piece::Arm {
             key,
             text: s.to_string(),
         }])
@@ -182,7 +210,7 @@ impl Term {
 
     /// Returns a name resolving to `ids`, written `written`.
     pub(super) fn names(ids: Vec<Obj>, written: &str) -> Term {
-        Term(vec![Piece::Name {
+        Term::of(vec![Piece::Name {
             ids,
             written: written.to_string(),
             pun: false,
@@ -191,7 +219,7 @@ impl Term {
 
     /// Returns a name resolving to `obj`, written `written`.
     pub(super) fn name(obj: Obj, written: &str) -> Term {
-        Term(vec![Piece::Name {
+        Term::of(vec![Piece::Name {
             ids: vec![obj],
             written: written.to_string(),
             pun: false,
@@ -201,7 +229,7 @@ impl Term {
     /// Returns a name resolving to `obj`, written `written`, that also stands for a variable of
     /// that name.
     pub(super) fn pun(obj: Obj, written: &str) -> Term {
-        Term(vec![Piece::Name {
+        Term::of(vec![Piece::Name {
             ids: vec![obj],
             written: written.to_string(),
             pun: true,
@@ -269,7 +297,7 @@ impl Term {
 
     /// Returns a term of the pieces of each of `terms` in order.
     pub(super) fn concat(terms: impl IntoIterator<Item = Term>) -> Term {
-        Term(terms.into_iter().flat_map(|t| t.0).collect())
+        Term(terms.into_iter().flat_map(|t| t.0).collect(), None)
     }
 
     /// Returns each name of the term as `model` names its objects now, with the objects it holds.
@@ -417,6 +445,7 @@ impl Term {
                 .get((2 * k).saturating_sub(1)..)
                 .unwrap_or_default()
                 .to_vec(),
+            None,
         )
     }
 

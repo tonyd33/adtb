@@ -272,6 +272,7 @@ impl Model {
         model.lifted.clear();
         model.expecting(m);
         model.naming = naming::Naming::of(text);
+        model.terms_mut(&mut Term::forget_origin);
         let mut ops = Vec::new();
         let mut inputs = Vec::new();
         let mut maps = Vec::new();
@@ -632,7 +633,7 @@ impl Model {
         let d = built
             .decl(file)
             .ok_or("a declaration the model printed does not parse")?;
-        let names = built.names(file);
+        let (names, origins) = (built.names(file), self.origins_at(i));
         Lifting::new(
             built.schema(),
             file,
@@ -641,6 +642,7 @@ impl Model {
             &[],
             &self.decls[i].module.clone(),
         )
+        .copying(&origins)
         .decl(self, d)?;
         self.decls.pop();
         built.canonical(file).map(Some).map_err(Fail::reason)
@@ -667,6 +669,9 @@ impl Model {
         let resolving = Resolving::of(self, run.module(), run.text());
         let resolved = resolving.op(op)?;
         resolving.tie_rest(op);
+        for from in resolving.take_copied() {
+            run.copied(from);
+        }
         let ties = resolving.into_ties();
         let (r, m, image) = self.apply(run, resolved.clone())?;
         if run.is_copying() {
@@ -701,7 +706,14 @@ impl Model {
                 span,
                 decl,
             } => plain(self.add(run, kind, &name, span, &decl)?),
-            Op::RedefineFn { function, rest } => plain(self.redefine_fn(run, function, rest)?),
+            Op::RedefineFn {
+                function,
+                rest,
+                from,
+            } => {
+                self.naming.hold(Holder::Decl(Item::Fn(function)), [from]);
+                plain(self.redefine_fn(run, function, rest)?)
+            }
             Op::Drop(item) => plain(self.drop(run, item)?),
             Op::Rename { obj, to } => plain(self.rename(run, obj, &to)?),
             Op::Stage {
@@ -716,7 +728,8 @@ impl Model {
                 ty,
                 action,
                 fill,
-            } => self.add_field(run, part, &name, ty, action, &fill)?,
+                from,
+            } => self.add_field(run, part, (&name, from), ty, action, &fill)?,
             Op::DropField(f) => self.drop_field(f)?,
             Op::AlterField {
                 field,

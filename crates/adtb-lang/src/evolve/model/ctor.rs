@@ -135,7 +135,7 @@ impl Model {
                 joined.push(resolving.set(set, &j.relation)?);
             }
         }
-        let c = self.new_ctor(run, t, &name, record);
+        let c = self.new_ctor(run, t, &path.ctor, record);
         if let TypeBody::Ctors(cs) = &mut self.types.get_mut(&t).expect("the type").body {
             cs.insert(at, c);
         }

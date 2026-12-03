@@ -51,7 +51,7 @@ impl Model {
         };
         let names = built.names(file);
         let ahead = built.ahead_ranges(file);
-        let module = self.decls[i].module.clone();
+        let (module, origins) = (self.decls[i].module.clone(), self.origins_at(i));
         Lifting::new(
             built.schema(),
             file,
@@ -60,6 +60,7 @@ impl Model {
             &ahead,
             &module,
         )
+        .copying(&origins)
         .decl(self, d)
         .map_err(Fail::Broken)?;
         self.decls.pop();

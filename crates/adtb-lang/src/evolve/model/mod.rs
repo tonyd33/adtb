@@ -37,7 +37,9 @@ mod undo;
 
 pub(super) use apply::Migrated;
 use decl::{cat_ctor, cat_field, cat_rel, cat_type};
+use naming::Holder;
 pub(super) use revert::{logged_file, replay};
+use term::Origin;
 pub(in crate::evolve) use term::Term;
 
 /// A catalog object, by the space of its id and the id.

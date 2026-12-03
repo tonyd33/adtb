@@ -88,6 +88,7 @@ impl Model {
             );
         }
         let at = FileId(self.decls.len() as u32);
+        let from = decl.origin().first();
         let decl = SourceDecl {
             module: run.module().to_string(),
             text: decl.print(self),
@@ -102,7 +103,10 @@ impl Model {
                 if kind == Kind::Relation {
                     return unbuilt(&ds);
                 }
-                return Ok(self.hold(run, kind, name, decl.text));
+                let (resolved, clauses) = self.hold(run, kind, name, decl.text);
+                let held = self.decls.last().expect("the held declaration").item;
+                self.naming.hold(Holder::Decl(held), from.cloned());
+                return Ok((resolved, clauses));
             }
         };
         if let Some(e) = built.errors_in(at).first() {
@@ -124,6 +128,7 @@ impl Model {
         .decl(self, d)
         .map_err(Fail::Broken)?;
         let item = self.decls.last().expect("the added declaration").item;
+        self.naming.hold(Holder::Decl(item), from.cloned());
         let decl = match built.canonical(at)? {
             Some(decl) => decl,
             None => run.late(Late::Decl(item)),

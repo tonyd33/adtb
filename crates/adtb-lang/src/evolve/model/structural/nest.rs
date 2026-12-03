@@ -106,7 +106,7 @@ impl Model {
         };
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
-        let c = self.new_ctor(run, t, &n, Some(fields));
+        let c = self.new_ctor(run, t, &into.name, Some(fields));
         let (probed, nfields) = self.probed(run, t, c)?;
         let ps = probed.schema();
         let inner = &nfields[0].ty;

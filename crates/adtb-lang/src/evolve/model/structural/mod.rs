@@ -16,6 +16,7 @@ use super::*;
 use crate::ast::{self, CtorSel};
 use crate::check::{self, Ref};
 use crate::evolve::carry::{self, Carry, Plan, Structural};
+use crate::evolve::text::ctor_extent;
 use crate::evolve::{GrantNames, GrantSel, GrantTarget, RowFn};
 use crate::schema::{FieldDef, Schema, Stage};
 use crate::span::FileId;
@@ -254,10 +255,12 @@ impl Model {
         &mut self,
         run: &mut Run,
         t: u64,
-        name: &str,
+        name: &ast::Ident,
         fields: Option<&[ast::FieldType]>,
     ) -> u64 {
         let c = self.fresh(Space::Shared);
+        let from = run.copied(ctor_extent(run.text(), name, fields.is_some()));
+        self.naming.hold(Holder::Ctor(c), from);
         let fields = fields.map(|fs| {
             fs.iter()
                 .map(|f| {
@@ -282,7 +285,7 @@ impl Model {
             c,
             CtorM {
                 ty: t,
-                name: name.to_string(),
+                name: name.text.clone(),
                 fields,
             },
         );

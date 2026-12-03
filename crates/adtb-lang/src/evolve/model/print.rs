@@ -12,6 +12,8 @@ pub(super) struct Printed {
     terms: Vec<std::ops::Range<usize>>,
     /// The range of the text each arm held as written takes, by its key.
     arms: Vec<(u64, std::ops::Range<usize>)>,
+    /// Each range of the text that copies the migration's text, with the range it copies.
+    origins: Vec<Origin>,
     /// Whether a scope naming a set the migration dropped prints that set's name, as a refusal
     /// shows it. Otherwise it prints the constructors the set reached, as a build reads them.
     named: bool,
@@ -41,13 +43,28 @@ impl Printed {
         &self.arms
     }
 
+    /// Returns each range of the text that copies the migration's text, with the range it
+    /// copies.
+    pub(super) fn origins(&self) -> &[Origin] {
+        &self.origins
+    }
+
     pub(super) fn push(&mut self, s: &str) {
         self.text.push_str(s);
+    }
+
+    /// Record that the text from `start` on copies each of `from`, ranges of the migration's
+    /// text.
+    fn copies(&mut self, start: usize, from: &[std::ops::Range<usize>]) {
+        let end = self.text.len();
+        self.origins
+            .extend(from.iter().map(|f| (start..end, f.clone())));
     }
 
     pub(super) fn term(&mut self, t: &Term, model: &Model) {
         let start = self.text.len();
         self.text.push_str(&t.print(model));
+        self.copies(start, t.origin());
         self.terms.push(start..self.text.len());
         self.arms.extend(
             t.arm_ranges(model)
@@ -56,10 +73,14 @@ impl Printed {
         );
     }
 
-    /// Take the range of the last term printed again for `n` more terms.
-    pub(super) fn alias(&mut self, n: usize) {
+    /// Take the range of the last term printed again for each of `terms`, as copies of the
+    /// migration's text where they are.
+    pub(super) fn alias(&mut self, terms: &[&Term]) {
         let last = self.terms.last().cloned().expect("a term printed");
-        self.terms.extend(std::iter::repeat_n(last, n));
+        for t in terms {
+            self.terms.push(last.clone());
+            self.copies(last.start, t.origin());
+        }
     }
 
     fn list(&mut self, ts: &[Term], model: &Model, sep: &str) {
@@ -103,6 +124,7 @@ impl Model {
             }
             Item::Held(_, k) => out.push(&self.held[&k].text),
         }
+        out.copies(0, self.naming.origins(Holder::Decl(self.decls[i].item)));
         out
     }
 
@@ -171,14 +193,15 @@ impl Model {
         out.term(&b.rest, self);
     }
 
-    fn print_field(&self, f: u64, out: &mut Printed) {
-        let f = &self.fields[&f];
+    fn print_field(&self, id: u64, out: &mut Printed) {
+        let (f, start) = (&self.fields[&id], out.text.len());
         out.push(&format!("{}: ", f.name));
         out.term(&f.ty, self);
         if let Some(a) = &f.action {
             out.push(" on delete ");
             out.term(a, self);
         }
+        out.copies(start, self.naming.origins(Holder::Field(id)));
     }
 
     fn print_record(&self, fields: &[u64], out: &mut Printed) {
@@ -229,12 +252,14 @@ impl Model {
                     if k > 0 {
                         out.push(" | ");
                     }
+                    let (start, from) = (out.text.len(), self.naming.origins(Holder::Ctor(*c)));
                     let c = &self.ctors[c];
                     out.push(&c.name);
                     if let Some(fs) = &c.fields {
                         out.push(" ");
                         self.print_record(fs, out);
                     }
+                    out.copies(start, from);
                 }
             }
         }

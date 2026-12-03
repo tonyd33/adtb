@@ -134,7 +134,11 @@ impl Model {
             out.push(&self.fields[&first].name);
             out.push(" = ");
             out.term(&rel.defaults.0[&first].value, self);
-            out.alias(g.fields.len() - 1);
+            let rest: Vec<&Term> = g.fields[1..]
+                .iter()
+                .map(|f| &rel.defaults.0[f].value)
+                .collect();
+            out.alias(&rest);
         }
     }
 

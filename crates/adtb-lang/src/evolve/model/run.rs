@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::lift::Lifting;
@@ -45,6 +46,8 @@ pub(super) struct Run<'a> {
 struct Wrote {
     late: Vec<Late>,
     noted: Names,
+    /// The ranges of the text it copied into the declarations.
+    copied: Vec<Range<usize>>,
     /// The steps of the operator, a `revert`.
     reverted: Option<revert::Steps>,
 }
@@ -183,15 +186,21 @@ impl<'a> Run<'a> {
         wrote.reverted
     }
 
+    /// Returns `from`, noting that the operator being applied copied that range of the text
+    /// into the declarations, when the run names its copies.
+    pub(super) fn copied(&mut self, from: Range<usize>) -> Option<Range<usize>> {
+        self.copying.then(|| self.wrote.copied.push(from.clone()))?;
+        Some(from)
+    }
+
+    /// Returns the ranges of the text the operator being applied copied into the declarations.
+    pub(super) fn copies(&self) -> &[Range<usize>] {
+        &self.wrote.copied
+    }
+
     /// Forget what the operator being applied wrote, it being refused.
     pub(super) fn discard(&mut self) {
         self.wrote = Wrote::default();
-    }
-
-    /// Returns what the operator being applied wrote naming what only the migration's end
-    /// resolves so far.
-    pub(super) fn lates(&self) -> &[Late] {
-        &self.wrote.late
     }
 
     /// Returns what the operators wrote naming what only the migration's end resolves.
@@ -374,7 +383,7 @@ impl Built {
         names
     }
 
-    pub(super) fn ahead_ranges(&self, file: FileId) -> Vec<(std::ops::Range<usize>, Adder)> {
+    pub(super) fn ahead_ranges(&self, file: FileId) -> Vec<(Range<usize>, Adder)> {
         self.ahead(file)
             .into_iter()
             .map(|(span, _, k)| (span.range(), k))
@@ -671,7 +680,7 @@ impl Model {
     /// - A declaration the model printed does not lift from its own build.
     fn lift_held(&mut self, built: &Built) {
         for i in 0..self.decls.len() {
-            let Item::Held(_, key) = self.decls[i].item else {
+            let Item::Held(kind, key) = self.decls[i].item else {
                 continue;
             };
             let file = FileId(i as u32);
@@ -694,6 +703,7 @@ impl Model {
             let lifted = self.decls.pop().expect("the lifted declaration");
             self.decls[i] = lifted.clone();
             let held = self.held.remove(&key).expect("a held declaration");
+            self.naming.lifted(Item::Held(kind, key), lifted.item);
             self.lifted.insert(key, lifted.item);
             if held.enabling {
                 self.enable(lifted.item, built, file);

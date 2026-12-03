@@ -130,12 +130,11 @@ impl Model {
         let schema = built.schema();
         let (sources, named) = self.sources(t, sel)?;
         self.fresh_ctor(t, into)?;
-        let m = into.name.text.clone();
         let names: Vec<String> = sources.iter().map(|c| self.ctors[c].name.clone()).collect();
         let def = def_in(schema, t);
         let src_ix: Vec<u32> = sources.iter().map(|&c| ctor_in(schema, c)).collect();
         self.paths_image(t, &sources, "the merge")?;
-        let c = self.new_ctor(run, t, &m, into.record.as_deref());
+        let c = self.new_ctor(run, t, &into.name, into.record.as_deref());
         self.reselect_products(run, t, &sources, &[c], Mode::structural("the merge", true))?;
         let (probed, mfields) = self.probed(run, t, c)?;
         let disc = named_disc(probed.schema(), &mfields, into, &names);

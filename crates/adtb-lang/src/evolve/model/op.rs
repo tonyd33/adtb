@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::RefCell;
+use std::ops::Range;
 
 use crate::ast::{self, CtorPlace, CtorSel, CtorTarget, Expr, OperatorKind, QName};
 use crate::canon::Names;
@@ -101,6 +102,8 @@ pub(super) enum Op {
     RedefineFn {
         function: u64,
         rest: Term,
+        /// The range of the migration's text the definition copies.
+        from: Range<usize>,
     },
     Drop(Item),
     Rename {
@@ -121,6 +124,8 @@ pub(super) enum Op {
         ty: Term,
         action: Option<Term>,
         fill: ast::Fill,
+        /// The range of the migration's text the field copies.
+        from: Range<usize>,
     },
     DropField(u64),
     /// Field `field` of `part`, named `name`, given the delete action `action`.
@@ -558,6 +563,8 @@ pub(super) struct Resolving<'a> {
     module: &'a str,
     /// The migration's text.
     text: &'a str,
+    /// The ranges of the text the operator copies into the declarations.
+    copied: RefCell<Vec<Range<usize>>>,
     /// The object each name resolved so far names, by its span.
     ties: RefCell<Names>,
 }
@@ -568,6 +575,7 @@ impl<'a> Resolving<'a> {
             model,
             module,
             text: "",
+            copied: RefCell::default(),
             ties: RefCell::default(),
         }
     }
@@ -578,6 +586,7 @@ impl<'a> Resolving<'a> {
             model,
             module,
             text,
+            copied: RefCell::default(),
             ties: RefCell::default(),
         }
     }
@@ -585,6 +594,18 @@ impl<'a> Resolving<'a> {
     /// Returns the object each name resolved names, by its span.
     pub(super) fn into_ties(self) -> Names {
         self.ties.into_inner()
+    }
+
+    /// Returns the ranges of the text the operator copies into the declarations.
+    pub(super) fn take_copied(&self) -> Vec<Range<usize>> {
+        self.copied.take()
+    }
+
+    /// Returns `span`, noting it as a range of the text the operator copies into the
+    /// declarations.
+    fn copy(&self, span: Span) -> Range<usize> {
+        self.copied.borrow_mut().push(span.range());
+        span.range()
     }
 
     fn tie(&self, span: Span, obj: Obj) {
@@ -779,7 +800,7 @@ impl<'a> Resolving<'a> {
 
     /// Returns the text of the migration at `span` as a term.
     fn written(&self, span: Span) -> Term {
-        Term::text(&self.text[span.range()])
+        Term::copied(&self.text[span.range()], Some(self.copy(span)))
     }
 
     /// Returns `op` with the names it writes resolved, or why it does not apply.
@@ -842,6 +863,7 @@ impl<'a> Resolving<'a> {
                     Some(Item::Fn(function)) => Ok(Op::RedefineFn {
                         function,
                         rest: Term::text(&self.text[f.name.span.end as usize..f.span.end as usize]),
+                        from: self.copy(f.span),
                     }),
                     _ => {
                         self.model.unheld(self.module, Kind::Fn, &f.name.text)?;
@@ -880,11 +902,12 @@ impl<'a> Resolving<'a> {
             } => Ok(Op::AddField {
                 part: self.part(path)?,
                 name: path.field.clone(),
-                ty: self.written(ty.span),
-                action: on_delete
-                    .as_ref()
-                    .map(|_| self.written(action_span(self.text, ty.span, *decl))),
+                ty: Term::text(&self.text[ty.span.range()]),
+                action: on_delete.as_ref().map(|_| {
+                    Term::text(&self.text[action_span(self.text, ty.span, *decl).range()])
+                }),
                 fill: fill.clone(),
+                from: self.copy(*decl),
             }),
             OperatorKind::DropField(path) => Ok(Op::DropField(self.field_at(path)?.1)),
             OperatorKind::AlterField { path, span, .. } => {

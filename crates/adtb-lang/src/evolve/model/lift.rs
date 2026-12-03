@@ -71,6 +71,8 @@ pub(super) struct Lifting<'a> {
     /// operator.
     ahead: &'a [(std::ops::Range<usize>, Adder)],
     module: &'a str,
+    /// Each range of the text that copies the migration's text, with the range it copies.
+    origins: &'a [Origin],
 }
 
 fn missing(what: &str) -> String {
@@ -93,11 +95,19 @@ impl<'a> Lifting<'a> {
             names,
             ahead,
             module,
+            origins: &[],
         }
     }
 
+    /// Returns the lifting giving each term the origin `origins` gives the narrowest range of
+    /// the text holding it.
+    pub(super) fn copying(self, origins: &'a [Origin]) -> Lifting<'a> {
+        Lifting { origins, ..self }
+    }
+
     fn term(&self, span: Span) -> Term {
-        Term::lift(self.text, span.range(), self.names, self.ahead)
+        let resolved = (self.names, self.ahead);
+        Term::lift(self.text, span.range(), resolved, self.origins)
     }
 
     /// Returns whether the token before `span` is `(`.
@@ -369,7 +379,7 @@ impl<'a> Lifting<'a> {
                         kind,
                         fields
                             .iter()
-                            .map(|e| Elem::lift(self.text, e, self.names, self.ahead))
+                            .map(|e| Elem::lift(self.term(e.span), e))
                             .collect(),
                         parts,
                     );
