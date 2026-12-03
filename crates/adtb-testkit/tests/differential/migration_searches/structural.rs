@@ -60,11 +60,13 @@ fn replayed(source: &Source, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the source migration `text` leaves over `source`, or the messages it is refused for.
+/// Returns the source migration `text` leaves over `source`, recorded as the engine records new
+/// text, or the messages it is refused for. Fail when it applies but its names do not resolve.
 fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
-    match source.accept(&file, text) {
-        Ok(next) => Ok(Ok(next)),
+    match source.record(&file, text, true) {
+        Ok((next, _, r)) => (r.resolved().map(|_| Ok(next)))
+            .map_err(|ds| format!("applies but is not named: {ds:?}")),
         Err(Judged::Refused(r)) => Ok(Err(super::messages(&r))),
         Err(Judged::Broken(d)) => Err(format!("the migration model fails: {}", d.message)),
     }
@@ -173,11 +175,7 @@ fn each_structural_shape_applies_as_predicted() {
             reached.insert(name, hits);
         }
     }
-    let shown = reached.iter().map(|(name, hits)| format!("{name}: {hits}"));
-    eprintln!(
-        "structural shapes judged: {}",
-        shown.collect::<Vec<_>>().join(", ")
-    );
+    eprintln!("structural shapes judged: {reached:?}");
     assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
     for (name, hits) in reached {
         profile::assert_reached(&name, hits, wanted());

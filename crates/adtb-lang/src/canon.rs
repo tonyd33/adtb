@@ -135,16 +135,6 @@ impl Names {
         }
     }
 
-    /// Copy the names of `from` inside `range` as `copy` does, except at each place that already
-    /// names an object.
-    pub fn copy_unnamed(&mut self, from: &Names, range: Range<usize>, to: usize) {
-        let mut fresh = Names::default();
-        fresh.copy(from, range, to);
-        fresh.modules.retain(|span, _| !self.names_at(*span));
-        fresh.ids.retain(|span, _| !self.names_at(*span));
-        self.extend(fresh);
-    }
-
     /// Record at `to` the objects the names of `from` at each of `spans` resolve to, in the
     /// module of the first.
     pub fn gather(&mut self, from: &Names, spans: &[Range<usize>], to: Range<usize>) {
@@ -158,10 +148,6 @@ impl Names {
                 self.ids.entry(at).or_default().extend(ids.iter().copied());
             }
         }
-    }
-
-    fn names_at(&self, span: (u32, u32)) -> bool {
-        self.modules.contains_key(&span) || self.ids.contains_key(&span)
     }
 
     pub fn extend(&mut self, other: Names) {

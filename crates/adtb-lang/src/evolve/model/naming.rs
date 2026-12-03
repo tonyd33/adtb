@@ -71,7 +71,6 @@ fn copy_decl(
     names: &Names,
     (text, range, decl, printed): (&str, Range<usize>, Option<&ast::Decl>, &[Vec<u64>]),
     (migration, from, ours): (&str, Range<usize>, Option<&[WrittenDefault]>),
-    unnamed: bool,
     split: &[(String, Vec<u64>)],
 ) {
     let (Some(ours), Some(ast::Decl::Relation(rd))) = (ours, decl) else {
@@ -81,7 +80,6 @@ fn copy_decl(
             names,
             theirs,
             (migration, from),
-            unnamed,
             split,
             [&[], &[]],
         );
@@ -98,7 +96,6 @@ fn copy_decl(
         names,
         whole.0,
         whole.1,
-        unnamed,
         split,
         [&cut[0], &cut[1]],
     );
@@ -119,7 +116,6 @@ fn copy_decl(
                 names,
                 (text, t.value.clone()),
                 (migration, w.value.clone()),
-                unnamed,
                 split,
                 [&[], &[]],
             );
@@ -177,21 +173,19 @@ impl Naming {
 }
 
 /// Copy into `out` the names `names` holds at each token of `range` of `text`, onto the token of
-/// `range` of `migration` at the same place; only at places `out` does not name yet when
-/// `unnamed`. Push onto `missing` a refusal at `from` when the ranges do not hold the same tokens.
+/// `range` of `migration` at the same place. Push onto `missing` a refusal at `from` when the
+/// ranges do not hold the same tokens.
 /// The tokens inside a range of `cut`, of `text` first and of `migration` second, take no part.
 ///
 /// A name of `migration` of a constructor `split` replaced may stand where `text` holds names
 /// `names` resolves to its products, one or several between `|`, parenthesized or not; it names
 /// them all. Within one parenthesized selection, a later `| C` of such a constructor with the
 /// same products names nothing.
-#[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn copy_tokens(
     (out, missing): (&mut Names, &mut Vec<Diag>),
     names: &Names,
     (text, range): (&str, Range<usize>),
     (migration, from): (&str, Range<usize>),
-    unnamed: bool,
     split: &[(String, Vec<u64>)],
     cut: [&[Range<usize>]; 2],
 ) {
@@ -249,11 +243,7 @@ fn copy_tokens(
         return;
     }
     for (b, a) in pairs {
-        if unnamed {
-            out.copy_unnamed(names, b, a.start);
-        } else {
-            out.copy(names, b, a.start);
-        }
+        out.copy(names, b, a.start);
     }
     for (spans, a) in retyped {
         out.gather(names, &spans, a);
@@ -372,7 +362,6 @@ impl Model {
                             from.clone(),
                             naming.defaults.get(&from.start).map(|w| &w[..]),
                         ),
-                        false,
                         &naming.split,
                     );
                     if waits(&built, file, &names) {
@@ -436,7 +425,6 @@ impl Model {
                         from.clone(),
                         naming.defaults.get(&from.start).map(|w| &w[..]),
                     ),
-                    false,
                     &naming.split,
                 );
                 kept.push((from, at, unpaired.is_empty().then_some(held).or(named)));
@@ -448,7 +436,6 @@ impl Model {
                 &names,
                 (built.text(file), span.range(), built.decl(file), &printed),
                 (migration, from, ours.as_deref()),
-                false,
                 &naming.split,
             );
         }
@@ -486,7 +473,6 @@ impl Model {
             &names,
             (built.text(file), range),
             (&text, from),
-            false,
             &naming.split,
             [&[], &[]],
         );
