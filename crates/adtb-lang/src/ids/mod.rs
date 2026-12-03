@@ -544,12 +544,6 @@ impl CatalogIds {
         self.checks.iter().map(|(&i, &id)| (CheckIdx::at(i), id))
     }
 
-    pub fn view_field_ids(&self) -> impl Iterator<Item = (FnId, &str, CatFieldId)> + '_ {
-        self.view_fields
-            .iter()
-            .map(|((f, n), &id)| (*f, n.as_str(), id))
-    }
-
     pub fn view_ids(&self) -> impl Iterator<Item = (FnId, CatRelId)> + '_ {
         self.views.iter().map(|(&f, &id)| (f, id))
     }

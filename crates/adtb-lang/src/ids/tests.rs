@@ -243,3 +243,11 @@ fn an_index_key_is_one_across_the_spellings_of_its_elements() {
         }
     }
 }
+
+impl CatalogIds {
+    pub(crate) fn view_field_ids(&self) -> impl Iterator<Item = (FnId, &str, CatFieldId)> + '_ {
+        self.view_fields
+            .iter()
+            .map(|((f, n), &id)| (*f, n.as_str(), id))
+    }
+}

@@ -109,19 +109,11 @@ fn f (n: I64) -> I64 = n";
     }
 
     fn option(&self, t: Ty) -> Ty {
-        Ty::Data {
-            def: self.schema.prelude().option(),
-            args: vec![t],
-            ctors: None,
-        }
+        super::Build::data(self.schema.prelude().option(), vec![t])
     }
 
     fn bool(&self) -> Ty {
-        Ty::Data {
-            def: self.schema.prelude().bool(),
-            args: Vec::new(),
-            ctors: None,
-        }
+        super::Build::data(self.schema.prelude().bool(), Vec::new())
     }
 }
 
@@ -141,6 +133,13 @@ fn word(terms: &mut Terms) -> Tm {
     terms.add(Kind::Const(Const::Text("w".into())), text())
 }
 
+/// Returns the node `kind` at `ty` as a root without parameters and as the node that breaks an
+/// invariant.
+fn alone(terms: &mut Terms, kind: Kind, ty: Ty) -> (Tm, Vec<Var>, Tm) {
+    let t = terms.add(kind, ty);
+    (t, Vec::new(), t)
+}
+
 /// Returns a hand-built root, its parameters and the node that breaks an invariant.
 type Build = fn(&Fixture, &mut Terms) -> (Tm, Vec<Var>, Tm);
 
@@ -152,7 +151,7 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
             let read = terms.add(Kind::Var(x), int());
             (read, Vec::new(), read)
         }),
-        ("the variable's type is `I64`, not `Text`", |_, terms| {
+        ("the node is `Text`, not `I64`", |_, terms| {
             let x = terms.var("x", int());
             let read = terms.add(Kind::Var(x), text());
             (read, vec![x], read)
@@ -181,14 +180,13 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
                 (r, Vec::new(), r)
             },
         ),
-        ("the relation is `Set I64`, not `Set T`", |fx, terms| {
+        ("the node is `Set I64`, not `Set T`", |fx, terms| {
             let r = terms.add(Kind::Rel(fx.ts, None), set(int()));
             (r, Vec::new(), r)
         }),
         ("the condition is not `Bool`", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::If(c, c, c), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::If(c, c, c), int())
         }),
         (
             "the then branch is `Text`, not a subtype of `I64`",
@@ -206,8 +204,7 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
                 let x = terms.var("x", int());
                 let w = word(terms);
                 let read = terms.add(Kind::Var(x), int());
-                let t = terms.add(Kind::Let(x, w, read), int());
-                (t, Vec::new(), t)
+                alone(terms, Kind::Let(x, w, read), int())
             },
         ),
         (
@@ -216,14 +213,12 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
                 let x = terms.var("x", int());
                 let read = terms.add(Kind::Var(x), int());
                 let ty = Ty::Fn(Box::new(text()), Box::new(int()));
-                let t = terms.add(Kind::Lam(x, read), ty);
-                (t, Vec::new(), t)
+                alone(terms, Kind::Lam(x, read), ty)
             },
         ),
-        ("the applied term is not a function", |_, terms| {
+        ("the applied term is `I64`, not a function", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::App(c, c), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::App(c, c), int())
         }),
         ("`f` takes 1 arguments, given 0", |fx, terms| {
             let call = Kind::Call {
@@ -232,31 +227,30 @@ fn binding_refusals() -> Vec<(&'static str, Build)> {
                 args: Vec::new(),
                 site: Site(Span::default()),
             };
-            let t = terms.add(call, int());
-            (t, Vec::new(), t)
+            alone(terms, call, int())
         }),
     ]
 }
 
 /// Returns the refusals of records, fields, constructors and cases.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn data_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the record's fields are not sorted by name", |_, terms| {
             let c = one(terms);
             let ty = Ty::Record(Fields::new([("a".into(), int()), ("b".into(), int())]));
-            let t = terms.add(Kind::Record(vec![("b".into(), c), ("a".into(), c)]), ty);
-            (t, Vec::new(), t)
+            alone(
+                terms,
+                Kind::Record(vec![("b".into(), c), ("a".into(), c)]),
+                ty,
+            )
         }),
         ("a record is not typed by a record", |_, terms| {
-            let t = terms.add(Kind::Record(Vec::new()), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Record(Vec::new()), int())
         }),
         ("the record's labels are not its type's", |_, terms| {
             let c = one(terms);
             let ty = Ty::Record(Fields::new([("b".into(), int())]));
-            let t = terms.add(Kind::Record(vec![("a".into(), c)]), ty);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Record(vec![("a".into(), c)]), ty)
         }),
         (
             "`T` has no field `x` every constructor holds",
@@ -274,8 +268,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
                     ctor: 2,
                     fields: Vec::new(),
                 };
-                let t = terms.add(ctor, fx.row(Some(vec![0, 1])));
-                (t, Vec::new(), t)
+                alone(terms, ctor, fx.row(Some(vec![0, 1])))
             },
         ),
         (
@@ -285,8 +278,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
                     ctor: 0,
                     fields: Vec::new(),
                 };
-                let t = terms.add(ctor, fx.row(None));
-                (t, Vec::new(), t)
+                alone(terms, ctor, fx.row(None))
             },
         ),
         ("a constructor is not typed by a sum", |_, terms| {
@@ -294,8 +286,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
                 ctor: 0,
                 fields: Vec::new(),
             };
-            let t = terms.add(ctor, int());
-            (t, Vec::new(), t)
+            alone(terms, ctor, int())
         }),
         (
             "the arms are [1, 0, 2], the scrutinee's constructors [0, 1, 2]",
@@ -340,8 +331,7 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
                 scrutinee: c,
                 arms: Vec::new(),
             };
-            let t = terms.add(scrutinee, int());
-            (t, Vec::new(), t)
+            alone(terms, scrutinee, int())
         }),
     ]
 }
@@ -351,52 +341,46 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
 fn value_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the constant is typed `I64`", |_, terms| {
-            let t = terms.add(Kind::Const(Const::Text("w".into())), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Const(Const::Text("w".into())), int())
         }),
         ("`Add` takes 2 arguments, given 1", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Prim(Prim::Add, vec![c]), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Prim(Prim::Add, vec![c]), int())
         }),
         ("`Eq` is `Bool`, not a subtype of `I64`", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Prim(Prim::Eq, vec![c, c]), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Prim(Prim::Eq, vec![c, c]), int())
         }),
         ("a set term is not a set", |_, terms| {
-            let t = terms.add(Kind::EmptySet, int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::EmptySet, int())
         }),
         (
             "the element is `Text`, not a subtype of `I64`",
             |_, terms| {
                 let w = word(terms);
-                let t = terms.add(Kind::Singleton(w), set(int()));
-                (t, Vec::new(), t)
+                alone(terms, Kind::Singleton(w), set(int()))
             },
         ),
         ("a union of a term that is not a set", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Union(c, c), set(int()));
-            (t, Vec::new(), t)
+            alone(terms, Kind::Union(c, c), set(int()))
         }),
         ("a generator over a term that is not a set", |_, terms| {
             let x = terms.var("x", int());
             let c = one(terms);
-            let t = terms.add(Kind::For(x, c, c), set(int()));
-            (t, Vec::new(), t)
+            alone(terms, Kind::For(x, c, c), set(int()))
         }),
         ("a test of a term that is not a set", |fx, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::IsEmpty(c), fx.bool());
-            (t, Vec::new(), t)
+            alone(terms, Kind::IsEmpty(c), fx.bool())
         }),
-        ("a set test is not `Bool`", |_, terms| {
-            let e = terms.add(Kind::EmptySet, set(int()));
-            let t = terms.add(Kind::Exists(e), int());
-            (t, Vec::new(), t)
-        }),
+        (
+            "the kind's type is `Bool`, not a subtype of `I64`",
+            |_, terms| {
+                let e = terms.add(Kind::EmptySet, set(int()));
+                alone(terms, Kind::Exists(e), int())
+            },
+        ),
         ("an aggregate over a term that is not a set", |_, terms| {
             let x = terms.var("x", int());
             let c = one(terms);
@@ -406,8 +390,7 @@ fn value_refusals() -> Vec<(&'static str, Build)> {
                 source: c,
                 body: c,
             };
-            let t = terms.add(agg, int());
-            (t, Vec::new(), t)
+            alone(terms, agg, int())
         }),
         ("the count is `Text`, not `I64`", |_, terms| {
             let x = terms.var("x", int());
@@ -419,8 +402,7 @@ fn value_refusals() -> Vec<(&'static str, Build)> {
                 var: x,
                 source: e,
             };
-            let t = terms.add(top, set(int()));
-            (t, Vec::new(), t)
+            alone(terms, top, set(int()))
         }),
         ("the point is `I64`", |_, terms| {
             let c = one(terms);
@@ -430,54 +412,57 @@ fn value_refusals() -> Vec<(&'static str, Build)> {
                 pins: None,
                 body: c,
             };
-            let t = terms.add(at, int());
-            (t, Vec::new(), t)
+            alone(terms, at, int())
         }),
-        ("a restriction of a term that is not a set", |fx, terms| {
+        ("the restricted term is `I64`, not a set", |fx, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Restrict(c, vec![0]), set(fx.row(Some(vec![0]))));
-            (t, Vec::new(), t)
+            alone(
+                terms,
+                Kind::Restrict(c, vec![0]),
+                set(fx.row(Some(vec![0]))),
+            )
         }),
-        ("a dereference of a term that is not a key", |fx, terms| {
-            let c = one(terms);
-            let deref = Kind::Deref {
-                key: c,
-                reference: false,
-                admits: None,
-            };
-            let t = terms.add(deref, fx.row(None));
-            (t, Vec::new(), t)
-        }),
+        (
+            "the dereferenced term is `I64`, not a key of a declared relation",
+            |fx, terms| {
+                let c = one(terms);
+                let deref = Kind::Deref {
+                    key: c,
+                    reference: false,
+                    admits: None,
+                };
+                alone(terms, deref, fx.row(None))
+            },
+        ),
         ("`key` of a term that is not a row", |fx, terms| {
             let c = one(terms);
             let ty = Ty::Key {
                 rel: RelRef::Declared(fx.ts),
                 ctors: KeyCtors::All,
             };
-            let t = terms.add(Kind::Key(c), ty);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Key(c), ty)
         }),
         (
-            "`tag` of a term that is not of a declared sum",
+            "the tagged term is `I64`, not of a declared sum",
             |fx, terms| {
                 let c = one(terms);
-                let t = terms.add(Kind::Tag(c), Ty::Tag(Box::new(fx.row(None))));
-                (t, Vec::new(), t)
+                alone(terms, Kind::Tag(c), Ty::Tag(Box::new(fx.row(None))))
             },
         ),
-        ("`try` is not a `Result`", |_, terms| {
-            let c = one(terms);
-            let t = terms.add(Kind::Try(c), int());
-            (t, Vec::new(), t)
-        }),
-        ("the write is `I64`, not `a write`", |_, terms| {
-            let t = terms.add(Kind::Skip, int());
-            (t, Vec::new(), t)
-        }),
+        (
+            "the kind's type is `Result I64 Fault`, not a subtype of `I64`",
+            |_, terms| {
+                let c = one(terms);
+                alone(terms, Kind::Try(c), int())
+            },
+        ),
+        (
+            "the kind's type is `a write`, not a subtype of `I64`",
+            |_, terms| alone(terms, Kind::Skip, int()),
+        ),
         ("the failure's text is `I64`, not `Text`", |_, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Fail(c), Ty::Change);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Fail(c), Ty::Change)
         }),
     ]
 }
@@ -500,7 +485,7 @@ fn deref_refusals() -> Vec<(&'static str, Build)> {
             },
         ),
         (
-            "the dereferenced row is `T.(A | B)`, not a subtype of `T.A`",
+            "the kind's type is `T.(A | B)`, not a subtype of `T.A`",
             |fx, terms| {
                 let k = terms.var("k", key(fx.ts, None));
                 let read = terms.add(Kind::Var(k), key(fx.ts, None));
@@ -530,7 +515,61 @@ fn row_var(fx: &Fixture, terms: &mut Terms, ctors: Option<CtorSet>) -> (Var, Tm)
     (r, read)
 }
 
-/// Returns the refusals of calls, keys of values, generated values, `try` and empty sets.
+/// Returns the refusals of generated values and placeholders.
+fn generator_refusals() -> Vec<(&'static str, Build)> {
+    vec![
+        (
+            "the kind's type is `Instant`, not a subtype of `I64`",
+            |fx, terms| alone(terms, Kind::Fresh(Generator::Clock, fx.ts), int()),
+        ),
+        (
+            "the kind's type is `Key ts`, not a subtype of `Key us`",
+            |fx, terms| {
+                let fresh = Kind::Fresh(Generator::Sequence, fx.ts);
+                alone(terms, fresh, key(fx.us, None))
+            },
+        ),
+        (
+            "the kind's type is `Instant`, not a subtype of `I64`",
+            |fx, terms| {
+                let placeholder = Kind::Placeholder {
+                    occurrence: 0,
+                    generator: Generator::Clock,
+                    rel: fx.ts,
+                    scope: Vec::new(),
+                };
+                alone(terms, placeholder, int())
+            },
+        ),
+        (
+            "the kind's type is `Key ts`, not a subtype of `Key us`",
+            |fx, terms| {
+                let placeholder = Kind::Placeholder {
+                    occurrence: 0,
+                    generator: Generator::Sequence,
+                    rel: fx.ts,
+                    scope: Vec::new(),
+                };
+                alone(terms, placeholder, key(fx.us, None))
+            },
+        ),
+        (
+            "a placeholder's scope holds a term that is not a variable",
+            |fx, terms| {
+                let c = one(terms);
+                let placeholder = Kind::Placeholder {
+                    occurrence: 0,
+                    generator: Generator::Sequence,
+                    rel: fx.ts,
+                    scope: vec![c],
+                };
+                alone(terms, placeholder, key(fx.ts, None))
+            },
+        ),
+    ]
+}
+
+/// Returns the refusals of calls, keys of values, `try` and empty sets.
 fn kind_refusals() -> Vec<(&'static str, Build)> {
     vec![
         (
@@ -543,92 +582,54 @@ fn kind_refusals() -> Vec<(&'static str, Build)> {
                     args: vec![w],
                     site: Site(Span::default()),
                 };
-                let t = terms.add(call, int());
-                (t, Vec::new(), t)
+                alone(terms, call, int())
             },
         ),
-        ("`caller` is `I64`, not `Principal`", |_, terms| {
-            let t = terms.add(Kind::Caller, int());
-            (t, Vec::new(), t)
-        }),
+        (
+            "the kind's type is `Principal`, not a subtype of `I64`",
+            |_, terms| alone(terms, Kind::Caller, int()),
+        ),
         (
             "the key value is `Text`, not a subtype of `I64`",
             |fx, terms| {
                 let w = word(terms);
-                let t = terms.add(Kind::KeyOf(fx.ts, w), key(fx.ts, None));
-                (t, Vec::new(), t)
-            },
-        ),
-        ("a clock value is `I64`, not `Instant`", |fx, terms| {
-            let t = terms.add(Kind::Fresh(Generator::Clock, fx.ts), int());
-            (t, Vec::new(), t)
-        }),
-        ("a generated key is `Key us`", |fx, terms| {
-            let fresh = Kind::Fresh(Generator::Sequence, fx.ts);
-            let t = terms.add(fresh, key(fx.us, None));
-            (t, Vec::new(), t)
-        }),
-        ("a clock value is `I64`, not `Instant`", |fx, terms| {
-            let placeholder = Kind::Placeholder {
-                occurrence: 0,
-                generator: Generator::Clock,
-                rel: fx.ts,
-                scope: Vec::new(),
-            };
-            let t = terms.add(placeholder, int());
-            (t, Vec::new(), t)
-        }),
-        ("a generated key is `Key us`", |fx, terms| {
-            let placeholder = Kind::Placeholder {
-                occurrence: 0,
-                generator: Generator::Sequence,
-                rel: fx.ts,
-                scope: Vec::new(),
-            };
-            let t = terms.add(placeholder, key(fx.us, None));
-            (t, Vec::new(), t)
-        }),
-        (
-            "a placeholder's scope holds a term that is not a variable",
-            |fx, terms| {
-                let c = one(terms);
-                let placeholder = Kind::Placeholder {
-                    occurrence: 0,
-                    generator: Generator::Sequence,
-                    rel: fx.ts,
-                    scope: vec![c],
-                };
-                let t = terms.add(placeholder, key(fx.ts, None));
-                (t, Vec::new(), t)
+                alone(terms, Kind::KeyOf(fx.ts, w), key(fx.ts, None))
             },
         ),
         ("an `Only` is never produced", |_, terms| {
             let e = terms.add(Kind::EmptySet, set(int()));
-            let t = terms.add(Kind::Only(e), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Only(e), int())
         }),
         (
-            "the failure of `try` is `Text`, not `Fault`",
+            "the kind's type is `Result I64 Fault`, not a subtype of `Result I64 Text`",
             |fx, terms| {
                 let c = one(terms);
-                let result = Ty::Data {
-                    def: fx.schema.prelude().result(),
-                    args: vec![int(), text()],
-                    ctors: None,
-                };
-                let t = terms.add(Kind::Try(c), result);
-                (t, Vec::new(), t)
+                let result = super::Build::data(fx.schema.prelude().result(), vec![int(), text()]);
+                alone(terms, Kind::Try(c), result)
             },
         ),
+        ("`Principal` takes 0 type arguments, not 1", |fx, terms| {
+            let principal = super::Build::data(fx.schema.principal, vec![int()]);
+            alone(terms, Kind::Caller, principal)
+        }),
+        ("`Fault` takes 0 type arguments, not 1", |fx, terms| {
+            let c = one(terms);
+            let fault = super::Build::data(fx.schema.prelude().fault(), vec![int()]);
+            let result = super::Build::data(fx.schema.prelude().result(), vec![int(), fault]);
+            alone(terms, Kind::Try(c), result)
+        }),
+        ("`Result` takes 2 type arguments, not 1", |fx, terms| {
+            let c = one(terms);
+            let result = super::Build::data(fx.schema.prelude().result(), vec![int()]);
+            alone(terms, Kind::Try(c), result)
+        }),
         ("an empty set is typed `Set⁺`", |_, terms| {
-            let t = terms.add(Kind::EmptySet, Ty::NonEmpty(Box::new(int())));
-            (t, Vec::new(), t)
+            alone(terms, Kind::EmptySet, Ty::NonEmpty(Box::new(int())))
         }),
     ]
 }
 
 /// Returns the refusals of groupings.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn group_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("a grouping of a term that is not a set", |_, terms| {
@@ -643,8 +644,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                 ("key".into(), int()),
                 ("rows".into(), Ty::NonEmpty(Box::new(int()))),
             ])));
-            let t = terms.add(group, ty);
-            (t, Vec::new(), t)
+            alone(terms, group, ty)
         }),
         (
             "the grouping's element is `Text`, not a subtype of `I64`",
@@ -661,8 +661,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                     ("key".into(), int()),
                     ("rows".into(), Ty::NonEmpty(Box::new(int()))),
                 ])));
-                let t = terms.add(group, ty);
-                (t, Vec::new(), t)
+                alone(terms, group, ty)
             },
         ),
         (
@@ -676,8 +675,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                     source,
                     by: c,
                 };
-                let t = terms.add(group, set(int()));
-                (t, Vec::new(), t)
+                alone(terms, group, set(int()))
             },
         ),
         (
@@ -695,8 +693,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                     ("key".into(), int()),
                     ("rows".into(), Ty::NonEmpty(Box::new(int()))),
                 ]))));
-                let t = terms.add(group, ty);
-                (t, Vec::new(), t)
+                alone(terms, group, ty)
             },
         ),
         (
@@ -710,8 +707,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                     ("key".into(), int()),
                     ("rows".into(), Ty::NonEmpty(Box::new(int()))),
                 ])));
-                let t = terms.add(group, ty);
-                (t, Vec::new(), t)
+                alone(terms, group, ty)
             },
         ),
         ("the grouping's rows is `Text`, not `I64`", |_, terms| {
@@ -727,8 +723,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
                 ("key".into(), int()),
                 ("rows".into(), Ty::NonEmpty(Box::new(text()))),
             ])));
-            let t = terms.add(group, ty);
-            (t, Vec::new(), t)
+            alone(terms, group, ty)
         }),
     ]
 }
@@ -736,7 +731,7 @@ fn group_refusals() -> Vec<(&'static str, Build)> {
 /// Returns the refusals of tags, keys, aggregates, constructors and self-key fields.
 fn shape_refusals() -> Vec<(&'static str, Build)> {
     vec![
-        ("`tag` of `T` is `Tag Bool`", |fx, terms| {
+        ("the node is `Tag Bool`, not `Tag T`", |fx, terms| {
             let (r, read) = row_var(fx, terms, None);
             let t = terms.add(Kind::Tag(read), Ty::Tag(Box::new(fx.bool())));
             (t, vec![r], t)
@@ -761,8 +756,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                     source,
                     body,
                 };
-                let t = terms.add(agg, int());
-                (t, Vec::new(), t)
+                alone(terms, agg, int())
             },
         ),
         ("the sum has no constructor 1", |_, terms| {
@@ -774,8 +768,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                 ctor: 1,
                 fields: Vec::new(),
             };
-            let t = terms.add(ctor, sum);
-            (t, Vec::new(), t)
+            alone(terms, ctor, sum)
         }),
         ("field `a` is `Text`, not a subtype of `I64`", |_, terms| {
             let sum = Ty::Sum {
@@ -787,8 +780,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                 ctor: 0,
                 fields: vec![("a".into(), w)],
             };
-            let t = terms.add(ctor, sum);
-            (t, Vec::new(), t)
+            alone(terms, ctor, sum)
         }),
         (
             "constructor 5 is past the 3 of the tag's sum",
@@ -797,8 +789,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                     ctor: 5,
                     fields: Vec::new(),
                 };
-                let t = terms.add(ctor, Ty::Tag(Box::new(fx.row(None))));
-                (t, Vec::new(), t)
+                alone(terms, ctor, Ty::Tag(Box::new(fx.row(None))))
             },
         ),
         ("a tag constructor is not of a declared sum", |_, terms| {
@@ -806,11 +797,10 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
                 ctor: 0,
                 fields: Vec::new(),
             };
-            let t = terms.add(ctor, Ty::Tag(Box::new(int())));
-            (t, Vec::new(), t)
+            alone(terms, ctor, Ty::Tag(Box::new(int())))
         }),
         (
-            "field `id` is `Key ts.A`, not a subtype of `Key ts.B`",
+            "the kind's type is `Key ts.A`, not a subtype of `Key ts.B`",
             |fx, terms| {
                 let (r, read) = row_var(fx, terms, Some(vec![0]));
                 let field = Kind::Field(read, "id".into());
@@ -827,15 +817,13 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the rows of a write are not a set", |fx, terms| {
             let c = one(terms);
-            let t = terms.add(Kind::Insert(fx.ts, c), Ty::Change);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Insert(fx.ts, c), Ty::Change)
         }),
         (
             "a row of the write is `I64`, not a subtype of `T`",
             |fx, terms| {
                 let e = terms.add(Kind::EmptySet, set(int()));
-                let t = terms.add(Kind::Delete(fx.ts, e), Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, Kind::Delete(fx.ts, e), Ty::Change)
             },
         ),
         (
@@ -843,8 +831,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
             |fx, terms| {
                 let rows = terms.add(Kind::Rel(fx.ts, None), set(fx.row(None)));
                 let c = one(terms);
-                let t = terms.add(Kind::Replace(fx.ts, rows, c), Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, Kind::Replace(fx.ts, rows, c), Ty::Change)
             },
         ),
         (
@@ -854,8 +841,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                 let (r, read) = row_var(fx, terms, Some(vec![0]));
                 let ty = Ty::Fn(Box::new(fx.row(Some(vec![0]))), Box::new(fx.row(None)));
                 let f = terms.add(Kind::Lam(r, read), ty);
-                let t = terms.add(Kind::Replace(fx.ts, rows, f), Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, Kind::Replace(fx.ts, rows, f), Ty::Change)
             },
         ),
         ("a new value is `I64`, not a subtype of `T`", |fx, terms| {
@@ -866,8 +852,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                 Kind::Lam(r, c),
                 Ty::Fn(Box::new(fx.row(None)), Box::new(int())),
             );
-            let t = terms.add(Kind::Replace(fx.ts, rows, f), Ty::Change);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Replace(fx.ts, rows, f), Ty::Change)
         }),
         (
             "a proposed row is `T`, not a subtype of `T.A`",
@@ -885,8 +870,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                     otherwise,
                     single: false,
                 };
-                let t = terms.add(upsert, Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, upsert, Ty::Change)
             },
         ),
         (
@@ -905,8 +889,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                     otherwise,
                     single: false,
                 };
-                let t = terms.add(upsert, Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, upsert, Ty::Change)
             },
         ),
         (
@@ -925,8 +908,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                     otherwise,
                     single: false,
                 };
-                let t = terms.add(upsert, Ty::Change);
-                (t, Vec::new(), t)
+                alone(terms, upsert, Ty::Change)
             },
         ),
         (
@@ -935,8 +917,7 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
                 let x = terms.var("x", int());
                 let skip = terms.add(Kind::Skip, Ty::Change);
                 let c = one(terms);
-                let t = terms.add(Kind::LetBang(x, skip, c), int());
-                (t, Vec::new(), t)
+                alone(terms, Kind::LetBang(x, skip, c), int())
             },
         ),
     ]
@@ -957,8 +938,7 @@ fn operand_refusals() -> Vec<(&'static str, Build)> {
                 var: r,
                 source: rows,
             };
-            let t = terms.add(top, set(fx.row(None)));
-            (t, Vec::new(), t)
+            alone(terms, top, set(fx.row(None)))
         }),
         ("the take is `Text`, not `I64`", |fx, terms| {
             let rows = terms.add(Kind::Rel(fx.ts, None), set(fx.row(None)));
@@ -971,8 +951,7 @@ fn operand_refusals() -> Vec<(&'static str, Build)> {
                 take,
                 after: None,
             };
-            let t = terms.add(present, set(fx.row(None)));
-            (t, Vec::new(), t)
+            alone(terms, present, set(fx.row(None)))
         }),
         ("the position after is not an `Option`", |fx, terms| {
             let rows = terms.add(Kind::Rel(fx.ts, None), set(fx.row(None)));
@@ -987,13 +966,11 @@ fn operand_refusals() -> Vec<(&'static str, Build)> {
                 take: None,
                 after,
             };
-            let t = terms.add(present, set(fx.row(None)));
-            (t, Vec::new(), t)
+            alone(terms, present, set(fx.row(None)))
         }),
         ("a restriction of a set of other than a sum", |_, terms| {
             let e = terms.add(Kind::EmptySet, set(int()));
-            let t = terms.add(Kind::Restrict(e, vec![0]), set(int()));
-            (t, Vec::new(), t)
+            alone(terms, Kind::Restrict(e, vec![0]), set(int()))
         }),
         ("constructor 0 is not one of the node's type", |_, terms| {
             let sum = Ty::Sum {
@@ -1007,40 +984,41 @@ fn operand_refusals() -> Vec<(&'static str, Build)> {
                 ctor: 0,
                 fields: Vec::new(),
             };
-            let t = terms.add(ctor, sum);
-            (t, Vec::new(), t)
+            alone(terms, ctor, sum)
         }),
         ("`Eq` does not take `I64` and `Text`", |fx, terms| {
             let (a, b) = (one(terms), word(terms));
-            let t = terms.add(Kind::Prim(Prim::Eq, vec![a, b]), fx.bool());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Prim(Prim::Eq, vec![a, b]), fx.bool())
         }),
         ("`Micros` does not take `Text`", |_, terms| {
             let w = word(terms);
-            let t = terms.add(Kind::Prim(Prim::Micros, vec![w]), Ty::Base(Base::Duration));
-            (t, Vec::new(), t)
+            alone(
+                terms,
+                Kind::Prim(Prim::Micros, vec![w]),
+                Ty::Base(Base::Duration),
+            )
         }),
         (
             "`Rescale` is `Decimal 1`, not a subtype of `Decimal 2`",
             |_, terms| {
                 let d = terms.add(Kind::Const(Const::Int(5)), Ty::Base(Base::Decimal(0)));
                 let scale = one(terms);
-                let t = terms.add(
+                alone(
+                    terms,
                     Kind::Prim(Prim::Rescale, vec![d, scale]),
                     Ty::Base(Base::Decimal(2)),
-                );
-                (t, Vec::new(), t)
+                )
             },
         ),
         (
             "`Convert { checked: false }` takes no `I64` to `Decimal 2`",
             |_, terms| {
                 let x = one(terms);
-                let t = terms.add(
+                alone(
+                    terms,
                     Kind::Prim(Prim::Convert { checked: false }, vec![x]),
                     Ty::Base(Base::Decimal(2)),
-                );
-                (t, Vec::new(), t)
+                )
             },
         ),
     ]
@@ -1206,6 +1184,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         value_refusals(),
         deref_refusals(),
         kind_refusals(),
+        generator_refusals(),
         group_refusals(),
         shape_refusals(),
         write_refusals(),
@@ -1225,7 +1204,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(86, cases.len());
+    assert_eq!(89, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.
@@ -1475,11 +1454,7 @@ fn validate_accepts_a_grouping_at_a_wider_key_than_its_by() {
 fn validate_accepts_a_min_over_a_nonempty_source_at_its_body_type_or_an_option_of_it() {
     let fx = Fixture::new();
     let mut terms = Terms::default();
-    let option = Ty::Data {
-        def: fx.schema.prelude().option(),
-        args: vec![int()],
-        ctors: None,
-    };
+    let option = super::Build::data(fx.schema.prelude().option(), vec![int()]);
     let mut roots = Vec::new();
     for ty in [int(), option] {
         let x = terms.var("x", int());
@@ -1505,8 +1480,7 @@ fn validate_normal_refuses_each_term_the_normal_form_excludes() {
             let x = terms.var("x", int());
             let read = terms.add(Kind::Var(x), int());
             let ty = Ty::Fn(Box::new(int()), Box::new(int()));
-            let t = terms.add(Kind::Lam(x, read), ty);
-            (t, Vec::new(), t)
+            alone(terms, Kind::Lam(x, read), ty)
         }),
         ("an `App` remains", |_, terms| {
             let x = terms.var("x", int());
@@ -1514,8 +1488,7 @@ fn validate_normal_refuses_each_term_the_normal_form_excludes() {
             let ty = Ty::Fn(Box::new(int()), Box::new(int()));
             let lam = terms.add(Kind::Lam(x, read), ty);
             let c = one(terms);
-            let t = terms.add(Kind::App(lam, c), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::App(lam, c), int())
         }),
         ("a call of a schema function remains", |fx, terms| {
             let c = one(terms);
@@ -1525,13 +1498,11 @@ fn validate_normal_refuses_each_term_the_normal_form_excludes() {
                 args: vec![c],
                 site: Site(Span::default()),
             };
-            let t = terms.add(call, int());
-            (t, Vec::new(), t)
+            alone(terms, call, int())
         }),
         ("an `Only` remains", |_, terms| {
             let e = terms.add(Kind::EmptySet, set(int()));
-            let t = terms.add(Kind::Only(e), int());
-            (t, Vec::new(), t)
+            alone(terms, Kind::Only(e), int())
         }),
         (
             "the new value of a `Replace` is not a `Lam`",
@@ -1695,4 +1666,56 @@ fn a_rebuilt_transport_field_stays_a_transport() {
     });
     assert_ne!(s, field);
     assert!(terms.is_transport(s));
+}
+
+impl Terms {
+    /// Returns `depth` nested `if`s on `test` over `leaf`, each holding the one below as both
+    /// branches.
+    pub(crate) fn doubled(&mut self, test: Tm, leaf: Tm, depth: u32) -> Tm {
+        let ty = self.ty(leaf).clone();
+        (0..depth).fold(leaf, |t, _| self.add(Kind::If(test, t, t), ty.clone()))
+    }
+
+    /// Returns a variable that two binding sites among the terms reachable from `roots` bind,
+    /// with the terms that bind it.
+    pub(crate) fn rebound(&self, roots: impl IntoIterator<Item = Tm>) -> Option<(Var, Tm, Tm)> {
+        let mut seen = HashSet::new();
+        let mut bound = BTreeMap::new();
+        let mut stack: Vec<Tm> = roots.into_iter().collect();
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let k = self.kind(t);
+            if !matches!(k, Kind::Var(_)) {
+                let mut again = None;
+                k.with_vars(&mut |v| {
+                    if let Some(first) = bound.insert(v, t) {
+                        again = again.or(Some((v, first, t)));
+                    }
+                    v
+                });
+                if again.is_some() {
+                    return again;
+                }
+            }
+            stack.extend(k.children());
+        }
+        None
+    }
+
+    /// Returns the number of terms under `t`, `t` included, counting a shared term once per path
+    /// to it, or `None` past `limit`.
+    pub(crate) fn tree_size(&self, t: Tm, limit: usize) -> Option<usize> {
+        let mut n = 0;
+        let mut stack = vec![t];
+        while let Some(s) = stack.pop() {
+            n += 1;
+            if n > limit {
+                return None;
+            }
+            stack.extend(self.children(s));
+        }
+        Some(n)
+    }
 }

@@ -77,7 +77,7 @@ impl<'a> Build<'a> {
     }
 
     fn typed(&mut self, kind: Kind) -> Tm {
-        match self.computed(&kind) {
+        match Self::computed(self.schema, self.terms, &kind) {
             Ok(Some(ty)) => self.put(kind, ty),
             Ok(None) => panic!("{kind:?} takes its type as an argument"),
             Err(reason) => self.untypable(kind, reason),
@@ -97,21 +97,21 @@ impl<'a> Build<'a> {
     /// Preconditions:
     /// - The children of `kind` are terms of this arena.
     pub(crate) fn rebuilt(&mut self, kind: Kind, given: &Ty) -> Tm {
-        match self.computed(&kind) {
+        match Self::computed(self.schema, self.terms, &kind) {
             Ok(ty) => self.put(kind, ty.unwrap_or_else(|| given.clone())),
             Err(reason) => self.untypable(kind, reason),
         }
     }
 
-    /// Returns `kind` at `checked`, except that a `Var`, `Rel` or `Transition` takes the type its
-    /// children give, a `Case` drops the arms of constructors its scrutinee's type excludes, and a
+    /// Returns `kind` at `checked`, except that a `Var`, `Rel`, `Transition` or `Tag` takes the type
+    /// its children give, a `Case` drops the arms of constructors its scrutinee's type excludes, and a
     /// `Deref` admits only constructors its key's type names.
     ///
     /// Preconditions:
     /// - `checked` is the type of the node `kind` rebuilds.
     pub(crate) fn kept(&mut self, kind: Kind, checked: &Ty) -> Tm {
         match kind {
-            Kind::Var(_) | Kind::Rel(..) | Kind::Transition(..) => self.typed(kind),
+            kind if Self::retypes(&kind) => self.typed(kind),
             Kind::Case { scrutinee, arms } => self.kept_case(scrutinee, arms, checked.clone()),
             Kind::Deref {
                 key,
@@ -130,6 +130,14 @@ impl<'a> Build<'a> {
             }
             _ => self.put(kind, checked.clone()),
         }
+    }
+
+    /// Returns whether `kept` builds a node of `kind` at the type its children give.
+    pub(super) fn retypes(kind: &Kind) -> bool {
+        matches!(
+            kind,
+            Kind::Var(_) | Kind::Rel(..) | Kind::Transition(..) | Kind::Tag(_)
+        )
     }
 
     /// Returns a `Case` over `scrutinee` at `ty` holding the arms of the constructors its
@@ -199,21 +207,30 @@ impl<'a> Build<'a> {
     /// Returns the type `kind`'s children give it, or `None` when its typing rule leaves the
     /// type open.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    fn computed(&self, kind: &Kind) -> Result<Option<Ty>, String> {
-        let ty = |t: &Tm| self.terms.ty(*t);
-        let show = |t: &Ty| self.schema.show_ty(t);
+    pub(super) fn computed(
+        schema: &Schema,
+        terms: &Terms,
+        kind: &Kind,
+    ) -> Result<Option<Ty>, String> {
+        let ty = |t: &Tm| terms.ty(*t);
+        let show = |t: &Ty| schema.show_ty(t);
         let change = Some(Ty::Change);
         Ok(match kind {
-            Kind::Var(x) => Some(self.terms.var_info(*x).ty.clone()),
-            Kind::Field(e, l) => Some(self.field_ty(ty(e), l)?),
+            Kind::Var(x) => Some(terms.var_info(*x).ty.clone()),
+            Kind::Field(e, l) => Some(Self::field_ty(schema, ty(e), l)?),
             Kind::App(f, _) => match ty(f) {
                 Ty::Fn(_, result) => Some(result.as_ref().clone()),
-                other => return Err(format!("an application of `{}`", show(other))),
+                other => {
+                    return Err(format!(
+                        "the applied term is `{}`, not a function",
+                        show(other)
+                    ));
+                }
             },
             Kind::Call {
                 func, type_args, ..
-            } => Some(self.schema.function(*func).result.subst(type_args)),
-            Kind::Caller => Some(self.data(self.schema.principal, Vec::new())),
+            } => Some(schema.function(*func).result.subst(type_args)),
+            Kind::Caller => Some(Self::data(schema.principal, Vec::new())),
             Kind::KeyOf(r, _)
             | Kind::Fresh(Generator::Sequence | Generator::Uuidv7, r)
             | Kind::Placeholder {
@@ -233,8 +250,13 @@ impl<'a> Build<'a> {
                 Ty::Key {
                     rel: RelRef::Declared(r),
                     ..
-                } => Some(self.row(*r, admits.clone())),
-                other => return Err(format!("a dereference of `{}`", show(other))),
+                } => Some(Self::row(schema, *r, admits.clone())),
+                other => {
+                    return Err(format!(
+                        "the dereferenced term is `{}`, not a key of a declared relation",
+                        show(other)
+                    ));
+                }
             },
             Kind::Tag(e) => match ty(e) {
                 Ty::Data { def, args, .. } => Some(Ty::Tag(Box::new(Ty::Data {
@@ -242,35 +264,43 @@ impl<'a> Build<'a> {
                     args: args.clone(),
                     ctors: None,
                 }))),
-                other => return Err(format!("`tag` of `{}`", show(other))),
+                other => {
+                    return Err(format!(
+                        "the tagged term is `{}`, not of a declared sum",
+                        show(other)
+                    ));
+                }
             },
-            Kind::Try(e) => Some(self.data(
-                self.schema.prelude().result(),
+            Kind::Try(e) => Some(Self::data(
+                schema.prelude().result(),
                 vec![
                     ty(e).clone(),
-                    self.data(self.schema.prelude().fault(), Vec::new()),
+                    Self::data(schema.prelude().fault(), Vec::new()),
                 ],
             )),
             Kind::Rel(r, s) | Kind::Transition(_, r, s) => {
-                Some(Ty::Set(Box::new(self.row(*r, s.clone()))))
+                Some(Ty::Set(Box::new(Self::row(schema, *r, s.clone()))))
             }
             Kind::Restrict(e, s) => {
                 let Some(el) = elem(ty(e)) else {
-                    return Err(format!("a restriction of `{}`", show(ty(e))));
+                    return Err(format!(
+                        "the restricted term is `{}`, not a set",
+                        show(ty(e))
+                    ));
                 };
-                Some(Ty::Set(Box::new(restrict(self.schema, el, s.clone()))))
+                Some(Ty::Set(Box::new(restrict(schema, el, s.clone()))))
             }
             Kind::Agg {
                 op, source, body, ..
-            } => Some(self.aggregate(*op, ty(source), ty(body))),
+            } => Some(Self::aggregate(schema, *op, ty(source), ty(body))),
             Kind::IsEmpty(_) | Kind::Exists(_) => {
-                Some(self.data(self.schema.prelude().bool(), Vec::new()))
+                Some(Self::data(schema.prelude().bool(), Vec::new()))
             }
             Kind::Group { var, by, .. } => Some(Ty::Set(Box::new(Ty::Record(Fields::new([
                 ("key".into(), ty(by).clone()),
                 (
                     "rows".into(),
-                    Ty::NonEmpty(Box::new(self.terms.var_info(*var).ty.clone())),
+                    Ty::NonEmpty(Box::new(terms.var_info(*var).ty.clone())),
                 ),
             ]))))),
             Kind::Insert(..)
@@ -308,20 +338,20 @@ impl<'a> Build<'a> {
     }
 
     /// Returns the type of aggregate `op` over a source of type `source`, its body of type `body`.
-    fn aggregate(&self, op: Agg, source: &Ty, body: &Ty) -> Ty {
+    fn aggregate(schema: &Schema, op: Agg, source: &Ty, body: &Ty) -> Ty {
         let partial = |r: &Ty| match source {
             Ty::NonEmpty(_) => r.clone(),
-            _ => self.data(self.schema.prelude().option(), vec![r.clone()]),
+            _ => Self::data(schema.prelude().option(), vec![r.clone()]),
         };
         match op {
             Agg::Count => Ty::Base(Base::I64),
             Agg::Sum => body.clone(),
             Agg::Min | Agg::Max | Agg::Avg => partial(body),
-            Agg::User(a) => partial(&self.schema.aggregates[a as usize].result),
+            Agg::User(a) => partial(&schema.aggregates[a as usize].result),
         }
     }
 
-    fn data(&self, def: crate::types::TypeId, args: Vec<Ty>) -> Ty {
+    pub(super) fn data(def: crate::types::TypeId, args: Vec<Ty>) -> Ty {
         Ty::Data {
             def,
             args,
@@ -329,23 +359,23 @@ impl<'a> Build<'a> {
         }
     }
 
-    fn row(&self, rel: RelId, ctors: Option<CtorSet>) -> Ty {
-        match &self.schema.relation(rel).elem {
+    pub(super) fn row(schema: &Schema, rel: RelId, ctors: Option<CtorSet>) -> Ty {
+        match &schema.relation(rel).elem {
             Ty::Data { def, args, .. } => Ty::Data {
                 def: *def,
                 args: args.clone(),
-                ctors: ctors.and_then(|s| self.schema.normalize_ctors(*def, s)),
+                ctors: ctors.and_then(|s| schema.normalize_ctors(*def, s)),
             },
             t => t.clone(),
         }
     }
 
-    fn field_ty(&self, row: &Ty, l: &str) -> Result<Ty, String> {
-        let fs = held_fields(self.schema, row);
+    fn field_ty(schema: &Schema, row: &Ty, l: &str) -> Result<Ty, String> {
+        let fs = held_fields(schema, row);
         let Some((_, ft)) = fs.iter().find(|(n, _)| n == l) else {
             return Err(format!(
                 "`{}` has no field `{l}` every constructor holds",
-                self.schema.show_ty(row)
+                schema.show_ty(row)
             ));
         };
         Ok(match (ft, row) {
@@ -355,12 +385,10 @@ impl<'a> Build<'a> {
                     ctors: KeyCtors::All,
                 },
                 Ty::Data { def, ctors, .. },
-            ) if self.schema.relation(*r).elem_def == *def && self.schema.self_key(*r, l) => {
-                Ty::Key {
-                    rel: RelRef::Declared(*r),
-                    ctors: KeyCtors::of_row(ctors.clone()),
-                }
-            }
+            ) if schema.relation(*r).elem_def == *def && schema.self_key(*r, l) => Ty::Key {
+                rel: RelRef::Declared(*r),
+                ctors: KeyCtors::of_row(ctors.clone()),
+            },
             _ => ft.clone(),
         })
     }

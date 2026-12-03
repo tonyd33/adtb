@@ -389,20 +389,20 @@ impl<'a> Spelling<'a> {
             Reached::Object(space, id) => {
                 let key = self.key(*space, *id);
                 let word = match key.kind() {
-                    KeyKind::Type => "type",
-                    KeyKind::Ctor => "constructor",
-                    KeyKind::Relation => "relation",
-                    KeyKind::Field => "field",
-                    KeyKind::Set => "set",
-                    KeyKind::Function => "function",
-                    KeyKind::Constraint => "constraint",
-                    KeyKind::Computed => "computed field",
                     KeyKind::Key => "the key index of",
                     KeyKind::Unique => "a unique of",
                     KeyKind::Index | KeyKind::IntervalIndex => "an index of",
                     KeyKind::Implied => "an implied index of",
                     KeyKind::Generated => "the generated default of",
                     KeyKind::Default => "a default of",
+                    k @ (KeyKind::Type
+                    | KeyKind::Ctor
+                    | KeyKind::Relation
+                    | KeyKind::Field
+                    | KeyKind::Set
+                    | KeyKind::Function
+                    | KeyKind::Constraint
+                    | KeyKind::Computed) => word(k),
                 };
                 format!("{word} `{}`", self.qualified(key))
             }
