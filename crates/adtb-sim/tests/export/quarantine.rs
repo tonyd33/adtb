@@ -621,7 +621,7 @@ fn a_verify_checksum_finding_marks_what_holds_the_page() {
         let db = open_app(rt);
         let page = apple(&db);
         let found = api::printed(db.verify(None).unwrap());
-        let at = format!("where: \"page {}: Checksum\" }}", page.0);
+        let at = format!("where: \"page {} fails its checksum\" }}", page.0);
         assert_eq!(1, found.len(), "{found:?}");
         assert!(found[0].starts_with("Checksum {"), "{found:?}");
         assert!(found[0].ends_with(&at), "{found:?}");
@@ -1099,7 +1099,7 @@ fn an_io_failure_in_the_walk_marks_nothing() {
             })
             .unwrap();
         let found = api::printed(db.verify(None).unwrap());
-        let checksum = format!("where: \"page {}: Checksum\"", unheld.0);
+        let checksum = format!("where: \"page {} fails its checksum\"", unheld.0);
         assert!(found.iter().any(|r| r.contains(&checksum)), "{found:?}");
         assert!(marks(&db).is_empty(), "{:?}", marks(&db));
     });

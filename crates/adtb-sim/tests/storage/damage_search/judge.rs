@@ -45,8 +45,7 @@ pub(super) struct Verdicts {
     /// it, a read was refused or failed, verify named it, the backup or its proof failed, the
     /// dump failed or its copy refused a read.
     pub met: BTreeSet<Consumer>,
-    /// The damage verify's findings give the first fault's page, by name: `Stale`, `Settled`,
-    /// `Checksum`.
+    /// The place of each of verify's findings naming the first fault's page.
     pub named: Vec<String>,
     pub ending: Ending,
     /// The damage records and the durable marks the file's evidence held, for a case judged on
@@ -1296,14 +1295,7 @@ fn named(f: &Facts<'_>) -> Vec<String> {
         Some(Ok(rows)) => rows
             .iter()
             .filter(|(_, at)| names(at, pid))
-            .map(|(_, at)| {
-                let damage = at.split_once(": ").map_or("", |(_, d)| d);
-                damage
-                    .split([' ', '"'])
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
+            .map(|(_, at)| at.clone())
             .collect(),
         _ => Vec::new(),
     }

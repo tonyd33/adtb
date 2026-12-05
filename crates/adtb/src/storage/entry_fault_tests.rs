@@ -294,7 +294,7 @@ fn expected(entry: Entry, path: &str, at: u64, kind: Option<PageKind>) -> (Told,
 /// Returns what `entry` reports when it finishes past an unreadable `pid`, or past a read of no
 /// page.
 fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
-    let page = |pid: Pid| format!("\"page {}: Unreadable\"", pid.0);
+    let page = |pid: Pid| format!("\"page {} is unreadable\"", pid.0);
     match entry {
         Entry::Verify => Reported::Findings(pid.map(page).into_iter().collect()),
         Entry::Backup => Reported::Damaged(pid.into_iter().collect()),

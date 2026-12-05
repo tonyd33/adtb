@@ -13,7 +13,7 @@ use crate::heap::{
 use crate::key::{CtorId, Scalar, Tid, Value};
 use crate::mvcc::{Fate, Transactions, Xid};
 use crate::storage::{Damage, PageError, Pager, Pid, Shape, Undecoded, Walk};
-use crate::verify::{self, Finding, Inventory, Problem, Report, Sum};
+use crate::verify::{self, Finding, Inventory, Owner, Problem, Report, Sum};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
@@ -651,7 +651,7 @@ fn reached(case: &Case, via: Via) -> Shape {
         ),
         Expect::Frame(found) => (
             Shape::Frame,
-            Problem::Structure(format!("heap 10: {}", found(v.tuple.clone()))),
+            Problem::Structure(Owner::Heap(HeapNo(10)), found(v.tuple.clone())),
         ),
     };
     let finding = Finding {

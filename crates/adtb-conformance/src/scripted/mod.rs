@@ -219,15 +219,11 @@
 //! In each row of `probe holding verify` and of `command` that is a value of `sys::Finding`, each
 //! text field but `witness` has the numbers after these phrases, each phrase starting a word and
 //! the number whole, written by name: after `page ` and `Pid(`, the page as `probe damage` names
-//! it; after `heap ` and `directory page of `, the heap of that id, `heap RELATION CTOR`,
-//! `history RELATION CTOR` or `the catalog's rows`; after `large-value store ` and `store `, the
-//! store of that id, `the large-value store`; after `index `, the index of that id, `index
-//! RELATION CLAUSE` or `history index RELATION`; after `unreserved deleter `, `unreserved
-//! inserter `, `unreserved writer `, `running ` and `ids from `, the transaction id a `scribble`
-//! wrote, `the first id past the reservation`. `heap `, `large-value store `, `store ` and
-//! `index ` are replaced with the name, the others kept before it. ` of width N` and ` and tuples
-//! from N` are dropped. A number after `tree `, or after any other phrase here with no name of
-//! that kind, differs. Every other value is compared as it is.
+//! it; after `unreserved deleter `, `unreserved inserter `, `unreserved writer `, `running ` and
+//! `ids from `, the transaction id a `scribble` wrote, `the first id past the reservation`.
+//! `page ` is replaced with the name, the others kept before it. ` of width N` and ` and tuples
+//! from N` are dropped. A number after one of these phrases with no name differs. Every other
+//! value is compared as it is.
 //!
 //! An instant is compared by rank, not value: `tN` in a row or an expected error, outside a text
 //! literal, stands for the instant of rank N, in time order, among the distinct instants the run

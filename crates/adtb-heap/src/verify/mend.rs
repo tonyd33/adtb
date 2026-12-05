@@ -101,7 +101,7 @@ pub fn mend_store<R: Runtime>(
         let first = report
             .findings
             .iter()
-            .find(|f| matches!(f.problem, Problem::Damaged(_) | Problem::Structure(_)));
+            .find(|f| matches!(f.problem, Problem::Damaged(_) | Problem::Structure(..)));
         mended.stop(first.map_or_else(
             || "a structure could not be read whole".to_owned(),
             ToString::to_string,
@@ -122,7 +122,7 @@ pub fn mend_store<R: Runtime>(
                     .or_default()
                     .push((*slot, *versions));
             }
-            Problem::Unsettled(_) => match pager.read(f.pid) {
+            Problem::Unsettled(..) => match pager.read(f.pid) {
                 Ok(page) => unsettled.push(page.owner()),
                 Err(e) => mended.stop(e.to_string()),
             },

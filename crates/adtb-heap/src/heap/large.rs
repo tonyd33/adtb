@@ -988,18 +988,6 @@ impl LargeStore {
         self.space.held(pager)
     }
 
-    /// Returns what is wrong with the store's directory and pages, directory entries promising
-    /// too little included.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn verify<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<String>, PageError> {
-        let mut problems = self.check(pager)?;
-        problems.extend(self.unsettled(pager)?);
-        Ok(problems
-            .into_iter()
-            .map(|(pid, what)| format!("{pid:?} {what}"))
-            .collect())
-    }
-
     /// Returns each directory page with an entry that promises less than its child holds, with
     /// what it promises too little. A crash may leave them; [`LargeStore::settle_directory`]
     /// mends them.
@@ -1032,10 +1020,7 @@ impl LargeStore {
             let ours = Kinded::of(&copy)
                 .filter(|k| k.owner() == self.id() && k.position() as usize == position);
             let Some(kinded) = ours else {
-                problems.push((
-                    pid,
-                    format!("is not page {position} of store {}", self.id()),
-                ));
+                problems.push((pid, format!("is not page {position} of the store")));
                 continue;
             };
             let layout = kinded.check();

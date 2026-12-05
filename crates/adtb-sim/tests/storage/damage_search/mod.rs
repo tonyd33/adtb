@@ -1236,11 +1236,11 @@ fn pin_fails(plan: &case::Plan, &(fault, kind, _, _, row): &Pinned, at: usize) -
         .filter(|c| !v.met.contains(c))
         .collect();
     let named = match row.0 {
-        Class::Settled => "Settled",
-        Class::Damaged if fault == Fault::Flipped => "Checksum",
+        Class::Settled => "settled from the log",
+        Class::Damaged if fault == Fault::Flipped => "fails its checksum",
         _ => "",
     };
-    let misnamed = !named.is_empty() && v.named != [named];
+    let misnamed = !named.is_empty() && !matches!(&v.named[..], [at] if at.contains(named));
     (!v.rows.contains(&row) || !unmet.is_empty() || misnamed || !v.violations.is_empty()).then(
         || {
             format!(

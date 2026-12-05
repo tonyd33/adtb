@@ -620,7 +620,7 @@ fn real_damaged(name: &str, pick: fn(&Database) -> Pid) -> (Scratch, std::path::
 fn assert_findings(found: &[String], checksum: Option<Pid>) {
     match checksum {
         Some(page) => {
-            let place = format!("where: \"page {}: Checksum\" }}", page.0);
+            let place = format!("where: \"page {} fails its checksum\" }}", page.0);
             let named = |r: &&String| r.starts_with("Checksum {") && r.ends_with(&place);
             assert!(found.iter().any(|r| named(&r)), "{page:?}: {found:?}");
         }

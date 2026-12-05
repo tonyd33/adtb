@@ -1216,7 +1216,7 @@ impl Heap {
             };
             let copy = PageCopy::of(&pager.read(pid)?);
             let Some(kinded) = Kinded::of(&copy).filter(|k| k.owner() == self.id) else {
-                problems.push((pid, format!("is not a page of heap {}", self.id)));
+                problems.push((pid, "is not a page of the heap".to_owned()));
                 continue;
             };
             let layout = kinded.check();
@@ -1261,10 +1261,7 @@ impl Heap {
         for pid in marked {
             problems.push((
                 pid,
-                format!(
-                    "is marked all-visible but is not a page of heap {}",
-                    self.id
-                ),
+                "is marked all-visible but is not a page of the heap".to_owned(),
             ));
         }
         Ok(problems)

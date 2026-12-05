@@ -487,7 +487,7 @@ fn judged(case: Case, pair: (usize, usize), stopped: bool, r: &Ran) -> Vec<Strin
     let refusals = BTreeMap::from([(pid, damage)]);
     expect("the refusals", r.refusals == refusals, &r.refusals);
     let found = vec![format!(
-        "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {}: Checksum\" }}",
+        "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {} fails its checksum\" }}",
         pid.0
     )];
     if let Some(verified) = &r.verified {

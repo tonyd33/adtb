@@ -774,7 +774,7 @@ fn unsettled(pager: &Pager<SimRuntime>, inventory: &Inventory<'_, SimRuntime>) -
     crate::verify::verify(pager, inventory)
         .findings
         .iter()
-        .any(|f| matches!(f.problem, crate::verify::Problem::Unsettled(_)))
+        .any(|f| matches!(f.problem, crate::verify::Problem::Unsettled(..)))
 }
 
 #[test]

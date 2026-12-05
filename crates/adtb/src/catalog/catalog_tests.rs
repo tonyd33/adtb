@@ -8,8 +8,8 @@ use crate::catalog::transaction::Change;
 use crate::catalog::{Catalog, Error, KeptField, KeptRow, Snapshot, declared, oplog, rows};
 use crate::key::Value;
 use crate::mvcc::{CommitLog, Scope, Transactions, Xid};
-use crate::storage::{Damage, HEADER_LEN, Options, Pager, Pid, Quarantine};
-use crate::verify::{self, Finding, Problem, Report};
+use crate::storage::{self, Damage, HEADER_LEN, Options, Pager, Pid, Quarantine};
+use crate::verify::{self, Finding, Report};
 use crate::write::RebuildTurn;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -158,15 +158,15 @@ fn check_whole_but(
         .collect();
     assert_eq!(want, unapplied(&latest), "rows of migrations");
     let report = verify_catalog(pager, catalog, txns);
-    let want: Vec<Finding> = listed
-        .map(|pid| Finding {
+    let want: Vec<storage::Finding> = listed
+        .map(|pid| storage::Finding::Page {
             pid,
-            problem: Problem::Damaged(Damage::Checksum),
+            damage: Damage::Checksum,
         })
         .into_iter()
         .collect();
-    assert_eq!(want, report.findings, "{report:#?}");
-    assert!(report.log.is_empty() && report.complete, "{report:#?}");
+    assert_eq!(want, report.pager, "{report:#?}");
+    assert!(report.findings.is_empty() && report.complete, "{report:#?}");
     let commits: BTreeSet<u64> = report.commits.iter().copied().collect();
     assert_eq!(commits.len(), report.commits.len(), "{:?}", report.commits);
     assert_eq!(catalog.root(), pager.catalog_root());
@@ -926,7 +926,7 @@ fn every_structure_id_a_rewrite_takes_is_new_and_below_next_heap_and_owns_its_pa
             );
             let report = verify_catalog(&pager, &catalog, &txns);
             assert_eq!(Vec::<Finding>::new(), report.findings, "{text}");
-            assert!(report.log.is_empty() && report.complete, "{report:#?}");
+            assert!(report.pager.is_empty() && report.complete, "{report:#?}");
             seen.extend(now);
         }
     });

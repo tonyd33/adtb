@@ -8,7 +8,7 @@ use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Transactions, Writers};
 use crate::runtime::Threads;
 use crate::storage::{PageKind, Pager, Pid};
-use crate::verify::{self, Inventory, Problem, Report, Sum};
+use crate::verify::{self, Inventory, Owner, Problem, Report, Sum};
 use crate::{CallOptions, Database, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process;
@@ -145,8 +145,9 @@ fn a_tree_page_of_another_owner_breaks_the_tree_and_hides_no_leak() {
         let report = db.verify();
         assert!(!report.complete);
         assert!(
-            problems(&report).iter().any(|(p, f)| *p == leaf
-                && matches!(f, Problem::Structure(s) if s.starts_with("tree 0"))),
+            problems(&report)
+                .iter()
+                .any(|(p, f)| *p == leaf && matches!(f, Problem::Structure(Owner::Tree(_), _))),
             "{report:#?}"
         );
         assert!(report.leaked().is_empty());
@@ -161,7 +162,7 @@ fn a_check_without_the_log_reads_only_the_structures() {
             verify::verify_with(&db.pager, i, verify::Depth::STRUCTURE)
         });
         assert_eq!(vec![(lost, Problem::Leaked)], problems(&report));
-        assert!(report.commits.is_empty() && report.log.is_empty());
+        assert!(report.commits.is_empty() && report.pager.is_empty());
     });
 }
 
@@ -200,7 +201,7 @@ fn a_version_superseded_by_a_running_transaction_names_a_version_it_wrote() {
         let report = db.verify();
         let found = problems(&report);
         assert_eq!(1, found.len(), "{report:#?}");
-        assert!(matches!(&found[0], (pid, Problem::Structure(s))
+        assert!(matches!(&found[0], (pid, Problem::Structure(_, s))
             if *pid == Pid(at.page()) && s.contains("names no version of it")));
     });
 }

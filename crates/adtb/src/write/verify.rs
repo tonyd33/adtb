@@ -18,7 +18,7 @@ use crate::runtime::Runtime;
 #[cfg(any(test, feature = "testing"))]
 use crate::storage::policy::Holder;
 use crate::storage::{self, Damage, LogProblem, PageError, Pid};
-use crate::verify::{Finding, Problem};
+use crate::verify::{Finding, Owner, Problem};
 
 use super::schema::{Indexed, Rel};
 use super::{Database, Error, HoldWait, Txn, VacuumHold};
@@ -87,49 +87,9 @@ pub enum Found {
     },
 }
 
-/// Returns the class of `damage` by name, then in parentheses what the page holds.
-fn damage_text(damage: Damage) -> String {
-    match damage {
-        Damage::Checksum => "Checksum".to_owned(),
-        Damage::Unreadable => "Unreadable".to_owned(),
-        Damage::Stale { expected, found } => format!(
-            "Stale (holding LSN {} where the log expects {})",
-            found.0, expected.0
-        ),
-        Damage::LogUnproven { at } => format!("LogUnproven (the log damaged at LSN {})", at.0),
-        Damage::Settled { expected, found } => format!(
-            "Settled (its write at LSN {} lost, settled from LSN {})",
-            expected.0, found.0
-        ),
-        Damage::Shape(shape) => format!("Shape ({shape})"),
-    }
-}
-
-/// Returns the class of `problem` by name, with the page and LSN of an unlogged one.
-fn log_text(problem: LogProblem) -> String {
-    match problem {
-        LogProblem::Damaged => "Damaged".to_owned(),
-        LogProblem::Stale => "Stale".to_owned(),
-        LogProblem::Gap => "Gap".to_owned(),
-        LogProblem::Unreadable => "Unreadable".to_owned(),
-        LogProblem::Malformed => "Malformed".to_owned(),
-        LogProblem::Foreign => "Foreign".to_owned(),
-        LogProblem::Unlogged { pid, page } => {
-            format!("Unlogged {{ pid: Pid({}), page: Lsn({}) }}", pid.0, page.0)
-        }
-    }
-}
-
-/// Returns the structure finding of page `pid`, `what` naming its problem.
-fn structure(pid: Pid, what: &str) -> Found {
-    Found::Structure {
-        at: format!("page {}: {what}", pid.0),
-    }
-}
-
 impl Found {
     fn of_damage(pid: Pid, damage: Damage) -> Found {
-        let at = format!("page {}: {}", pid.0, damage_text(damage));
+        let at = PageError { pid, damage }.to_string();
         match damage {
             Damage::Checksum | Damage::Shape(_) => Found::Checksum {
                 at,
@@ -146,11 +106,9 @@ impl Found {
         match f {
             storage::Finding::Page { pid, damage } => Found::of_damage(pid, damage),
             storage::Finding::Orphan(pid) => Found::Structure {
-                at: format!("page {}: no record of the retained log wrote it", pid.0),
+                at: format!("page {} was written by no retained log record", pid.0),
             },
-            storage::Finding::Log(l) => Found::Structure {
-                at: format!("log at {}: {}", l.lsn.0, log_text(l.problem)),
-            },
+            storage::Finding::Log(l) => Found::Structure { at: l.to_string() },
             storage::Finding::Unlisted => Found::Structure {
                 at: "the database: the damage list is full".to_owned(),
             },
@@ -169,8 +127,8 @@ impl Found {
         Found::of_damage(e.pid, e.damage)
     }
 
-    /// Returns the finding of `f`, `None` for what a crash may leave on a sound file: an unsettled
-    /// directory entry or an overcounted head.
+    /// Returns the finding of `f`, each structure named by `name`, `None` for what a crash may
+    /// leave on a sound file: an unsettled directory entry or an overcounted head.
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(
@@ -178,15 +136,14 @@ impl Found {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn of_problem(f: &Finding) -> Option<Found> {
+    pub fn of_problem(f: &Finding, name: impl Fn(Owner) -> String) -> Option<Found> {
         match &f.problem {
             Problem::Damaged(d) => Some(Found::of_damage(f.pid, *d)),
-            Problem::Unsettled(_) | Problem::Overcounted { .. } => None,
-            Problem::Unlogged => Some(structure(f.pid, "Unlogged")),
-            Problem::Leaked => Some(structure(f.pid, "Leaked")),
-            Problem::Unallocated => Some(structure(f.pid, "Unallocated")),
-            Problem::Shared(a, b) => Some(structure(f.pid, &format!("Shared by {a} and {b}"))),
-            Problem::Structure(what) => Some(structure(f.pid, what)),
+            Problem::Unsettled(..) | Problem::Overcounted { .. } => None,
+            Problem::Leaked
+            | Problem::Unallocated
+            | Problem::Shared(..)
+            | Problem::Structure(..) => Some(Found::Structure { at: f.text(name) }),
         }
     }
 }
@@ -575,6 +532,44 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
+    /// Returns the name a client sees of the structure `owner`.
+    pub(crate) fn owner_name(&self, owner: Owner) -> String {
+        let retained = self.retained.as_deref();
+        let tree = |i: &Index| Owner::Tree(i.tree().owner());
+        for r in self.rels.values() {
+            for c in &r.ctors {
+                let named = format!("{}.{}", r.qualified, c.name);
+                if owner == Owner::Heap(self.bindings.heaps()[&c.heap].heap.id()) {
+                    return named;
+                }
+                let past = retained.and_then(|p| p.heaps.get(&c.heap));
+                if past.is_some_and(|p| owner == Owner::Heap(p.heap.id())) {
+                    return format!("the history of {named}");
+                }
+            }
+            for (id, ix) in &r.indexes {
+                if owner == tree(&self.bindings.indexes()[id].index) {
+                    return format!("{} {}", r.qualified, ix.clause);
+                }
+                if retained
+                    .and_then(|p| p.indexes.get(id))
+                    .is_some_and(|i| owner == tree(i))
+                {
+                    return format!("the history key index of {}", r.qualified);
+                }
+            }
+        }
+        match owner {
+            Owner::Heap(id) if self.structures.rows().is_some_and(|h| h.id() == id) => {
+                "the catalog's rows".to_owned()
+            }
+            Owner::CommitLog => "the commit log".to_owned(),
+            Owner::LargeStore(_) => "the large-value store".to_owned(),
+            Owner::Caller => "the catalog's root or counters page".to_owned(),
+            Owner::Heap(_) | Owner::Tree(_) => format!("{owner}, of no relation"),
+        }
+    }
+
     fn ctor_id(&self, r: &Rel, c: u32) -> u64 {
         let def = self.schema.relation(r.id).elem_def;
         let ctor = self.schema.ty(def).ctor_at(c);
@@ -588,14 +583,6 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn heap_named(&self, relation: &str, ctor: &str) -> Option<HeapId> {
         let r = self.rels.values().find(|r| r.qualified == relation)?;
         Some(r.ctors.iter().find(|c| c.name == ctor)?.heap)
-    }
-
-    /// Returns the clause of each index of relation `relation`, by qualified name, as the schema
-    /// writes it.
-    pub(crate) fn index_clauses(&self, relation: &str) -> Vec<String> {
-        let r = self.rels.values().find(|r| r.qualified == relation);
-        let indexes = r.into_iter().flat_map(|r| &r.indexes);
-        indexes.map(|(_, ix)| ix.clause.clone()).collect()
     }
 
     /// Returns relation `relation`, by qualified name.
@@ -699,15 +686,21 @@ mod tests {
     use super::*;
 
     fn found(problem: Problem) -> Option<Found> {
-        Found::of_problem(&Finding {
-            pid: Pid(9),
-            problem,
-        })
+        Found::of_problem(
+            &Finding {
+                pid: Pid(9),
+                problem,
+            },
+            |o| o.to_string(),
+        )
     }
 
     #[test]
     fn what_a_crash_may_leave_is_no_finding() {
-        assert_eq!(None, found(Problem::Unsettled("a directory".into())));
+        assert_eq!(
+            None,
+            found(Problem::Unsettled(Owner::Caller, "a directory".into()))
+        );
         let over = Problem::Overcounted {
             slot: 1,
             count: 2,
@@ -719,11 +712,10 @@ mod tests {
     #[test]
     fn every_other_problem_is_a_finding() {
         for problem in [
-            Problem::Unlogged,
             Problem::Leaked,
             Problem::Unallocated,
-            Problem::Shared("a".into(), "b".into()),
-            Problem::Structure("a".into()),
+            Problem::Shared(Owner::Caller, Owner::CommitLog),
+            Problem::Structure(Owner::Caller, "a".into()),
         ] {
             assert!(
                 matches!(found(problem.clone()), Some(Found::Structure { .. })),

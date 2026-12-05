@@ -146,7 +146,7 @@ fn lost_write_in(mut sim: Sim) -> (Sim, Vec<Xid>, Vec<(String, String)>) {
         db.close().unwrap();
     });
     let settled = format!(
-        "\"page {}: Settled (its write at LSN {} lost, settled from LSN {})\"",
+        "\"page {} lost its write at LSN {} and was settled from the log at LSN {}\"",
         page.0, expected.0, found.0
     );
     let want = [("StalePage", settled.as_str())];
@@ -197,7 +197,7 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
         let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
         assert_eq!(vec![Status::Committed; bo.len()], statuses(&db, &bo));
         let rows = findings(api::sorted(db.verify(None).unwrap()));
-        let of_page = format!("\"page {}: ", page.0);
+        let of_page = format!("\"page {} ", page.0);
         let rows: Vec<_> = rows
             .into_iter()
             .filter(|(_, a)| a.starts_with(&of_page))
@@ -206,7 +206,7 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
             panic!("the open settles page {page:?} as {damage:?}");
         };
         let text = format!(
-            "Settled (its write at LSN {} lost, settled from LSN {})",
+            "lost its write at LSN {} and was settled from the log at LSN {}",
             expected.0, found.0
         );
         let want = ("StalePage".to_owned(), format!("{of_page}{text}\""));
@@ -272,13 +272,13 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
             damage: stale,
         };
         assert_eq!(vec![finding], t.check_page(page));
-        let of_page = format!("\"page {}: ", page.0);
+        let of_page = format!("\"page {} ", page.0);
         let rows: Vec<_> = findings(api::sorted(db.verify(None).unwrap()))
             .into_iter()
             .filter(|(_, a)| a.starts_with(&of_page))
             .collect();
         let text = format!(
-            "Stale (holding LSN {} where the log expects {})",
+            "is stale: it holds LSN {}, not the {} the log expects",
             found.0, expected.0
         );
         let row = ("StalePage".to_owned(), format!("{of_page}{text}\""));
@@ -764,12 +764,12 @@ fn each_lost_write_refused(
         let (expected, found) = (lsn(&after, page).0, lsn(&before, page).0);
         let stale = if settled {
             format!(
-                "\"page {}: Settled (its write at LSN {expected} lost, settled from LSN {found})\"",
+                "\"page {} lost its write at LSN {expected} and was settled from the log at LSN {found}\"",
                 page.0
             )
         } else {
             format!(
-                "\"page {}: Stale (holding LSN {found} where the log expects {expected})\"",
+                "\"page {} is stale: it holds LSN {found}, not the {expected} the log expects\"",
                 page.0
             )
         };

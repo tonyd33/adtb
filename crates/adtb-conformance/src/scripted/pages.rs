@@ -4,10 +4,9 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::key::Tid;
-use adtb::testing::{Edit, Flags, Header, Laid, Object, PageKind, Pid, Plant, Slot, Testing, Xid};
+use adtb::testing::{Edit, Flags, Header, Laid, PageKind, Pid, Plant, Slot, Testing, Xid};
 use adtb::{Database, Value};
 use adtb_lang::ids::{engine_field, engine_rel};
-use adtb_lang::schema::ValueDef;
 use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Ty, TypeId};
 use adtb_sim::SimRuntime;
@@ -150,25 +149,15 @@ pub(super) struct Names {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Page,
-    Heap,
-    Store,
-    Index,
-    Tree,
     Xid,
     Width,
 }
 
 /// Each phrase of the engine's finding text a number follows, what the number identifies, and
 /// whether the phrase stays before the number's name.
-const SAID: [(&str, Kind, bool); 15] = [
+const SAID: [(&str, Kind, bool); 9] = [
     ("page ", Kind::Page, false),
     ("Pid(", Kind::Page, true),
-    ("heap ", Kind::Heap, false),
-    ("directory page of ", Kind::Heap, true),
-    ("large-value store ", Kind::Store, false),
-    ("store ", Kind::Store, false),
-    ("index ", Kind::Index, false),
-    ("tree ", Kind::Tree, false),
     ("unreserved deleter ", Kind::Xid, true),
     ("unreserved inserter ", Kind::Xid, true),
     ("unreserved writer ", Kind::Xid, true),
@@ -197,7 +186,6 @@ impl Names {
             names: self,
             db,
             findings: OnceCell::new(),
-            owners: OnceCell::new(),
         }
     }
 }
@@ -208,12 +196,7 @@ pub(super) struct Seen<'s> {
     db: &'s Database<SimRuntime>,
     /// The type of the rows of `sys::verify_findings`.
     findings: OnceCell<Result<TypeId, String>>,
-    /// The names of the heap, store and index ids, read once a text names one.
-    owners: OnceCell<Result<Owners, String>>,
 }
-
-/// The name of each heap, store and index id, by what kind of structure the id is written as.
-type Owners = BTreeMap<(Kind, u64), String>;
 
 impl Seen<'_> {
     /// Returns `value` of type `ty` and form `form`, when `ty` is the type of the rows of
@@ -265,9 +248,6 @@ impl Seen<'_> {
                 Kind::Page => out.push_str(&self.names.role(Pid(n))),
                 Kind::Xid => out.push_str(self.names.xids.get(&Xid(n)).ok_or_else(unnamed)?),
                 Kind::Width => {}
-                Kind::Heap | Kind::Store | Kind::Index | Kind::Tree => {
-                    out.push_str(self.owners()?.get(&(kind, n)).ok_or_else(unnamed)?);
-                }
             }
             rest = &rest[at + phrase.len() + digits..];
         }
@@ -287,79 +267,6 @@ impl Seen<'_> {
             .as_ref()
             .map_err(Clone::clone)
     }
-
-    fn owners(&self) -> Result<&Owners, String> {
-        let read = || owners(self.db);
-        self.owners.get_or_init(read).as_ref().map_err(Clone::clone)
-    }
-}
-
-/// Returns the name of each heap, history heap, large-value store, index and history key index
-/// of `db` by what it holds, by its kind and id.
-fn owners(db: &Database<SimRuntime>) -> Result<Owners, String> {
-    let t = db.testing();
-    let schema = db.schema();
-    let mut owners = BTreeMap::new();
-    let mut own = |kind: Kind, object: Object, name: String| {
-        let owner = t
-            .owner(object)
-            .map_err(|e| format!("the owner of `{name}` is not read: {e:?}"))?;
-        match owners.insert((kind, u64::from(owner)), name.clone()) {
-            Some(other) if other != name => Err(format!("`{other}` and `{name}` share an id")),
-            _ => Ok(()),
-        }
-    };
-    for m in &schema.modules {
-        for (name, value) in &m.values {
-            let &ValueDef::Relation(r) = value else {
-                continue;
-            };
-            let relation = format!("{}::{name}", m.name);
-            for c in schema.ty(schema.relation(r).elem_def).ctors() {
-                let ctor = c.name.clone();
-                let Some(heap) = t.heap(&relation, &ctor) else {
-                    continue;
-                };
-                if let Some(history) = t.history(&relation, &ctor) {
-                    let named = Page::History {
-                        relation: relation.clone(),
-                        ctor: ctor.clone(),
-                    };
-                    own(Kind::Heap, history, named.to_string())?;
-                }
-                if let Some(large) = t.large(&relation, &ctor) {
-                    own(Kind::Store, large, "the large-value store".to_owned())?;
-                }
-                let named = Page::Heap {
-                    relation: relation.clone(),
-                    ctor,
-                };
-                own(Kind::Heap, heap, named.to_string())?;
-            }
-            for clause in t.index_clauses(&relation) {
-                let Some(index) = t.index(&relation, &clause) else {
-                    continue;
-                };
-                let named = Page::Index {
-                    relation: relation.clone(),
-                    clause,
-                };
-                own(Kind::Index, index, named.to_string())?;
-            }
-            if let Some(index) = t.history_index(&relation) {
-                let named = Page::HistoryIndex {
-                    relation: relation.clone(),
-                };
-                own(Kind::Index, index, named.to_string())?;
-            }
-        }
-    }
-    own(
-        Kind::Heap,
-        Object::CatalogRows,
-        "the catalog's rows".to_owned(),
-    )?;
-    Ok(owners)
 }
 
 /// Returns where the first phrase of [`SAID`] that starts a word and is followed by a whole

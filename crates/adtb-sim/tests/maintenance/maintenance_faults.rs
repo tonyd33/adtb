@@ -1416,8 +1416,8 @@ fn rot_bounded<T: Send + 'static>(
 /// Returns why the answer of a run with `rot` on data page `at` fails to name the damage.
 fn unnamed_damage(at: usize, rot: Rot, seen: &Seen) -> Option<String> {
     let name = match rot {
-        Rot::Flip => format!("where: \"page {at}: Checksum\""),
-        Rot::Zeroed | Rot::Torn => format!("where: \"page {at}: "),
+        Rot::Flip => format!("where: \"page {at} fails its checksum\""),
+        Rot::Zeroed | Rot::Torn => format!("where: \"page {at} "),
     };
     let named = seen.findings.iter().any(|f| f.contains(&name));
     (seen.opened && !named).then(|| format!("verify names no damage: {:?}", seen.findings))
@@ -2236,7 +2236,7 @@ fn relation_of(object: &RotObject) -> &str {
 
 /// Returns whether a finding of `db` names page `at`.
 fn names_page<R: Runtime>(db: &Database<R>, at: usize) -> Result<bool, String> {
-    let named = format!("where: \"page {at}: ");
+    let named = format!("where: \"page {at} ");
     Ok(match rot_read(db, FINDINGS)? {
         Ok(rows) => rows.iter().any(|r| r.contains(&named)),
         Err(_) => db.testing().held_findings() > 0,
@@ -2255,8 +2255,8 @@ fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at:
         return Err(format!("marks {:?}", marks(db)));
     }
     let named = match rot {
-        Rot::Flip => format!("where: \"page {at}: Checksum\""),
-        Rot::Zeroed | Rot::Torn => format!("where: \"page {at}: "),
+        Rot::Flip => format!("where: \"page {at} fails its checksum\""),
+        Rot::Zeroed | Rot::Torn => format!("where: \"page {at} "),
     };
     match rot_read(db, FINDINGS)? {
         Ok(rows) if rows.len() == 1 && rows[0].contains(&named) => {}
@@ -2415,7 +2415,7 @@ fn all_exact<R: Runtime>(db: &Database<R>, objects: &[RotObject]) -> Result<(), 
 /// Fail unless nothing is marked and the only finding, if `unread`, names page `at` unreadable.
 fn unread_filed<R: Runtime>(db: &Database<R>, at: usize, unread: bool) -> Result<(), String> {
     let rows = rot_read(db, FINDINGS)?.map_err(|what| format!("findings refused {what}"))?;
-    let named = format!("where: \"page {at}: Unreadable\"");
+    let named = format!("where: \"page {at} is unreadable\"");
     if !marks(db).is_empty()
         || rows.len() != usize::from(unread)
         || !rows.iter().all(|r| r.contains(&named))

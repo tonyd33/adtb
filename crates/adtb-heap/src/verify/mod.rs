@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 use crate::btree::{self, BTree, Index};
-use crate::heap::{Flags, Heap, LargeStore, Link, successor};
+use crate::heap::{Flags, Heap, HeapNo, LargeStore, Link, successor};
 use crate::key::{CtorId, Tid, listed};
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::{self, Damage, LogFinding, PageError, PageKind, Pager, Pid};
+use crate::storage::{self, Damage, PageError, PageKind, Pager, Pid};
 
 pub use mend::{Mended, finish_splits, lower_overcounted, mend_store};
 
@@ -50,21 +50,43 @@ impl<R: Runtime> Default for Inventory<'_, R> {
     }
 }
 
+/// The structure a page belongs to, by the owner its pages carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owner {
+    CommitLog,
+    Heap(HeapNo),
+    LargeStore(u32),
+    /// A B-link tree, an index's or one outside any index.
+    Tree(u32),
+    /// The pages the caller lists outside every structure.
+    Caller,
+}
+
+impl std::fmt::Display for Owner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Owner::CommitLog => f.write_str("commit log"),
+            Owner::Heap(id) => write!(f, "heap {id}"),
+            Owner::LargeStore(id) => write!(f, "large-value store {id}"),
+            Owner::Tree(id) => write!(f, "tree {id}"),
+            Owner::Caller => f.write_str("the caller"),
+        }
+    }
+}
+
 /// What is wrong with one page.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
     /// The pager refuses the page.
     Damaged(Damage),
-    /// A valid page that no record of a log retained from its start wrote.
-    Unlogged,
     /// Allocated, and no structure refers to it.
     Leaked,
     /// A structure refers to it, and it is free.
     Unallocated,
-    /// Two structures refer to it, the two named.
-    Shared(String, String),
-    /// A structure's own check refuses it.
-    Structure(String),
+    /// Two structures refer to it.
+    Shared(Owner, Owner),
+    /// The check of the structure owning it refuses it.
+    Structure(Owner, String),
     /// The head of an out-of-line value in `slot` counts `count` versions and only `versions`
     /// point at it.
     Overcounted {
@@ -74,22 +96,23 @@ pub enum Problem {
     },
     /// A directory page of a heap or a large-value store has an entry that promises less than
     /// its child holds, as a crash during a change below it may leave.
-    Unsettled(String),
+    Unsettled(Owner, String),
 }
 
 impl Problem {
     /// Returns whether [`mend_store`] mends the problem.
     #[cfg(any(test, feature = "testing"))]
     pub fn mended(&self) -> bool {
-        matches!(self, Problem::Overcounted { .. } | Problem::Unsettled(_))
+        matches!(self, Problem::Overcounted { .. } | Problem::Unsettled(..))
     }
 }
 
 /// How much [`verify_with`] checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Depth {
-    /// Check every page and the whole retained log as the pager does. Without it, only the pages
-    /// the structures read are verified, as every read verifies them.
+    /// Check every page and the whole retained log as the pager does, its findings kept as the
+    /// pager gives them. Without it, only the pages the structures read are verified, as every
+    /// read verifies them.
     pub log: bool,
     /// Check every index's own structure, and with `contents` its entries against the heaps.
     /// Without it, the indexes are read only for the pages they own.
@@ -132,26 +155,35 @@ pub struct Finding {
     pub problem: Problem,
 }
 
-impl std::fmt::Display for Finding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Finding {
+    /// Returns the finding as a person reads it, each structure written as `name` writes it.
+    pub fn text(&self, name: impl Fn(Owner) -> String) -> String {
         let page = self.pid.0;
         match &self.problem {
-            Problem::Damaged(damage) => write!(f, "page {page} {damage}"),
-            Problem::Unlogged => write!(f, "page {page} was written by no retained log record"),
-            Problem::Leaked => write!(f, "page {page} is allocated and nothing refers to it"),
-            Problem::Unallocated => write!(f, "page {page} is free and a structure refers to it"),
-            Problem::Shared(a, b) => write!(f, "page {page} is held by both {a} and {b}"),
-            Problem::Structure(what) => write!(f, "page {page}: {what}"),
+            Problem::Damaged(damage) => format!("page {page} {damage}"),
+            Problem::Leaked => format!("page {page} is allocated and nothing refers to it"),
+            Problem::Unallocated => format!("page {page} is free and a structure refers to it"),
+            Problem::Shared(a, b) => {
+                format!("page {page} is held by both {} and {}", name(*a), name(*b))
+            }
+            Problem::Structure(owner, what) => format!("page {page} of {}: {what}", name(*owner)),
             Problem::Overcounted {
                 slot,
                 count,
                 versions,
-            } => write!(
-                f,
+            } => format!(
                 "page {page} slot {slot} counts {count} versions and {versions} point at it"
             ),
-            Problem::Unsettled(what) => write!(f, "page {page} is unsettled: {what}"),
+            Problem::Unsettled(owner, what) => {
+                format!("page {page} is unsettled: {}: {what}", name(*owner))
+            }
         }
+    }
+}
+
+impl std::fmt::Display for Finding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text(|o| o.to_string()))
     }
 }
 
@@ -160,7 +192,8 @@ impl std::fmt::Display for Finding {
 pub struct Report {
     /// Each problem found, by page.
     pub findings: Vec<Finding>,
-    pub log: Vec<LogFinding>,
+    /// What the pager's own check of every page and the retained log found.
+    pub pager: Vec<storage::Finding>,
     /// The transaction of every commit record in the retained log, in log order.
     pub commits: Vec<u64>,
     /// Every structure was read whole. Pages are found leaked only then.
@@ -171,7 +204,7 @@ impl Report {
     /// Returns whether nothing is wrong.
     #[cfg(any(test, feature = "testing"))]
     pub fn is_clean(&self) -> bool {
-        self.findings.is_empty() && self.log.is_empty()
+        self.findings.is_empty() && self.pager.is_empty()
     }
 
     /// Returns the pages found leaked.
@@ -196,7 +229,7 @@ impl Report {
 struct Walk<'p, R: Runtime> {
     pager: &'p Pager<R>,
     findings: Vec<Finding>,
-    owners: BTreeMap<Pid, String>,
+    owners: BTreeMap<Pid, Owner>,
     complete: bool,
     depth: Depth,
 }
@@ -212,13 +245,13 @@ impl<'p, R: Runtime> Walk<'p, R> {
         }
     }
 
-    fn report(self, log: Vec<LogFinding>, commits: Vec<u64>) -> Report {
+    fn report(self, pager: Vec<storage::Finding>, commits: Vec<u64>) -> Report {
         let mut findings = self.findings;
         findings.sort();
         findings.dedup();
         Report {
             findings,
-            log,
+            pager,
             commits,
             complete: self.complete,
         }
@@ -228,8 +261,8 @@ impl<'p, R: Runtime> Walk<'p, R> {
         self.findings.push(Finding { pid, problem });
     }
 
-    fn structure(&mut self, pid: Pid, what: impl Into<String>) {
-        self.found(pid, Problem::Structure(what.into()));
+    fn structure(&mut self, pid: Pid, owner: Owner, what: impl Into<String>) {
+        self.found(pid, Problem::Structure(owner, what.into()));
     }
 
     fn damaged(&mut self, e: PageError) {
@@ -237,10 +270,10 @@ impl<'p, R: Runtime> Walk<'p, R> {
         self.complete = false;
     }
 
-    fn own(&mut self, name: &str, pages: impl IntoIterator<Item = Pid>) {
+    fn own(&mut self, owner: Owner, pages: impl IntoIterator<Item = Pid>) {
         for pid in pages {
-            if let Some(other) = self.owners.insert(pid, name.to_owned()) {
-                self.found(pid, Problem::Shared(other, name.to_owned()));
+            if let Some(other) = self.owners.insert(pid, owner) {
+                self.found(pid, Problem::Shared(other, owner));
             }
             if !self.depth.contents
                 && let Err(e) = self.pager.read(pid)
@@ -250,9 +283,9 @@ impl<'p, R: Runtime> Walk<'p, R> {
         }
     }
 
-    fn owned(&mut self, name: &str, pages: Result<Vec<Pid>, PageError>) {
+    fn owned(&mut self, owner: Owner, pages: Result<Vec<Pid>, PageError>) {
         match pages {
-            Ok(pages) => self.own(name, pages),
+            Ok(pages) => self.own(owner, pages),
             Err(e) => self.damaged(e),
         }
     }
@@ -272,14 +305,15 @@ impl<'p, R: Runtime> Walk<'p, R> {
         }
     }
 
-    fn tree_error(&mut self, name: &str, root: Pid, e: btree::Error) {
+    fn tree_error(&mut self, tree: BTree, e: btree::Error) {
+        let owner = Owner::Tree(tree.owner());
         match e {
             btree::Error::Page(e) => self.damaged(e),
             btree::Error::Malformed(pid) => {
                 self.complete = false;
-                self.structure(pid, format!("{name}: breaks the tree's structure"));
+                self.structure(pid, owner, "breaks the tree's structure");
             }
-            e => self.structure(root, format!("{name}: {e}")),
+            e => self.structure(tree.root(), owner, e.to_string()),
         }
     }
 
@@ -288,7 +322,8 @@ impl<'p, R: Runtime> Walk<'p, R> {
             let from = n * clog.ids_per_page();
             self.structure(
                 clog.root(),
-                format!("commit log: no status page holds ids from {from}"),
+                Owner::CommitLog,
+                format!("no status page holds ids from {from}"),
             );
         }
         let pages = clog.pages();
@@ -296,38 +331,37 @@ impl<'p, R: Runtime> Walk<'p, R> {
             let kind = self.pager.read(pid).map(|page| storage::kind(&page));
             match kind {
                 Ok(k) if k == PageKind::CommitLog as u16 => {}
-                Ok(_) => self.structure(pid, "commit log: is not a commit log page"),
+                Ok(_) => self.structure(pid, Owner::CommitLog, "is not a commit log page"),
                 Err(e) => self.damaged(e),
             }
         }
-        self.own("commit log", pages);
+        self.own(Owner::CommitLog, pages);
     }
 
-    fn tree(&mut self, name: &str, tree: BTree) {
+    fn tree(&mut self, tree: BTree) {
         if self.depth.indexes
             && let Err(e) = tree.verify(self.pager)
         {
-            self.tree_error(name, tree.root(), e);
+            self.tree_error(tree, e);
         }
         match tree.pages(self.pager) {
-            Ok(pages) => self.own(name, pages),
-            Err(e) => self.tree_error(name, tree.root(), e),
+            Ok(pages) => self.own(Owner::Tree(tree.owner()), pages),
+            Err(e) => self.tree_error(tree, e),
         }
     }
 
     fn heap(&mut self, heap: &Heap) {
-        let name = format!("heap {}", heap.id());
+        let owner = Owner::Heap(heap.id());
         let contents = self.depth.contents;
-        let named = |what| format!("{name}: {what}");
         self.listed(heap.check(self.pager), |what| {
-            Problem::Structure(named(what))
+            Problem::Structure(owner, what)
         });
         if contents {
             self.listed(heap.unsettled(self.pager), |what| {
-                Problem::Unsettled(named(what))
+                Problem::Unsettled(owner, what)
             });
         }
-        self.owned(&name, heap.owned_pages(self.pager));
+        self.owned(owner, heap.owned_pages(self.pager));
         match heap.pages(self.pager) {
             Ok(pages) => {
                 for pid in pages.into_iter().filter(|_| contents) {
@@ -345,7 +379,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
     /// deleter is running names a version that deleter wrote, in the heap of `sum` its chain
     /// places it in.
     fn chains(&mut self, heap: &Heap, sum: &[&Heap], txns: &Transactions<R>) {
-        let name = format!("heap {}", heap.id());
+        let owner = Owner::Heap(heap.id());
         let versions = match heap.headers(self.pager) {
             Ok(v) => v,
             Err(e) => return self.damaged(e),
@@ -364,7 +398,8 @@ impl<'p, R: Runtime> Walk<'p, R> {
                 unreserved = true;
                 self.structure(
                     pid,
-                    format!("{name}: slot {} names unreserved {role} {}", t.slot(), x.0),
+                    owner,
+                    format!("slot {} names unreserved {role} {}", t.slot(), x.0),
                 );
             }
             if unreserved || h.next.is_none() {
@@ -376,10 +411,8 @@ impl<'p, R: Runtime> Walk<'p, R> {
             if !h.writers.may_name_successor() {
                 self.structure(
                     pid,
-                    format!(
-                        "{name}: slot {} names a successor and has no deleter",
-                        t.slot()
-                    ),
+                    owner,
+                    format!("slot {} names a successor and has no deleter", t.slot()),
                 );
                 continue;
             }
@@ -401,8 +434,9 @@ impl<'p, R: Runtime> Walk<'p, R> {
             if !found {
                 self.structure(
                     pid,
+                    owner,
                     format!(
-                        "{name}: slot {} is superseded by running {} and names no version of it",
+                        "slot {} is superseded by running {} and names no version of it",
                         t.slot(),
                         deleter.0
                     ),
@@ -412,24 +446,23 @@ impl<'p, R: Runtime> Walk<'p, R> {
     }
 
     fn large(&mut self, large: LargeStore, heaps: &[&Heap]) {
-        let name = format!("large-value store {}", large.id());
+        let owner = Owner::LargeStore(large.id());
         if self.depth.contents {
-            self.counts(large, heaps, &name);
+            self.counts(large, heaps, owner);
         }
-        let named = |what| format!("{name}: {what}");
         self.listed(large.check(self.pager), |what| {
-            Problem::Structure(named(what))
+            Problem::Structure(owner, what)
         });
         if self.depth.contents {
             self.listed(large.unsettled(self.pager), |what| {
-                Problem::Unsettled(named(what))
+                Problem::Unsettled(owner, what)
             });
         }
-        self.owned(&name, large.owned_pages(self.pager));
+        self.owned(owner, large.owned_pages(self.pager));
     }
 
     /// Check the count of each value of `large` against the versions of `heaps` pointing at it.
-    fn counts(&mut self, large: LargeStore, heaps: &[&Heap], name: &str) {
+    fn counts(&mut self, large: LargeStore, heaps: &[&Heap], owner: Owner) {
         let mut versions = Some(BTreeMap::<Tid, u32>::new());
         for heap in heaps {
             match heap.out_of_line(self.pager) {
@@ -455,7 +488,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
             Ok(None) => {}
             Ok(Some(found)) => {
                 for (pid, what) in found.problems {
-                    self.structure(pid, format!("{name}: {what}"));
+                    self.structure(pid, owner, what);
                 }
                 for (t, count, refs) in found.overcounted {
                     self.found(
@@ -474,7 +507,6 @@ impl<'p, R: Runtime> Walk<'p, R> {
 
     /// Check that every chunk of `large` names a writer the commit log reserves.
     fn chunk_writers(&mut self, large: LargeStore, txns: &Transactions<R>) {
-        let name = format!("large-value store {}", large.id());
         let chunks = match large.writers(self.pager) {
             Ok(chunks) => chunks,
             Err(e) => return self.damaged(e),
@@ -483,7 +515,8 @@ impl<'p, R: Runtime> Walk<'p, R> {
             if !txns.commit_log().reserves(x) {
                 self.structure(
                     Pid(t.page()),
-                    format!("{name}: chunk {} names unreserved writer {}", t.slot(), x.0),
+                    Owner::LargeStore(large.id()),
+                    format!("chunk {} names unreserved writer {}", t.slot(), x.0),
                 );
             }
         }
@@ -498,19 +531,18 @@ impl<'p, R: Runtime> Walk<'p, R> {
         let heaps: BTreeMap<CtorId, &Heap> = sum.heaps.iter().map(|(c, h)| (*c, *h)).collect();
         for index in &sum.indexes {
             let tree = index.tree();
-            let name = format!("index {}", tree.owner());
-            self.tree(&name, tree);
+            self.tree(tree);
             if !self.depth.indexes || !self.depth.contents {
                 continue;
             }
             match entries(self.pager, &heaps, index, &broken) {
                 Ok(problems) => {
                     for (pid, what) in problems {
-                        self.structure(pid, format!("{name}: {what}"));
+                        self.structure(pid, Owner::Tree(tree.owner()), what);
                     }
                 }
                 Err(Error::Page(e)) => self.damaged(e),
-                Err(Error::Index(e)) => self.tree_error(&name, tree.root(), e),
+                Err(Error::Index(e)) => self.tree_error(tree, e),
             }
         }
     }
@@ -616,9 +648,7 @@ pub fn verify_store<R: Runtime>(pager: &Pager<R>, store: LargeStore, heaps: &[&H
     walk.report(Vec::new(), Vec::new())
 }
 
-/// Check the whole file against `inventory`: every page and the retained log as the pager checks
-/// them, every structure's own pages, every heap row's decoding, every index entry against the
-/// heap it names, and the allocation bitmap against the pages the structures refer to.
+/// Check the whole file against `inventory` as [`verify_with`] does to its full depth.
 ///
 /// Precondition: no write is in progress.
 #[cfg(any(test, feature = "testing"))]
@@ -626,8 +656,10 @@ pub fn verify<R: Runtime>(pager: &Pager<R>, inventory: &Inventory<'_, R>) -> Rep
     verify_with(pager, inventory, Depth::FULL)
 }
 
-/// Check the file against `inventory` as [`verify`] does, to `depth`. A check without the log
-/// reports no `Unlogged` page and no log finding, and returns no commits.
+/// Check the file against `inventory` to `depth`: with the log, every page and the retained log as
+/// the pager checks them; every structure's own pages, every heap row's decoding, every index
+/// entry against the heap it names, and the allocation bitmap against the pages the structures
+/// refer to. A check without the log returns no pager finding and no commits.
 ///
 /// Precondition: no write is in progress.
 pub fn verify_with<R: Runtime>(
@@ -636,23 +668,12 @@ pub fn verify_with<R: Runtime>(
     depth: Depth,
 ) -> Report {
     let mut walk = Walk::new(pager, depth);
-    let mut log = Vec::new();
-    let mut commits = Vec::new();
-    if depth.log {
+    let (found, commits) = if depth.log {
         let v = pager.verify();
-        commits = v.commits;
-        for f in v.findings {
-            match f {
-                storage::Finding::Page { pid, damage } => walk.found(pid, Problem::Damaged(damage)),
-                storage::Finding::Orphan(pid) => walk.found(pid, Problem::Unlogged),
-                storage::Finding::Log(l) => log.push(l),
-                storage::Finding::Unlisted => walk.found(
-                    pager.damage_list_page(),
-                    Problem::Structure("the damage list is full".to_owned()),
-                ),
-            }
-        }
-    }
+        (v.findings, v.commits)
+    } else {
+        (Vec::new(), Vec::new())
+    };
     if let Some(txns) = inventory.transactions {
         walk.commit_log(&txns.commit_log());
     }
@@ -672,10 +693,10 @@ pub fn verify_with<R: Runtime>(
             walk.chunk_writers(store, txns);
         }
     }
-    for (i, &tree) in inventory.trees.iter().enumerate() {
-        walk.tree(&format!("tree {i}"), tree);
+    for &tree in &inventory.trees {
+        walk.tree(tree);
     }
-    walk.own("the caller", inventory.pages.iter().copied());
+    walk.own(Owner::Caller, inventory.pages.iter().copied());
     walk.allocation();
-    walk.report(log, commits)
+    walk.report(found, commits)
 }

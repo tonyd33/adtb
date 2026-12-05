@@ -144,12 +144,12 @@ fn leftovers_and_unclean(rt: &SimRuntime) -> (Leftovers, bool) {
         for f in &report.findings {
             match f.problem {
                 Problem::Overcounted { .. } => found.overcounted += 1,
-                Problem::Unsettled(_) => found.unsettled += 1,
+                Problem::Unsettled(..) => found.unsettled += 1,
                 Problem::Leaked => {}
                 ref other => panic!("page {:?}: {other:?}", f.pid),
             }
         }
-        assert!(report.log.is_empty(), "{:?}", report.log);
+        assert!(report.pager.is_empty(), "{:?}", report.pager);
         for tree in trees(&inventory) {
             found.unfinished += tree.unfinished(pager).expect("the tree reads").len();
         }

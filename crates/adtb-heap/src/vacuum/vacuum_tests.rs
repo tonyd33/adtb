@@ -10,6 +10,7 @@ use crate::mvcc::{Begun, Hold, Scope, Status, Transactions, Xid};
 use crate::runtime::Entropy;
 use crate::storage::{PageError, Pager, Pid};
 use crate::vacuum::{self, Report, Sum, Vacuuming};
+use crate::verify::{self, Depth, Inventory, Problem};
 use adtb_sim::{Config, Fate, Ledger, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
 
@@ -169,39 +170,23 @@ impl Db {
         vacuum::prune(&self.pager, &self.txns, &self.heaps[heap], pid).expect("prune");
     }
 
-    /// Returns what the heaps, the store, the indexes and the routing between them report wrong.
+    /// Returns what the walk of the heaps, the store and the indexes finds wrong, leaked pages
+    /// aside.
     fn verify(&mut self) -> Vec<String> {
-        let mut problems = Vec::new();
-        for heap in &self.heaps {
-            problems.extend(heap.verify(&self.pager).expect("heap verify"));
-        }
-        problems.extend(
-            self.heaps[0]
-                .large()
-                .verify(&self.pager)
-                .expect("store verify"),
-        );
-        for (i, index) in self.indexes.iter().enumerate() {
-            if let Err(e) = index.tree().verify(&self.pager) {
-                problems.push(format!("index {i}: {e:?}"));
-            }
-        }
-        let Db {
-            pager,
-            heaps,
-            indexes,
-            ..
-        } = self;
-        let sum = Sum {
-            heaps: heaps
-                .iter()
-                .enumerate()
-                .map(|(i, h)| (CtorId(i as u32), h))
-                .collect(),
-            indexes: indexes.iter().collect(),
+        let sum = verify::Sum {
+            heaps: (0..).map(CtorId).zip(&self.heaps).collect(),
+            indexes: self.indexes.iter().collect(),
         };
-        problems.extend(vacuum::verify(pager, &sum).expect("vacuum verify"));
-        problems
+        let inventory = Inventory {
+            sums: vec![sum],
+            ..Inventory::default()
+        };
+        let report = verify::verify_with(&self.pager, &inventory, Depth::STRUCTURE);
+        let found = report.findings.iter();
+        found
+            .filter(|f| f.problem != Problem::Leaked)
+            .map(ToString::to_string)
+            .collect()
     }
 
     /// Returns what the whole-file `verify` finds, freeing leaked pages first.

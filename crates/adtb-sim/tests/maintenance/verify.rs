@@ -345,11 +345,11 @@ fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
     process::run(&mut sim, |rt| {
         let db = open_app(rt);
         let problem = format!(
-            "Unlogged {{ pid: Pid({}), page: Lsn({}) }}",
+            "page {} holds LSN {}, which no record the log retains past LSN",
             page.0,
             1u64 << 40
         );
-        let stale = format!("page {}: Stale (holding LSN", page.0);
+        let stale = format!("page {} is stale: it holds LSN", page.0);
         let got = verified(&db, Some("users"));
         assert_eq!(2, got.len(), "{got:?}");
         assert!(got[0].starts_with("StalePage"), "{got:?}");
@@ -434,7 +434,7 @@ fn a_constraint_meeting_an_orphan_entry_is_a_structure_finding() {
             id.0
         );
         assert_eq!(orphan, got[0]);
-        let met = r#"Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.046573Z, where: "constraint 1025: an entry of index 1024 names no version" }"#;
+        let met = r#"Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.046573Z, where: "constraint 1025: an entry of app::users key id names no version" }"#;
         assert_eq!(met, got[1]);
         assert_eq!(
             BTreeSet::from([t.own_mark(key_index).unwrap()]),
@@ -896,7 +896,10 @@ fn a_leaked_page_is_a_structure_finding_only_where_no_writer_can_exist() {
         let got = api::printed(db.testing().verify_holding().unwrap());
         assert_eq!(1, got.len(), "{got:?}");
         assert!(got[0].starts_with("Structure"), "{got:?}");
-        assert!(got[0].contains("Leaked"), "{got:?}");
+        assert!(
+            got[0].contains("is allocated and nothing refers to it"),
+            "{got:?}"
+        );
     });
 }
 

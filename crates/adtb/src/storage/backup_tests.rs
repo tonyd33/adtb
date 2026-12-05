@@ -314,7 +314,7 @@ fn rotted_page_listed_in_manifest_and_proof_failed() {
             })
             .collect();
         let finding = format!(
-            "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {}: Checksum\" }}",
+            "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {} fails its checksum\" }}",
             pid.0
         );
         let damaged = format!("page {} was copied damaged", pid.0);

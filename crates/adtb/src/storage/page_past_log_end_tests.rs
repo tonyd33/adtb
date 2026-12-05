@@ -190,12 +190,12 @@ fn stale_reported(page: Pid, end: Lsn) -> Vec<String> {
     let (p, end) = (page.0, end.0);
     vec![
         format!(
-            "StalePage {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p}: Stale \
-             (holding LSN {PAST} where the log expects {end})\" }}"
+            "StalePage {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p} is stale: \
+             it holds LSN {PAST}, not the {end} the log expects\" }}"
         ),
         format!(
-            "Structure {{ id: verify_findings.key(2), run: RunId(1), where: \"log at {end}: \
-             Unlogged {{ pid: Pid({p}), page: Lsn({PAST}) }}\" }}"
+            "Structure {{ id: verify_findings.key(2), run: RunId(1), where: \"page {p} holds \
+             LSN {PAST}, which no record the log retains past LSN {end} wrote\" }}"
         ),
     ]
 }
@@ -204,7 +204,7 @@ fn stale_reported(page: Pid, end: Lsn) -> Vec<String> {
 fn checksum_reported(page: Pid) -> Vec<String> {
     let p = page.0;
     vec![format!(
-        "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p}: Checksum\" }}"
+        "Checksum {{ id: verify_findings.key(1), run: RunId(1), where: \"page {p} fails its checksum\" }}"
     )]
 }
 

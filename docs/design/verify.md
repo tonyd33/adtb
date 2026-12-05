@@ -54,13 +54,13 @@ from. The `verify` command then runs no walk of this file
 `verify_with(pager, inventory, depth)` returns one to a depth:
 `Depth::FULL` is `verify`; `Depth::STRUCTURE` leaves out the pager's
 check of every page and of the whole retained log, so it reports no
-`Unlogged` page and no log finding, returns no commits, and verifies
-only the pages the structures read, as every read does.
+pager finding, returns no commits, and verifies only the pages the
+structures read, as every read does.
 
 ```text
 Report {
   findings: [Finding { pid, problem }],   // sorted, each once
-  log: [LogFinding],                      // the pager's log findings (storage.md §7)
+  pager: [storage::Finding],              // the pager's own findings, as it gives them (storage.md §7)
   commits: [xid],                         // every commit record in the retained log
   complete: bool,
 }
@@ -69,13 +69,16 @@ Report {
 | Problem | Meaning |
 | --- | --- |
 | `Damaged(damage)` | the pager refuses the page ([storage.md §3](storage.md#3-corruption-detection)) |
-| `Unlogged` | a valid page no record of a log retained from its start wrote |
-| `Structure(what)` | a structure's own check refuses the page; `what` names the structure and the fault |
+| `Structure(owner, what)` | the check of structure `owner` refuses the page; `what` names the fault |
 | `Shared(a, b)` | structures `a` and `b` both refer to the page |
 | `Unallocated` | a structure refers to the page, and the bitmap marks it free |
 | `Leaked` | the bitmap marks the page allocated, and nothing in the inventory refers to it |
 | `Overcounted { slot, count, versions }` | the head of an out-of-line value in `slot` counts `count` versions and only `versions` point at it |
-| `Unsettled(what)` | a directory page of a heap or a large-value store has an inner entry promising less than its child holds ([mvcc.md §1](mvcc.md#1-one-heap-per-constructor)); `what` names the structure and the entry |
+| `Unsettled(owner, what)` | a directory page of heap or large-value store `owner` has an inner entry promising less than its child holds ([mvcc.md §1](mvcc.md#1-one-heap-per-constructor)); `what` names the entry |
+
+Each structure is an `Owner`, by the owner id its pages carry: the commit log, a heap, a
+large-value store, a B-link tree, or the pages the caller lists. `Finding::text` writes a
+finding with each owner as its caller names it.
 
 Besides each structure's own invariants, the checks cover:
 
@@ -100,7 +103,7 @@ Postconditions:
   that cannot be read whole (a damaged page, a tree whose links are
   broken) leaves `complete` false, and no page is then reported
   `Leaked`, since the pages that structure owns are not known.
-- A report with no findings and no log findings means the file is
+- A report with no findings and no pager findings means the file is
   structurally sound for the inventory given.
 
 ## 3. The mend pass
@@ -194,9 +197,10 @@ them. They run only in `adtb verify FILE`, which holds the file, by
 `Overcounted` are never findings: a crash may leave them on a sound file
 and section 3 mends them. `Leaked` is a finding: only a migration, a rebuild of an index or a
 file's creation allocates a page apart from what names it, and open
-frees what a crash of one leaves. Every other problem becomes a `Structure` finding, except `Damaged`, which becomes
-`Checksum` or `StalePage`. `Unlogged` and log findings become
-`Structure`.
+frees what a crash of one leaves. Every other problem becomes a `Structure` finding, written by
+`Finding::text` with each owner named by the catalog's name of what it stores, except `Damaged`,
+which becomes `Checksum` or `StalePage`. Of the pager's own findings, a damaged page becomes
+`Checksum` or `StalePage` as `Damaged` does, and the others become `Structure`.
 
 `verify r` filters page findings to the pages of `r`'s heaps, their
 large-value store and `r`'s indexes, and reports no log finding.

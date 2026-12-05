@@ -203,7 +203,7 @@ fn counted(findings: &[Finding], what: &str) -> Findings {
     for f in findings {
         match f.problem {
             Problem::Overcounted { .. } => found.overcounted += 1,
-            Problem::Unsettled(_) => found.unsettled += 1,
+            Problem::Unsettled(..) => found.unsettled += 1,
             ref other => panic!("{what}: {other:?}"),
         }
     }

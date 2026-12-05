@@ -17,6 +17,6 @@ pub fn verify_after_crash<R: Runtime>(
         .filter(|f| f.problem != Problem::Leaked)
         .map(|f| format!("{f:?}"))
         .collect();
-    problems.extend(report.log.iter().map(|l| format!("{l:?}")));
+    problems.extend(report.pager.iter().map(|l| format!("{l:?}")));
     problems
 }

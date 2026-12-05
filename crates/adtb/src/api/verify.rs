@@ -22,7 +22,7 @@ use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::storage::{Damage, PageError, Pager, Pid};
-use crate::verify::{self, Depth};
+use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, VerifyScope};
 
 use super::cause::Corruption;
@@ -831,7 +831,10 @@ impl<R: Runtime> Engine<R> {
                 at: format!("constraint {id}: {rot}"),
             },
             Denial::Orphaned { id, index } => Found::Structure {
-                at: format!("constraint {id}: an entry of index {index} names no version"),
+                at: format!(
+                    "constraint {id}: an entry of {} names no version",
+                    self.db.owner_name(Owner::Tree(index))
+                ),
             },
             Denial::Unrun { id, why } => Found::Structure {
                 at: format!("constraint {id}: {why}"),
@@ -844,7 +847,13 @@ impl<R: Runtime> Engine<R> {
             job.phase("the file", 0.9);
             let inventory = self.db.structures().inventory(Some(self.db.txns()));
             let report = verify::verify_with(&self.pager, &inventory, Depth::FILE);
-            found.extend(report.findings.iter().filter_map(Found::of_problem));
+            let name = |owner| self.db.owner_name(owner);
+            found.extend(
+                report
+                    .findings
+                    .iter()
+                    .filter_map(|f| Found::of_problem(f, name)),
+            );
         }
         Ok(())
     }

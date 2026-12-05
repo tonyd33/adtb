@@ -720,7 +720,7 @@ impl Space {
         let problems = &mut found.problems;
         let node = PageCopy::of(&pager.read_formatted(pid)?);
         if storage::kind(&node) != PageKind::FreeSpaceMap as u16 || node.owner() != self.owner {
-            problems.push((pid, format!("is not a directory page of {}", self.owner)));
+            problems.push((pid, "is not a directory page of the space".to_owned()));
             return Ok((0, false));
         }
         if level(&node) != want.level || capacity(&node) != want.capacity {
