@@ -37,3 +37,9 @@ query
   from c in catalog::constraints where c.name == "login_present" select c.text
 ----
 "constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
+
+query rowsort
+  from m in catalog::set_members where m.set.name == "OAuth" and m.set.relation.name == "identities" and m.set.dropped == None select m.ctor.name
+----
+"Apple"
+"Google"

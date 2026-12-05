@@ -4,9 +4,9 @@ schema use places
 migrate
   module auth
   split constructor Place.Location
-    into Region { parent: Option (Key places.(Region | Settlement | Site)) }
-       | Settlement { parent: Option (Key places.(Region | Settlement | Site)) }
-       | Site { parent: Option (Key places.(Region | Settlement | Site)) }
+    into Region { parent: Option (Key places.Location) }
+       | Settlement { parent: Option (Key places.Location) }
+       | Site { parent: Option (Key places.Location) }
     by match
       | Location { parent, scale: Realm } -> Region { parent: parent }
       | Location { parent, scale: Town } -> Settlement { parent: parent }
