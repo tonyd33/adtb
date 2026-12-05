@@ -124,7 +124,9 @@ The `xtask` crate's commands and the conformance runner:
   `crates/adtb-sim/scripts/` on the engine, and prints each failing case with its differences,
   rows as a diff. `--file-name PATH` (a file or a directory, repeatable), `--include PATTERN`,
   `--reference` or `--engine`, `--jobs N`, `--fail-fast`; `--update` writes the rows each
-  differing directive got in place of its expected rows, the reference's for a conformance file. The script directives are in the doc
+  differing directive got in place of its expected rows, the reference's for a conformance file;
+  `--update=all` also writes the refusal it got in place of the one it states, and for a `plan`
+  step the plan's value of each member where it differs, all or nothing per case. The script directives are in the doc
   comment of `crates/adtb-conformance/src/scripted/mod.rs`.
 - `cargo conformance probe --schema FILE [--data FILE] [--explain] [--checks NAME] TEXT`: check a text and
   run it on the reference and the engine side by side; `--checks app::c` prints the plan of each

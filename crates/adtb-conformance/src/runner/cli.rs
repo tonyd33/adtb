@@ -7,7 +7,7 @@ use std::thread;
 
 use clap::{Parser, Subcommand};
 
-use super::{CONFORMANCE, Corpus, Format, Options, SCRIPTS, Selection, Sides};
+use super::{CONFORMANCE, Corpus, Format, Options, SCRIPTS, Selection, Sides, Update};
 use crate::probe;
 use crate::{Found, runner};
 
@@ -60,10 +60,16 @@ struct Run {
     #[arg(
         short,
         long,
-        help = "write the rows each differing directive got in place of its expected rows: the \
-                reference's for a conformance file, never the engine's"
+        value_name = "WHAT",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "rows",
+        help = "write what each differing directive got in place of what it expects, the \
+                reference's outcome for a conformance file, never the engine's: its rows, or with \
+                `all` also its refusal and the members of a plan where it differs, all or \
+                nothing per case"
     )]
-    update: bool,
+    update: Option<UpdateArg>,
     #[arg(
         long,
         conflicts_with = "engine",
@@ -74,6 +80,13 @@ struct Run {
     engine: bool,
     #[arg(long, help = "print no colour")]
     no_color: bool,
+}
+
+/// What `--update` writes.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum UpdateArg {
+    Rows,
+    All,
 }
 
 #[derive(Debug, Subcommand)]
@@ -211,10 +224,10 @@ fn selections(run: &Run, sides: Sides) -> Result<Vec<Selection>, String> {
     let conformance = out
         .iter()
         .any(|s| s.cases.iter().any(|c| c.format == Format::Conformance));
-    if run.update && sides == Sides::Engine && conformance {
+    if run.update.is_some() && sides == Sides::Engine && conformance {
         return Err(
-            "`--update` takes the reference's rows; the engine never writes the expected rows \
-             of a conformance file"
+            "`--update` takes the reference's outcome; the engine never writes what a \
+             conformance file expects"
                 .into(),
         );
     }
@@ -231,7 +244,10 @@ fn corpora(run: &Run) -> Result<ExitCode, String> {
     let program = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
     let options = Options {
         sides,
-        update: run.update,
+        update: run.update.map(|u| match u {
+            UpdateArg::Rows => Update::Rows,
+            UpdateArg::All => Update::All,
+        }),
         include: run.include.clone(),
         jobs: run
             .jobs

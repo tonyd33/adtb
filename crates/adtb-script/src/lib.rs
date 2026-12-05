@@ -304,6 +304,15 @@ pub fn reason(text: &str) -> Option<(String, Vec<(String, String)>)> {
     named.then(|| (ctor.to_owned(), fields))
 }
 
+/// Returns reason `ctor` with `fields` as [`reason`] reads it: `C`, or `C { NAME: VALUE, ... }`.
+pub fn reason_text(ctor: &str, fields: &[(String, String)]) -> String {
+    if fields.is_empty() {
+        return ctor.to_owned();
+    }
+    let listed: Vec<String> = fields.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+    format!("{ctor} {{ {} }}", listed.join(", "))
+}
+
 /// Returns each `NAME: VALUE` of `text`, split at each `, ` outside a text literal and brackets.
 fn fields(text: &str) -> Option<Vec<(String, String)>> {
     let mut out = Vec::new();

@@ -21,9 +21,10 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Base;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_simkit::open::options;
+use serde_json::Value as Json;
 
 use crate::engine::{self, Ended};
-use crate::{Difference, Directive, Found, Got, Kind, panic_message};
+use crate::{Difference, Directive, Found, Got, Kind, Rewrite, panic_message};
 
 use super::Knob;
 use super::clock;
@@ -81,6 +82,7 @@ pub(super) struct Differs {
     message: String,
     values: Option<Box<(String, String)>>,
     rows: Option<Box<(Vec<String>, Vec<String>)>>,
+    rewrite: Option<Box<Rewrite>>,
 }
 
 impl Differs {
@@ -101,12 +103,37 @@ impl Differs {
             message: message.into(),
             values: None,
             rows: None,
+            rewrite: None,
         }
     }
 
     pub(super) fn values(mut self, expected: String, actual: String) -> Differs {
         self.values = Some(Box::new((expected, actual)));
         self
+    }
+
+    /// Returns the difference of refusal `got` from refusal `want`, the one the step states, which
+    /// an update of refusals writes `got` in place of.
+    pub(super) fn refusal(mut self, want: String, got: String) -> Differs {
+        let rewrite = Rewrite::Refusal {
+            want: want.clone(),
+            got: got.clone(),
+        };
+        self.rewrite = Some(Box::new(rewrite));
+        self.values(want, got)
+    }
+
+    /// Returns the difference of a plan from the document a step states, `expected` where it
+    /// differs from `actual`; an update of plans writes `fixed`, the document that matches it, as
+    /// the step's one row.
+    pub(super) fn plan(
+        mut self,
+        expected: String,
+        actual: String,
+        fixed: Option<&Json>,
+    ) -> Differs {
+        self.rewrite = fixed.map(|doc| Box::new(Rewrite::Rows(vec![doc.to_string()])));
+        self.values(expected, actual)
     }
 
     pub(super) fn rows(mut self, expected: &[String], actual: &[String]) -> Differs {
@@ -127,6 +154,7 @@ impl Differs {
             head: format!("{}: {}", self.at, self.message),
             values: self.values.as_deref().cloned(),
             rows: self.rows.as_deref().cloned(),
+            rewrite: self.rewrite.as_deref().cloned(),
         }
     }
 }
@@ -255,9 +283,10 @@ pub(super) fn settled(
         return Ok(());
     }
     let differs = Differs::at(step, what);
-    Err(match (&want, &got) {
-        (Ok(expected), Ok(actual)) => differs.rows(expected, actual),
-        _ => differs.values(listed(want), listed(got)),
+    Err(match (want, got) {
+        (Ok(expected), Ok(actual)) => differs.rows(&expected, &actual),
+        (Err(want), Err(got)) => differs.refusal(want, got),
+        (want, got) => differs.values(listed(want), listed(got)),
     })
 }
 
@@ -555,9 +584,9 @@ impl Script {
     fn refused_as(&mut self, step: &Step, want: Option<&String>, got: String) {
         match want {
             Some(want) if *want == got => {}
-            Some(want) => self
-                .out
-                .push(Differs::at(step, "the open is refused otherwise").values(want.clone(), got)),
+            Some(want) => self.out.push(
+                Differs::at(step, "the open is refused otherwise").refusal(want.clone(), got),
+            ),
             None => self
                 .out
                 .push(Differs::at(step, format!("the open is refused: {got}"))),
@@ -797,7 +826,7 @@ impl Script {
                     Ended::Refused(e) if e.value().to_string() == want => Ok(()),
                     Ended::Refused(e) => {
                         Err(Differs::at(step, "refused otherwise")
-                            .values(want, e.value().to_string()))
+                            .refusal(want, e.value().to_string()))
                     }
                     Ended::Succeeded => {
                         Err(Differs::at(step, "succeeds").values(want, "success".into()))
@@ -841,6 +870,13 @@ pub fn run_file(root: &Path, path: &Path) -> Vec<Found> {
             head: tokens(&f.head),
             values: f.values.map(|(e, a)| (tokens(&e), tokens(&a))),
             rows: f.rows.map(|(e, a)| (all(&e), all(&a))),
+            rewrite: f.rewrite.map(|r| match r {
+                Rewrite::Refusal { want, got } => Rewrite::Refusal {
+                    want: tokens(&want),
+                    got: tokens(&got),
+                },
+                Rewrite::Rows(rows) => Rewrite::Rows(all(&rows)),
+            }),
         })
         .collect()
 }

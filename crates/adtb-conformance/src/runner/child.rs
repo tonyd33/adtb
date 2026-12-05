@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value as Json, json};
 
-use crate::Found;
+use crate::{Found, Rewrite};
 
 use super::{Case, Format, shown};
 
@@ -24,6 +24,11 @@ pub fn encode(found: &[Found]) -> String {
             "head": f.head,
             "values": f.values,
             "rows": f.rows,
+            "rewrite": match &f.rewrite {
+                None => Json::Null,
+                Some(Rewrite::Refusal { want, got }) => json!({ "refusal": [want, got] }),
+                Some(Rewrite::Rows(rows)) => json!({ "rows": rows }),
+            },
         })
     };
     Json::Array(found.iter().map(each).collect()).to_string()
@@ -58,11 +63,23 @@ pub fn decode(text: &str) -> Result<Vec<Found>, String> {
             Some((e, a)) => Some((strings(&e)?, strings(&a)?)),
             None => None,
         };
+        let rewrite = match &f["rewrite"] {
+            Json::Null => None,
+            r => match (pair(&r["refusal"])?, r.get("rows")) {
+                (Some((w, g)), None) => Some(Rewrite::Refusal {
+                    want: w.as_str()?.to_owned(),
+                    got: g.as_str()?.to_owned(),
+                }),
+                (None, Some(rows)) => Some(Rewrite::Rows(strings(rows)?)),
+                _ => return None,
+            },
+        };
         Some(Found {
             line,
             head: f["head"].as_str()?.to_owned(),
             values,
             rows,
+            rewrite,
         })
     };
     all.as_array()

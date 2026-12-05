@@ -72,6 +72,18 @@ pub struct Found {
     values: Option<(String, String)>,
     /// The rows the directive expects and the rows it got, when it compares rows.
     rows: Option<(Vec<String>, Vec<String>)>,
+    /// What an update of refusals and plans writes in the directive, when it can.
+    rewrite: Option<Rewrite>,
+}
+
+/// What an update of refusals and plans writes in a directive that differs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Rewrite {
+    /// The directive states refusal `want`, its line ending with the words of `want` an update
+    /// replaces; `got` is the refusal it got, the same words around the replacement.
+    Refusal { want: String, got: String },
+    /// The rows after `----` an update writes.
+    Rows(Vec<String>),
 }
 
 impl Found {
@@ -82,6 +94,7 @@ impl Found {
             head,
             values: None,
             rows: None,
+            rewrite: None,
         }
     }
 
@@ -278,12 +291,19 @@ impl Run {
                     Some(Ended::Refused(r, detail)) if r == reason => {
                         match unlisted(fields, detail) {
                             None => Ok(()),
-                            Some(m) => Err(differ(d.line(), format!("refused with {detail}: {m}"))),
+                            Some(m) => Err(refused(
+                                d.line(),
+                                format!("refused with {detail}: {m}"),
+                                r,
+                                detail,
+                            )),
                         }
                     }
-                    Some(Ended::Refused(r, detail)) => Err(differ(
+                    Some(Ended::Refused(r, detail)) => Err(refused(
                         d.line(),
                         format!("refused with {r}, not {reason}: {detail}"),
+                        r,
+                        detail,
                     )),
                     Some(Ended::Ok(v, ty)) => Err(differ(
                         d.line(),

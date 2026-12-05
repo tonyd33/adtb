@@ -136,6 +136,75 @@ error KeyViolation
 }
 
 #[test]
+fn update_all_writes_the_reason_the_reference_refuses_with_and_the_case_then_passes() {
+    let refused = "schema
+  module test
+  type T = { id: I64 }
+  relation ts : T key id
+run
+  insert ts { id: 1 }
+error Invalid
+  insert ts { id: 1 }
+";
+    let ws = workspace("update-all-reason", &[("conformance/e.test", refused)]);
+    let (code, out) = runner(&ws, &["--reference", "--update=all"]);
+    assert_eq!(
+        "  UPDATED e\n\n0 passed, 0 failed, 1 updated, 0 skipped\n",
+        out
+    );
+    assert_eq!(0, code);
+    let written = fs::read_to_string(ws.join("conformance/e.test")).expect("the case reads");
+    assert_eq!(
+        refused.replace("error Invalid", "error KeyViolation"),
+        written
+    );
+    let (code, out) = runner(&ws, &["--file-name", "conformance"]);
+    assert_eq!("\n1 passed, 0 failed, 0 updated, 0 skipped\n", out);
+    assert_eq!(0, code);
+}
+
+#[test]
+fn update_all_writes_the_refusal_and_the_plan_of_an_engine_script() {
+    let script = "migrate
+  module test
+  add module test
+  add type T = { id: I64, n: I64 }
+  add relation ts : T key id
+run
+  insert ts { id: 1, n: 7 }
+  insert ts { id: 2, n: 8 }
+plan
+  explain analyze from t in ts select t.n
+----
+{\"format\": 1, \"root\": {\"actual\": {\"rows\": 3}}}
+error Invalid { detail: \"x\" }
+  insert ts { id: 1, n: 7 }
+";
+    let path = format!("{SCRIPTS}/area/s.test");
+    let ws = workspace("update-all-script", &[(&path, script)]);
+    let (code, out) = runner(&ws, &["--update=all", "--file-name", &path]);
+    assert_eq!(
+        "  UPDATED area/s\n\n0 passed, 0 failed, 1 updated, 0 skipped\n",
+        out
+    );
+    assert_eq!(0, code);
+    let written = fs::read_to_string(ws.join(&path)).expect("the script reads");
+    let want = script
+        .replace(
+            "{\"format\": 1, \"root\": {\"actual\": {\"rows\": 3}}}",
+            "{\"format\":1,\"root\":{\"actual\":{\"rows\":2}}}",
+        )
+        .replace(
+            "error Invalid { detail: \"x\" }",
+            "error KeyViolation { relation: \"test::ts\", key: \"ts.key(1)\" }",
+        );
+    assert_eq!(want, written);
+    let (code, out) = runner(&ws, &["--file-name", &path]);
+    assert_eq!("\n1 passed, 0 failed, 0 updated, 0 skipped\n", out);
+    assert_eq!(0, code);
+}
+
+#[test]
 fn include_skips_each_case_whose_name_lacks_the_pattern() {
     let ws = workspace(
         "include",
@@ -218,8 +287,8 @@ fn update_with_only_the_engine_is_refused_for_conformance_files() {
     let ws = workspace("update-engine", &[("conformance/q.test", ROWS)]);
     let (code, out) = runner(&ws, &["--engine", "--update", "--file-name", "conformance"]);
     assert_eq!(
-        "adtb-conformance: `--update` takes the reference's rows; the engine never writes the \
-         expected rows of a conformance file\n",
+        "adtb-conformance: `--update` takes the reference's outcome; the engine never writes \
+         what a conformance file expects\n",
         out
     );
     assert_eq!(2, code);
@@ -232,8 +301,8 @@ fn update_with_only_the_engine_and_no_file_name_is_refused() {
     let ws = workspace("update-engine-all", &[("conformance/q.test", ROWS)]);
     let (code, out) = runner(&ws, &["--engine", "--update"]);
     assert_eq!(
-        "adtb-conformance: `--update` takes the reference's rows; the engine never writes the \
-         expected rows of a conformance file\n",
+        "adtb-conformance: `--update` takes the reference's outcome; the engine never writes \
+         what a conformance file expects\n",
         out
     );
     assert_eq!(2, code);

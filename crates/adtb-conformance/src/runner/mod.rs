@@ -4,7 +4,9 @@
 //! Conformance files run on the reference interpreter and on the engine over the simulator, engine
 //! scripts on the engine over the simulator. A directive that compares rows shows them as a diff
 //! of the expected rows against the rows it got, and an update writes the rows it got in place of
-//! the expected ones.
+//! the expected ones. An update of everything also writes the refusal a directive got in place of
+//! the one it states, and for a `plan` step the document it states with each member where the
+//! plan differs replaced by the plan's.
 
 mod child;
 pub mod cli;
@@ -20,7 +22,7 @@ use std::thread;
 
 use adtb_script::{Entry, case_name};
 
-use crate::{Difference, Found, Got, Kind, Script, parse};
+use crate::{Difference, Directive, Found, Got, Kind, Rewrite, Script, parse};
 
 pub use adtb_script::shown;
 
@@ -78,13 +80,23 @@ impl Sides {
     }
 }
 
+/// What an update writes of each directive that differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    /// The rows it got.
+    Rows,
+    /// The rows it got, the refusal it got in place of the one it states, and the plan document
+    /// it got in place of each member it states where the plan differs.
+    All,
+}
+
 /// How a run takes its cases and what it does with a difference.
 #[derive(Clone, Debug)]
 pub struct Options {
     sides: Sides,
-    /// Write the rows each differing directive got in place of its expected rows: the
-    /// reference's for a conformance file, never the engine's.
-    update: bool,
+    /// What an update writes in place of what each differing directive expects: the reference's
+    /// outcome for a conformance file, never the engine's.
+    update: Option<Update>,
     /// Run only the cases whose name holds this text.
     include: Option<String>,
     /// How many cases run at once.
@@ -103,7 +115,7 @@ impl Options {
     pub fn new(sides: Sides, jobs: usize) -> Options {
         Options {
             sides,
-            update: false,
+            update: None,
             include: None,
             jobs,
             fail_fast: false,
@@ -356,10 +368,10 @@ fn verdict(case: &Case, options: &Options) -> Verdict {
     if found.is_empty() {
         return Verdict::Passed;
     }
-    if options.update
-        && let Some(rows) = writes(&found)
+    if let Some(update) = options.update
+        && let Some(edits) = writes(&found, update)
     {
-        return match update::write(case, &rows) {
+        return match update::write(case, &edits) {
             Ok(()) => Verdict::Updated,
             Err(e) => Verdict::Failed(vec![Found::at(None, e)]),
         };
@@ -367,31 +379,48 @@ fn verdict(case: &Case, options: &Options) -> Verdict {
     Verdict::Failed(found.into_iter().map(|(f, _)| f).collect())
 }
 
-/// Returns the rows of a directive and the line it starts on, when `f` compares rows.
-fn written(f: &Found) -> Option<(usize, &Vec<String>)> {
-    match (f.line, &f.rows) {
-        (Some(line), Some((_, got))) => Some((line, got)),
-        _ => None,
+/// What an update writes in a directive, by the line it starts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Edit {
+    Rows(usize, Vec<String>),
+    Refusal {
+        line: usize,
+        want: String,
+        got: String,
+    },
+}
+
+/// Returns what `update` writes for difference `f`, if anything.
+fn edit(f: &Found, update: Update) -> Option<Edit> {
+    let line = f.line?;
+    if let Some((_, got)) = &f.rows {
+        return Some(Edit::Rows(line, got.clone()));
+    }
+    match (update, f.rewrite.as_ref()?) {
+        (Update::Rows, _) => None,
+        (Update::All, Rewrite::Rows(rows)) => Some(Edit::Rows(line, rows.clone())),
+        (Update::All, Rewrite::Refusal { want, got }) => Some(Edit::Refusal {
+            line,
+            want: want.clone(),
+            got: got.clone(),
+        }),
     }
 }
 
-/// Returns the rows an update writes for `found`, each difference marked with whether its rows
-/// are written, by the line of its directive. Returns `None` when one difference has no rows to
-/// write, or is not written and got rows other than those written.
-fn writes(found: &[(Found, bool)]) -> Option<Vec<(usize, Vec<String>)>> {
-    let written_rows: Vec<(usize, &Vec<String>)> = found
+/// Returns what `update` writes for `found`, each difference marked with whether it is written.
+/// Returns `None` when one difference has nothing to write, or is not written and got other than
+/// what is written.
+fn writes(found: &[(Found, bool)], update: Update) -> Option<Vec<Edit>> {
+    let written: Vec<Edit> = found
         .iter()
         .filter(|(_, w)| *w)
-        .filter_map(|(f, _)| written(f))
+        .filter_map(|(f, _)| edit(f, update))
         .collect();
-    let covered = |f: &Found| written(f).is_some_and(|w| written_rows.contains(&w));
+    let covered = |f: &Found| edit(f, update).is_some_and(|e| written.contains(&e));
     found
         .iter()
         .filter(|(f, w)| *w || !covered(f))
-        .map(|(f, w)| {
-            let (line, got) = written(f).filter(|_| *w)?;
-            Some((line, got.clone()))
-        })
+        .map(|(f, w)| edit(f, update).filter(|_| *w))
         .collect()
 }
 
@@ -455,12 +484,18 @@ fn conformance(
     run(&script, dir)
         .into_iter()
         .map(|d| {
-            let expected = script.directives().iter().find_map(|x| match x.kind() {
-                Kind::Query { rows, rowsort, .. } if x.line() == d.line => {
-                    Some((rows.clone(), *rowsort))
-                }
+            let directive = script.directives().iter().find(|x| x.line() == d.line);
+            let expected = directive.and_then(|x| match x.kind() {
+                Kind::Query { rows, rowsort, .. } => Some((rows.clone(), *rowsort)),
                 _ => None,
             });
+            let rewrite = match (directive.map(Directive::kind), &d.got) {
+                (
+                    Some(Kind::Error { reason, fields }),
+                    Some(Got::Refused { reason: r, detail }),
+                ) => restated(reason, fields, r, detail),
+                _ => None,
+            };
             let rows = match (expected, d.got) {
                 (Some((mut expected, rowsort)), Some(Got::Rows(mut got))) => {
                     if rowsort {
@@ -476,9 +511,28 @@ fn conformance(
                 head: format!("{at}:{}: {side}: {}", d.line, d.message),
                 values: None,
                 rows,
+                rewrite,
             }
         })
         .collect()
+}
+
+/// Returns the rewrite of an `error` directive stating `reason` with `fields` that got refusal
+/// `detail` of constructor `got`: the constructor and the value of each field it lists, or `None`
+/// when `detail` lacks one.
+fn restated(reason: &str, fields: &[(String, String)], got: &str, detail: &str) -> Option<Rewrite> {
+    let (_, values) = adtb_script::reason(detail)?;
+    let listed = fields
+        .iter()
+        .map(|(name, _)| {
+            let (_, v) = values.iter().find(|(n, _)| n == name)?;
+            Some((name.clone(), v.clone()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Rewrite::Refusal {
+        want: adtb_script::reason_text(reason, fields),
+        got: adtb_script::reason_text(got, &listed),
+    })
 }
 
 /// Run every case of `corpus` at `under` without colour or update. Returns how many passed, or
@@ -490,7 +544,7 @@ pub fn passes(corpus: &Corpus, under: &Path, options: &Options) -> Result<usize,
 /// Run every case of `selection` as [`passes`] does.
 pub fn passes_selected(selection: Selection, options: &Options) -> Result<usize, String> {
     let options = Options {
-        update: false,
+        update: None,
         color: false,
         ..options.clone()
     };

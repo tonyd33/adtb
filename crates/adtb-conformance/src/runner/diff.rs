@@ -165,6 +165,7 @@ mod tests {
             head: "f.test:3: got".into(),
             values: None,
             rows: Some((expected, actual)),
+            rewrite: None,
         };
         assert_eq!(
             "  f.test:3: got\n      c\n      d\n    - e\n    + x\n      f\n      g\n",
@@ -179,6 +180,7 @@ mod tests {
             head: "f.test:1: refused otherwise".into(),
             values: Some(("A".into(), "B".into())),
             rows: None,
+            rewrite: None,
         };
         assert_eq!(
             "  f.test:1: refused otherwise\n    - A\n    + B\n",

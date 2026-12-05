@@ -35,8 +35,61 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
     let got: Json = serde_json::from_str(&document)
         .map_err(|e| at(format!("the plan document does not read: {e}")))?;
     unshaped(&got, "", &["format", "release", "root"])
-        .and_then(|()| top(&want, &got))
-        .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))
+        .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
+    top(&want, &got).map_err(|(path, e, a)| {
+        at(format!("the plan differs at `{path}`")).plan(e, a, fixed(want, &got).as_ref())
+    })
+}
+
+/// Returns `want` with each member where it differs from plan `got` set to the plan's, a member
+/// the plan omits to `null`, until it matches. Returns `None` when a difference names no member
+/// of the plan, or the members set do not make it match.
+fn fixed(mut want: Json, got: &Json) -> Option<Json> {
+    for _ in 0..=size(&want) + size(got) {
+        let Err((path, _, a)) = top(&want, got) else {
+            return Some(want);
+        };
+        let value = match a.as_str() {
+            "nothing" => Json::Null,
+            a => serde_json::from_str(a).ok()?,
+        };
+        *member(&mut want, &path)? = value;
+    }
+    None
+}
+
+/// Returns how many values `v` holds, itself included.
+fn size(v: &Json) -> usize {
+    match v {
+        Json::Array(xs) => 1 + xs.iter().map(size).sum::<usize>(),
+        Json::Object(ms) => 1 + ms.values().map(size).sum::<usize>(),
+        _ => 1,
+    }
+}
+
+/// Returns the member of `doc` at `path` as a difference names it: `.NAME` a member, `[I]` the
+/// Ith of `children` and `[NAME]` the entry of `arms` or `pruned` of that `name`.
+fn member<'a>(doc: &'a mut Json, path: &str) -> Option<&'a mut Json> {
+    let (mut at, mut rest, mut array) = (doc, path, "");
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('.') {
+            let end = r.find(['.', '[']).unwrap_or(r.len());
+            array = &r[..end];
+            at = at.get_mut(array)?;
+            rest = &r[end..];
+        } else {
+            let r = rest.strip_prefix('[')?;
+            let end = r.find(']')?;
+            let key = &r[..end];
+            let xs = at.as_array_mut()?;
+            at = match array {
+                "children" => xs.get_mut(key.parse::<usize>().ok()?)?,
+                _ => xs.iter_mut().find(|x| x["name"] == key)?,
+            };
+            rest = &r[end + 1..];
+        }
+    }
+    Some(at)
 }
 
 /// Compare the plan text of the one result of the step's body, an explain that runs nothing,

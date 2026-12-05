@@ -288,7 +288,12 @@ pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
                 (true, true) => "fails otherwise",
                 (true, false) => "refused at the submit",
             };
-            Err(Differs::at(step, what).values(want, refused(&e)))
+            let differs = Differs::at(step, what);
+            Err(if failed == completes {
+                differs.refusal(want, refused(&e))
+            } else {
+                differs.values(want, refused(&e))
+            })
         }
         (_, Sent::Refused(e)) => Err(Differs::at(step, format!("refused with {}", refused(&e)))),
         (_, Sent::Failed(e)) => Err(Differs::at(
