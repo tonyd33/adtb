@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::ast::{Decl, ExprKind, QName, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
+use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
 use adtb_lang::ids::{CatIndexId, anonymous_row, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
@@ -47,14 +48,14 @@ use super::{layout, oplog, values};
 /// Rows of relations, each with its constructor index and as a heap of that constructor holds it.
 pub(crate) type Rows = BTreeMap<RelId, Vec<(u32, Vec<Value>)>>;
 
-/// Returns the rows `catalog::` relations hold for the objects of `schema`, built from `source`,
-/// that have catalog ids, with every relation of `schema` present, each index element that is not
-/// a field path as `texts` holds it.
+/// Returns the rows `catalog::` relations hold for the objects of the schema of `compiled`,
+/// built from `source`, that have catalog ids, with every relation of the schema present, each
+/// index element that is not a field path as `texts` holds it.
 #[cfg(test)]
-pub(crate) fn declared(schema: &Schema, source: &Source, texts: &ElementTexts) -> Rows {
-    let mut rows = objects(schema, source, texts);
+pub(crate) fn declared(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
+    let mut rows = objects(compiled, source, texts);
     let mut b = Builder {
-        schema,
+        schema: compiled.committed(),
         source,
         rows: Rows::new(),
     };
@@ -65,7 +66,13 @@ pub(crate) fn declared(schema: &Schema, source: &Source, texts: &ElementTexts) -
     rows
 }
 
-pub(super) fn objects(schema: &Schema, source: &Source, texts: &ElementTexts) -> Rows {
+/// Returns the rows `catalog::` relations hold for the objects of `source`, whose schema and
+/// program are `compiled`, that have catalog ids, with every relation of the schema present.
+///
+/// Preconditions:
+/// - `compiled` is the check of `source`.
+pub(super) fn objects(compiled: &Compiled, source: &Source, texts: &ElementTexts) -> Rows {
+    let schema = compiled.committed();
     let mut b = Builder {
         schema,
         source,
@@ -86,7 +93,7 @@ pub(super) fn objects(schema: &Schema, source: &Source, texts: &ElementTexts) ->
     b.computed();
     b.ctor_states();
     b.value_states();
-    b.functions();
+    b.functions(compiled);
     b.rows
 }
 
@@ -1001,10 +1008,10 @@ impl Builder<'_> {
         }
     }
 
-    fn functions(&mut self) {
+    fn functions(&mut self, compiled: &Compiled) {
         let functions = self
             .source
-            .functions()
+            .functions_of(compiled)
             .unwrap_or_else(|ds| panic!("the functions of a checked source resolve: {ds:?}"));
         let codec = Codec::<FunctionRow>::new(self.schema);
         for f in functions {

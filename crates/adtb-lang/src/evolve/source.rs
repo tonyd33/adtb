@@ -55,19 +55,6 @@ impl Source {
         Ok(built.relabelled(&|s| self.assigned_ids(s), &self.write_states()))
     }
 
-    /// Build and type check the schema as [`Source::check`] does, checking a build once per
-    /// catalog ids and write states.
-    pub(super) fn checked(&self) -> Result<Compiled<Schema>, Vec<FileDiag>> {
-        let built = self
-            .memo
-            .built(self.inputs(), &self.parsed, memo::Owner::Source)?;
-        let states = self.write_states();
-        let schema = built
-            .schema()
-            .relabelled(&|s| self.assigned_ids(s), &states);
-        built.checked(schema, &states)
-    }
-
     fn write_states(&self) -> schema::States {
         let mut states = schema::States::default();
         for (&(r, c), s) in &self.states {

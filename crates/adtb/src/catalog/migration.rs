@@ -180,7 +180,7 @@ impl Catalog {
         if next.grants.iter().any(|g| g.row.is_none()) && self.sequences().is_none() {
             self.sequences = self.counter_page(m.pager)?;
         }
-        let operators = match recordable(&next, &recorded, &file) {
+        let operators = match recordable((&next, &compiled), &recorded, &file) {
             Ok(ops) => oplog::Log::new(compiled.schema()).rows(ops),
             Err(why) => return Err(refused_at(&file, text, why)),
         };
@@ -954,11 +954,12 @@ fn carried(maps: &[RowMap], def: TypeId, c: u32) -> bool {
     })
 }
 
-/// Returns the operators `recorded` resolves of `file`, the migration that left `source`,
-/// refusing scripts and unavailable function code, each reason with the position of the operator
-/// it is blamed on: a script's first `script` operator, else the first operator.
+/// Returns the operators `recorded` resolves of `file`, the migration that left `source`, whose
+/// check is `compiled`, refusing scripts and unavailable function code, each reason with the
+/// position of the operator it is blamed on: a script's first `script` operator, else the first
+/// operator.
 fn recordable<'a>(
-    source: &Source,
+    (source, compiled): (&Source, &Compiled<Schema>),
     recorded: &'a Recorded,
     file: &MigrationFile,
 ) -> Result<&'a [evolve::ResolvedOp], Vec<(usize, String)>> {
@@ -978,7 +979,7 @@ fn recordable<'a>(
             .unwrap_or_default();
         why.push((at, "the engine does not run a `script` yet".to_string()));
     }
-    match source.functions() {
+    match source.functions_of(compiled) {
         Err(ds) => why.extend(ds.into_iter().map(|d| (0, d.diag.message))),
         Ok(fs) => why.extend(fs.iter().filter_map(|f| match &f.code {
             Code::Wasm { module, .. } => Some((

@@ -1048,7 +1048,7 @@ impl Catalog {
     /// Returns the catalog rows of the objects of the catalog's version.
     fn objects(&self) -> &Rows {
         self.objects
-            .get_or_init(|| rows::objects(self.schema(), &self.source, &self.texts))
+            .get_or_init(|| rows::objects(&self.compiled, &self.source, &self.texts))
     }
 
     /// Returns the index element texts of the schema [`Catalog::checking`] returns.
@@ -1285,7 +1285,7 @@ impl Checked {
     /// Returns the catalog rows of the objects of the version.
     fn objects(&self) -> &Rows {
         self.objects
-            .get_or_init(|| rows::objects(self.schema(), &self.source, &self.texts))
+            .get_or_init(|| rows::objects(&self.compiled, &self.source, &self.texts))
     }
 }
 

@@ -5,11 +5,10 @@ impl Source {
     /// Returns the names of each declaration, by span in its file of [`Source::files`], declaration `i`
     /// at index `i`.
     pub fn names(&self) -> Result<Vec<Names>, Vec<FileDiag>> {
-        let schema = self.schema()?;
-        Ok(self.names_in(&schema))
+        Ok(self.names_in(&self.schema()?))
     }
 
-    fn names_in(&self, schema: &Schema) -> Vec<Names> {
+    pub(super) fn names_in(&self, schema: &Schema) -> Vec<Names> {
         let mut out = vec![Names::default(); self.decls.len()];
         for (file, f) in self.files().expect("a source whose schema builds parses") {
             let module = schema

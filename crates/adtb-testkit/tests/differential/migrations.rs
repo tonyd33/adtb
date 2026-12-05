@@ -1856,10 +1856,6 @@ fn generated_migrations_keep_their_invariants() {
             &sampled::ENGINE_IDS,
         ),
         (
-            "a held check of a build checked against its schema checked again",
-            &sampled::CHECKS,
-        ),
-        (
             "a held replay of a logged migration checked against the migration applied again",
             &sampled::REPLAYS,
         ),

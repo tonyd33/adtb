@@ -3,10 +3,20 @@ use super::*;
 impl Source {
     /// Returns every function and aggregate of the user modules, in declaration order.
     pub fn functions(&self) -> Result<Vec<Function>, Vec<FileDiag>> {
-        let checked = self.checked()?;
+        self.functions_of(&self.check()?)
+    }
+
+    /// Returns the functions [`Source::functions`] returns, from `checked`.
+    ///
+    /// Preconditions:
+    /// - `checked` is this source's schema and program as [`Source::check`] returns them.
+    pub fn functions_of(
+        &self,
+        checked: &Compiled<impl check::AsSchema>,
+    ) -> Result<Vec<Function>, Vec<FileDiag>> {
         let schema = checked.schema();
-        let names = self.names()?;
-        let judge = crate::capability::Judge::new(&checked);
+        let names = self.names_in(schema);
+        let judge = crate::capability::Judge::new(checked);
         let mut out = Vec::new();
         for (file, f) in self.files()? {
             let Some(module) = schema.module_named(&f.module.text) else {

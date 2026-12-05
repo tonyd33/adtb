@@ -430,8 +430,13 @@ fn the_fields_of_one_constructor_are_written_in_name_order() {
         .index();
     let declared_fields = layout::row(&schema, fields, payload);
     let at = |name: &str| declared_fields.iter().position(|(n, _)| n == name).unwrap();
+    let compiled = source
+        .check()
+        .expect("it checks")
+        .commit()
+        .expect("it commits");
     let names: Vec<Value> = declared(
-        &schema,
+        &compiled,
         &source,
         &ElementTexts::of(&source, &schema).unwrap(),
     )[&fields]

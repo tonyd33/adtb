@@ -60,14 +60,11 @@ pub static BUILDS: Sampler = Sampler::new(0);
 /// The hits of the build memo of a migration's model.
 pub static MODEL_BUILDS: Sampler = Sampler::new(1);
 
-/// The hits of the checks a build holds.
-pub static CHECKS: Sampler = Sampler::new(3);
-
 /// The uses of the engine's fixed ids a build of the built-in declarations shares.
 pub static ENGINE_IDS: Sampler = Sampler::new(2);
 
 /// The uses of a logged migration's held replay.
-pub static REPLAYS: Sampler = Sampler::new(4);
+pub static REPLAYS: Sampler = Sampler::new(3);
 
 /// Returns whether the nextest profile `deep` runs this process, which samples hits outside
 /// [`checking_every_hit`].

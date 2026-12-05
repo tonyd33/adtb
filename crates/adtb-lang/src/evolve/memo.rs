@@ -24,20 +24,7 @@ pub(super) struct BuildInputs {
 pub(super) struct Prebuilt {
     schema: Arc<Schema>,
     files: Arc<[(FileId, ast::SchemaFile)]>,
-    checked: Arc<Mutex<VecDeque<Checked>>>,
 }
-
-type SchemaCheck = Result<Compiled<Schema>, Vec<FileDiag>>;
-
-/// The check of a build relabelled with catalog ids `ids` and write states `states`.
-struct Checked {
-    ids: crate::ids::CatalogIds,
-    states: schema::States,
-    result: SchemaCheck,
-}
-
-/// The most checks one build holds.
-const CHECKED_BOUND: usize = 4;
 
 impl Prebuilt {
     pub(super) fn schema(&self) -> &Arc<Schema> {
@@ -46,53 +33,6 @@ impl Prebuilt {
 
     pub(super) fn files(&self) -> &Arc<[(FileId, ast::SchemaFile)]> {
         &self.files
-    }
-
-    fn checks(&self) -> std::sync::MutexGuard<'_, VecDeque<Checked>> {
-        self.checked
-            .lock()
-            .expect("no panic while a build's checks are locked: it only compares and moves them")
-    }
-
-    /// Returns the check of `schema`, checked once per catalog ids and write states.
-    ///
-    /// Preconditions:
-    /// - `schema` is this build's schema relabelled with write states `states`.
-    /// - No `limit::Limit` a `testing` build holds changes while the memo holding this build
-    ///   lives; no key records one.
-    pub(super) fn checked(&self, schema: Schema, states: &schema::States) -> SchemaCheck {
-        let held = {
-            let mut held = self.checks();
-            let at = held
-                .iter()
-                .position(|c| c.ids == *schema.ids() && c.states == *states);
-            at.and_then(|at| held.remove(at)).map(|hit| {
-                let result = hit.result.clone();
-                held.push_front(hit);
-                result
-            })
-        };
-        if let Some(result) = held {
-            #[cfg(any(test, feature = "testing"))]
-            if crate::sampled::CHECKS.due() {
-                assert_eq!(
-                    sited(&check::check_schema(schema)),
-                    sited(&result),
-                    "a held check equals the check of its schema"
-                );
-            }
-            return result;
-        }
-        let ids = schema.ids().clone();
-        let result = check::check_schema(schema);
-        let mut held = self.checks();
-        held.push_front(Checked {
-            ids,
-            states: states.clone(),
-            result: result.clone(),
-        });
-        held.truncate(CHECKED_BOUND);
-        result
     }
 }
 
@@ -150,7 +90,6 @@ impl BuildInputs {
         Ok(Prebuilt {
             schema: Arc::new(schema),
             files: files.into(),
-            checked: Arc::default(),
         })
     }
 }
@@ -233,15 +172,6 @@ impl BuiltMemo {
     pub(super) fn len(&self) -> usize {
         self.entries().len()
     }
-}
-
-/// Returns `check` beside the sites of its terms, which its equality leaves out.
-#[cfg(any(test, feature = "testing"))]
-fn sited(check: &SchemaCheck) -> (&SchemaCheck, Option<Vec<Span>>) {
-    (
-        check,
-        check.as_ref().ok().map(|c| c.program().terms().sites()),
-    )
 }
 
 /// Panic unless `hit` is what a build of `inputs` gives with no memo.
