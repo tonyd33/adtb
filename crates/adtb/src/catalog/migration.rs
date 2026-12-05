@@ -702,6 +702,9 @@ impl Catalog {
         for (&r, rows) in b.next.objects() {
             let rid = rel_id(next.schema(), r);
             let (was, before) = old.get(&rid).copied().unwrap_or((r, &[]));
+            if before == rows.as_slice() {
+                continue;
+            }
             let (stored, kept);
             let keeps = rows::keeps_dropped(next.schema(), r);
             let (before, rows) = if keeps && !rows::same_objects(next.schema(), r, before, rows) {
@@ -720,14 +723,9 @@ impl Catalog {
                 next.insert_all(m, &next.admitted(pager, r, c, rows.into_iter().cloned())?)?;
             }
             let held: HashSet<&(u32, Vec<Value>)> = rows.iter().collect();
-            let mut gone: BTreeMap<u32, Vec<Vec<Value>>> = BTreeMap::new();
-            for row in before {
-                if !held.contains(row) {
-                    gone.entry(row.0).or_default().push(row.1.clone());
-                }
-            }
-            for (c, rows) in gone {
-                let key = |row: &[Value]| stored_key(self.schema(), was, c, row);
+            for (c, rows) in by_ctor(before.iter().filter(|&row| !held.contains(row))) {
+                let at = key_fields(self.schema(), was, c);
+                let key = |row: &[Value]| at.iter().map(|&i| row[i].clone()).collect();
                 let keys = rows.iter().map(|row| key(row)).collect();
                 delete_keyed(m, self.heap(was, c), keys, key)?;
             }
@@ -1007,16 +1005,16 @@ fn micros(t: SystemTime) -> i64 {
 /// A relation of the catalog before a migration, with the catalog rows it holds.
 type Held<'a> = (RelId, &'a [(u32, Vec<Value>)]);
 
-/// Returns the key of `row`, a row of constructor `c` of relation `r` of `schema`.
-fn stored_key(schema: &Schema, r: RelId, c: u32, row: &[Value]) -> Vec<Value> {
+/// Returns the position of each key field of relation `r` of `schema` in a stored row of its
+/// constructor `c`, in key order.
+fn key_fields(schema: &Schema, r: RelId, c: u32) -> Vec<usize> {
     let fields = layout::row(schema, r, c);
     key_names(schema, r)
         .iter()
         .map(|k| {
-            let at = fields.iter().position(|(n, _)| n == k).unwrap_or_else(|| {
+            fields.iter().position(|(n, _)| n == k).unwrap_or_else(|| {
                 panic!("every constructor of a relation has its key field `{k}`")
-            });
-            row[at].clone()
+            })
         })
         .collect()
 }

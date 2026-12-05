@@ -323,7 +323,8 @@ pub(super) fn delete_keyed<R: Runtime>(
         let mut versions = Vec::new();
         heap.scan(pager, |v| versions.push(v))?;
         for v in versions {
-            let Some(at) = keys.iter().position(|k| *k == key(&v.row)) else {
+            let found = key(&v.row);
+            let Some(at) = keys.iter().position(|k| *k == found) else {
                 continue;
             };
             let Some(seen) = v.looked_up(pager, reader.sees(&v.header.writers))? else {
