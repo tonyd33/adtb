@@ -8,5 +8,5 @@ damage heap catalog::migrations Migration
 
 probe holding verify
 ----
-Checksum { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.483911Z, where: "heap catalog::migrations Migration fails its checksum" }
-Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.483911Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Checksum { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.488520Z, where: "heap catalog::migrations Migration fails its checksum" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.488520Z, where: "the database: quarantined whole, so the findings of this run are not kept" }

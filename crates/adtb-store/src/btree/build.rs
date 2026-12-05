@@ -12,7 +12,7 @@ use crate::runtime::{Runtime, Threads};
 use crate::steps::{Retire, Step};
 use crate::storage::{Bitmapped, Damage, PageError, Pager, Pid, Quarantine};
 
-use super::node::{self, Bounds, FORMAT, Item, NodeMut, kind_of};
+use super::node::{self, Bounds, FORMAT, Item, Malformed, NodeMut, kind_of};
 use super::tree::{BTree, Error, node_of, separator, visit};
 
 /// One entry of a run.
@@ -236,16 +236,23 @@ fn page_end(page_size: usize, items: &[Item], start: usize, low: usize, level: u
     end
 }
 
+/// How a level's write ends early: with the error `stop` gives before a page, or with a page's
+/// failure as `page` names it.
+struct Ends<'a, E> {
+    stop: &'a dyn Fn() -> Option<E>,
+    page: fn(PageError) -> E,
+}
+
 /// Write `items` as the pages of `level`, left to right, each logged once, holding at most a
 /// page of them past the page being written. Returns each page's low key, empty for the
 /// leftmost, and its id; every page written is added to `made`.
-fn write_level<R: Runtime, E: From<BuildError>>(
+fn write_level<R: Runtime, E>(
     pager: &Pager<R>,
     owner: u32,
     level: u16,
     items: &mut dyn Iterator<Item = Result<Item, E>>,
     made: &mut Vec<Pid>,
-    stop: &dyn Fn() -> bool,
+    ends: &Ends<'_, E>,
 ) -> Result<Vec<(Vec<u8>, Pid)>, E> {
     let capacity = node::capacity(pager.page_size());
     let mut buf: Vec<Item> = Vec::new();
@@ -253,13 +260,11 @@ fn write_level<R: Runtime, E: From<BuildError>>(
     let mut more = true;
     let mut out = Vec::new();
     let mut new = pager.reserve();
-    let mut pid = new
-        .page(FORMAT, kind_of(level), owner)
-        .map_err(BuildError::from)?;
+    let mut pid = new.page(FORMAT, kind_of(level), owner).map_err(ends.page)?;
     let mut low: Option<Vec<u8>> = None;
     loop {
-        if stop() {
-            return Err(BuildError::Stopped.into());
+        if let Some(e) = (ends.stop)() {
+            return Err(e);
         }
         while more && (held <= capacity || buf.len() < 2) {
             match items.next().transpose()? {
@@ -284,7 +289,7 @@ fn write_level<R: Runtime, E: From<BuildError>>(
             .is_some()
             .then(|| next.page(FORMAT, kind_of(level), owner))
             .transpose()
-            .map_err(BuildError::from)?;
+            .map_err(ends.page)?;
         pager
             .update_with(new, &[pid], |p| {
                 let bounds = Bounds {
@@ -294,7 +299,7 @@ fn write_level<R: Runtime, E: From<BuildError>>(
                 };
                 node::build(p[0], level, &buf[..end], bounds);
             })
-            .map_err(BuildError::from)?;
+            .map_err(ends.page)?;
         made.push(pid);
         out.push((low.take().unwrap_or_default(), pid));
         let Some(right) = right else {
@@ -331,16 +336,72 @@ impl BTree {
             before = Some(e.clone());
             Ok(Item::entry(e))
         });
+        let ends = Ends {
+            stop: &|| stop().then(|| BuildError::Stopped.into()),
+            page: |e| BuildError::Page(e).into(),
+        };
         let mut level = 0;
-        let mut pages = write_level(pager, owner, level, &mut leaves, made, stop)?;
+        let mut pages = write_level(pager, owner, level, &mut leaves, made, &ends)?;
         while pages.len() > 1 {
             level += 1;
             let mut links = pages
                 .into_iter()
                 .map(|(low, pid)| Ok::<_, E>(Item::link(low, pid)));
-            pages = write_level(pager, owner, level, &mut links, made, stop)?;
+            pages = write_level(pager, owner, level, &mut links, made, &ends)?;
         }
         Ok(BTree::open(pages[0].1, owner))
+    }
+
+    /// Fill this tree with `entries`: the levels below the root are written as [`BTree::bulk`]
+    /// writes them, each page logged once, and the top level into the root.
+    ///
+    /// Fail with [`Error::NotEmpty`], writing nothing, when the root holds an entry or a link.
+    ///
+    /// Postcondition: on failure the root is as it was, so no page this call wrote is reachable
+    /// from it.
+    ///
+    /// Precondition: nothing else reads or writes the tree.
+    pub fn fill<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        entries: BTreeSet<Vec<u8>>,
+    ) -> Result<(), Error> {
+        let empty = {
+            let root = pager.read(self.root())?;
+            node_of(&root, self.owner())
+                .map_err(|Malformed| Error::Malformed(self.root()))?
+                .count()
+                == 0
+        };
+        if !empty {
+            return Err(Error::NotEmpty(self.root()));
+        }
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let ends = Ends {
+            stop: &|| None,
+            page: |e| e,
+        };
+        let mut items: Vec<Item> = entries.into_iter().map(Item::entry).collect();
+        let mut written = Vec::new();
+        let mut level = 0;
+        while page_end(pager.page_size(), &items, 0, 0, level) < items.len() {
+            let mut below = items.into_iter().map(Ok);
+            let pages = write_level(pager, self.owner(), level, &mut below, &mut written, &ends)?;
+            items = pages
+                .into_iter()
+                .map(|(low, pid)| Item::link(low, pid))
+                .collect();
+            level += 1;
+        }
+        let top = Bounds {
+            low: None,
+            high: None,
+            right: None,
+        };
+        pager.update(&[self.root()], |p| node::build(p[0], level, &items, top))?;
+        Ok(())
     }
 
     /// Returns the pages below the root as far as they can be followed, each level left to right

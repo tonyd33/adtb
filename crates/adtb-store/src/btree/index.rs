@@ -92,6 +92,20 @@ impl Index {
             .insert_with(pager, &self.encode(entry)?, &mut entries)
     }
 
+    /// Fill this index with `entries`, as [`BTree::fill`] fills its tree.
+    ///
+    /// Precondition: nothing else reads or writes the index.
+    ///
+    /// Panics:
+    /// - An entry's constructor is not in the index's set.
+    pub fn fill<R: Runtime>(&self, pager: &Pager<R>, entries: &[Entry]) -> Result<(), Error> {
+        let encoded = entries
+            .iter()
+            .map(|e| self.encode(e))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        self.tree.fill(pager, encoded)
+    }
+
     /// Delete `entry`. Returns false if it was not in the index.
     ///
     /// Panics:

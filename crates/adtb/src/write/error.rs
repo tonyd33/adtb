@@ -203,7 +203,7 @@ impl From<crate::btree::Error> for Error {
         match e {
             B::Page(p) => p.into(),
             B::Key(e) => e.into(),
-            e @ (B::Malformed(_) | B::Entry(..)) => Rot::Index(e).into(),
+            e @ (B::Malformed(_) | B::Entry(..) | B::NotEmpty(_)) => Rot::Index(e).into(),
             B::TooLong { len, max } => Broken::EntryTooLong { len, max }.into(),
         }
     }

@@ -32,6 +32,8 @@ pub enum Error {
     /// A stored entry does not decode under its index's key schema, and this leaf, whose range
     /// holds it, no longer holds it under its exclusive latch.
     Entry(Pid, DecodeError),
+    /// A fill met this root holding an entry or a link.
+    NotEmpty(Pid),
 }
 
 impl From<PageError> for Error {
@@ -51,6 +53,9 @@ impl std::fmt::Display for Error {
             ),
             Error::Key(e) => write!(f, "{e}"),
             Error::Entry(pid, e) => write!(f, "an entry on page {} does not decode: {e}", pid.0),
+            Error::NotEmpty(pid) => {
+                write!(f, "the root page {} of a tree to fill is not empty", pid.0)
+            }
         }
     }
 }

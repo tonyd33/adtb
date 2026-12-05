@@ -829,6 +829,67 @@ fn a_bulk_build_stops_between_pages_and_names_what_it_wrote() {
     });
 }
 
+/// Returns `n` entries sharing a 600-byte prefix, so that a few fill a leaf and the separators of
+/// a few fill an inner page.
+fn long_entries(n: u32) -> Vec<Vec<u8>> {
+    (0..n)
+        .map(|i| {
+            let mut e = vec![b'p'; 600];
+            e.extend_from_slice(&i.to_be_bytes());
+            e
+        })
+        .collect()
+}
+
+#[test]
+fn a_filled_tree_holds_its_entries_and_takes_inserts_at_every_height() {
+    let mut sim = Sim::new(94, Config::default());
+    finished(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options(FRAMES)).unwrap();
+        let mut heights = BTreeSet::new();
+        for (k, n) in [0, 1, 6, 16, 60, 600].into_iter().enumerate() {
+            let tree = BTree::create(&pager, OWNER + k as u32).unwrap();
+            let entries = long_entries(n);
+            let filled: Vec<Vec<u8>> = entries.iter().step_by(2).cloned().collect();
+            tree.fill(&pager, filled.iter().cloned().collect()).unwrap();
+            assert_eq!(Ok(filled), tree.verify(&pager), "{n} entries");
+            assert!(tree.reachable(&pager).1, "{n} entries");
+            heights.insert(tree.height(&pager).unwrap());
+            for e in entries.iter().skip(1).step_by(2) {
+                assert_eq!(Ok(true), tree.insert(&pager, e), "{n} entries");
+            }
+            assert_eq!(Ok(entries), tree.verify(&pager), "{n} entries");
+        }
+        assert!(
+            heights.is_superset(&BTreeSet::from([0, 1, 2])),
+            "heights {heights:?}"
+        );
+    });
+}
+
+#[test]
+fn a_fill_of_a_tree_holding_an_entry_or_a_link_is_refused_and_writes_nothing() {
+    let mut sim = Sim::new(95, Config::default());
+    finished(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options(FRAMES)).unwrap();
+        for (k, n) in [1, 60].into_iter().enumerate() {
+            let tree = BTree::create(&pager, OWNER + k as u32).unwrap();
+            let held = long_entries(n);
+            for e in &held {
+                assert_eq!(Ok(true), tree.insert(&pager, e), "{n} entries");
+            }
+            let pages = tree.reachable(&pager);
+            assert_eq!(
+                Err(Error::NotEmpty(tree.root())),
+                tree.fill(&pager, BTreeSet::from([b"q".to_vec()])),
+                "{n} entries"
+            );
+            assert_eq!(Ok(held), tree.verify(&pager), "{n} entries");
+            assert_eq!(pages, tree.reachable(&pager), "{n} entries");
+        }
+    });
+}
+
 /// Returns key `k` padded to 150 bytes, so that a few hundred fill several leaves.
 fn padded(k: &str) -> Vec<u8> {
     let mut e = k.as_bytes().to_vec();

@@ -711,8 +711,16 @@ impl Catalog {
             };
             let had: HashSet<&(u32, Vec<Value>)> = before.iter().collect();
             let fresh = rows.iter().filter(|&row| !had.contains(row));
+            let mut parts = Vec::new();
             for (c, rows) in by_ctor(fresh) {
-                next.insert_all(m, &next.admitted(pager, r, c, rows.into_iter().cloned())?)?;
+                parts.push(next.admitted(pager, r, c, rows.into_iter().cloned())?);
+            }
+            if b.rewritten.contains(&rid) && !b.data.rows().contains_key(&rid) {
+                next.insert_filling(m, r, &parts)?;
+            } else {
+                for part in &parts {
+                    next.insert_all(m, part)?;
+                }
             }
             let held: HashSet<&(u32, Vec<Value>)> = rows.iter().collect();
             for (c, rows) in by_ctor(before.iter().filter(|&row| !held.contains(row))) {

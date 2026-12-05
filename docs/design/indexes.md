@@ -251,6 +251,12 @@ sorted runs into an index over an empty constructor set, a sorted merge
 of the load's entries in key order into a populated index, or retail
 inserts ([maintenance.md §6](maintenance.md#6-checking-a-large-change-set)).
 
+An empty index that one transaction made and that nothing else reads
+yet, as each catalog index is when a file is created, is filled whole
+from its sorted entries: the levels below the root are built as a bulk
+build builds them, each page logged once, and the top level is written
+into the root, which keeps its id.
+
 An index is rebuilt either online, by building a new index from sorted
 runs of each heap while writes continue, catching up with writes made
 meanwhile, then swapping; or offline, with writes to the index's relation

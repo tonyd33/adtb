@@ -128,7 +128,7 @@ const KNOWN: &[Known] = &[
         what: "applies a migration under a whole-database mark",
         ticket: APPLIES_UNDER_MARK,
         seed: 6,
-        at: 607,
+        at: 606,
         then: None,
     },
     Known {
@@ -140,7 +140,7 @@ const KNOWN: &[Known] = &[
         what: "applies a migration under a whole-database mark",
         ticket: APPLIES_UNDER_MARK,
         seed: 6,
-        at: 675,
+        at: 674,
         then: None,
     },
     Known {
@@ -1181,22 +1181,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 641, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Heap, 5, 640, (Damaged, Relation, Opening)),
         (LostCurrent, Kind::Index, 5, 620, (Damaged, Relation, Opening)),
         (LostCurrent, Kind::Engine, 5, 606, (Damaged, CatalogRoot, Opening)),
         (LostCurrent, Kind::Engine, 5, 615, (Damaged, Counters, Opening)),
         (LostCurrent, Kind::Engine, 5, 608, (Damaged, CommitTimes, Opening)),
         (LostCurrent, Kind::CommitLog, 1001, 639, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 658, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 660, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 660, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::CommitLog, 5, 657, (Settled, CommitLog, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 659, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 659, (Unarmed, LsnMap, Opening)),
         (LostCurrent, Kind::Bitmap, 5, 647, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 655, (Damaged, MarksPage, Opening)),
+        (LostCurrent, Kind::Marks, 5, 654, (Damaged, MarksPage, Opening)),
         (LostCurrent, Kind::Heap, 1001, 641, (Damaged, Relation, Running)),
-        (Recycled, Kind::Heap, 1001, 603, (Damaged, Relation, Running)),
+        (Recycled, Kind::Heap, 1001, 624, (Damaged, Relation, Running)),
         (Flipped, Kind::Heap, 3, 620, (Damaged, Relation, Opening)),
         (Flipped, Kind::CommitLog, 5, 609, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 660, (Unread, LsnMap, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 659, (Unread, LsnMap, Opening)),
     ]
 };
 
@@ -1688,7 +1688,7 @@ enum Shows {
 
 /// The pairs the search must still reach: a lost write of the settings heap beside a damage list
 /// page unreadable for good, which opens for verify; a lost write of a status page whose
-/// settle's rewrite the crash after the tear of an engine page at 680 tears; and a lost write of a
+/// settle's rewrite the crash after the tear of an engine page at 675 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
@@ -1702,10 +1702,10 @@ const PINNED_PAIRS: &[PinnedPair] = &[
         Shows::ReadFailed,
     ),
     (
-        3,
-        (678, Kind::CommitLog),
+        6,
+        (674, Kind::CommitLog),
         Point {
-            at: 680,
+            at: 675,
             injection: Injection::Torn,
         },
         Kind::Engine,
@@ -1713,9 +1713,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         3,
-        (721, Kind::CommitLog),
+        (718, Kind::CommitLog),
         Point {
-            at: 722,
+            at: 719,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::LsnMap,

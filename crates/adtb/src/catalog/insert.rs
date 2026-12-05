@@ -1,6 +1,5 @@
 use adtb_lang::types::RelId;
 
-use crate::btree::Index;
 use crate::key::{Entry, Value};
 use crate::runtime::Runtime;
 
@@ -9,13 +8,13 @@ use super::ids::{ctor_id, ctor_index, relation, stored};
 use super::keying::row_key;
 use super::{Catalog, Error, Migrating};
 
-/// A row and the entry each index over its constructor takes for it.
-struct Keyed<'c, T> {
+/// A row and the entry each index over its constructor takes for it, by `I` naming the index.
+struct Keyed<I, T> {
     row: T,
-    entries: Vec<(&'c Index, Vec<Value>)>,
+    entries: Vec<(I, Vec<Value>)>,
 }
 
-impl<T: AsRef<[Value]>> AsRef<[Value]> for Keyed<'_, T> {
+impl<I, T: AsRef<[Value]>> AsRef<[Value]> for Keyed<I, T> {
     fn as_ref(&self) -> &[Value] {
         self.row.as_ref()
     }
@@ -51,6 +50,55 @@ impl Catalog {
                 let c = ctor_index(self.schema(), r, cid).expect("a constructor of the relation");
                 self.insert_ctor(m, r, c, rows)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Insert the rows of `parts`, all of relation `r`, as `m.x`, each constructor relation's in
+    /// order, and fill each index over `r` with their entries at once.
+    ///
+    /// Fail with the index's [`crate::btree::Error::NotEmpty`] when an index over `r` holds an entry.
+    ///
+    /// Preconditions: `m` made every heap and index of `r`, and each heap holds nothing yet.
+    ///
+    /// Panics:
+    /// - `parts` holds a relation other than `r`, or a constructor this catalog's schema lacks.
+    pub(super) fn insert_filling<R: Runtime>(
+        &self,
+        m: &Migrating<'_, R>,
+        r: RelId,
+        parts: &[Admitted],
+    ) -> Result<(), Error> {
+        let held: Vec<_> = self.indexes.of(r).collect();
+        let mut entries: Vec<Vec<Entry>> = vec![Vec::new(); held.len()];
+        for (&rid, ctors) in parts.iter().flat_map(Admitted::rows) {
+            assert_eq!(
+                Some(r),
+                relation(self.schema(), rid),
+                "a filled part is of `r`"
+            );
+            for (&cid, rows) in ctors {
+                let c = ctor_index(self.schema(), r, cid).expect("a constructor of the relation");
+                let ctor = stored(cid);
+                let keyed = rows.iter().map(|row| {
+                    let mut keys = Vec::new();
+                    for (i, (_, index, k)) in held.iter().enumerate() {
+                        if let Some(key) = row_key(k, index.schema(), c, row)? {
+                            keys.push((i, key));
+                        }
+                    }
+                    Ok(Keyed { row, entries: keys })
+                });
+                m.insert_all(self.heap(r, c), keyed, |k, tid| {
+                    for (i, key) in k.entries {
+                        entries[i].push(Entry { key, ctor, tid });
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        for ((_, index, _), of) in held.iter().zip(&entries) {
+            index.fill(m.pager, of)?;
         }
         Ok(())
     }
