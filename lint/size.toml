@@ -1,7 +1,8 @@
 # The size stage of `cargo xtask check` counts the tokens of each Rust source git tracks, and of
 # each one a module tree reaches, as rust-code-analysis-cli counts its Halstead length, operators
 # and operands. [prod] and [test] hold each member's budget for its production and its test
-# sources: the stage fails when a member holds more. [over] holds each source past 10000 tokens:
+# code, code under a cfg that implies test or the feature testing counting as test code: the
+# stage fails when a member holds more. [over] holds each source past 10000 tokens:
 # the stage fails on a source past 10000 that holds more than its entry. [unparsed] holds each
 # source's bytes under nodes the tool cannot parse, whose tokens may go uncounted: the stage fails
 # when a source has more (none without an entry) and when it has fewer. [unresolved] holds each
@@ -24,39 +25,40 @@
 "crates/adtb/src/storage/dump_tests.rs" = 10702
 
 [prod]
-"crates/adtb" = 249460
-"crates/adtb-codegen" = 4974
-"crates/adtb-exec" = 105174
-"crates/adtb-file" = 6048
-"crates/adtb-heap" = 55261
-"crates/adtb-lang" = 366250
-"crates/adtb-server" = 3223
-"crates/adtb-shell" = 3858
-"crates/adtb-store" = 112579
-"crates/adtb-sys" = 20951
+"crates/adtb" = 233451
+"crates/adtb-codegen" = 4753
+"crates/adtb-exec" = 102009
+"crates/adtb-file" = 5955
+"crates/adtb-heap" = 49928
+"crates/adtb-lang" = 365386
+"crates/adtb-server" = 3216
+"crates/adtb-shell" = 3276
+"crates/adtb-store" = 102598
+"crates/adtb-sys" = 17221
 "crates/adtb-tree-sitter" = 107
-"xtask" = 27318
+"xtask" = 27937
 
 [test]
-"crates/adtb" = 179005
-"crates/adtb-codegen" = 775
+"crates/adtb" = 195014
+"crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 46144
-"crates/adtb-exec" = 11575
-"crates/adtb-heap" = 59154
+"crates/adtb-exec" = 14740
+"crates/adtb-file" = 93
+"crates/adtb-heap" = 64487
 "crates/adtb-heap-cap" = 4988
-"crates/adtb-lang" = 110447
+"crates/adtb-lang" = 111311
 "crates/adtb-reference" = 36710
 "crates/adtb-script" = 1861
-"crates/adtb-server" = 3539
-"crates/adtb-shell" = 6808
+"crates/adtb-server" = 3546
+"crates/adtb-shell" = 7390
 "crates/adtb-sim" = 304077
 "crates/adtb-simkit" = 5422
-"crates/adtb-store" = 58207
-"crates/adtb-sys" = 5102
+"crates/adtb-store" = 68188
+"crates/adtb-sys" = 8832
 "crates/adtb-testkit" = 152306
 "crates/adtb-tree-sitter" = 1237
-"xtask" = 5903
+"xtask" = 6909
 
 [unparsed]
 "crates/adtb-heap-cap/src/lib.rs" = 15
