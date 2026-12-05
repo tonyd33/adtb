@@ -7,6 +7,7 @@ use super::*;
 use crate::ast::{MigrationFile, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::grant::IdKind;
+use crate::evolve::memo::RelabelMemo;
 use crate::evolve::source::rekey_leaves_no_old_reference;
 use crate::evolve::{Clause, Kept, Resolved, ResolvedOp};
 use crate::span::{Diag, FileDiag, FileId, Span};
@@ -267,6 +268,7 @@ impl Model {
         let module = m.module.text.as_str();
         let mut run = Run::new(m, text).new_text(new_text);
         let mut model = self.clone();
+        model.relabels = RelabelMemo::default();
         model.version += 1;
         model.lifted.clear();
         model.expecting(m);

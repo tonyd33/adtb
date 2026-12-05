@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Mutex;
 
 use super::*;
+use crate::ids::{Slot, Space};
 
 /// The most schemas one memo holds.
 pub(super) const BOUND: usize = 32;
@@ -239,5 +240,98 @@ impl ParsedMemo {
             }
         }
         if errs.is_empty() { Ok(out) } else { Err(errs) }
+    }
+}
+
+/// What a relabel of a build reads besides the build: the ids held by object key, the ids placed
+/// by slot, the next id of each space and the write states.
+pub(super) type Read<'a> = (
+    &'a BTreeMap<ObjectKey, u64>,
+    &'a [(Slot, u64)],
+    &'a BTreeMap<Space, u64>,
+    &'a schema::States,
+);
+
+/// A relabelled schema and the next id of each space after it.
+pub(super) type Relabelled = (Schema, BTreeMap<Space, u64>);
+
+struct Relabel {
+    build: Arc<Schema>,
+    held: BTreeMap<ObjectKey, u64>,
+    placed: Vec<(Slot, u64)>,
+    next: BTreeMap<Space, u64>,
+    states: schema::States,
+    relabelled: Relabelled,
+}
+
+/// The most relabels one memo holds.
+const RELABEL_BOUND: usize = 32;
+
+/// A bounded memo of relabelled builds, most recently used first. A model and its clones share
+/// one, from the start of a migration run to the start of the next.
+#[derive(Clone, Default)]
+pub(super) struct RelabelMemo(Arc<Mutex<VecDeque<Relabel>>>);
+
+impl fmt::Debug for RelabelMemo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RelabelMemo")
+    }
+}
+
+impl RelabelMemo {
+    fn entries(&self) -> std::sync::MutexGuard<'_, VecDeque<Relabel>> {
+        self.0
+            .lock()
+            .expect("no panic while the memo's lock is held: it only compares and moves entries")
+    }
+
+    /// Returns what `relabel` gives, held once per build `build` and `read`.
+    ///
+    /// Preconditions: `relabel` reads nothing but `build`, the files built with it and `read`.
+    pub(super) fn relabelled(
+        &self,
+        build: &Arc<Schema>,
+        read: Read<'_>,
+        relabel: impl FnOnce() -> Relabelled,
+    ) -> Relabelled {
+        let (held, placed, next, states) = read;
+        let same = |r: &Relabel| {
+            Arc::ptr_eq(&r.build, build)
+                && r.held == *held
+                && r.placed == placed
+                && r.next == *next
+                && r.states == *states
+        };
+        let hit = {
+            let mut entries = self.entries();
+            let at = entries.iter().position(same);
+            at.and_then(|at| entries.remove(at)).map(|hit| {
+                let out = hit.relabelled.clone();
+                entries.push_front(hit);
+                out
+            })
+        };
+        if let Some(out) = hit {
+            #[cfg(any(test, feature = "testing"))]
+            if crate::sampled::RELABELS.due() {
+                assert!(
+                    relabel() == out,
+                    "a held relabel equals the relabel of its build again"
+                );
+            }
+            return out;
+        }
+        let out = relabel();
+        let mut entries = self.entries();
+        entries.push_front(Relabel {
+            build: build.clone(),
+            held: held.clone(),
+            placed: placed.to_vec(),
+            next: next.clone(),
+            states: states.clone(),
+            relabelled: out.clone(),
+        });
+        entries.truncate(RELABEL_BOUND);
+        out
     }
 }

@@ -536,11 +536,11 @@ impl Model {
         &self,
         schema: &Schema,
         files: &[(FileId, ast::SchemaFile)],
+        placed: &BTreeMap<crate::ids::Slot, u64>,
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
         let mut out = schema.ids().clone();
         let objs = objects(schema, files);
-        let placed: BTreeMap<crate::ids::Slot, u64> = self.placed(schema).into_iter().collect();
         let ids = placing(&objs, &|s| placed.get(s).copied(), &self.held_ids, next);
         for o in &objs {
             out.forget(o.slot());
@@ -590,18 +590,25 @@ impl Model {
         let texts = inputs.texts();
         let built = self.memo.built(inputs, &self.parsed, Owner::Model)?;
         let files = built.files().clone();
-        let next = RefCell::new(self.next.clone());
-        let schema = built.schema().relabelled(
-            &|s| self.assigned(s, &files, &mut next.borrow_mut()),
-            &self.schema_states(),
-        );
+        let states = self.schema_states();
+        let placed = self.placed(built.schema());
+        let read = (&self.held_ids, &placed[..], &self.next, &states);
+        let (schema, next) = self.relabels.relabelled(built.schema(), read, || {
+            let next = RefCell::new(self.next.clone());
+            let placed = placed.iter().cloned().collect();
+            let schema = built.schema().relabelled(
+                &|s| self.assigned(s, &files, &placed, &mut next.borrow_mut()),
+                &states,
+            );
+            (schema, next.into_inner())
+        });
         Ok((
             Built {
                 schema,
                 files,
                 texts,
             },
-            next.into_inner(),
+            next,
         ))
     }
 

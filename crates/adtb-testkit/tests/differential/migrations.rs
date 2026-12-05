@@ -1859,6 +1859,10 @@ fn generated_migrations_keep_their_invariants() {
             "a held replay of a logged migration checked against the migration applied again",
             &sampled::REPLAYS,
         ),
+        (
+            "a held relabel of a build checked against its build relabelled again",
+            &sampled::RELABELS,
+        ),
     ] {
         assert_reached(what, held.checked() as usize, 1);
     }

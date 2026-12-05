@@ -129,6 +129,7 @@ pub(super) struct Model {
     naming: naming::Naming,
     memo: super::memo::BuiltMemo,
     parsed: super::memo::ParsedMemo,
+    relabels: super::memo::RelabelMemo,
 }
 
 /// A declaration held as its text: the name it is found by and its text without the module

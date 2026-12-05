@@ -83,7 +83,7 @@ impl Schema {
         }
         Schema {
             defs: self.defs.clone(),
-            ids,
+            ids: Arc::new(ids),
             stages,
             value_stages,
             temps: BTreeMap::new(),

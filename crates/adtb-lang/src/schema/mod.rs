@@ -401,7 +401,7 @@ impl TypeName {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schema {
     defs: Arc<SchemaDefs>,
-    ids: CatalogIds,
+    ids: Arc<CatalogIds>,
     /// The write state of each constructor relation that is not enabled.
     stages: BTreeMap<(RelId, u32), Stage>,
     /// The write state of each value-level constructor that is not enabled.
@@ -1417,7 +1417,7 @@ fn build_over(
                 engine_ctors: None,
                 engine_ids: None,
             }),
-            ids: CatalogIds::default(),
+            ids: Arc::default(),
             stages: BTreeMap::new(),
             value_stages: BTreeMap::new(),
             temps: BTreeMap::new(),
@@ -1433,7 +1433,7 @@ fn build_over(
     }
     b.schema.defs_mut().engine_ctors = Some(EngineCtors::of(&b.schema));
     b.schema.defs_mut().engine_ids = Some(built_in.engine_ids(&b.schema));
-    b.schema.ids = crate::ids::declared(&b.schema, files);
+    b.schema.ids = Arc::new(crate::ids::declared(&b.schema, files));
     Ok(b.schema)
 }
 

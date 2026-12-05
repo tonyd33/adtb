@@ -66,6 +66,9 @@ pub static ENGINE_IDS: Sampler = Sampler::new(2);
 /// The uses of a logged migration's held replay.
 pub static REPLAYS: Sampler = Sampler::new(3);
 
+/// The hits of the relabels a migration run's model holds.
+pub static RELABELS: Sampler = Sampler::new(4);
+
 /// Returns whether the nextest profile `deep` runs this process, which samples hits outside
 /// [`checking_every_hit`].
 pub(crate) fn sampling() -> bool {
