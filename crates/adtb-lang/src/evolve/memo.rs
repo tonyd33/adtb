@@ -101,9 +101,7 @@ struct Built {
 
 /// A bounded memo of builds by their inputs, most recently used first.
 ///
-/// A source and its clones share one. So do a model and its clones from the start of one
-/// migration run, which takes a new memo, to the start of the next: the run's operators, the
-/// models after each, its probes and reverts, and the sources replayed from them.
+/// A source and its clones share one, and so do the models lifted from it and their clones.
 #[derive(Clone, Default)]
 pub(super) struct BuiltMemo(Arc<Mutex<VecDeque<Built>>>);
 

@@ -209,7 +209,10 @@ impl Source {
                 m.module.text.clone(),
                 text.to_string(),
                 m.operators.clone(),
-                Arc::new(self.clone()),
+                Arc::new(Source {
+                    memo: memo::BuiltMemo::default(),
+                    ..self.clone()
+                }),
             ));
             return Ok((next, checked, got));
         }

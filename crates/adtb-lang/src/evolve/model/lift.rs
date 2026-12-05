@@ -41,6 +41,8 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
         log: src.log.iter().map(LogM::of).collect(),
         logged: src.log.clone(),
         packages: src.packages.clone(),
+        memo: src.memo.clone(),
+        parsed: src.parsed.clone(),
         ..Model::default()
     };
     for (file, sf) in &files {

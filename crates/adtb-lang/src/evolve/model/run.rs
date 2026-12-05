@@ -9,7 +9,7 @@ use super::*;
 use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, canonical_term};
 use crate::check;
-use crate::evolve::memo::{BuildInputs, BuiltMemo, Owner};
+use crate::evolve::memo::{BuildInputs, Owner};
 use crate::evolve::{SourceDecl, decl_exprs, each_type, walk_type};
 use crate::ids::{CatalogIds, objects, placing};
 use crate::lex::{Tok, lex};
@@ -612,11 +612,6 @@ impl Model {
             src.memo.put(inputs, built);
         }
         src
-    }
-
-    /// Take a new memo of builds, for a migration run.
-    pub(super) fn new_memo(&mut self) {
-        self.memo = BuiltMemo::default();
     }
 
     /// Build as `built` does, the objects no declaration holds an id for taking theirs, and
