@@ -1,0 +1,31 @@
+# Drop relation is refused while a reference or a definition names it, and takes its sets and
+# write states with it.
+schema use migrating
+  type Badge { name: Text } = Plain | Color { rgb: I32 }
+  relation post_badges : Badge key name
+  relation user_badges : Badge key name
+  set Simple of post_badges = Plain
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop relation users", detail: "`drop relation users` is refused while field `Identity.user` references it" } } }
+  module auth
+  drop relation users
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop relation identities", detail: "`drop relation identities` is refused while constraint `login_present` names it" } } }
+  module auth
+  drop relation identities
+
+migrate
+  module auth
+  drop relation post_badges
+
+query
+  from r in catalog::relations where r.name == "post_badges" and r.dropped == None select r.name
+----
+
+query
+  from s in catalog::named_sets where s.name == "Simple" and s.dropped == None select s.name
+----
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.name == "post_badges" select s.ctor.name
+----

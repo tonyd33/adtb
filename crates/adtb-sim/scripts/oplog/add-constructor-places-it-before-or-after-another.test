@@ -1,0 +1,38 @@
+# Add constructor places the constructor before or after another, which must be a constructor of
+# the type.
+schema use migrating
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text } before Google
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> scalar_len(c.domain) == 0
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None select { at: c.position, c: c.name }
+----
+{ at: 1, c: "EmailPass" }
+{ at: 2, c: "Corp" }
+{ at: 3, c: "Google" }
+{ at: 4, c: "Apple" }
+
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constructor Identity.Corp before Nope", detail: "`Nope` is not a constructor of `Identity`" } } }
+  module auth
+  add constructor Identity.Corp before Nope
+
+migrate
+  module auth
+  add constructor Identity.Corp after EmailPass
+    arm display_name: Corp c -> "corp"
+    arm login_present: Corp c -> false
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select f.name }
+----
+{ at: 1, c: "EmailPass", fields: ["email", "hash"] }
+{ at: 2, c: "Corp", fields: [] }
+{ at: 3, c: "Google", fields: ["gid"] }
+{ at: 4, c: "Apple", fields: ["sub"] }

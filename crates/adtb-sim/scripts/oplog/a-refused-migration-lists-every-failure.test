@@ -1,0 +1,7 @@
+# A refused migration lists every operator's failure.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop fn nosuch", detail: "module `auth` declares no fn `nosuch`\nmodule `auth` declares no constraint `nothing`" } } }
+  module auth
+  drop fn nosuch
+  drop constraint nothing

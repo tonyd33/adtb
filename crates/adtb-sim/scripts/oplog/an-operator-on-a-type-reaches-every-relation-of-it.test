@@ -1,0 +1,33 @@
+# An operator on a type reaches every relation of it; enable acts on one relation.
+schema use migrating
+  type Badge { name: Text } = Plain | Color { rgb: I32 }
+  relation post_badges : Badge key name
+  relation user_badges : Badge key name
+  set Simple of post_badges = Plain
+
+migrate
+  module auth
+  add constructor Badge.Emoji { glyph: Text }
+    joins post_badges.Simple
+
+query rowsort
+  from s in catalog::ctor_states where s.ctor.name == "Emoji" select { r: s.relation.name, stage: s.stage }
+----
+{ r: "post_badges", stage: Declared }
+{ r: "user_badges", stage: Declared }
+
+query rowsort
+  from m in catalog::set_members where m.set.name == "Simple" select m.ctor.name
+----
+"Emoji"
+"Plain"
+
+migrate
+  module auth
+  enable post_badges.Emoji
+
+query rowsort
+  from s in catalog::ctor_states where s.ctor.name == "Emoji" select { r: s.relation.name, stage: s.stage }
+----
+{ r: "post_badges", stage: Enabled }
+{ r: "user_badges", stage: Declared }

@@ -1,0 +1,12 @@
+# A migration takes the next version and joins the log.
+schema use migrating
+
+migrate
+  module auth
+  add index (user) in identities
+
+query rowsort
+  from m in catalog::migrations select m.version
+----
+migrations.key(1)
+migrations.key(2)

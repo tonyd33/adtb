@@ -1,0 +1,19 @@
+# An arm for a computed field goes to the computed field's match.
+schema
+  module auth
+  type Shape { id: Key shapes } = Circle { r: F64 } | Rect { w: F64, h: F64 }
+  relation shapes : Shape
+    key id generate sequence
+    computed area: F64 = match self
+      | Circle c -> 3.14159 * c.r * c.r
+      | Rect r   -> r.w * r.h
+
+migrate
+  module auth
+  add constructor Shape.Square { side: F64 }
+    arm shapes.area: Square q -> q.side * q.side
+
+query
+  from c in catalog::computed where c.name == "area" and c.dropped == None select c.text
+----
+"match self\n    | Circle c -> 3.14159 * c.r * c.r\n    | Rect r   -> r.w * r.h\n  | Square q -> q.side * q.side"

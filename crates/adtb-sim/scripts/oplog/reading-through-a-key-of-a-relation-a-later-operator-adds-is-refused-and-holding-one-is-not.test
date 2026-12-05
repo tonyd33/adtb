@@ -1,0 +1,84 @@
+# Reading through a key of a relation a later operator of the migration adds is refused; holding
+# one is not.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "define fn owner_name (d: Doc) -> Text = d.owner.name", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  add type Doc = { id: Key docs, owner: Key users }
+  add relation docs : Doc key id generate sequence
+  define fn owner_name (d: Doc) -> Text = d.owner.name
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "define fn v (k: Key users) -> I64 = value(k)", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  define fn v (k: Key users) -> I64 = value(k)
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "define fn v (k: Key users) -> I64 = match k | User _ -> 1", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  define fn v (k: Key users) -> I64 = match k | User _ -> 1
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add constraint named = from d in docs where d.owner.name == \"\" select d", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  add type Doc = { id: Key docs, owner: Key users }
+  add relation docs : Doc key id generate sequence
+  add constraint named = from d in docs where d.owner.name == "" select d
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add type Doc ordered = Doc { owner: Key users }", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  add type Doc ordered = Doc { owner: Key users }
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "define fn f (s: Span (Key users)) -> I64 = 1", detail: "`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  define fn f (s: Span (Key users)) -> I64 = 1
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add type Doc = { at: Span (Key users) }", detail: "a reference is a direct field of type `Key r.S` or `Option (Key r.S)`\n`users` is added by a later operator of this migration" } } }
+  module m
+  add module m
+  add type Doc = { at: Span (Key users) }
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+schema
+  module m
+  type T { id: Key ts } = A | B
+  relation ts : T key id generate sequence
+
+migrate
+  module m
+  deprecate ts.A
+
+migrate
+  module m
+  add type Doc = { id: Key docs, owner: Key users }
+  add relation docs : Doc key id generate sequence
+  remove constructor T.A
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+schema
+  module m
+  type Price = { sku: Text, n: I64 }
+  relation prices : Price key sku
+
+migrate
+  module m
+  add type Doc = { id: Key docs, owner: Key users }
+  add relation docs : Doc key id generate sequence
+  rekey relation prices key (sku, n)
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence

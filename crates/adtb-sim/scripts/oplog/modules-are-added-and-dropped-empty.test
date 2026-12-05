@@ -1,0 +1,42 @@
+# Modules are added and dropped empty; no module takes an engine module's name.
+schema use migrating
+
+migrate
+  module billing
+  add module billing
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add module billing", detail: "module `billing` already exists" } } }
+  module billing
+  add module billing
+
+migrate
+  module billing
+  drop module billing
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop module billing", detail: "no module `billing`" } } }
+  module x
+  drop module billing
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add module auth", detail: "module `auth` already exists" } } }
+  module auth
+  add module auth
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add module catalog", detail: "no module may be named `catalog`" } } }
+  module x
+  add module catalog
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add module sys", detail: "no module may be named `sys`" } } }
+  module x
+  add module sys
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add module prelude", detail: "no module may be named `prelude`" } } }
+  module x
+  add module prelude
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop module auth", detail: "`drop module auth` is refused while the module holds type `User`" } } }
+  module auth
+  drop module auth
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop module nosuch", detail: "no module `nosuch`" } } }
+  module x
+  drop module nosuch

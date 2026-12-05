@@ -1,0 +1,46 @@
+# Rename set rewrites the index scopes, references and definitions naming the set.
+schema use migrating
+
+migrate
+  module auth
+  add index (user) in identities.OAuth
+  add type Link = { id: Key links, login: Key identities.OAuth }
+  add relation links : Link key id generate sequence
+  define fn federated () -> Set Text = from i in identities.OAuth select match i | Google g -> g.gid | Apple a -> a.sub
+
+migrate
+  module auth
+  rename set OAuth of identities to Federated
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user) in Federated"
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+
+query
+  from f in catalog::fields where f.name == "login" and f.dropped == None select f.field_type
+----
+"Key identities.(Google | Apple)"
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    joins identities.Federated
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> false
+    arm federated: Corp c -> c.domain
+
+query
+  from f in catalog::fields where f.name == "login" and f.dropped == None select f.field_type
+----
+"Key identities.(Google | Apple | Corp)"
+
+query
+  from f in catalog::functions.Language where f.name == "federated" select f.body
+----
+"from i in identities.Federated select match i | Google g -> g.gid | Apple a -> a.sub\n  | Corp c -> c.domain"

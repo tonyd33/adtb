@@ -1,0 +1,30 @@
+# Rename field follows field accesses, patterns, record literals and clauses, and leaves another
+# constructor's field alone.
+schema use migrating
+
+migrate
+  module auth
+  define fn gids () -> Set Text = from g in identities.Google select g.gid
+  define fn pun (i: Identity) -> Text = match i | Google { gid } -> gid | EmailPass e -> e.email | Apple a -> a.sub
+  define fn make (u: Key users) -> Identity = Google { id: identities.key(uuid("x")), user: u, gid: "g" }
+
+migrate
+  module auth
+  rename field Identity.Google.gid to subject
+
+query rowsort
+  from f in catalog::functions.Language where f.module == "auth" select { name: f.name, body: f.body }
+----
+{ body: "from g in identities.Google select g.subject", name: "gids" }
+{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.subject\n  | Apple a     -> a.sub", name: "display_name" }
+{ body: "match i | Google { subject: gid } -> gid | EmailPass e -> e.email | Apple a -> a.sub", name: "pun" }
+{ body: "Google { id: identities.key(uuid(\"x\")), user: u, subject: \"g\" }", name: "make" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (sub) in Apple"
+"unique (subject) in Google"

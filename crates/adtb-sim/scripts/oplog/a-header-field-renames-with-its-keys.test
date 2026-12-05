@@ -1,0 +1,22 @@
+# A header field renames with the key and the generated value naming it.
+schema use migrating
+
+migrate
+  module auth
+  rename field Identity.id to ident
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "Identity" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "ident", type: "Key identities" }
+{ at: 2, name: "user", type: "Key users" }
+
+query
+  from i in catalog::indexes where i.relation.name == "identities" and i.kind == PrimaryKey and i.dropped == None select i.clause
+----
+"key ident"
+
+query
+  from d in catalog::defaults where d.relation.name == "identities" and d.dropped == None select { field: d.field.name, text: d.text }
+----
+{ field: "ident", text: "generate uuidv7" }

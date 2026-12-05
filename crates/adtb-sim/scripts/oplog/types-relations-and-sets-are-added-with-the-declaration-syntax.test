@@ -1,0 +1,33 @@
+# Types, relations and sets are added with the declaration syntax, the relation's constructors
+# enabled.
+schema use migrating
+
+migrate
+  module auth
+  add type Device = { id: Key devices, owner: Key users on delete restrict, label: Text }
+  add relation devices : Device key id generate sequence
+  add set Mail of identities = EmailPass
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.sum.name == "Device" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", type: "Key devices" }
+{ at: 2, name: "owner", type: "Key users" }
+{ at: 3, name: "label", type: "Text" }
+
+query rowsort
+  from m in catalog::set_members where m.set.name == "Mail" and m.set.relation.name == "identities" select m.ctor.name
+----
+"EmailPass"
+
+query
+  from s in catalog::ctor_states where s.relation.name == "devices" select { c: s.ctor.name, stage: s.stage }
+----
+{ c: "Device", stage: Enabled }
+
+run
+  insert users { id: users.key(1), name: "ann" }
+  insert devices { id: devices.key(1), owner: users.key(1), label: "d" }
+
+error Violated { constraint: "auth::devices.Device.owner", report: 1 rows, redacted: 0 }
+  delete u in users where key u == users.key(1)

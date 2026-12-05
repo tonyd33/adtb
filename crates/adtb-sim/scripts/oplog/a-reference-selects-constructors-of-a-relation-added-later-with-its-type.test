@@ -1,0 +1,18 @@
+# A reference selects constructors of a relation added later in the migration, by its type.
+migrate
+  module world
+  add module world
+  add type Region { id: Key regions, parent: Option (Key regions.Settled) }
+    = Wild
+    | Town { mayor: Key people.Living }
+  add type Person { id: Key people, home: Key regions.Town }
+    = Living
+    | Dead
+  add relation regions : Region key id generate sequence
+  add set Settled of regions = Town
+  add relation people : Person key id generate sequence
+
+query
+  from f in catalog::fields where f.name == "parent" and f.dropped == None select f.field_type
+----
+"Option (Key regions.Town)"

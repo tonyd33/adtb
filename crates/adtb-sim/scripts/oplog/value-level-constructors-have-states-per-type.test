@@ -1,0 +1,36 @@
+# Value-level constructors of a type a field holds have write states per type: Enabled when the
+# type is added, Declared when a constructor is added, and moved by enable.
+schema use migrating
+
+migrate
+  module auth
+  add type Provider = Google | Okta
+  add type Login = { provider: Provider }
+
+query rowsort
+  from v in catalog::value_states where v.ctor.sum.name == "Provider" select { c: v.ctor.name, stage: v.stage }
+----
+{ c: "Google", stage: Enabled }
+{ c: "Okta", stage: Enabled }
+
+migrate
+  module auth
+  add constructor Provider.Saml
+
+query
+  from v in catalog::value_states where v.ctor.sum.name == "Provider" and v.ctor.name == "Saml" select v.stage
+----
+Declared
+
+migrate
+  module auth
+  enable Provider.Saml
+
+query
+  from v in catalog::value_states where v.ctor.sum.name == "Provider" and v.ctor.name == "Saml" select v.stage
+----
+Enabled
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "enable Provider.Nope", detail: "`Nope` is not a constructor of `Provider`" } } }
+  module auth
+  enable Provider.Nope

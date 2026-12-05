@@ -1,0 +1,17 @@
+# A migration of a missing module adds the module first.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add type Invoice = { id: Key invoices }", detail: "no module `billing`; a migration of a new module starts with `add module billing`" } } }
+  module billing
+  add type Invoice = { id: Key invoices }
+
+migrate
+  module billing
+  add module billing
+  add type Invoice = { id: Key invoices }
+  add relation invoices : Invoice key id generate sequence
+
+query
+  from t in catalog::types where t.module == "billing" select t.name
+----
+"Invoice"
