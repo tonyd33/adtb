@@ -255,7 +255,7 @@ fn sleep(rt: &SimRuntime, d: Duration) {
 }
 
 pub(super) fn refused(e: &Error) -> String {
-    e.value().to_string()
+    e.value()
 }
 
 pub(super) fn rejected(reason: &str) -> String {
@@ -823,10 +823,9 @@ impl Script {
                 match engine::ended(db, step.line, &step.body)
                     .map_err(|d| Differs::at(step, d.message))?
                 {
-                    Ended::Refused(e) if e.value().to_string() == want => Ok(()),
+                    Ended::Refused(e) if e.value() == want => Ok(()),
                     Ended::Refused(e) => {
-                        Err(Differs::at(step, "refused otherwise")
-                            .refusal(want, e.value().to_string()))
+                        Err(Differs::at(step, "refused otherwise").refusal(want, e.value()))
                     }
                     Ended::Succeeded => {
                         Err(Differs::at(step, "succeeds").values(want, "success".into()))

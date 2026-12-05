@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use adtb_lang::ids::{CatCtorId, engine_ctor as k};
-use adtb_lang::schema::{Prelude, Schema, TypeDefKind};
+use adtb_lang::schema::{self, Prelude, Schema, TypeDefKind};
+use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty, TypeId};
 
 use crate::catalog::codec::{Field, Fields, Listed, ctor_fields, field, listed};
@@ -250,7 +251,47 @@ enum Part<'a> {
     Ctor(CatCtorId, Vec<(Field, Part<'a>)>),
 }
 
+/// The sums of the prelude and the textual form of its `Error`.
+static PRELUDE: LazyLock<(Sums, Form)> = LazyLock::new(|| {
+    let schema = schema::build(&[]).expect("the prelude builds");
+    let form = Form::of(&schema, &data(schema.prelude().error()));
+    (Sums::new(&schema), form)
+});
+
 impl Error {
+    /// Returns the error as its value of the prelude sum `Error` in the textual syntax, on one
+    /// line. A `Violated` error, whose report has no value, shows its report as the count of its
+    /// rows, `report: N rows`.
+    pub fn value(&self) -> String {
+        let (sums, form) = &*PRELUDE;
+        match self.prelude_value(sums) {
+            Ok(v) => print(&v, form).expect("a prelude value prints in the prelude's form"),
+            Err(NoValue::Report) => {
+                let Error::Rejected {
+                    reason:
+                        RejectReason::Violated {
+                            constraint,
+                            report,
+                            redacted,
+                        },
+                } = self
+                else {
+                    unreachable!("only a `Violated` error holds a report")
+                };
+                let constraint = print(
+                    &Val::Text(constraint.as_str().into()),
+                    &Form::Base(Base::Text),
+                )
+                .expect("a text prints");
+                let rows = report.len();
+                format!(
+                    "Rejected {{ reason: Violated {{ constraint: {constraint}, report: {rows} rows, \
+                     redacted: {redacted} }} }}"
+                )
+            }
+        }
+    }
+
     /// Returns the error as its value of the prelude sum `Error` of `sums`.
     pub(super) fn prelude_value(&self, sums: &Sums) -> Result<Val, NoValue> {
         sums.part(self.part(), &data(sums.prelude.error()))

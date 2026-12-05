@@ -148,7 +148,7 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 format!("a statement before the last is refused with {}", shown(&e)),
             )),
             Ended::Refused(e) => {
-                let value = e.value().to_string();
+                let value = e.value();
                 let got = value
                     .strip_prefix(&format!("{} {{ reason: ", ctor(&e)))
                     .and_then(|v| v.strip_suffix(" }"))

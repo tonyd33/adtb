@@ -99,7 +99,7 @@ pub(super) fn ended<'a>(
             };
             let got = db.begin(&opts).map(|t| {
                 if let Some(id) = id {
-                    positions.insert(id.clone(), t.id().0.to_string());
+                    positions.insert(id.clone(), format!("TxnId({})", t.id().0));
                 }
                 txns.insert(name.clone(), t);
             });
@@ -114,7 +114,7 @@ pub(super) fn ended<'a>(
             bindable(step, positions, position.as_ref())?;
             let got = taken(txns, step, name)?.commit(None).map(|p| {
                 if let Some(at) = position {
-                    let shown = format!("{{ epoch: {}, lsn: {} }}", p.epoch, p.lsn);
+                    let shown = format!("Position {{ epoch: {}, lsn: {} }}", p.epoch, p.lsn);
                     positions.insert(at.clone(), shown);
                 }
             });

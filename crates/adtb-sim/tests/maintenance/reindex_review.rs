@@ -1730,7 +1730,7 @@ fn assert_rejected(reason: &str, r: Result<(), adtb::Error>, what: &str) {
     let e = r.expect_err(what);
     assert_eq!(
         format!("Rejected {{ reason: {reason} }}"),
-        e.value().to_string(),
+        e.value(),
         "{what}"
     );
 }

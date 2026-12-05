@@ -597,7 +597,7 @@
 "crates/adtb/src/api/cause.rs" = 1
 "crates/adtb/src/api/command.rs" = 1
 "crates/adtb/src/api/dump.rs" = 1
-"crates/adtb/src/api/error.rs" = 2
+"crates/adtb/src/api/error.rs" = 1
 "crates/adtb/src/api/error_class_tests.rs" = 3
 "crates/adtb/src/api/error_value.rs" = 1
 "crates/adtb/src/api/mod.rs" = 1

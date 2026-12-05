@@ -86,8 +86,9 @@
 //!   [error VALUE | retry VALUE | fatal VALUE]`, `rollback NAME`: interactive transaction NAME;
 //!   one open at the next open differs. A commit's `retry` or `fatal` fails with exactly `Retry {
 //!   reason: VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
-//!   for the position the commit took, in textual syntax, and `$I` for the transaction's id; a
-//!   second binding of P or I differs.
+//!   for the position the commit took and `$I` for the transaction's id, each a value of its
+//!   prelude type in textual syntax, `Position { epoch: E, lsn: N }` and `TxnId(N)`; a second
+//!   binding of P or I differs.
 //! - `in NAME` before `run`, `query`, `error`, `fatal`, `retry`, `plan`, `probe plan` or a `call`
 //!   with an ordinal:
 //!   one call of transaction NAME; `committed` states a registered transaction committing with
