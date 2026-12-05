@@ -16,7 +16,7 @@
 "crates/adtb-lang/src/evolve_tests.rs" = 13401
 "crates/adtb-sim/tests/export/quarantine.rs" = 13063
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14777
-"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10303
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10301
 "crates/adtb-sim/tests/maintenance/verify.rs" = 10262
 "crates/adtb-sim/tests/server/bundles.rs" = 14839
 "crates/adtb-store/src/storage/pager_tests.rs" = 11300
@@ -25,7 +25,7 @@
 "crates/adtb/src/storage/dump_tests.rs" = 10702
 
 [prod]
-"crates/adtb" = 251377
+"crates/adtb" = 249880
 "crates/adtb-codegen" = 4974
 "crates/adtb-exec" = 105174
 "crates/adtb-file" = 6048
@@ -51,7 +51,7 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3539
 "crates/adtb-shell" = 6808
-"crates/adtb-sim" = 304073
+"crates/adtb-sim" = 304071
 "crates/adtb-simkit" = 5422
 "crates/adtb-store" = 58207
 "crates/adtb-sys" = 5102
