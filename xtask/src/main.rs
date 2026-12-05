@@ -5,6 +5,7 @@
 #[cfg(test)]
 extern crate adtb_heap_cap as _;
 
+mod cfg;
 mod check;
 mod grammar;
 mod layers;

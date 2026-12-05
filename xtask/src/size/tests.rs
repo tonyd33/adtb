@@ -100,7 +100,12 @@ fn every_source_counts_in_the_budget_its_module_tree_gives_whatever_its_name_or_
         "crates/a/src/lib.rs",
         "mod exec;\nmod x_tests;\n#[cfg(test)]\nmod helpers;\n#[cfg(all(test, loom))]\nmod model;\n\
          #[cfg(any(test, feature = \"t\"))]\nmod armed;\nmod gated;\n\
-         #[path = \"../tests/shared.rs\"]\nmod shared;\n#[cfg(test)]\nmod tests {\n    mod deep;\n}\n",
+         #[path = \"../tests/shared.rs\"]\nmod shared;\n#[cfg(test)]\nmod tests {\n    mod deep;\n}\n\
+         #[cfg(feature = \"testing\")]\nmod support;\nmod world;\n",
+    );
+    tree.write(
+        "crates/a/src/world.rs",
+        "#![cfg(any(test, feature = \"testing\"))]\nmod inner;\n",
     );
     tree.write("crates/a/src/exec.rs", "mod scan;\n");
     tree.write("crates/a/src/gated.rs", "#![cfg(test)]\nmod inner;\n");
@@ -112,7 +117,9 @@ fn every_source_counts_in_the_budget_its_module_tree_gives_whatever_its_name_or_
         "crates/a/src/model.rs",
         "crates/a/src/armed.rs",
         "crates/a/src/gated/inner.rs",
+        "crates/a/src/support.rs",
         "crates/a/src/tests/deep.rs",
+        "crates/a/src/world/inner.rs",
         "crates/a/src/orphan.rs",
         "crates/a/tests/shared.rs",
         "crates/a/tests/area/part.rs",
@@ -136,7 +143,10 @@ fn every_source_counts_in_the_budget_its_module_tree_gives_whatever_its_name_or_
         ("crates/a/src/lib.rs", "crates/a", prod),
         ("crates/a/src/model.rs", "crates/a", test),
         ("crates/a/src/orphan.rs", "crates/a", prod),
+        ("crates/a/src/support.rs", "crates/a", test),
         ("crates/a/src/tests/deep.rs", "crates/a", test),
+        ("crates/a/src/world.rs", "crates/a", test),
+        ("crates/a/src/world/inner.rs", "crates/a", test),
         ("crates/a/src/x_tests.rs", "crates/a", prod),
         ("crates/a/tests/area/main.rs", "crates/a", test),
         ("crates/a/tests/area/part.rs", "crates/a", test),
@@ -149,6 +159,120 @@ fn every_source_counts_in_the_budget_its_module_tree_gives_whatever_its_name_or_
     .map(|(file, member, kind)| (file.to_owned(), (member.to_owned(), kind)))
     .collect();
     assert_eq!(tree.sources(), (expected, Vec::new()));
+}
+
+/// A source holding code under each `cfg` that implies `test` or the feature `testing`, on each
+/// kind of node such a `cfg` can remove, beside code under `cfg`s that imply neither.
+const GATED: &str = r#"#[cfg(test)]
+mod tests {
+    fn t() {}
+}
+#[cfg(feature = "testing")]
+fn helper() {}
+#[cfg(any(test, feature = "testing"))]
+mod world;
+#[cfg(all(test, unix))]
+use std::fmt;
+#[cfg(not(test))]
+fn shipped() {}
+#[cfg(any(test, unix))]
+fn either() {}
+#[cfg(feature = )]
+fn odd() {}
+pub struct S {
+    a: u8,
+    #[cfg(feature = "testing")]
+    b: u8,
+    c: u8,
+}
+pub struct P(u8, #[cfg(test)] u16, u32);
+pub enum E {
+    A,
+    #[cfg(test)]
+    B,
+    C,
+}
+impl S {
+    #[cfg(test)]
+    fn probe(&self) {}
+    fn new() -> Self {
+        #[cfg(test)]
+        let x = 1;
+        #[cfg(feature = "testing")]
+        println!("x");
+        #[cfg(test)]
+        g();
+        let e = match 1 {
+            #[cfg(test)]
+            0 => 2,
+            _ => 3,
+        };
+        let v = [1, #[cfg(test)] 2, 3];
+        Self { a: 1, #[cfg(feature = "testing")] b: 2, c: e }
+    }
+}
+trait T {
+    #[cfg(test)]
+    fn hook();
+}
+"#;
+
+/// `GATED` without the code under a `cfg` that implies `test` or the feature `testing`.
+const SHIPPED: &str = r"#[cfg(not(test))]
+fn shipped() {}
+#[cfg(any(test, unix))]
+fn either() {}
+#[cfg(feature = )]
+fn odd() {}
+pub struct S {
+    a: u8,
+    c: u8,
+}
+pub struct P(u8, u32);
+pub enum E {
+    A,
+    C,
+}
+impl S {
+    fn new() -> Self {
+        let e = match 1 {
+            _ => 3,
+        };
+        let v = [1, 3];
+        Self { a: 1, c: e }
+    }
+}
+trait T {
+}
+";
+
+#[test]
+fn code_under_a_cfg_implying_test_or_the_feature_testing_counts_as_test_code_whatever_node_it_is() {
+    let members = ["crates/a", "crates/b", "crates/c"].map(|dir| (dir, false));
+    let tree = Scratch::new("size-gated", &members);
+    let world = "fn w() { g(); }\n";
+    tree.write("crates/a/src/lib.rs", GATED);
+    tree.write("crates/a/src/world.rs", world);
+    tree.write("crates/b/src/lib.rs", SHIPPED);
+    let ungated = GATED
+        .replace("feature = \"testing\"", "feature = \"other\"")
+        .replace("test", "unix");
+    tree.write("crates/c/src/lib.rs", ungated);
+    tree.write("crates/c/src/world.rs", world);
+    let (found, problems) = found(&tree.0).expect("the scratch workspace is measured");
+    assert_eq!(problems, Vec::<String>::new());
+    let count = |row: &str, member: &str| found.get(row).and_then(|r| r.get(member)).copied();
+    let (shipped, whole) = (count("prod", "crates/b"), count("prod", "crates/c"));
+    let (Some(shipped), Some(whole)) = (shipped, whole) else {
+        panic!("crates/b and crates/c hold production code: {found:?}");
+    };
+    assert!(whole > shipped, "the test code holds tokens: {found:?}");
+    let a = (count("prod", "crates/a"), count("test", "crates/a"));
+    assert_eq!(a, (Some(shipped), Some(whole - shipped)), "{found:?}");
+    assert_eq!(
+        (count("test", "crates/b"), count("test", "crates/c")),
+        (None, None)
+    );
 }
 
 #[test]

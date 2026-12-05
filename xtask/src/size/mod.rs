@@ -8,6 +8,7 @@ use crate::ratchet::{self, Counts};
 use crate::step::say;
 use crate::workspace::Workspace;
 
+mod blank;
 mod reach;
 #[cfg(test)]
 mod tests;
@@ -40,7 +41,8 @@ const HEADER: &str = "\
 # The size stage of `cargo xtask check` counts the tokens of each Rust source git tracks, and of
 # each one a module tree reaches, as rust-code-analysis-cli counts its Halstead length, operators
 # and operands. [prod] and [test] hold each member's budget for its production and its test
-# sources: the stage fails when a member holds more. [over] holds each source past 10000 tokens:
+# code, code under a cfg that implies test or the feature testing counting as test code: the
+# stage fails when a member holds more. [over] holds each source past 10000 tokens:
 # the stage fails on a source past 10000 that holds more than its entry. [unparsed] holds each
 # source's bytes under nodes the tool cannot parse, whose tokens may go uncounted: the stage fails
 # when a source has more (none without an entry) and when it has fewer. [unresolved] holds each
@@ -54,8 +56,9 @@ const HEADER: &str = "\
 /// Fail when a member holds more production or test tokens than its budget in `lint/size.toml`,
 /// when a source past the token limit holds more than its entry, when a source's bytes under nodes
 /// the tool cannot parse differ from its entry, when a module or `include!` names a file outside
-/// its member or a file that is no Rust source, or when the count of a site the stage cannot
-/// resolve differs from its entry. With `against`, also
+/// its member or a file that is no Rust source, when a production source no longer parses with its
+/// code compiled only for tests blanked, or when the count of a site the stage cannot resolve
+/// differs from its entry. With `against`, also
 /// fail on an entry above the one `lint/size.toml` holds at that revision. With `counts`, print
 /// the budget for the tree instead.
 pub(crate) fn run(
@@ -82,12 +85,7 @@ fn problems(
     counts: bool,
 ) -> Result<Vec<String>, String> {
     let root = &workspace.root;
-    let sources = reach::sources(workspace)?;
-    let names: BTreeSet<String> = sources.files.keys().cloned().collect();
-    let measured = tool::measure(root, &names)?;
-    let mut found = tally(&sources.files, &measured);
-    found.insert(UNRESOLVED.to_owned(), sources.sites);
-    let mut problems = sources.problems;
+    let (found, mut problems) = found(workspace)?;
     if counts {
         std::io::stdout()
             .lock()
@@ -114,18 +112,53 @@ fn problems(
     Ok(problems)
 }
 
-/// Returns the budget the tree holds.
+/// Returns the budget the tree holds and a line for each source the stage cannot follow.
+fn found(workspace: &Workspace) -> Result<(Counts, Vec<String>), String> {
+    let root = &workspace.root;
+    let sources = reach::sources(workspace)?;
+    let names: BTreeSet<String> = sources.files.keys().cloned().collect();
+    let measured = tool::measure(root, &names)?;
+    let scratch = workspace
+        .target
+        .join(STEP)
+        .join(format!("blanked-{}", std::process::id()));
+    let blanked = sources
+        .files
+        .iter()
+        .filter_map(|(file, source)| Some((file.as_str(), source.blanked.as_deref()?)));
+    let prod = tool::measure_texts(root, &scratch, blanked)?;
+    let mut found = tally(&sources.files, &measured, &prod)?;
+    found.insert(UNRESOLVED.to_owned(), sources.sites);
+    Ok((found, sources.problems))
+}
+
+/// Returns the budget the tree holds. `prod` holds the production tokens of each production source
+/// that holds code compiled only for tests, whose other tokens count as test code.
 fn tally(
     sources: &BTreeMap<String, reach::Source>,
     measured: &BTreeMap<String, Measured>,
-) -> Counts {
+    prod: &BTreeMap<String, u64>,
+) -> Result<Counts, String> {
     let mut counts = Counts::new();
     for (file, source) in sources {
         let Some(m) = measured.get(file) else {
             continue;
         };
+        let test = match prod.get(file) {
+            Some(&prod) => m.tokens.checked_sub(prod).ok_or_else(|| {
+                format!(
+                    "{STEP}: {file} has {} tokens, fewer than the {prod} left with its code compiled only for tests blanked",
+                    m.tokens
+                )
+            })?,
+            None => 0,
+        };
         let row = counts.entry(source.kind.row().to_owned()).or_default();
-        *row.entry(source.member.clone()).or_default() += m.tokens;
+        *row.entry(source.member.clone()).or_default() += m.tokens - test;
+        if test > 0 {
+            let row = counts.entry(Kind::Test.row().to_owned()).or_default();
+            *row.entry(source.member.clone()).or_default() += test;
+        }
         if m.tokens > TOKEN_LIMIT {
             counts
                 .entry(OVER.to_owned())
@@ -139,7 +172,7 @@ fn tally(
                 .insert(file.clone(), m.unparsed);
         }
     }
-    counts
+    Ok(counts)
 }
 
 /// Returns a line for each member holding more tokens than its budget, each source past the limit

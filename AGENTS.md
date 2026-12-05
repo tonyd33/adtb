@@ -155,8 +155,12 @@ The `xtask` crate's commands and the conformance runner:
   `include_str`, `include_bytes` or `path`. A build script emitting `rustc-cfg=test`, which
   compiles `#[cfg(test)]` code into production, is held by review. Each member has a budget of
   production tokens and one of test tokens in `lint/size.toml`, a test-support crate only the test
-  one. A source is test code when only a test target or a module under `#[cfg(test)]` reaches it,
-  or when nothing reaches it and it lies under its member's `tests` directory, whatever its name.
+  one. A source is test code when only a test target, or code under a `cfg` that implies `test` or
+  the feature `testing`, reaches it, or when nothing reaches it and it lies under its member's
+  `tests` directory, whatever its name. In a production source, an item, field, variant, match arm,
+  statement or expression under such a `cfg` counts as test code too: the predicate the layers
+  stage leaves code out by, and a `cfg` that does not parse implies neither. The stage fails on a
+  production source that no longer parses with that code blanked.
   The stage fails on a member past either budget, on a source past 10000 tokens without an entry
   under `[over]` or past its entry, and on a source whose bytes under nodes the tool cannot parse,
   whose tokens may go uncounted, differ from its entry. With REVSET it also fails on an entry

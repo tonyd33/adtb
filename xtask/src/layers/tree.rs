@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use syn::punctuated::Punctuated;
 use syn::visit::Visit;
-use syn::{Attribute, Item, Meta, Token, UseTree};
+use syn::{Attribute, Item, Meta, UseTree};
 
+use crate::cfg::{gated, item_attrs};
 use crate::repo;
 
 /// The index of a module in `Crate::modules`; the crate root is 0.
@@ -192,7 +192,7 @@ impl Crate {
     }
 
     fn items(&mut self, root: &Path, module: ModId, place: &Place, items: &[Item]) {
-        for item in items.iter().filter(|item| !gated(attrs(item))) {
+        for item in items.iter().filter(|item| !gated(item_attrs(item))) {
             match item {
                 Item::Mod(inner) => self.module(root, module, place, inner),
                 Item::Use(used) => {
@@ -391,7 +391,7 @@ struct Locals {
 
 impl<'ast> Visit<'ast> for Locals {
     fn visit_item(&mut self, item: &'ast Item) {
-        if gated(attrs(item)) {
+        if gated(item_attrs(item)) {
             return;
         }
         match item {
@@ -489,7 +489,7 @@ fn extern_leaf(krate: &syn::ItemExternCrate) -> Option<Leaf> {
 
 fn exported(item: &Item) -> bool {
     matches!(item, Item::Macro(_))
-        && attrs(item)
+        && item_attrs(item)
             .iter()
             .any(|a| a.path().is_ident("macro_export"))
 }
@@ -518,56 +518,4 @@ fn defined(item: &Item, local: bool) -> Option<(String, Def)> {
         _ => return None,
     };
     Some((ident.to_string(), Def::Item { local }))
-}
-
-pub(super) fn attrs(item: &Item) -> &[Attribute] {
-    match item {
-        Item::Const(i) => &i.attrs,
-        Item::Enum(i) => &i.attrs,
-        Item::ExternCrate(i) => &i.attrs,
-        Item::Fn(i) => &i.attrs,
-        Item::ForeignMod(i) => &i.attrs,
-        Item::Impl(i) => &i.attrs,
-        Item::Macro(i) => &i.attrs,
-        Item::Mod(i) => &i.attrs,
-        Item::Static(i) => &i.attrs,
-        Item::Struct(i) => &i.attrs,
-        Item::Trait(i) => &i.attrs,
-        Item::TraitAlias(i) => &i.attrs,
-        Item::Type(i) => &i.attrs,
-        Item::Union(i) => &i.attrs,
-        Item::Use(i) => &i.attrs,
-        _ => &[],
-    }
-}
-
-/// Returns whether `attrs` compile the item only for tests: a `cfg` that implies `test` or the
-/// feature `testing`.
-pub(super) fn gated(attrs: &[Attribute]) -> bool {
-    attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("cfg"))
-        .filter_map(|attr| attr.parse_args::<Meta>().ok())
-        .any(|meta| for_tests(&meta))
-}
-
-fn for_tests(meta: &Meta) -> bool {
-    let arms = |list: &syn::MetaList| {
-        list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .map(|arms| arms.into_iter().collect::<Vec<_>>())
-            .unwrap_or_default()
-    };
-    match meta {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::NameValue(pair) => {
-            pair.path.is_ident("feature")
-                && matches!(&pair.value, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value() == "testing")
-        }
-        Meta::List(list) if list.path.is_ident("all") => arms(list).iter().any(for_tests),
-        Meta::List(list) if list.path.is_ident("any") => {
-            let arms = arms(list);
-            !arms.is_empty() && arms.iter().all(for_tests)
-        }
-        Meta::List(_) => false,
-    }
 }

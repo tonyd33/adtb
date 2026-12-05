@@ -9,7 +9,8 @@ use syn::ext::IdentExt;
 use syn::visit::Visit;
 use syn::{ImplItem, Item, TraitItem};
 
-use super::tree::{Body, Crate, Def, Import, Leaf, ModId, ROOT, attrs, gated, leaves_of};
+use super::tree::{Body, Crate, Def, Import, Leaf, ModId, ROOT, leaves_of};
+use crate::cfg::{expr_attrs, gated, impl_item_attrs, item_attrs, trait_item_attrs};
 
 /// The name of the crate root's own items as a layer, above every top-level module. No module can
 /// be named `crate`.
@@ -225,7 +226,7 @@ fn is_punct(tree: &TokenTree, ch: char, spacing: Option<Spacing>) -> bool {
 
 impl<'ast> Visit<'ast> for Refs<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
-        if gated(attrs(item)) {
+        if gated(item_attrs(item)) {
             return;
         }
         match item {
@@ -260,27 +261,13 @@ impl<'ast> Visit<'ast> for Refs<'_> {
     }
 
     fn visit_impl_item(&mut self, item: &'ast ImplItem) {
-        let attrs = match item {
-            ImplItem::Const(i) => &i.attrs,
-            ImplItem::Fn(i) => &i.attrs,
-            ImplItem::Type(i) => &i.attrs,
-            ImplItem::Macro(i) => &i.attrs,
-            _ => return syn::visit::visit_impl_item(self, item),
-        };
-        if !gated(attrs) {
+        if !gated(impl_item_attrs(item)) {
             syn::visit::visit_impl_item(self, item);
         }
     }
 
     fn visit_trait_item(&mut self, item: &'ast TraitItem) {
-        let attrs = match item {
-            TraitItem::Const(i) => &i.attrs,
-            TraitItem::Fn(i) => &i.attrs,
-            TraitItem::Type(i) => &i.attrs,
-            TraitItem::Macro(i) => &i.attrs,
-            _ => return syn::visit::visit_trait_item(self, item),
-        };
-        if !gated(attrs) {
+        if !gated(trait_item_attrs(item)) {
             syn::visit::visit_trait_item(self, item);
         }
     }
@@ -357,24 +344,6 @@ impl<'ast> Visit<'ast> for Refs<'_> {
     fn visit_attribute(&mut self, _: &'ast syn::Attribute) {}
 
     fn visit_vis_restricted(&mut self, _: &'ast syn::VisRestricted) {}
-}
-
-/// Returns the attributes of `expr`, none for a kind of expression without them.
-fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
-    macro_rules! attrs_of {
-        ($($kind:ident),*) => {
-            match expr {
-                $(syn::Expr::$kind(e) => &e.attrs,)*
-                _ => &[],
-            }
-        };
-    }
-    attrs_of!(
-        Array, Assign, Async, Await, Binary, Block, Break, Call, Cast, Closure, Const, Continue,
-        Field, ForLoop, Group, If, Index, Infer, Let, Lit, Loop, Macro, Match, MethodCall, Paren,
-        Path, Range, RawAddr, Reference, Repeat, Return, Struct, Try, TryBlock, Tuple, Unary,
-        Unsafe, While, Yield
-    )
 }
 
 fn segments(path: &syn::Path) -> Vec<String> {

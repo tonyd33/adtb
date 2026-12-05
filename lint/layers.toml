@@ -93,6 +93,7 @@ adtb-sys = [
   "sync",
 ]
 xtask = [
+  "cfg",
   "listing",
   "step",
   "workspace",

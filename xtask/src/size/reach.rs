@@ -10,11 +10,12 @@ use std::process::Command;
 use proc_macro2::{TokenStream, TokenTree};
 use serde::Deserialize;
 use syn::ext::IdentExt;
-use syn::punctuated::Punctuated;
 use syn::visit::Visit;
-use syn::{Attribute, Expr, ExprLit, Lit, LitStr, Meta, Token};
+use syn::{Attribute, Expr, ExprLit, Lit, LitStr, Meta};
 
 use super::STEP;
+use super::blank::TestCode;
+use crate::cfg::gated;
 use crate::repo;
 use crate::step;
 use crate::workspace::Workspace;
@@ -36,10 +37,12 @@ impl Kind {
     }
 }
 
-/// A source the stage counts: the directory of its member, from the root, and its budget.
+/// A source the stage counts: the directory of its member, from the root, its budget, and, for a
+/// production source holding code compiled only for tests, its text with that code blanked.
 pub(super) struct Source {
     pub(super) member: String,
     pub(super) kind: Kind,
+    pub(super) blanked: Option<String>,
 }
 
 /// Each source the stage counts, by its path from the root, each site the stage cannot resolve
@@ -82,8 +85,9 @@ struct Member {
 /// reaches, each with its member and budget.
 ///
 /// A source counts as test code when its member is a test-support crate, or when no module tree
-/// reaches it but through a test target or a module under `#[cfg(test)]`, or when none reaches it
-/// at all and it lies under its member's `tests` directory. Every other source is production code.
+/// reaches it but through a test target or code under a `cfg` that implies `test` or the feature
+/// `testing`, or when none reaches it at all and it lies under its member's `tests` directory.
+/// Every other source is production code, but for the code in it under such a `cfg`.
 pub(super) fn sources(workspace: &Workspace) -> Result<Sources, String> {
     let root = &workspace.root;
     let members = members(workspace)?;
@@ -101,12 +105,14 @@ pub(super) fn sources(workspace: &Workspace) -> Result<Sources, String> {
     let mut reached: BTreeMap<PathBuf, BTreeSet<Kind>> = BTreeMap::new();
     let mut problems = Vec::new();
     let mut sites_of = BTreeMap::new();
+    let mut blanked = BTreeMap::new();
     for done in walks {
         let done = done.map_err(|_| format!("{STEP}: a thread walking a module tree panicked"))?;
         for (file, kinds) in done.reached {
             reached.entry(file).or_default().extend(kinds);
         }
         sites_of.extend(done.sites);
+        blanked.extend(done.blanked);
         problems.extend(done.problems);
     }
     let mut sites = BTreeMap::new();
@@ -141,7 +147,15 @@ pub(super) fn sources(workspace: &Workspace) -> Result<Sources, String> {
             }
         };
         let member = member.name.clone();
-        files.insert(name.to_owned(), Source { member, kind });
+        let blanked = blanked.remove(&path).filter(|_| kind == Kind::Prod);
+        files.insert(
+            name.to_owned(),
+            Source {
+                member,
+                kind,
+                blanked,
+            },
+        );
     }
     Ok(Sources {
         files,
@@ -230,6 +244,9 @@ struct Walk<'a> {
     /// The sites of each source read, by a line naming each and its source; a source read again
     /// gives the same sites.
     sites: BTreeMap<PathBuf, BTreeMap<String, u64>>,
+    /// The text of each source read as production code that holds code compiled only for tests,
+    /// with that code blanked.
+    blanked: BTreeMap<PathBuf, String>,
     queue: Vec<Entry>,
     problems: Vec<String>,
 }
@@ -263,10 +280,15 @@ impl Walk<'_> {
         };
         let mut kind = entry.kind;
         if let Ok(Parsed::File(file)) = &parsed
-            && cfg_test(&file.attrs)
+            && gated(&file.attrs)
         {
             kind = Kind::Test;
             self.mark(&entry.file, kind);
+        }
+        if kind == Kind::Prod
+            && let Ok(parsed) = &parsed
+        {
+            self.blank(&entry.file, &text, parsed);
         }
         let mut items = Items {
             walk: self,
@@ -285,7 +307,49 @@ impl Walk<'_> {
         self.sites.insert(entry.file.clone(), sites);
     }
 
+    /// Keep the text of `file` with its code compiled only for tests blanked, when it holds any,
+    /// or name `file` in a problem when the blanked text no longer parses.
+    fn blank(&mut self, file: &Path, text: &str, parsed: &Parsed) {
+        let mut found = TestCode::default();
+        let shift = match parsed {
+            Parsed::File(parsed) => {
+                found.visit_file(parsed);
+                let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+                let head = bom + parsed.shebang.as_ref().map_or(0, String::len);
+                isize::try_from(head).unwrap_or(isize::MAX)
+            }
+            Parsed::Block(parsed) => {
+                found.visit_block(parsed);
+                -1
+            }
+        };
+        let reparsed = found.blank(text, shift).and_then(|blanked| {
+            let Some(blanked) = blanked else {
+                return Ok(None);
+            };
+            match parsed {
+                Parsed::File(_) => syn::parse_file(&blanked).map(drop),
+                Parsed::Block(_) => {
+                    syn::parse_str::<syn::Block>(&format!("{{{blanked}}}")).map(drop)
+                }
+            }
+            .map_err(|e| format!("it no longer parses: {e}"))?;
+            Ok(Some(blanked))
+        });
+        match reparsed {
+            Ok(Some(blanked)) => {
+                self.blanked.insert(file.to_path_buf(), blanked);
+            }
+            Ok(None) => {}
+            Err(e) => self.problems.push(format!(
+                "{}: blanking its code compiled only for tests: {e}",
+                file.display()
+            )),
+        }
+    }
+
     fn mark(&mut self, file: &Path, kind: Kind) {
+        self.blanked.remove(file);
         let kinds = self.reached.entry(file.to_path_buf()).or_default();
         kinds.clear();
         kinds.insert(kind);
@@ -429,7 +493,7 @@ impl<'ast> Visit<'ast> for Items<'_, '_> {
             self.site(format_args!("mod {name} with a path under cfg_attr"));
             return;
         }
-        let kind = if cfg_test(&module.attrs) {
+        let kind = if gated(&module.attrs) {
             Kind::Test
         } else {
             self.kind
@@ -562,26 +626,6 @@ fn path_attr(attrs: &[Attribute]) -> Result<Option<String>, String> {
     Ok(found)
 }
 
-/// Returns whether `attrs` compile the item only under `cfg(test)`: a `cfg` naming `test`, alone
-/// or among the predicates of an `all`.
-fn cfg_test(attrs: &[Attribute]) -> bool {
-    attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("cfg"))
-        .filter_map(|attr| attr.parse_args::<Meta>().ok())
-        .any(|meta| implies_test(&meta))
-}
-
-fn implies_test(meta: &Meta) -> bool {
-    match meta {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) if list.path.is_ident("all") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|all| all.iter().any(implies_test)),
-        _ => false,
-    }
-}
-
 /// Returns each Rust source in the checkout at `root` that git tracks or would track, which jj
 /// tracks: those its index lists and those its ignore rules leave, without the ones the working
 /// copy deleted.
@@ -613,6 +657,7 @@ fn walk<'a>(root: &'a Path, member: &Member) -> Walk<'a> {
         member: member.dir.clone(),
         reached: BTreeMap::new(),
         sites: BTreeMap::new(),
+        blanked: BTreeMap::new(),
         queue: Vec::new(),
         problems: Vec::new(),
     };

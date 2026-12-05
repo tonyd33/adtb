@@ -108,6 +108,56 @@ pub(super) fn measure(
     Ok(measured)
 }
 
+/// Returns the tokens of each text of `texts`, keyed by the source it stands for, as the tool
+/// measures it written under `scratch`, which is removed after.
+///
+/// Postconditions: every source of `texts` has an entry, and no other.
+pub(super) fn measure_texts<'a>(
+    root: &Path,
+    scratch: &Path,
+    texts: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<BTreeMap<String, u64>, String> {
+    let shown = scratch.display();
+    if scratch.exists() {
+        std::fs::remove_dir_all(scratch)
+            .map_err(|e| format!("{STEP}: removing the stale {shown}: {e}"))?;
+    }
+    let mut written = BTreeMap::new();
+    for (source, text) in texts {
+        let path = scratch.join(source);
+        let name = path
+            .to_str()
+            .ok_or_else(|| format!("{STEP}: {} is no UTF-8 path", path.display()))?
+            .to_owned();
+        std::fs::create_dir_all(path.parent().unwrap_or(scratch))
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("{STEP}: writing {name}: {e}"))?;
+        written.insert(name, (source, text));
+    }
+    if written.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let output = step::output(STEP, &mut tool(root, written.keys(), &["-m", "-O", "json"]));
+    let removed = std::fs::remove_dir_all(scratch);
+    let mut tokens = tokens(&output?)?;
+    removed.map_err(|e| format!("{STEP}: removing {shown}: {e}"))?;
+    let mut measured = BTreeMap::new();
+    for (name, (source, text)) in written {
+        let count = match tokens.remove(&name) {
+            Some(count) => count,
+            None if text.trim().is_empty() => 0,
+            None => return Err(format!("{STEP}: {TOOL} measured no {name}")),
+        };
+        measured.insert(source.to_owned(), count);
+    }
+    if let Some(stray) = tokens.keys().next() {
+        return Err(format!(
+            "{STEP}: {TOOL} reported {stray}, which is no source it was given"
+        ));
+    }
+    Ok(measured)
+}
+
 /// Returns the bytes of `source` that at least one of `spans` covers.
 fn covered(root: &Path, source: &str, spans: &[Span]) -> Result<u64, String> {
     let text =
