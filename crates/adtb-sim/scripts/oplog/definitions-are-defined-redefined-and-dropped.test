@@ -1,0 +1,45 @@
+# Functions are defined, redefined and dropped; a redefinition needs the function, a definition
+# needs its name free, and a drop needs no dependant.
+schema use migrating
+
+migrate
+  module auth
+  define fn shout (t: Text) -> Text = upper(t)
+
+query
+  from f in catalog::functions.Language where f.name == "shout" and f.dropped == None select { signature: f.signature, body: f.body }
+----
+{ body: "upper(t)", signature: "(t: Text) -> Text" }
+
+migrate
+  module auth
+  redefine fn shout (t: Text, n: I64) -> Text = upper(t)
+
+query
+  from f in catalog::functions.Language where f.name == "shout" and f.dropped == None select { signature: f.signature, body: f.body }
+----
+{ body: "upper(t)", signature: "(t: Text, n: I64) -> Text" }
+
+migrate
+  module auth
+  drop fn shout
+
+query
+  from f in catalog::functions where f.name == "shout" and f.dropped == None select f.name
+----
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "redefine fn nosuch () -> I64 = 1", detail: "module `auth` declares no fn `nosuch`" } } }
+  module auth
+  redefine fn nosuch () -> I64 = 1
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "define fn display_name () -> I64 = 1", detail: "module `auth` already declares fn `display_name`" } } }
+  module auth
+  define fn display_name () -> I64 = 1
+
+migrate
+  module auth
+  define fn shown (i: Identity) -> Text = display_name(i)
+
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "drop fn display_name", detail: "no `display_name` in scope" } } }
+  module auth
+  drop fn display_name

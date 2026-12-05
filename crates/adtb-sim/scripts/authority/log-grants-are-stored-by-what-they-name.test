@@ -1,0 +1,56 @@
+# A migration's grants are stored by the objects they name: a rename keeps them, a revoke takes
+# one, and a field a grant lists must be there.
+schema use migrating
+role support
+role web
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "grant read identities (nosuch) to support", detail: "`identities` has no field `nosuch`" } } }
+  module auth
+  grant read identities (nosuch) to support
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) (user), delete identities to support with grant option
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support delete auth::identities with grant option"
+"support read auth::identities.(EmailPass | Google) (user) with grant option"
+
+migrate
+  module auth
+  rename relation identities to logins
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support delete auth::logins with grant option"
+"support read auth::logins.(EmailPass | Google) (user) with grant option"
+
+migrate
+  module auth
+  revoke delete logins from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::logins.(EmailPass | Google) (user) with grant option"
+
+migrate
+  module auth
+  grant call fn display_name to web
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::logins.(EmailPass | Google) (user) with grant option"
+"web call auth::display_name"

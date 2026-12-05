@@ -1,0 +1,23 @@
+# A revert of a dropped field needs a fill, and takes it.
+schema use migrating
+
+migrate
+  module auth
+  drop field Identity.EmailPass.hash
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "the inverse of `drop field Identity.EmailPass.hash` needs a fill: `fill Identity.EmailPass.hash = e`" } } }
+  module auth
+  revert 0002
+
+migrate
+  module auth
+  revert 0002
+    fill Identity.EmailPass.hash = bytes("")
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }

@@ -1,0 +1,52 @@
+# A revert of a grant removes what it granted, whatever its option, layout or privileges.
+schema use migrating
+role support
+
+migrate
+  module auth
+  grant read identities to support with grant option
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+
+schema use migrating
+role support
+
+migrate
+  module auth
+  grant read identities
+    to support
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+
+schema use migrating
+role support
+
+migrate
+  module auth
+  grant read identities (user), delete identities to support
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----

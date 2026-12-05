@@ -1,0 +1,44 @@
+# A migration's grants name schema objects; a grant on an engine relation, a capability or a bundle
+# is deployment state, and a grant naming nothing is refused.
+schema use migrating
+role support
+role web
+role analyst
+role oncall
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) (user) to support
+
+migrate
+  module auth
+  grant call fn display_name to web
+
+migrate
+  module auth
+  grant read identities to support
+  revoke read identities from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities.(EmailPass | Google) (user)"
+"web call auth::display_name"
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "grant read catalog::constructors to analyst", detail: "a grant on a `catalog::` or `sys::` relation is deployment state, an ad hoc statement, never an operator in a migration" } } }
+  module auth
+  grant read catalog::constructors to analyst
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "grant monitor to oncall", detail: "the capability grant `monitor` is deployment state, an ad hoc statement, never an operator in a migration" } } }
+  module auth
+  grant monitor to oncall
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "grant call web-2.4 to web", detail: "a bundle call grant is deployment state, an ad hoc statement, never an operator in a migration" } } }
+  module auth
+  grant call web-2.4 to web
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "grant read nosuch to support", detail: "no `nosuch` in scope" } } }
+  module auth
+  grant read nosuch to support

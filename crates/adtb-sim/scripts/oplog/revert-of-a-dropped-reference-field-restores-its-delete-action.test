@@ -1,0 +1,27 @@
+# A revert of a dropped reference field restores its delete action.
+schema use migrating
+
+migrate
+  module auth
+  add field Identity.EmailPass.invited_by: Option (Key users) on delete clear fill None
+
+migrate
+  module auth
+  drop field Identity.EmailPass.invited_by
+
+migrate
+  module auth
+  revert 0003
+    fill Identity.EmailPass.invited_by = None
+
+run
+  insert users from [User { id: users.key(1), name: "a" }, User { id: users.key(2), name: "b" }]
+  insert identities.EmailPass { user: users.key(1), email: "e", hash: bytes("h"), invited_by: Some { value: users.key(2) } }
+
+run
+  delete u in users where key u == users.key(2)
+
+query
+  from i in identities.EmailPass select i.invited_by
+----
+None

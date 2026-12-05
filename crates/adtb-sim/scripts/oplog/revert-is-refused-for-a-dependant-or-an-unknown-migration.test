@@ -1,0 +1,21 @@
+# Revert is refused for a migration the log does not hold and for one a later migration depends
+# on.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "migration 0002 is not in the log" } } }
+  module auth
+  revert 0002
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> scalar_len(c.domain) == 0
+
+migrate
+  module auth
+  enable identities.Corp
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0003 depends on it: it names constructor `auth::Identity.Corp`" } } }
+  module auth
+  revert 0002

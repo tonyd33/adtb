@@ -1,0 +1,39 @@
+# Revert undoes a migration's renames, the last first.
+schema use migrating
+
+migrate
+  module auth
+  rename constructor Identity.Google to Gmail
+  rename type Identity to Login
+  rename relation identities to logins
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+
+query
+  from f in catalog::functions.Language where f.name == "display_name" select f.body
+----
+"match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub"
+
+query
+  from c in catalog::constraints where c.name == "login_present" select c.text
+----
+"constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"

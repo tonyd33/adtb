@@ -1,0 +1,29 @@
+# A revert of a dropped field restores its delete action, a comment after the action left out.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Npc = { id: Key npcs, owner: Option (Key users) on delete clear -- keep the npc
+    , name: Text }
+  relation npcs : Npc key id generate sequence
+
+migrate
+  module auth
+  drop field Npc.owner
+
+migrate
+  module auth
+  revert 0002
+    fill Npc.owner = None
+
+run
+  insert users from [User { id: users.key(1), name: "a" }, User { id: users.key(2), name: "b" }]
+  insert npcs { id: npcs.key(1), owner: Some { value: users.key(1) }, name: "n" }
+
+run
+  delete u in users where key u == users.key(1)
+
+query
+  from n in npcs select n.owner
+----
+None

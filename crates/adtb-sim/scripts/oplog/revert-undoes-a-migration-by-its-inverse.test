@@ -1,0 +1,26 @@
+# Revert undoes a migration by its inverse, as a migration of its own.
+schema use migrating
+
+migrate
+  module auth
+  add index (user) in identities
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
+----
+{ clause: "index (user)", kind: Implied }
+{ clause: "key id", kind: PrimaryKey }
+{ clause: "unique (email) in EmailPass", kind: Unique }
+{ clause: "unique (gid) in Google", kind: Unique }
+{ clause: "unique (sub) in Apple", kind: Unique }
+
+query rowsort
+  from m in catalog::migrations select m.version
+----
+migrations.key(1)
+migrations.key(2)
+migrations.key(3)

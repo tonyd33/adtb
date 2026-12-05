@@ -1,0 +1,32 @@
+# A revert of a revoke restores the grants it removed exactly.
+schema use migrating
+role support
+
+migrate
+  module auth
+  grant read identities, delete identities to support with grant option
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support delete auth::identities with grant option"
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub) with grant option"
+
+migrate
+  module auth
+  revoke read identities
+    from support
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support delete auth::identities with grant option"
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub) with grant option"

@@ -1,0 +1,32 @@
+# Alter field changes a delete action written before a comment, and its revert restores it.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Npc = { id: Key npcs, owner: Option (Key users) -- the player
+    on delete clear
+    , name: Text }
+  relation npcs : Npc key id generate sequence
+
+run
+  insert users from [User { id: users.key(1), name: "a" }, User { id: users.key(2), name: "b" }]
+  insert npcs { id: npcs.key(1), owner: Some { value: users.key(1) }, name: "n" }
+
+migrate
+  module auth
+  alter field Npc.owner on delete restrict
+
+error Violated { constraint: "auth::npcs.Npc.owner", report: 1 rows, redacted: 0 }
+  delete u in users where key u == users.key(1)
+
+migrate
+  module auth
+  revert 0002
+
+run
+  delete u in users where key u == users.key(1)
+
+query
+  from n in npcs select n.owner
+----
+None

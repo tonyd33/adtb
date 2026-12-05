@@ -1,0 +1,67 @@
+# Add field states a reference field's delete action, alter field changes it, and a revert of
+# either alter restores the action before it.
+schema use migrating
+
+run
+  insert users from [User { id: users.key(1), name: "a" }, User { id: users.key(2), name: "b" }, User { id: users.key(3), name: "c" }, User { id: users.key(4), name: "d" }, User { id: users.key(5), name: "e" }]
+
+migrate
+  module auth
+  add field Identity.EmailPass.invited_by: Option (Key users) on delete clear fill None
+
+run
+  insert identities.EmailPass { user: users.key(1), email: "e2", hash: bytes("h"), invited_by: Some { value: users.key(2) } }
+
+run
+  delete u in users where key u == users.key(2)
+
+query
+  from i in identities.EmailPass where i.email == "e2" select i.invited_by
+----
+None
+
+migrate
+  module auth
+  alter field Identity.EmailPass.invited_by on delete restrict
+
+run
+  insert identities.EmailPass { user: users.key(1), email: "e3", hash: bytes("h"), invited_by: Some { value: users.key(3) } }
+
+error Violated { constraint: "auth::identities.EmailPass.invited_by", report: 1 rows, redacted: 0 }
+  delete u in users where key u == users.key(3)
+
+migrate
+  module auth
+  alter field Identity.user on delete cascade
+
+run
+  insert identities.Google { user: users.key(4), gid: "g4" }
+
+run
+  delete u in users where key u == users.key(4)
+
+query
+  from i in identities.Google select i.gid
+----
+
+migrate
+  module auth
+  revert 0004
+
+run
+  insert identities.Google { user: users.key(5), gid: "g5" }
+
+error Violated { constraint: "auth::identities.user", report: 1 rows, redacted: 0 }
+  delete u in users where key u == users.key(5)
+
+migrate
+  module auth
+  revert 0003
+
+run
+  delete u in users where key u == users.key(3)
+
+query
+  from i in identities.EmailPass where i.email == "e3" select i.invited_by
+----
+None

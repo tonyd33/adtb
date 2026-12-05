@@ -1,0 +1,17 @@
+# A revoke takes a grant's listed fields in any order.
+schema use migrating
+role support
+
+migrate
+  module auth
+  grant read identities.EmailPass (user, email) to support
+
+migrate
+  module auth
+  revoke read identities.EmailPass (email, user) from support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----

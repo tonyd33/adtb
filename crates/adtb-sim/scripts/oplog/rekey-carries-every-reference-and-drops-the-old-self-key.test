@@ -1,0 +1,39 @@
+# Rekey must carry every reference to the relation and drop the old key field typed by the
+# relation's own key.
+schema
+  module billing
+  type Price = { id: Key prices, sku: Text, during: Span Instant, amount: Decimal 2 }
+  relation prices : Price key id generate sequence
+  type Order { id: Key orders } = Line { price: Key prices, qty: I32 } | Note { text: Text }
+  relation orders : Order key id generate sequence
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation prices key (sku, during)", detail: "`rekey relation prices` is refused: field `Order.Line.price` references `prices` and is not carried\nkey field `id` is not a header field or a field of the only constructor of `Price`\na generated key is one field of type `Key` of its own relation" } } }
+  module billing
+  rekey relation prices key (sku, during)
+  drop field Price.id
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation prices key (sku, during)", detail: "field `Price.id` of `prices`'s own type is typed `Key prices` and is outside the new key; drop it in the same migration" } } }
+  module billing
+  rekey relation prices key (sku, during)
+    carry Order.Line.price
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "rekey relation prices key (sku, during)", detail: "`Order.Note.text` is not a field that references `prices`\nkey field `id` is not a header field or a field of the only constructor of `Price`\na generated key is one field of type `Key` of its own relation" } } }
+  module billing
+  rekey relation prices key (sku, during)
+    carry Order.Line.price, Order.Note.text
+  drop field Price.id
+
+migrate
+  module billing
+  rekey relation prices key (sku, during)
+    carry Order.Line.price
+  drop field Price.id
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "prices" and i.dropped == None select { kind: i.kind, clause: i.clause }
+----
+{ clause: "key (sku, during)", kind: PrimaryKey }
+
+query
+  from d in catalog::defaults where d.relation.name == "prices" and d.dropped == None select d.text
+----

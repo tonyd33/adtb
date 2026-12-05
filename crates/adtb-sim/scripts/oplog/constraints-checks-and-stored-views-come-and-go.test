@@ -1,0 +1,40 @@
+# Constraints, checks and stored views are added and dropped; unstore needs a stored view.
+schema use migrating
+
+migrate
+  module auth
+  add constraint named = from u in users where scalar_len(u.name) == 0 select u
+  add check gid_set on identities.Google (scalar_len(gid) > 0)
+  define fn names () -> Set Text = from u in users select u.name
+  store names
+
+query rowsort
+  from c in catalog::constraints where c.dropped == None select c.name
+----
+"gid_set"
+"login_present"
+"named"
+
+query
+  from r in catalog::relations where r.kind == Stored and r.dropped == None select r.name
+----
+"names"
+
+migrate
+  module auth
+  drop constraint named
+  drop check gid_set
+  unstore names
+
+query rowsort
+  from c in catalog::constraints where c.dropped == None select c.name
+----
+"login_present"
+
+query
+  from r in catalog::relations where r.kind == Stored and r.dropped == None select r.name
+----
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "unstore names", detail: "module `auth` declares no store `names`" } } }
+  module auth
+  unstore names
