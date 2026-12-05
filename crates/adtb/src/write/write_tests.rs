@@ -679,7 +679,7 @@ fn gate_workload(rt: &SimRuntime, f: &Fixture, seen: &Arc<std::sync::Mutex<GateS
 }
 
 const GATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(3600);
-const GATE_COMMITS: usize = 2;
+const GATE_COMMITS: usize = 3;
 
 /// What a crash search image counted.
 #[derive(Default)]

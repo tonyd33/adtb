@@ -122,6 +122,9 @@ pub trait LogSource {
     /// the segment starting at `base` to the first block that is not blank or the end of what the
     /// read [`LogSource::block`] makes at `at` returns.
     fn blank_run(&mut self, base: u64, at: Lsn, block: usize) -> u64;
+
+    /// Returns the first LSN of every segment the source holds, in order.
+    fn bases(&self) -> Vec<u64>;
 }
 
 /// Returns the length in bytes of the blank blocks, `block` bytes each, that `bytes` starts with.
@@ -152,6 +155,10 @@ pub struct InMemory(pub BTreeMap<u64, Option<Vec<u8>>>);
 
 #[cfg(any(test, feature = "testing"))]
 impl LogSource for InMemory {
+    fn bases(&self) -> Vec<u64> {
+        self.0.keys().copied().collect()
+    }
+
     fn block(&mut self, base: u64, at: Lsn, block: usize) -> Slot {
         match self.0.get(&base) {
             None => Slot::Missing,
@@ -191,23 +198,43 @@ pub struct LogImage<S> {
     pub bases: Vec<u64>,
     /// The id of the file the log is read for: a block with another belongs to another file.
     pub file_id: [u8; 16],
+    /// The page size of the file, which every page image the log holds fills.
+    page_size: usize,
     pub source: S,
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl LogImage<InMemory> {
-    pub fn in_memory(block: usize, segment: u64, segments: BTreeMap<u64, Option<Vec<u8>>>) -> Self {
-        LogImage {
-            block,
-            segment,
-            bases: segments.keys().copied().collect(),
-            file_id: [0; 16],
-            source: InMemory(segments),
-        }
+    pub fn in_memory(
+        block: usize,
+        segment: u64,
+        page_size: usize,
+        segments: BTreeMap<u64, Option<Vec<u8>>>,
+    ) -> Self {
+        LogImage::of(InMemory(segments), block, segment, [0; 16], page_size)
     }
 }
 
 impl<S: LogSource> LogImage<S> {
+    /// Returns the log `source` holds, of blocks of `block` bytes in segments of `segment`, for
+    /// the file `file_id` of pages of `page_size` bytes.
+    pub(crate) fn of(
+        source: S,
+        block: usize,
+        segment: u64,
+        file_id: [u8; 16],
+        page_size: usize,
+    ) -> Self {
+        LogImage {
+            block,
+            segment,
+            bases: source.bases(),
+            file_id,
+            page_size,
+            source,
+        }
+    }
+
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(
@@ -336,10 +363,12 @@ impl<S: LogSource> LogImage<S> {
 )]
 pub struct Batch {
     pub start: Lsn,
-    pub seq: u64,
-    pub epoch: u64,
-    pub blocks: u32,
+    seq: u64,
+    epoch: u64,
+    blocks: u32,
     pub data: Vec<u8>,
+    /// The page size of the file the log belongs to.
+    page_size: usize,
 }
 
 impl Batch {
@@ -385,7 +414,7 @@ impl Batch {
         let mut out = Vec::new();
         let mut k = 0;
         while k < self.data.len() {
-            let (record, n) = Record::decode(&self.data[k..])?;
+            let (record, n) = Record::decode(&self.data[k..], self.page_size)?;
             out.push((data_lsn(self.start, k, block), record));
             k += n;
         }
@@ -515,6 +544,7 @@ fn accept<S: LogSource>(
         epoch: h0.epoch,
         blocks: h0.count,
         data,
+        page_size: img.page_size,
     })
 }
 

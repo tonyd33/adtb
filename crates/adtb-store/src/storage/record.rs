@@ -39,6 +39,7 @@ pub enum Record {
         edits: Vec<Edit>,
     },
     /// The whole page after the change that dirtied its clean frame; `prev` is its LSN before.
+    /// Encoded without its longest run of zero bytes, as the run's offset and length.
     Image {
         pid: Pid,
         prev: Lsn,
@@ -227,6 +228,24 @@ fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
+/// Returns the offset and length of the first longest run of zero bytes of `page`, `(0, 0)` for
+/// a page with none.
+fn longest_zero_run(page: &[u8]) -> (usize, usize) {
+    let mut best = (0, 0);
+    let mut at = 0;
+    while let Some(start) = page[at..].iter().position(|&b| b == 0).map(|k| at + k) {
+        let len = page[start..]
+            .iter()
+            .position(|&b| b != 0)
+            .unwrap_or(page.len() - start);
+        if len > best.1 {
+            best = (start, len);
+        }
+        at = start + len;
+    }
+    best
+}
+
 fn len32(n: usize) -> u32 {
     u32::try_from(n).expect("log record field exceeds 4 GiB")
 }
@@ -272,9 +291,13 @@ impl Record {
                 CHANGE
             }
             Record::Image { pid, prev, page } => {
+                let (at, run) = longest_zero_run(page);
                 put_u64(out, pid.0);
                 put_u64(out, prev.0);
-                out.extend_from_slice(page);
+                put_u32(out, len32(at));
+                put_u32(out, len32(run));
+                out.extend_from_slice(&page[..at]);
+                out.extend_from_slice(&page[at + run..]);
                 IMAGE
             }
             Record::Commit { xid, wall_nanos } => {
@@ -354,7 +377,9 @@ impl Record {
         Ok((page, PREFIX + len))
     }
 
-    /// Returns the record at the start of `bytes` and the number of bytes it takes.
+    /// Returns the record at the start of `bytes`, of a file whose pages are `page_size` bytes,
+    /// and the number of bytes it takes. An image whose zero run does not fit a page of
+    /// `page_size` bytes is malformed.
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(
@@ -362,7 +387,7 @@ impl Record {
             reason = "goes if the testing feature stops exposing it"
         )
     )]
-    pub fn decode(bytes: &[u8]) -> Result<(Record, usize), Malformed> {
+    pub fn decode(bytes: &[u8], page_size: usize) -> Result<(Record, usize), Malformed> {
         let mut r = Reader { bytes };
         let tag = r.take(1)?[0];
         let len = r.u32()? as usize;
@@ -388,7 +413,16 @@ impl Record {
             IMAGE => {
                 let pid = Pid(b.u64()?);
                 let prev = Lsn(b.u64()?);
-                let page = std::mem::take(&mut b.bytes).to_vec();
+                let at = b.u32()? as usize;
+                let run = b.u32()? as usize;
+                let kept = std::mem::take(&mut b.bytes);
+                if at > kept.len() || kept.len().checked_add(run) != Some(page_size) {
+                    return Err(Malformed);
+                }
+                let mut page = Vec::with_capacity(page_size);
+                page.extend_from_slice(&kept[..at]);
+                page.resize(at + run, 0);
+                page.extend_from_slice(&kept[at..]);
                 Record::Image { pid, prev, page }
             }
             COMMIT => Record::Commit {

@@ -346,7 +346,7 @@
 "crates/adtb-store/src/mvcc/ssi.rs" = 4
 "crates/adtb-store/src/storage/archive.rs" = 2
 "crates/adtb-store/src/storage/backup.rs" = 22
-"crates/adtb-store/src/storage/block.rs" = 29
+"crates/adtb-store/src/storage/block.rs" = 26
 "crates/adtb-store/src/storage/damage_log.rs" = 3
 "crates/adtb-store/src/storage/dump.rs" = 4
 "crates/adtb-store/src/storage/dump_crypt.rs" = 3

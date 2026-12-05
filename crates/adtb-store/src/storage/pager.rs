@@ -866,9 +866,9 @@ impl<R: Runtime> Pager<R> {
         let log = Log::new(header.log_block as usize, header.epoch, header.file_id);
         let segments = Segments::new(
             o.log_dir(),
-            header.log_block as usize,
-            header.segment_size,
+            (header.log_block as usize, header.segment_size),
             header.file_id,
+            header.page_size as usize,
         );
         Pager(std::sync::Arc::new(Shared {
             name: o.name.clone(),

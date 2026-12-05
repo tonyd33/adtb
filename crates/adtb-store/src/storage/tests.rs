@@ -317,12 +317,132 @@ fn records_round_trip() {
     }
     let mut at = 0;
     for r in &records {
-        let (got, n) = Record::decode(&bytes[at..]).unwrap();
+        let (got, n) = Record::decode(&bytes[at..], 4096).unwrap();
         assert_eq!(*r, got);
         at += n;
     }
     assert_eq!(bytes.len(), at);
-    assert_eq!(Err(Malformed), Record::decode(&bytes[..3]));
+    assert_eq!(Err(Malformed), Record::decode(&bytes[..3], 4096));
+}
+
+/// Returns pages of `size` bytes whose zero runs start and end at every position a case draws,
+/// with the run each is meant to elide.
+fn zero_run_pages(size: usize) -> Vec<(Vec<u8>, usize)> {
+    let mut out = vec![(vec![0; size], size), (vec![7; size], 0)];
+    let edges = [0, 1, 7, 8, 24, size / 2, size - 9, size - 1, size];
+    for &from in &edges {
+        for &to in edges.iter().filter(|&&to| to > from) {
+            let mut page = vec![3; size];
+            page[from..to].fill(0);
+            out.push((page, to - from));
+        }
+    }
+    let mut page = vec![1; size];
+    page[10..20].fill(0);
+    page[100..150].fill(0);
+    page[size - 30..].fill(0);
+    out.push((page, 50));
+    out
+}
+
+#[test]
+fn a_page_image_round_trips_logged_without_its_longest_zero_run() {
+    let mut cases = 0;
+    for size in [4096, 65536] {
+        for (page, run) in zero_run_pages(size) {
+            let image = Record::Image {
+                pid: Pid(4),
+                prev: Lsn(12),
+                page: page.clone(),
+            };
+            let mut bytes = Vec::new();
+            image.encode(&mut bytes);
+            assert_eq!(
+                5 + 24 + size - run,
+                bytes.len(),
+                "page of {size} eliding {run}"
+            );
+            let (got, n) = Record::decode(&bytes, size).unwrap();
+            assert_eq!(
+                (image, bytes.len()),
+                (got, n),
+                "page of {size} eliding {run}"
+            );
+            cases += 1;
+        }
+    }
+    assert!(cases >= 70, "{cases} pages drawn");
+}
+
+#[test]
+fn a_page_image_whose_zero_run_does_not_fit_the_page_is_malformed_and_fails_recovery() {
+    let size = 64;
+    let mut page = vec![9; size];
+    page[10..30].fill(0);
+    let mut good = Vec::new();
+    Record::Image {
+        pid: Pid(4),
+        prev: Lsn(12),
+        page,
+    }
+    .encode(&mut good);
+    let kept = good[29..].to_vec();
+    let header = |at: u32, run: u32| {
+        let mut bytes = good.clone();
+        bytes[21..25].copy_from_slice(&at.to_le_bytes());
+        bytes[25..29].copy_from_slice(&run.to_le_bytes());
+        bytes
+    };
+    let edges = (0..=size as u32 + 2).chain([u32::MAX]);
+    let mut fitted = 0;
+    for at in edges.clone() {
+        for run in edges.clone() {
+            let (a, r) = (at as usize, run as usize);
+            let fits = a <= kept.len() && kept.len() + r == size;
+            let expected = if fits {
+                fitted += 1;
+                let page = kept[..a]
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat_n(0, r))
+                    .chain(kept[a..].iter().copied())
+                    .collect();
+                Ok((
+                    Record::Image {
+                        pid: Pid(4),
+                        prev: Lsn(12),
+                        page,
+                    },
+                    good.len(),
+                ))
+            } else {
+                Err(Malformed)
+            };
+            assert_eq!(
+                expected,
+                Record::decode(&header(at, run), size),
+                "run at {at} of {run}"
+            );
+        }
+    }
+    assert_eq!(kept.len() + 1, fitted);
+
+    let recovered = |bytes: &[u8]| {
+        let segment = 16 * TAIL_BLOCK as u64;
+        let mut seg = frame(Lsn(0), 1, 1, &[0; 16], bytes, TAIL_BLOCK);
+        seg.resize(segment as usize, 0);
+        let mut img =
+            LogImage::in_memory(TAIL_BLOCK, segment, size, BTreeMap::from([(0, Some(seg))]));
+        scan(&mut img, Lsn(0), Mode::Recovery, |_, _| {}).fatal
+    };
+    assert_eq!(None, recovered(&good));
+    assert_eq!(
+        Some(LogFinding {
+            lsn: Lsn(0),
+            problem: LogProblem::Malformed,
+        }),
+        recovered(&header(10, 21))
+    );
 }
 
 #[test]
@@ -374,7 +494,7 @@ fn image(sizes: &[usize]) -> (LogImage<InMemory>, Vec<Lsn>) {
         at += b.len();
     }
     starts.push(Lsn(at as u64));
-    let img = LogImage::in_memory(BLOCK, SEGMENT, BTreeMap::from([(0, Some(seg))]));
+    let img = LogImage::in_memory(BLOCK, SEGMENT, 4096, BTreeMap::from([(0, Some(seg))]));
     (img, starts)
 }
 
@@ -559,12 +679,22 @@ fn a_first_segment_opening_on_a_batch_begun_before_it_starts_at_the_next_batch()
     assert_eq!(3, blocks);
     let mut held = vec![0; segment as usize];
     held[..block].copy_from_slice(&long[2 * block..]);
-    let mut img = LogImage::in_memory(block, segment, BTreeMap::from([(segment, Some(held))]));
+    let mut img = LogImage::in_memory(
+        block,
+        segment,
+        4096,
+        BTreeMap::from([(segment, Some(held))]),
+    );
     assert_eq!(Some(Lsn(segment + block as u64)), img.first_batch());
     let whole = frame(Lsn(segment), 1, 1, &[0; 16], &[7; 8], block);
     let mut held = vec![0; segment as usize];
     held[..block].copy_from_slice(&whole);
-    let mut img = LogImage::in_memory(block, segment, BTreeMap::from([(segment, Some(held))]));
+    let mut img = LogImage::in_memory(
+        block,
+        segment,
+        4096,
+        BTreeMap::from([(segment, Some(held))]),
+    );
     assert_eq!(Some(Lsn(segment)), img.first_batch());
 }
 
@@ -691,7 +821,7 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
         ),
     ];
     for (name, segments, since, to, want) in rows {
-        let mut img = LogImage::in_memory(BLOCK, SEGMENT, segments);
+        let mut img = LogImage::in_memory(BLOCK, SEGMENT, 4096, segments);
         let got: Result<Vec<u64>, Unsettled> =
             resolutions_from(&mut img, since, block_at(to), &BTreeSet::new())
                 .map(|r| r.commits.into_iter().collect());
@@ -924,7 +1054,8 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     let mut want = Vec::new();
     for &(planted, at, batches) in &cases {
         let seg = tailed(segment as usize, batches, planted, at);
-        let mut img = LogImage::in_memory(TAIL_BLOCK, segment, BTreeMap::from([(0, Some(seg))]));
+        let mut img =
+            LogImage::in_memory(TAIL_BLOCK, segment, 4096, BTreeMap::from([(0, Some(seg))]));
         for mode in [Mode::Recovery, Mode::Verify] {
             got.push((planted, at, batches, mode, tail_scanned(&mut img, mode)));
             want.push((
@@ -956,6 +1087,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                     TAIL_BLOCK,
                     segment,
                     [0; 16],
+                    4096,
                     files,
                 )
             };
@@ -969,7 +1101,7 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
                     tail_expected(mode, batches, planted, at),
                 ));
             }
-            let mut segments = Segments::new("log".into(), TAIL_BLOCK, segment, [0; 16]);
+            let mut segments = Segments::new("log".into(), (TAIL_BLOCK, segment), [0; 16], 4096);
             segments.clear_tail(&mut drv, &mut image(), Lsn(batches * block));
             segments.close(&mut drv);
             let after = drv

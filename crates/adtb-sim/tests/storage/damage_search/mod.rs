@@ -1688,7 +1688,7 @@ enum Shows {
 
 /// The pairs the search must still reach: a lost write of the settings heap beside a damage list
 /// page unreadable for good, which opens for verify; a lost write of a status page whose
-/// settle's rewrite the crash after the tear of an engine page at 676 tears; and a lost write of a
+/// settle's rewrite the crash after the tear of an engine page at 680 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
@@ -1702,10 +1702,10 @@ const PINNED_PAIRS: &[PinnedPair] = &[
         Shows::ReadFailed,
     ),
     (
-        6,
-        (675, Kind::CommitLog),
+        3,
+        (678, Kind::CommitLog),
         Point {
-            at: 676,
+            at: 680,
             injection: Injection::Torn,
         },
         Kind::Engine,

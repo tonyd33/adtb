@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb::runtime::OpKind;
-use adtb::testing::{PageKind, Pid, Quarantine, page};
+use adtb::testing::{LogRecord, PageKind, Pid, Quarantine, page};
 use adtb_sim::{Planned, Submitted};
 use adtb_testkit::search::Files;
 
@@ -135,10 +135,13 @@ fn records(start: u64, data: &[u8], block: usize) -> Vec<(u64, Logged)> {
                 kind: body[8],
             },
             FREED if len >= 8 => Logged::Freed { pid: pid() },
-            IMAGE if len >= 16 => Logged::Image {
-                pid: pid(),
-                prev: u64_at(body, 8),
-                page: body[16..].to_vec(),
+            IMAGE => match LogRecord::decode(&data[k..], PAGE) {
+                Ok((LogRecord::Image { pid, prev, page }, _)) => Logged::Image {
+                    pid,
+                    prev: prev.0,
+                    page,
+                },
+                _ => break,
             },
             CHANGE if len >= 20 => Logged::Change {
                 pid: pid(),
@@ -267,7 +270,7 @@ fn redone(files: &Files, log: &[(u64, Logged)], pid: Pid) -> Vec<u8> {
     let mut lsn = page::lsn(&bytes).0;
     for (at, record) in log {
         match record {
-            Logged::Image { pid: p, page, .. } if *p == pid && *at > lsn && page.len() == PAGE => {
+            Logged::Image { pid: p, page, .. } if *p == pid && *at > lsn => {
                 bytes.clone_from(page);
                 lsn = *at;
             }

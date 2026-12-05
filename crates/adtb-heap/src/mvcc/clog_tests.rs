@@ -491,7 +491,7 @@ fn crashes_keep_commits_and_abort_what_was_running() {
                 torn_p: 0.5,
                 ..Faults::none(512)
             },
-            5,
+            6,
         );
         crashes += c;
         committed += n;

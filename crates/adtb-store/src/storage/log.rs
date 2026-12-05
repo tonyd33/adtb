@@ -61,6 +61,7 @@ pub(crate) struct Segments {
     block: usize,
     segment: u64,
     file_id: [u8; 16],
+    page_size: usize,
     files: BTreeMap<u64, FileId>,
     /// The directory exists and its creation is forced.
     made: bool,
@@ -235,12 +236,18 @@ impl Log {
 }
 
 impl Segments {
-    pub(crate) fn new(dir: String, block: usize, segment: u64, file_id: [u8; 16]) -> Segments {
+    pub(crate) fn new(
+        dir: String,
+        (block, segment): (usize, u64),
+        file_id: [u8; 16],
+        page_size: usize,
+    ) -> Segments {
         Segments {
             dir,
             block,
             segment,
             file_id,
+            page_size,
             files: BTreeMap::new(),
             made: false,
             oldest: 0,
@@ -433,18 +440,14 @@ impl Segments {
             self.files.insert(base, file);
             files.insert(base, file);
         }
-        Ok(LogImage {
-            block: self.block,
-            segment: self.segment,
-            bases: files.keys().copied().collect(),
-            file_id: self.file_id,
-            source: FileSource {
-                drv: drv.fork(),
-                files,
-                segment: self.segment,
-                chunk: None,
-            },
-        })
+        Ok(FileSource::image(
+            drv.fork(),
+            self.block,
+            self.segment,
+            self.file_id,
+            self.page_size,
+            files,
+        ))
     }
 
     /// Zero every nonzero block of the log past `end` and remove later segments, then force both.
@@ -521,20 +524,16 @@ impl<R: Runtime> FileSource<R> {
         block: usize,
         segment: u64,
         file_id: [u8; 16],
+        page_size: usize,
         files: BTreeMap<u64, FileId>,
     ) -> LogImage<FileSource<R>> {
-        LogImage {
-            block,
+        let source = FileSource {
+            drv,
+            files,
             segment,
-            bases: files.keys().copied().collect(),
-            file_id,
-            source: FileSource {
-                drv,
-                files,
-                segment,
-                chunk: None,
-            },
-        }
+            chunk: None,
+        };
+        LogImage::of(source, block, segment, file_id, page_size)
     }
 
     /// Returns the bytes from `at` to the end of the chunk of segment `file`, starting at `base`,
@@ -563,6 +562,10 @@ impl<R: Runtime> std::fmt::Debug for FileSource<R> {
 }
 
 impl<R: Runtime> LogSource for FileSource<R> {
+    fn bases(&self) -> Vec<u64> {
+        self.files.keys().copied().collect()
+    }
+
     fn block(&mut self, base: u64, at: Lsn, block: usize) -> Slot {
         let Some(&file) = self.files.get(&base) else {
             return Slot::Missing;

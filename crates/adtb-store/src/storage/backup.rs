@@ -1225,7 +1225,14 @@ fn restored_log_ends<R: Runtime>(fs: &mut Fs<R>, manifest: &Manifest, log_dir: &
             manifest.header.segment_size,
         );
         let file_id = manifest.header.file_id;
-        let mut img = FileSource::image(fs.drv.fork(), block, segment, file_id, files.clone());
+        let mut img = FileSource::image(
+            fs.drv.fork(),
+            block,
+            segment,
+            file_id,
+            manifest.header.page_size as usize,
+            files.clone(),
+        );
         log_ends(&mut img, manifest)
     });
     for file in files.into_values() {

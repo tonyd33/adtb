@@ -637,10 +637,10 @@ fn first_checkpoint_under_live_writers_keeps_every_acked_commit() {
                 .close()
                 .unwrap();
         });
-        sim.crash_at(sim.now() + Duration::from_millis(300));
         let (shared, taken) = (acked.clone(), checkpoints.clone());
         let outcome = sim.run(move |rt| {
             let db = open::opened(&rt, file, &log(), &open::options(2));
+            rt.crash_after(Duration::from_millis(20));
             for w in 0..2 {
                 let (db, acked) = (db.clone(), shared.clone());
                 rt.spawn("writer", move || {

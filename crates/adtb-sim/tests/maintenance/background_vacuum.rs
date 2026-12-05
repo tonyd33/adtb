@@ -332,13 +332,13 @@ fn a_file_after_a_crash_with_the_background_vacuum_running_holds_clean() {
                 .close()
                 .unwrap();
         });
-        sim.crash_at(sim.now() + crash::crash_after(seed, 1, 200_000, 2_000_000));
         let steps = Arc::new(AtomicU64::new(0));
         let seen = steps.clone();
         let outcome = crash::run_process(
             &mut sim,
             Box::new(|rt| {
                 let db = open::opened(&rt, NAME, &Log::new([SCHEMA]), &pooled());
+                rt.crash_after(crash::crash_after(seed, 1, 200_000, 2_000_000));
                 budget(&db, 1.0);
                 let o = CallOptions::default();
                 let mut n = 0_i64;

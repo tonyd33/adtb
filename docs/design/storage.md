@@ -526,7 +526,7 @@ describes a change to one page, or a transaction or system event:
 | Record | Contents |
 | --- | --- |
 | page change | page id, the page's LSN before the change, the change |
-| full-page image | page id, the page's LSN before the change, the whole page after it |
+| full-page image | page id, the page's LSN before the change, the offset and length of the longest run of zero bytes of the page after it, and that page's other bytes |
 | commit | xid, wall-clock time of commit; the record's position is the commit position |
 | abort | xid |
 | xid allocation | the next xid reserved ([mvcc.md §4](mvcc.md#4-transaction-ids-the-commit-log-and-snapshots)) |
@@ -560,6 +560,12 @@ writes a state whose last full image lies at or after the page's
 `rec_lsn`, and so at or after the redo LSN of any checkpoint taken
 while the page was dirty. Recovery restores a torn page from that
 image.
+
+An image leaves out the page's first longest run of zero bytes and
+records the run's offset and length; a page with no zero byte records a
+run of length 0. A batch holding an image whose run starts past the
+bytes it holds, or whose bytes and run do not add up to the file's page
+size, does not decode, and recovery refuses the log.
 
 A consumer that dirties a page by a change it does not log as a
 record (kill bits, [indexes.md §8](indexes.md#8-notes-for-the-implementation))

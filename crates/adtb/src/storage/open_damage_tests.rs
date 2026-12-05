@@ -1152,10 +1152,9 @@ fn checkpoint_of(files: &Files) -> Checkpointed {
         })
         .collect();
     let block = h.log_block as usize;
-    let mut img = LogImage {
-        file_id: h.file_id,
-        ..LogImage::<InMemory>::in_memory(block, h.segment_size, segments)
-    };
+    let mut img =
+        LogImage::<InMemory>::in_memory(block, h.segment_size, h.page_size as usize, segments);
+    img.file_id = h.file_id;
     let start = img
         .batch_start(h.checkpoint)
         .expect("the checkpoint's batch");
