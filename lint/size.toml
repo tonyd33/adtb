@@ -25,24 +25,24 @@
 "crates/adtb/src/storage/dump_tests.rs" = 10702
 
 [prod]
-"crates/adtb" = 251044
+"crates/adtb" = 251392
 "crates/adtb-codegen" = 4974
 "crates/adtb-exec" = 105174
 "crates/adtb-file" = 6048
-"crates/adtb-heap" = 55209
+"crates/adtb-heap" = 55342
 "crates/adtb-lang" = 366229
 "crates/adtb-server" = 3223
 "crates/adtb-shell" = 3858
-"crates/adtb-store" = 112432
+"crates/adtb-store" = 112579
 "crates/adtb-sys" = 20951
 "crates/adtb-tree-sitter" = 107
 "xtask" = 27318
 
 [test]
-"crates/adtb" = 178703
+"crates/adtb" = 179000
 "crates/adtb-codegen" = 775
 "crates/adtb-codegen-tests" = 4440
-"crates/adtb-conformance" = 44910
+"crates/adtb-conformance" = 45003
 "crates/adtb-exec" = 11575
 "crates/adtb-heap" = 59344
 "crates/adtb-heap-cap" = 4988
