@@ -141,6 +141,13 @@ impl Structures {
         self.counters
     }
 
+    /// Returns whether `owner` owns the tree recording when each transaction kept in history
+    /// committed.
+    pub(crate) fn is_commit_times(&self, owner: u32) -> bool {
+        let mut trees = self.trees.iter();
+        trees.any(|(h, t)| *h == Holder::CommitTimes && t.owner() == owner)
+    }
+
     /// Returns the heap of the catalog's rows, which also holds the kept rows.
     pub(crate) fn rows(&self) -> Option<Arc<Heap>> {
         self.rows.clone()

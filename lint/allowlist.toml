@@ -267,7 +267,7 @@
 "crates/adtb/src/write/quarantine.rs" = 4
 "crates/adtb/src/write/rot.rs" = 1
 "crates/adtb/src/write/sequence.rs" = 1
-"crates/adtb/src/write/verify.rs" = 3
+"crates/adtb/src/write/verify.rs" = 1
 "crates/adtb/src/write/violation.rs" = 3
 
 [pub_fields]

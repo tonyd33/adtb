@@ -222,8 +222,9 @@
 //! it; after `unreserved deleter `, `unreserved inserter `, `unreserved writer `, `running ` and
 //! `ids from `, the transaction id a `scribble` wrote, `the first id past the reservation`.
 //! `page ` is replaced with the name, the others kept before it. ` of width N` and ` and tuples
-//! from N` are dropped. A number after one of these phrases with no name differs. Every other
-//! value is compared as it is.
+//! from N` are dropped. A number after one of these phrases with no name differs, as does every
+//! number after `heap `, `large-value store `, `store `, `index ` and `tree `, a structure's
+//! storage id, which a finding names by what it stores. Every other value is compared as it is.
 //!
 //! An instant is compared by rank, not value: `tN` in a row or an expected error, outside a text
 //! literal, stands for the instant of rank N, in time order, among the distinct instants the run

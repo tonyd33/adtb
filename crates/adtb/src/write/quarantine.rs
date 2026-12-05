@@ -20,6 +20,8 @@ use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Quarantine}
 use super::schema::Rel;
 use super::verify::Found;
 use super::{Database, Error, Text};
+use crate::heap::HeapNo;
+use crate::verify::Owner;
 
 /// What made a call fail as quarantined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,19 +138,11 @@ fn element(ty: &Ty) -> Option<&Ty> {
 impl<R: Runtime> Database<R> {
     /// Returns the name a client sees of `object`.
     pub(crate) fn quarantined_name(&self, object: Quarantine) -> String {
-        for r in self.rels.values() {
-            for c in &r.ctors {
-                if object == Quarantine::Heap(self.bindings.heaps()[&c.heap].heap.id().0) {
-                    return format!("{}.{}", r.qualified, c.name);
-                }
-            }
-            for (id, ix) in &r.indexes {
-                if object == Quarantine::Index(self.bindings.indexes()[id].index.tree().owner()) {
-                    return format!("{} {}", r.qualified, ix.clause);
-                }
-            }
+        match object {
+            Quarantine::Database => "the database".to_owned(),
+            Quarantine::Heap(id) => self.owner_name(Owner::Heap(HeapNo(id))),
+            Quarantine::Index(owner) => self.owner_name(Owner::Tree(owner)),
         }
-        "the database".to_owned()
     }
 
     /// Map at `at` the damage recorded and not yet mapped, setting each mark under the

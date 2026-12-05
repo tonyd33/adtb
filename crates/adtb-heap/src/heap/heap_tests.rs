@@ -510,6 +510,7 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
             .filter(|f| !matches!(f.problem, crate::verify::Problem::Overcounted { .. }))
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(report.pager.is_empty(), "{:#?}", report.pager);
     });
 }
 
@@ -709,7 +710,7 @@ fn a_conversion_moving_many_values_out_of_line_fits_a_pool_of_a_few_frames() {
             heap.out_of_line(&pager).unwrap().unwrap().len()
         );
         let report = crate::verify::verify(&pager, &notes_inventory(&heap));
-        assert!(report.findings.is_empty(), "{:#?}", report.findings);
+        assert!(report.is_clean(), "{report:#?}");
     });
 }
 

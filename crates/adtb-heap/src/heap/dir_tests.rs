@@ -375,6 +375,7 @@ fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     assert_eq!(Ok(Vec::new()), large.owned_pages(&pager));
     assert_eq!(Ok(Vec::new()), heap.verify(&pager));
     assert_eq!(Ok(Vec::new()), large.check(&pager));
+    assert_eq!(Ok(Vec::new()), large.unsettled(&pager));
     assert_eq!(Ok(Vec::new()), heap.unsettled(&pager));
     let insert = heap.insert(&pager, Xid(1), &[Value::I64(1)]);
     assert_eq!(Err(Error::NoDirectory), insert.map(drop));

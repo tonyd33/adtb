@@ -189,7 +189,10 @@ fn findings(rt: &SimRuntime, what: &str) -> Findings {
     let depth = Depth::FULL;
     let report = verify::verify_with(&pager, &catalog.structures().inventory(Some(&txns)), depth);
     pager.close();
-    assert!(report.complete, "{what}: {:?}", report.findings);
+    assert!(
+        report.complete && report.pager.is_empty(),
+        "{what}: {report:?}"
+    );
     counted(&report.findings, what)
 }
 
@@ -1280,7 +1283,10 @@ impl Wide {
             ..Inventory::default()
         };
         let report = verify::verify(&self.pager, &inventory);
-        assert!(report.complete, "{what}: {:?}", report.findings);
+        assert!(
+            report.complete && report.pager.is_empty(),
+            "{what}: {report:?}"
+        );
         let owner = |pid| self.pager.read(pid).expect("a leaked page reads").owner();
         let kept: Vec<Finding> = report
             .findings

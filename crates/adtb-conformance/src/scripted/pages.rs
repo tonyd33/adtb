@@ -149,15 +149,22 @@ pub(super) struct Names {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Page,
+    /// A structure's storage id, which a finding names by what it stores instead.
+    Owner,
     Xid,
     Width,
 }
 
 /// Each phrase of the engine's finding text a number follows, what the number identifies, and
 /// whether the phrase stays before the number's name.
-const SAID: [(&str, Kind, bool); 9] = [
+const SAID: [(&str, Kind, bool); 14] = [
     ("page ", Kind::Page, false),
     ("Pid(", Kind::Page, true),
+    ("heap ", Kind::Owner, true),
+    ("large-value store ", Kind::Owner, true),
+    ("store ", Kind::Owner, true),
+    ("index ", Kind::Owner, true),
+    ("tree ", Kind::Owner, true),
     ("unreserved deleter ", Kind::Xid, true),
     ("unreserved inserter ", Kind::Xid, true),
     ("unreserved writer ", Kind::Xid, true),
@@ -248,6 +255,7 @@ impl Seen<'_> {
                 Kind::Page => out.push_str(&self.names.role(Pid(n))),
                 Kind::Xid => out.push_str(self.names.xids.get(&Xid(n)).ok_or_else(unnamed)?),
                 Kind::Width => {}
+                Kind::Owner => return Err(unnamed()),
             }
             rest = &rest[at + phrase.len() + digits..];
         }

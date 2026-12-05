@@ -116,27 +116,13 @@ impl Found {
     }
 
     /// Returns the finding of `e`.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn of_page(e: PageError) -> Found {
+    pub(crate) fn of_page(e: PageError) -> Found {
         Found::of_damage(e.pid, e.damage)
     }
 
     /// Returns the finding of `f`, each structure named by `name`, `None` for what a crash may
     /// leave on a sound file: an unsettled directory entry or an overcounted head.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn of_problem(f: &Finding, name: impl Fn(Owner) -> String) -> Option<Found> {
+    pub(crate) fn of_problem(f: &Finding, name: impl Fn(Owner) -> String) -> Option<Found> {
         match &f.problem {
             Problem::Damaged(d) => Some(Found::of_damage(f.pid, *d)),
             Problem::Unsettled(..) | Problem::Overcounted { .. } => None,
@@ -562,6 +548,9 @@ impl<R: Runtime> Database<R> {
         match owner {
             Owner::Heap(id) if self.structures.rows().is_some_and(|h| h.id() == id) => {
                 "the catalog's rows".to_owned()
+            }
+            Owner::Tree(id) if self.structures.is_commit_times(id) => {
+                "the commit times tree".to_owned()
             }
             Owner::CommitLog => "the commit log".to_owned(),
             Owner::LargeStore(_) => "the large-value store".to_owned(),

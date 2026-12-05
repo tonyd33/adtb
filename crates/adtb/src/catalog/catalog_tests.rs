@@ -9,7 +9,7 @@ use crate::catalog::{Catalog, Error, KeptField, KeptRow, Snapshot, declared, opl
 use crate::key::Value;
 use crate::mvcc::{CommitLog, Scope, Transactions, Xid};
 use crate::storage::{self, Damage, HEADER_LEN, Options, Pager, Pid, Quarantine};
-use crate::verify::{self, Finding, Report};
+use crate::verify::{self, Report};
 use crate::write::RebuildTurn;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -158,7 +158,7 @@ fn check_whole_but(
         .collect();
     assert_eq!(want, unapplied(&latest), "rows of migrations");
     let report = verify_catalog(pager, catalog, txns);
-    let want: Vec<storage::Finding> = listed
+    let want: Vec<_> = listed
         .map(|pid| storage::Finding::Page {
             pid,
             damage: Damage::Checksum,
@@ -925,8 +925,7 @@ fn every_structure_id_a_rewrite_takes_is_new_and_below_next_heap_and_owns_its_pa
                 catalog.next_heap
             );
             let report = verify_catalog(&pager, &catalog, &txns);
-            assert_eq!(Vec::<Finding>::new(), report.findings, "{text}");
-            assert!(report.pager.is_empty() && report.complete, "{report:#?}");
+            assert!(report.is_clean() && report.complete, "{text}: {report:#?}");
             seen.extend(now);
         }
     });

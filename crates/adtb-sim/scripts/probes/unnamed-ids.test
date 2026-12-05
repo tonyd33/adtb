@@ -1,5 +1,6 @@
-# A number in finding text after a phrase naming a transaction that no name is given for differs;
-# a text outside a finding, of a user type mirroring `sys::Finding` included, is not read.
+# A number in finding text after a phrase naming a heap, store, index or tree differs, as does one
+# after a phrase naming a transaction that no name is given for; a text outside a finding, of a
+# user type mirroring `sys::Finding` included, is not read.
 use pages
 
 migrate
@@ -15,6 +16,30 @@ migrate
     | Violation { constraint: Key catalog::constraints, witness: Text }
     | Structure { where: Text }
   add relation mirror : Finding key id
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "heap 5" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "heap 5" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "large-value store 6" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "large-value store 6" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "index 999999999" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "index 999999999" }
+
+command
+  from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
+  select sys::Finding.Structure { id: sys::verify_findings.key(1), run: sys::RunId(1), at: at, where: "tree 8" }
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.000000Z, where: "tree 8" }
 
 command
   from at in (match Instant.parse("2026-01-01T00:00:00Z") | Some s -> [s.value] | None -> [])
