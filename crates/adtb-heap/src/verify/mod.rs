@@ -353,10 +353,10 @@ impl<'p, R: Runtime> Walk<'p, R> {
     fn heap(&mut self, heap: &Heap) {
         let owner = Owner::Heap(heap.id());
         let contents = self.depth.contents;
-        self.listed(heap.check(self.pager), |what| {
-            Problem::Structure(owner, what)
-        });
         if contents {
+            self.listed(heap.check(self.pager), |what| {
+                Problem::Structure(owner, what)
+            });
             self.listed(heap.unsettled(self.pager), |what| {
                 Problem::Unsettled(owner, what)
             });

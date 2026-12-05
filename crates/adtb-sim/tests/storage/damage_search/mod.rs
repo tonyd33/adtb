@@ -170,7 +170,7 @@ const KNOWN: &[Known] = &[
         what: "the open fails",
         ticket: BLANK_OPEN,
         seed: 2,
-        at: 603,
+        at: 606,
         then: Some((
             Point {
                 at: 639,
@@ -949,6 +949,7 @@ fn search(fault: Fault, kinds: Vec<Kind>, tier: &Tier, concurrent: bool) -> Sear
                     || unreached(fault, kind, *c).is_some()
             })
             && (!concurrent || s.overlapped >= tier.per_kind)
+            && s.walked >= tier.per_cell
     };
     let steered = generate::STEERED..generate::STEERED + tier.sequences;
     let seeds: Vec<u64> = (1..=tier.sequences).chain(steered).collect();
@@ -1180,22 +1181,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 640, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Heap, 5, 641, (Damaged, Relation, Opening)),
         (LostCurrent, Kind::Index, 5, 620, (Damaged, Relation, Opening)),
         (LostCurrent, Kind::Engine, 5, 606, (Damaged, CatalogRoot, Opening)),
         (LostCurrent, Kind::Engine, 5, 615, (Damaged, Counters, Opening)),
         (LostCurrent, Kind::Engine, 5, 608, (Damaged, CommitTimes, Opening)),
         (LostCurrent, Kind::CommitLog, 1001, 639, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 657, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 659, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 659, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::CommitLog, 5, 658, (Settled, CommitLog, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 660, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 660, (Unarmed, LsnMap, Opening)),
         (LostCurrent, Kind::Bitmap, 5, 647, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 654, (Damaged, MarksPage, Opening)),
+        (LostCurrent, Kind::Marks, 5, 655, (Damaged, MarksPage, Opening)),
         (LostCurrent, Kind::Heap, 1001, 641, (Damaged, Relation, Running)),
-        (Recycled, Kind::Heap, 1001, 624, (Damaged, Relation, Running)),
+        (Recycled, Kind::Heap, 1001, 603, (Damaged, Relation, Running)),
         (Flipped, Kind::Heap, 3, 620, (Damaged, Relation, Opening)),
         (Flipped, Kind::CommitLog, 5, 609, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 659, (Unread, LsnMap, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 660, (Unread, LsnMap, Opening)),
     ]
 };
 
