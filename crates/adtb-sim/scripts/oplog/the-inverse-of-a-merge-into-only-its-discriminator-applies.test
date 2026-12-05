@@ -1,0 +1,20 @@
+# The inverse of a merge into a product holding only its discriminator applies.
+schema
+  module auth
+  type T { id: Key r } = A | B
+  relation r : T key id generate sequence
+  type Tags = A | B
+
+migrate
+  module auth
+  merge constructor T.(A | B) into C { tag: Tags }
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "T" and c.dropped == None select { at: c.position, c: c.name }
+----
+{ at: 1, c: "A" }
+{ at: 2, c: "B" }

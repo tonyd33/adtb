@@ -1,0 +1,56 @@
+# Fields are added, moved up to the header, moved down to some constructors, and dropped.
+schema use migrating
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.name == "EmailPass" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "email", type: "Text" }
+{ at: 2, name: "hash", type: "Bytes" }
+{ at: 3, name: "verified", type: "Bool" }
+
+migrate
+  module auth
+  move field Identity.EmailPass.verified to Identity fill match
+    | Google g -> true
+    | Apple a  -> true
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "Identity" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", type: "Key identities" }
+{ at: 2, name: "user", type: "Key users" }
+{ at: 3, name: "verified", type: "Bool" }
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.name == "EmailPass" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "email", type: "Text" }
+{ at: 2, name: "hash", type: "Bytes" }
+
+migrate
+  module auth
+  move field Identity.verified to Identity.(EmailPass | Google)
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.sum.name == "Identity" and f.dropped == None select { c: f.ctor.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, c: "Apple", name: "sub", type: "Text" }
+{ at: 1, c: "EmailPass", name: "email", type: "Text" }
+{ at: 1, c: "Google", name: "gid", type: "Text" }
+{ at: 2, c: "EmailPass", name: "hash", type: "Bytes" }
+{ at: 2, c: "Google", name: "verified", type: "Bool" }
+{ at: 3, c: "EmailPass", name: "verified", type: "Bool" }
+
+migrate
+  module auth
+  drop field Identity.EmailPass.hash
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.name == "EmailPass" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "email", type: "Text" }
+{ at: 2, name: "verified", type: "Bool" }

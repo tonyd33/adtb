@@ -1,0 +1,21 @@
+# An arm of an added constructor goes inside the parentheses around its match.
+schema use migrating
+  constraint login_long =
+    from i in identities
+    where 3 > (match i
+      | EmailPass e -> scalar_len(e.email)
+      | Google g -> scalar_len(g.gid)
+      | Apple a -> scalar_len(a.sub))
+    select i
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> scalar_len(c.domain) == 0
+    arm login_long: Corp c -> scalar_len(c.domain)
+
+query
+  from c in catalog::constraints where c.name == "login_long" select c.text
+----
+"constraint login_long =\n  from i in identities\n  where 3 > (match i\n    | EmailPass e -> scalar_len(e.email)\n    | Google g -> scalar_len(g.gid)\n    | Apple a -> scalar_len(a.sub)\n  | Corp c -> scalar_len(c.domain))\n  select i"

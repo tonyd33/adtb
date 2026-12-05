@@ -1,0 +1,32 @@
+# Nest moves constructors into a field of a new constructor and rescopes their clauses by path; the
+# field's sum must have the constructors' names and fields.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "nest constructor Identity.(Google | Apple) into Social { login: Other }", detail: "the field of `Social` holds an existing sum whose constructors have the names and fields of Google, Apple" } } }
+  module auth
+  add type Other = Google { x: Text } | Apple { sub: Text }
+  nest constructor Identity.(Google | Apple) into Social { login: Other }
+
+migrate
+  module auth
+  add type OAuthLogin = Google { gid: Text } | Apple { sub: Text }
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+    arm display_name: Social s -> match s.login | Google g -> g.gid | Apple a -> a.sub
+    arm login_present: Social s ->
+      match s.login | Google g -> scalar_len(g.gid) == 0 | Apple a -> scalar_len(a.sub) == 0
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Social", fields: [{ at: 1, name: "login", type: "OAuthLogin" }] }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (login.Apple.sub) in Social"
+"unique (login.Google.gid) in Social"

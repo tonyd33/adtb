@@ -1,0 +1,46 @@
+# Uniques and indexes, scoped, interval and over expressions, are added and dropped by their
+# clauses.
+schema use migrating
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "drop unique (user) in identities.Google", detail: "`identities` has no unique (user) in Google" } } }
+  module auth
+  drop unique (user) in identities.Google
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add index (nope) in identities", detail: "no `nope` in scope" } } }
+  module auth
+  add index (nope) in identities
+
+migrate
+  module auth
+  add unique (user) in identities.Google
+  add index (user) in identities
+  add interval index (user) in identities.(Google | Apple)
+  add unique (lower(email)) in identities.EmailPass
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
+----
+{ clause: "index (user)", kind: Plain }
+{ clause: "interval index (user) in (Google | Apple)", kind: Interval }
+{ clause: "key id", kind: PrimaryKey }
+{ clause: "unique (email) in EmailPass", kind: Unique }
+{ clause: "unique (gid) in Google", kind: Unique }
+{ clause: "unique (lower ( email )) in EmailPass", kind: Unique }
+{ clause: "unique (sub) in Apple", kind: Unique }
+{ clause: "unique (user) in Google", kind: Unique }
+
+migrate
+  module auth
+  drop unique (user) in identities.Google
+  drop index (user) in identities
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
+----
+{ clause: "index (user)", kind: Implied }
+{ clause: "interval index (user) in (Google | Apple)", kind: Interval }
+{ clause: "key id", kind: PrimaryKey }
+{ clause: "unique (email) in EmailPass", kind: Unique }
+{ clause: "unique (gid) in Google", kind: Unique }
+{ clause: "unique (lower ( email )) in EmailPass", kind: Unique }
+{ clause: "unique (sub) in Apple", kind: Unique }

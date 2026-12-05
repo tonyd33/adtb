@@ -1,0 +1,30 @@
+# An arm of a split's product goes inside the parentheses around its match.
+schema use places
+  constraint long_names =
+    from p in places
+    where 3 > (match p
+      | Location l -> scalar_len(l.name)
+      | Faction f -> scalar_len(f.agenda))
+    select p
+
+migrate
+  module auth
+  split constructor Place.Location
+    into Region { parent: Option (Key places.(Region | Settlement | Site)) }
+       | Settlement { parent: Option (Key places.(Region | Settlement | Site)) }
+       | Site { parent: Option (Key places.(Region | Settlement | Site)) }
+    by match
+      | Location { parent, scale: Realm } -> Region { parent: parent }
+      | Location { parent, scale: Town } -> Settlement { parent: parent }
+      | Location { parent, scale: Spot } -> Site { parent: parent }
+    arm kind: Region _ -> "Region"
+    arm kind: Settlement _ -> "Settlement"
+    arm kind: Site _ -> "Site"
+    arm long_names: Region r -> scalar_len(r.name)
+    arm long_names: Settlement t -> scalar_len(t.name)
+    arm long_names: Site t -> scalar_len(t.name)
+
+query
+  from c in catalog::constraints where c.name == "long_names" select c.text
+----
+"constraint long_names =\n  from p in places\n  where 3 > (match p\n    | Faction f -> scalar_len(f.agenda)\n  | Region r -> scalar_len(r.name)\n  | Settlement t -> scalar_len(t.name)\n  | Site t -> scalar_len(t.name))\n  select p"

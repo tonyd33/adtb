@@ -1,0 +1,33 @@
+# A merge without routing maps the sources' fields to the product's by name.
+schema
+  module auth
+  type Identity { id: Key identities } = Mail { email: Text } | Google { sub: Text } | Apple { sub: Text }
+  relation identities : Identity key id generate uuidv7
+  type Provider = Google | Apple
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social { provider: Provider, other: Text }", detail: "field `Google.sub` has no counterpart in `Social`" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, other: Text }
+
+reopen
+
+run
+  insert identities.Google { id: identities.key(uuid("00000000-0000-7000-8000-000000000001")), sub: "g" }
+  insert identities.Apple { id: identities.key(uuid("00000000-0000-7000-8000-000000000002")), sub: "a" }
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "Mail", fields: [{ at: 1, name: "email", type: "Text" }] }
+{ at: 2, c: "Social", fields: [{ at: 1, name: "provider", type: "Provider" }, { at: 2, name: "sub", type: "Text" }] }
+
+query rowsort
+  from s in identities.Social select { provider: s.provider, sub: s.sub }
+----
+{ provider: Apple, sub: "a" }
+{ provider: Google, sub: "g" }

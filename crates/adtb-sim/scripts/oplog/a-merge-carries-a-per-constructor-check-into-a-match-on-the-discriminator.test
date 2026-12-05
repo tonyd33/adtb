@@ -1,0 +1,24 @@
+# A merge carries a check on one source into a match on the discriminator.
+schema use migrating
+
+migrate
+  module auth
+  add check gid_set on identities.Google (scalar_len(gid) > 0)
+  add check sub_short on identities.Apple (scalar_len(sub) < 64)
+
+migrate
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+    arm display_name: Social s -> s.sub
+    arm login_present: Social s -> scalar_len(s.sub) == 0
+
+query rowsort
+  from c in catalog::constraints where c.module == "auth" and c.dropped == None and c.name != "login_present" select c.text
+----
+"check gid_set on identities.Social (match provider | Google -> scalar_len(sub) > 0 | Apple -> true)"
+"check sub_short on identities.Social (match provider | Google -> true | Apple -> scalar_len(sub) < 64)"

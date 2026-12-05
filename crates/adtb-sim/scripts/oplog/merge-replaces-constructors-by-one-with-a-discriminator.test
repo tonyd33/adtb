@@ -1,0 +1,45 @@
+# Merge replaces constructors by one with a discriminator, rewriting their sets, clauses and
+# matches, the product enabled and the sources gone.
+schema use migrating
+
+migrate
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+    arm display_name: Social s -> s.sub
+    arm login_present: Social s -> scalar_len(s.sub) == 0
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Social", fields: [{ at: 1, name: "provider", type: "Provider" }, { at: 2, name: "sub", type: "Text" }] }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (provider, sub) in Social"
+
+query rowsort
+  from m in catalog::set_members where m.set.name == "OAuth" select m.ctor.name
+----
+"Social"
+
+query
+  from f in catalog::functions.Language where f.name == "display_name" select f.body
+----
+"match i\n  | EmailPass e -> e.email\n  | Social s -> s.sub"
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.name == "identities" select { c: s.ctor.name, stage: s.stage }
+----
+{ c: "EmailPass", stage: Enabled }
+{ c: "Social", stage: Enabled }

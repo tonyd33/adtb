@@ -1,0 +1,59 @@
+# Defaults and computed fields are added, redefined and dropped, and a drop of what is not there is
+# refused.
+schema use migrating
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+  add default identities.EmailPass.verified = false
+
+query rowsort
+  from d in catalog::defaults where d.relation.name == "identities" and d.dropped == None select { field: d.field.name, text: d.text }
+----
+{ field: "id", text: "generate uuidv7" }
+{ field: "verified", text: "false" }
+
+migrate
+  module auth
+  drop default identities.EmailPass.verified
+
+query rowsort
+  from d in catalog::defaults where d.relation.name == "identities" and d.dropped == None select { field: d.field.name, text: d.text }
+----
+{ field: "id", text: "generate uuidv7" }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop default identities.EmailPass.verified", detail: "`identities` has no default for `EmailPass.verified`" } } }
+  module auth
+  drop default identities.EmailPass.verified
+
+schema use migrating
+
+migrate
+  module auth
+  add computed users.shout: Text = upper(self.name)
+
+query
+  from c in catalog::computed where c.relation.name == "users" and c.dropped == None select { name: c.name, type: c.field_type, text: c.text }
+----
+{ name: "shout", text: "upper(self.name)", type: "Text" }
+
+migrate
+  module auth
+  redefine computed users.shout: Text = lower(self.name)
+
+query
+  from c in catalog::computed where c.relation.name == "users" and c.dropped == None select { name: c.name, type: c.field_type, text: c.text }
+----
+{ name: "shout", text: "lower(self.name)", type: "Text" }
+
+migrate
+  module auth
+  drop computed users.shout
+
+query
+  from c in catalog::computed where c.relation.name == "users" and c.dropped == None select c.name
+----
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "drop computed users.shout", detail: "`users` has no computed field `shout`" } } }
+  module auth
+  drop computed users.shout

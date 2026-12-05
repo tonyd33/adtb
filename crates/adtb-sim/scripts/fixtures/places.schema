@@ -1,0 +1,16 @@
+module auth
+type Scale = Realm | Town | Spot
+type Place { id: Key places, name: Text }
+  = Location { parent: Option (Key places.Location), scale: Scale }
+  | Faction { agenda: Text }
+relation places : Place key id generate sequence
+type Npc = { id: Key npcs, location: Option (Key places.Location) on delete clear }
+relation npcs : Npc key id generate sequence
+fn kind (p: Place) -> Text = match p
+  | Location _ -> "Location"
+  | Faction _ -> "Faction"
+fn place_name (l: Place.Location) -> Text = l.name
+constraint parent_elsewhere =
+  from l in places.Location, p in places.Location
+  where l.parent == Some { value: key p } and key p == key l
+  select l

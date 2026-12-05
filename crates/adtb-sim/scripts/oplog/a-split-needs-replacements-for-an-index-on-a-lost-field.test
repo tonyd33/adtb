@@ -1,0 +1,33 @@
+# A split needs replacements for a unique on a field no product keeps, and carries an index on a
+# field each product keeps under a name of its own.
+schema
+  module auth
+  type Provider = Google | Apple
+  type Identity { id: Key identities } = Mail { email: Text } | OAuth { provider: Provider, sub: Text }
+  relation identities : Identity key id generate uuidv7 unique (provider, sub) in OAuth
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }", detail: "`unique (provider, sub) in OAuth` names `provider`, which no new constructor keeps; state its replacements after the routing" } } }
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { provider: Google, sub } -> Google { gid: sub }
+      | OAuth { provider: Apple, sub }  -> Apple { sub: sub }
+
+schema
+  module auth
+  type Identity { id: Key identities } = Mail { email: Text } | OAuth { kind: Text, sub: Text }
+  relation identities : Identity key id generate uuidv7 index (sub) in OAuth
+
+migrate
+  module auth
+  split constructor Identity.OAuth into Google { gid: Text } | Apple { sub: Text }
+    by match
+      | OAuth { kind: "g", sub } -> Google { gid: sub }
+      | OAuth o -> Apple { sub: o.sub }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (gid) in Google"
+"index (sub) in Apple"
+"key id"

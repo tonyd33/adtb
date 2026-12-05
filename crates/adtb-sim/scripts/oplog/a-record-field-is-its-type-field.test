@@ -1,0 +1,24 @@
+# A record's field is named by its type alone, to add and to rename.
+schema use migrating
+
+migrate
+  module auth
+  add field User.email: Text fill ""
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (match f | Header h -> h.sum.name == "User" | Payload p -> p.ctor.sum.name == "User") select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", type: "Key users" }
+{ at: 2, name: "name", type: "Text" }
+{ at: 3, name: "email", type: "Text" }
+
+migrate
+  module auth
+  rename field User.email to mail
+
+query rowsort
+  from f in catalog::fields where f.dropped == None and (match f | Header h -> h.sum.name == "User" | Payload p -> p.ctor.sum.name == "User") select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", type: "Key users" }
+{ at: 2, name: "name", type: "Text" }
+{ at: 3, name: "mail", type: "Text" }

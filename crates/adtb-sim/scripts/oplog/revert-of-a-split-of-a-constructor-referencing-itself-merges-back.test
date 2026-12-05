@@ -1,0 +1,69 @@
+# A revert of a split of a constructor referencing itself merges back, its references retyped to
+# the constructor again.
+schema
+  module auth
+  type Scale = Region | Settlement | Site
+  type Place { id: Key places, name: Text }
+    = Location { parent: Option (Key places.Location), scale: Scale }
+    | Faction { agenda: Text }
+  relation places : Place key id generate sequence
+  type Npc = { id: Key npcs, location: Option (Key places.Location) on delete clear }
+  relation npcs : Npc key id generate sequence
+  fn kind (p: Place) -> Text = match p
+    | Location _ -> "Location"
+    | Faction _ -> "Faction"
+  fn place_name (l: Place.Location) -> Text = l.name
+  constraint parent_elsewhere =
+    from l in places.Location, p in places.Location
+    where l.parent == Some { value: key p } and key p == key l
+    select l
+
+migrate
+  module auth
+  split constructor Place.Location
+    into Region { parent: Option (Key places.(Region | Settlement | Site)) }
+       | Settlement { parent: Option (Key places.(Region | Settlement | Site)) }
+       | Site { parent: Option (Key places.(Region | Settlement | Site)) }
+    by match
+      | Location { parent, scale: Region } -> Region { parent: parent }
+      | Location { parent, scale: Settlement } -> Settlement { parent: parent }
+      | Location { parent, scale: Site } -> Site { parent: parent }
+    arm kind: Region _ -> "Region"
+    arm kind: Settlement _ -> "Settlement"
+    arm kind: Site _ -> "Site"
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Place" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "Location", fields: [{ at: 1, name: "parent", type: "Option (Key places.Location)" }, { at: 2, name: "scale", type: "Scale" }] }
+{ at: 2, c: "Faction", fields: [{ at: 1, name: "agenda", type: "Text" }] }
+
+query
+  from f in catalog::fields where f.name == "location" and f.dropped == None select f.field_type
+----
+"Option (Key places.Location)"
+
+query
+  from f in catalog::functions.Language where f.name == "place_name" select { signature: f.signature, body: f.body }
+----
+{ body: "l.name", signature: "(l: Place.Location) -> Text" }
+
+query
+  from c in catalog::constraints where c.name == "parent_elsewhere" select c.text
+----
+"constraint parent_elsewhere =\n  from l in places.Location, p in places.Location\n  where l.parent == Some { value: key p } and key p == key l\n  select l"
+
+run
+  insert places.Location { id: places.key(1), name: "r", parent: None, scale: Region }
+  insert npcs from (from l in places.Location select Npc { id: npcs.key(1), location: Some { value: key l } })
+  delete p in places where key p == places.key(1)
+
+query
+  from n in npcs select n.location
+----
+None

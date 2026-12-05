@@ -1,0 +1,36 @@
+# A split product's reference may name one product.
+schema
+  module auth
+  type Scale = Realm | Town | Spot
+  type Place { id: Key places, name: Text }
+    = Location { parent: Option (Key places.Location), scale: Scale }
+    | Faction { agenda: Text }
+  relation places : Place key id generate sequence
+  type Npc = { id: Key npcs, location: Option (Key places.Location) on delete clear }
+  relation npcs : Npc key id generate sequence
+  fn kind (p: Place) -> Text = match p
+    | Location _ -> "Location"
+    | Faction _ -> "Faction"
+  fn place_name (l: Place.Location) -> Text = l.name
+
+migrate
+  module auth
+  split constructor Place.Location
+    into Region { parent: Option (Key places.Region) }
+       | Settlement { parent: Option (Key places.Region) }
+       | Site { parent: Option (Key places.Settlement) }
+    by match
+      | Location { scale: Realm } -> Region { parent: None }
+      | Location { scale: Town } -> Settlement { parent: None }
+      | Location { scale: Spot } -> Site { parent: None }
+    arm kind: Region _ -> "Region"
+    arm kind: Settlement _ -> "Settlement"
+    arm kind: Site _ -> "Site"
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.sum.module == "auth" and f.ctor.sum.name == "Place" and f.dropped == None select { c: f.ctor.name, name: f.name, type: f.field_type }
+----
+{ c: "Faction", name: "agenda", type: "Text" }
+{ c: "Region", name: "parent", type: "Option (Key places.Region)" }
+{ c: "Settlement", name: "parent", type: "Option (Key places.Region)" }
+{ c: "Site", name: "parent", type: "Option (Key places.Settlement)" }
