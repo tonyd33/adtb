@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use adtb_lang::evolve::{DeployedGrant, GrantRow, LogGrant, Privilege, RowTarget};
+use adtb_lang::evolve::{DeployedGrant, LogGrant, Privilege, RowTarget};
 use adtb_lang::ids::{CatalogId, Stored, engine_ctor as k, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::schema::prelude::ctor;
@@ -833,19 +833,6 @@ impl RoleGrant {
                         .ok_or_else(|| Rot::UnreadGrant(self.id).into())
                 })
                 .transpose(),
-        }
-    }
-
-    /// Returns the fields of the row that decide what its grant option supports, granted on
-    /// `target`.
-    pub(crate) fn row<'a>(&'a self, target: Option<&'a RowTarget>) -> GrantRow<'a> {
-        GrantRow {
-            grantor: &self.grantor,
-            grantee: &self.grantee,
-            privilege: self.privilege,
-            target,
-            grant_option: self.grant_option,
-            dormant: self.dormant,
         }
     }
 

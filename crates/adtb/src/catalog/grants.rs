@@ -3,9 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::evolve::{
-    DeployedGrant, GrantRow, LogGrant, NoCalls, Privilege, RowTarget, closes_option_cycle,
-};
+use adtb_lang::evolve::{DeployedGrant, LogGrant, Privilege};
 use adtb_lang::ids::engine_ctor as k;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
@@ -107,17 +105,6 @@ fn target(schema: &Schema, g: &LogGrant) -> Result<String, Error> {
         .ok_or_else(|| Error::from(Broken::GrantTarget(g.clone())))
 }
 
-fn log_grant_row<'a>(g: &'a LogGrant, target: &'a RowTarget) -> GrantRow<'a> {
-    GrantRow {
-        grantor: OWNER_ROLE,
-        grantee: &g.role,
-        privilege: g.privilege.privilege(),
-        target: Some(target),
-        grant_option: g.grant_option,
-        dormant: g.dormant,
-    }
-}
-
 /// Returns the catalog error of a failed draw from the page of id counters.
 fn drawn(e: CounterError) -> Error {
     match e {
@@ -149,74 +136,32 @@ impl Catalog {
             .collect()
     }
 
-    /// Refuse a migration whose revoke from a role of `revoked` leaves that role without a grant
-    /// option covering rows it granted, naming those rows, or that gives a grant option closing
-    /// a cycle. Judge each against `grants`, the grants at the migration's end.
-    pub(super) fn refuse_orphans<R: Runtime>(
+    /// Refuse a migration whose grants, `grants` at its end, give a grant option to the schema
+    /// owner that the grant's row did not hold before: it would close a cycle of grant options.
+    pub(super) fn refuse_option_to_owner<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
         into: &Catalog,
         grants: &[LogGrant],
-        revoked: &BTreeSet<String>,
     ) -> Result<(), Error> {
         let stored = self.stored_grants(m.pager, m.txns, (&m.hold, Some(m.x)))?;
-        let targets = stored
+        let why = grants
             .iter()
-            .map(|s| s.grant.target(self.schema(), &self.source.grants))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let rows: Vec<GrantRow<'_>> = stored
-            .iter()
-            .zip(&targets)
-            .map(|(s, t)| s.grant.row(t.as_ref()))
-            .collect();
-        let printed =
-            |t: Option<&RowTarget>| t.and_then(|t| t.text(self.schema())).unwrap_or_default();
-        let mut why = Vec::new();
-        for (s, lost) in stored.iter().zip(&rows) {
-            let kept = grants
-                .iter()
-                .any(|g| g.grant_option && g.row == Some(s.grant.id()));
-            if !s.log() || !lost.grant_option || kept || !revoked.contains(lost.grantee) {
-                continue;
-            }
-            for o in rows
-                .iter()
-                .filter(|o| lost.supports(self.schema(), &NoCalls, o))
-            {
-                let logged = grants.iter().any(|g| {
-                    let t = RowTarget::Granted(g.privilege.clone());
-                    log_grant_row(g, &t).keeps(into.schema(), &NoCalls, o)
-                });
-                let deployed = stored
+            .filter(|g| g.grant_option && !g.dormant && g.role == OWNER_ROLE)
+            .filter(|g| {
+                !stored
                     .iter()
-                    .zip(&rows)
-                    .any(|(d, r)| !d.log() && r.keeps(self.schema(), &NoCalls, o));
-                if !logged && !deployed {
-                    why.push(format!(
-                        "revoking `{0}` from `{1}` takes the grant option of the grant of `{0}` on `{2}` that `{1}` gave to `{3}`",
-                        lost.privilege,
-                        lost.grantee,
-                        printed(o.target),
-                        o.grantee,
-                    ));
-                }
-            }
-        }
-        for g in grants.iter().filter(|g| g.grant_option && !g.dormant) {
-            let had = stored
-                .iter()
-                .zip(&rows)
-                .any(|(s, r)| Some(s.grant.id()) == g.row && r.grant_option);
-            let text = target(into.schema(), g)?;
-            let t = RowTarget::Granted(g.privilege.clone());
-            let new = log_grant_row(g, &t);
-            if !had && closes_option_cycle(into.schema(), &NoCalls, &rows, new) {
-                why.push(format!(
-                    "`{}` on `{text}` with grant option to `{}` would close a cycle of grant options",
-                    new.privilege, g.role
-                ));
-            }
-        }
+                    .any(|s| Some(s.grant.id()) == g.row && s.grant.grant_option())
+            })
+            .map(|g| {
+                Ok(format!(
+                    "`{}` on `{}` with grant option to `{}` would close a cycle of grant options",
+                    g.privilege.privilege(),
+                    target(into.schema(), g)?,
+                    g.role
+                ))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         if why.is_empty() {
             Ok(())
         } else {
