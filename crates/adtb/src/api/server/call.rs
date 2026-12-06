@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::task::Waker;
 
+use adtb_lang::limit::Spend;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 
@@ -1075,6 +1076,8 @@ impl<R: Runtime> Drop for Call<R> {
 
 impl<R: Runtime> Resumable for Call<R> {
     fn run(&mut self, waker: &Waker) -> Step {
+        // Admission charged the call's text; what it runs reads stored bodies only.
+        let _admitted = Spend::unbounded();
         let step = match self.engine.upgrade() {
             Some(e) => match e.serve() {
                 Ok(e) => self

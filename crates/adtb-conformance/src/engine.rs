@@ -93,6 +93,7 @@ fn plans_refused() -> u64 {
 /// [`schema_migration`] replays it over the other module files, or the errors of the first that
 /// does not parse or check.
 pub fn migrations(body: &str) -> Result<Vec<String>, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     declared(body)
         .map(|(log, _)| log)
         .map_err(|(module, ms)| match module {
@@ -108,6 +109,7 @@ pub(crate) type Unchecked = (Option<String>, Vec<String>);
 /// messages of the errors of the first module file that does not parse, each with its position,
 /// or that does not check, with its module.
 pub(crate) fn declared(body: &str) -> Result<(Vec<String>, Vec<SchemaFile>), Unchecked> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let texts = modules(body);
     let mut files = Vec::with_capacity(texts.len());
     for t in &texts {

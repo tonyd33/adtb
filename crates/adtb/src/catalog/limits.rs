@@ -21,14 +21,16 @@ pub(crate) fn past_limits<'d>(ds: impl IntoIterator<Item = &'d Diag>) -> Option<
 }
 
 /// Returns the error of `e`, normalising a program of `schema`: [`Error::PastLimits`] when a
-/// body expands past this build's limits, else what `other` makes of `e`.
+/// body expands past this build's limits, a refusal when its text spent past its allowance, else
+/// what `other` makes of `e`.
 pub(crate) fn not_normal(
     schema: &Schema,
     e: norm::Error,
     other: impl FnOnce(norm::Error) -> Error,
 ) -> Error {
     match (&e.cause, e.root.object(schema)) {
-        (norm::Cause::TooLarge, Some(object)) => Error::PastLimits(object),
+        (norm::Cause::TooLarge(None), Some(object)) => Error::PastLimits(object),
+        (norm::Cause::TooLarge(Some(_)), _) => Error::Refused(vec![e.to_string()]),
         _ => other(e),
     }
 }

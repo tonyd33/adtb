@@ -10,6 +10,7 @@ use adtb_lang::evolve::{
     deployment_grant, family_query,
 };
 use adtb_lang::ids::held_id;
+use adtb_lang::limit::Spend;
 use adtb_lang::signature::{self, Ids};
 
 use crate::catalog;
@@ -142,6 +143,7 @@ impl<R: Runtime> Calls<'_, R> {
             return Ok(());
         }
         let after = tables::deployed(grants.iter().filter(|g| !deleted.contains(&g.id)));
+        let _stored = Spend::unbounded();
         let mut lacking = Lacking::new(&self.e.source.grants, &after);
         let s = *self.e.settings.lock(&self.e.rt);
         let mut lines = Vec::new();

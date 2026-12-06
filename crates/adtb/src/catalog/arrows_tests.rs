@@ -36,6 +36,7 @@ add relation odds : Odd key id
 ";
 
 fn schema() -> Schema {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in [APP, ODD] {
         let file = parse_migration(text, Options::default())

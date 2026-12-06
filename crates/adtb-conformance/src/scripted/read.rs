@@ -580,6 +580,7 @@ fn fixture_body(root: &Path, head: &mut Head, body: &str) -> Result<String, Stri
 
 /// Returns the migrations of `body`, each starting at a `module` line.
 pub(super) fn migrations(body: &str) -> Vec<String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut out: Vec<String> = Vec::new();
     for line in body.lines() {
         if line.starts_with("module ") || out.is_empty() {

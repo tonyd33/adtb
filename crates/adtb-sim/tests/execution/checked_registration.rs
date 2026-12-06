@@ -80,6 +80,7 @@ fn shop_sim(seed: u64) -> Sim {
 
 /// Returns the version hash of `migrations` as 64 hex digits.
 fn hash(migrations: &[&str]) -> String {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in migrations {
         let file = parse_migration(text, Options::default())
@@ -421,7 +422,7 @@ fn a_query_and_a_migration_past_their_spend_are_refused_naming_the_pass() {
         let db = opened(&rt, pins);
         let past = register(&db, "web", &bundle("big-1.0", pins, &query(2048)));
         let past = past.map_err(|e| format!("{e:?}"));
-        let detail = format!("query `big`: {SPENT_NORMALISING}");
+        let detail = format!("query `big`: {SPENT_CHECKING}");
         let refused = format!("Rejected {{ reason: Invalid {{ detail: {detail:?} }} }}");
         assert_eq!(Err(refused), past, "a query of 2048 parameters");
         let at = register(&db, "web", &bundle("fits-1.0", pins, &query(2)));

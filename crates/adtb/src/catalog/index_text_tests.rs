@@ -266,6 +266,7 @@ fn index_rows_over(
 
 #[test]
 fn a_migration_marks_dropped_an_index_whose_clause_an_older_engine_stored_otherwise() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(40, Config::default());
     let mut ran = false;
     finished(&mut sim, |rt| {
@@ -315,6 +316,7 @@ fn a_migration_marks_dropped_an_index_whose_clause_an_older_engine_stored_otherw
 
 /// Returns `source` migrated by `text`.
 fn migrated(source: &Source, text: &str) -> Source {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_migration(text, Options::default())
         .ok()
         .expect("the migration parses");
@@ -323,6 +325,7 @@ fn migrated(source: &Source, text: &str) -> Source {
 
 #[test]
 fn a_migration_that_only_moves_an_index_declaration_rewrites_no_relation() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let before = migrated(
         &Source::default(),
         &declaring("match s | Draft -> 0 | Sent t -> t.at"),

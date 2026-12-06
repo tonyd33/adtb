@@ -32,11 +32,11 @@ pub(super) fn within_run_bound(
     for (root, t) in roots {
         let (size, height) = shapes.0[t.0 as usize];
         let cause = if height as usize > MAX_RUN_HEIGHT.get() {
-            Cause::TooLarge
+            Cause::TooLarge(None)
         } else {
             match limit::charge(Pass::Normalise, size) {
                 Ok(()) => continue,
-                Err(spent) => Cause::Spent(spent),
+                Err(spent) => Cause::TooLarge(Some(spent)),
             }
         };
         return Err(Error { root, cause });
@@ -91,7 +91,7 @@ impl Budget {
             Pass::Normalise,
             1 + out.len().saturating_sub(self.shapes.len()),
         )
-        .map_err(Cause::Spent)?;
+        .map_err(|s| Cause::TooLarge(Some(s)))?;
         for at in self.shapes.len()..out.len() {
             let at = Tm(at as u32);
             let inner = out
@@ -111,12 +111,12 @@ impl Budget {
             );
             let nested = inner + u32::from(own);
             if nested > MAX_LOOPS || height > MAX_HEIGHT {
-                return Err(Cause::TooLarge);
+                return Err(Cause::TooLarge(None));
             }
             self.shapes.push((nested, height));
         }
         if self.depth > MAX_RECURSION {
-            return Err(Cause::TooLarge);
+            return Err(Cause::TooLarge(None));
         }
         Ok(())
     }

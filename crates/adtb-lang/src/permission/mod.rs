@@ -209,15 +209,13 @@ fn admitted(schema: &Schema, rel: RelId, admits: Option<&[u32]>) -> Vec<u32> {
 pub enum Error {
     Normalization(crate::norm::Error),
     InvalidKernel(&'static str),
-    /// The analysis of one root nests deeper than any may.
-    TooLarge,
-    /// The text spent past its allowance.
-    Spent(crate::limit::Spent),
+    /// The analysis of one root nests deeper than any may, or its text spent past its allowance.
+    TooLarge(Option<crate::limit::Spent>),
 }
 
 impl From<crate::limit::Spent> for Error {
     fn from(s: crate::limit::Spent) -> Error {
-        Error::Spent(s)
+        Error::TooLarge(Some(s))
     }
 }
 

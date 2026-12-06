@@ -18,7 +18,7 @@ pub(super) struct Body {
     binders: Vec<Var>,
 }
 
-/// The most `fix` expressions around one another, within any thread's default stack.
+/// The most `fix` expressions nested in one another, a bound on the height of what is checked.
 const MAX_FIX_NESTING: u32 = 8;
 
 impl Checker<'_> {

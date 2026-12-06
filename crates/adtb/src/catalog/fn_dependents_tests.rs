@@ -398,6 +398,7 @@ fn a_changed_body_rebuilds_or_validates_each_dependent_reaching_it() {
 
 /// Returns `source` migrated by `text`.
 fn migrated(source: &Source, text: &str) -> Source {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_migration(text, Options::default())
         .ok()
         .expect("the migration parses");
@@ -406,6 +407,7 @@ fn migrated(source: &Source, text: &str) -> Source {
 
 #[test]
 fn a_redefinition_rewrites_the_relation_of_a_dependent_index_only_when_the_body_changes() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     for via in Via::ALL.into_iter().filter(|v| v.reaches(Dependent::Index)) {
         let before = migrated(&Source::default(), &declared(Dependent::Index, via));
         let old_compiled = before.check().expect("the source checks");

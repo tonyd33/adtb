@@ -77,6 +77,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Privilege, Source};
 use adtb_lang::ids::CatIndexId;
+use adtb_lang::limit::Spend;
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{self, Committed, Schema};
@@ -542,6 +543,7 @@ fn fold_onto<'t>(
     texts: impl Iterator<Item = (&'t u64, &'t String)>,
     dormant: &BTreeMap<u64, BTreeSet<String>>,
 ) -> Result<Folded, Error> {
+    let _stored = Spend::unbounded();
     for (&version, text) in texts {
         let refused = |why: Vec<String>| Error::Unaccepted(version, why);
         let file = parse_migration(text, Options::default())
@@ -607,6 +609,7 @@ impl Catalog {
         rt: R,
         pager: &Pager<R>,
     ) -> Result<(Catalog, Transactions<R>), Error> {
+        let _stored = Spend::unbounded();
         assert_eq!(
             Pid(0),
             pager.catalog_root(),
@@ -721,6 +724,7 @@ impl Catalog {
         rt: R,
         pager: &Pager<R>,
     ) -> Result<(Catalog, Transactions<R>), Error> {
+        let _stored = Spend::unbounded();
         let (mut catalog, txns) = Catalog::load(rt, pager)?;
         if pager.opens_unwritten() {
             return Ok((catalog, txns));
@@ -870,6 +874,7 @@ impl Catalog {
     /// Returns the catalog of a file whose own cannot be read: the engine's declarations with no
     /// heap, index or page behind them.
     pub(crate) fn unread<R: Runtime>(pager: &Pager<R>) -> Result<Catalog, Error> {
+        let _stored = Spend::unbounded();
         let compiled = Source::default()
             .check()
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;
@@ -1277,6 +1282,7 @@ impl Checked {
         if let Some(checked) = ENGINE.get() {
             return Ok(checked.clone());
         }
+        let _stored = Spend::unbounded();
         let compiled = Source::default()
             .check()
             .map_err(|ds| Error::from(Broken::Declarations(ds)))?;

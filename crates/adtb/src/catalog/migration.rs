@@ -6,7 +6,6 @@ use adtb_lang::check::Compiled;
 use adtb_lang::depends;
 use adtb_lang::evolve::{self, Code, Privilege, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
-use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, Root};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
@@ -74,8 +73,6 @@ impl Catalog {
         txns: &Transactions<R>,
         text: &str,
     ) -> Result<(), Error> {
-        let decls = self.source.decls.iter().map(|d| d.text.as_str());
-        let _spend = Spend::of_texts(decls.chain([text]));
         self.migrate_with(pager, txns, text, Grantees::Refuse, true)
             .map(|_| ())
     }
@@ -221,7 +218,7 @@ impl Catalog {
     ) -> Result<(), Error> {
         let (schema, program) = (compiled.committed(), compiled.program());
         let normal = norm::program(compiled).map_err(|e| match e.cause {
-            norm::Cause::TooLarge | norm::Cause::Spent(_) => Error::Refused(vec![e.to_string()]),
+            norm::Cause::TooLarge(_) => Error::Refused(vec![e.to_string()]),
             norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => Error::from(Broken::NotNormal(e)),
         })?;
         kernel::validate(schema, program.terms(), &program.body_terms())

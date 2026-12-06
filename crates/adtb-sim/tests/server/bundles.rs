@@ -67,6 +67,7 @@ fn hash(migrations: &[&str]) -> String {
 }
 
 fn hashed(migrations: &[&str]) -> String {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in migrations {
         let file = parse_migration(text, Options::default())
@@ -1849,6 +1850,7 @@ fn set(rows: impl IntoIterator<Item = String>) -> BTreeSet<String> {
 
 /// Returns the position of constructor `ctor` of type `ty` after `migrations`.
 fn ctor_position(migrations: &[&str], ty: &str, ctor: &str) -> usize {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in migrations {
         let file = parse_migration(text, Options::default())

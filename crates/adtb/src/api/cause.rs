@@ -275,7 +275,7 @@ impl Error {
     /// limits, or the internal error `broken` makes of `e`.
     pub(super) fn not_normal(e: norm::Error, broken: impl FnOnce(norm::Error) -> Broken) -> Error {
         match e.cause {
-            norm::Cause::TooLarge | norm::Cause::Spent(_) => Error::invalid(e.to_string()),
+            norm::Cause::TooLarge(_) => Error::invalid(e.to_string()),
             norm::Cause::Stuck(_) | norm::Cause::Invalid(..) => Error::internal(broken(e)),
         }
     }
@@ -285,23 +285,27 @@ impl Error {
         e: permission::Error,
         broken: impl FnOnce(permission::Error) -> Broken,
     ) -> Error {
-        past_limits(&e).unwrap_or_else(|| Error::internal(broken(e)))
+        match e {
+            permission::Error::TooLarge(s) => Error::invalid(norm::Cause::TooLarge(s).to_string()),
+            permission::Error::Normalization(n) => {
+                Error::not_normal(n, |n| broken(permission::Error::Normalization(n)))
+            }
+            permission::Error::InvalidKernel(_) => Error::internal(broken(e)),
+        }
     }
 }
 
-/// Returns the refusal of a text past this build's limits that the permission analysis failing
-/// with `e` makes, `None` when `e` fails for another reason.
-pub(super) fn past_limits(e: &permission::Error) -> Option<Error> {
-    let why = match e {
-        permission::Error::TooLarge => norm::Cause::TooLarge.to_string(),
-        permission::Error::Spent(s) => s.to_string(),
-        permission::Error::Normalization(e) => match e.cause {
-            norm::Cause::TooLarge | norm::Cause::Spent(_) => e.to_string(),
-            norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => return None,
-        },
-        permission::Error::InvalidKernel(_) => return None,
-    };
-    Some(Error::invalid(why))
+/// Returns whether the permission analysis fails with `e` because its text expands past this
+/// build's limits.
+pub(super) fn past_limits(e: &permission::Error) -> bool {
+    matches!(
+        e,
+        permission::Error::TooLarge(_)
+            | permission::Error::Normalization(norm::Error {
+                cause: norm::Cause::TooLarge(_),
+                ..
+            })
+    )
 }
 
 /// Returns the failure of an open given migrations while it could not arm the read-in gate.

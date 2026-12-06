@@ -700,6 +700,7 @@ const ADDED: [Kind; 4] = [
 /// Returns why the checker refuses migration `m` over `source` for a split, merge, nest or
 /// unnest whose preconditions read no data, when `m` without it is admitted.
 fn refused(source: &Source, m: &Migration) -> Option<String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let admits = |text: &str| parsed(text).is_ok_and(|f| source.migrate(&f, text).is_ok());
     let (_, o) = m.ops().iter().enumerate().find(|(j, o)| {
         STRUCTURAL.contains(&o.kind()) && !o.reads() && !o.broken() && admits(&m.without(*j).text())
@@ -795,6 +796,7 @@ fn reverted(
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn search(seed: u64, at: &mut Option<Failed>, reached: &Mutex<Reached>) -> Option<Failed> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let failed = |k, log: &[String], text: &str, finding: String| {
         Some(Failed {
             seed,

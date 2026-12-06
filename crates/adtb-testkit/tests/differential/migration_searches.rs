@@ -203,6 +203,7 @@ impl Walk {
     /// with the hash chained on replay, or why the last differs from the version hash. Counts
     /// each pinned version the engine judged in `pinned`.
     fn hashes(&self, folded: &Source, pinned: &AtomicUsize) -> Option<String> {
+        let _spend = adtb_lang::limit::Spend::unbounded();
         let schema = |s: &Source| s.check().map(|c| c.schema().clone()).ok();
         let (Some(applied), Some(replayed)) = (schema(&self.source), schema(folded)) else {
             return Some("the source does not check".into());
@@ -292,6 +293,7 @@ struct Failed {
 
 /// Run `body` on each seed of a run, catching a panic as a finding. Returns the failures.
 fn each_seed(body: impl Fn(u64, &mut Option<Failed>) -> Option<Failed>) -> Vec<Failed> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let seeds: Vec<u64> = seeds_of(CASES).collect();
     let mut out = Vec::new();
     for seed in seeds {
@@ -348,6 +350,7 @@ fn replayed_kinds() -> Vec<Kind> {
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let kinds = replayed_kinds();
     let judged = AtomicUsize::new(0);
     let reverts = AtomicUsize::new(0);

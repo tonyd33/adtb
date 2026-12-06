@@ -216,6 +216,7 @@ const HASHES: &[&str] = &[
 ];
 
 fn migrated(from: &Source, text: &str) -> Source {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = adtb_lang::parse::parse_migration(text, adtb_lang::parse::Options::default())
         .ok()
         .unwrap_or_else(|_| panic!("the migration parses: {text}"));

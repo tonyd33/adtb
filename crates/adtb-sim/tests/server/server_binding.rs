@@ -138,6 +138,7 @@ struct Fixture {
 }
 
 fn version_hash(log: &[&str]) -> String {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = adtb_lang::evolve::Source::default();
     for text in log {
         let file = adtb_lang::parse::parse_migration(text, adtb_lang::parse::Options::default())

@@ -1,19 +1,20 @@
 //! Ad hoc text of a role: charged against its own grants, and revealing nothing it cannot read.
 
 use adtb_testkit::process::run;
-use adtb_testkit::profile;
 use adtb_testkit::refused_as;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_int, c_ulong};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::{Wake, Waker};
 
 use adtb::runtime::{ThreadId, Threads};
+use adtb::testing::TEXT_BYTES;
 use adtb::{
     CallOptions, Capability, Completion, Database, Error, Log, Observation, OpenOptions,
     RejectReason, RoleSession, Task, TaskOptions, Value,
 };
+use adtb_lang::limit::{BASE_SPEND, SPEND_PER_TOKEN};
 use adtb_lang::parse::{Options, parse_schema};
 use adtb_lang::schema::{ValueDef, build};
 use adtb_lang::span::FileId;
@@ -1824,29 +1825,85 @@ fn added(base: &str, n: usize) -> String {
     text
 }
 
-const STATEMENT_LIMIT: &str =
-    "Err(Rejected { reason: StatementLimit { limit: Memory { bytes: 67108864 } } })";
-
 #[test]
-fn a_list_of_more_terms_than_the_base_spend_is_planned() {
-    let held = adtb_simkit::limits::base_spend();
-    let base = held.value();
+fn a_set_of_literals_filling_the_text_byte_bound_compiles_within_its_spend() {
     // Each literal and its separator is three bytes of text.
-    let items = vec!["1"; (base + base / 8).min(TEXT_BYTES / 3 - 1)].join(", ");
+    let items = vec!["1"; TEXT_BYTES / 3 - 1].join(", ");
     scenario(813, |rt, db| {
         let got = format!("{:?}", send(&rt, &db, "owner", &format!("[{items}]")));
-        // A list of over the shipped base spend's terms passes the statement's memory grant.
-        let planned = if profile::every_case() {
-            STATEMENT_LIMIT
-        } else {
-            "Ok([\"Int(1)\"])"
-        };
-        assert_eq!(planned, got, "a base spend of {base}");
+        assert_eq!("Ok([\"Int(1)\"])", got, "a set of one value");
     });
 }
 
-/// The most bytes of ad hoc text the engine parses.
-const TEXT_BYTES: usize = 1 << 18;
+/// The order the passes of compiling an ad hoc text charge its spend in, each with its refusal.
+const PASSES: [&str; 4] = [
+    SPENT_CHECKING,
+    SPENT_NORMALISING,
+    "the text spends past this build's limits judging what it reads",
+    "the text spends past this build's limits analysing what it writes",
+];
+
+/// Contract: one spend bounds compiling a text, and a text past it is refused naming the first
+/// pass that ran out to a role reading the schema; a role that does not read it is denied
+/// instead, and the owner, whose reads are not judged, is refused only by checking and
+/// normalising. Searches the allowances of one text that every pass charges.
+#[test]
+fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_reader() {
+    let text = "from d in docs.Draft where (fix x = [d.owner] union (from y in x select y) in x) != [] \
+                select d.body";
+    let _per_token = SPEND_PER_TOKEN.hold(0);
+    scenario(815, |rt, db| {
+        let owner = session(&db, "owner");
+        let authority = db.role_authority();
+        for relation in CATALOG_READS {
+            authority
+                .grant(&owner, &format!("grant read catalog::{relation} to frozen"))
+                .expect("grant");
+        }
+        let at = |base: usize, who: &str| {
+            let _base = BASE_SPEND.hold(base);
+            format!("{:?}", send(&rt, &db, who, text).map(drop))
+        };
+        let ran = "Ok(())".to_owned();
+        let mut most = 1;
+        while at(most, "frozen") != ran {
+            most *= 2;
+        }
+        let mut got = BTreeMap::from([(0, at(0, "frozen")), (most, ran.clone())]);
+        let mut open = vec![(0, most)];
+        while let Some((low, high)) = open.pop() {
+            if high - low < 2 || got[&low] == got[&high] {
+                continue;
+            }
+            let mid = low + (high - low) / 2;
+            got.insert(mid, at(mid, "frozen"));
+            open.extend([(low, mid), (mid, high)]);
+        }
+        let mut named: Vec<(usize, &String)> = Vec::new();
+        for (&base, outcome) in &got {
+            if named.last().is_none_or(|(_, last)| *last != outcome) {
+                named.push((base, outcome));
+            }
+        }
+        let want: Vec<String> = PASSES.iter().map(|p| answer_of(p)).chain([ran]).collect();
+        let seen: Vec<&String> = named.iter().map(|(_, o)| *o).collect();
+        assert_eq!(
+            want.iter().collect::<Vec<_>>(),
+            seen,
+            "the refusals as the allowance grows"
+        );
+        for (k, (base, _)) in named.iter().enumerate() {
+            let owner = if k < 2 { &want[k] } else { &want[PASSES.len()] };
+            assert_eq!(*owner, at(*base, "owner"), "the owner at {base}");
+            let reader = if k < PASSES.len() {
+                fixed_denial("reader")
+            } else {
+                want[k].clone()
+            };
+            assert_eq!(reader, at(*base, "reader"), "the reader at {base}");
+        }
+    });
+}
 
 #[test]
 fn a_text_past_the_byte_bound_is_refused_before_it_is_parsed() {

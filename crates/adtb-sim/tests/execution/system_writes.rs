@@ -228,6 +228,7 @@ fn native_setting_commands_and_temp_user_writes_remain_legal() {
 }
 
 fn bundled(name: &str, body: &str) -> Registration {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let source = adtb_lang::signature::replay([SCHEMA]).expect("replay fixture");
     let hash: String = adtb::version_hash(&source)
         .expect("the log resolves")

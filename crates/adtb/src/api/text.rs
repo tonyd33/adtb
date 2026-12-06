@@ -6,6 +6,8 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::limit::Spend;
+
+use super::TEXT_BYTES;
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
@@ -109,9 +111,11 @@ pub(super) enum TextError {
     Other(Error),
 }
 
-/// The most bytes of one ad hoc text: the per-query memory bound of 256 MiB over the most heap a
-/// byte of text takes to compile and run, about 1 KiB in a list of literals.
-const TEXT_BYTES: usize = 1 << 18;
+/// Returns why a new text is refused before it is parsed: it is longer than [`TEXT_BYTES`].
+pub(super) fn longer(text: &str) -> Option<String> {
+    (text.len() > TEXT_BYTES)
+        .then(|| format!("the text is longer than this build's {TEXT_BYTES} bytes"))
+}
 
 /// Ad hoc text and the items parsed from it.
 pub(super) struct Parsed<'a> {
@@ -165,10 +169,8 @@ impl Prepared {
     /// Returns the items of `text`, reading no schema, refusing a text past [`TEXT_BYTES`]
     /// before reading it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        if text.len() > TEXT_BYTES {
-            return Err(Error::invalid(format!(
-                "the text is longer than this build's {TEXT_BYTES} bytes"
-            )));
+        if let Some(why) = longer(text) {
+            return Err(Error::invalid(why));
         }
         let parsed = parse_adhoc(text, Options::default());
         let tokens = parsed.tokens();

@@ -370,6 +370,7 @@ fn generic_functions_run_at_their_type_arguments() {
 
 #[test]
 fn caller_is_the_given_principal() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let f = fixture();
     let items = adtb_lang::parse::parse_adhoc("caller", adtb_lang::parse::Options::default())
         .ok()

@@ -6,7 +6,7 @@ impl Analyzer<'_> {
     pub(super) fn eval(&mut self, arena: Arena, tm: Tm, env: &Env) -> Result<Value, Error> {
         crate::limit::charge(crate::limit::Pass::Analysis, 1)?;
         if self.depth > MAX_EVAL_DEPTH {
-            return Err(Error::TooLarge);
+            return Err(Error::TooLarge(None));
         }
         self.depth += 1;
         let value = self.eval_step(arena, tm, env);

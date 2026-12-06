@@ -9,6 +9,7 @@ use adtb_lang::span::Diag;
 /// checking a schema file that does not check, and the parse errors of whichever form `text`
 /// reads further as when it is neither.
 pub(crate) fn first_migration(text: &str) -> Result<String, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let migration = parse_migration(text, Options::default());
     if migration.diags.is_empty() {
         return Ok(text.to_owned());

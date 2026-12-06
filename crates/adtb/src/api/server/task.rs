@@ -656,6 +656,7 @@ mod tests {
         let e = db.tested();
         let caller = e.principal(None).expect("principal");
         let parsed = Prepared::parsed("verify").expect("parses");
+        let _spend = parsed.spend();
         let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &parsed, &[], caller)
             .expect("checks");
         let call = RoleCall {

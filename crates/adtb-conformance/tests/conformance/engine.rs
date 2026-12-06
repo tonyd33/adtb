@@ -74,6 +74,7 @@ fn interop() {
 /// Fail when an accepted operator does not resolve, or a declaration of the source the
 /// migrations leave writes a name the source does not resolve.
 fn spelled(body: &str) -> Result<bool, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     let Ok(texts) = adtb_conformance::migrations(body) else {
         return Ok(false);
@@ -223,6 +224,7 @@ enum Replayed {
 /// Returns how the migrations `adtb_conformance::migrations` gives for `body` end, applied in
 /// turn, or why a migration it gives is refused.
 fn replayed(body: &str) -> Result<Replayed, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let texts = match adtb_conformance::migrations(body) {
         Ok(texts) => texts,
         Err(why) => return Ok(Replayed::Refused(why)),

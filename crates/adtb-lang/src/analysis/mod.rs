@@ -208,8 +208,8 @@ fn diag(schema: &Schema, span: Span, e: norm::Error) -> Diag {
     match e.cause {
         norm::Cause::Invalid(..) => Diag::internal(span, e.to_string()),
         norm::Cause::Stuck(_) => Diag::new(span, e.to_string()),
-        norm::Cause::Spent(s) => s.at(span),
-        norm::Cause::TooLarge => Diag {
+        norm::Cause::TooLarge(Some(s)) => s.at(span),
+        norm::Cause::TooLarge(None) => Diag {
             span,
             message: e.to_string(),
             kind: DiagKind::PastLimits {

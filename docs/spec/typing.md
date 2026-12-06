@@ -15,14 +15,17 @@ whenever the schema changes ([evolution.md](evolution.md)). A program
 that fails a rule of this part is refused before it runs. An ad hoc
 query is checked when it is submitted.
 
-Compiling a text, which checks it, normalises it, analyses what it
+Compiling a new text, which checks it, normalises it, analyses what it
 writes and judges what it reads, is bounded by a budget of this build
 that grows with the number of tokens of the text. A text past it is
-refused, with a detail naming the pass that ran out: ad hoc text and a
-bundle with `Invalid`, a migration with `SchemaRefused`
-([evolution.md](evolution.md#32-checks-at-apply)). The budget's value
-is not part of this specification. A body already stored is not
-charged when a file opens.
+refused, with a detail naming the first pass that ran out: a bundle
+with `Invalid`, a migration with `SchemaRefused`
+([evolution.md](evolution.md#32-checks-at-apply)), and ad hoc text
+with `Invalid`, except that a role that does not read the schema
+catalog relations is first answered with the one `Denied` of
+[security.md](security.md#45-ad-hoc-rights). The budget's value is not
+part of this specification. A body already stored is never charged:
+not when a file opens, nor when a stored bundle is checked again.
 
 Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
 

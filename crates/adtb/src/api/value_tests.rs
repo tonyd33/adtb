@@ -10,6 +10,7 @@ use super::valid;
 use crate::exec::{F32, F64, Val};
 
 fn schema(text: &str) -> Committed {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_schema(text, Options::default())
         .ok()
         .expect("the fixture parses");

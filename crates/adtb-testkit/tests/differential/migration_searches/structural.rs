@@ -38,6 +38,7 @@ fn named(source: &Source) -> Result<(), String> {
 /// name its text as an open replays it from the log, or leaves a check it adds with a predicate
 /// other than the one its `add check` writes.
 fn replayed(source: &Source, text: &str) -> Result<(), String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = super::parsed(text)?;
     let next = (source.migrate(&file, text))
         .map_err(|e| format!("refused as an open replays it from the log: {e:?}"))?;
@@ -89,6 +90,7 @@ fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, S
 /// Returns whether migration `m`, drawn over `source`, was named, or why it, or a migration
 /// following it in its shape, is not judged as predicted.
 fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut held = vec![source.clone()];
     match (m.broken(), applied(source, &m.text())?) {
         (Some(b), Err(why)) => {
@@ -172,6 +174,7 @@ fn drawn(
 
 #[test]
 fn each_structural_shape_applies_as_predicted() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let first = seeds_of(1).start;
     let (mut reached, mut named) = (BTreeMap::new(), BTreeMap::new());
     let mut failures = Vec::new();

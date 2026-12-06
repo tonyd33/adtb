@@ -107,6 +107,8 @@ fn with_catalog<T>(
     pager: &Pager<SimRuntime>,
     body: impl FnOnce(&Pager<SimRuntime>, &Catalog, &Transactions<SimRuntime>) -> T,
 ) -> T {
+    let _spend = adtb_lang::limit::Spend::unbounded();
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let (catalog, txns) = Catalog::load(rt.clone(), pager).expect("the catalog loads");
     body(pager, &catalog, &txns)
 }

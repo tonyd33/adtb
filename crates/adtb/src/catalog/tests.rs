@@ -23,6 +23,7 @@ define fn stamp (t: Text) -> Text = host \"stamp\" version \"1.2\"
 ";
 
 fn migrated(from: &Source, text: &str) -> Source {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = adtb_lang::parse::parse_migration(text, adtb_lang::parse::Options::default())
         .ok()
         .expect("the migration parses");
@@ -42,6 +43,7 @@ fn a_stored_migration_that_does_not_parse_is_not_accepted() {
 
 #[test]
 fn a_stored_migration_that_does_not_apply_is_not_accepted() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let first = BTreeMap::from([(1, FIRST.to_string())]);
     fold(&first, &BTreeMap::new()).expect("the first migration folds");
     let texts = BTreeMap::from([(1, FIRST.to_string()), (2, FIRST.to_string())]);
@@ -65,6 +67,7 @@ fn a_stored_migration_that_does_not_apply_is_not_accepted() {
 
 #[test]
 fn a_log_folds_with_its_own_dormant_roles_after_its_texts_folded_with_others() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let texts = BTreeMap::from([
         (1, FIRST.to_string()),
         (2, "module app\ngrant read shapes to web\n".to_string()),
@@ -81,6 +84,7 @@ fn a_log_folds_with_its_own_dormant_roles_after_its_texts_folded_with_others() {
 
 #[test]
 fn a_log_past_a_folded_log_folds_as_from_empty_unless_their_common_migrations_and_roles_match() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let grant = |role: &str| format!("module app\ngrant read shapes to {role}\n");
     let log = |roles: &[&str]| -> BTreeMap<u64, String> {
         let grants = roles.iter().zip(2..).map(|(r, v)| (v, grant(r)));
@@ -409,6 +413,7 @@ fn only_key_names_sorts_the_fields_of_a_key() {
 
 #[test]
 fn the_fields_of_one_constructor_are_written_in_name_order() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let source = migrated(
         &Source::default(),
         "module app\nadd module app\nadd type P = { k: I64, z: I64, a: I64 }\nadd relation ps : P key k\n",

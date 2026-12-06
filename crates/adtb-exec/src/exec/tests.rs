@@ -349,6 +349,7 @@ fn an_ordered_result_prints_its_elements_in_its_order() {
 }
 
 fn empty_schema() -> Committed {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_schema("module app\n", Options::default())
         .ok()
         .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"));

@@ -483,6 +483,7 @@ pub(super) fn stored_hash(db: &Database<SimRuntime>, version: usize) -> Option<V
 
 /// Returns the source `log` replays to, or why it does not.
 fn replayed(log: &[String]) -> Result<Source, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     adtb_lang::signature::replay(log.iter().map(String::as_str)).map_err(|e| format!("{e:?}"))
 }
 
@@ -804,6 +805,7 @@ fn unrestored(was: &Source, mid: &Source, now: &Source) -> Vec<String> {
 
 /// Returns the checker's refusal of `m` over `source`, if it refuses it.
 fn judged(source: &Source, m: &Migration) -> Result<Option<adtb_lang::evolve::Refusal>, Finding> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let text = m.text();
     let file = parse_migration(&text, Options::default())
         .ok()
@@ -1354,6 +1356,7 @@ impl Run {
         hash: Option<&Value>,
         want: &Rows,
     ) -> Result<Source, Finding> {
+        let _spend = adtb_lang::limit::Spend::unbounded();
         let source = replayed(log).map_err(|e| found("the log does not replay", e))?;
         let hashed = source
             .check()
@@ -1622,6 +1625,7 @@ struct Failed {
 /// in place of which `instead` runs when given. Returns the first broken invariant.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn run(seed: u64, reached: &mut Reached, last: u64, instead: Option<&Migration>) -> Option<Failed> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut at = (0, Vec::new(), None);
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut run = match Run::new(seed) {

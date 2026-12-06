@@ -155,8 +155,10 @@ impl Model {
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
         let rows = RowFn::checked(&compiled, &q).or_else(|e| match e.cause {
-            crate::norm::Cause::TooLarge => refuse_at(span, e.cause.to_string()),
-            _ => Err(Fail::Broken(format!("a routing does not normalise: {e:?}"))),
+            crate::norm::Cause::TooLarge(_) => refuse_at(span, e.cause.to_string()),
+            crate::norm::Cause::Stuck(_) | crate::norm::Cause::Invalid(_) => {
+                Err(Fail::Broken(format!("a routing does not normalise: {e:?}")))
+            }
         })?;
         Ok(Routing {
             reads: rows.reads().clone(),

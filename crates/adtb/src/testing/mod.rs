@@ -38,6 +38,8 @@ pub use crate::storage::{
 pub use crate::vacuum::Charged;
 pub use crate::write::idle_deltas_checked;
 pub use adtb_store::panic_text;
+
+pub const TEXT_BYTES: usize = crate::api::TEXT_BYTES;
 pub use adtb_store::testing::{Probe, Records, TxnProbe};
 pub use control::{PageHold, VacuumHold};
 pub use object::{CommitLogPages, Object};

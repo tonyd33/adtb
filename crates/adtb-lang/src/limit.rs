@@ -67,17 +67,18 @@ impl Drop for Held {
     }
 }
 
-/// The spend a text may take whatever its length: four times the most any text of the
-/// conformance suite or the engine scripts spends.
+/// The spend a text may take whatever its length: four times the most spent by any text of the
+/// conformance suite and the engine scripts.
 pub static BASE_SPEND: Limit = Limit::new(1 << 20);
 
-/// The spend each token of a text adds to [`BASE_SPEND`]: three times the most per token any of
-/// those texts of over a thousand tokens spends.
-const SPEND_PER_TOKEN: usize = 64;
+/// The spend each token of a text adds to [`BASE_SPEND`]: three times the most spent per token by
+/// any of those texts of over a thousand tokens.
+pub static SPEND_PER_TOKEN: Limit = Limit::new(64);
 
 /// Returns the spend a text of `tokens` tokens is allowed.
 pub fn allowance(tokens: usize) -> usize {
     SPEND_PER_TOKEN
+        .get()
         .saturating_mul(tokens)
         .saturating_add(BASE_SPEND.get())
 }
@@ -107,43 +108,6 @@ impl std::fmt::Display for Spent {
     }
 }
 
-thread_local! {
-    static LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// The spend left to the text this thread compiles. While one lives, check, normalise, the
-/// permission analysis and read sets on this thread charge it; with none, they charge nothing.
-#[derive(Debug)]
-#[must_use = "the text is charged only while this lives"]
-pub struct Spend {
-    before: Option<usize>,
-    thread: std::marker::PhantomData<*const ()>,
-}
-
-impl Spend {
-    /// Charge what this thread compiles until the returned spend drops to a text of `tokens`
-    /// tokens, allowed [`BASE_SPEND`] and a multiple of them.
-    pub fn of_tokens(tokens: usize) -> Spend {
-        let allowed = allowance(tokens);
-        Spend {
-            before: LEFT.replace(Some(allowed)),
-            thread: std::marker::PhantomData,
-        }
-    }
-
-    /// Charge what this thread compiles until the returned spend drops to one text of the tokens
-    /// of `texts`.
-    pub fn of_texts<'t>(texts: impl IntoIterator<Item = &'t str>) -> Spend {
-        Spend::of_tokens(texts.into_iter().map(|t| crate::lex::lex(t).0.len()).sum())
-    }
-}
-
-impl Drop for Spend {
-    fn drop(&mut self) {
-        LEFT.set(self.before);
-    }
-}
-
 impl Spent {
     /// Returns the diagnostic of this refusal at `span`.
     pub(crate) fn at(self, span: crate::span::Span) -> crate::span::Diag {
@@ -155,19 +119,78 @@ impl Spent {
     }
 }
 
-/// Take `n` from the spend left to the text this thread compiles, down to none. Returns whether
-/// that much was left; once it was not, every later take of any is refused.
-pub(crate) fn take(n: usize) -> bool {
-    match LEFT.get().map(|left| left.checked_sub(n)) {
-        None => true,
-        Some(left) => {
-            LEFT.set(Some(left.unwrap_or(0)));
-            left.is_some()
+/// What the text this thread compiles has left to spend.
+#[derive(Clone, Copy, Debug)]
+enum Left {
+    /// No spend is installed: every charge is refused.
+    Unset,
+    /// The text may spend this much more.
+    Has(usize),
+    /// The text spent past its allowance in this pass.
+    Out(Pass),
+}
+
+thread_local! {
+    static LEFT: std::cell::Cell<Left> = const { std::cell::Cell::new(Left::Unset) };
+}
+
+/// The spend left to the text this thread compiles. While one lives, check, normalise, the
+/// permission analysis and read sets on this thread charge it; with none, each of their charges
+/// is refused.
+#[derive(Debug)]
+#[must_use = "the text is charged only while this lives"]
+pub struct Spend {
+    before: Left,
+    thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Spend {
+    fn of(left: usize) -> Spend {
+        Spend {
+            before: LEFT.replace(Left::Has(left)),
+            thread: std::marker::PhantomData,
         }
+    }
+
+    /// Charge what this thread compiles until the returned spend drops to a text of `tokens`
+    /// tokens, allowed [`BASE_SPEND`] and a multiple of them.
+    pub fn of_tokens(tokens: usize) -> Spend {
+        Spend::of(allowance(tokens))
+    }
+
+    /// Charge what this thread compiles until the returned spend drops to one text of the tokens
+    /// of `texts`.
+    pub fn of_texts<'t>(texts: impl IntoIterator<Item = &'t str>) -> Spend {
+        Spend::of_tokens(texts.into_iter().map(|t| crate::lex::lex(t).0.len()).sum())
+    }
+
+    /// Charge what this thread compiles until the returned spend drops to text already stored,
+    /// which no charge refuses.
+    pub fn unbounded() -> Spend {
+        Spend::of(usize::MAX)
     }
 }
 
-/// Charge `n` to the text this thread compiles, failing in `pass` as [`take`] fails.
+impl Drop for Spend {
+    fn drop(&mut self) {
+        LEFT.set(self.before);
+    }
+}
+
+/// Charge `n` to the text this thread compiles in `pass`. Fails when less is left, naming the
+/// first pass that found too little; every later charge of the text fails naming that pass.
 pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
-    if take(n) { Ok(()) } else { Err(Spent(pass)) }
+    match LEFT.get() {
+        Left::Has(left) if left >= n => {
+            LEFT.set(Left::Has(left - n));
+            Ok(())
+        }
+        Left::Has(_) => {
+            LEFT.set(Left::Out(pass));
+            Err(Spent(pass))
+        }
+        Left::Out(first) => Err(Spent(first)),
+        Left::Unset if cfg!(test) => Ok(()),
+        Left::Unset => Err(Spent(pass)),
+    }
 }

@@ -677,6 +677,7 @@ fn fuzz_schema() -> String {
 
 #[test]
 fn every_plan_of_the_fuzzed_statements_keeps_the_plan_invariants() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let log = adtb_conformance::migrations(&fuzz_schema())
         .unwrap_or_else(|e| panic!("the fuzz schema has no migrations: {e}"));
     let corpus = fuzz::spec_corpus(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec"));
@@ -798,6 +799,7 @@ fn sound(
 /// Returns a bundle of each query of `case` that checks as ad hoc text of one item over the
 /// version of `log`, the query its one registered query, with the query's index.
 fn query_bundles(log: &[String], case: &Case) -> Result<Vec<(usize, Registration)>, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     use adtb_lang::parse::{Options, parse_adhoc};
     let source = adtb_lang::signature::replay(log.iter().map(String::as_str))
         .map_err(|e| format!("the log does not replay: {e:?}"))?;
@@ -899,6 +901,7 @@ const REGISTERED_CASES: u64 = 3;
 
 #[test]
 fn registered_queries_equal_reference() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let seeds = seeds_of(REGISTERED_CASES);
     let mut called = 0;
     let mut found = Vec::new();
@@ -1177,6 +1180,7 @@ fn walk_check(seed: u64, db: &Database<SimRuntime>, case: &Case, at: &str) -> Op
 /// Returns how the schema `log` leaves differs from the program of `case` in the count of uniques
 /// and checks of module `app`.
 fn constraints_differ(log: &[String], case: &Case) -> Option<String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let source = adtb_lang::signature::replay(log.iter().map(String::as_str))
         .unwrap_or_else(|e| panic!("the log replays: {e:?}"));
     let compiled = source
@@ -1323,6 +1327,7 @@ struct Pinned {
 /// constructor relation of module `app` whose transaction writes each of its rows again, by
 /// upsert, as a value stating its every field.
 fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     use adtb_lang::parse::{Options, parse_adhoc};
     let replayed = |log: &[String]| {
         let source = adtb_lang::signature::replay(log.iter().map(String::as_str))
@@ -1691,6 +1696,7 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
 
 /// Returns the names of the relations of module `app` at the version `log` leaves.
 fn relations(log: &[String]) -> Result<Vec<String>, String> {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let source = adtb_lang::signature::replay(log.iter().map(String::as_str))
         .map_err(|e| format!("the log does not replay: {e:?}"))?;
     let schema = source
@@ -1787,6 +1793,7 @@ fn sweep_seeds(
     skip: &[Operator],
     check: fn(u64, &Walk) -> Option<String>,
 ) {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut found = Vec::new();
     for &seed in &seeds {
         let w = walk_of(seed, steps, QUERIES, skip);
@@ -1879,6 +1886,7 @@ fn steered(ops: &[Operator], want: usize) -> Vec<(u64, usize)> {
 
 #[test]
 fn schema_operators_keep_their_laws() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     sweep_walks("operator laws", LAW_WALKS, STEPS, &[], laws);
     let floor = profile::deep(1) as usize;
     let lacking: Vec<Operator> = TRANSLATES

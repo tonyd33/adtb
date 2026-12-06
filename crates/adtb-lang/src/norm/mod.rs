@@ -89,10 +89,8 @@ impl Root {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
     /// The body expands past a limit of this build on the height of what is normalised or
-    /// planned.
-    TooLarge,
-    /// The text spent past its allowance.
-    Spent(crate::limit::Spent),
+    /// planned, or its text spent past its allowance.
+    TooLarge(Option<crate::limit::Spent>),
     /// Normalising the body breaks a guarantee of the checker.
     Stuck(&'static str),
     /// A term of the body breaks an invariant of the kernel, and how.
@@ -102,8 +100,8 @@ pub enum Cause {
 impl std::fmt::Display for Cause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Cause::TooLarge => f.write_str("the text expands past this build's limits"),
-            Cause::Spent(s) => s.fmt(f),
+            Cause::TooLarge(None) => f.write_str("the text expands past this build's limits"),
+            Cause::TooLarge(Some(s)) => s.fmt(f),
             Cause::Stuck(m) => f.write_str(m),
             Cause::Invalid(b) => f.write_str(&b.1),
         }
@@ -136,7 +134,7 @@ impl Error {
     pub fn broken(&self) -> Option<&Invalid> {
         match &self.cause {
             Cause::Invalid(b) => Some(&b.0),
-            Cause::TooLarge | Cause::Spent(_) | Cause::Stuck(_) => None,
+            Cause::TooLarge(_) | Cause::Stuck(_) => None,
         }
     }
 }

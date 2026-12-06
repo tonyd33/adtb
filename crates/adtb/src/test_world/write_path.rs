@@ -56,6 +56,8 @@ impl<R: Runtime> std::fmt::Debug for WritePath<R> {
 /// module `app` with the declarations of `f`, load its rows as
 /// [`super::load::committed_noise`] does, and close the file.
 fn create_loaded<R: Runtime>(rt: &R, f: &Fixture) {
+    let _spend = adtb_lang::limit::Spend::unbounded();
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let decls = f.decls().expect("the fixture has declarations");
     let pager = Pager::create(rt.clone(), &super::options(256)).expect("the file is created");
     let (mut catalog, txns) = Catalog::create(rt.clone(), &pager).expect("the catalog");
@@ -136,6 +138,7 @@ impl<R: Runtime> WritePath<R> {
         pool: Option<Arc<Scheduler<R>>>,
         value_limit: Option<u64>,
     ) -> Option<WritePath<R>> {
+        let _spend = adtb_lang::limit::Spend::unbounded();
         let (pager, _) = Pager::open(rt.clone(), &super::options(256)).ok()?;
         if let Some(limit) = value_limit {
             pager.steps().lower_value_limit(limit);
@@ -236,6 +239,7 @@ impl<R: Runtime> WritePath<R> {
     }
 
     fn prepare_typed(&self, text: &str, params: &[(&str, Ty)]) -> Prepared {
+        let _spend = adtb_lang::limit::Spend::unbounded();
         let items = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));

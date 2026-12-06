@@ -62,6 +62,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use adtb_file::Disk;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{Logged, Privilege, Source};
+use adtb_lang::limit::Spend;
 use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::schema::Committed as CommittedSchema;
@@ -115,6 +116,8 @@ const DEFAULT_POOL_FRAMES: usize = 1024;
 const DEFAULT_WORKERS: usize = 8;
 const DEFAULT_QUERY_MEMORY: usize = 256 << 20;
 const STATEMENT_GRANT: usize = 64 << 20;
+/// The most bytes of one new text: a 1024th of the default query memory.
+pub(crate) const TEXT_BYTES: usize = DEFAULT_QUERY_MEMORY >> 10;
 /// The submission entries of the io_uring an open tries first.
 #[cfg(target_os = "linux")]
 const URING_ENTRIES: u32 = 256;
@@ -869,6 +872,7 @@ impl<R: Runtime> Engine<R> {
         _marked: &Inside,
     ) -> Result<Engine<R>, OpenError> {
         adtb_sys::panics::install();
+        let _stored = Spend::unbounded();
         let storage = options.storage(name);
         let (pager, new, opening) = match Pager::open(rt.clone(), &storage) {
             Ok((p, opening)) => (p, None, opening),

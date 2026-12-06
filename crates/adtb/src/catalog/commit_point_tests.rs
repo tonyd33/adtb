@@ -235,6 +235,7 @@ fn unmended<T>(
     rt: &SimRuntime,
     read: impl FnOnce(&Pager<SimRuntime>, &Catalog, &Transactions<SimRuntime>) -> T,
 ) -> ((usize, bool), T) {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let options = storage::Options {
         page_size: 8192,
         ..storage::Options::new(FILE)
@@ -465,6 +466,7 @@ fn deployed(fail: Option<(Site, usize)>) -> Ran {
 
 /// Settle at open the pending drop of a unique whose holder no open registers, failing `fail`.
 fn settled(fail: Option<(Site, usize)>) -> Ran {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let what = format!("pending drop {fail:?}");
     static MADE: OnceLock<(Files, ())> = OnceLock::new();
     let (mut sim, ()) = prepared(
@@ -642,6 +644,7 @@ fn vacuumed(fail: Option<(Site, usize)>) -> Ran {
 /// Apply [`VIOLATED`] to the file at [`NOTES`] with [`ROWS`] rows, failing `fail`: its
 /// constraint refuses it after its rewrite made heaps, which the abort frees.
 fn aborted(fail: Option<(Site, usize)>) -> Ran {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let what = format!("aborted migration {fail:?}");
     let mut sim = with_notes();
     let (runs, failed) = run(&mut sim, |rt| {
@@ -930,6 +933,7 @@ fn listed(step: Step) -> usize {
 /// a failed read of a leaked page leaves a head for the open to lower when the case lowers.
 #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn fails_each_step(case: &Case) {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let name = case.name;
     let settled = Findings {
         overcounted: 0,
@@ -1163,6 +1167,7 @@ const FREEINGS: &[Freeing] = &[
 
 #[test]
 fn a_change_freeing_a_heap_counts_its_versions_off_every_value_they_point_at() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut found = Vec::new();
     let mut expected = Vec::new();
     for f in FREEINGS {

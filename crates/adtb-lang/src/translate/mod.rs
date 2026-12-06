@@ -65,12 +65,10 @@ impl From<Failed<Untranslatable>> for Refused {
 impl From<norm::Error> for Refused {
     fn from(e: norm::Error) -> Refused {
         match e.cause {
-            norm::Cause::TooLarge | norm::Cause::Spent(_) => {
-                Refused::Untranslatable(Untranslatable {
-                    operator: None,
-                    reason: e.to_string(),
-                })
-            }
+            norm::Cause::TooLarge(_) => Refused::Untranslatable(Untranslatable {
+                operator: None,
+                reason: e.to_string(),
+            }),
             norm::Cause::Stuck(_) | norm::Cause::Invalid(_) => Refused::Broken(e),
         }
     }

@@ -216,11 +216,15 @@ impl Source {
             ));
             return Ok((next, checked, got));
         }
+        // A text spent past its allowance is refused once, by the first pass that ran out.
+        let spent = refusals.iter().any(|(_, d)| d.kind == DiagKind::Spent);
         let ds: Vec<FileDiag> = checked
             .err()
             .into_iter()
             .flatten()
-            .filter(|d| d.diag.kind != DiagKind::Poisoned)
+            .filter(|d| {
+                d.diag.kind != DiagKind::Poisoned && (d.diag.kind != DiagKind::Spent || !spent)
+            })
             .collect();
         let (mut blame, rechecked) = got.ledger(&refusals, &ds);
         let mut operators: Vec<Diag> = refusals.into_iter().map(|(_, d)| d).collect();

@@ -232,7 +232,6 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet
         program: compiled.program(),
         judged: BTreeMap::new(),
         flows: BTreeMap::new(),
-        spent: None,
     };
     reads.occurrences(
         &mut bodies,
@@ -240,9 +239,7 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet
         [(src.root(), (Whole::Yes, Use::Value, false))],
         &Context::query(),
     );
-    if let Some(spent) = bodies.spent {
-        return Err(spent);
-    }
+    limit::charge(Pass::Reads, 0)?;
     for (f, u) in std::mem::take(&mut reads.unknown) {
         for &r in &reads.reached {
             let def = schema.relation(r).elem_def;
@@ -271,8 +268,6 @@ struct Bodies<'p> {
     program: &'p crate::check::Program,
     judged: BTreeMap<(Callee, How, Context), Option<Params>>,
     flows: BTreeMap<(FnId, Context), Option<Flow>>,
-    /// The refusal of the first occurrence judged past the spend of the text.
-    spent: Option<Spent>,
 }
 
 /// The terms of one body, what the rows of each hold, and the fields each variable bound to a
@@ -370,11 +365,7 @@ impl ReadSet {
             .collect();
         while let Some(o) = stack.pop() {
             if seen.insert(o) {
-                if bodies.spent.is_some() {
-                    break;
-                }
-                if let Err(spent) = limit::charge(Pass::Reads, 1) {
-                    bodies.spent = Some(spent);
+                if limit::charge(Pass::Reads, 1).is_err() {
                     break;
                 }
                 let live = o.used != Use::Unused;

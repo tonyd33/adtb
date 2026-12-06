@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::Privilege;
+use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, NormalProgram};
 
 use crate::catalog::{self, Catalog};
@@ -13,6 +14,7 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 
 use super::cause::{Broken, corrupt};
+use super::text::longer;
 use super::{Error, FatalReason, Log, OpenError, Opened, TxnId, registered};
 
 /// An open of `pager` past its migrations, each durable once it committed. A later step of the
@@ -58,6 +60,17 @@ pub(super) fn migrate<'p, R: Runtime>(
     for text in log.migrations.iter().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
+        let _spend = if replay.is_some() {
+            Spend::unbounded()
+        } else if let Some(why) = longer(text) {
+            return Err(refused(Error::schema_refused(
+                String::new(),
+                vec![("", why)],
+            )));
+        } else {
+            let decls = catalog.source().decls.iter().map(|d| d.text.as_str());
+            Spend::of_texts(decls.chain([text.as_str()]))
+        };
         registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
         let applied = if let Some(held) = replay {
             catalog.replay_holding((pager, txns), text, held).map(drop)

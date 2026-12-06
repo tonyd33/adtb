@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{self, Build, Kind, Terms, Tm, Valid, Var};
+use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
@@ -53,8 +54,11 @@ impl Catalog {
                 _ => None,
             })
             .collect();
+        // Admission normalised this program under the migration's spend.
+        let free = Spend::unbounded();
         let normal = norm::program(compiled)
             .map_err(|e| not_normal(schema, e, |e| Error::from(Broken::NotNormal(e))))?;
+        drop(free);
         let existed: BTreeSet<CatConstraintId> = old
             .ids()
             .constraint_ids()
@@ -128,6 +132,7 @@ impl Catalog {
     ) -> Result<Vec<Denial>, Error> {
         let compiled = self.checking();
         let schema = compiled.committed();
+        let _stored = Spend::unbounded();
         let normal = norm::program(compiled)
             .map_err(|e| not_normal(schema, e, |e| Error::from(Broken::NotNormal(e))))?;
         let catalog = self.plan();

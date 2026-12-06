@@ -195,10 +195,10 @@ impl Model {
             .collect::<Result<_, _>>()
             .or_else(|s| refuse_at(span, s.to_string()))?;
         let fun = RowFn::checked(&compiled, &q).or_else(|e| match e.cause {
-            crate::norm::Cause::TooLarge | crate::norm::Cause::Spent(_) => {
-                refuse_at(span, e.to_string())
+            crate::norm::Cause::TooLarge(_) => refuse_at(span, e.to_string()),
+            crate::norm::Cause::Stuck(_) | crate::norm::Cause::Invalid(_) => {
+                Err(Fail::Broken(format!("a fill does not normalise: {e:?}")))
             }
-            _ => Err(Fail::Broken(format!("a fill does not normalise: {e:?}"))),
         })?;
         Ok((fun, text, reads))
     }

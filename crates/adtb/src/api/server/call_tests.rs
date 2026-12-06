@@ -42,6 +42,7 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
     let e = db.tested();
     let caller = e.principal(None).expect("principal");
     let items = Prepared::parsed("from u in users select u").expect("parses");
+    let _spend = items.spend();
     let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)
         .expect("checks");
     let shared = Arc::new(Shared {
@@ -109,6 +110,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
         let caller = e.principal(None).expect("principal");
         let text = format!("{RENAME}\nfail \"no\"");
         let items = Prepared::parsed(&text).expect("parses");
+        let _spend = items.spend();
         let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)
             .expect("checks");
         let shared = Arc::new(Shared {

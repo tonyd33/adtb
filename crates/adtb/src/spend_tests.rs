@@ -1,17 +1,15 @@
 //! Contract: the spend of a text bounds the work of compiling it. Each wide witness at every size
-//! is compiled, or refused naming the pass that ran out or past the nesting of `fix`, within a
-//! stated multiple of its allowance in allocations, and one compiled at 2n takes at most a stated
-//! factor of its work at n.
+//! is compiled, or refused naming the pass that ran out, within a stated multiple of its allowance
+//! in allocations, and one compiled at 2n takes at most a stated factor of its work at n.
 
 use std::collections::BTreeMap;
 
 use adtb_lang::check::{Bundles, check_adhoc_in, check_schema};
-use adtb_lang::limit::{self, BASE_SPEND, Spend, Spent};
+use adtb_lang::limit::{self, Spend, Spent};
 use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::schema::build;
 use adtb_lang::span::{FileDiag, FileId};
 use adtb_lang::{norm, permission, reads};
-use adtb_testkit::profile::every_case;
 
 use crate::plan::fixture::Fixture;
 
@@ -24,35 +22,49 @@ enum Witness {
     Ctors,
     /// A list of `n` sums.
     List,
-    /// `n` fixpoints, each nested in the seed of the next.
-    NestedFix,
     /// `n` fixpoints, each seeded by the one before through a `let`.
     ChainedFix,
 }
 
-const WITNESSES: [Witness; 5] = [
+const WITNESSES: [Witness; 4] = [
     Witness::Params,
     Witness::Ctors,
     Witness::List,
-    Witness::NestedFix,
     Witness::ChainedFix,
 ];
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
 const ALLOCATIONS_PER_SPEND: usize = 32;
 
-/// The most a witness whose compile is polynomial allocates at `2n` over what it allocates at
-/// `n`: every pass is at most quadratic in such a witness.
-const GROWTH: f64 = 4.5;
-
 /// The largest `n` the search tries of a witness the spend never refuses.
 const MOST: usize = 1 << 12;
 
 impl Witness {
-    /// Returns whether a compile of the witness grows exponentially with `n`, so only the spend
-    /// bounds it.
-    fn exponential(self) -> bool {
-        matches!(self, Witness::NestedFix | Witness::ChainedFix)
+    /// Returns the most the witness allocates in a pass at `2n` over what it allocates at `n`, if
+    /// bounded.
+    fn growth(self) -> Option<f64> {
+        match self {
+            Witness::List => Some(2.5),
+            // Each parameter and each constructor is checked against a scope or a sum holding
+            // the others.
+            Witness::Params | Witness::Ctors => Some(4.5),
+            // Each fixpoint's seed is the whole of the one before, so only the spend bounds it.
+            Witness::ChainedFix => None,
+        }
+    }
+
+    /// Returns the refusal of the witness at the shipped allowance, if any size up to [`MOST`]
+    /// has one.
+    fn refusal(self) -> Option<&'static str> {
+        match self {
+            Witness::Params | Witness::Ctors => {
+                Some("the text spends past this build's limits checking it")
+            }
+            Witness::List => None,
+            Witness::ChainedFix => {
+                Some("the text spends past this build's limits analysing what it writes")
+            }
+        }
     }
 
     fn compiled(self, f: &Fixture, n: usize) -> Compiled {
@@ -75,13 +87,6 @@ impl Witness {
             Witness::List => {
                 let sums: Vec<String> = (0..n).map(|i| format!("{i} + 1")).collect();
                 adhoc(f, &format!("[{}]", sums.join(", ")))
-            }
-            Witness::NestedFix => {
-                let mut text = String::from("[1]");
-                for i in 0..n {
-                    text = format!("(fix x{i} = {text} union (from y in x{i} select y) in x{i})");
-                }
-                adhoc(f, &text)
             }
             Witness::ChainedFix => {
                 let mut text = String::from("transact let a0 = [1]\n");
@@ -178,7 +183,7 @@ fn adhoc(f: &Fixture, text: &str) -> Compiled {
         out.pass("analysis", || {
             permission::needs(f.schema(), &f.normal, normal.terms(), roots, &[], read).map_err(
                 |e| match e {
-                    permission::Error::Spent(s) => s.to_string(),
+                    permission::Error::TooLarge(Some(s)) => s.to_string(),
                     e => format!("{e:?}"),
                 },
             )
@@ -189,41 +194,28 @@ fn adhoc(f: &Fixture, text: &str) -> Compiled {
 
 #[test]
 fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
-    let _held = BASE_SPEND.hold(if every_case() {
-        BASE_SPEND.shipped()
-    } else {
-        1 << 16
-    });
-    let refusals = [
-        "the text spends past this build's limits checking it",
-        "the text spends past this build's limits normalising it",
-        "the text spends past this build's limits analysing what it writes",
-        "the text spends past this build's limits judging what it reads",
-        "this text nests too many `fix` expressions",
-    ];
     let f = Fixture::new("");
     let mut failed = Vec::new();
-    let mut refused = Vec::new();
+    let mut ran = 0;
     for w in WITNESSES {
         let mut before: Option<(usize, Compiled)> = None;
+        let mut refused = None;
         let mut n = 2;
         while n <= MOST {
             let now = w.compiled(&f, n);
+            ran += 1;
             let allowed = limit::allowance(now.tokens);
             if now.allocations() > ALLOCATIONS_PER_SPEND * allowed {
                 failed.push(format!("{w:?} at {n}: {now:?} past {allowed} allowed"));
             }
-            if let Some(why) = &now.refused {
-                if !refusals.contains(&why.as_str()) {
-                    failed.push(format!("{w:?} at {n}: refused with {why}"));
-                }
-                refused.push(w);
+            if now.refused.is_some() {
+                refused = now.refused;
                 break;
             }
-            if let Some((m, b)) = before.as_ref().filter(|_| !w.exponential()) {
+            if let (Some((m, b)), Some(growth)) = (&before, w.growth()) {
                 for (pass, &at) in &b.passes {
                     let grown = now.passes[pass];
-                    if grown as f64 > GROWTH * at as f64 {
+                    if grown as f64 > growth * at as f64 {
                         failed.push(format!("{w:?} {pass}: {at} at {m}, {grown} at {n}"));
                     }
                 }
@@ -231,12 +223,13 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
             before = Some((n, now));
             n *= 2;
         }
+        if refused.as_deref() != w.refusal() {
+            failed.push(format!(
+                "{w:?}: refused with {refused:?}, not {:?}",
+                w.refusal()
+            ));
+        }
     }
+    assert!(ran >= WITNESSES.len(), "{ran} compiles");
     assert!(failed.is_empty(), "{}", failed.join("\n"));
-    let unrefused: Vec<_> = WITNESSES.iter().filter(|w| !refused.contains(w)).collect();
-    assert_eq!(
-        vec![&Witness::List],
-        unrefused,
-        "the witnesses the spend never refuses"
-    );
 }

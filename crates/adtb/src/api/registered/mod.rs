@@ -41,6 +41,7 @@ use super::reads::Reads;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
+use super::text::longer;
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
@@ -76,6 +77,15 @@ impl Registration {
     /// states a clause this engine does not run.
     pub fn bundle(text: impl Into<String>) -> Result<Registration, Error> {
         let text = text.into();
+        match longer(&text) {
+            Some(why) => Err(Error::invalid(why)),
+            None => Registration::stored(text),
+        }
+    }
+
+    /// Returns the registration of the bundle file `text` as [`Registration::bundle`] does, of
+    /// any length.
+    fn stored(text: String) -> Result<Registration, Error> {
         let file = parse_bundle(&text, Options::default())
             .ok()
             .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.message.as_str()))))?;
@@ -359,7 +369,6 @@ impl<'a> Lacking<'a> {
         let mut out = Vec::new();
         for (e, run) in runs.filter(|(e, _)| e.kind != Callable::Fn) {
             let at = self.held_at(&run)?;
-            let _spend = Spend::of_texts([e.row.text.as_str()]);
             let needs = requirements(&run, &self.held[at].normal)?;
             let (log, deployed) = (self.log, self.deployed);
             let held = self.held[at]
@@ -575,9 +584,18 @@ pub(super) fn register(
                 r.name
             ))));
         }
+        let _spend = spend(r).map_err(refused)?;
         out.push(registration(over, r, stored, now, s, &mut pins).map_err(refused)?);
     }
     Ok(out)
+}
+
+/// Returns the spend of new registration `r`, refusing a text past this build's bytes.
+pub(super) fn spend(r: &Registration) -> Result<Spend, Error> {
+    match longer(&r.text) {
+        Some(why) => Err(Error::invalid(why)),
+        None => Ok(Spend::of_texts([r.text.as_str()])),
+    }
 }
 
 /// Check and normalise registration `r` as [`register`] does.
@@ -589,7 +607,6 @@ pub(super) fn registration(
     s: &Settings,
     pins: &mut Pins,
 ) -> Result<Checked, Error> {
-    let _spend = Spend::of_texts([r.text.as_str()]);
     let Some((h, at)) = &r.header else {
         let c = checked(over, r)?;
         pinned_within(&c, over)?;
@@ -1026,7 +1043,8 @@ fn translations(
 
 /// Returns the bundle file `text` checked at the version it pins, whatever its state.
 pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
-    let r = Registration::bundle(text)?;
+    let _stored = Spend::unbounded();
+    let r = Registration::stored(text.to_owned())?;
     let (h, at) = r
         .header
         .as_ref()

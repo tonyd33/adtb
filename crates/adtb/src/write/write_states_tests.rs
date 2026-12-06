@@ -368,6 +368,8 @@ fn a_migration_failing_on_an_unreadable_catalog_root_leaves_no_transaction_runni
 
 #[test]
 fn a_release_failing_on_an_unreadable_catalog_root_leaves_no_transaction_running() {
+    let _spend = adtb_lang::limit::Spend::unbounded();
+    let _spend = adtb_lang::limit::Spend::unbounded();
     at_catalog(135, &[AUTH, UNIQUE_NAME], |catalog, pager, txns| {
         let reads = vec![UNIQUE.whole(catalog.schema())];
         catalog
@@ -388,6 +390,8 @@ fn reopened_with_pending<T>(
     d: &Dropping,
     body: impl FnOnce(&SimRuntime, &mut Catalog, &Pager<SimRuntime>, &Transactions<SimRuntime>) -> T,
 ) -> T {
+    let _spend = adtb_lang::limit::Spend::unbounded();
+    let _spend = adtb_lang::limit::Spend::unbounded();
     run(sim, |rt| {
         let db = opened(&rt, &[AUTH, d.added]);
         write(&db, AUTH_ROWS);
@@ -458,6 +462,8 @@ fn a_crash_at_every_flush_of_releasing_a_pending_old_key_reopens_held_or_release
 /// Returns the bundles of `readers` that refuse `enable` after `add`, and those that
 /// registration finds stale once their release lets `enable` apply.
 fn blockers(seed: u64, add: &str, enable: &str, named: &[Named]) -> [Vec<String>; 2] {
+    let _spend = adtb_lang::limit::Spend::unbounded();
+    let _spend = adtb_lang::limit::Spend::unbounded();
     at_catalog(seed, &[AUTH, add], |catalog, pager, txns| {
         let readers: Vec<Reader> = named.iter().map(|n| n.at(catalog.schema())).collect();
         for r in &readers {

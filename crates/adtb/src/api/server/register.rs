@@ -36,6 +36,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let e = &e.call()?;
         let writer = e.bundle_writer();
         let stored = e.deployed.read(&e.rt);
+        let _spend = registered::spend(bundle)?;
         let (checked, claim) = decide(e, session, bundle, &stored)?;
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();

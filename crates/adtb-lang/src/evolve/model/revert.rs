@@ -129,6 +129,7 @@ pub(in crate::evolve) fn logged_file(logged: &Logged) -> MigrationFile {
 /// Fail with an internal diagnostic when the source before it does not lift or the model fails
 /// on it.
 pub(in crate::evolve) fn replay(logged: &Logged) -> crate::evolve::Replaying<Replay> {
+    let _stored = crate::limit::Spend::unbounded();
     let m = logged_file(logged);
     let got =
         migrated(logged.before(), &m, logged.text(), &[], false, true).map_err(Failed::Broken)?;

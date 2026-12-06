@@ -65,7 +65,8 @@ impl<'a> Build<'a> {
             }
         }
         if self.charging {
-            crate::limit::take(ty.nodes());
+            // The checker meets a refusal at its next charge, which names this pass.
+            crate::limit::charge(crate::limit::Pass::Check, ty.nodes()).ok();
         }
         let t = self.terms.add(kind, ty);
         if cfg!(any(debug_assertions, feature = "testing"))

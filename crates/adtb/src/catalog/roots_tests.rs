@@ -295,6 +295,7 @@ fn a_row_of_every_roots_constructor_reads_back_through_the_roots_heap() {
 /// Returns the version that named each heap of a catalog after one migration, then its refusal
 /// of a heap named by a later transaction that applied no migration.
 fn born_after(seed: u64) -> (BTreeSet<u64>, Option<Error>) {
+    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut out = None;
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt: SimRuntime| {

@@ -411,7 +411,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let holds = self.holds(session)?;
         let origin = CallOrigin::AdHoc(issuer.text);
         let lacking = holds.lacked_by(p, e.db.normal()).map_err(|err| {
-            if !holds.schema && past_limits(&err).is_some() {
+            if !holds.schema && past_limits(&err) {
                 if let Some(quarantined) = e.refusal() {
                     return quarantined;
                 }

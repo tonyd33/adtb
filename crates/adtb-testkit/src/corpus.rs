@@ -115,6 +115,7 @@ impl Script {
     /// Returns the case of this script and `seed`: its schema as module `app`, its writes, and
     /// `n` queries, its own first, then mutants of them that type-check.
     pub fn case(&self, seed: u64, n: usize) -> Case {
+        let _spend = adtb_lang::limit::Spend::unbounded();
         let fx = self
             .reference()
             .expect("a script's reference accepts its schema and writes");
