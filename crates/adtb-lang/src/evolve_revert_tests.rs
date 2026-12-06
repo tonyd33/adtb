@@ -399,6 +399,21 @@ fn restored(s: &Source) -> impl PartialEq + std::fmt::Debug {
 }
 
 #[test]
+fn each_later_revert_undoing_what_a_migration_created_is_its_dependant() {
+    let mut s = source(BASE);
+    for t in [
+        "add constructor T.C { z: Text }",
+        "revert 0001",
+        "revert 0002",
+        "enable ts.C",
+    ] {
+        s = applies(&s, &headed(t));
+    }
+    let c = "constructor `auth::T.C`".to_string();
+    assert_eq!(Ok(vec![(2, c.clone()), (3, c)]), s.dependants(0));
+}
+
+#[test]
 fn a_revert_of_a_chain_of_reverts_restores_the_source_before_its_migration() {
     let mut ran = 0;
     for c in CASES {
