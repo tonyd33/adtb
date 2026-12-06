@@ -259,7 +259,9 @@ impl<'s> Bodies<'s, '_> {
         if let Some(out) = self.record.as_deref_mut() {
             out.extend(c.refs.take_in(file));
         }
-        match r {
+        // A charge that ran out without failing its step fails the body here.
+        let spent = crate::limit::charge(crate::limit::Pass::Check, 0);
+        match r.and_then(|t| spent.map(|()| t).map_err(|s| s.at(Span::default()))) {
             Ok(t) => Some(t),
             Err(d) => {
                 self.diags.push(FileDiag { file, diag: d });

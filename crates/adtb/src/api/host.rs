@@ -8,7 +8,7 @@ use std::sync::Arc;
 use adtb_lang::ast::{FnBody, OperatorKind};
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::norm::{NormalProgram, Root};
-use adtb_lang::parse::{Options as ParseOptions, parse_migration};
+use adtb_lang::parse::parse_migration;
 use adtb_lang::schema::{FunctionDef, Schema};
 use adtb_lang::types::FnId;
 
@@ -16,6 +16,7 @@ use crate::batch::Batch;
 use crate::catalog::layout::batch_type;
 use crate::exec::{HostBody, HostError, Hosts};
 
+use super::text::parse_new;
 use super::{Log, OpenError};
 
 /// Whether a host function returns the same result whenever it is given the same arguments.
@@ -165,10 +166,11 @@ fn mapped(schema: &Schema, def: &FunctionDef) -> bool {
 }
 
 /// Returns whether a migration of `pending` redefines a function with host body `name` at
-/// `version`.
+/// `version`; not one longer than its bound, which its open refuses.
 fn redefined(pending: &[&str], name: &str, version: &str) -> bool {
     pending.iter().any(|text| {
-        let Some(file) = parse_migration(text, ParseOptions::default()).ok().ok() else {
+        let parsed = parse_new(text, std::iter::empty(), parse_migration);
+        let Some(file) = parsed.ok().and_then(|(p, _)| p.ok().ok()) else {
             return false;
         };
         file.operators.iter().any(|op| match &op.kind {

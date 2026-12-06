@@ -12,7 +12,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
-use adtb_lang::limit::Spend;
+use adtb_lang::limit::{Spend, Spent};
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, Parsed, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
@@ -642,7 +642,7 @@ pub(super) fn registration(
             });
         }
         let served = translations(&c, &pin.source, over.compiled, over.source)
-            .map_err(|b| Error::internal(*b))?
+            .map_err(|e| e.map_or_else(|b| Error::internal(*b), |s| Error::invalid(s.to_string())))?
             .map_err(|(query, u)| untranslatable(stored, h, now, s, &c.name, &query, &u))?;
         for (e, s) in c.entries.iter_mut().zip(served) {
             e.served = Some(s);
@@ -903,14 +903,20 @@ pub(super) fn recheck(
     let Ok(file) = parse_migration(text, Options::default()).ok() else {
         return Ok(());
     };
-    let next = match catalog.source().migrate(&file, text) {
+    // The catalog charges the migration for modelling and checking it when it applies.
+    let migrated = adtb_lang::limit::afresh(|| {
+        let next = catalog.source().migrate(&file, text)?;
+        let compiled = next.check();
+        Ok((next, compiled))
+    });
+    let (next, compiled) = match migrated {
         Ok(next) => next,
         Err(f) => {
             return catalog::model_fault(&f)
                 .map_or(Ok(()), |b| Err(Error::internal(Broken::Catalog(b))));
         }
     };
-    let Ok(compiled) = next.check() else {
+    let Ok(compiled) = compiled else {
         return Ok(());
     };
     let compiled = settled(compiled).map_err(Error::rejected)?;
@@ -932,7 +938,13 @@ pub(super) fn recheck(
             continue;
         }
         let translated = translations(c, &l.source, &compiled, &next);
-        let served = match translated.map_err(|b| Error::internal(*b))? {
+        let served = translated.map_err(|e| {
+            e.map_or_else(
+                |b| Error::internal(*b),
+                |s| Error::schema_refused(String::new(), vec![("", s.to_string())]),
+            )
+        })?;
+        let served = match served {
             Ok(served) => served,
             Err((query, u)) => {
                 operator = operator.or_else(|| u.operator.clone());
@@ -981,25 +993,39 @@ pub(super) fn recheck(
 /// The translation of each callable, or the name of the first that has none and why.
 type Translated = Result<Vec<Served>, (String, Untranslatable)>;
 
+/// Why a translation could not be made: the text spent past its allowance, or the translation or
+/// a stored body breaks an invariant of the kernel.
+type Unserved = Result<Spent, Box<Broken>>;
+
+/// Returns why `r` leaves a callable with no translation, or fail with why no translation could
+/// be made, `broken` naming a body that breaks an invariant of the kernel.
+fn unserved(r: Refused, broken: fn(norm::Error) -> Broken) -> Result<Untranslatable, Unserved> {
+    match r {
+        Refused::Untranslatable(u) => Ok(u),
+        Refused::Spent(s) => Err(Ok(s)),
+        Refused::Broken(n) => Err(Err(Box::new(broken(n)))),
+        Refused::Model(why) => Err(Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))))),
+    }
+}
+
 /// Returns the translation of each callable of `c`, checked at the version of `pin`, to `now`,
 /// the schema of `now_source` and its program, or the name of the first callable that has none,
-/// and why. Fail when a stored body or a translation breaks an invariant of the kernel.
+/// and why. Fail with why no translation could be made.
 fn translations(
     c: &Checked,
     pin: &Source,
     now: &Compiled,
     now_source: &Source,
-) -> Result<Translated, Box<Broken>> {
+) -> Result<Translated, Unserved> {
     let Some(first) = c.entries.first() else {
         return Ok(Ok(Vec::new()));
     };
     let hides = c.header.as_ref().is_some_and(|h| h.hides_new);
     let p = match Pinned::new(c.schema(), pin, now, now_source, hides) {
         Ok(p) => p,
-        Err(Refused::Untranslatable(u)) => return Ok(Err((first.name.clone(), u))),
-        Err(Refused::Broken(n)) => return Err(Box::new(Broken::TranslationNotNormal(n))),
-        Err(Refused::Model(why)) => {
-            return Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))));
+        Err(r) => {
+            let u = unserved(r, Broken::TranslationNotNormal)?;
+            return Ok(Err((first.name.clone(), u)));
         }
     };
     let mut out = Vec::with_capacity(c.entries.len());
@@ -1013,18 +1039,13 @@ fn translations(
         .map_err(Refused::from);
         let q = match q {
             Ok(q) => q,
-            Err(Refused::Untranslatable(u)) => return Ok(Err((e.name.clone(), u))),
-            Err(Refused::Broken(n)) => return Err(Box::new(Broken::CallNotNormal(n))),
-            Err(Refused::Model(why)) => {
-                return Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))));
-            }
+            Err(r) => return Ok(Err((e.name.clone(), unserved(r, Broken::CallNotNormal)?))),
         };
         let ((terms, params, body), reads) = match p.query(&q, &e.reads) {
             Ok((q, reads)) => (q.into_parts(), reads),
-            Err(Refused::Untranslatable(u)) => return Ok(Err((e.name.clone(), u))),
-            Err(Refused::Broken(n)) => return Err(Box::new(Broken::TranslationNotNormal(n))),
-            Err(Refused::Model(why)) => {
-                return Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))));
+            Err(r) => {
+                let u = unserved(r, Broken::TranslationNotNormal)?;
+                return Ok(Err((e.name.clone(), u)));
             }
         };
         let mut vars = params.into_iter();

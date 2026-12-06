@@ -281,69 +281,74 @@ impl Model {
         let mut afters = Vec::new();
         let mut rekeyed = Vec::new();
         for (k, op) in m.operators.iter().enumerate() {
-            let by = Adder::Operator(k);
-            model.mark(by, Added::Applying);
-            run.begin(k, op.span);
-            let mut next = model.clone();
-            next.images.clear();
-            let renames = matches!(
-                op.kind,
-                OperatorKind::RenameType(..)
-                    | OperatorKind::RenameRelation(..)
-                    | OperatorKind::RenameSet(..)
-                    | OperatorKind::RenameConstructor(..)
-                    | OperatorKind::RenameField(..)
-            );
-            let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
-                next.indexes_hold(&model)?;
-                if renames {
-                    next.faithful(&model, &mut run)?;
+            // Each operator's step is bounded by the migration's whole allowance and charges the
+            // migration nothing; the check of the source the migration leaves is charged.
+            crate::limit::afresh(|| -> Result<(), String> {
+                let by = Adder::Operator(k);
+                model.mark(by, Added::Applying);
+                run.begin(k, op.span);
+                let mut next = model.clone();
+                next.images.clear();
+                let renames = matches!(
+                    op.kind,
+                    OperatorKind::RenameType(..)
+                        | OperatorKind::RenameRelation(..)
+                        | OperatorKind::RenameSet(..)
+                        | OperatorKind::RenameConstructor(..)
+                        | OperatorKind::RenameField(..)
+                );
+                let applied = next.operator_as(&mut run, &op.kind).and_then(|x| {
+                    next.indexes_hold(&model)?;
+                    if renames {
+                        next.faithful(&model, &mut run)?;
+                    }
+                    next.identify();
+                    next.ids_fit().map(|()| x)
+                });
+                match applied {
+                    Ok((input, r, m)) => {
+                        inputs.push(Some(input));
+                        if let OperatorKind::Rekey { relation, .. } = &op.kind {
+                            rekeyed.push((k, relation.clone(), op.span));
+                        }
+                        maps.push(m);
+                        if let Resolved::AddRelation { relation, .. } = r.op {
+                            next.mark(by, Added::As(relation));
+                            next.terms_mut(&mut |t| t.added(by, relation));
+                            next.naming.added(by, relation);
+                        }
+                        next.keep(&model, kept);
+                        next.rebind(&model);
+                        if naming {
+                            next.name_copies(&mut run);
+                        }
+                        steps.push(run.keep());
+                        model = next;
+                        ops.push(Ok(r));
+                    }
+                    Err(Fail::Refused(why)) => {
+                        inputs.push(None);
+                        maps.push(Ok(Vec::new()));
+                        steps.push(None);
+                        run.discard();
+                        model.mark(by, Added::Refused);
+                        if let Some((name, kind)) = crate::evolve::expected::poisons(&op.kind) {
+                            model.ahead.push(AheadM {
+                                module: module.to_string(),
+                                name: name.to_string(),
+                                typed: false,
+                                by,
+                                added: Added::Refused,
+                                kind,
+                            });
+                        }
+                        ops.push(Err(why.or_at(op.span)));
+                    }
+                    Err(Fail::Broken(why)) => return Err(why),
                 }
-                next.identify();
-                next.ids_fit().map(|()| x)
-            });
-            match applied {
-                Ok((input, r, m)) => {
-                    inputs.push(Some(input));
-                    if let OperatorKind::Rekey { relation, .. } = &op.kind {
-                        rekeyed.push((k, relation.clone(), op.span));
-                    }
-                    maps.push(m);
-                    if let Resolved::AddRelation { relation, .. } = r.op {
-                        next.mark(by, Added::As(relation));
-                        next.terms_mut(&mut |t| t.added(by, relation));
-                        next.naming.added(by, relation);
-                    }
-                    next.keep(&model, kept);
-                    next.rebind(&model);
-                    if naming {
-                        next.name_copies(&mut run);
-                    }
-                    steps.push(run.keep());
-                    model = next;
-                    ops.push(Ok(r));
-                }
-                Err(Fail::Refused(why)) => {
-                    inputs.push(None);
-                    maps.push(Ok(Vec::new()));
-                    steps.push(None);
-                    run.discard();
-                    model.mark(by, Added::Refused);
-                    if let Some((name, kind)) = crate::evolve::expected::poisons(&op.kind) {
-                        model.ahead.push(AheadM {
-                            module: module.to_string(),
-                            name: name.to_string(),
-                            typed: false,
-                            by,
-                            added: Added::Refused,
-                            kind,
-                        });
-                    }
-                    ops.push(Err(why.or_at(op.span)));
-                }
-                Err(Fail::Broken(why)) => return Err(why),
-            }
-            afters.push(model.clone());
+                afters.push(model.clone());
+                Ok(())
+            })?;
         }
         let covered = model.refuse_gone(m, &mut ops, &afters)?;
         let mut uncarried: BTreeMap<usize, Vec<Diag>> = BTreeMap::new();

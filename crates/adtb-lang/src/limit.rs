@@ -119,10 +119,13 @@ impl Spent {
     }
 }
 
+/// What the text this thread compiles has left to spend, or the pass it spent past its allowance
+/// in, and its whole allowance.
+type Left = Option<(Result<usize, Pass>, usize)>;
+
 thread_local! {
-    /// What the text this thread compiles has left to spend, or the pass it spent past its
-    /// allowance in; none while no spend is installed.
-    static LEFT: std::cell::Cell<Option<Result<usize, Pass>>> = const { std::cell::Cell::new(None) };
+    /// The spend of the text this thread compiles; none while no spend is installed.
+    static LEFT: std::cell::Cell<Left> = const { std::cell::Cell::new(None) };
 }
 
 /// The spend left to the text this thread compiles. While one lives, check, normalise, the
@@ -130,7 +133,7 @@ thread_local! {
 #[derive(Debug)]
 #[must_use = "the text is charged only while this lives"]
 pub struct Spend {
-    before: Option<Result<usize, Pass>>,
+    before: Left,
     thread: std::marker::PhantomData<*const ()>,
 }
 
@@ -138,10 +141,23 @@ impl Spend {
     /// Charge what this thread compiles until the returned spend drops to a text of `tokens`
     /// tokens, allowed [`BASE_SPEND`] and a multiple of them.
     pub fn of_tokens(tokens: usize) -> Spend {
+        let whole = allowance(tokens);
+        Spend::installing(Some((Ok(whole), whole)))
+    }
+
+    fn installing(left: Left) -> Spend {
         Spend {
-            before: LEFT.replace(Some(Ok(allowance(tokens)))),
+            before: LEFT.replace(left),
             thread: std::marker::PhantomData,
         }
+    }
+}
+
+#[cfg(test)]
+impl Spend {
+    /// Charge what this thread compiles until the returned spend drops to an allowance of `left`.
+    pub(crate) fn of(left: usize) -> Spend {
+        Spend::installing(Some((Ok(left), left)))
     }
 }
 
@@ -149,6 +165,13 @@ impl Drop for Spend {
     fn drop(&mut self) {
         LEFT.set(self.before);
     }
+}
+
+/// Run `f` against the whole allowance of the text this thread compiles, charging the text
+/// nothing for it.
+pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
+    let _outer = Spend::installing(LEFT.get().map(|(_, whole)| (Ok(whole), whole)));
+    f()
 }
 
 /// Returns the tokens of `text`.
@@ -160,15 +183,15 @@ pub fn tokens(text: &str) -> usize {
 /// first pass that found too little; every later charge of the text fails naming that pass.
 pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
     match LEFT.get() {
-        Some(Ok(left)) if left >= n => {
-            LEFT.set(Some(Ok(left - n)));
+        Some((Ok(left), whole)) if left >= n => {
+            LEFT.set(Some((Ok(left - n), whole)));
             Ok(())
         }
-        Some(Ok(_)) => {
-            LEFT.set(Some(Err(pass)));
+        Some((Ok(_), whole)) => {
+            LEFT.set(Some((Err(pass), whole)));
             Err(Spent(pass))
         }
-        Some(Err(first)) => Err(Spent(first)),
+        Some((Err(first), _)) => Err(Spent(first)),
         None => Ok(()),
     }
 }

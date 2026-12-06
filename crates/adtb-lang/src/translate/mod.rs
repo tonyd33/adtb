@@ -51,6 +51,8 @@ pub enum Refused {
     Broken(norm::Error),
     /// The migration model fails on a migration of the log.
     Model(String),
+    /// The text being compiled spent past its allowance.
+    Spent(crate::limit::Spent),
 }
 
 impl From<Failed<Untranslatable>> for Refused {
@@ -65,7 +67,8 @@ impl From<Failed<Untranslatable>> for Refused {
 impl From<norm::Error> for Refused {
     fn from(e: norm::Error) -> Refused {
         match e.cause {
-            norm::Cause::TooLarge(_) => Refused::Untranslatable(Untranslatable {
+            norm::Cause::TooLarge(Some(s)) => Refused::Spent(s),
+            norm::Cause::TooLarge(None) => Refused::Untranslatable(Untranslatable {
                 operator: None,
                 reason: e.to_string(),
             }),

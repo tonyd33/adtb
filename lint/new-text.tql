@@ -1,13 +1,10 @@
--- new_text: a parse of text as ad hoc text, a bundle, a migration or a schema, and a spend made
--- from a count of tokens, called by a path; each parses or charges text without the gate that
--- bounds new text and installs its spend. Not seen: a call through a `use .. as` rename or a
--- function of another name that wraps one, and a parse passed as a value.
-
-parsing = r"(^|::)(parse_adhoc|parse_bundle|parse_bundle_body|parse_migration|parse_schema|Spend::of_tokens)$";
+-- new_text: each naming of a parse of text as ad hoc text, a bundle, a migration or a schema, or
+-- of the spend made from a count of tokens: a call, a value passed, a fn pointer, an import or a
+-- `use .. as` rename. Each parses or charges text, through the gate that bounds new text and
+-- installs its spend or past it. Not seen: a function of another name that wraps one.
 
 main = do {
-  c <- descendants_of_kind :call_expression;
-  f <- pure c | #function;
-  guard $ text f ~ parsing;
-  return c;
+  i <- descendants_of_kind :identifier;
+  guard $ text i ~ r"^(parse_adhoc|parse_bundle|parse_bundle_body|parse_migration|parse_schema|of_tokens)$";
+  return i;
 } | arr range;

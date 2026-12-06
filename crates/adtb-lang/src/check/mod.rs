@@ -804,6 +804,12 @@ fn checked_items(
     if let Some(out) = record {
         out.extend(c.refs.take_checked());
     }
+    // A charge that ran out without failing its item fails the text here.
+    if diags.is_empty()
+        && let Err(s) = crate::limit::charge(crate::limit::Pass::Check, 0)
+    {
+        diags.push(s.at(Span::default()));
+    }
     if !diags.is_empty() {
         return Err(diags);
     }

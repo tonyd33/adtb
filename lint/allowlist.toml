@@ -226,15 +226,16 @@
 "crates/adtb/src/write/write_states_tests.rs" = 1
 
 [new_text]
-"crates/adtb/src/api/host.rs" = 1
-"crates/adtb/src/api/mod.rs" = 1
-"crates/adtb/src/api/registered/check.rs" = 1
-"crates/adtb/src/api/registered/mod.rs" = 4
-"crates/adtb/src/api/text.rs" = 1
-"crates/adtb/src/catalog/migration.rs" = 1
-"crates/adtb/src/catalog/mod.rs" = 1
-"crates/adtb/src/catalog/readers.rs" = 1
-"crates/adtb/src/catalog/steps.rs" = 2
+"crates/adtb/src/api/host.rs" = 2
+"crates/adtb/src/api/migrate.rs" = 2
+"crates/adtb/src/api/mod.rs" = 2
+"crates/adtb/src/api/registered/check.rs" = 2
+"crates/adtb/src/api/registered/mod.rs" = 9
+"crates/adtb/src/api/text.rs" = 3
+"crates/adtb/src/catalog/migration.rs" = 2
+"crates/adtb/src/catalog/mod.rs" = 2
+"crates/adtb/src/catalog/readers.rs" = 2
+"crates/adtb/src/catalog/steps.rs" = 3
 
 [owner_authorities]
 "crates/adtb/src/api/mod.rs" = 1

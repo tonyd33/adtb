@@ -920,3 +920,36 @@ fn a_passphrase_written_in_the_text_is_refused() {
         assert_eq!(vec![reason.to_owned()], errs, "{text}");
     }
 }
+
+/// Contract: a text whose spend runs out while it is checked or normalised is refused, whichever
+/// charge ran out. Searches every allowance up to the first the text compiles within.
+#[test]
+fn a_text_is_refused_at_every_allowance_its_check_runs_out_in() {
+    let s = schema("").expect("the running schema builds");
+    let program = check_schema(&s).expect("the schema checks");
+    let text = "from r in raws select match r.n | 1 -> [r.n] | _ -> []";
+    let items = parse_adhoc(text, Options::default()).ok().expect("parsed");
+    let spent = |pass: &str| vec![format!("the text spends past this build's limits {pass}")];
+    let mut refused = 0;
+    for left in 0.. {
+        let _spend = crate::limit::Spend::of(left);
+        let got = check_adhoc(&program, &items, &BTreeMap::new());
+        let ran_out = crate::limit::charge(crate::limit::Pass::Check, 0).is_err();
+        match got {
+            Err(ds) => {
+                let got: Vec<String> = ds.into_iter().map(|d| d.message).collect();
+                let checking = got == spent("checking it");
+                assert!(
+                    checking || got == spent("normalising it"),
+                    "at {left}: {got:?}"
+                );
+                refused += usize::from(checking);
+            }
+            Ok(_) => {
+                assert!(!ran_out, "checked past its spend at {left}");
+                break;
+            }
+        }
+    }
+    assert!(refused > 0, "no allowance was refused checking it");
+}
