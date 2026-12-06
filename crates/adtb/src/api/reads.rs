@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use adtb_lang::check::{Compiled, Source};
 use adtb_lang::ids::{CatFieldId, held_id};
 use adtb_lang::kernel::{Kind, Terms, Tm};
+use adtb_lang::limit::Spent;
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
@@ -41,11 +42,7 @@ impl Reads {
     /// calls.
     ///
     /// Fail when its read set passes its limit.
-    pub(super) fn add_source(
-        &mut self,
-        compiled: &Compiled,
-        src: Source<'_>,
-    ) -> Result<(), reads::TooLarge> {
+    pub(super) fn add_source(&mut self, compiled: &Compiled, src: Source<'_>) -> Result<(), Spent> {
         self.add(reads::of(compiled, src)?);
         Ok(())
     }

@@ -2,7 +2,7 @@ use super::sums::mentions_open;
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit, UnOp};
 use crate::kernel::{Const, Prim};
-use crate::limit::Limit;
+use crate::limit::{self, Pass};
 use crate::types::decimal_in_range;
 
 pub(super) fn is_literal(e: &Expr) -> bool {
@@ -76,22 +76,14 @@ fn is_int(ty: &Ty) -> bool {
     matches!(ty, Ty::Base(b) if b.int_range().is_some())
 }
 
-/// The most nodes the type of an expression may have.
-const MAX_TYPE_NODES: usize = 1 << 14;
-
 /// The most levels the type of an expression may have, within any thread's default stack.
 const MAX_TYPE_HEIGHT: u32 = 64;
 
-/// The most nodes the types of all the terms of an ad hoc text may have together.
-pub static MAX_TEXT_TYPE_NODES: Limit = Limit::new(1 << 22);
-
 impl Checker<'_> {
     fn sized(&self, out: Out, span: Span) -> R<Out> {
-        if !out.ty.within(MAX_TYPE_NODES, MAX_TYPE_HEIGHT) {
+        limit::charge(Pass::Check, out.ty.nodes()).map_err(|s| s.at(span))?;
+        if !out.ty.within(usize::MAX, MAX_TYPE_HEIGHT) {
             return Err(diag(span, "the type of this expression is too large"));
-        }
-        if self.adhoc() && self.type_nodes > MAX_TEXT_TYPE_NODES.get() {
-            return Err(diag(span, "the types of this text are too large"));
         }
         if let Some(why) = ty::fn_inside_value(&out.ty) {
             return Err(diag(span, why));

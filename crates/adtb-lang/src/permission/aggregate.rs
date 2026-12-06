@@ -9,12 +9,12 @@ impl Analyzer<'_> {
         body: Tm,
         env: &Env,
     ) -> Result<Value, Error> {
-        let mut inner = env.clone();
+        let mut inner = cloned(env)?;
         for (var, _) in binds {
             inner.insert(*var, Value::set(Value::default()));
         }
         loop {
-            let previous = inner.clone();
+            let previous = cloned(&inner)?;
             for (var, tm) in binds {
                 let value = self.eval(arena, *tm, &previous)?;
                 inner

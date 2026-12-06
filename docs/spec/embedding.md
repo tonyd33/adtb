@@ -203,8 +203,10 @@ pub enum OpenError {
 Open takes a slice of bundles of any editions; every generated
 `BundleDef` implements the object-safe `AnyBundleDef`.
 
-`PastLimits` names a stored body this build cannot normalise within its
-limits; a build whose limits admit it opens the file.
+`PastLimits` names a stored body whose normal form nests deeper than
+this build's limits; a build whose limits admit it opens the file.
+Opening charges a stored body nothing of the budget of compiling a
+text ([typing.md](typing.md)).
 
 `FormatTooNew` is returned by a release older than the one that last
 finalized the file's format ([catalog.md](catalog.md#122-upgrades-and-downgrade)).

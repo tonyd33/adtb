@@ -44,6 +44,8 @@ pub enum DiagKind {
     PastLimits {
         object: Option<String>,
     },
+    /// The text spent past its allowance; every later charge of it fails too.
+    Spent,
     /// A guarantee of the checker or the normaliser does not hold.
     Internal,
     /// A lookup reached a name a refused declaration left poisoned; nothing reports it.

@@ -170,7 +170,7 @@ impl Analyzer<'_> {
                 new: Some(new.clone()),
             });
             for old in old.alternatives() {
-                let mut inner = env.clone();
+                let mut inner = cloned(env)?;
                 inner.insert(old_var, old.clone());
                 inner.insert(new_var, new.clone());
                 let result = self.eval(arena, otherwise, &inner)?;

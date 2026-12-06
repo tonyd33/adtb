@@ -93,8 +93,9 @@ pub(super) fn adhoc(
     }
     let parsed = parse_adhoc(text, Options::default());
     assert!(parsed.diags.is_empty(), "{text}\ndoes not parse");
-    let items = parsed.ok().expect("parsed");
     let program = check_schema(&s).expect("the schema checks");
+    let _spend = crate::limit::Spend::of_tokens(parsed.tokens());
+    let items = parsed.ok().expect("parsed");
     match check_adhoc(&program, &items, &tys) {
         Ok(a) => Ok((s, a)),
         Err(ds) => Err(ds.into_iter().map(|d| d.message).collect()),
@@ -826,7 +827,7 @@ fn a_sum_over_shared_branches_is_checked_for_merged_bindings_once() {
 }
 
 #[test]
-fn ad_hoc_text_over_a_doubling_chain_of_functions_is_refused_past_the_limits() {
+fn ad_hoc_text_over_a_doubling_chain_of_functions_is_refused_past_the_spend() {
     let doubling: String = (0..40)
         .map(|i| format!("fn d{} (x: I64) -> I64 = d{i}(x) + d{i}(x)\n", i + 1))
         .collect();
@@ -837,11 +838,8 @@ fn ad_hoc_text_over_a_doubling_chain_of_functions_is_refused_past_the_limits() {
         "transact if d40(1) > 0 then insert orders { user: users.key(1), total: d40(2), qty: 1 } else skip",
     ] {
         let got = adhoc(&extra, &[], text).map(drop);
-        assert_eq!(
-            Err(vec!["the text expands past this build's limits".to_owned()]),
-            got,
-            "{text}"
-        );
+        let spent = "the text spends past this build's limits normalising it".to_owned();
+        assert_eq!(Err(vec![spent]), got, "{text}");
     }
 }
 

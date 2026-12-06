@@ -946,7 +946,7 @@ wire's 32-bit epoch and 64-bit log position.
 | `UserError` | a write evaluated `fail e`; `message` is the value of `e` | [writes.md](writes.md#62-meaning) |
 | `Faulted` | the statement aborted on a fault | [queries.md](queries.md#15-faults) |
 | `Denied` | the principal lacks a privilege, or a query reads a column the role may not see | [security.md](security.md#3-grants), §1.4 |
-| `Invalid` | ad hoc text failed to parse or type-check, a command does not apply, or an argument is outside its parameter's domain | [typing.md](typing.md) |
+| `Invalid` | ad hoc text failed to parse or type-check, passed the text byte bound (§8.1) or the budget of compiling it, a command does not apply, or an argument is outside its parameter's domain | [typing.md](typing.md) |
 | `SchemaRefused` | a schema operator was refused; `operator` is the operator the refusal is blamed on, as the migration writes it, and is empty only when no single operator is to blame, as for a check of the migration's final state as a whole | [evolution.md](evolution.md#32-checks-at-apply) |
 | `Untranslatable` | a versioned document (interop §1.2) is read through a lossy step of translation | [interop.md](interop.md#12-versioned-documents), [evolution.md](evolution.md#71-serving-a-pinned-version) |
 | `BadInput` | a row of an external source did not convert or route, with no rejects relation | [interop.md](interop.md#45-rejects) |
@@ -1765,6 +1765,12 @@ grows while its call runs. A call that can stay within its grant
 neither in the pool nor by spilling, as a hash build larger than the
 grant with no spill space to spare, is rejected with `StatementLimit {
 limit: Memory { bytes } }`, `bytes` its grant.
+
+Ad hoc text longer than this build's text byte bound is answered with
+`Rejected { reason: Invalid {..} }` before it is parsed, and is not
+queued.
+
+Rulings: engine/limits/text-bytes/before-parse
 
 ### 8.2 Bundle quotas
 

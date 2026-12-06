@@ -15,7 +15,7 @@ mod limit;
 mod normal;
 
 #[cfg(feature = "testing")]
-pub use limit::{BASE_SPEND, MAX_RUN_HEIGHT};
+pub use limit::MAX_RUN_HEIGHT;
 use limit::{Budget, within_run_bound};
 pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
 
@@ -88,8 +88,11 @@ impl Root {
 /// Why a body has no normal form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// The body expands past a limit of this build on what is normalised or planned.
+    /// The body expands past a limit of this build on the height of what is normalised or
+    /// planned.
     TooLarge,
+    /// The text spent past its allowance.
+    Spent(crate::limit::Spent),
     /// Normalising the body breaks a guarantee of the checker.
     Stuck(&'static str),
     /// A term of the body breaks an invariant of the kernel, and how.
@@ -100,6 +103,7 @@ impl std::fmt::Display for Cause {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Cause::TooLarge => f.write_str("the text expands past this build's limits"),
+            Cause::Spent(s) => s.fmt(f),
             Cause::Stuck(m) => f.write_str(m),
             Cause::Invalid(b) => f.write_str(&b.1),
         }
@@ -132,7 +136,7 @@ impl Error {
     pub fn broken(&self) -> Option<&Invalid> {
         match &self.cause {
             Cause::Invalid(b) => Some(&b.0),
-            Cause::TooLarge | Cause::Stuck(_) => None,
+            Cause::TooLarge | Cause::Spent(_) | Cause::Stuck(_) => None,
         }
     }
 }
@@ -411,7 +415,7 @@ impl<'a> Normaliser<'a> {
             free: HashMap::new(),
             fv: [HashMap::new(), HashMap::new()],
             memo: HashMap::new(),
-            budget: Budget::new(src[0].len() + src[1].len()),
+            budget: Budget::default(),
             text: RootKind::Adhoc,
             unchecked: false,
             root: RootKind::Adhoc,
@@ -425,7 +429,6 @@ impl<'a> Normaliser<'a> {
             _ => capability::kind_of(self.schema, root),
         };
         self.mode(capability::entry(kind).derefs_partial(), kind);
-        self.budget.start(&self.out);
     }
 
     /// Normalise what follows with every deref partial when `unchecked`, judging totality as a

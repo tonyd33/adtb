@@ -50,7 +50,6 @@ use rows::RowOrigin;
 pub use adhoc::{AdhocCommand, Bundles, Command, Explained, RestorePoint};
 pub use body::ProgramBody;
 pub use compiled::{AsCommitted, AsSchema, Compiled};
-pub use expr::MAX_TEXT_TYPE_NODES;
 pub use order::{declaration_order, schema_migration};
 pub(crate) use row_body::view_element_refs;
 pub use row_body::{RowBody, check_row, element_refs, row_query, scope_refs};
@@ -274,8 +273,6 @@ pub struct Checker<'a> {
     pub schema: &'a Schema,
     /// The `fix` expressions around the expression being checked.
     fixes: u32,
-    /// The nodes of the type of every term added.
-    type_nodes: usize,
     pub terms: Terms,
     /// The free variables of terms of `terms`.
     frees: Frees,
@@ -353,7 +350,6 @@ impl<'a> Checker<'a> {
     ) -> Self {
         Checker {
             fixes: 0,
-            type_nodes: 0,
             schema,
             terms: Terms::default(),
             frees: Frees::default(),
@@ -425,7 +421,7 @@ impl<'a> Checker<'a> {
     fn b(&mut self) -> SlotBuild<'_> {
         SlotBuild::new(
             Build::new(self.schema, &mut self.terms)
-                .counting(&mut self.type_nodes)
+                .charging()
                 .classes(self.sums.parents()),
         )
     }
@@ -796,7 +792,13 @@ fn checked_items(
                 span,
             }),
             Ok(adhoc::Checked::Nothing) => {}
-            Err(d) => diags.push(d),
+            Err(d) => {
+                let spent = d.kind == DiagKind::Spent;
+                diags.push(d);
+                if spent {
+                    break;
+                }
+            }
         }
     }
     if let Some(out) = record {

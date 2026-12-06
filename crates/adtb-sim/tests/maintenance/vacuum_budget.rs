@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use adtb::runtime::{Clock, Runtime, Threads};
 use adtb::testing::{Charged, Knobs};
-use adtb::{CallOptions, CancelToken, Database, Error, Log, OpenOptions, RejectReason};
+use adtb::{CallOptions, CancelToken, Database, Error, Log, OpenOptions, RejectReason, Value};
+use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
@@ -267,18 +268,22 @@ fn built_wide(rt: &SimRuntime, big: bool, retained: bool) -> Database<SimRuntime
         let text: String = (from..from + 100)
             .map(|k| {
                 let c = ["A { a", "B { b"][(k % 2) as usize];
-                let len = match k {
-                    1 if big => 400_000,
-                    _ if k % 10 == 0 => 3000,
-                    _ => 1,
+                let t = match k {
+                    1 if big => "big".to_owned(),
+                    _ if k % 10 == 0 => format!("\"{}\"", "x".repeat(3000)),
+                    _ => "\"x\"".to_owned(),
                 };
-                let t = "x".repeat(len);
-                format!(
-                    "insert items.{c}: {k}, id: items.key({k}), k: \"{k:0>150}\", t: \"{t}\" }}\n"
-                )
+                format!("insert items.{c}: {k}, id: items.key({k}), k: \"{k:0>150}\", t: {t} }}\n")
             })
             .collect();
-        api::results(&db, &text);
+        let value = [(
+            "big",
+            Ty::Base(Base::Text),
+            Value::text(&"x".repeat(400_000)),
+        )];
+        let params = if big && from == 1 { &value[..] } else { &[] };
+        db.query_text(&text, params, &CallOptions::default())
+            .expect("the rows insert");
     }
     if retained {
         api::results(&db, "set setting RetentionWindow = { length: 1h }");

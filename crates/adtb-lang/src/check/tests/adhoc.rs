@@ -24,6 +24,13 @@ fn past_the_limits(what: &str, text: &str) {
     assert_eq!(Err(vec![PAST_THE_NORMALISER.to_owned()]), got, "{what}");
 }
 
+/// Assert the checker refuses `text` past the spend of checking it.
+fn past_the_spend(what: &str, text: &str) {
+    let got = adhoc(&[], text).map(drop);
+    let spent = "the text spends past this build's limits checking it".to_owned();
+    assert_eq!(Err(vec![spent]), got, "{what}");
+}
+
 fn normalises(what: &str, text: &str) {
     let (s, a) = adhoc(&[], text).unwrap_or_else(|e| panic!("{what} does not check: {e:?}"));
     let p = check_schema(&s).expect("the schema checks");
@@ -296,7 +303,7 @@ fn two_thousand_match_arms_are_refused_past_the_limits() {
     let query = format!("from r in raws select match r.n{arms} | _ -> 0");
     let write = format!("transact let n = 1 match n{write_arms} | _ -> skip");
     on_small_stack(|| {
-        past_the_limits("a query match", &query);
+        past_the_spend("a query match", &query);
         past_the_limits("a write match", &write);
     });
 }
@@ -305,13 +312,15 @@ fn two_thousand_match_arms_are_refused_past_the_limits() {
 fn four_thousand_match_arms_and_alternatives_are_refused_past_the_limits() {
     let arms = |arm: &dyn Fn(usize) -> String| -> String { (0..4000).map(arm).collect() };
     let alts: Vec<String> = (0..4000).map(|i| i.to_string()).collect();
-    let texts = [
+    type Refused = fn(&str, &str);
+    let texts: [(&str, String, Refused); 3] = [
         (
             "literal arms",
             format!(
                 "from r in raws select match r.n{} | _ -> 0",
                 arms(&|i| format!(" | {i} -> {i}"))
             ),
+            past_the_spend,
         ),
         (
             "guarded arms",
@@ -319,6 +328,7 @@ fn four_thousand_match_arms_and_alternatives_are_refused_past_the_limits() {
                 "from r in raws select match r.n{} | _ -> 0",
                 arms(&|i| format!(" | x if x == {i} -> {i}"))
             ),
+            past_the_limits,
         ),
         (
             "guarded literal arms",
@@ -326,6 +336,7 @@ fn four_thousand_match_arms_and_alternatives_are_refused_past_the_limits() {
                 "from r in raws select match r.n{} | _ -> 0",
                 arms(&|i| format!(" | {i} if r.id == raws.key({i}) -> {i}"))
             ),
+            past_the_limits,
         ),
     ];
     let alternatives = format!(
@@ -333,10 +344,10 @@ fn four_thousand_match_arms_and_alternatives_are_refused_past_the_limits() {
         alts.join(" | ")
     );
     on_small_stack(|| {
-        for (what, text) in &texts {
-            past_the_limits(what, text);
+        for (what, text, refused) in &texts {
+            refused(what, text);
         }
-        past_the_limits("alternatives", &alternatives);
+        past_the_spend("alternatives", &alternatives);
     });
 }
 

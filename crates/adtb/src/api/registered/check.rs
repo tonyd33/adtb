@@ -65,13 +65,13 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 if let Some(body) = program.function_source(id) {
                     source_reads
                         .add_source(compiled, body)
-                        .map_err(|_| Error::too_large())?;
+                        .map_err(|s| Error::invalid(s.to_string()))?;
                 }
                 imported(compiled, f, id)?
             }
             Item::Query(q, checked) => {
-                let reads =
-                    reads::of(compiled, checked.source()).map_err(|_| Error::too_large())?;
+                let reads = reads::of(compiled, checked.source())
+                    .map_err(|s| Error::invalid(s.to_string()))?;
                 source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
@@ -83,8 +83,8 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 e
             }
             Item::Txn(t, checked) => {
-                let reads =
-                    reads::of(compiled, checked.source()).map_err(|_| Error::too_large())?;
+                let reads = reads::of(compiled, checked.source())
+                    .map_err(|s| Error::invalid(s.to_string()))?;
                 source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;

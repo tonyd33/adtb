@@ -127,7 +127,6 @@ xtask = [
 "ids to check" = 3
 "kernel to check" = 16
 "norm to analysis" = 1
-"reads to permission" = 1
 "schema to check" = 3
 "schema to ids" = 13
 "schema to resolve" = 2

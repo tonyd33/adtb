@@ -15,6 +15,17 @@ whenever the schema changes ([evolution.md](evolution.md)). A program
 that fails a rule of this part is refused before it runs. An ad hoc
 query is checked when it is submitted.
 
+Compiling a text, which checks it, normalises it, analyses what it
+writes and judges what it reads, is bounded by a budget of this build
+that grows with the number of tokens of the text. A text past it is
+refused, with a detail naming the pass that ran out: ad hoc text and a
+bundle with `Invalid`, a migration with `SchemaRefused`
+([evolution.md](evolution.md#32-checks-at-apply)). The budget's value
+is not part of this specification. A body already stored is not
+charged when a file opens.
+
+Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
+
 Examples start from version 12 of the running schema, after migration
 0011 adds `Apple` and 0012 enables it. Each section's examples are an
 independent history.

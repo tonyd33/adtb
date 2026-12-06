@@ -22,13 +22,13 @@ use adtb_sys::gated::GatedWeak;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
+use super::text::Prepared;
 use adtb_lang::ast::{AdhocItem, OperatorKind, Revoke};
 pub use adtb_lang::evolve::Capability;
 use adtb_lang::evolve::{
     GrantRow, NoCalls, Privilege, Source, closes_option_cycle, deployment_revoke,
 };
 use adtb_lang::lex::{Tok, lex};
-use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
 
@@ -462,10 +462,7 @@ fn diagnosed(diags: &[Diag]) -> String {
 }
 
 fn revoke_statement(text: &str) -> Result<Revoke, Error> {
-    let items = parse_adhoc(text, Options::default())
-        .ok()
-        .map_err(|ds| Error::invalid(diagnosed(&ds)))?;
-    let mut items = items.into_iter();
+    let mut items = Prepared::parsed(text)?.into_items().into_iter();
     match (items.next(), items.next()) {
         (Some(AdhocItem::Revoke(r)), None) => Ok(r),
         _ => Err(Error::invalid(format!("`{text}` is not one revoke"))),

@@ -166,8 +166,9 @@ fn adhoc_in(
                 .collect::<Vec<_>>()
         );
     }
-    let items = parsed.ok().expect("parsed");
     let program = check_schema(&s).expect("the schema checks");
+    let _spend = crate::limit::Spend::of_tokens(parsed.tokens());
+    let items = parsed.ok().expect("parsed");
     match check_adhoc_recording(&program, &items, &tys, &known, None) {
         Ok(a) => {
             adhoc_normalises(&program, &a);

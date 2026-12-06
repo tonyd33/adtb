@@ -340,13 +340,10 @@ fn a_crash_at_every_flush_of_a_registration_keeps_all_of_it_or_none() {
     assert!(kept, "seed {seed}: the last flush keeps the registration");
 }
 
-/// The refusal of a text past this build's limits, the function `name` its first diagnostic names
-/// when there is one.
-fn past_limits(name: Option<&str>) -> String {
-    let detail = match name {
-        Some(f) => format!("fn `{f}`: {PAST_LIMITS}"),
-        None => PAST_LIMITS.to_owned(),
-    };
+/// The refusal `why` of a text past this build's limits, the function `name` its first
+/// diagnostic names.
+fn past_limits(name: &str, why: &str) -> String {
+    let detail = format!("fn `{name}`: {why}");
     format!("Rejected {{ reason: Invalid {{ detail: {detail:?} }} }}")
 }
 
@@ -375,7 +372,7 @@ fn calling<'a>(body: &'a str, f: &str) -> &'a str {
 
 /// Assert that a bundle importing function `last`, pinned at `pins`, is refused past this build's
 /// limits when it registers in `sim` and when an open registers it.
-fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str) {
+fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str, why: &str) {
     run(&mut sim, |rt| {
         let db = opened(&rt, pins);
         let reg = bundle(
@@ -384,7 +381,7 @@ fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str) {
             &format!("import shop\nimport fn {last}\n"),
         );
         let got = register(&db, "owner", &reg).map_err(|e| format!("{e:?}"));
-        assert_eq!(Err(past_limits(Some(last))), got);
+        assert_eq!(Err(past_limits(last, why)), got);
         db.close().expect("close");
         let got = open::open(
             &rt,
@@ -399,31 +396,57 @@ fn import_is_refused(mut sim: Sim, pins: &[&str], last: &str) {
         .map_err(|e| format!("{e:?}"));
         let refused = format!(
             "RegistrationRefused {{ bundle: \"deep-1.0\", reason: {} }}",
-            past_limits(Some(last))
+            past_limits(last, why)
         );
         assert_eq!(Err(refused), got);
     });
 }
 
+const SPENT_CHECKING: &str = "the text spends past this build's limits checking it";
+const SPENT_NORMALISING: &str = "the text spends past this build's limits normalising it";
+
 #[test]
-fn a_query_is_registered_up_to_the_permission_analysis_steps_and_refused_past_them() {
-    let held = adtb_simkit::limits::permission_steps();
-    let steps = held.value();
-    let query = |sums: usize| {
-        let sums = vec!["1 + 1"; sums].join(", ");
-        format!("import shop\nquery big () -> Set I64 = [{sums}]\n")
+fn a_query_and_a_migration_past_their_spend_are_refused_naming_the_pass() {
+    let params = |n| {
+        (0..n)
+            .map(|i| format!("x{i}: I64"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
+    let query = |n| format!("import shop\nquery big ({}) -> I64 = x0\n", params(n));
+    let wide = format!("define fn wide ({}) -> I64 = x0", params(2048));
     let mut sim = shop_sim(390);
     run(&mut sim, |rt| {
         let pins = &[SHOP, GRANTS];
         let db = opened(&rt, pins);
-        // The read set of a registered body judges five occurrences a sum.
-        let within = adtb_simkit::limits::sums_within(steps).min(steps / 5);
-        let past = register(&db, "web", &bundle("big-1.0", pins, &query(within + 1)));
+        let past = register(&db, "web", &bundle("big-1.0", pins, &query(2048)));
         let past = past.map_err(|e| format!("{e:?}"));
-        assert_eq!(Err(past_limits(None)), past, "past {steps} steps");
-        let at = register(&db, "web", &bundle("fits-1.0", pins, &query(within)));
-        assert_eq!(Ok(()), at.map_err(|e| format!("{e:?}")), "at {steps} steps");
+        let detail = format!("query `big`: {SPENT_NORMALISING}");
+        let refused = format!("Rejected {{ reason: Invalid {{ detail: {detail:?} }} }}");
+        assert_eq!(Err(refused), past, "a query of 2048 parameters");
+        let at = register(&db, "web", &bundle("fits-1.0", pins, &query(2)));
+        assert_eq!(
+            Ok(()),
+            at.map_err(|e| format!("{e:?}")),
+            "a query of 2 parameters"
+        );
+        db.close().expect("close");
+        let migration = format!("module shop\n{wide}\n");
+        let got = open::open(
+            &rt,
+            "shop.adt",
+            &Log::new([SHOP, GRANTS, migration.as_str()]),
+            &OpenOptions {
+                registrations: Vec::new(),
+                ..options(2)
+            },
+        )
+        .map(drop)
+        .map_err(|e| format!("{e:?}"));
+        let refused = format!(
+            "MigrationRefused {{ version: 3, reason: Rejected {{ reason: SchemaRefused {{ operator: {wide:?}, detail: {SPENT_CHECKING:?} }} }} }}"
+        );
+        assert_eq!(Err(refused), got, "a function of 2048 parameters");
     });
 }
 
@@ -516,7 +539,7 @@ fn an_imported_function_past_the_run_bound_is_refused() {
     for (seed, last) in [(383, 32), (384, 42)] {
         let fns = past_chain(last);
         let pins = [SHOP, GRANTS, CHAIN_FNS.as_str(), fns.as_str()];
-        import_is_refused(chain_sim(seed), &pins, &format!("d{last}"));
+        import_is_refused(chain_sim(seed), &pins, &format!("d{last}"), PAST_LIMITS);
     }
 }
 
@@ -529,7 +552,12 @@ fn an_imported_function_that_doubles_is_refused() {
             "define fn d{n} (x: I64) -> Set I64 = d{p}(x) union d{p}(x)\n"
         ));
     }
-    import_is_refused(shop_sim(385), &[SHOP, GRANTS, &fns], "d40");
+    import_is_refused(
+        shop_sim(385),
+        &[SHOP, GRANTS, &fns],
+        "d40",
+        SPENT_NORMALISING,
+    );
 }
 
 /// Returns the migration that adds `body`, calling `d{k}`, over the function chain from

@@ -189,14 +189,15 @@ impl Model {
         )
         .or_else(|d| refuse_at(d.span, d.message))?;
         let src = q.source();
-        let too_large = || crate::norm::Cause::TooLarge.to_string();
         let reads = filled
             .into_iter()
             .map(|k| crate::reads::of(&compiled, src.branch(k).unwrap_or(src)).map(|r| (k, r)))
             .collect::<Result<_, _>>()
-            .or_else(|_| refuse_at(span, too_large()))?;
+            .or_else(|s| refuse_at(span, s.to_string()))?;
         let fun = RowFn::checked(&compiled, &q).or_else(|e| match e.cause {
-            crate::norm::Cause::TooLarge => refuse_at(span, too_large()),
+            crate::norm::Cause::TooLarge | crate::norm::Cause::Spent(_) => {
+                refuse_at(span, e.to_string())
+            }
             _ => Err(Fail::Broken(format!("a fill does not normalise: {e:?}"))),
         })?;
         Ok((fun, text, reads))

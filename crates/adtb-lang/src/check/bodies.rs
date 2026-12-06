@@ -506,6 +506,9 @@ impl<'s> Bodies<'s, '_> {
     fn finish(mut self) -> (Program, Vec<FileDiag>) {
         let mut diags = self.recursion();
         diags.append(&mut self.diags);
+        if let Some(at) = diags.iter().position(|d| d.diag.kind == DiagKind::Spent) {
+            diags.truncate(at + 1);
+        }
         self.diags = diags;
         self.program.retags = write::delete_actions(&mut self);
         self.program.terms = self.terms;

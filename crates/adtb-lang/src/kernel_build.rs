@@ -21,7 +21,7 @@ use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClas
 pub struct Build<'a> {
     schema: &'a Schema,
     terms: &'a mut Terms,
-    type_nodes: Option<&'a mut usize>,
+    charging: bool,
     classes: &'a [SumClass],
 }
 
@@ -30,7 +30,7 @@ impl<'a> Build<'a> {
         Build {
             schema,
             terms,
-            type_nodes: None,
+            charging: false,
             classes: &[],
         }
     }
@@ -41,9 +41,9 @@ impl<'a> Build<'a> {
         self
     }
 
-    /// Add the size of each built node's type to `count`.
-    pub(crate) fn counting(mut self, count: &'a mut usize) -> Self {
-        self.type_nodes = Some(count);
+    /// Take the size of each built node's type from the spend of the text being compiled.
+    pub(crate) fn charging(mut self) -> Self {
+        self.charging = true;
         self
     }
 
@@ -64,8 +64,8 @@ impl<'a> Build<'a> {
                 self.terms.set_var_type(x, t);
             }
         }
-        if let Some(n) = self.type_nodes.as_deref_mut() {
-            *n = n.saturating_add(ty.nodes());
+        if self.charging {
+            crate::limit::take(ty.nodes());
         }
         let t = self.terms.add(kind, ty);
         if cfg!(any(debug_assertions, feature = "testing"))

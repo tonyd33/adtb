@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, held_id};
 use crate::kernel::{Terms, Tm, Var};
-use crate::limit::Limit;
 use crate::norm::NormalProgram;
 use crate::reads::ReadSet;
 use crate::schema::{Committed, FieldRef, Schema};
@@ -210,13 +209,15 @@ fn admitted(schema: &Schema, rel: RelId, admits: Option<&[u32]>) -> Vec<u32> {
 pub enum Error {
     Normalization(crate::norm::Error),
     InvalidKernel(&'static str),
-    /// The term asks more of the analysis than any one root may.
+    /// The analysis of one root nests deeper than any may.
     TooLarge,
+    /// The text spent past its allowance.
+    Spent(crate::limit::Spent),
 }
 
-impl From<crate::reads::TooLarge> for Error {
-    fn from(_: crate::reads::TooLarge) -> Error {
-        Error::TooLarge
+impl From<crate::limit::Spent> for Error {
+    fn from(s: crate::limit::Spent) -> Error {
+        Error::Spent(s)
     }
 }
 
@@ -256,7 +257,6 @@ pub fn writes(
         aggregates: program.aggregates(),
         requirements: Requirements::default(),
         next_id: 0,
-        steps: 0,
         depth: 0,
     };
     let mut env = Env::new();
@@ -266,10 +266,6 @@ pub fn writes(
     analyzer.eval(Arena::Main, root, &env)?;
     Ok(analyzer.requirements)
 }
-
-/// The most terms the analysis of one root evaluates, and the most occurrences the read set of
-/// one checked term judges.
-pub static MAX_STEPS: Limit = Limit::new(1 << 20);
 
 /// The most nested evaluations of one root, within any thread's default stack.
 const MAX_EVAL_DEPTH: u32 = 64;
@@ -286,7 +282,6 @@ struct Analyzer<'a> {
     aggregates: &'a [Option<crate::norm::NormalAggregate>],
     requirements: Requirements,
     next_id: u64,
-    steps: usize,
     depth: u32,
 }
 
@@ -311,8 +306,14 @@ impl Analyzer<'_> {
         body: Tm,
         env: &Env,
     ) -> Result<Value, Error> {
-        let mut inner = env.clone();
+        let mut inner = cloned(env)?;
         inner.insert(var, value);
         self.eval(arena, body, &inner)
     }
+}
+
+/// Returns a copy of `env`, charging each binding copied.
+fn cloned(env: &Env) -> Result<Env, Error> {
+    crate::limit::charge(crate::limit::Pass::Analysis, env.len())?;
+    Ok(env.clone())
 }

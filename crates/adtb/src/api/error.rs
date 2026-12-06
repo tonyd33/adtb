@@ -326,7 +326,9 @@ impl Error {
 
     fn diagnosed(kind: &DiagKind, detail: String) -> Error {
         match kind {
-            DiagKind::Invalid | DiagKind::PastLimits { .. } => Self::invalid(detail),
+            DiagKind::Invalid | DiagKind::PastLimits { .. } | DiagKind::Spent => {
+                Self::invalid(detail)
+            }
             DiagKind::Denied => Self::rejected(RejectReason::Denied { detail }),
             DiagKind::Internal => Self::internal(Broken::Diagnosed(detail)),
             DiagKind::Poisoned => Self::internal(Broken::Diagnosed(

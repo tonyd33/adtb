@@ -1,5 +1,5 @@
 use crate::kernel::{Kind, Terms, Tm};
-use crate::limit::Limit;
+use crate::limit::{self, Limit, Pass};
 
 use super::{Cause, Error, Root};
 
@@ -12,18 +12,6 @@ const MAX_RECURSION: u32 = 128;
 /// The most terms on a path down a normal form, within any thread's default stack.
 const MAX_HEIGHT: u32 = 128;
 
-/// The terms and steps a root may spend whatever its size. Each also gets a multiple of the terms
-/// it has as input.
-#[cfg_attr(
-    not(feature = "testing"),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops re-exporting it"
-    )
-)]
-pub static BASE_SPEND: Limit = Limit::new(1 << 18);
-const SPEND_PER_TERM: usize = 4;
-
 /// The most terms on a path down a term the engine plans and runs, within a worker's stack.
 #[cfg_attr(
     not(feature = "testing"),
@@ -34,48 +22,43 @@ const SPEND_PER_TERM: usize = 4;
 )]
 pub static MAX_RUN_HEIGHT: Limit = Limit::new(64);
 
-/// Fail on the first of `roots` that, written out with no term shared, passes what the engine
-/// plans and runs.
+/// Charge each of `roots` written out with no term shared, failing on the first past the spend
+/// left or past the height the engine plans and runs.
 pub(super) fn within_run_bound(
     terms: &Terms,
     roots: impl IntoIterator<Item = (Root, Tm)>,
 ) -> Result<(), Error> {
-    let bound = RunBound::of(terms);
-    match roots.into_iter().find(|(_, t)| !bound.holds(*t)) {
-        Some((root, _)) => Err(Error {
-            root,
-            cause: Cause::TooLarge,
-        }),
-        None => Ok(()),
+    let shapes = RunBound::of(terms);
+    for (root, t) in roots {
+        let (size, height) = shapes.0[t.0 as usize];
+        let cause = if height as usize > MAX_RUN_HEIGHT.get() {
+            Cause::TooLarge
+        } else {
+            match limit::charge(Pass::Normalise, size) {
+                Ok(()) => continue,
+                Err(spent) => Cause::Spent(spent),
+            }
+        };
+        return Err(Error { root, cause });
     }
+    Ok(())
 }
 
 /// The written out size and the height of each term of an arena.
-struct RunBound {
-    limit: u64,
-    shapes: Vec<(u64, u32)>,
-}
+struct RunBound(Vec<(usize, u32)>);
 
 impl RunBound {
     fn of(terms: &Terms) -> RunBound {
-        let mut shapes: Vec<(u64, u32)> = Vec::with_capacity(terms.len());
+        let mut shapes: Vec<(usize, u32)> = Vec::with_capacity(terms.len());
         for at in 0..terms.len() {
             let kind = terms.kind(Tm(at as u32));
             let size = kind
                 .children()
                 .iter()
-                .fold(1u64, |n, c| n.saturating_add(shapes[c.0 as usize].0));
+                .fold(1usize, |n, c| n.saturating_add(shapes[c.0 as usize].0));
             shapes.push((size, stack_height(kind, |c| shapes[c.0 as usize].1)));
         }
-        RunBound {
-            limit: (BASE_SPEND.get() + SPEND_PER_TERM * terms.len()) as u64,
-            shapes,
-        }
-    }
-
-    fn holds(&self, root: Tm) -> bool {
-        let (size, height) = self.shapes[root.0 as usize];
-        size <= self.limit && height as usize <= MAX_RUN_HEIGHT.get()
+        RunBound(shapes)
     }
 }
 
@@ -98,29 +81,17 @@ fn stack_height(kind: &Kind, height: impl Fn(Tm) -> u32) -> u32 {
 pub(super) struct Budget {
     /// The loops nested in each output term and its height, up to the terms measured so far.
     shapes: Vec<(u32, u32)>,
-    /// The output arena's length when the root began.
-    base: usize,
-    steps: usize,
     pub(super) depth: u32,
-    limit: usize,
 }
 
 impl Budget {
-    pub(super) fn new(input_terms: usize) -> Budget {
-        Budget {
-            limit: BASE_SPEND.get() + SPEND_PER_TERM * input_terms,
-            ..Budget::default()
-        }
-    }
-
-    pub(super) fn start(&mut self, out: &Terms) {
-        self.base = out.len();
-        self.steps = 0;
-    }
-
-    /// Refuse a root past any limit.
+    /// Charge a step and each term added to `out` since the last, refusing a root past any limit.
     pub(super) fn spend(&mut self, out: &Terms) -> Result<(), Cause> {
-        self.steps += 1;
+        limit::charge(
+            Pass::Normalise,
+            1 + out.len().saturating_sub(self.shapes.len()),
+        )
+        .map_err(Cause::Spent)?;
         for at in self.shapes.len()..out.len() {
             let at = Tm(at as u32);
             let inner = out
@@ -144,10 +115,7 @@ impl Budget {
             }
             self.shapes.push((nested, height));
         }
-        if self.depth > MAX_RECURSION
-            || self.steps > self.limit
-            || out.len() - self.base > self.limit
-        {
+        if self.depth > MAX_RECURSION {
             return Err(Cause::TooLarge);
         }
         Ok(())

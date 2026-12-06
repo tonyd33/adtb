@@ -23,9 +23,9 @@ impl RowFn {
         Ok(RowFn {
             schema: compiled.schema().clone(),
             query: crate::norm::registered(compiled, q.terms(), q.term(), kind)?,
-            reads: crate::reads::of(compiled, q.source()).map_err(|_| crate::norm::Error {
+            reads: crate::reads::of(compiled, q.source()).map_err(|s| crate::norm::Error {
                 root: crate::norm::Root::Query,
-                cause: crate::norm::Cause::TooLarge,
+                cause: crate::norm::Cause::Spent(s),
             })?,
         })
     }

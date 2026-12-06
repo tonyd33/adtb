@@ -58,9 +58,15 @@ pub(crate) struct Parser<'s> {
 pub struct Parsed<T> {
     pub value: Option<T>,
     pub diags: Vec<Diag>,
+    tokens: usize,
 }
 
 impl<T> Parsed<T> {
+    /// Returns the tokens of the text, its end included.
+    pub fn tokens(&self) -> usize {
+        self.tokens
+    }
+
     pub fn ok(self) -> Result<T, Vec<Diag>> {
         match self.value {
             Some(v) if self.diags.is_empty() => Ok(v),
@@ -75,6 +81,7 @@ fn run<'s, T>(
     f: impl FnOnce(&mut Parser<'s>) -> PResult<T>,
 ) -> Parsed<T> {
     let (toks, diags) = lex::lex(src);
+    let tokens = toks.len();
     let mut p = Parser {
         src,
         toks,
@@ -98,6 +105,7 @@ fn run<'s, T>(
     Parsed {
         value,
         diags: p.diags,
+        tokens,
     }
 }
 

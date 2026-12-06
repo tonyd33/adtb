@@ -1014,6 +1014,8 @@ fn deep_answer(
 
 const PAST_LIMITS: &str = "the text expands past this build's limits";
 const TYPE_TOO_LARGE: &str = "the type of this expression is too large";
+const SPENT_CHECKING: &str = "the text spends past this build's limits checking it";
+const SPENT_NORMALISING: &str = "the text spends past this build's limits normalising it";
 
 /// The stack the deepening tests run on, in bytes. Stands for 2 MiB, a spawned thread's stack, in
 /// a dev build: 2 MiB over 6.24 raised by a tenth, rounded down to 4 KiB, where 6.24 is the
@@ -1131,10 +1133,10 @@ fn chains_and_nestings_run_to_their_limits(rt: &SimRuntime, db: &Database<SimRun
     }
     let at = send(rt, db, "owner", &wide_doubling(10, 64));
     let rows = vec![format!("{:?}", in_sets(Value::Int(1), 10))];
-    assert_eq!(Ok(rows), at, "the written out size at its limit");
-    let past = send(rt, db, "owner", &wide_doubling(10, 65)).map(drop);
-    let what = "the written out size past its limit";
-    assert_eq!(answer_of(PAST_LIMITS), format!("{past:?}"), "{what}");
+    assert_eq!(Ok(rows), at, "a written out size within the spend");
+    let past = send(rt, db, "owner", &wide_doubling(10, 1024)).map(drop);
+    let what = "a written out size past the spend";
+    assert_eq!(answer_of(SPENT_NORMALISING), format!("{past:?}"), "{what}");
 }
 
 /// Assert an aggregate, a write and its constraint check, explain and an export run at the height
@@ -1247,10 +1249,10 @@ fn a_doubling_of_each_kind_is_refused_or_answers_and_stops() {
     scenario(648, |rt, db| {
         for (kind, refusal) in [
             ("join", PAST_LIMITS),
-            ("record", TYPE_TOO_LARGE),
+            ("record", SPENT_CHECKING),
             ("set", PAST_LIMITS),
-            ("union", PAST_LIMITS),
-            ("lambda", PAST_LIMITS),
+            ("union", SPENT_NORMALISING),
+            ("lambda", SPENT_NORMALISING),
         ] {
             let owner = doubled(&rt, &db, kind, 33, "owner");
             assert_eq!(answer_of(refusal), owner, "{kind} owner");
@@ -1259,7 +1261,7 @@ fn a_doubling_of_each_kind_is_refused_or_answers_and_stops() {
         }
         let within = doubled(&rt, &db, "set", 28, "owner");
         let what = "a set within the height bound";
-        assert_eq!(answer_of(PAST_LIMITS), within, "{what}");
+        assert_eq!(answer_of(SPENT_NORMALISING), within, "{what}");
         for who in ["reader", "owner"] {
             let got = doubled(&rt, &db, "sum", 33, who);
             assert_eq!("Ok([\"Int(8589934592)\"])", got, "sum {who}");
@@ -1285,7 +1287,7 @@ fn a_chain_of_doubling_functions_is_refused() {
         }
         let db = open_at(&rt, &options(2), &[&log]);
         let got = format!("{:?}", send(&rt, &db, "owner", "d40(1)").map(drop));
-        assert_eq!(answer_of(PAST_LIMITS), got);
+        assert_eq!(answer_of(SPENT_NORMALISING), got);
     });
 }
 
@@ -1560,11 +1562,11 @@ fn a_doubling_concatenation_is_held_to_the_memory_grant() {
 #[test]
 fn a_long_chain_of_lets_answers_and_does_not_take_the_stack() {
     let mut text = String::from("transact let a0 = 1\n");
-    for i in 1..=40_000 {
+    for i in 1..=12_000 {
         let p = i - 1;
         text.push_str(&format!("let a{i} = a{p}\n"));
     }
-    text.push_str("return a40000");
+    text.push_str("return a12000");
     on_reduced_stack(
         "a_long_chain_of_lets_answers_and_does_not_take_the_stack",
         || {
@@ -1746,52 +1748,36 @@ fn a_directly_nested_text_stops_for_every_kind() {
     });
 }
 
-/// Returns a text of type doubled 13 times, the most one expression may have, returning `copies`.
-fn large_type_copies(copies: usize) -> String {
+/// Returns a text of a record type doubled `levels` times, returning `copies` of it.
+fn large_type_copies(levels: usize, copies: usize) -> String {
     let mut text = String::from("transact let a0 = 1\n");
-    for i in 1..=13 {
+    for i in 1..=levels {
         let p = i - 1;
         text.push_str(&format!("let a{i} = {{ l: a{p}, r: a{p} }}\n"));
     }
-    let items = vec!["a13"; copies].join(", ");
+    let items = vec![format!("a{levels}"); copies].join(", ");
     text.push_str(&format!("return [{items}]"));
     text
 }
 
 #[test]
-fn the_largest_type_of_an_expression_is_accepted() {
-    scenario(803, |rt, db| {
-        let got = send(&rt, &db, "owner", &large_type_copies(1)).map(|r| r.len());
-        assert_eq!("Ok(1)", format!("{got:?}"));
-    });
-}
-
-/// The nodes of the type of each copy [`large_type_copies`] returns: a record of two fields at
-/// each of 13 levels over one integer. Each reference to a copy is charged about three times
-/// these.
-const LARGE_TYPE_NODES: usize = (1 << 14) - 1;
-
-/// The copies of [`large_type_copies`] a text holds within the text's type nodes at either bound
-/// and within the written out size, which refuses 17.
-const LARGE_TYPE_COPIES_WITHIN: usize = 10;
-
-#[test]
-fn references_to_a_large_type_are_charged_for_the_whole_text() {
-    let refusal = "the types of this text are too large";
-    let held = adtb_simkit::limits::text_type_nodes();
-    let nodes = held.value();
-    let past = nodes / LARGE_TYPE_NODES + 1;
-    let within = LARGE_TYPE_COPIES_WITHIN;
+fn a_text_past_its_spend_is_refused_naming_the_pass_and_denied_to_a_role_that_does_not_read_the_schema()
+ {
+    let held = adtb_simkit::limits::base_spend();
+    let base = held.value();
+    // A copy's type has `2^levels` leaves, a sixty-fourth of the base spend.
+    let levels = base.ilog2() as usize - 6;
+    let past = 64 + 1;
     scenario(804, |rt, db| {
-        let text = large_type_copies(past);
+        let text = large_type_copies(levels, past);
         let got = send(&rt, &db, "owner", &text).map(drop);
-        let what = format!("owner, {past} copies past {nodes} nodes");
-        assert_eq!(answer_of(refusal), format!("{got:?}"), "{what}");
+        let what = format!("owner, {past} copies of {levels} levels past {base}");
+        assert_eq!(answer_of(SPENT_CHECKING), format!("{got:?}"), "{what}");
         let got = send(&rt, &db, "reader", &text).map(drop);
-        let what = format!("reader, {past} copies past {nodes} nodes");
+        let what = format!("reader, {past} copies of {levels} levels past {base}");
         assert_eq!(fixed_denial("reader"), format!("{got:?}"), "{what}");
-        let got = send(&rt, &db, "owner", &large_type_copies(within)).map(|r| r.len());
-        let what = format!("owner, {within} copies within {nodes} nodes");
+        let got = send(&rt, &db, "owner", &large_type_copies(levels, 1)).map(|r| r.len());
+        let what = format!("owner, a copy of {levels} levels within {base}");
         assert_eq!("Ok(1)", format!("{got:?}"), "{what}");
     });
 }
@@ -1845,7 +1831,8 @@ const STATEMENT_LIMIT: &str =
 fn a_list_of_more_terms_than_the_base_spend_is_planned() {
     let held = adtb_simkit::limits::base_spend();
     let base = held.value();
-    let items = vec!["1"; base + base / 8].join(", ");
+    // Each literal and its separator is three bytes of text.
+    let items = vec!["1"; (base + base / 8).min(TEXT_BYTES / 3 - 1)].join(", ");
     scenario(813, |rt, db| {
         let got = format!("{:?}", send(&rt, &db, "owner", &format!("[{items}]")));
         // A list of over the shipped base spend's terms passes the statement's memory grant.
@@ -1858,50 +1845,19 @@ fn a_list_of_more_terms_than_the_base_spend_is_planned() {
     });
 }
 
+/// The most bytes of ad hoc text the engine parses.
+const TEXT_BYTES: usize = 1 << 18;
+
 #[test]
-fn a_list_is_checked_up_to_the_permission_step_limit_and_denied_past_it_to_a_role_that_does_not_read_the_schema()
- {
-    let held = adtb_simkit::limits::permission_steps();
-    let steps = held.value();
-    let within = adtb_simkit::limits::sums_within(steps);
+fn a_text_past_the_byte_bound_is_refused_before_it_is_parsed() {
+    let refusal = answer_of(&format!(
+        "the text is longer than this build's {TEXT_BYTES} bytes"
+    ));
+    let text = "@".repeat(2 << 20);
     scenario(814, |rt, db| {
-        let at = format!("{:?}", send(&rt, &db, "reader", &sums(within)));
-        // A list of the shipped steps' sums passes the statement's memory grant.
-        let checked = if profile::every_case() {
-            STATEMENT_LIMIT
-        } else {
-            "Ok([\"Int(2)\"])"
-        };
-        assert_eq!(checked, at, "{within} sums at {steps} steps");
-        let past = send(&rt, &db, "reader", &sums(within + 1)).map(drop);
-        let what = format!("{} sums past {steps} steps", within + 1);
-        assert_eq!(fixed_denial("reader"), format!("{past:?}"), "{what}");
+        for who in ["owner", "reader"] {
+            let got = send(&rt, &db, who, &text).map(drop);
+            assert_eq!(refusal, format!("{got:?}"), "{who}");
+        }
     });
-}
-
-#[test]
-fn a_branch_never_taken_is_judged_up_to_the_read_set_step_limit_and_denied_past_it_to_a_role_that_does_not_read_the_schema()
- {
-    let held = adtb_simkit::limits::permission_steps();
-    let steps = held.value();
-    // The read set judges the branch's list, five occurrences a sum less one, and four more.
-    let within = (steps - 3) / 5;
-    let untaken = |n| format!("if false then {} else [2]", sums(n));
-    scenario(815, |rt, db| {
-        let at = format!("{:?}", send(&rt, &db, "reader", &untaken(within)));
-        assert_eq!("Ok([\"Int(2)\"])", at, "{within} sums at {steps} steps");
-        let past = format!(
-            "{:?}",
-            send(&rt, &db, "reader", &untaken(within + 1)).map(drop)
-        );
-        let what = format!("{} sums past {steps} steps", within + 1);
-        assert_eq!(fixed_denial("reader"), past, "{what}");
-        let owner = format!("{:?}", send(&rt, &db, "owner", &untaken(within + 1)));
-        assert_eq!("Ok([\"Int(2)\"])", owner, "the owner runs {what}");
-    });
-}
-
-/// Returns the text of a list of `n` sums `1 + 1`.
-fn sums(n: usize) -> String {
-    format!("[{}]", vec!["1 + 1"; n].join(", "))
 }

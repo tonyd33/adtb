@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use super::*;
 use crate::ast::{Arm, CtorSel, Expr, ExprKind, Lit, Pattern, PatternKind, Payload, UnOp};
 use crate::kernel::{Kind, Prim};
+use crate::limit::{self, Pass};
 
 /// A pattern elaborated against the type of the value it matches.
 #[derive(Clone, Debug)]
@@ -306,10 +307,8 @@ impl Checker<'_> {
             let before = covered.len();
             for alt in &alts {
                 let q = vec![(*alt).clone()];
-                if self
-                    .useful(&covered, &q, std::slice::from_ref(&sty))
-                    .is_none()
-                {
+                let useful = self.useful(&covered, &q, std::slice::from_ref(&sty));
+                if useful.map_err(|s| s.at(span))?.is_none() {
                     return Err(diag(
                         alt.span(),
                         if alts.len() == 1 {
@@ -327,8 +326,9 @@ impl Checker<'_> {
             }
         }
         let wild = vec![Pat::wild(span)];
+        let useful = || self.useful(&covered, &wild, std::slice::from_ref(&sty));
         if self.coverage
-            && let Some(w) = self.useful(&covered, &wild, std::slice::from_ref(&sty))
+            && let Some(w) = useful().map_err(|s| s.at(span))?
         {
             return Err(match (&w[0], is_sum) {
                 (Witness::Any, false) => diag(
@@ -718,6 +718,7 @@ impl Checker<'_> {
                 continue;
             }
             let heads: Vec<&Pat> = rows.iter().flat_map(|r| r[0].alts()).collect();
+            limit::charge(Pass::Check, heads.len()).map_err(|s| s.at(heads[0].span()))?;
             let sig = self.signature(ty);
             let names = heads.iter().any(|p| matches!(p, Pat::Ctor { .. }));
             match sig {
@@ -786,7 +787,12 @@ impl Checker<'_> {
     }
 
     /// Returns a value `q` matches that no row of `rows` matches, if one exists.
-    fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> Option<Vec<Witness>> {
+    fn useful(
+        &self,
+        rows: &[Vec<Pat>],
+        q: &[Pat],
+        tys: &[Ty],
+    ) -> Result<Option<Vec<Witness>>, limit::Spent> {
         let mut trail: Vec<(Step, Option<usize>)> = Vec::new();
         let mut stack = vec![Task {
             rows: Cow::Borrowed(rows),
@@ -795,16 +801,17 @@ impl Checker<'_> {
             at: None,
         }];
         while let Some(task) = stack.pop() {
+            limit::charge(Pass::Check, task.rows.len() + 1)?;
             if task.q.is_empty() {
                 if task.rows.is_empty() {
-                    return Some(witness(&trail, task.at));
+                    return Ok(Some(witness(&trail, task.at)));
                 }
                 continue;
             }
             let children = self.useful_children(task, &mut trail);
             stack.extend(children.into_iter().rev());
         }
-        None
+        Ok(None)
     }
 
     /// Returns the subproblems `task` is useful exactly when one of them is, in the order they are

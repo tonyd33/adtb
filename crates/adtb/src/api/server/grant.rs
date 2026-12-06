@@ -3,13 +3,13 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::super::text::Prepared;
 use adtb_lang::ast::{self, AdhocItem, Grant as Statement};
 use adtb_lang::evolve::{
     CallSignatures, DeploymentGrant, GrantRow, Privilege, RowTarget, Stated, closes_option_cycle,
     deployment_grant, family_query,
 };
 use adtb_lang::ids::held_id;
-use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::signature::{self, Ids};
 
 use crate::catalog;
@@ -238,10 +238,7 @@ pub(super) fn on_relation(p: &ast::Privilege) -> bool {
 }
 
 fn statement(text: &str) -> Result<Statement, Error> {
-    let items = parse_adhoc(text, Options::default())
-        .ok()
-        .map_err(|ds| Error::invalid(diagnosed(&ds)))?;
-    let mut items = items.into_iter();
+    let mut items = Prepared::parsed(text)?.into_items().into_iter();
     match (items.next(), items.next()) {
         (Some(AdhocItem::Grant(g)), None) => Ok(g),
         _ => Err(Error::invalid(format!("`{text}` is not one grant"))),

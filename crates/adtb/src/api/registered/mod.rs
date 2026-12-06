@@ -12,6 +12,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
+use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
@@ -358,6 +359,7 @@ impl<'a> Lacking<'a> {
         let mut out = Vec::new();
         for (e, run) in runs.filter(|(e, _)| e.kind != Callable::Fn) {
             let at = self.held_at(&run)?;
+            let _spend = Spend::of_texts([e.row.text.as_str()]);
             let needs = requirements(&run, &self.held[at].normal)?;
             let (log, deployed) = (self.log, self.deployed);
             let held = self.held[at]
@@ -587,6 +589,7 @@ pub(super) fn registration(
     s: &Settings,
     pins: &mut Pins,
 ) -> Result<Checked, Error> {
+    let _spend = Spend::of_texts([r.text.as_str()]);
     let Some((h, at)) = &r.header else {
         let c = checked(over, r)?;
         pinned_within(&c, over)?;

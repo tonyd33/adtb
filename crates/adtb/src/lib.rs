@@ -8,6 +8,8 @@ mod exec;
 mod history_tests;
 #[cfg(test)]
 mod sharing_tests;
+#[cfg(test)]
+mod spend_tests;
 mod storage;
 #[cfg(any(test, feature = "testing"))]
 pub mod test_world;

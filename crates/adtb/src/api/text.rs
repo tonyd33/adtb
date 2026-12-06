@@ -5,6 +5,7 @@ use adtb_lang::ast::AdhocItem;
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
+use adtb_lang::limit::Spend;
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
@@ -108,13 +109,23 @@ pub(super) enum TextError {
     Other(Error),
 }
 
+/// The most bytes of one ad hoc text: the per-query memory bound of 256 MiB over the most heap a
+/// byte of text takes to compile and run, about 1 KiB in a list of literals.
+const TEXT_BYTES: usize = 1 << 18;
+
 /// Ad hoc text and the items parsed from it.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
+    tokens: usize,
 }
 
 impl Parsed<'_> {
+    /// Charge what this thread compiles to the text until the returned spend drops.
+    pub(super) fn spend(&self) -> Spend {
+        Spend::of_tokens(self.tokens)
+    }
+
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
     }
@@ -147,15 +158,28 @@ impl Prepared {
         caller: Val,
     ) -> Result<Prepared, Error> {
         let parsed = Self::parsed(text)?;
+        let _spend = parsed.spend();
         Self::of_items(compiled, hash, bundles, &parsed, params, caller)
     }
 
-    /// Returns the items of `text`, reading no schema.
+    /// Returns the items of `text`, reading no schema, refusing a text past [`TEXT_BYTES`]
+    /// before reading it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        let items = parse_adhoc(text, Options::default())
+        if text.len() > TEXT_BYTES {
+            return Err(Error::invalid(format!(
+                "the text is longer than this build's {TEXT_BYTES} bytes"
+            )));
+        }
+        let parsed = parse_adhoc(text, Options::default());
+        let tokens = parsed.tokens();
+        let items = parsed
             .ok()
             .map_err(|ds| Error::invalid(messages(ds.iter().map(|d| &d.message))))?;
-        Ok(Parsed { text, items })
+        Ok(Parsed {
+            text,
+            items,
+            tokens,
+        })
     }
 
     /// Returns `parsed` checked as [`Prepared::new`] checks its text.
