@@ -627,39 +627,33 @@ impl<R: Runtime> Mapping<'_, R> {
                 by,
             }
         };
-        Mapped(match e.class() {
-            Class::Damage => match e.met() {
-                Some(Met::Page(p)) if p.damage != Damage::Unreadable => {
-                    match self.db.pager.marked_to(p.pid) {
-                        Some(objects) if !objects.is_empty() => {
-                            quarantined_as(&objects, &failed, By::Met)
-                        }
-                        _ => e,
-                    }
-                }
-                Some(Met::Absent(holder)) => {
-                    let objects = self.db.mark_pageless(Pageless::Absent, holder, &mut failed);
-                    if objects.is_empty() {
-                        e
-                    } else {
+        Mapped(match (e.class(), e.met()) {
+            (Class::Damage, Some(Met::Page(p))) if p.damage != Damage::Unreadable => {
+                match self.db.pager.marked_to(p.pid) {
+                    Some(objects) if !objects.is_empty() => {
                         quarantined_as(&objects, &failed, By::Met)
                     }
+                    _ => e,
                 }
-                _ => e,
+            }
+            (Class::Damage, Some(Met::Absent(holder))) => {
+                let objects = self.db.mark_pageless(Pageless::Absent, holder, &mut failed);
+                if objects.is_empty() {
+                    e
+                } else {
+                    quarantined_as(&objects, &failed, By::Met)
+                }
+            }
+            (Class::Found, Some(Met::Orphan(index))) => match self.db.tree_holder(index) {
+                Some(holder) => {
+                    let objects = self
+                        .db
+                        .mark_pageless(Pageless::Finding, holder, &mut failed);
+                    quarantined_as(&objects, &failed, By::Found)
+                }
+                None => e,
             },
-            Class::Found => match e.met() {
-                Some(Met::Orphan(index)) => match self.db.tree_holder(index) {
-                    Some(holder) => {
-                        let objects = self
-                            .db
-                            .mark_pageless(Pageless::Finding, holder, &mut failed);
-                        quarantined_as(&objects, &failed, By::Found)
-                    }
-                    None => e,
-                },
-                _ => e,
-            },
-            Class::Transactions
+            (Class::Transactions, _)
                 if matches!(e, Error::Transactions(t) if t != crate::mvcc::Error::Closed)
                     && self.db.pager.database_marked() =>
             {
@@ -669,12 +663,17 @@ impl<R: Runtime> Mapping<'_, R> {
                     By::Transactions,
                 )
             }
-            Class::Retry
-            | Class::Reject
-            | Class::Transactions
-            | Class::Refused
-            | Class::Checker
-            | Class::Suspended => e,
+            (
+                Class::Retry
+                | Class::Reject
+                | Class::Damage
+                | Class::Found
+                | Class::Transactions
+                | Class::Refused
+                | Class::Checker
+                | Class::Suspended,
+                Some(Met::Page(_) | Met::Orphan(_) | Met::Transactions(_) | Met::Absent(_)) | None,
+            ) => e,
         })
     }
 

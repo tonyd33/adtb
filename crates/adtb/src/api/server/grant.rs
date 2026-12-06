@@ -238,9 +238,8 @@ pub(super) fn on_relation(p: &ast::Privilege) -> bool {
 }
 
 fn statement(text: &str) -> Result<Statement, Error> {
-    let mut items = Prepared::parsed(text)?.into_items().0.into_iter();
-    match (items.next(), items.next()) {
-        (Some(AdhocItem::Grant(g)), None) => Ok(g),
+    match Prepared::parsed(text)?.items() {
+        [AdhocItem::Grant(g)] => Ok(g.clone()),
         _ => Err(Error::invalid(format!("`{text}` is not one grant"))),
     }
 }

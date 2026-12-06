@@ -12,15 +12,15 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
-use adtb_lang::limit::{Spend, Spent};
+use adtb_lang::limit::Spent;
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
-use adtb_lang::parse::{Options, Parsed, parse_bundle, parse_bundle_body, parse_migration};
+use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::Schema;
 use adtb_lang::signature;
-use adtb_lang::span::Span;
+use adtb_lang::span::{Diag, Span};
 use adtb_lang::translate::{
     Pinned, Refused, Untranslatable, held_other_code, host_conflict, operator_text,
 };
@@ -41,8 +41,8 @@ use super::reads::Reads;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
-use super::text::parse_new;
 use super::text::{DynRows, Normal, Prepared, rows};
+use super::text::{New, messages, parse_new};
 use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
@@ -77,21 +77,18 @@ impl Registration {
     /// states a clause this engine does not run.
     pub fn bundle(text: impl Into<String>) -> Result<Registration, Error> {
         let text = text.into();
-        let (parsed, _) =
-            parse_new(&text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
-        Registration::of(parsed, text)
+        let new = parse_new(&text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
+        Registration::of(new.parsed(), text)
     }
 
     /// Returns the registration of the stored bundle file `text`, of any length.
     fn stored(text: String) -> Result<Registration, Error> {
-        Registration::of(parse_bundle(&text, Options::default()), text)
+        Registration::of(&parse_bundle(&text, Options::default()).ok(), text)
     }
 
     /// Returns the registration of the bundle file `text`, parsed as `parsed`.
-    fn of(parsed: Parsed<BundleFile>, text: String) -> Result<Registration, Error> {
-        let file = parsed
-            .ok()
-            .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.message.as_str()))))?;
+    fn of(parsed: &Result<BundleFile, Vec<Diag>>, text: String) -> Result<Registration, Error> {
+        let file = parsed.as_ref().map_err(|ds| Error::invalid(messages(ds)))?;
         let header = Header::of(&file.header, &text)?;
         Ok(Registration {
             name: header.name.clone(),
@@ -110,9 +107,7 @@ impl Registration {
 
     /// Returns the imports and items of the registration's text.
     fn body(&self) -> Result<(Vec<Import>, Vec<BundleItem>), Error> {
-        let failed = |ds: Vec<adtb_lang::span::Diag>| {
-            Error::invalid(joined(ds.iter().map(|d| d.message.as_str())))
-        };
+        let failed = |ds: Vec<Diag>| Error::invalid(messages(&ds));
         if self.header.is_some() {
             let file = parse_bundle(&self.text, Options::default())
                 .ok()
@@ -593,11 +588,10 @@ pub(super) fn register(
     Ok(out)
 }
 
-/// Returns the spend of checking new registration `r`, refusing a text [`parse_new`] refuses.
-pub(super) fn spend(r: &Registration) -> Result<Spend, Error> {
-    let (_, spend) =
-        parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
-    Ok(spend)
+/// Returns new registration `r` parsed, charging its checking while it lives, refusing a text
+/// [`parse_new`] refuses.
+pub(super) fn spend(r: &Registration) -> Result<New<BundleFile>, Error> {
+    parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)
 }
 
 /// Check and normalise registration `r` as [`register`] does.
@@ -779,9 +773,14 @@ fn pinned(
     }
     let source = catalog::source_at(now.source, h.pins)
         .ok_or_else(|| refused(stated::unheld(sites.at(), &what, h.pins, at)))?;
-    let compiled = source
-        .check()
-        .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.diag.message.as_str()))))?;
+    let compiled = source.check().map_err(|ds| {
+        Error::invalid(
+            ds.iter()
+                .map(|d| d.diag.message.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    })?;
     let pin = Arc::new(Pin {
         source,
         compiled: settled(compiled).map_err(Error::rejected)?,
@@ -1087,10 +1086,6 @@ pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
         Some(pin) => checked(&pin.over(), &r),
         None => checked(over, &r),
     }
-}
-
-fn joined<'a>(ms: impl Iterator<Item = &'a str>) -> String {
-    ms.collect::<Vec<_>>().join("\n")
 }
 
 /// A registration of an open database, by which its callables are called. It does not keep the

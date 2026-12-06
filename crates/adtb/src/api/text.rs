@@ -12,6 +12,7 @@ use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::schema::{Schema, Scope};
+use adtb_lang::span::Diag;
 use adtb_lang::textual::Form;
 use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 
@@ -110,15 +111,29 @@ pub(super) enum TextError {
     Other(Error),
 }
 
-/// Returns new text `text` parsed by `parse`, and the spend what this thread compiles is charged
-/// to until it drops: the allowance of the tokens of `text` and of `with`.
+/// New text parsed, and the spend what this thread compiles is charged to until it drops.
+#[must_use = "the text is charged only while this lives"]
+pub(super) struct New<T> {
+    parsed: Result<T, Vec<Diag>>,
+    spend: Spend,
+}
+
+impl<T> New<T> {
+    /// Returns the parsed text, or the diagnostics of a text that does not parse.
+    pub(super) fn parsed(&self) -> &Result<T, Vec<Diag>> {
+        &self.parsed
+    }
+}
+
+/// Returns new text `text` parsed by `parse`, charging the allowance of the tokens of `text` and
+/// of `with` while it lives.
 ///
 /// Fail, before parsing it, when `text` is longer than [`TEXT_BYTES`].
 pub(super) fn parse_new<'w, T>(
     text: &str,
     with: impl Iterator<Item = &'w str>,
     parse: fn(&str, Options) -> parse::Parsed<T>,
-) -> Result<(parse::Parsed<T>, Spend), String> {
+) -> Result<New<T>, String> {
     if text.len() > TEXT_BYTES {
         return Err(format!(
             "the text is longer than this build's {TEXT_BYTES} bytes"
@@ -126,24 +141,22 @@ pub(super) fn parse_new<'w, T>(
     }
     let parsed = parse(text, Options::default());
     let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
-    Ok((parsed, Spend::of_tokens(tokens)))
+    Ok(New {
+        parsed: parsed.ok(),
+        spend: Spend::of_tokens(tokens),
+    })
 }
 
 /// Ad hoc text and the items parsed from it, and the spend of compiling it.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
-    spend: Spend,
+    _spend: Spend,
 }
 
 impl Parsed<'_> {
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
-    }
-
-    /// Returns the items and the spend of compiling them.
-    pub(super) fn into_items(self) -> (Vec<AdhocItem>, Spend) {
-        (self.items, self.spend)
     }
 }
 
@@ -175,12 +188,14 @@ impl Prepared {
 
     /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        let (parsed, spend) =
+        let New { parsed, spend } =
             parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
-        let items = parsed
-            .ok()
-            .map_err(|ds| Error::invalid(messages(ds.iter().map(|d| &d.message))))?;
-        Ok(Parsed { text, items, spend })
+        let items = parsed.map_err(|ds| Error::invalid(messages(&ds)))?;
+        Ok(Parsed {
+            text,
+            items,
+            _spend: spend,
+        })
     }
 
     /// Returns `parsed` checked as [`Prepared::new`] checks its text.
@@ -428,8 +443,11 @@ pub(super) fn rows(schema: &Schema, ty: Ty, rows: Vec<Val>) -> DynRows {
     }
 }
 
-fn messages<'a>(ms: impl Iterator<Item = &'a String>) -> String {
-    ms.map(String::as_str).collect::<Vec<_>>().join("\n")
+pub(super) fn messages(ds: &[Diag]) -> String {
+    ds.iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Returns whether `set` selects constructors among `count`, each once, in order.

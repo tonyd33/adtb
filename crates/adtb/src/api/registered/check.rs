@@ -18,7 +18,8 @@ use super::super::bundle::CallRow;
 use super::super::cause::Broken;
 use super::super::error::Error;
 use super::super::reads::Reads;
-use super::{Callable, Checked, Entry, EntryText, Over, Registration, joined};
+use super::super::text::messages;
+use super::{Callable, Checked, Entry, EntryText, Over, Registration};
 
 /// Check and normalise registration `r` over `over`.
 pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Error> {
@@ -211,7 +212,7 @@ fn imported(compiled: &Compiled, f: &QName, id: FnId) -> Result<Entry, Error> {
     let text = format!("{qualified}({})", names.join(", "));
     let items = parse_adhoc(&text, Options::default())
         .ok()
-        .map_err(|ds| failed(joined(ds.iter().map(|d| d.message.as_str()))))?;
+        .map_err(|ds| failed(messages(&ds)))?;
     let types: BTreeMap<String, Ty> = names
         .iter()
         .cloned()

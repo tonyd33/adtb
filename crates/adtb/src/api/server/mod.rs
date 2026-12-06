@@ -462,9 +462,8 @@ fn diagnosed(diags: &[Diag]) -> String {
 }
 
 fn revoke_statement(text: &str) -> Result<Revoke, Error> {
-    let mut items = Prepared::parsed(text)?.into_items().0.into_iter();
-    match (items.next(), items.next()) {
-        (Some(AdhocItem::Revoke(r)), None) => Ok(r),
+    match Prepared::parsed(text)?.items() {
+        [AdhocItem::Revoke(r)] => Ok(r.clone()),
         _ => Err(Error::invalid(format!("`{text}` is not one revoke"))),
     }
 }

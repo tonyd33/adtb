@@ -1,9 +1,10 @@
--- schema_refusals: a `SchemaRefused` value built outside the function `schema_refused` that
--- gates it and outside a module named `tests`: a struct expression of the variant by any path, a
--- `use .. as` rename of it, and the variant before a brace in a macro call's arguments or a
--- `macro_rules!` body, unless `..` follows it before the first closing brace, as a pattern that
--- only tests the variant writes it. Not seen: a variant a macro builds from tokens that do not
--- spell its name. A pattern in a macro that names every field without `..` counts as a build.
+-- schema_refusals: a `SchemaRefused` value built outside the function `schema_refused` of
+-- crates/adtb/src/api/error.rs that gates it and outside a module named `tests`: a struct
+-- expression of the variant by any path, a `use .. as` rename of it, and the variant before a
+-- brace in a macro call's arguments or a `macro_rules!` body, unless `..` follows it before the
+-- first closing brace, as a pattern that only tests the variant writes it. Not seen: a variant a
+-- macro builds from tokens that do not spell its name. A pattern in a macro that names every field
+-- without `..` counts as a build.
 
 builds = do {
   e <- descendants_of_kind :struct_expression;
@@ -32,7 +33,12 @@ macro_bodies = do {
   return d;
 };
 
-exempt n = has (ancestors | keep (is_kind :function_item) | #name | keep (\f -> text f == "schema_refused")) n
+in_gate_file n = case filename n of {
+  Just f -> f ~ r"(^|/)crates/adtb/src/api/error\.rs$";
+  Nothing -> False;
+};
+
+exempt n = (in_gate_file n `and` has (ancestors | keep (is_kind :function_item) | #name | keep (\f -> text f == "schema_refused")) n)
   `or` has (ancestors | keep (is_kind :mod_item) | #name | keep (\m -> text m == "tests")) n;
 
 main = builds `alt` renames `alt` macro_args `alt` macro_bodies | keep (\n -> not (exempt n)) | arr range;

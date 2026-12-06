@@ -138,9 +138,9 @@ impl<R: Runtime> RoleSession<R> {
                     caller.clone(),
                 )?;
                 let p = e.admit_text(Ok(p)).map_err(TextError::Other)?;
-                Ok((p, parsed.into_items()))
+                Ok((p, parsed))
             });
-        let (p, (items, _spend)) = match checked {
+        let (p, parsed) = match checked {
             Ok(checked) => checked,
             Err(TextError::Checker(_)) if hides => return Err(refused()),
             Err(TextError::Checker(err)) => {
@@ -155,7 +155,7 @@ impl<R: Runtime> RoleSession<R> {
         let readmission = (self.name != OWNER_ROLE).then(|| Readmission::Text {
             session: self.clone(),
             text: hash,
-            items,
+            items: parsed.items().to_vec(),
             params: names,
             args,
             assertion,

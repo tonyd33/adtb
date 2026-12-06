@@ -169,10 +169,10 @@ fn mapped(schema: &Schema, def: &FunctionDef) -> bool {
 /// `version`, or is longer than its bound, so that the migration's own refusal answers it.
 fn redefined(pending: &[&str], name: &str, version: &str) -> bool {
     pending.iter().any(|text| {
-        let Ok((parsed, _)) = parse_new(text, std::iter::empty(), parse_migration) else {
+        let Ok(new) = parse_new(text, std::iter::empty(), parse_migration) else {
             return true;
         };
-        let Some(file) = parsed.ok().ok() else {
+        let Ok(file) = new.parsed() else {
             return false;
         };
         file.operators.iter().any(|op| match &op.kind {

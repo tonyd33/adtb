@@ -61,13 +61,11 @@ pub(super) fn migrate<'p, R: Runtime>(
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
         let decls = catalog.source().decls.iter().map(|d| d.text.as_str());
-        let _spend =
-            match replay {
-                Some(_) => None,
-                None => Some(parse_new(text, decls, parse_migration).map_err(|why| {
-                    refused(Error::schema_refused(String::new(), vec![("", why)]))
-                })?),
-            };
+        let _spend = replay
+            .is_none()
+            .then(|| parse_new(text, decls, parse_migration))
+            .transpose()
+            .map_err(|why| refused(Error::schema_refused(String::new(), vec![("", why)])))?;
         registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
         let applied = if let Some(held) = replay {
             catalog.replay_holding((pager, txns), text, held).map(drop)

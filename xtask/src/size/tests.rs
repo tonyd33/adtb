@@ -81,7 +81,7 @@ impl Drop for Scratch {
 
 /// Returns a function of `n` call statements, eleven to a line: `3n + 4` tokens.
 fn calls(n: usize) -> String {
-    let mut text = String::from("fn f() {\n");
+    let mut text = "fn f() {\n".to_owned();
     for line in vec!["g();"; n].chunks(11) {
         text.push_str(&line.join(" "));
         text.push('\n');
