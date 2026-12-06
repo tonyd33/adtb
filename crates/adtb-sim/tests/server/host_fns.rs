@@ -223,6 +223,30 @@ fn a_host_function_supplied_at_another_determinism_fails_open() {
     });
 }
 
+/// Contract: a logged migration longer than the text byte bound is refused with `SchemaRefused`
+/// naming the bound, though it redefines a host function the open supplies at its new version.
+#[test]
+fn a_redefinition_past_the_text_byte_bound_is_refused_as_the_migration() {
+    let mut sim = Sim::new(8, Config::default());
+    run(&mut sim, |rt| drop(opened(&rt, &[NOTES], deterministic())));
+    let long = format!("{REDEFINE}-- {}\n", "x".repeat(adtb::testing::TEXT_BYTES));
+    run(&mut sim, |rt| {
+        let got = open::open(
+            &rt,
+            open::FILE,
+            &Log::new([NOTES, long.as_str()]),
+            &with(slugify("2.0", Determinism::Deterministic, &Arc::default())),
+        )
+        .map(drop);
+        let bound = adtb::testing::TEXT_BYTES;
+        let detail = format!("the text is longer than this build's {bound} bytes");
+        let want = format!(
+            "Err(MigrationRefused {{ version: 2, reason: Rejected {{ reason: SchemaRefused {{ operator: \"\", detail: {detail:?} }} }} }})"
+        );
+        assert_eq!(want, format!("{got:?}"));
+    });
+}
+
 #[test]
 fn a_shipped_redefinition_lets_open_bind_the_new_version() {
     let mut sim = Sim::new(7, Config::default());

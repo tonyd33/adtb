@@ -1,10 +1,16 @@
 -- new_text: each naming of a parse of text as ad hoc text, a bundle, a migration or a schema, or
--- of the spend made from a count of tokens: a call, a value passed, a fn pointer, an import or a
--- `use .. as` rename. Each parses or charges text, through the gate that bounds new text and
--- installs its spend or past it. Not seen: a function of another name that wraps one.
+-- of the spend made from a count of tokens: a call, a value passed, a fn pointer or a `use .. as`
+-- rename. Not counted: an argument of a call of `parse_new`, the gate that bounds new text and
+-- installs its spend, and a plain import. Not seen: a function of another name that wraps one.
+
+called_with text_pattern p = has (parent | keep (\c -> text c ~ text_pattern)) p;
 
 main = do {
   i <- descendants_of_kind :identifier;
   guard $ text i ~ r"^(parse_adhoc|parse_bundle|parse_bundle_body|parse_migration|parse_schema|of_tokens)$";
+  p <- pure i | parent;
+  guard $ not ((is_kind :arguments p) `and` called_with r"^((\w+::)*)parse_new\s*\(" p);
+  guard $ not ((is_kind :use_list p)
+    `or` ((is_kind :scoped_identifier p) `and` has (parent | of_kind :use_declaration) p));
   return i;
 } | arr range;

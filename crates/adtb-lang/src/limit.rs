@@ -168,7 +168,7 @@ impl Drop for Spend {
 }
 
 /// Run `f` against the whole allowance of the text this thread compiles, charging the text
-/// nothing for it.
+/// nothing for it. A refusal `f` meets reaches the text only through what `f` returns.
 pub fn afresh<T>(f: impl FnOnce() -> T) -> T {
     let _outer = Spend::installing(LEFT.get().map(|(_, whole)| (Ok(whole), whole)));
     f()
@@ -180,7 +180,8 @@ pub fn tokens(text: &str) -> usize {
 }
 
 /// Charge `n` to the text this thread compiles in `pass`. Fails when less is left, naming the
-/// first pass that found too little; every later charge of the text fails naming that pass.
+/// first pass that found too little; every later charge under the same spend fails naming that
+/// pass, until [`afresh`] returns, which restores what was left before it.
 pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
     match LEFT.get() {
         Some((Ok(left), whole)) if left >= n => {

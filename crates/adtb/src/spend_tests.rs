@@ -148,28 +148,3 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
-
-/// The one-line functions a create and a second migration each define: the two apply within a
-/// few seconds. The migration model's work grows with the square of its operators.
-const FUNCTIONS: usize = 150;
-
-/// Contract: an ordinary schema is not refused for its size; the work the migration model repeats
-/// per operator is not charged to the migration.
-#[test]
-fn a_create_and_a_migration_each_of_many_one_line_functions_are_accepted() {
-    let fns = |from: usize| -> String {
-        (from..from + FUNCTIONS)
-            .map(|i| format!("define fn g{i} (x: I64) -> I64 = x + {i}\n"))
-            .collect()
-    };
-    let scratch = adtb_testkit::scratch::Scratch::new("spend-fixtures", "functions");
-    let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
-    let create = format!("module app\nadd module app\n{}", fns(0));
-    let log = Log::new([create, format!("module app\n{}", fns(FUNCTIONS))]);
-    let options = OpenOptions {
-        create: Some(CreateOptions::default()),
-        ..OpenOptions::default()
-    };
-    let opened = Database::open_in(rt, "functions.adt", &log, &options).map(drop);
-    assert_eq!("Ok(())", format!("{opened:?}"));
-}

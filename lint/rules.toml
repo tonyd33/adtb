@@ -623,4 +623,4 @@ exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "*
 [rule.rows.new_text]
 kind = "ratchet"
 why = "New text parsed or charged away from its gate escapes the bound on its bytes and compiles with no spend."
-fix = "Parse new text with `text::parse_new`, which refuses it past its bytes and returns its spend; parse stored text in a function named for it. Each naming counts, a use through the gate included; a wrapper of another name does not count as a fix."
+fix = "Parse new text with `text::parse_new`, which refuses it past its bytes and returns its spend; parse stored text in a function named for it. An argument of `parse_new` and a plain import do not count; a rename, a fn pointer or a wrapper of another name does not count as a fix."

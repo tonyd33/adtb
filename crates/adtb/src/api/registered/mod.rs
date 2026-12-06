@@ -642,7 +642,12 @@ pub(super) fn registration(
             });
         }
         let served = translations(&c, &pin.source, over.compiled, over.source)
-            .map_err(|e| e.map_or_else(|b| Error::internal(*b), |s| Error::invalid(s.to_string())))?
+            .map_err(|e| {
+                e.map_or_else(
+                    |b| Error::internal(*b),
+                    |(query, s)| Error::invalid(format!("query `{query}`: {s}")),
+                )
+            })?
             .map_err(|(query, u)| untranslatable(stored, h, now, s, &c.name, &query, &u))?;
         for (e, s) in c.entries.iter_mut().zip(served) {
             e.served = Some(s);
@@ -903,7 +908,7 @@ pub(super) fn recheck(
     let Ok(file) = parse_migration(text, Options::default()).ok() else {
         return Ok(());
     };
-    // The catalog charges the migration for modelling and checking it when it applies.
+    // Modelling and checking the migration again here charges it nothing.
     let migrated = adtb_lang::limit::afresh(|| {
         let next = catalog.source().migrate(&file, text)?;
         let compiled = next.check();
@@ -941,7 +946,7 @@ pub(super) fn recheck(
         let served = translated.map_err(|e| {
             e.map_or_else(
                 |b| Error::internal(*b),
-                |s| Error::schema_refused(String::new(), vec![("", s.to_string())]),
+                |(_, s)| Error::schema_refused(String::new(), vec![("", s.to_string())]),
             )
         })?;
         let served = match served {
@@ -993,16 +998,20 @@ pub(super) fn recheck(
 /// The translation of each callable, or the name of the first that has none and why.
 type Translated = Result<Vec<Served>, (String, Untranslatable)>;
 
-/// Why a translation could not be made: the text spent past its allowance, or the translation or
-/// a stored body breaks an invariant of the kernel.
-type Unserved = Result<Spent, Box<Broken>>;
+/// Why a translation could not be made: the text spent past its allowance translating the named
+/// callable, or the translation or a stored body breaks an invariant of the kernel.
+type Unserved = Result<(String, Spent), Box<Broken>>;
 
-/// Returns why `r` leaves a callable with no translation, or fail with why no translation could
-/// be made, `broken` naming a body that breaks an invariant of the kernel.
-fn unserved(r: Refused, broken: fn(norm::Error) -> Broken) -> Result<Untranslatable, Unserved> {
+/// Returns why `r` leaves callable `name` with no translation, or fail with why no translation
+/// could be made, `broken` naming a body that breaks an invariant of the kernel.
+fn unserved(
+    r: Refused,
+    name: &str,
+    broken: fn(norm::Error) -> Broken,
+) -> Result<Untranslatable, Unserved> {
     match r {
         Refused::Untranslatable(u) => Ok(u),
-        Refused::Spent(s) => Err(Ok(s)),
+        Refused::Spent(s) => Err(Ok((name.to_owned(), s))),
         Refused::Broken(n) => Err(Err(Box::new(broken(n)))),
         Refused::Model(why) => Err(Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))))),
     }
@@ -1024,7 +1033,7 @@ fn translations(
     let p = match Pinned::new(c.schema(), pin, now, now_source, hides) {
         Ok(p) => p,
         Err(r) => {
-            let u = unserved(r, Broken::TranslationNotNormal)?;
+            let u = unserved(r, &first.name, Broken::TranslationNotNormal)?;
             return Ok(Err((first.name.clone(), u)));
         }
     };
@@ -1039,12 +1048,15 @@ fn translations(
         .map_err(Refused::from);
         let q = match q {
             Ok(q) => q,
-            Err(r) => return Ok(Err((e.name.clone(), unserved(r, Broken::CallNotNormal)?))),
+            Err(r) => {
+                let u = unserved(r, &e.name, Broken::CallNotNormal)?;
+                return Ok(Err((e.name.clone(), u)));
+            }
         };
         let ((terms, params, body), reads) = match p.query(&q, &e.reads) {
             Ok((q, reads)) => (q.into_parts(), reads),
             Err(r) => {
-                let u = unserved(r, Broken::TranslationNotNormal)?;
+                let u = unserved(r, &e.name, Broken::TranslationNotNormal)?;
                 return Ok(Err((e.name.clone(), u)));
             }
         };

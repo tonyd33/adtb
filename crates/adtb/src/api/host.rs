@@ -166,11 +166,13 @@ fn mapped(schema: &Schema, def: &FunctionDef) -> bool {
 }
 
 /// Returns whether a migration of `pending` redefines a function with host body `name` at
-/// `version`; not one longer than its bound, which its open refuses.
+/// `version`, or is longer than its bound, so that the migration's own refusal answers it.
 fn redefined(pending: &[&str], name: &str, version: &str) -> bool {
     pending.iter().any(|text| {
-        let parsed = parse_new(text, std::iter::empty(), parse_migration);
-        let Some(file) = parsed.ok().and_then(|(p, _)| p.ok().ok()) else {
+        let Ok((parsed, _)) = parse_new(text, std::iter::empty(), parse_migration) else {
+            return true;
+        };
+        let Some(file) = parsed.ok().ok() else {
             return false;
         };
         file.operators.iter().any(|op| match &op.kind {

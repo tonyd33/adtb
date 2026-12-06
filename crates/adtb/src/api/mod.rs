@@ -115,9 +115,8 @@ const DEFAULT_POOL_FRAMES: usize = 1024;
 const DEFAULT_WORKERS: usize = 8;
 const DEFAULT_QUERY_MEMORY: usize = 256 << 20;
 const STATEMENT_GRANT: usize = 64 << 20;
-/// The most bytes of one new text, refused before it is parsed. Its parse and the spend its
-/// tokens are allowed grow with its bytes; a 1024th of the default query memory keeps both within
-/// a small share of what one statement may hold.
+/// The most bytes of one new text, a 1024th of the default query memory, refused before it is
+/// parsed.
 pub(crate) const TEXT_BYTES: usize = DEFAULT_QUERY_MEMORY >> 10;
 /// The submission entries of the io_uring an open tries first.
 #[cfg(target_os = "linux")]

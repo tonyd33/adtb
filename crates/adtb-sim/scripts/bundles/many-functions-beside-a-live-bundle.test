@@ -1,5 +1,5 @@
-# A migration of many one-line functions applies beside a live bundle: rechecking the bundle
-# against it charges the migration nothing for modelling and checking it again.
+# A migration of 240 one-line functions applies beside a live bundle, which is checked again
+# against it.
 seed 17
 use auth
 bundle web-1.0 pins 1 edition "2026-10" use names
