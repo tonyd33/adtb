@@ -1,20 +1,32 @@
+//! Contract: the spend of a new text bounds the work of compiling a chain of shared calls, nested
+//! reads under them included, through its plan, code and incremental checks. Each witness, at
+//! every length, is compiled within a stated multiple of its allowance in allocations, or refused
+//! naming the pass that ran out; each compiles at least once, then reaches its refusal.
+
 use std::collections::BTreeMap;
 
 use adtb_exec::exec;
 use adtb_lang::capability::RootKind;
-use adtb_lang::check::check_adhoc;
+use adtb_lang::check::{check_adhoc, check_schema};
+use adtb_lang::limit::{self, BASE_SPEND, Spend};
 use adtb_lang::norm;
-use adtb_lang::parse::{Options, parse_adhoc};
+use adtb_lang::parse::{Options, parse_adhoc, parse_schema};
 use adtb_lang::permission;
+use adtb_lang::schema::build;
+use adtb_lang::span::FileId;
 use adtb_testkit::profile::every_case;
 
-use crate::plan::{self, fixture::Fixture};
+use crate::plan::{self, fixture};
+use crate::spend_tests::ALLOCATIONS_PER_SPEND;
+use crate::write::Unadmitted;
 
 const RAWS: &str = "type Raw = { id: Key raws, n: I64 }
 relation raws : Raw key id generate sequence
   index (n)
 type Cnt = { n: I64 }
 relation cnts : Cnt key n
+type Side = Low | High
+fn side (x: I64) -> Side = if x < 0 then Low else High
 ";
 
 /// A chain of functions, each link calling the one before twice, so each link doubles the size of
@@ -26,6 +38,7 @@ enum Chain {
     Union,
     Map,
     Read,
+    Arms,
 }
 
 impl Chain {
@@ -56,6 +69,11 @@ impl Chain {
                 "(x: I64) -> Set Cnt = from c in cnts where c.n == x select c",
                 "(x: I64) -> Set Cnt = {p}(x) union {p}(x)",
             ),
+            Chain::Arms => (
+                "a",
+                "(x: I64) -> Set I64 = from c in cnts where c.n == x select c.n",
+                "(x: I64) -> Set I64 = match side(x) | Low -> {p}(x) | High -> {p}(x)",
+            ),
         };
         let mut out = format!("{RAWS}fn {name}0 {first}\n");
         for i in 0..links {
@@ -68,142 +86,183 @@ impl Chain {
     }
 }
 
-/// A text over a chain of `links` links, ad hoc or a constraint.
+/// A text over a chain of `{n}` links, ad hoc or a constraint.
 #[derive(Clone, Copy, Debug)]
 enum Witness {
     Adhoc(Chain, &'static str),
     Constraint(Chain, &'static str),
 }
 
-const WITNESSES: [Witness; 7] = [
-    Witness::Adhoc(Chain::Sum, "from r in raws select d{n}(r.n)"),
-    Witness::Adhoc(Chain::Branch, "from r in raws, y in u{n}(r.n) select y"),
-    Witness::Adhoc(
-        Chain::Branch,
-        "from r in raws select count(y for y in u{n}(r.n))",
+const NORMALISING: &str = "the text spends past this build's limits normalising it";
+const ANALYSING: &str = "the text spends past this build's limits analysing what it writes";
+const DELTAS: &str =
+    "the text spends past this build's limits building the incremental checks of its constraints";
+
+/// Each witness and its refusal.
+const WITNESSES: [(Witness, &str); 8] = [
+    (
+        Witness::Adhoc(Chain::Sum, "from r in raws select d{n}(r.n)"),
+        NORMALISING,
     ),
-    Witness::Adhoc(Chain::Union, "from r in raws, y in s{n}(r.n) select y"),
-    Witness::Adhoc(
-        Chain::Map,
-        "fix r = [1] union g{n}(r) in count(x for x in r)",
+    (
+        Witness::Adhoc(Chain::Branch, "from r in raws, y in u{n}(r.n) select y"),
+        NORMALISING,
     ),
-    Witness::Constraint(Chain::Read, "from r in raws, k in h{n}(r.n) select r"),
-    Witness::Constraint(
-        Chain::Branch,
-        "from r in raws, y in u{n}(r.n) where y < 0 select r",
+    (
+        Witness::Adhoc(
+            Chain::Branch,
+            "from r in raws select count(y for y in u{n}(r.n))",
+        ),
+        ANALYSING,
+    ),
+    (
+        Witness::Adhoc(Chain::Union, "from r in raws, y in s{n}(r.n) select y"),
+        NORMALISING,
+    ),
+    (
+        Witness::Adhoc(
+            Chain::Map,
+            "fix r = [1] union g{n}(r) in count(x for x in r)",
+        ),
+        ANALYSING,
+    ),
+    (
+        Witness::Constraint(Chain::Read, "from r in raws, k in h{n}(r.n) select r"),
+        DELTAS,
+    ),
+    (
+        Witness::Constraint(
+            Chain::Branch,
+            "from r in raws, y in u{n}(r.n) where y < 0 select r",
+        ),
+        DELTAS,
+    ),
+    (
+        Witness::Constraint(
+            Chain::Arms,
+            "from r in raws, y in a{n}(r.n) where y < 0 select r",
+        ),
+        DELTAS,
     ),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Pass {
-    Check,
-    Normalise,
-    Permission,
-    Plan,
-    Code,
-    Delta,
-}
-
-/// Returns what `f` returns and the allocations it made.
-fn work<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = adtb_heap_cap::allocations();
-    let out = f();
-    (out, adtb_heap_cap::allocations() - before)
-}
-
 impl Witness {
-    /// Returns the work of each pass over the text of `links` links.
-    fn passes(self, links: usize) -> BTreeMap<Pass, usize> {
-        let mut out = BTreeMap::new();
+    /// Returns the allowance of the text of `links` links, the allocations compiling it under
+    /// that allowance made, and its refusal, if any.
+    fn compile(self, links: usize) -> (usize, usize, Option<String>) {
         match self {
             Witness::Adhoc(chain, text) => {
-                let f = Fixture::new(&chain.decls(links));
+                let f = fixture::Fixture::new(&chain.decls(links));
                 let text = text.replace("{n}", &links.to_string());
-                let items = parse_adhoc(&text, Options::default())
-                    .ok()
-                    .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
-                let (adhoc, w) = work(|| check_adhoc(f.compiled(), &items, &BTreeMap::new()));
-                out.insert(Pass::Check, w);
-                let adhoc = adhoc.unwrap_or_else(|ds| panic!("`{text}` does not check: {ds:?}"));
-                let (normal, w) = work(|| norm::adhoc(f.compiled(), &adhoc));
-                out.insert(Pass::Normalise, w);
-                let normal =
-                    normal.unwrap_or_else(|e| panic!("`{text}` has no normal form: {e:?}"));
-                let [root] = normal.items() else {
-                    panic!("`{text}` is one item")
-                };
-                let (required, w) = work(|| {
-                    let read = adtb_lang::reads::of(f.compiled(), adhoc.sources()[0])
-                        .expect("its read set is within its limit");
-                    permission::needs(
-                        f.schema(),
-                        &f.normal,
-                        normal.terms(),
-                        [*root],
-                        &[],
-                        [permission::reads(f.schema(), &read)],
-                    )
-                });
-                out.insert(Pass::Permission, w);
-                required.unwrap_or_else(|e| panic!("`{text}` has no requirements: {e:?}"));
-                let (planned, w) = work(|| {
-                    plan::plan(
-                        f.schema(),
-                        &f.normal,
-                        &f.catalog,
-                        normal.valid(),
-                        *root,
-                        RootKind::Adhoc,
-                        plan::Options::default(),
-                    )
-                });
-                out.insert(Pass::Plan, w);
-                let planned = planned.unwrap_or_else(|e| panic!("`{text}` has no plan: {e:?}"));
-                let (code, w) = work(|| exec::compile(f.schema(), &f.catalog, &planned, None));
-                out.insert(Pass::Code, w);
-                code.unwrap_or_else(|e| panic!("`{text}` does not compile: {e:?}"));
+                spent(&text, || adhoc(&f, &text))
             }
             Witness::Constraint(chain, text) => {
-                let text = text.replace("{n}", &links.to_string());
-                let f = Fixture::new(&format!("{}constraint c = {text}\n", chain.decls(links)));
-                let (refused, w) =
-                    work(|| crate::write::refusals(f.schema(), &f.normal, &f.catalog));
-                out.insert(Pass::Delta, w);
-                refused.unwrap_or_else(|e| panic!("`{text}` breaks the checker: {e:?}"));
+                let text = format!(
+                    "module app\n{}constraint c = {}\n",
+                    chain.decls(links),
+                    text.replace("{n}", &links.to_string())
+                );
+                spent(&text, || constraint(&text))
             }
         }
-        out
     }
 }
 
-/// The most links of a witness the search measures by default; the profile `deep` measures twice
-/// as many.
-const LINKS: usize = 6;
+/// Returns the allowance of `text`, the allocations `f` makes under it and what `f` returns.
+fn spent(text: &str, f: impl FnOnce() -> Option<String>) -> (usize, usize, Option<String>) {
+    let tokens = limit::tokens(text);
+    let _spend = Spend::of_tokens(tokens);
+    let before = adtb_heap_cap::allocations();
+    let refused = f();
+    let allocations = adtb_heap_cap::allocations() - before;
+    (limit::allowance(tokens), allocations, refused)
+}
+
+/// Returns the refusal of compiling ad hoc `text` over `f` through every pass the engine runs on
+/// it, if any.
+fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
+    let items = parse_adhoc(text, Options::default())
+        .ok()
+        .expect("it parses");
+    let adhoc = match check_adhoc(f.compiled(), &items, &BTreeMap::new()) {
+        Ok(a) => a,
+        Err(ds) => return Some(ds[0].message.clone()),
+    };
+    let normal = match norm::adhoc(f.compiled(), &adhoc) {
+        Ok(n) => n,
+        Err(e) => return Some(e.to_string()),
+    };
+    let [root] = normal.items() else {
+        panic!("{text} is one item")
+    };
+    let read = match adtb_lang::reads::of(f.compiled(), adhoc.sources()[0]) {
+        Ok(r) => r,
+        Err(s) => return Some(s.to_string()),
+    };
+    let reads = [permission::reads(f.schema(), &read)];
+    match permission::needs(f.schema(), &f.normal, normal.terms(), [*root], &[], reads) {
+        Ok(_) => {}
+        Err(permission::Error::TooLarge(Some(s))) => return Some(s.to_string()),
+        Err(e) => panic!("{e:?}"),
+    }
+    let planned = plan::plan(
+        f.schema(),
+        &f.normal,
+        &f.catalog,
+        normal.valid(),
+        *root,
+        RootKind::Adhoc,
+        plan::Options::default(),
+    )
+    .expect("it plans");
+    exec::compile(f.schema(), &f.catalog, &planned, None).expect("it compiles");
+    None
+}
+
+/// Returns the refusal of admitting schema `text` and the incremental checks of its constraint,
+/// if any.
+fn constraint(text: &str) -> Option<String> {
+    let file = parse_schema(text, Options::default())
+        .ok()
+        .expect("it parses");
+    let schema = build(&[(FileId(0), file)]).expect("it builds");
+    let compiled = match check_schema(schema) {
+        Ok(c) => c,
+        Err(ds) => return Some(ds[0].diag.message.clone()),
+    };
+    let normal = match norm::program(&compiled) {
+        Ok(n) => n,
+        Err(e) => return Some(e.to_string()),
+    };
+    let catalog = fixture::catalog(compiled.schema());
+    match crate::write::refusals(compiled.committed(), &normal, &catalog) {
+        Ok(why) if why.is_empty() => None,
+        Ok(why) => panic!("the witness is not admitted: {why:?}"),
+        Err(Unadmitted::Spent(s)) => Some(s.to_string()),
+        Err(e) => panic!("the witness breaks the checker: {e:?}"),
+    }
+}
+
+/// The most links the search tries of a witness, by which it must have been refused.
+const MOST_LINKS: usize = 24;
 
 #[test]
-fn a_pass_over_a_chain_of_shared_calls_at_most_doubles_its_work_per_link() {
-    let mut failed = Vec::new();
-    for witness in WITNESSES {
-        let most = if every_case() { 2 * LINKS } else { LINKS };
-        let mut before = witness.passes(1);
-        for links in 2..=most {
-            let now = witness.passes(links);
-            assert_eq!(
-                before.keys().collect::<Vec<_>>(),
-                now.keys().collect::<Vec<_>>(),
-                "{witness:?}"
+fn every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_the_pass() {
+    let _base = (!every_case()).then(|| BASE_SPEND.hold(1 << 14));
+    for (witness, refusal) in WITNESSES {
+        let mut refused = None;
+        for links in 1..=MOST_LINKS {
+            let (allowance, allocations, got) = witness.compile(links);
+            assert!(
+                allocations <= ALLOCATIONS_PER_SPEND * allowance,
+                "{witness:?} at {links} links: {allocations} allocations for {allowance}"
             );
-            for (pass, w) in &now {
-                if *w > 2 * before[pass] {
-                    failed.push(format!(
-                        "{witness:?} {pass:?}: {} at {} links, {w} at {links}",
-                        before[pass],
-                        links - 1
-                    ));
-                }
+            if got.is_some() {
+                assert!(links > 1, "{witness:?} compiles at no length");
+                refused = got;
+                break;
             }
-            before = now;
         }
+        assert_eq!(refused.as_deref(), Some(refusal), "{witness:?}");
     }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

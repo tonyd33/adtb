@@ -238,6 +238,7 @@ impl Catalog {
         let catalog = planned(schema, specs.values(), &heaps);
         let why = crate::write::refusals(schema, &normal, &catalog).map_err(|e| match e {
             Unadmitted::Broken(b) => Error::from(Broken::Admission(b)),
+            Unadmitted::Spent(s) => Error::Refused(vec![s.to_string()]),
             Unadmitted::Exec(c, e) => classify(&format!("constraint {c}"), e, |b| {
                 Broken::Admission(crate::write::Broken::Compile(b))
             }),

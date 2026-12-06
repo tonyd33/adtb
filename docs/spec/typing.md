@@ -16,7 +16,8 @@ that fails a rule of this part is refused before it runs. An ad hoc
 query is checked when it is submitted.
 
 Compiling a new text, which checks it, normalises it, analyses what it
-writes and judges what it reads, is bounded by a budget of this build
+writes, judges what it reads and builds the incremental checks of its
+constraints, is bounded by a budget of this build
 that grows with the number of tokens of the text; a migration's budget
 also grows with the tokens of the schema it changes, and covers checking
 again each live bundle against it. A text past it is

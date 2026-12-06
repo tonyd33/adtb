@@ -16,6 +16,7 @@ mod normal;
 
 #[cfg(feature = "testing")]
 pub use limit::MAX_RUN_HEIGHT;
+pub use limit::Written;
 use limit::{Budget, within_run_bound};
 pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
 

@@ -67,12 +67,12 @@ impl Drop for Held {
     }
 }
 
-/// The spend a text may take whatever its length: four times the most spent by any text of the
-/// conformance suite and the engine scripts.
+/// The spend a text may take whatever its length: about four times the most spent by any text of
+/// the conformance suite and the engine scripts.
 pub static BASE_SPEND: Limit = Limit::new(1 << 20);
 
-/// The spend each token of a text adds to [`BASE_SPEND`]: three times the most spent per token by
-/// any of those texts of over a thousand tokens.
+/// The spend each token of a text adds to [`BASE_SPEND`]: about seven times the most spent per
+/// token by any of those texts of over a thousand tokens.
 pub static SPEND_PER_TOKEN: Limit = Limit::new(64);
 
 /// Returns the spend a text of `tokens` tokens is allowed.
@@ -90,6 +90,7 @@ pub enum Pass {
     Normalise,
     Analysis,
     Reads,
+    Delta,
 }
 
 /// The pass a text spent past its allowance in.
@@ -103,6 +104,7 @@ impl std::fmt::Display for Spent {
             Pass::Normalise => "normalising it",
             Pass::Analysis => "analysing what it writes",
             Pass::Reads => "judging what it reads",
+            Pass::Delta => "building the incremental checks of its constraints",
         };
         write!(f, "the text spends past this build's limits {pass}")
     }
@@ -128,8 +130,8 @@ thread_local! {
     static LEFT: std::cell::Cell<Left> = const { std::cell::Cell::new(None) };
 }
 
-/// The spend left to the text this thread compiles. While one lives, check, normalise, the
-/// permission analysis and read sets on this thread charge it; with none, nothing is charged.
+/// The spend left to the text this thread compiles. While one lives, each [`Pass`] on this thread
+/// charges it; with none, nothing is charged.
 #[derive(Debug)]
 #[must_use = "the text is charged only while this lives"]
 pub struct Spend {

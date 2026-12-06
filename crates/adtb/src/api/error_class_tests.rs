@@ -587,6 +587,11 @@ fn call_broken_rows() -> Vec<Row> {
             "constraint or check app::c has a checked term",
         ),
         broken_row(
+            B::ChecksSpent,
+            c,
+            "the running schema's checks spend past no text",
+        ),
+        broken_row(
             B::Unadmitted {
                 len: 9000,
                 limit: 8000,
@@ -624,7 +629,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 83;
+const SLOTS: usize = 84;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -710,6 +715,7 @@ fn slot(e: &write::Error) -> usize {
             B::PastRange { .. } => 79,
             B::EntryTooLong { .. } => 65,
             B::NoDenial(_) => 66,
+            B::ChecksSpent => 83,
             B::Unadmitted { .. } => 67,
             B::UniqueUnnamed { .. } => 68,
             B::UnsortedBuild(_) => 69,

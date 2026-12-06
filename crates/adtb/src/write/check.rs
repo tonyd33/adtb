@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Terms, Tm, Var};
+use adtb_lang::limit::Spent;
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{DenialIdx, RelId, Ty, TypeId};
@@ -40,6 +41,7 @@ impl Denial {
 ///
 /// Errors:
 /// - [`Error::Refused`] when a constraint has no index-bounded incremental check.
+/// - [`Broken::ChecksSpent`] when building them spends past the allowance of a text.
 pub(super) fn denials(
     schema: &Committed,
     normal: &NormalProgram,
@@ -51,6 +53,7 @@ pub(super) fn denials(
             Error::Refused(why.into_iter().map(|r| (r.constraint, r.detail)).collect())
         }
         delta::Unadmitted::Internal(b) => b.into(),
+        delta::Unadmitted::Spent(_) => Broken::ChecksSpent.into(),
     })?;
     let mut out = Vec::new();
     for c in checks {
@@ -79,6 +82,8 @@ pub(super) fn denials(
 /// - [`Unadmitted::Broken`] with the guarantee of the checker that planning a check breaks.
 /// - [`Unadmitted::Exec`] with the constraint and the executor's failure to compile one of its
 ///   queries for another reason than a form it does not run.
+/// - [`Unadmitted::Spent`] when building the incremental checks spends past the allowance of the
+///   text this thread compiles.
 pub(crate) fn refusals(
     schema: &Committed,
     normal: &NormalProgram,
@@ -91,6 +96,7 @@ pub(crate) fn refusals(
             return Ok(why.into_iter().map(|r| (r.constraint, r.detail)).collect());
         }
         Err(delta::Unadmitted::Internal(b)) => return Err(Unadmitted::Broken(b)),
+        Err(delta::Unadmitted::Spent(s)) => return Err(Unadmitted::Spent(s)),
     };
     let mut out = Vec::new();
     for c in &checks {
@@ -143,6 +149,8 @@ pub(crate) enum Unadmitted {
     Broken(Broken),
     /// Compiling a query of this constraint fails in this class.
     Exec(String, exec::Error),
+    /// The text this thread compiles spent past its allowance.
+    Spent(Spent),
 }
 
 /// Returns the form the executor does not run that a program of `constraint` uses, or `None`

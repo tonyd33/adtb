@@ -28,7 +28,8 @@ pub(super) fn within_run_bound(
     terms: &Terms,
     roots: impl IntoIterator<Item = (Root, Tm)>,
 ) -> Result<(), Error> {
-    let shapes = RunBound::of(terms);
+    let mut shapes = Written::default();
+    shapes.extend(terms);
     for (root, t) in roots {
         let (size, height) = shapes.0[t.0 as usize];
         let cause = if height as usize > MAX_RUN_HEIGHT.get() {
@@ -44,21 +45,33 @@ pub(super) fn within_run_bound(
     Ok(())
 }
 
-/// The written out size and the height of each term of an arena.
-struct RunBound(Vec<(usize, u32)>);
+/// The written out size and the height of each term of an arena, up to the terms measured so far.
+#[derive(Debug, Default)]
+pub struct Written(Vec<(usize, u32)>);
 
-impl RunBound {
-    fn of(terms: &Terms) -> RunBound {
-        let mut shapes: Vec<(usize, u32)> = Vec::with_capacity(terms.len());
-        for at in 0..terms.len() {
+impl Written {
+    /// Measure each term added to `terms` since the last measure.
+    ///
+    /// Preconditions: `terms` holds each term measured before at the index it had then.
+    fn extend(&mut self, terms: &Terms) {
+        for at in self.0.len()..terms.len() {
             let kind = terms.kind(Tm(at as u32));
             let size = kind
                 .children()
                 .iter()
-                .fold(1usize, |n, c| n.saturating_add(shapes[c.0 as usize].0));
-            shapes.push((size, stack_height(kind, |c| shapes[c.0 as usize].1)));
+                .fold(1usize, |n, c| n.saturating_add(self.0[c.0 as usize].0));
+            let height = stack_height(kind, |c| self.0[c.0 as usize].1);
+            self.0.push((size, height));
         }
-        RunBound(shapes)
+    }
+
+    /// Charge `t` of `terms` written out with no term shared to the text this thread compiles in
+    /// `pass`.
+    ///
+    /// Preconditions: as [`Written::extend`].
+    pub fn charge(&mut self, pass: Pass, terms: &Terms, t: Tm) -> Result<(), limit::Spent> {
+        self.extend(terms);
+        limit::charge(pass, self.0[t.0 as usize].0)
     }
 }
 

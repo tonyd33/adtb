@@ -14,7 +14,7 @@ use adtb_sys::os::{Backend, OsRuntime};
 use crate::{CreateOptions, Database, Log, OpenOptions};
 
 /// The most allocations compiling a text makes per unit of its allowance, refused or not.
-const ALLOCATIONS_PER_SPEND: usize = 32;
+pub(crate) const ALLOCATIONS_PER_SPEND: usize = 32;
 
 /// The largest `n` the search tries of a witness the spend never refuses.
 const MOST: usize = 1 << 12;

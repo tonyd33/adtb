@@ -75,6 +75,7 @@ fn admission(src: &str) -> Vec<String> {
             .map(|r| format!("{}: {}", r.constraint, r.detail))
             .collect(),
         Err(super::Unadmitted::Internal(b)) => panic!("{src}: {b:?}"),
+        Err(super::Unadmitted::Spent(s)) => panic!("{src}: {s}"),
     }
 }
 

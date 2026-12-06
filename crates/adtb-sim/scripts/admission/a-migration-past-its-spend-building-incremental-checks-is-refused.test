@@ -1,0 +1,41 @@
+# A migration whose constraint's incremental checks, written out, spend past the migration's
+# allowance is refused naming that pass; the same chain two links shorter applies.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "", detail: "the text spends past this build's limits building the incremental checks of its constraints" } } }
+  module app
+  add module app
+  add type Raw = { id: Key raws, n: I64 }
+  add relation raws : Raw key id generate sequence
+    index (n)
+  add type Cnt = { n: I64 }
+  add relation cnts : Cnt key n
+  add type Side = Low | High
+  define fn side (x: I64) -> Side = if x < 0 then Low else High
+  define fn a0 (x: I64) -> Set I64 = from c in cnts where c.n == x select c.n
+  define fn a1 (x: I64) -> Set I64 = match side(x) | Low -> a0(x) | High -> a0(x)
+  define fn a2 (x: I64) -> Set I64 = match side(x) | Low -> a1(x) | High -> a1(x)
+  define fn a3 (x: I64) -> Set I64 = match side(x) | Low -> a2(x) | High -> a2(x)
+  define fn a4 (x: I64) -> Set I64 = match side(x) | Low -> a3(x) | High -> a3(x)
+  define fn a5 (x: I64) -> Set I64 = match side(x) | Low -> a4(x) | High -> a4(x)
+  define fn a6 (x: I64) -> Set I64 = match side(x) | Low -> a5(x) | High -> a5(x)
+  define fn a7 (x: I64) -> Set I64 = match side(x) | Low -> a6(x) | High -> a6(x)
+  define fn a8 (x: I64) -> Set I64 = match side(x) | Low -> a7(x) | High -> a7(x)
+  add constraint c = from r in raws, y in a8(r.n) where y < 0 select r
+
+migrate
+  module app
+  add module app
+  add type Raw = { id: Key raws, n: I64 }
+  add relation raws : Raw key id generate sequence
+    index (n)
+  add type Cnt = { n: I64 }
+  add relation cnts : Cnt key n
+  add type Side = Low | High
+  define fn side (x: I64) -> Side = if x < 0 then Low else High
+  define fn a0 (x: I64) -> Set I64 = from c in cnts where c.n == x select c.n
+  define fn a1 (x: I64) -> Set I64 = match side(x) | Low -> a0(x) | High -> a0(x)
+  define fn a2 (x: I64) -> Set I64 = match side(x) | Low -> a1(x) | High -> a1(x)
+  define fn a3 (x: I64) -> Set I64 = match side(x) | Low -> a2(x) | High -> a2(x)
+  define fn a4 (x: I64) -> Set I64 = match side(x) | Low -> a3(x) | High -> a3(x)
+  define fn a5 (x: I64) -> Set I64 = match side(x) | Low -> a4(x) | High -> a4(x)
+  define fn a6 (x: I64) -> Set I64 = match side(x) | Low -> a5(x) | High -> a5(x)
+  add constraint c = from r in raws, y in a6(r.n) where y < 0 select r

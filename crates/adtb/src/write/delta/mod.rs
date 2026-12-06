@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use adtb_lang::analysis::Totality;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Agg, Build, Kind, Prim, Terms, Tm, Transition, Var};
-use adtb_lang::norm::NormalProgram;
+use adtb_lang::limit::{Pass, Spent};
+use adtb_lang::norm::{NormalProgram, Written};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 
@@ -129,12 +130,15 @@ pub(super) enum Unadmitted {
     Refused(Vec<Refusal>),
     /// A guarantee of the checker does not hold.
     Internal(Broken),
+    /// Building the incremental checks spent past the allowance of the text this thread compiles.
+    Spent(Spent),
 }
 
 /// Why one constraint compiles to no incremental check.
 enum Outside {
     Refused(Vec<String>),
     Internal(Broken),
+    Spent(Spent),
 }
 
 /// A constraint the schema cannot admit: it has no index-bounded incremental check.
@@ -152,6 +156,8 @@ pub(super) struct Refusal {
 /// Errors:
 /// - A refusal per constraint and reason when some constraint has no such check.
 /// - The internal error when compiling one breaks a guarantee of the checker.
+/// - The spend refusal when its delta queries written out spend past the allowance of the text
+///   this thread compiles.
 pub(super) fn compile(
     schema: &Committed,
     normal: &NormalProgram,
@@ -211,6 +217,7 @@ pub(super) fn compile(
             .map(|(v, x, r, s)| (v, (x, r, s)))
             .collect(),
         inputs: BTreeMap::new(),
+        written: Written::default(),
     };
     let mut out = Vec::new();
     for (of, name, t, reads, whole) in found {
@@ -228,6 +235,7 @@ pub(super) fn compile(
                 detail,
             })),
             Err(Outside::Internal(b)) => return Err(Unadmitted::Internal(b)),
+            Err(Outside::Spent(s)) => return Err(Unadmitted::Spent(s)),
         }
     }
     if refused.is_empty() {
@@ -433,6 +441,8 @@ struct Compiler<'a> {
     transitions: HashMap<Var, (Transition, RelId, Option<CtorSet>)>,
     /// The set parameters of the constraint being compiled.
     inputs: BTreeMap<(RelId, CtorSet, Part), Var>,
+    /// The written out size of each term of `terms`, which each delta query charges.
+    written: Written,
 }
 
 impl Compiler<'_> {
@@ -585,6 +595,7 @@ impl Compiler<'_> {
         if whole {
             let (links, tail) = self.chain(q);
             let t = self.ordered(links, tail, self.ty(q));
+            self.charge(t)?;
             terms.push((t, None, "the change".to_string()));
         } else {
             for o in &occurrences {
@@ -596,6 +607,7 @@ impl Compiler<'_> {
                         self.nested_delta(q, o, row, within, &binders)
                     }
                 };
+                self.charge(t)?;
                 terms.push((t, Some(trigger), what));
             }
         }
@@ -649,6 +661,13 @@ impl Compiler<'_> {
         } else {
             Err(Outside::Refused(why))
         }
+    }
+
+    /// Charge delta query `t` written out to the text this thread compiles.
+    fn charge(&mut self, t: Tm) -> Result<(), Outside> {
+        self.written
+            .charge(Pass::Delta, self.terms, t)
+            .map_err(Outside::Spent)
     }
 
     /// Returns why `what` has no bounded check, for `e`; fails with an internal error as itself.

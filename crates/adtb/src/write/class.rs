@@ -135,6 +135,7 @@ impl Broken {
             | Broken::PastRange { .. }
             | Broken::EntryTooLong { .. }
             | Broken::NoDenial(_)
+            | Broken::ChecksSpent
             | Broken::Unadmitted { .. }
             | Broken::NoDirectory
             | Broken::Unencodable(_)
