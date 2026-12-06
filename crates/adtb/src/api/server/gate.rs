@@ -16,7 +16,7 @@ use super::super::bundle::bundle_name;
 use super::super::cause::past_limits;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::{Callee, Registered};
-use super::super::text::{Issuer, Prepared, TextError, declared};
+use super::super::text::{Issuer, Prepared, TextError, Tokens, declared};
 use super::super::{Entered, Error, OWNER_ROLE, RejectReason};
 use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
@@ -150,14 +150,15 @@ impl<R: Runtime> RoleSession<R> {
             Err(TextError::Other(err)) => return Err(failed(&args, err)),
         };
         if let Some(issuer) = &mut issuer {
-            issuer.holds = Some(authority.admit_prepared(self, e, &p, &caller, issuer, &args)?);
+            issuer.holds =
+                Some(authority.admit_prepared(self, e, &p, &caller, issuer, Some(&args))?);
         }
         let readmission = (self.name != OWNER_ROLE).then(|| Readmission::Text {
             session: self.clone(),
             text: hash,
             items: parsed.items().to_vec(),
+            tokens: parsed.tokens(),
             params: names,
-            args,
             assertion,
         });
         let call = RoleCall {
@@ -396,7 +397,8 @@ impl<R: Runtime> RoleAuthority<R> {
 
     /// Refuse text `p` of `session` unless the role now holds all it reads and writes, with
     /// `Denied` recorded in the audit, and name what it lacks only to a role that may read the
-    /// schema. Returns what the role holds.
+    /// schema. Refuse a text it cannot analyse, with its `Call` row recorded under `args` when
+    /// given. Returns what the role holds.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn admit_prepared(
         &self,
@@ -405,20 +407,24 @@ impl<R: Runtime> RoleAuthority<R> {
         p: &Prepared,
         caller: &Val,
         issuer: &Issuer,
-        args: &[u8; 32],
+        args: Option<&[u8; 32]>,
     ) -> Result<Holds, Error> {
         let holds = self.holds(session)?;
         let origin = CallOrigin::AdHoc(issuer.text);
+        let deny = |refusal: Error| match e.refusal() {
+            Some(quarantined) => quarantined,
+            None => e
+                .audit_denied(&session.name, caller, &origin, None)
+                .map_or_else(|audit| audit, |()| refusal),
+        };
         let lacking = holds.lacked_by(p, e.db.normal()).map_err(|err| {
             if !holds.schema && past_limits(&err) {
-                if let Some(quarantined) = e.refusal() {
-                    return quarantined;
-                }
-                return e
-                    .audit_denied(&session.name, caller, &origin, None)
-                    .map_or_else(|audit| audit, |()| refused_text(&session.name));
+                return deny(refused_text(&session.name));
             }
             let err = unanalysed(err);
+            let Some(args) = args else {
+                return err;
+            };
             e.audit_call(
                 &CallRow {
                     role: &session.name,
@@ -451,18 +457,14 @@ impl<R: Runtime> RoleAuthority<R> {
         else {
             return Ok(holds);
         };
-        if let Some(quarantined) = e.refusal() {
-            return Err(quarantined);
-        }
-        e.audit_denied(&session.name, caller, &origin, None)?;
-        Err(if holds.schema {
+        Err(deny(if holds.schema {
             denied(format!(
                 "role `{}` {} and lacks {}",
                 session.name, detail.0, detail.1
             ))
         } else {
             refused_text(&session.name)
-        })
+        }))
     }
     /// Returns the principal of a call of `callee` of `registered`, from one observation of the
     /// role and its grants. Refuse with one `Denied` detail, recorded in the audit, a stale
@@ -510,7 +512,7 @@ pub(super) enum Readmission<R: Runtime> {
         session: RoleSession<R>,
         text: [u8; 32],
         items: Vec<AdhocItem>,
-        args: [u8; 32],
+        tokens: Tokens,
         params: Vec<String>,
         assertion: Option<Val>,
     },
@@ -523,8 +525,9 @@ pub(super) enum Readmission<R: Runtime> {
 
 impl<R: Runtime> Readmission<R> {
     /// Refuse the call with `Denied`, recorded in the audit, unless the session's role may still
-    /// make it, and a registered call whose bundle has left its lifecycle. Returns what the role
-    /// of checked text `admitted` holds now.
+    /// make it, and a registered call whose bundle has left its lifecycle. Judge a text under its
+    /// own spend, refusing it past the spend as at its submit. Returns what the role of checked
+    /// text `admitted` holds now.
     pub(super) fn check(
         &self,
         e: &Entered<'_, R>,
@@ -535,8 +538,8 @@ impl<R: Runtime> Readmission<R> {
                 session,
                 text,
                 items,
+                tokens,
                 params,
-                args,
                 assertion,
             } => {
                 let authority = session.authority();
@@ -544,8 +547,9 @@ impl<R: Runtime> Readmission<R> {
                 let issuer = authority.admit_items(session, e, items, params, &caller, text)?;
                 issuer
                     .map(|issuer| {
+                        let _spend = tokens.spend();
                         let p = admitted.prepared();
-                        authority.admit_prepared(session, e, p, &caller, &issuer, args)
+                        authority.admit_prepared(session, e, p, &caller, &issuer, None)
                     })
                     .transpose()
             }

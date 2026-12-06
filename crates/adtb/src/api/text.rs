@@ -116,6 +116,7 @@ pub(super) enum TextError {
 pub(super) struct New<T> {
     parsed: Result<T, Vec<Diag>>,
     spend: Spend,
+    tokens: Tokens,
 }
 
 impl<T> New<T> {
@@ -140,23 +141,40 @@ pub(super) fn parse_new<'w, T>(
         ));
     }
     let parsed = parse(text, Options::default());
-    let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
+    let tokens = Tokens(parsed.tokens() + with.map(limit::tokens).sum::<usize>());
     Ok(New {
         parsed: parsed.ok(),
-        spend: Spend::of_tokens(tokens),
+        spend: tokens.spend(),
+        tokens,
     })
+}
+
+/// The tokens of new text, which its spend is allowed for.
+#[derive(Clone, Copy)]
+pub(super) struct Tokens(usize);
+
+impl Tokens {
+    /// Returns the spend of the text, charged by what this thread compiles until it drops.
+    pub(super) fn spend(self) -> Spend {
+        Spend::of_tokens(self.0)
+    }
 }
 
 /// Ad hoc text and the items parsed from it, and the spend of compiling it.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
+    tokens: Tokens,
     _spend: Spend,
 }
 
 impl Parsed<'_> {
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
+    }
+
+    pub(super) fn tokens(&self) -> Tokens {
+        self.tokens
     }
 }
 
@@ -188,12 +206,16 @@ impl Prepared {
 
     /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        let New { parsed, spend } =
-            parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
+        let New {
+            parsed,
+            spend,
+            tokens,
+        } = parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
         let items = parsed.map_err(|ds| Error::invalid(messages(&ds)))?;
         Ok(Parsed {
             text,
             items,
+            tokens,
             _spend: spend,
         })
     }

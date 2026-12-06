@@ -16,12 +16,15 @@ use adtb::{
     TxnCallOptions, TxnOptions, Value,
 };
 use adtb_lang::evolve::Source;
+use adtb_lang::limit::{BASE_SPEND, SPEND_PER_TOKEN};
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::{query, results, task};
 use adtb_simkit::open::options;
 use adtb_testkit::process::{once, run};
+
+use super::server_adhoc::{PASSES, answer_of, reads_schema};
 
 const SCHEMA: &str = "module example\nadd module example\nadd type Item = { id: Key items, value: I64 }\nadd relation items : Item key id\n";
 
@@ -411,8 +414,7 @@ fn a_read_grant_revoked_while_queued_stops_the_text_with_its_audit_row() {
         authority
             .grant(&owner, "grant read catalog::roles to dba")
             .expect("grant");
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "from r in catalog::roles select r.name");
+        let task = queued_text(&q, "dba", "from r in catalog::roles select r.name");
         authority
             .revoke(&owner, "revoke read catalog::roles from dba")
             .expect("revoke");
@@ -537,9 +539,11 @@ fn finish(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(), Error> {
     }
 }
 
-fn queued_text(q: &Queued, session: &RoleSession<SimRuntime>, text: &str) -> Task<SimRuntime> {
+fn queued_text(q: &Queued, role: &str, text: &str) -> Task<SimRuntime> {
     assert!(!q.gate.open.load(Ordering::Acquire), "the worker is held");
-    session
+    q.db.role_authority()
+        .session(role)
+        .expect("session")
         .submit_text(text, &[], TaskOptions::default())
         .expect("the text is admitted")
 }
@@ -554,15 +558,9 @@ fn a_revoke_while_queued_stops_the_task_with_denied_and_its_audit_row() {
     let mut sim = Sim::new(160, Config::default());
     run(&mut sim, |rt| {
         let q = held(&rt);
+        adhoc_and(&q.db, "dba", Capability::Maintain);
         let authority = q.db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "verify");
+        let task = queued_text(&q, "dba", "verify");
         authority
             .revoke_capability("dba", Capability::Maintain)
             .expect("revoke");
@@ -578,15 +576,9 @@ fn a_revoke_of_adhoc_while_queued_stops_the_task() {
     let mut sim = Sim::new(161, Config::default());
     run(&mut sim, |rt| {
         let q = held(&rt);
+        adhoc_and(&q.db, "dba", Capability::Maintain);
         let authority = q.db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "verify");
+        let task = queued_text(&q, "dba", "verify");
         authority
             .revoke_capability("dba", Capability::Adhoc)
             .expect("revoke");
@@ -601,15 +593,9 @@ fn a_role_dropped_while_queued_stops_the_task_with_its_audit_row() {
     let mut sim = Sim::new(162, Config::default());
     run(&mut sim, |rt| {
         let q = held(&rt);
+        adhoc_and(&q.db, "dba", Capability::Maintain);
         let authority = q.db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "verify");
+        let task = queued_text(&q, "dba", "verify");
         authority.drop_role("dba").expect("drop");
         release(&rt, &q);
         let detail = denied_detail(finish(&rt, &task));
@@ -623,18 +609,50 @@ fn a_grant_kept_while_queued_runs_the_task() {
     let mut sim = Sim::new(163, Config::default());
     run(&mut sim, |rt| {
         let q = held(&rt);
-        let authority = q.db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "verify");
+        adhoc_and(&q.db, "dba", Capability::Maintain);
+        let task = queued_text(&q, "dba", "verify");
         release(&rt, &q);
         finish(&rt, &task).expect("the grant still holds");
         assert_eq!(0, audit_denied(&q.db, "dba"));
+    });
+}
+
+/// Contract: a text rechecked past its spend as it leaves the queue is refused with the refusal
+/// and audit rows of the same text submitted past its spend by the same role, but Invalid naming
+/// the analysis to a role reading the schema.
+#[test]
+fn a_queued_text_past_its_spend_is_refused_with_its_submits_audit_rows() {
+    let mut sim = Sim::new(165, Config::default());
+    run(&mut sim, |rt| {
+        let q = held(&rt);
+        let _per_token = SPEND_PER_TOKEN.hold(0);
+        let roles = ["dba", "frozen"];
+        for role in roles {
+            adhoc_and(&q.db, role, Capability::Maintain);
+        }
+        reads_schema(&q.db, "frozen");
+        let text = "from n in [1, 2] select n";
+        let rows = || roles.map(|r| (audit_calls(&q.db, r), audit_denied(&q.db, r)));
+        let tasks = roles.map(|r| queued_text(&q, r, text));
+        let held = BASE_SPEND.hold(0);
+        let submitted = roles.map(|r| {
+            let session = q.db.role_authority().session(r).expect("session");
+            format!(
+                "{:?}",
+                session
+                    .submit_text(text, &[], TaskOptions::default())
+                    .map(drop)
+            )
+        });
+        drop(held);
+        let once = rows();
+        assert!(!once.contains(&(0, 0)), "{once:?}");
+        let held = BASE_SPEND.hold(0);
+        release(&rt, &q);
+        let rechecked = tasks.map(|t| format!("{:?}", finish(&rt, &t)));
+        drop(held);
+        assert_eq!(once.map(|(c, d)| (2 * c, 2 * d)), rows());
+        assert_eq!([submitted[0].clone(), answer_of(PASSES[3])], rechecked);
     });
 }
 
@@ -643,13 +661,8 @@ fn a_revoke_after_the_call_ran_does_not_reach_it() {
     let mut sim = Sim::new(164, Config::default());
     run(&mut sim, |rt| {
         let db = opened_secrets(&rt);
+        adhoc_and(&db, "dba", Capability::Maintain);
         let authority = db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
         let dba = authority.session("dba").expect("session");
         let task = dba
             .submit_text("verify", &[], TaskOptions::default())
@@ -778,15 +791,8 @@ fn a_cancelled_queued_text_records_a_failed_call() {
     let mut sim = Sim::new(174, Config::default());
     run(&mut sim, |rt| {
         let q = held(&rt);
-        let authority = q.db.role_authority();
-        authority.create_role("dba").expect("role");
-        for capability in [Capability::Adhoc, Capability::Maintain] {
-            authority
-                .grant_capability("dba", capability, false)
-                .expect("grant");
-        }
-        let dba = authority.session("dba").expect("session");
-        let task = queued_text(&q, &dba, "verify");
+        adhoc_and(&q.db, "dba", Capability::Maintain);
+        let task = queued_text(&q, "dba", "verify");
         task.cancel();
         release(&rt, &q);
         let got = format!("{:?}", finish(&rt, &task));

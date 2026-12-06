@@ -216,6 +216,16 @@ fn scenario<T>(seed: u64, body: impl FnOnce(SimRuntime, Database<SimRuntime>) ->
     })
 }
 
+/// Grant `role` a read of each catalog relation a role reads to read the schema.
+pub(crate) fn reads_schema(db: &Database<SimRuntime>, role: &str) {
+    let owner = session(db, "owner");
+    for relation in CATALOG_READS {
+        db.role_authority()
+            .grant(&owner, &format!("grant read catalog::{relation} to {role}"))
+            .expect("grant");
+    }
+}
+
 /// The catalog relations a role reads to read the schema.
 const CATALOG_READS: [&str; 15] = [
     "types",
@@ -511,13 +521,7 @@ fn explain_of_a_write_shows_no_constraint_of_a_relation_it_cannot_read() {
 fn print_schema_needs_a_read_of_the_catalog() {
     scenario(621, |rt, db| {
         detail(send(&rt, &db, "bare", "print schema"));
-        let owner = session(&db, "owner");
-        let authority = db.role_authority();
-        for relation in CATALOG_READS {
-            authority
-                .grant(&owner, &format!("grant read catalog::{relation} to bare"))
-                .expect("grant");
-        }
+        reads_schema(&db, "bare");
         let printed = allowed(&rt, &db, "bare", "print schema");
         assert!(printed[0].contains("relation secrets"), "{printed:?}");
         assert!(printed[0].contains("version 2"), "{printed:?}");
@@ -1082,7 +1086,7 @@ fn on_stack(stack: &str, name: &str, body: impl FnOnce()) {
     assert!(stdout.contains("1 passed"), "{name}: {stdout}");
 }
 
-fn answer_of(detail: &str) -> String {
+pub(crate) fn answer_of(detail: &str) -> String {
     format!("Err(Rejected {{ reason: Invalid {{ detail: {detail:?} }} }})")
 }
 
@@ -1520,12 +1524,7 @@ fn a_text_past_the_permission_check_s_limit_answers_invalid_with_its_row() {
         authority
             .grant_capability("reader", Capability::Adhoc, false)
             .expect("adhoc");
-        let owner = session(&db, "owner");
-        for relation in CATALOG_READS {
-            authority
-                .grant(&owner, &format!("grant read catalog::{relation} to reader"))
-                .expect("the catalog grant");
-        }
+        reads_schema(&db, "reader");
         let mut text = String::from("deep(y for y in [1])");
         for _ in 0..30 {
             text = format!("[{text}]");
@@ -1836,7 +1835,7 @@ fn a_set_of_literals_filling_the_text_byte_bound_compiles_within_its_spend() {
 }
 
 /// The order the passes of compiling an ad hoc text charge its spend in, each with its refusal.
-const PASSES: [&str; 4] = [
+pub(crate) const PASSES: [&str; 4] = [
     SPENT_CHECKING,
     SPENT_NORMALISING,
     "the text spends past this build's limits judging what it reads",
@@ -1853,13 +1852,7 @@ fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_
                 select d.body";
     let _per_token = SPEND_PER_TOKEN.hold(0);
     scenario(815, |rt, db| {
-        let owner = session(&db, "owner");
-        let authority = db.role_authority();
-        for relation in CATALOG_READS {
-            authority
-                .grant(&owner, &format!("grant read catalog::{relation} to frozen"))
-                .expect("grant");
-        }
+        reads_schema(&db, "frozen");
         let at = |base: usize, who: &str| {
             let _base = BASE_SPEND.hold(base);
             format!("{:?}", send(&rt, &db, who, text).map(drop))
