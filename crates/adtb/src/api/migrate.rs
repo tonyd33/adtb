@@ -65,10 +65,14 @@ pub(super) fn migrate<'p, R: Runtime>(
             catalog.migrate(pager, txns, text)
         };
         applied.map_err(|e| match e {
-            catalog::Error::Refused(why) => refused(Error::schema_refused(String::new(), why)),
-            catalog::Error::RefusedBy { operator, why } => {
-                refused(Error::schema_refused(operator, why))
-            }
+            catalog::Error::Refused(why) => refused(Error::schema_refused(
+                String::new(),
+                why.into_iter().map(|w| ("", w)).collect(),
+            )),
+            catalog::Error::RefusedBy { operator, why } => refused(Error::schema_refused(
+                operator,
+                why.into_iter().map(|w| ("", w)).collect(),
+            )),
             catalog::Error::Internal(what) => refused(Error::internal(Broken::Catalog(*what))),
             catalog::Error::Quarantined(_, what) => refused(Error::Fatal {
                 reason: FatalReason::Quarantined { what },

@@ -13,7 +13,7 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
-use crate::exec::{self, Grant, Refusal, Refused, Stopped, Val};
+use crate::exec::{self, Grant, Refusal, Refused, Stopped, Val, saturated};
 use crate::runtime::Runtime;
 
 use super::super::admitted::Admitted;
@@ -500,7 +500,7 @@ fn refusal(reason: Refusal, bound: usize) -> Error {
         },
         Refusal::TooLarge => Error::rejected(RejectReason::StatementLimit {
             limit: Limit::Memory {
-                bytes: i64::try_from(bound).unwrap_or(i64::MAX),
+                bytes: saturated(bound),
             },
         }),
         Refusal::ShutDown => Error::closed(),

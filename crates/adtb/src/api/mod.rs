@@ -69,7 +69,7 @@ use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
 use crate::catalog::{self, Catalog, Structures};
-use crate::exec::{self, Budget, Priority, Scheduler, Val};
+use crate::exec::{self, Budget, Priority, Scheduler, Val, saturated};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
@@ -1290,7 +1290,7 @@ impl<R: Runtime> Engine<R> {
 
 /// Returns `t` in microseconds since 1970-01-01T00:00:00Z.
 fn micros(t: SystemTime) -> i64 {
-    let micros = |d: Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
+    let micros = |d: Duration| saturated(d.as_micros());
     match t.duration_since(UNIX_EPOCH) {
         Ok(d) => micros(d),
         Err(e) => -micros(e.duration()),

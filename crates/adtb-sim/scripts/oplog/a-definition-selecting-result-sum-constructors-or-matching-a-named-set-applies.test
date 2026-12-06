@@ -1,6 +1,6 @@
 # A definition the checker accepts applies as an operator: one selecting constructors of a
-# function's result sum and reading the selected rows, and one matching a named set of its
-# scrutinee's type.
+# function's result sum and reading the selected rows, one selecting a named set from a
+# function's result, and one matching a named set of its scrutinee's type.
 schema use running
   fn rs () -> Set (A { n: I64 } | B { m: Text } | C) = [A { n: 1 }, B { m: "x" }, C]
   fn picked () -> Set Text = from r in rs().(B | C) select match r | B b -> b.m | C -> "c"
@@ -17,6 +17,8 @@ schema use running
       | Google g    -> Remote { id: key g, provider: "google" }
       | Apple a     -> Remote { id: key a, provider: "apple" }
   fn remote () -> Set Text = from l in sign_ins().Remote select l.provider
+  fn ids () -> Set Identity = from i in identities select i
+  fn federated () -> Set Text = from o in ids().OAuth select display_name(o)
 
 run
   insert users { id: users.key(1), name: "ann" }
@@ -53,3 +55,9 @@ query rowsort
 ----
 "apple"
 "google"
+
+query rowsort
+  federated()
+----
+"g-bo"
+"s-bo"

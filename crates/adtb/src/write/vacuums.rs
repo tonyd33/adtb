@@ -9,7 +9,7 @@ use adtb_lang::types::RelId;
 
 use adtb_sys::lock::Lock;
 
-use crate::exec::{F64, Val};
+use crate::exec::{F64, Val, saturated};
 use crate::key::CtorId;
 use crate::mvcc::Xid;
 use crate::plan::HeapId;
@@ -76,7 +76,7 @@ const VACUUM: [CatFieldId; 7] = [
 
 impl Shown {
     fn row(&self, layout: &EngineRow<7>, step: Option<&Step>, relation: u64, started: i64) -> Val {
-        let key = |n: u64| Val::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        let key = |n: u64| Val::Int(saturated(n));
         let (phase, done, dead) = step.map_or(("scan", 0.0, 0), |s| {
             (phase_text(s.phase), s.done, s.dead_versions)
         });
@@ -86,7 +86,7 @@ impl Shown {
             key(u64::from(self.ctor.0)),
             Val::text(phase),
             Val::F64(F64::new(done)),
-            Val::Int(i64::try_from(dead).unwrap_or(i64::MAX)),
+            Val::Int(saturated(dead)),
             Val::Instant(started),
         ])
     }
@@ -143,7 +143,7 @@ impl<R: Runtime> Database<R> {
             .pager
             .wall()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX));
+            .map_or(0, |d| saturated(d.as_micros()));
         let ctors = ctors
             .iter()
             .map(|&(ctor, heap)| {

@@ -1,5 +1,6 @@
 //! What ad hoc text of a role reads and writes against what the role holds.
 
+use crate::exec::saturated;
 use std::collections::BTreeSet;
 
 use adtb_lang::check::Command;
@@ -236,7 +237,7 @@ impl Holds {
                         redacted,
                     }
                 } else {
-                    let left = i64::try_from(report.len()).unwrap_or(i64::MAX);
+                    let left = saturated(report.len());
                     RejectReason::Violated {
                         constraint,
                         report: Vec::new(),

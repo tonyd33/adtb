@@ -6,3 +6,5 @@ fn d(r: RejectReason) -> String { match r { RejectReason::SchemaRefused { detail
 fn schema_refused(operator: String, why: Vec<String>) -> Error { Error::rejected(RejectReason::SchemaRefused { operator, detail: why.join("\n") }) }
 fn e() -> Vec<RejectReason> { vec![SchemaRefused { operator: o(), detail: d() }] }
 mod tests { fn f() -> RejectReason { RejectReason::SchemaRefused { operator: o(), detail: d() } } }
+macro_rules! refuse { ($o:expr) => { RejectReason::SchemaRefused { operator: $o, detail: d() } }; }
+fn f(r: &RejectReason) { assert!(matches!(r, RejectReason::SchemaRefused { .. })); }

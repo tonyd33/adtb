@@ -5,7 +5,7 @@ use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
 use adtb_lang::types::Ty;
 
 use crate::catalog::codec::GrantKind;
-use crate::exec::Val;
+use crate::exec::{Val, saturated};
 use crate::runtime::Runtime;
 
 use super::super::bundle::{Callable, EDITION, Row, Stored};
@@ -160,7 +160,7 @@ impl<R: Runtime> RoleAuthority<R> {
         {
             return Err(Error::rejected(RejectReason::VersionMismatch {
                 bundle: bundle.to_owned(),
-                version: header.map_or(0, |h| i64::try_from(h.pins).unwrap_or(i64::MAX)),
+                version: header.map_or(0, |h| saturated(h.pins)),
             }));
         }
         if let Some(catalog) = pins.catalog
@@ -169,7 +169,7 @@ impl<R: Runtime> RoleAuthority<R> {
             let pinned = header.and_then(|h| h.catalog).unwrap_or(0);
             return Err(Error::rejected(RejectReason::CatalogMismatch {
                 bundle: bundle.to_owned(),
-                catalog: i64::try_from(pinned).unwrap_or(i64::MAX),
+                catalog: saturated(pinned),
             }));
         }
         let due = e.admit(bundle, "")?;

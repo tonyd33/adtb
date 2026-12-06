@@ -16,7 +16,7 @@ use adtb_lang::types::{Base, CtorSet, DenialIdx, Fields, KeyCtors, RelId, RelRef
 
 use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::{Rot, engine_relation};
-use crate::exec::Val;
+use crate::exec::{Val, saturated};
 use crate::plan::explain::{Actual, Node, json_text, object};
 use crate::runtime::Runtime;
 use crate::write::{
@@ -480,7 +480,7 @@ impl<R: Runtime> Engine<R> {
             ("path".into(), Ty::Base(Base::Text)),
             ("rows".into(), Ty::Base(Base::I64)),
         ]));
-        let count = i64::try_from(found.len()).unwrap_or(i64::MAX);
+        let count = saturated(found.len());
         let row = Val::record(vec![Val::text(path), Val::Int(count)]);
         Ok(rows(schema, ty, vec![row]))
     }
@@ -653,7 +653,7 @@ impl<R: Runtime> Engine<R> {
                         "{} pages, {chunks} out-of-line chunks of the relation",
                         heap.removed
                     )),
-                    Val::Int(i64::try_from(heap.freed).unwrap_or(i64::MAX)),
+                    Val::Int(saturated(heap.freed)),
                 ])
             })
             .collect();

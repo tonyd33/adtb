@@ -10,7 +10,7 @@ use adtb_lang::types::RelId;
 
 use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::{Catalog, engine_relation};
-use crate::exec::{F64, Val};
+use crate::exec::{F64, Val, saturated};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::storage::Pager;
@@ -138,7 +138,7 @@ pub(super) fn process_options(
         .enumerate()
         .map(|(i, s)| {
             layout.row([
-                Val::Int(i64::try_from(i + 1).unwrap_or(i64::MAX)),
+                Val::Int(saturated(i + 1)),
                 Val::text(s.name),
                 Val::text(&s.value),
                 Val::bool(s.derived),

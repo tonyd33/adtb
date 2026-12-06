@@ -17,7 +17,7 @@ use crate::catalog::codec::{
     listed, relation,
 };
 use crate::catalog::{self, Catalog, Denial, KeptField, KeptRow, Rot, engine_relation};
-use crate::exec::{F64, Val};
+use crate::exec::{F64, Val, saturated};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
@@ -227,7 +227,7 @@ impl Kept {
 /// Returns `f` as a kept row holds it.
 fn fields(f: Found) -> Kept {
     use KeptField::{Int, Text};
-    let id = |n: u64| Int(i64::try_from(n).unwrap_or(i64::MAX));
+    let id = |n: u64| Int(saturated(n));
     let kept = |head, rest| Kept { head, rest };
     match f {
         Found::Checksum { at, .. } => kept(

@@ -894,7 +894,7 @@ pub(super) fn recheck(
     let compiled = settled(compiled).map_err(Error::rejected)?;
     let mut lacking = Lacking::new(&next.grants, deployed);
     let mut operator = None;
-    let mut blocked: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut blocked: BTreeMap<&str, Vec<(String, String)>> = BTreeMap::new();
     for l in live {
         let c = &l.checked;
         let pins = c.header.as_ref().map_or(0, |h| h.pins);
@@ -903,9 +903,9 @@ pub(super) fn recheck(
             .map_err(|ds| Error::internal(Broken::HostCode(ds)))?;
         if let Some((op, f)) = conflict {
             operator.get_or_insert(op);
-            lines.push(format!(
-                "bundle {} pins {pins}: its version holds another code of host or Wasm function `{f}`",
-                c.name
+            lines.push((
+                format!("bundle {} pins {pins}: its version holds another code of host or Wasm function ", c.name),
+                format!("`{f}`"),
             ));
             continue;
         }
@@ -914,9 +914,12 @@ pub(super) fn recheck(
             Ok(served) => served,
             Err((query, u)) => {
                 operator = operator.or_else(|| u.operator.clone());
-                lines.push(format!(
-                    "bundle {} pins {pins}: `{query}` has no translation: {}",
-                    c.name, u.reason
+                lines.push((
+                    format!(
+                        "bundle {} pins {pins}: `{query}` has no translation: ",
+                        c.name
+                    ),
+                    u.reason,
                 ));
                 continue;
             }
@@ -938,10 +941,10 @@ pub(super) fn recheck(
         lines.extend(
             lacks
                 .into_iter()
-                .map(|lack| format!("bundle {} pins {pins}: {lack}", c.name)),
+                .map(|lack| (format!("bundle {} pins {pins}: ", c.name), lack)),
         );
     }
-    let lines: Vec<String> = blocked.into_values().flatten().collect();
+    let lines: Vec<(String, String)> = blocked.into_values().flatten().collect();
     if lines.is_empty() {
         return Ok(());
     }

@@ -14,7 +14,7 @@ use adtb_sys::lock::Lock;
 
 use crate::catalog::codec::{Codec, MigrationRow};
 use crate::catalog::{self, Rot, engine_relation};
-use crate::exec::{self, F64};
+use crate::exec::{self, F64, saturated};
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
 use crate::storage::{Pid, RetainedLog};
 use crate::verify::Mended;
@@ -378,7 +378,7 @@ impl<R: Runtime> Background<R> {
         }
         let wall = micros(self.verifier.pager.wall());
         cursor.started = cursor.started.min(wall);
-        let every = i64::try_from(every.as_micros()).unwrap_or(i64::MAX);
+        let every = saturated(every.as_micros());
         let left = cursor.started.saturating_add(every).saturating_sub(wall);
         if left > 0 {
             return Some(Duration::from_micros(left.unsigned_abs()));

@@ -8,7 +8,7 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, Ty, TypeId};
 
 use crate::catalog::codec::{Field, Fields, Listed, ctor_fields, field, listed};
-use crate::exec::Val;
+use crate::exec::{Val, saturated};
 
 use super::cause::Broken;
 use super::server::CallOrigin;
@@ -568,14 +568,14 @@ impl Sums {
             (Part::Int(n), Ty::Base(Base::I64)) => Ok(Val::Int(n)),
             (Part::Int(n), Ty::Base(Base::I32)) if i32::try_from(n).is_ok() => Ok(Val::Int(n)),
             (Part::Bytes(b), Ty::Base(Base::Bytes)) => Ok(Val::Bytes(Arc::from(b))),
-            (Part::Duration(d), Ty::Base(Base::Duration)) => Ok(Val::Duration(
-                i64::try_from(d.as_micros()).unwrap_or(i64::MAX),
-            )),
+            (Part::Duration(d), Ty::Base(Base::Duration)) => {
+                Ok(Val::Duration(saturated(d.as_micros())))
+            }
             (Part::Txn(t), _) if def == Some(prelude.txn_id()) => Ok(Val::Int(t.0)),
             (Part::Bool(b), _) if def == Some(prelude.bool()) => Ok(Val::bool(b)),
             (Part::Fault(f), _) if def == Some(prelude.fault()) => Ok(Val::tag(f.ctor())),
             (Part::Position(p), _) => {
-                let int = |n| Part::Int(i64::try_from(n).unwrap_or(i64::MAX));
+                let int = |n| Part::Int(saturated(n));
                 let fields = ctor!(k::POSITION, "epoch": int(p.epoch), "lsn": int(p.lsn));
                 self.part(fields, ty)
             }

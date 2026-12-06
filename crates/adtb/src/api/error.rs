@@ -7,7 +7,7 @@ use adtb_lang::span::{Diag, DiagKind};
 use adtb_lang::textual::{Form, PrintError, print};
 use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty};
 
-use crate::exec::{self, Exceeded, Val};
+use crate::exec::{self, Exceeded, Val, saturated};
 use crate::mvcc::On;
 use crate::runtime::Runtime;
 use crate::storage::{MarkFailure, Quarantine};
@@ -286,16 +286,20 @@ impl Error {
     }
 
     /// Returns the refusal of a schema change blaming `operator`, or no operator when it is
-    /// empty, for each reason of `why`, one per line.
+    /// empty, with a line for each of `why`: what failed, then its cause.
     ///
-    /// Returns an internal error when `why` holds no reason or a blank one.
-    pub(super) fn schema_refused(operator: String, why: Vec<String>) -> Error {
-        if why.is_empty() || why.iter().any(|w| w.trim().is_empty()) {
+    /// Returns an internal error when `why` holds no line or a blank cause.
+    pub(super) fn schema_refused<W: fmt::Display>(
+        operator: String,
+        why: Vec<(W, String)>,
+    ) -> Error {
+        if why.is_empty() || why.iter().any(|(_, cause)| cause.trim().is_empty()) {
             return Error::internal(Broken::Unexplained(operator));
         }
+        let lines: Vec<String> = why.iter().map(|(w, c)| format!("{w}{c}")).collect();
         Error::rejected(RejectReason::SchemaRefused {
             operator,
-            detail: why.join("\n"),
+            detail: lines.join("\n"),
         })
     }
 
@@ -431,7 +435,7 @@ impl Error {
             write::Error::Refused(why) => Error::schema_refused(
                 String::new(),
                 why.into_iter()
-                    .map(|(c, d)| format!("constraint {c} is not admitted: {d}"))
+                    .map(|(c, d)| (format!("constraint {c} is not admitted: "), d))
                     .collect(),
             ),
         }
@@ -450,11 +454,11 @@ impl Error {
                 limit: match x {
                     Exceeded::Memory { limit } | Exceeded::Spill { grant: limit, .. } => {
                         Limit::Memory {
-                            bytes: i64::try_from(limit).unwrap_or(i64::MAX),
+                            bytes: saturated(limit),
                         }
                     }
                     Exceeded::Rounds { limit } => Limit::Rounds {
-                        rounds: i64::try_from(limit).unwrap_or(i64::MAX),
+                        rounds: saturated(limit),
                     },
                     Exceeded::Time { after } => Limit::Time { after },
                 },
@@ -463,8 +467,7 @@ impl Error {
                 let named = |on| relation(on).map(ConflictOn::Relation).ok_or(on);
                 let on = match f.on() {
                     On::Deployment => Ok(ConflictOn::Catalog),
-                    On::Heap(heap) => named(On::Heap(heap)),
-                    On::Kept(id) => named(On::Kept(id)),
+                    on @ (On::Heap(_) | On::Kept(_)) => named(on),
                 };
                 match on {
                     Ok(on) => Error::Retry {
@@ -504,7 +507,7 @@ impl Error {
                 })
             }
             exec::Error::WrongVersion { version } => Error::rejected(RejectReason::WrongVersion {
-                version: i64::try_from(version).unwrap_or(i64::MAX),
+                version: saturated(version),
             }),
         }
     }
@@ -518,7 +521,7 @@ struct Dur(Duration);
 
 impl fmt::Display for Dur {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let micros = i64::try_from(self.0.as_micros()).unwrap_or(i64::MAX);
+        let micros = saturated(self.0.as_micros());
         let text = print(&Val::Duration(micros), &Form::Base(Base::Duration));
         f.write_str(&text.map_err(|_| fmt::Error)?)
     }
@@ -820,8 +823,8 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
                 .name
                 .clone(),
             index,
-            size: i64::try_from(size).unwrap_or(i64::MAX),
-            limit: i64::try_from(limit).unwrap_or(i64::MAX),
+            size: saturated(size),
+            limit: saturated(limit),
         },
         Rejection::RowTooLarge {
             relation,
@@ -833,8 +836,8 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
             ctor: schema.ty(schema.relation(relation).elem_def).ctors()[ctor as usize]
                 .name
                 .clone(),
-            size: i64::try_from(size).unwrap_or(i64::MAX),
-            limit: i64::try_from(limit).unwrap_or(i64::MAX),
+            size: saturated(size),
+            limit: saturated(limit),
         },
     }
 }

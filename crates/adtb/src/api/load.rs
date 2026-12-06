@@ -9,7 +9,7 @@ use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
 use crate::catalog::layout::{self, batch_type};
-use crate::exec::{self, Conv, Val};
+use crate::exec::{self, Conv, Val, saturated};
 use crate::runtime::Runtime;
 
 use super::arrow::{ArrowSchema, Field, RecordBatch};
@@ -255,7 +255,7 @@ impl Staged {
                         .iter()
                         .map(|(_, _, j)| match j {
                             Some(j) => row[*j].clone(),
-                            None => Val::Int(i64::try_from(i).unwrap_or(i64::MAX)),
+                            None => Val::Int(saturated(i)),
                         })
                         .collect(),
                 )

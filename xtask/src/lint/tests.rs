@@ -866,6 +866,6 @@ fn each_schema_refusal_built_renamed_or_written_in_a_macro_outside_its_gate_is_a
             "schema_refusals",
             "schema_refusals.rs.txt"
         ),
-        lines_of("schema_refusals.rs.txt", &[1, 2, 3, 4, 7])
+        lines_of("schema_refusals.rs.txt", &[1, 2, 3, 7, 9])
     );
 }

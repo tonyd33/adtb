@@ -14,7 +14,7 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree::Index;
-use crate::exec::{self, conv, from_stored_row};
+use crate::exec::{self, conv, from_stored_row, saturated};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
 use crate::plan::HeapId;
@@ -998,7 +998,7 @@ fn recordable<'a>(
 /// Returns `t` in microseconds since 1970-01-01T00:00:00Z, saturating.
 fn micros(t: SystemTime) -> i64 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_micros()).unwrap_or(i64::MAX),
+        Ok(d) => saturated(d.as_micros()),
         Err(e) => i64::try_from(e.duration().as_micros()).map_or(i64::MIN, |n| -n),
     }
 }

@@ -9,7 +9,7 @@ pub use adtb_lang::textual::{Scalar, Textual};
 pub use adtb_lang::types::Base;
 use adtb_lang::types::Ty;
 
-use crate::exec::Val;
+use crate::exec::{Val, saturated};
 use crate::runtime::Runtime;
 
 use super::arrow::ArrowStream;
@@ -584,7 +584,7 @@ impl<R: Runtime> Database<R> {
         if let Some(pins) = reg.pins().filter(|&p| p != B::PINS) {
             return Err(Error::rejected(RejectReason::VersionMismatch {
                 bundle: B::NAME.to_owned(),
-                version: i64::try_from(pins).unwrap_or(i64::MAX),
+                version: saturated(pins),
             })
             .into());
         }
