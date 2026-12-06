@@ -440,16 +440,6 @@ fn ids_of(s: &Source) -> Schema {
     s.schema().unwrap_or_else(|e| panic!("builds: {e:?}"))
 }
 
-fn ty(schema: &Schema, name: &str) -> TypeId {
-    TypeId(
-        schema
-            .types
-            .iter()
-            .position(|t| t.name == name)
-            .expect("a type") as u32,
-    )
-}
-
 fn rel(schema: &Schema, name: &str) -> RelId {
     let m = schema.module_named("auth").unwrap();
     match schema.module(m).values.get(name) {

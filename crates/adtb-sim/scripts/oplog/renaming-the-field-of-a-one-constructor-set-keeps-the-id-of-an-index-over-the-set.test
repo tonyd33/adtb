@@ -1,0 +1,26 @@
+# Renaming the field of a one-constructor set keeps the id of an index over the set.
+migrate
+  module auth
+  add module auth
+  add type T { id: Key ts } = A { z: Text } | B { z: Text } | C
+  add relation ts : T
+    key id generate sequence
+  add set S of ts = A
+  add index (z) in ts.S
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (z) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+
+migrate
+  module auth
+  rename field T.A.z to z2
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (z2) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+

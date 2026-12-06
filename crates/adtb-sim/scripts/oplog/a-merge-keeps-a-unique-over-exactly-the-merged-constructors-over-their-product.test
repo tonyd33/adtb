@@ -1,0 +1,64 @@
+# A merge keeps a unique over exactly the merged constructors over their product, as a new index
+# when it lists them and with its id when a set names them.
+schema
+  module auth
+  type K = A | B
+
+migrate
+  module auth
+  add type T { id: Key ts } = A { z: Text } | B { z: Text } | C { z: Text }
+  add relation ts : T
+    key id generate sequence
+    unique (z) in (A | B)
+  add set S of ts = A | B
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (z) in (A | B)", id: indexes.key(1025) }
+
+migrate
+  module auth
+  merge constructor T.(A | B) into M { k: K, z: Text }
+    by match
+      | A a -> M { k: A, z: a.z }
+      | B b -> M { k: B, z: b.z }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (z) in M", id: indexes.key(1026) }
+
+schema
+  module auth
+  type K = A | B
+
+migrate
+  module auth
+  add type T { id: Key ts } = A { z: Text } | B { z: Text } | C { z: Text }
+  add relation ts : T
+    key id generate sequence
+  add set S of ts = A | B
+  add unique (z) in ts.S
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (z) in S", id: indexes.key(1025) }
+
+migrate
+  module auth
+  merge constructor T.(A | B) into M { k: K, z: Text }
+    by match
+      | A a -> M { k: A, z: a.z }
+      | B b -> M { k: B, z: b.z }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (z) in S", id: indexes.key(1025) }
+

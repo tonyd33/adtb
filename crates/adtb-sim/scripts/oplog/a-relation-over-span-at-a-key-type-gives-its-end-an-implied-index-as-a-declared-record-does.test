@@ -1,0 +1,58 @@
+# A relation over Span at a key type gives its end an implied index, as a relation over a
+# declared record of the same shape does, whether built or migrated.
+schema
+  module auth
+  type X = { id: Key xs }
+  relation xs : X key id generate sequence
+
+migrate
+  module auth
+  add relation ps : Span (Key xs) key start
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
+----
+{ clause: "index (end) in Span", id: indexes.key(1026), kind: Implied }
+{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+
+schema
+  module auth
+  type X = { id: Key xs }
+  relation xs : X key id generate sequence
+  relation ps : Span (Key xs) key start
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
+----
+{ clause: "index (end) in Span", id: indexes.key(1026), kind: Implied }
+{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+
+schema
+  module auth
+  type X = { id: Key xs }
+  relation xs : X key id generate sequence
+  type P a = { start: a, end: a }
+
+migrate
+  module auth
+  add relation ps : P (Key xs) key start
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
+----
+{ clause: "index (end) in P", id: indexes.key(1026), kind: Implied }
+{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+
+schema
+  module auth
+  type X = { id: Key xs }
+  relation xs : X key id generate sequence
+  type P a = { start: a, end: a }
+  relation ps : P (Key xs) key start
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ps" and i.dropped == None select { kind: i.kind, clause: i.clause, id: i.id }
+----
+{ clause: "index (end) in P", id: indexes.key(1026), kind: Implied }
+{ clause: "key start", id: indexes.key(1025), kind: PrimaryKey }
+

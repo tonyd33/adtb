@@ -1,0 +1,76 @@
+# Reverting a split or a nest restores the indexes over a named set once, with their ids.
+schema
+  module auth
+  type P = X | Y
+  type Inner = A { p: P, z: Text } | B { z: Text }
+
+migrate
+  module auth
+  add type T { id: Key ts, n: Text } = A { p: P, z: Text } | B { z: Text } | C
+  add relation ts : T
+    key id generate sequence
+  add set S of ts = A | B
+  add index (n) in ts.S
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+
+migrate
+  module auth
+  split constructor T.A into A1 { z: Text } | A2 { z: Text }
+    by match
+      | A { p: X, z } -> A1 { z: z }
+      | A { p: Y, z } -> A2 { z: z }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+
+schema
+  module auth
+  type P = X | Y
+  type Inner = A { p: P, z: Text } | B { z: Text }
+
+migrate
+  module auth
+  add type T { id: Key ts, n: Text } = A { p: P, z: Text } | B { z: Text } | C
+  add relation ts : T
+    key id generate sequence
+  add set S of ts = A | B
+  add index (n) in ts.S
+
+migrate
+  module auth
+  nest constructor T.(A | B) into N { inner: Inner }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1025) }
+{ clause: "key id", id: indexes.key(1024) }
+

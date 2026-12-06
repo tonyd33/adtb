@@ -1,0 +1,74 @@
+# An unnest of several products re-scopes a clause through one of them to its rows as a new
+# index, keeps one over the header with its id, and reverts.
+schema
+  module auth
+  type K = A | B
+  type Q = Q1 | Q2
+  type Sm = X { g: Text } | Y
+  type P = { a: Text }
+  type Inner = A { z: Text, s: Sm, q: Q } | B { z: Text, s: Sm, q: Q }
+  type InnerA = A { z: Text, s: Sm, q: Q }
+
+migrate
+  module auth
+  add type T { id: Key ts, n: Text, p: P } = A { z: Text, s: Sm, q: Q } | B { z: Text, s: Sm, q: Q } | C { z: Text } | E
+  add relation ts : T
+    key id generate sequence
+    unique (z) in A
+    unique (n) in B
+    index (n)
+  add set S of ts = A | B | C
+  add index (n) in ts.S
+
+migrate
+  module auth
+  drop unique (n) in ts.B
+  nest constructor T.(A | B) into N { inner: Inner }
+  add set S2 of ts = N
+  add index (inner.A.z) in ts.S2
+  add index (n) in ts.S2
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (inner.A.z) in S2", id: indexes.key(1030) }
+{ clause: "index (n) in S", id: indexes.key(1028) }
+{ clause: "index (n) in S2", id: indexes.key(1031) }
+{ clause: "index (n)", id: indexes.key(1027) }
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (inner.A.z) in N", id: indexes.key(1029) }
+
+migrate
+  module auth
+  unnest constructor T.N
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (n) in S", id: indexes.key(1028) }
+{ clause: "index (n) in S2", id: indexes.key(1031) }
+{ clause: "index (n)", id: indexes.key(1027) }
+{ clause: "index (z) in A", id: indexes.key(1033) }
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (z) in A", id: indexes.key(1032) }
+
+query rowsort
+  from m in catalog::set_members where m.set.name == "S2" and m.set.dropped == None select m.ctor.name
+----
+"A"
+"B"
+
+migrate
+  module auth
+  revert 0004
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (inner.A.z) in S2", id: indexes.key(1035) }
+{ clause: "index (n) in S", id: indexes.key(1028) }
+{ clause: "index (n) in S2", id: indexes.key(1031) }
+{ clause: "index (n)", id: indexes.key(1027) }
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (inner.A.z) in N", id: indexes.key(1034) }
+

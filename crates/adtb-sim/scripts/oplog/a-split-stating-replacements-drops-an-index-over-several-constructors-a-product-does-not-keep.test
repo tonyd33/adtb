@@ -1,0 +1,20 @@
+# A split stating replacements drops an index over several constructors a product does not keep.
+schema
+  module auth
+  type T { id: Key ts } = A { z: Text } | B { z: Text } | C
+  relation ts : T
+    key id generate sequence
+    index (z) in (A | B)
+
+migrate
+  module auth
+  split constructor T.A into A1 { z: Text } | A2 { w: Text }
+    by match
+      | A a -> A1 { z: a.z }
+    index (z) in (A1 | B)
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select i.clause
+----
+"index (z) in (A1 | B)"
+"key id"

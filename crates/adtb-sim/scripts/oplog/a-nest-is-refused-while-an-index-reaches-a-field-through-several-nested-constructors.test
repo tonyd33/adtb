@@ -1,0 +1,12 @@
+# A nest is refused while an index reaches a field through several of the nested constructors.
+schema
+  module auth
+  type Inner = A { z: Text } | B { z: Text }
+  type T { id: Key ts } = A { z: Text } | B { z: Text } | C
+  relation ts : T
+    key id generate sequence
+    index (z) in (A | B)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "nest constructor T.(A | B) into N { inner: Inner }", detail: "`index (z)` has no image under the nest" } } }
+  module auth
+  nest constructor T.(A | B) into N { inner: Inner }

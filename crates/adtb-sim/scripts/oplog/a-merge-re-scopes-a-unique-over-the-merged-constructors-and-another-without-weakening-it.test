@@ -1,0 +1,22 @@
+# A merge re-scopes a unique over the merged constructors and another to the product and the
+# other, without weakening it.
+schema
+  module auth
+  type K = A | B
+  type T { id: Key ts } = A { z: Text } | B { z: Text } | C { z: Text } | D
+  relation ts : T
+    key id generate sequence
+    unique (z) in (A | B | C)
+
+migrate
+  module auth
+  merge constructor T.(A | B) into M { k: K, z: Text }
+    by match
+      | A a -> M { k: A, z: a.z }
+      | B b -> M { k: B, z: b.z }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select i.clause
+----
+"key id"
+"unique (z) in (M | C)"

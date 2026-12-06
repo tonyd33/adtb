@@ -1,0 +1,20 @@
+# A split is refused when an index over several constructors names a field a product does not
+# keep under its name.
+schema
+  module auth
+  type T { id: Key ts } = A { z: Text } | B { z: Text } | C
+  relation ts : T
+    key id generate sequence
+    index (z) in (A | B)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { w: Text } | A2 { w: Text }", detail: "`index (z) in (A | B)` names `z`, which `A1` does not keep under that name" } } }
+  module auth
+  split constructor T.A into A1 { w: Text } | A2 { w: Text }
+    by match
+      | A a -> A1 { w: a.z }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "split constructor T.A into A1 { z: Text } | A2 { w: Text }", detail: "`index (z) in (A | B)` names `z`, which `A2` does not keep under that name" } } }
+  module auth
+  split constructor T.A into A1 { z: Text } | A2 { w: Text }
+    by match
+      | A a -> A1 { z: a.z }
