@@ -196,8 +196,6 @@ const READS: &str = "import app\nquery names () -> Set Text = from u in users se
 /// Returns bundle `name` pinned at the last version of [`app_log`], with `clauses`, holding
 /// `body`.
 fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
-    let _spend = adtb_lang::limit::Spend::unbounded();
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in app_log() {
         let file = parse_migration(&text, Options::default()).ok().unwrap();

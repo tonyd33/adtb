@@ -201,7 +201,6 @@ pub(super) fn chain(
     source: &Source,
     mut each: impl FnMut(u64, &[OperatorRow], Hash),
 ) -> Replaying<Hash> {
-    let _stored = adtb_lang::limit::Spend::unbounded();
     let log = Log::new(schema);
     let mut h = [0; 32];
     for l in source.log() {

@@ -131,7 +131,6 @@ fn check_whole_but(
     txns: &Transactions<SimRuntime>,
     listed: Option<Pid>,
 ) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let schema = catalog.schema();
     let got = committed(pager, catalog, txns);
     let migrations = rel(catalog, "catalog", "migrations");
@@ -323,7 +322,6 @@ add constraint login_present =
 /// simulation, recording what reaches the device. Returns the simulation and the number of
 /// events recorded when the migration started.
 fn migrated(seed: u64) -> (Sim, usize) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(seed, Config::default());
     sim.record();
     let mut start = 0;
@@ -381,7 +379,6 @@ fn a_crash_between_flushes_of_the_first_migration_reopens_to_all_or_none_of_it()
 
 #[test]
 fn a_migration_after_a_crashed_one_applies() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let seed = 16;
     let (sim, start) = migrated(seed);
     let recording = sim.recording();
@@ -769,7 +766,6 @@ fn naming_the_counters_over_a_crashed_naming_the_open_kept_leaves_its_page_to_th
 
 #[test]
 fn a_migration_over_a_kept_change_applies_and_frees_what_it_left() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(35, Config::default());
     let mut got = None;
     finished(&mut sim, |rt| {
@@ -793,7 +789,6 @@ fn a_migration_over_a_kept_change_applies_and_frees_what_it_left() {
 
 #[test]
 fn a_replayed_log_folds_a_revert_with_a_fill_no_inverse_takes() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(43, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
@@ -905,7 +900,6 @@ fn structure_ids(catalog: &Catalog) -> BTreeSet<u32> {
 
 #[test]
 fn every_structure_id_a_rewrite_takes_is_new_and_below_next_heap_and_owns_its_pages() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(37, Config::default());
     finished(&mut sim, |rt: SimRuntime| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");

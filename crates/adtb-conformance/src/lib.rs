@@ -198,7 +198,6 @@ pub fn run_reference_in(script: &Script, dir: &Path) -> Vec<Difference> {
 /// Build the schema whose module files `body` holds, each starting with its `module` line, its
 /// file scans reading under `dir`.
 fn schema(body: &str, dir: &Path) -> Result<Run, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut files: Vec<(FileId, SchemaFile)> = Vec::new();
     for (i, text) in modules(body).iter().enumerate() {
         let file = parse_schema(text, Options::default())
@@ -347,7 +346,6 @@ impl Run {
     /// keep the state of each that succeeds when `keep`. Returns how each ended and how many
     /// the text holds.
     fn statements(&mut self, body: &str, keep: bool) -> Result<(Vec<Ended>, usize), Difference> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items = match parse_adhoc(body, Options::default()).ok() {
             Ok(items) => items,
             Err(ds) => {

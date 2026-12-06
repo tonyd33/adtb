@@ -55,7 +55,6 @@ pub struct BundleSource<'a> {
 /// another edition than [`EDITION`], a signature holds a type with no host type, or two items
 /// of one module take one Rust name.
 pub fn generate(log: &[&str], bundles: &[BundleSource<'_>]) -> Result<String, Error> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let source = signature::replay(log.iter().copied()).map_err(|e| Error::new(unreplayed(&e)))?;
     let latest = source.committed().map_err(|e| Error::new(e.to_string()))?;
     let mut schema = Module::new(&latest);

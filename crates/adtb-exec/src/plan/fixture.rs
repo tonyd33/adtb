@@ -29,7 +29,6 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new(src: &str) -> Fixture {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let text = format!("module app\n{src}");
         let file = parse_schema(&text, Options::default())
             .ok()
@@ -69,7 +68,6 @@ impl Fixture {
     /// Returns the fixture of this one's declarations over `schema`, planned by `catalog`,
     /// holding `db`.
     pub fn rebound(&self, schema: Committed, catalog: Catalog, db: Database) -> Fixture {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let compiled =
             check_schema(schema).unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}"));
         let normal = norm::program(&compiled).expect("the schema's bodies normalise");
@@ -112,7 +110,6 @@ impl Fixture {
     /// Returns the normal forms of the statements of `text`, each parameter given as name and
     /// type.
     pub fn normal_text(&self, text: &str, params: &[(&str, &str)]) -> NormalAdhoc {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items: Vec<AdhocItem> = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
@@ -128,7 +125,6 @@ impl Fixture {
 
     /// Returns the normal form of the registered query `decl`.
     pub fn query(&self, decl: &str) -> NormalQuery {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items = parse_example(decl, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{decl}` does not parse: {ds:?}"));

@@ -27,8 +27,8 @@ fn past_the_limits(what: &str, text: &str) {
 /// Assert the checker refuses `text` past the spend of checking it.
 fn past_the_spend(what: &str, text: &str) {
     let got = adhoc(&[], text).map(drop);
-    let spent = "the text spends past this build's limits checking it".to_owned();
-    assert_eq!(Err(vec![spent]), got, "{what}");
+    let spent = "the text spends past this build's limits checking it";
+    assert_eq!(Err(vec![spent.to_owned()]), got, "{what}");
 }
 
 fn normalises(what: &str, text: &str) {

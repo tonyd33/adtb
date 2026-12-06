@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{self, Build, Kind, Terms, Tm, Valid, Var};
-use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
@@ -24,7 +23,7 @@ impl Catalog {
     /// `roots`, the roots [`adtb_lang::depends::changed`] finds changed from `old` to this
     /// catalog, or that reads a relation whose catalog id is in `rewritten`, why the rows
     /// transaction `m.x` sees at the snapshot of `m.hold` violate it, with its catalog id; then
-    /// why they violate each domain.
+    /// why they violate each domain. `normal` is the normal program of this catalog.
     ///
     /// A constraint that reads a transition is validated over the empty change.
     ///
@@ -35,7 +34,7 @@ impl Catalog {
         m: &Migrating<'_, R>,
         old: &Schema,
         rewritten: &BTreeSet<CatRelId>,
-        roots: &BTreeSet<Root>,
+        (roots, normal): (&BTreeSet<Root>, &NormalProgram),
     ) -> Result<Vec<(Option<CatConstraintId>, String)>, Error> {
         let compiled = self.checking();
         let schema = compiled.committed();
@@ -54,11 +53,6 @@ impl Catalog {
                 _ => None,
             })
             .collect();
-        // Admission normalised this program under the migration's spend.
-        let free = Spend::unbounded();
-        let normal = norm::program(compiled)
-            .map_err(|e| not_normal(schema, e, |e| Error::from(Broken::NotNormal(e))))?;
-        drop(free);
         let existed: BTreeSet<CatConstraintId> = old
             .ids()
             .constraint_ids()
@@ -68,11 +62,11 @@ impl Catalog {
         let catalog = self.plan();
         let store = self.store(&Snapshot::writing(m));
         let budget = Budget::new(self.query_memory);
-        let (terms, held) = unchanged(schema, &normal)?;
+        let (terms, held) = unchanged(schema, normal)?;
         let q = Query {
             schema,
             catalog: &catalog,
-            normal: &normal,
+            normal,
             terms: terms.valid(),
             store: &store,
             budget: &budget,
@@ -111,7 +105,7 @@ impl Catalog {
         let q = Query {
             schema,
             catalog: &catalog,
-            normal: &normal,
+            normal,
             terms: terms.valid(),
             store: &store,
             budget: &budget,
@@ -132,7 +126,6 @@ impl Catalog {
     ) -> Result<Vec<Denial>, Error> {
         let compiled = self.checking();
         let schema = compiled.committed();
-        let _stored = Spend::unbounded();
         let normal = norm::program(compiled)
             .map_err(|e| not_normal(schema, e, |e| Error::from(Broken::NotNormal(e))))?;
         let catalog = self.plan();

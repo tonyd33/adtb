@@ -451,7 +451,6 @@ fn witnessed<'r>(
 /// delete, field update and retag its change makes is charged.
 #[test]
 fn an_evaluation_depends_only_on_what_the_analysis_charges() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let w = World::new(SCHEMA.trim_start_matches("module app\n"), ROWS);
     let reads = w.reads();
     let seeds = 0..profile::deep(200);
@@ -529,7 +528,6 @@ const PRECISE: [(&str, &[&str]); 9] = [
 /// action's changes and reads are charged to no one.
 #[test]
 fn precise_forms_are_charged_and_admitted_by_exactly_what_they_read_and_write() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let w = World::new(SUM, SUM_ROWS);
     let mut wrong = Vec::new();
     let mut runs = Runs::default();

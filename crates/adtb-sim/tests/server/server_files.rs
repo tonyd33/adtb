@@ -165,7 +165,6 @@ impl Server {
     /// Returns ann's bundle's binding for `web`, its one transaction loading the file its
     /// argument names.
     pub(super) fn load(&self) -> RoleBinding<SimRuntime> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let mut source = adtb_lang::evolve::Source::default();
         for text in [SCHEMA, GRANTS] {
             let file =

@@ -62,7 +62,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use adtb_file::Disk;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{Logged, Privilege, Source};
-use adtb_lang::limit::Spend;
 use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::schema::Committed as CommittedSchema;
@@ -872,7 +871,6 @@ impl<R: Runtime> Engine<R> {
         _marked: &Inside,
     ) -> Result<Engine<R>, OpenError> {
         adtb_sys::panics::install();
-        let _stored = Spend::unbounded();
         let storage = options.storage(name);
         let (pager, new, opening) = match Pager::open(rt.clone(), &storage) {
             Ok((p, opening)) => (p, None, opening),

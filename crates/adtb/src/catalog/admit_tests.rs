@@ -253,7 +253,6 @@ fn state(
 /// commits nothing.
 #[test]
 fn a_migration_writing_a_row_past_a_limit_is_refused_in_its_report_and_commits_nothing() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut ran = 0;
     for (seed, case) in cases().into_iter().enumerate() {
         let name = case.name;
@@ -319,7 +318,6 @@ fn roots_migration_row(len: usize) -> usize {
 /// naming that row, its size and the limit, and commits nothing.
 #[test]
 fn a_migration_whose_text_passes_the_value_limit_is_refused_in_its_report() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let f = Fixture::new("type U = { id: I64 }\nrelation us : U key id");
     let mut sim = Sim::new(7, Config::default());
     finished(&mut sim, |rt| {
@@ -407,7 +405,6 @@ impl Chain {
 
 /// Returns the outcome of migrating an empty catalog by `text` and the allocations it made.
 fn migrated(seed: u64, text: &str) -> (Result<(), Error>, usize) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     adtb_testkit::process::once(seed, |rt| {
         let pager = Pager::create(rt.clone(), &options(256)).expect("the file is created");
         let (mut catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
@@ -436,7 +433,6 @@ const WORK_RATIO: usize = 4;
 /// schema declares, with its count.
 #[test]
 fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let short = if every_case() { 2 * LINKS } else { LINKS };
     let mut failed = Vec::new();
     for chain in [Chain::Keys("I64"), Chain::Keys("Text"), Chain::Records] {

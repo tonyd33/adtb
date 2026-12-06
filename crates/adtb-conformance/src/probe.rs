@@ -141,7 +141,6 @@ fn render_files(label: &str, files: &[(usize, String)], ds: &[FileDiag]) -> Stri
 /// Check the schema and the text, when there is one, as the reference does, and return the
 /// text's items.
 fn check(label: &str, schema: &str, text: Option<&str>) -> Result<Vec<AdhocItem>, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let files = modules(schema);
     let mut parsed = Vec::new();
     for (i, (first, src)) in files.iter().enumerate() {

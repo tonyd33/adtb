@@ -109,7 +109,6 @@ fn a_transaction_ended_by_a_failure_its_abort_cannot_record_answers_later_calls_
 
 /// Returns bundle `name` pinned at [`APP`], leased for an hour.
 fn leased(name: &str) -> crate::Registration {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = adtb_lang::parse::parse_migration(APP, adtb_lang::parse::Options::default())
         .value
         .expect("the migration parses");

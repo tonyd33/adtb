@@ -208,7 +208,6 @@ type Declared = BTreeMap<usize, BTreeMap<(usize, usize), BTreeSet<(Space, u64)>>
 /// Returns the declaring name of each type, constructor, field, relation and named set of `s`,
 /// each the first token spelling its name within the span of its declaration.
 fn declared(s: &Source) -> Result<Declared, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let compiled = s.check().map_err(|e| format!("{e:?}"))?;
     let schema = compiled.schema();
     let ids = schema.ids();
@@ -521,7 +520,6 @@ fn captures(s: &Source, op: &str) -> Vec<String> {
 
 /// Returns the source `text` of module `app` leaves `s`, or why the checker refuses it.
 fn migrated(s: &Source, text: &str) -> Result<Source, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parsed(text)?;
     s.migrate(&file, text).map_err(|f| match f {
         adtb_lang::evolve::Failed::Refused(r) => messages(&r).join("\n"),
@@ -536,7 +534,6 @@ fn search(
     at: &mut Option<Failed>,
     reached: &Mutex<BTreeMap<&'static str, usize>>,
 ) -> Option<Failed> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let failed = |k, log: &[String], text: &str, finding: String| {
         Some(Failed {
             seed,

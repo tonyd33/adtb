@@ -16,7 +16,7 @@ use super::super::bundle::bundle_name;
 use super::super::cause::past_limits;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::{Callee, Registered};
-use super::super::text::{Issuer, Parsed, Prepared, TextError, declared};
+use super::super::text::{Issuer, Prepared, TextError, declared};
 use super::super::{Entered, Error, OWNER_ROLE, RejectReason};
 use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
@@ -57,7 +57,6 @@ impl<R: Runtime> RoleSession<R> {
         let caller = authority.admit_caller(self, &hash, assertion.as_ref())?;
         let names: Vec<String> = params.iter().map(|(n, ..)| (*n).to_owned()).collect();
         let parsed = Prepared::parsed(text);
-        let _spend = parsed.as_ref().ok().map(Parsed::spend);
         let entered = e.call()?;
         let e = &entered;
         let mut issuer = match &parsed {
@@ -141,7 +140,7 @@ impl<R: Runtime> RoleSession<R> {
                 let p = e.admit_text(Ok(p)).map_err(TextError::Other)?;
                 Ok((p, parsed.into_items()))
             });
-        let (p, items) = match checked {
+        let (p, (items, _spend)) = match checked {
             Ok(checked) => checked,
             Err(TextError::Checker(_)) if hides => return Err(refused()),
             Err(TextError::Checker(err)) => {

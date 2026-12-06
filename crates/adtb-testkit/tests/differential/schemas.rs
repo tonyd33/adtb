@@ -325,7 +325,6 @@ fn shrink(seed: u64, case: &schemas::Case, f: &Finding) -> (schemas::Case, Findi
 
 #[test]
 fn generated_schemas_keep_engine_equal_to_reference() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let seeds = seeds_of(CASES);
     let mut reached = Reached::default();
     let idle = adtb::testing::idle_deltas_checked();

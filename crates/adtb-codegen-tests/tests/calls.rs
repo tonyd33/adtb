@@ -95,7 +95,6 @@ fn agree<T: HostValue>(
 
 #[test]
 fn the_bundle_pins_the_hash_of_the_version_it_names() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let pins = usize::try_from(queries::Bundle::PINS).expect("a small version");
     let source =
         adtb_lang::signature::replay(schema::LOG[..pins].iter().copied()).expect("the log replays");

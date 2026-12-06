@@ -40,7 +40,6 @@ pub fn replay<'a>(log: impl IntoIterator<Item = &'a str>) -> Result<Source, Repl
 
 /// Returns `source` after migration `text`, the `migration`th of its log, as [`replay`] applies it.
 pub fn replay_one(source: &Source, migration: u64, text: &str) -> Result<Source, ReplayError> {
-    let _stored = crate::limit::Spend::unbounded();
     let failed = |message: String| ReplayError::Refused { migration, message };
     let file = parse_migration(text, Options::default())
         .ok()

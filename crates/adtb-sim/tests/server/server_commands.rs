@@ -1687,7 +1687,6 @@ fn a_write_after_a_command_closing_a_wait_cycle_fails_and_frees_the_other_waiter
 
 /// Returns the text of bundle `name` pinned at `ITEMS_OF_VALUE`.
 fn value_bundle(name: &str) -> Registration {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_migration(ITEMS_OF_VALUE, ParseOptions::default())
         .ok()
         .expect("the schema parses");

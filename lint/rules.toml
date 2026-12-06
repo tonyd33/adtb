@@ -614,3 +614,13 @@ exclude = [
 kind = "ratchet"
 why = "A `match` on the kernel's term `Kind` outside the kernel module repeats the kernel's variant list, so a new variant must be found at every copy and a wildcard arm takes it silently; the row also counts a one-variant shape test such as `matches!(k, Kind::Var(_))`, which repeats no list."
 fix = "Ask the kernel through a method that names the question, such as a walk over a term's children or an accessor for one variant, and keep the variant lists in the kernel module; an `if let`, a `let .. else`, a nested match of one variant per arm or a helper in another module that hides the match does not count."
+
+[[rule]]
+query = "new-text.tql"
+include = ["crates/adtb/src/**/*.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**"]
+
+[rule.rows.new_text]
+kind = "ratchet"
+why = "New text parsed or charged away from its gate escapes the bound on its bytes and compiles with no spend."
+fix = "Parse new text with `text::parse_new`, which refuses it past its bytes and returns its spend; parse stored text in a function named for it. A rename or a wrapper of the parse does not count."

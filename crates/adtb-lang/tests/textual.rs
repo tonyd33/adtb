@@ -206,7 +206,6 @@ fn print_refused<T: std::fmt::Debug>(got: Result<T, PrintError>, message: &str) 
 }
 
 fn schema() -> Committed {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let file = parse_schema(SCHEMA, Options::default())
         .ok()
         .unwrap_or_else(|ds| panic!("the schema does not parse: {ds:?}"));

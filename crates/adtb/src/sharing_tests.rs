@@ -114,8 +114,6 @@ fn work<T>(f: impl FnOnce() -> T) -> (T, usize) {
 impl Witness {
     /// Returns the work of each pass over the text of `links` links.
     fn passes(self, links: usize) -> BTreeMap<Pass, usize> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let mut out = BTreeMap::new();
         match self {
             Witness::Adhoc(chain, text) => {

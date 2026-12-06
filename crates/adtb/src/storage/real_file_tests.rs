@@ -66,8 +66,6 @@ fn has_relation(catalog: &Catalog, module: &str, name: &str) -> bool {
 }
 
 fn migrated_database_reopens(dir: &Path, runtime: fn(&Path) -> OsRuntime) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let dir = dir.to_path_buf();
     {
         let rt = runtime(&dir);

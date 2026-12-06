@@ -76,7 +76,6 @@ fn stored(
 /// Returns the version, the `Log` rows and the `Deployment` ids of the catalog `files` holds
 /// once it opens, after checking that it verifies clean.
 fn reopened(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Seen {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::with_files(seed, Config::default(), files);
     let mut got = None;
     finished(&mut sim, |rt| {
@@ -159,7 +158,6 @@ fn shop_with_web(
     catalog: &mut Catalog,
     txns: &Transactions<SimRuntime>,
 ) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     catalog.migrate(pager, txns, SHOP).expect("the schema");
     grants::create_role(catalog, pager, txns, 1, "web");
     grants::deployment_grant(catalog, pager, txns, 1, "web", "assert");
@@ -167,7 +165,6 @@ fn shop_with_web(
 
 #[test]
 fn a_crash_at_every_flush_of_a_migration_with_grants_keeps_both_row_classes() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let seen = at_every_flush(
         144,
         |rt, pager, catalog, txns| {
@@ -208,7 +205,6 @@ fn a_crash_at_every_flush_of_naming_the_counters_page_frees_or_names_it() {
 
 #[test]
 fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let seed = 146;
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt| {
@@ -297,7 +293,6 @@ fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() 
 
 #[test]
 fn every_carried_log_target_revokes_its_grant_by_its_text() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(143, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &pager_options(FRAMES)).expect("create");
@@ -329,7 +324,6 @@ rename relation customers to clients
             .grants
             .iter()
             .map(|g| {
-                let _spend = adtb_lang::limit::Spend::unbounded();
                 let t = g.privilege.target_text(schema).expect("a live target");
                 (g.privilege.clone(), t)
             })
@@ -361,7 +355,6 @@ rename relation customers to clients
 
 #[test]
 fn a_refused_migration_leaves_the_grant_rows_and_the_page_of_id_counters_as_they_were() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let seed = 147;
     let mut sim = Sim::new(seed, Config::default());
     let mut before = None;

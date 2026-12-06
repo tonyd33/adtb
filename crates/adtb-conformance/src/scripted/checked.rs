@@ -54,7 +54,6 @@ pub(super) fn probed(kernel: bool, rest: &str) -> Option<Checked> {
 
 /// Returns the compiled schema `db` holds.
 pub(super) fn held(db: &Database<SimRuntime>) -> Result<Compiled, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let committed = db.testing().source().committed();
     let committed = committed.map_err(|e| format!("the schema is not committed: {e}"))?;
     check_schema(committed).map_err(|_| "the open database's schema does not check".into())
@@ -62,7 +61,6 @@ pub(super) fn held(db: &Database<SimRuntime>) -> Result<Compiled, String> {
 
 /// Returns the compiled schema module `files` declare.
 pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let files: Vec<(FileId, SchemaFile)> = (0..).map(FileId).zip(files).collect();
     let built = build(&files).map_err(|_| "the schema does not build")?;
     check_schema(built).map_err(|_| "the schema does not check".into())
@@ -70,7 +68,6 @@ pub(super) fn built(files: Vec<SchemaFile>) -> Result<Compiled, String> {
 
 /// Returns why compiled schema `c` does not normalise, if it does not.
 pub(super) fn sound(c: &Compiled) -> Result<(), String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     norm::program(c)
         .map(drop)
         .map_err(|e| format!("the schema does not normalise: {e:?}"))
@@ -78,7 +75,6 @@ pub(super) fn sound(c: &Compiled) -> Result<(), String> {
 
 /// Compare what `probe` prints of schema `c` with the step's rows.
 pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), Differs> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let at = |e: String| Differs::at(step, e);
     let got = match probe {
         Checked::Type(params) => adhoc(c, &step.body, params, false).map_err(at)?,
@@ -101,7 +97,6 @@ fn adhoc(
     params: &[(String, String)],
     kernel: bool,
 ) -> Result<Vec<String>, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let s = c.committed();
     let checker = Checker::of_adhoc(s, Visible::all(s));
     let mut tys = BTreeMap::new();

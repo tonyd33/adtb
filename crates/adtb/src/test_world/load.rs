@@ -23,8 +23,6 @@ pub fn open(rt: &SimRuntime, decls: &str) -> Database<SimRuntime> {
 
 /// Open the database as [`open`] does, with `options`.
 pub fn open_with(rt: &SimRuntime, decls: &str, options: &OpenOptions) -> Database<SimRuntime> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let m = migration(decls).expect("the declarations check");
     open::opened(rt, FILE, &Log::new([m]), options)
 }

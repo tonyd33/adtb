@@ -105,7 +105,6 @@ fn covering(g: &Granted) -> Option<&GrantTarget> {
 /// it: it is refused, leaves the grant held, or takes a grant of another role, privilege or
 /// relation.
 fn unrevoked(source: &Source) -> Option<String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let schema = match source.schema() {
         Ok(s) => s,
         Err(ds) => return Some(format!("the source does not build: {ds:?}")),

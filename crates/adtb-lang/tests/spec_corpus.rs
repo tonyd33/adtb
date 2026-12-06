@@ -351,7 +351,6 @@ impl Files {
 }
 
 fn schema_of(entries: &[Entry]) -> Result<Compiled, Vec<String>> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let fs = files(entries)?;
     let render =
         |ds: Vec<FileDiag>| -> Vec<String> { ds.iter().map(|d| fs.render(entries, d)).collect() };
@@ -366,7 +365,6 @@ fn check_block(
     prelude: &[Entry],
     registered: &[Registered],
 ) -> Result<(), Vec<String>> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let Prepared {
         compiled: program,
         module,

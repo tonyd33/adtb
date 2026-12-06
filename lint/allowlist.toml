@@ -225,6 +225,17 @@
 "crates/adtb/src/storage/lost_bitmap_tests.rs" = 1
 "crates/adtb/src/write/write_states_tests.rs" = 1
 
+[new_text]
+"crates/adtb/src/api/host.rs" = 1
+"crates/adtb/src/api/mod.rs" = 1
+"crates/adtb/src/api/registered/check.rs" = 1
+"crates/adtb/src/api/registered/mod.rs" = 4
+"crates/adtb/src/api/text.rs" = 1
+"crates/adtb/src/catalog/migration.rs" = 1
+"crates/adtb/src/catalog/mod.rs" = 1
+"crates/adtb/src/catalog/readers.rs" = 1
+"crates/adtb/src/catalog/steps.rs" = 2
+
 [owner_authorities]
 "crates/adtb/src/api/mod.rs" = 1
 "crates/adtb/src/api/registered/mod.rs" = 2

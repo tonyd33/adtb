@@ -6,7 +6,7 @@ use adtb_lang::check::Compiled;
 use adtb_lang::depends;
 use adtb_lang::evolve::{self, Code, Privilege, Recorded, Resolved, RowMap, Source};
 use adtb_lang::kernel;
-use adtb_lang::norm::{self, Root};
+use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::schema::{Schema, Stage};
 use adtb_lang::textual::{self, Form, key_names};
@@ -192,12 +192,13 @@ impl Catalog {
         let old = self.checking();
         let changed = depends::changed(old, compiled);
         let rewritten = change::rewritten(old.committed(), compiled.committed(), &changed);
-        self.admits(compiled, texts, &rewritten)?;
+        let normal = self.admits(compiled, texts, &rewritten)?;
         let prepared = Prepared {
             next,
             operators,
             grantees,
             changed,
+            normal,
         };
         let (c, written) =
             self.mapped(m, (&file, text, &stepped), prepared, &rewritten, readers)?;
@@ -209,13 +210,13 @@ impl Catalog {
     /// Refuse the schema of `compiled`, whose index element texts are `texts`, when
     /// a constraint of it has no index-bounded incremental check over the heaps
     /// [`Catalog::heap_ids`] assigns a migration rewriting the relations `rewritten` names, and
-    /// its indexes; each reason.
+    /// its indexes; each reason. Returns the normal program of `compiled`.
     fn admits(
         &self,
         compiled: &Compiled,
         texts: &ElementTexts,
         rewritten: &BTreeSet<CatRelId>,
-    ) -> Result<(), Error> {
+    ) -> Result<NormalProgram, Error> {
         let (schema, program) = (compiled.committed(), compiled.program());
         let normal = norm::program(compiled).map_err(|e| match e.cause {
             norm::Cause::TooLarge(_) => Error::Refused(vec![e.to_string()]),
@@ -242,7 +243,7 @@ impl Catalog {
             }),
         })?;
         if why.is_empty() {
-            return Ok(());
+            return Ok(normal);
         }
         Err(Error::Refused(
             why.into_iter()
@@ -269,6 +270,7 @@ impl Catalog {
             operators,
             grantees,
             changed,
+            normal,
         } = prepared;
         let mut data = Data::new();
         for &rid in rewritten {
@@ -378,7 +380,8 @@ impl Catalog {
         let dormant = dormant?;
         pending::rewrite(m, &self.roots, &self.readers.pending, &readers.pending)?;
         built.readers = readers;
-        let why = built.violations(m, self.checking().committed(), rewritten, &changed)?;
+        let old = self.checking().committed();
+        let why = built.violations(m, old, rewritten, (&changed, &normal))?;
         if !why.is_empty() {
             let at = |id: Option<_>| id.and_then(|id| added.constraints.get(&id).copied());
             let why = why
@@ -1031,4 +1034,5 @@ struct Prepared {
     /// The roots [`depends::changed`] finds changed from the schema [`Catalog::checking`]
     /// returns to the one the migration leaves.
     changed: BTreeSet<Root>,
+    normal: NormalProgram,
 }

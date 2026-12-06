@@ -353,7 +353,6 @@ fn call_txn(
 /// on a database that starts empty, the items in order, each parameter drawn from `rng`.
 #[test]
 fn spec_corpus_results_inhabit_their_types() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let blocks = blocks();
     let base = running::version_12(&blocks);
     let parts = running::parts(&blocks, &base);
@@ -412,7 +411,6 @@ const QUERIES: usize = 12;
 /// and by predicate and its counts.
 #[test]
 fn generated_case_results_inhabit_their_types() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut out = Report::default();
     for seed in seeds(CASES) {
         let c = case(seed, QUERIES);
@@ -465,7 +463,6 @@ const FUZZ_SEEDS: u64 = 2000;
 /// Run every unmutated ad hoc statement the front-end fuzzer draws, over a database of a few rows.
 #[test]
 fn fuzzed_statement_results_inhabit_their_types() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let src = fuzz::SCHEMA
         .strip_prefix("module app\n")
         .expect("the fuzz schema is module `app`");
@@ -520,7 +517,6 @@ fn conformance_schema(body: &str) -> Option<Fixture> {
 /// database that starts empty, keeping the state of each `run`.
 #[test]
 fn conformance_results_inhabit_their_types() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     let mut out = Report::default();
     let corpus = Corpus::new(Format::Conformance, dir.clone());

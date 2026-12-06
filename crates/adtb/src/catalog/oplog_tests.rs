@@ -74,7 +74,6 @@ const FRAMES: usize = 64;
 /// Returns a recorded simulation of `SHOP`, a role for each of `roles` and then `second`, and
 /// the recorded write the second migration starts at.
 fn second_migration(seed: u64, roles: &[&str], second: &str) -> (Sim, usize) {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut sim = Sim::new(seed, Config::default());
     sim.record();
     let mut start = 0;

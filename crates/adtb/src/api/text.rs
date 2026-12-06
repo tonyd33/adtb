@@ -5,11 +5,9 @@ use adtb_lang::ast::AdhocItem;
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
-use adtb_lang::limit::Spend;
-
-use super::TEXT_BYTES;
+use adtb_lang::limit::{self, Spend};
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::parse::{Options, parse_adhoc};
+use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Committed as CommittedSchema;
@@ -20,6 +18,7 @@ use adtb_lang::types::{FnId, KeyCtors, RelRef, Ty};
 use crate::exec::Val;
 use crate::write::{self, Items, Outcome};
 
+use super::TEXT_BYTES;
 use super::bundle::Header;
 use super::cause::Broken;
 use super::command;
@@ -111,31 +110,40 @@ pub(super) enum TextError {
     Other(Error),
 }
 
-/// Returns why a new text is refused before it is parsed: it is longer than [`TEXT_BYTES`].
-pub(super) fn longer(text: &str) -> Option<String> {
-    (text.len() > TEXT_BYTES)
-        .then(|| format!("the text is longer than this build's {TEXT_BYTES} bytes"))
+/// Returns new text `text` parsed by `parse`, and the spend what this thread compiles is charged
+/// to until it drops: the allowance of the tokens of `text` and of `with`.
+///
+/// Fail, before parsing it, when `text` is longer than [`TEXT_BYTES`].
+pub(super) fn parse_new<'w, T>(
+    text: &str,
+    with: impl Iterator<Item = &'w str>,
+    parse: fn(&str, Options) -> parse::Parsed<T>,
+) -> Result<(parse::Parsed<T>, Spend), String> {
+    if text.len() > TEXT_BYTES {
+        return Err(format!(
+            "the text is longer than this build's {TEXT_BYTES} bytes"
+        ));
+    }
+    let parsed = parse(text, Options::default());
+    let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
+    Ok((parsed, Spend::of_tokens(tokens)))
 }
 
-/// Ad hoc text and the items parsed from it.
+/// Ad hoc text and the items parsed from it, and the spend of compiling it.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
-    tokens: usize,
+    spend: Spend,
 }
 
 impl Parsed<'_> {
-    /// Charge what this thread compiles to the text until the returned spend drops.
-    pub(super) fn spend(&self) -> Spend {
-        Spend::of_tokens(self.tokens)
-    }
-
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
     }
 
-    pub(super) fn into_items(self) -> Vec<AdhocItem> {
-        self.items
+    /// Returns the items and the spend of compiling them.
+    pub(super) fn into_items(self) -> (Vec<AdhocItem>, Spend) {
+        (self.items, self.spend)
     }
 }
 
@@ -162,26 +170,17 @@ impl Prepared {
         caller: Val,
     ) -> Result<Prepared, Error> {
         let parsed = Self::parsed(text)?;
-        let _spend = parsed.spend();
         Self::of_items(compiled, hash, bundles, &parsed, params, caller)
     }
 
-    /// Returns the items of `text`, reading no schema, refusing a text past [`TEXT_BYTES`]
-    /// before reading it.
+    /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        if let Some(why) = longer(text) {
-            return Err(Error::invalid(why));
-        }
-        let parsed = parse_adhoc(text, Options::default());
-        let tokens = parsed.tokens();
+        let (parsed, spend) =
+            parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
         let items = parsed
             .ok()
             .map_err(|ds| Error::invalid(messages(ds.iter().map(|d| &d.message))))?;
-        Ok(Parsed {
-            text,
-            items,
-            tokens,
-        })
+        Ok(Parsed { text, items, spend })
     }
 
     /// Returns `parsed` checked as [`Prepared::new`] checks its text.
@@ -288,15 +287,16 @@ impl Prepared {
         let reads = adhoc
             .sources()
             .into_iter()
-            .map(|src| Ok(permission::reads(schema, &reads::of(&text, src)?)))
-            .collect();
+            .map(|src| reads::of(&text, src).map(|r| permission::reads(schema, &r)))
+            .collect::<Result<_, _>>()
+            .map_err(|s| TextError::Checker(Error::invalid(s.to_string())))?;
         Ok(Prepared {
             compiled: text,
             terms: Arc::new(terms),
             items: Normal {
                 items,
                 kind: adhoc.kind(),
-                reads: Some(reads),
+                reads: Some(Ok(reads)),
             },
             commands,
             params: bound,

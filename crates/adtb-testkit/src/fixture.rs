@@ -26,7 +26,6 @@ pub struct Fixture {
 impl Fixture {
     /// Build the schema `src` declares, a module file without its `module` line.
     pub fn new(src: &str) -> Fixture {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let text = format!("module app\n{src}");
         let file = parse_schema(&text, Options::default())
             .ok()
@@ -171,7 +170,6 @@ impl Fixture {
     /// Evaluate the one statement of ad hoc text `text`, each parameter given as name, type and
     /// value.
     pub fn eval_with(&self, text: &str, params: &[(&str, &str, Value)]) -> Result<Value, Abort> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items: Vec<AdhocItem> = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
@@ -193,7 +191,6 @@ impl Fixture {
 
     /// Returns whether ad hoc text `text` parses and checks as one expression.
     pub fn checks(&self, text: &str) -> bool {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let Ok(items) = parse_adhoc(text, Options::default()).ok() else {
             return false;
         };
@@ -208,7 +205,6 @@ impl Fixture {
         text: &str,
         params: &[(&str, &str, Value)],
     ) -> Result<Outcome, Abort> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items: Vec<AdhocItem> = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
@@ -254,7 +250,6 @@ impl Fixture {
     /// error is the ordinal, from 1, of the item that aborted, every item of the text counted,
     /// and its abort, and nothing is kept.
     pub fn text(&mut self, text: &str) -> Result<Vec<Value>, (usize, Abort)> {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let items: Vec<AdhocItem> = parse_adhoc(text, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("`{text}` does not parse: {ds:?}"));
@@ -402,7 +397,6 @@ pub fn keys(is: impl IntoIterator<Item = i64>) -> Value {
 }
 
 fn checked(schema: adtb_lang::schema::Schema) -> Compiled {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let schema = Committed::new(schema).expect("a schema built with nothing ahead commits");
     check_schema(schema).unwrap_or_else(|ds| panic!("the schema does not check: {ds:?}"))
 }

@@ -902,7 +902,6 @@ fn an_index_mark_fails_a_write_it_covers_with_no_page_damaged() {
 }
 
 fn hash_log() -> String {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     use adtb_lang::evolve::Source;
     use adtb_lang::parse::{Options as ParseOptions, parse_migration};
     let file = parse_migration(APP, ParseOptions::default()).ok().unwrap();

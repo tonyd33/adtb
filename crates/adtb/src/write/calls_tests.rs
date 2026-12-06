@@ -766,7 +766,6 @@ struct Prepared {
 }
 
 fn prepare<R: Runtime>(w: &WritePath<R>, text: &str) -> Prepared {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let items = parse_adhoc(text, Options::default())
         .ok()
         .unwrap_or_else(|_| panic!("`{text}` does not parse"));

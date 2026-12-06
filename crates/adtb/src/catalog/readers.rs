@@ -954,7 +954,6 @@ fn schema_at(source: &Source, v: u64) -> Option<Schema> {
 
 /// Returns the source of the version `v` of `source`'s log.
 pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
-    let _stored = adtb_lang::limit::Spend::unbounded();
     if v == 0 || v > source.version() {
         return None;
     }

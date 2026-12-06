@@ -17,15 +17,18 @@ query is checked when it is submitted.
 
 Compiling a new text, which checks it, normalises it, analyses what it
 writes and judges what it reads, is bounded by a budget of this build
-that grows with the number of tokens of the text. A text past it is
+that grows with the number of tokens of the text; a migration's budget
+also grows with the tokens of the schema it changes, and covers checking
+again each live bundle against it. A text past it is
 refused, with a detail naming the first pass that ran out: a bundle
 with `Invalid`, a migration with `SchemaRefused`
 ([evolution.md](evolution.md#32-checks-at-apply)), and ad hoc text
 with `Invalid`, except that a role that does not read the schema
 catalog relations is first answered with the one `Denied` of
 [security.md](security.md#45-ad-hoc-rights). The budget's value is not
-part of this specification. A body already stored is never charged:
-not when a file opens, nor when a stored bundle is checked again.
+part of this specification. A body already stored is never charged
+apart from a new migration: not when a file opens or a logged
+migration is replayed, nor when a stored bundle is read again.
 
 Rulings: engine/limits/observed/refusal-only, engine/limits/refusal-class/invalid, engine/limits/stored-open/free
 

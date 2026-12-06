@@ -174,7 +174,6 @@ fn hash(migrations: &[String]) -> Result<String, String> {
 }
 
 fn replayed_hash(migrations: &[String]) -> Result<String, String> {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for (v, text) in (1..).zip(migrations) {
         let file = parse_migration(text, Options::default())

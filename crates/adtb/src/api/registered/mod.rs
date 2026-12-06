@@ -7,14 +7,14 @@ use std::sync::Arc;
 use adtb_sys::gated::GatedWeak;
 use std::time::SystemTime;
 
-use adtb_lang::ast::{BundleItem, Import, OperatorKind};
+use adtb_lang::ast::{BundleFile, BundleItem, Import, OperatorKind};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spend;
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
-use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
+use adtb_lang::parse::{Options, Parsed, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
 use adtb_lang::schema::Committed as CommittedSchema;
@@ -41,7 +41,7 @@ use super::reads::Reads;
 use super::server::{holds_monitor, monitored};
 use super::settings::Settings;
 use super::stated::{self, Hashes, PinSites, Placing};
-use super::text::longer;
+use super::text::parse_new;
 use super::text::{DynRows, Normal, Prepared, rows};
 use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
@@ -77,16 +77,19 @@ impl Registration {
     /// states a clause this engine does not run.
     pub fn bundle(text: impl Into<String>) -> Result<Registration, Error> {
         let text = text.into();
-        match longer(&text) {
-            Some(why) => Err(Error::invalid(why)),
-            None => Registration::stored(text),
-        }
+        let (parsed, _) =
+            parse_new(&text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
+        Registration::of(parsed, text)
     }
 
-    /// Returns the registration of the bundle file `text` as [`Registration::bundle`] does, of
-    /// any length.
+    /// Returns the registration of the stored bundle file `text`, of any length.
     fn stored(text: String) -> Result<Registration, Error> {
-        let file = parse_bundle(&text, Options::default())
+        Registration::of(parse_bundle(&text, Options::default()), text)
+    }
+
+    /// Returns the registration of the bundle file `text`, parsed as `parsed`.
+    fn of(parsed: Parsed<BundleFile>, text: String) -> Result<Registration, Error> {
+        let file = parsed
             .ok()
             .map_err(|ds| Error::invalid(joined(ds.iter().map(|d| d.message.as_str()))))?;
         let header = Header::of(&file.header, &text)?;
@@ -590,12 +593,11 @@ pub(super) fn register(
     Ok(out)
 }
 
-/// Returns the spend of new registration `r`, refusing a text past this build's bytes.
+/// Returns the spend of checking new registration `r`, refusing a text [`parse_new`] refuses.
 pub(super) fn spend(r: &Registration) -> Result<Spend, Error> {
-    match longer(&r.text) {
-        Some(why) => Err(Error::invalid(why)),
-        None => Ok(Spend::of_texts([r.text.as_str()])),
-    }
+    let (_, spend) =
+        parse_new(&r.text, std::iter::empty(), parse_bundle).map_err(Error::invalid)?;
+    Ok(spend)
 }
 
 /// Check and normalise registration `r` as [`register`] does.
@@ -1043,7 +1045,6 @@ fn translations(
 
 /// Returns the bundle file `text` checked at the version it pins, whatever its state.
 pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
-    let _stored = Spend::unbounded();
     let r = Registration::stored(text.to_owned())?;
     let (h, at) = r
         .header

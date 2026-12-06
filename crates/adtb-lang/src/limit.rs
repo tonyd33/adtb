@@ -119,55 +119,29 @@ impl Spent {
     }
 }
 
-/// What the text this thread compiles has left to spend.
-#[derive(Clone, Copy, Debug)]
-enum Left {
-    /// No spend is installed: every charge is refused.
-    Unset,
-    /// The text may spend this much more.
-    Has(usize),
-    /// The text spent past its allowance in this pass.
-    Out(Pass),
-}
-
 thread_local! {
-    static LEFT: std::cell::Cell<Left> = const { std::cell::Cell::new(Left::Unset) };
+    /// What the text this thread compiles has left to spend, or the pass it spent past its
+    /// allowance in; none while no spend is installed.
+    static LEFT: std::cell::Cell<Option<Result<usize, Pass>>> = const { std::cell::Cell::new(None) };
 }
 
 /// The spend left to the text this thread compiles. While one lives, check, normalise, the
-/// permission analysis and read sets on this thread charge it; with none, each of their charges
-/// is refused.
+/// permission analysis and read sets on this thread charge it; with none, nothing is charged.
 #[derive(Debug)]
 #[must_use = "the text is charged only while this lives"]
 pub struct Spend {
-    before: Left,
+    before: Option<Result<usize, Pass>>,
     thread: std::marker::PhantomData<*const ()>,
 }
 
 impl Spend {
-    fn of(left: usize) -> Spend {
-        Spend {
-            before: LEFT.replace(Left::Has(left)),
-            thread: std::marker::PhantomData,
-        }
-    }
-
     /// Charge what this thread compiles until the returned spend drops to a text of `tokens`
     /// tokens, allowed [`BASE_SPEND`] and a multiple of them.
     pub fn of_tokens(tokens: usize) -> Spend {
-        Spend::of(allowance(tokens))
-    }
-
-    /// Charge what this thread compiles until the returned spend drops to one text of the tokens
-    /// of `texts`.
-    pub fn of_texts<'t>(texts: impl IntoIterator<Item = &'t str>) -> Spend {
-        Spend::of_tokens(texts.into_iter().map(|t| crate::lex::lex(t).0.len()).sum())
-    }
-
-    /// Charge what this thread compiles until the returned spend drops to text already stored,
-    /// which no charge refuses.
-    pub fn unbounded() -> Spend {
-        Spend::of(usize::MAX)
+        Spend {
+            before: LEFT.replace(Some(Ok(allowance(tokens)))),
+            thread: std::marker::PhantomData,
+        }
     }
 }
 
@@ -177,20 +151,24 @@ impl Drop for Spend {
     }
 }
 
+/// Returns the tokens of `text`.
+pub fn tokens(text: &str) -> usize {
+    crate::lex::lex(text).0.len()
+}
+
 /// Charge `n` to the text this thread compiles in `pass`. Fails when less is left, naming the
 /// first pass that found too little; every later charge of the text fails naming that pass.
 pub(crate) fn charge(pass: Pass, n: usize) -> Result<(), Spent> {
     match LEFT.get() {
-        Left::Has(left) if left >= n => {
-            LEFT.set(Left::Has(left - n));
+        Some(Ok(left)) if left >= n => {
+            LEFT.set(Some(Ok(left - n)));
             Ok(())
         }
-        Left::Has(_) => {
-            LEFT.set(Left::Out(pass));
+        Some(Ok(_)) => {
+            LEFT.set(Some(Err(pass)));
             Err(Spent(pass))
         }
-        Left::Out(first) => Err(Spent(first)),
-        Left::Unset if cfg!(test) => Ok(()),
-        Left::Unset => Err(Spent(pass)),
+        Some(Err(first)) => Err(Spent(first)),
+        None => Ok(()),
     }
 }

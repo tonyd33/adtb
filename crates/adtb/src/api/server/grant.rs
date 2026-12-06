@@ -10,7 +10,6 @@ use adtb_lang::evolve::{
     deployment_grant, family_query,
 };
 use adtb_lang::ids::held_id;
-use adtb_lang::limit::Spend;
 use adtb_lang::signature::{self, Ids};
 
 use crate::catalog;
@@ -143,7 +142,6 @@ impl<R: Runtime> Calls<'_, R> {
             return Ok(());
         }
         let after = tables::deployed(grants.iter().filter(|g| !deleted.contains(&g.id)));
-        let _stored = Spend::unbounded();
         let mut lacking = Lacking::new(&self.e.source.grants, &after);
         let s = *self.e.settings.lock(&self.e.rt);
         let mut lines = Vec::new();
@@ -240,7 +238,7 @@ pub(super) fn on_relation(p: &ast::Privilege) -> bool {
 }
 
 fn statement(text: &str) -> Result<Statement, Error> {
-    let mut items = Prepared::parsed(text)?.into_items().into_iter();
+    let mut items = Prepared::parsed(text)?.into_items().0.into_iter();
     match (items.next(), items.next()) {
         (Some(AdhocItem::Grant(g)), None) => Ok(g),
         _ => Err(Error::invalid(format!("`{text}` is not one grant"))),

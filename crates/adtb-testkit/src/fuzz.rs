@@ -91,7 +91,6 @@ impl Default for Front {
 
 impl Front {
     pub fn new() -> Front {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let file = parse_schema(SCHEMA, Options::default())
             .ok()
             .unwrap_or_else(|ds| panic!("the fuzz schema does not parse: {ds:?}"));
@@ -133,7 +132,6 @@ impl Front {
     }
 
     fn adhoc(&self, text: &str) -> Reached {
-        let _spend = adtb_lang::limit::Spend::unbounded();
         let Ok(items) = parse_adhoc(text, Options::default()).ok() else {
             return Reached::Refused;
         };
@@ -212,7 +210,6 @@ fn reached(normal: Result<(), norm::Error>) -> Reached {
 }
 
 fn schema(text: &str) -> Reached {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let Ok(file) = parse_schema(text, Options::default()).ok() else {
         return Reached::Refused;
     };

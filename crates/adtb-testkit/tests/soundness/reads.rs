@@ -850,7 +850,6 @@ fn show(schema: &Schema, f: FieldRef) -> String {
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn drawn_query_reads_are_within_the_read_set() {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let reads_schema = fuzz::reads_schema();
     let src = reads_schema
         .strip_prefix("module app\n")

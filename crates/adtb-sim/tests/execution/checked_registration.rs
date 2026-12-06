@@ -80,7 +80,6 @@ fn shop_sim(seed: u64) -> Sim {
 
 /// Returns the version hash of `migrations` as 64 hex digits.
 fn hash(migrations: &[&str]) -> String {
-    let _spend = adtb_lang::limit::Spend::unbounded();
     let mut source = Source::default();
     for text in migrations {
         let file = parse_migration(text, Options::default())

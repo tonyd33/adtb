@@ -1845,8 +1845,8 @@ const PASSES: [&str; 4] = [
 
 /// Contract: one spend bounds compiling a text, and a text past it is refused naming the first
 /// pass that ran out to a role reading the schema; a role that does not read it is denied
-/// instead, and the owner, whose reads are not judged, is refused only by checking and
-/// normalising. Searches the allowances of one text that every pass charges.
+/// instead, and the owner, whose writes are not analysed, is refused by every pass but that
+/// analysis. Searches the allowances of one text that every pass charges.
 #[test]
 fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_reader() {
     let text = "from d in docs.Draft where (fix x = [d.owner] union (from y in x select y) in x) != [] \
@@ -1893,7 +1893,7 @@ fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_
             "the refusals as the allowance grows"
         );
         for (k, (base, _)) in named.iter().enumerate() {
-            let owner = if k < 2 { &want[k] } else { &want[PASSES.len()] };
+            let owner = if k < 3 { &want[k] } else { &want[PASSES.len()] };
             assert_eq!(*owner, at(*base, "owner"), "the owner at {base}");
             let reader = if k < PASSES.len() {
                 fixed_denial("reader")
