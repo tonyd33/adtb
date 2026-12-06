@@ -266,3 +266,22 @@ fn every_chain_of_shared_calls_is_compiled_within_its_spend_or_refused_naming_th
         assert_eq!(refused.as_deref(), Some(refusal), "{witness:?}");
     }
 }
+
+/// Contract: building the incremental checks of a schema's constraints costs a constant multiple
+/// of their own terms, so twice the constraints cost at most 2.5 times the allocations to admit.
+#[test]
+fn twice_the_constraints_cost_at_most_twice_and_a_half_the_allocations_to_admit() {
+    let cost = |n| {
+        let text = (0..n).fold(format!("module app\n{RAWS}"), |text, i| {
+            text + &format!("constraint c{i} = from c in cnts, r in raws where r.n == c.n and c.n > {i} select r\n")
+        });
+        spent(&text, || constraint(&text))
+    };
+    let ((_, n, None), (_, twice, None)) = (cost(100), cost(200)) else {
+        panic!("200 constraints are admitted")
+    };
+    assert!(
+        twice * 2 <= n * 5,
+        "{n} allocations at 100 constraints, {twice} at 200"
+    );
+}

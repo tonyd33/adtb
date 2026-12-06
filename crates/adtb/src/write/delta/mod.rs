@@ -134,11 +134,13 @@ pub(super) enum Unadmitted {
     Spent(Spent),
 }
 
-/// Why one constraint compiles to no incremental check.
-enum Outside {
-    Refused(Vec<String>),
-    Internal(Broken),
-    Spent(Spent),
+/// A delta query of a constraint, before it is planned.
+struct Query {
+    term: Tm,
+    trigger: Option<Var>,
+    /// The change that runs it, as a refusal names it.
+    what: String,
+    inputs: Vec<Input>,
 }
 
 /// A constraint the schema cannot admit: it has no index-bounded incremental check.
@@ -165,7 +167,7 @@ pub(super) fn compile(
     catalog: &Catalog,
 ) -> Result<Vec<Checks>, Unadmitted> {
     let named = denials(schema, normal).map_err(Unadmitted::Internal)?;
-    let mut transitions = Vec::new();
+    let mut transitions = HashMap::new();
     let mut found = Vec::new();
     let mut refused = Vec::new();
     for (of, qualified, t) in named {
@@ -192,7 +194,7 @@ pub(super) fn compile(
         for (at, x, r, s) in found_transitions {
             let v = terms.var(&format!("%transition{}", at.0), terms.ty(at).clone());
             vars.insert(at, v);
-            own.push((v, x, r, s));
+            own.push((v, (x, r, s)));
         }
         let t = terms.substitute(schema, t, |terms, at, _| {
             let v = *vars.get(&at)?;
@@ -206,23 +208,45 @@ pub(super) fn compile(
     }
     let mut cx = Compiler {
         schema,
-        normal,
-        catalog,
         terms,
         facts: Facts::default(),
         total: Totality::new(schema, RootKind::Constraint)
             .with_aggregates(normal.terms(), normal.aggregate_parts()),
-        transitions: transitions
-            .into_iter()
-            .map(|(v, x, r, s)| (v, (x, r, s)))
-            .collect(),
+        transitions,
         inputs: BTreeMap::new(),
         written: Written::default(),
     };
-    let mut out = Vec::new();
+    let mut built = Vec::new();
     for (of, name, t, reads, whole) in found {
-        cx.inputs.clear();
-        match cx.constraint(t) {
+        let queries = cx.constraint(t).map_err(Unadmitted::Spent)?;
+        built.push((of, name, reads, whole, queries));
+    }
+    let roots: Vec<_> = (built.iter().flat_map(|(.., queries)| queries))
+        .map(|q| {
+            (
+                q.term,
+                q.inputs.iter().map(|i| i.var).chain(q.trigger).collect(),
+            )
+        })
+        .collect();
+    let valid = adtb_lang::kernel::ValidTerms::new(schema, cx.terms.clone(), &roots)
+        .map_err(|e| Unadmitted::Internal(Broken::IllTyped(e)))?;
+    let ts: Vec<Tm> = roots.iter().map(|r| r.0).collect();
+    let mut plans = plan::plan_bounded(
+        schema,
+        normal,
+        catalog,
+        valid.valid(),
+        &ts,
+        RootKind::Constraint,
+    )
+    .into_iter();
+    let mut out = Vec::new();
+    for (of, name, reads, whole, queries) in built {
+        match cx
+            .planned(queries.into_iter().zip(plans.by_ref()))
+            .map_err(Unadmitted::Internal)?
+        {
             Ok(deltas) => out.push(Checks {
                 of,
                 name,
@@ -230,12 +254,10 @@ pub(super) fn compile(
                 deltas,
                 whole,
             }),
-            Err(Outside::Refused(why)) => refused.extend(why.into_iter().map(|detail| Refusal {
+            Err(why) => refused.extend(why.into_iter().map(|detail| Refusal {
                 constraint: name.clone(),
                 detail,
             })),
-            Err(Outside::Internal(b)) => return Err(Unadmitted::Internal(b)),
-            Err(Outside::Spent(s)) => return Err(Unadmitted::Spent(s)),
         }
     }
     if refused.is_empty() {
@@ -433,8 +455,6 @@ struct Source {
 
 struct Compiler<'a> {
     schema: &'a Committed,
-    normal: &'a NormalProgram,
-    catalog: &'a Catalog,
     terms: &'a mut Terms,
     facts: Facts,
     total: Totality<'a>,
@@ -581,9 +601,9 @@ impl Compiler<'_> {
         })
     }
 
-    /// Returns the delta queries of the constraint `name` with query `q`, or every reason it is
-    /// outside the bound.
-    fn constraint(&mut self, q: Tm) -> Result<Vec<Delta>, Outside> {
+    /// Returns the delta queries of the constraint with query `q`, each charged to the spend.
+    fn constraint(&mut self, q: Tm) -> Result<Vec<Query>, Spent> {
+        self.inputs.clear();
         let q = self.arm_queries(q);
         let mut binders = HashMap::new();
         let mut occurrences = Vec::new();
@@ -611,69 +631,59 @@ impl Compiler<'_> {
                 terms.push((t, Some(trigger), what));
             }
         }
+        let queries = terms.into_iter().map(|(t, trigger, what)| {
+            let term = self.priors(t);
+            Query {
+                term,
+                trigger,
+                what,
+                inputs: self.inputs_of(term),
+            }
+        });
+        Ok(queries.collect())
+    }
+
+    /// Returns the incremental checks of one constraint from each of its delta queries paired with
+    /// its plan, or every reason the constraint is outside the bound.
+    ///
+    /// Fail with the [`Broken`] a plan's error carries when planning broke a guarantee.
+    fn planned(
+        &mut self,
+        pairs: impl Iterator<Item = (Query, Result<Plan, plan::Error>)>,
+    ) -> Result<Result<Vec<Delta>, Vec<String>>, Broken> {
         let mut deltas = Vec::new();
         let mut why: Vec<String> = Vec::new();
-        let mut found = Vec::new();
-        for (t, trigger, what) in terms {
-            let t = self.priors(t);
-            let shapes = self.shapes(t);
-            let inputs = self.inputs_of(t);
-            found.push((t, trigger, what, shapes, inputs));
-        }
-        let roots: Vec<(Tm, Vec<Var>)> = found
-            .iter()
-            .map(|(t, trigger, _, _, inputs)| {
-                (*t, inputs.iter().map(|i| i.var).chain(*trigger).collect())
-            })
-            .collect();
-        let valid = adtb_lang::kernel::ValidTerms::new(self.schema, self.terms.clone(), &roots)
-            .map_err(|e| Outside::Internal(Broken::IllTyped(e)))?;
-        let ts: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
-        let plans = plan::plan_bounded(
-            self.schema,
-            self.normal,
-            self.catalog,
-            valid.valid(),
-            &ts,
-            RootKind::Constraint,
-        );
         let mut add = |r: String| {
             if !why.contains(&r) {
                 why.push(r);
             }
         };
-        for ((t, trigger, what, shapes, inputs), plan) in found.into_iter().zip(plans) {
-            for reason in shapes {
-                add(format!("{what}: {reason}"));
+        for (q, plan) in pairs {
+            for reason in self.shapes(q.term) {
+                add(format!("{}: {reason}", q.what));
             }
             match plan {
                 Ok(plan) => deltas.push(Delta {
-                    inputs,
-                    trigger,
-                    term: t,
+                    inputs: q.inputs,
+                    trigger: q.trigger,
+                    term: q.term,
                     plan,
                 }),
-                Err(e) => add(self.reason(&what, e)?),
+                Err(e) => add(self.reason(&q.what, e)?),
             }
         }
-        if why.is_empty() {
-            Ok(deltas)
-        } else {
-            Err(Outside::Refused(why))
-        }
+        Ok(if why.is_empty() { Ok(deltas) } else { Err(why) })
     }
 
     /// Charge delta query `t` written out to the text this thread compiles.
-    fn charge(&mut self, t: Tm) -> Result<(), Outside> {
-        self.written
-            .charge(Pass::Delta, self.terms, t)
-            .map_err(Outside::Spent)
+    fn charge(&mut self, t: Tm) -> Result<(), Spent> {
+        self.written.charge(Pass::Delta, self.terms, t)
     }
 
     /// Returns why `what` has no bounded check, for `e`; fails with an internal error as itself.
-    fn reason(&self, what: &str, e: plan::Error) -> Result<String, Outside> {
+    fn reason(&self, what: &str, e: plan::Error) -> Result<String, Broken> {
         match e.broken() {
-            Ok(b) => Err(Outside::Internal(Broken::BoundedPlan(b))),
+            Ok(b) => Err(Broken::BoundedPlan(b)),
             Err(e) => Ok(format!("{what}: {}", self.refusal(&e))),
         }
     }
