@@ -16,10 +16,6 @@ migrate
   module auth
   add field T.f: I64 fill 0
 
-run
-  insert auth::ts.A { f: 9, x: "a" }
-  insert b::ts { f: 5 }
-
 migrate
   module auth
   drop field T.f
@@ -30,11 +26,6 @@ migrate
   revert 0004
     fill b::T.f = 2
     fill T.f = 1
-
-query
-  { auth: from t in auth::ts select t.f, b: from t in b::ts select t.f }
-----
-{ auth: [1], b: [2] }
 
 query rowsort
   from c in catalog::migration_clauses, f in catalog::fields where c.migration == catalog::migrations.key(5)

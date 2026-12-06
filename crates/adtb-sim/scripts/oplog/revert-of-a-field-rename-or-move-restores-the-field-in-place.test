@@ -1,5 +1,58 @@
-# A revert of a field rename or of a move up restores the field under its name in its place.
+# A revert of a field rename or of a move up restores every declaration as it was.
 schema use migrating
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
+{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "Identity", type: "Key identities" }
+{ at: 2, name: "user", t: "Identity", type: "Key users" }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
+----
+{ r: "identities", t: "Identity" }
+{ r: "users", t: "User" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "index (user)", r: "identities" }
+{ clause: "key id", r: "identities" }
+{ clause: "key id", r: "users" }
+{ clause: "unique (email) in EmailPass", r: "identities" }
+{ clause: "unique (gid) in Google", r: "identities" }
+{ clause: "unique (sub) in Apple", r: "identities" }
+
+query rowsort
+  from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
+----
+{ field: "id", r: "identities", text: "generate uuidv7" }
+{ field: "id", r: "users", text: "generate sequence" }
+
+query rowsort
+  from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
+----
+{ c: "Apple", set: "OAuth" }
+{ c: "Google", set: "OAuth" }
+
+query rowsort
+  from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
+----
+{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+
+query rowsort
+  from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
+----
+"constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
 
 migrate
   module auth
@@ -10,18 +63,57 @@ migrate
   revert 0002
 
 query rowsort
-  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
-    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
-{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
-{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
+{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
 
 query rowsort
-  from f in catalog::fields.Header where f.sum.name == "Identity" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", type: "Key identities" }
-{ at: 2, name: "user", type: "Key users" }
+{ at: 1, name: "id", t: "Identity", type: "Key identities" }
+{ at: 2, name: "user", t: "Identity", type: "Key users" }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
+----
+{ r: "identities", t: "Identity" }
+{ r: "users", t: "User" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "index (user)", r: "identities" }
+{ clause: "key id", r: "identities" }
+{ clause: "key id", r: "users" }
+{ clause: "unique (email) in EmailPass", r: "identities" }
+{ clause: "unique (gid) in Google", r: "identities" }
+{ clause: "unique (sub) in Apple", r: "identities" }
+
+query rowsort
+  from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
+----
+{ field: "id", r: "identities", text: "generate uuidv7" }
+{ field: "id", r: "users", text: "generate sequence" }
+
+query rowsort
+  from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
+----
+{ c: "Apple", set: "OAuth" }
+{ c: "Google", set: "OAuth" }
+
+query rowsort
+  from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
+----
+{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+
+query rowsort
+  from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
+----
+"constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
 
 schema use migrating
 
@@ -34,16 +126,55 @@ migrate
   revert 0002
 
 query rowsort
-  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
-    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
 ----
-{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
-{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
-{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }], t: "Identity" }
+{ at: 1, c: "User", fields: [{ at: 1, name: "id", type: "Key users" }, { at: 2, name: "name", type: "Text" }], t: "User" }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }], t: "Identity" }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }], t: "Identity" }
 
 query rowsort
-  from f in catalog::fields.Header where f.sum.name == "Identity" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
 ----
-{ at: 1, name: "id", type: "Key identities" }
-{ at: 2, name: "user", type: "Key users" }
+{ at: 1, name: "id", t: "Identity", type: "Key identities" }
+{ at: 2, name: "user", t: "Identity", type: "Key users" }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.dropped == None select { r: r.name, t: r.sum.name }
+----
+{ r: "identities", t: "Identity" }
+{ r: "users", t: "User" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "index (user)", r: "identities" }
+{ clause: "key id", r: "identities" }
+{ clause: "key id", r: "users" }
+{ clause: "unique (email) in EmailPass", r: "identities" }
+{ clause: "unique (gid) in Google", r: "identities" }
+{ clause: "unique (sub) in Apple", r: "identities" }
+
+query rowsort
+  from d in catalog::defaults where d.relation.module == "auth" and d.dropped == None select { r: d.relation.name, field: d.field.name, text: d.text }
+----
+{ field: "id", r: "identities", text: "generate uuidv7" }
+{ field: "id", r: "users", text: "generate sequence" }
+
+query rowsort
+  from m in catalog::set_members where m.set.relation.module == "auth" and m.set.dropped == None select { set: m.set.name, c: m.ctor.name }
+----
+{ c: "Apple", set: "OAuth" }
+{ c: "Google", set: "OAuth" }
+
+query rowsort
+  from f in catalog::functions.Language where f.module == "auth" and f.dropped == None select { name: f.name, signature: f.signature, body: f.body }
+----
+{ body: "match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub", name: "display_name", signature: "(i: Identity) -> Text" }
+
+query rowsort
+  from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
+----
+"constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
 
