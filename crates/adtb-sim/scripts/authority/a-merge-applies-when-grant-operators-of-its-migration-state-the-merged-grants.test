@@ -1,0 +1,49 @@
+# A merge applies when grant operators of its migration state each grant it cannot carry, to the
+# same role.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) (user), insert identities.Apple to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `insert` grant of `support` on `identities`, which does not cover each of them alike; grant `insert` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+  grant read identities.Social to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration\nthe merge of `Google`, `Apple` into `Social` cannot carry the `insert` grant of `support` on `identities`, which does not cover each of them alike; grant `insert` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+  grant read identities.Social to web
+  grant insert identities.Social to web
+
+migrate
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+  grant read identities.Social (sub), insert identities.Social to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support insert auth::identities.Social"
+"support read auth::identities.EmailPass (user)"
+"support read auth::identities.Social (Social.sub)"
+

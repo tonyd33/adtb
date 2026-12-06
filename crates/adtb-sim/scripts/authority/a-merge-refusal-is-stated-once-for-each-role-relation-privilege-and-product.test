@@ -1,0 +1,19 @@
+# A merge refusal is stated once for each role, relation, privilege and product.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities.Google -> identities.Apple, read identities.Google, read identities.Google (gid) to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `retag` grant of `support` on `identities`, which does not cover each of them alike; grant `retag` on `identities.Social` to `support` in the same migration\nthe merge of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+

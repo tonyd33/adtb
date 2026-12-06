@@ -1,0 +1,56 @@
+# A merge is refused while a grant covers one of its sources and not the others, naming the
+# privilege, the role, the relation and the constructors.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `read` grant of `support` on `identities`, which does not cover each of them alike; grant `read` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant insert identities.(EmailPass | Apple) to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `insert` grant of `support` on `identities`, which does not cover each of them alike; grant `insert` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant retag identities.Google -> identities.Apple to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "merge constructor Identity.(Google | Apple) into Social", detail: "the merge of `Google`, `Apple` into `Social` cannot carry the `retag` grant of `support` on `identities`, which does not cover each of them alike; grant `retag` on `identities.Social` to `support` in the same migration" } } }
+  module auth
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+

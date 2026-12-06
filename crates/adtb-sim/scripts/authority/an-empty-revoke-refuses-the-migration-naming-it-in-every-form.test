@@ -1,0 +1,46 @@
+# A revoke matching no grant refuses its migration, naming it, in every form.
+schema use granting
+role support
+role web
+role ops
+role audit
+
+migrate
+  module auth
+  grant read identities.Google (user), insert identities.Google, retag identities.Google -> identities.Apple to support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read identities.Google (id) from support", detail: "`revoke read identities.Google (id) from support` matches no grant `support` holds" } } }
+  module auth
+  revoke read identities.Google (id) from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read identities.Google frozen (id) from support", detail: "`revoke read identities.Google frozen (id) from support` matches no grant `support` holds" } } }
+  module auth
+  revoke read identities.Google frozen (id) from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read identities.Google from support", detail: "`revoke read identities.Google from support` matches no grant `support` holds" } } }
+  module auth
+  revoke read identities.Google from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read identities.Google (user) from web", detail: "`revoke read identities.Google (user) from web` matches no grant `web` holds" } } }
+  module auth
+  revoke read identities.Google (user) from web
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke insert identities.Apple from support", detail: "`revoke insert identities.Apple from support` matches no grant `support` holds" } } }
+  module auth
+  revoke insert identities.Apple from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke delete identities.Google from support", detail: "`revoke delete identities.Google from support` matches no grant `support` holds" } } }
+  module auth
+  revoke delete identities.Google from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke retag identities.Apple -> identities.Google from support", detail: "`revoke retag identities.Apple -> identities.Google from support` matches no grant `support` holds" } } }
+  module auth
+  revoke retag identities.Apple -> identities.Google from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke retag identities.Google -> identities.Apple except (Google -> Apple) from support", detail: "`revoke retag identities.Google -> identities.Apple except (Google -> Apple) from support` matches no grant `support` holds" } } }
+  module auth
+  revoke retag identities.Google -> identities.Apple except (Google -> Apple) from support
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke insert identities.Google, delete identities.Google from support", detail: "`revoke insert identities.Google, delete identities.Google from support` matches no grant `support` holds" } } }
+  module auth
+  revoke insert identities.Google, delete identities.Google from support

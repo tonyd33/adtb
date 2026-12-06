@@ -1,0 +1,70 @@
+# Each grant target form is stored reprinted with its constructors and fields in id order, and the
+# stored text grants again as the same row and revokes it.
+schema use granting
+role support
+
+migrate
+  module auth
+  grant read identities to support
+  grant read identities.(Google | EmailPass) (Google.gid, user, EmailPass.email) to support
+  grant read identities.OAuth to support
+  grant read identities.Apple frozen (sub, id) to support
+  grant update identities.(Apple | Google) (user) to support
+  grant insert identities.(Apple | EmailPass) to support
+  grant delete identities.Apple to support
+  grant retag identities -> identities except (Google -> Apple, Apple -> Google, Apple -> EmailPass) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+"support read auth::identities.(EmailPass | Google) (user, EmailPass.email, Google.gid)"
+"support read auth::identities.OAuth frozen (id, user, Google.gid, Apple.sub)"
+"support read auth::identities.Apple frozen (id, Apple.sub)"
+"support update auth::identities.(Google | Apple) (user)"
+"support insert auth::identities.(EmailPass | Apple)"
+"support delete auth::identities.Apple"
+"support retag auth::identities -> auth::identities except (Google -> Apple, Apple -> EmailPass, Apple -> Google)"
+
+migrate
+  module auth
+  grant read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub) to support
+  grant read auth::identities.(EmailPass | Google) (user, EmailPass.email, Google.gid) to support
+  grant read auth::identities.OAuth frozen (id, user, Google.gid, Apple.sub) to support
+  grant read auth::identities.Apple frozen (id, Apple.sub) to support
+  grant update auth::identities.(Google | Apple) (user) to support
+  grant insert auth::identities.(EmailPass | Apple) to support
+  grant delete auth::identities.Apple to support
+  grant retag auth::identities -> auth::identities except (Google -> Apple, Apple -> EmailPass, Apple -> Google) to support
+
+query rowsort
+  from g in catalog::grants where g.kind == Log
+    select g.grantee ++ " " ++ g.privilege ++ " " ++ (match g.target | Some t -> t.value | None -> "")
+      ++ (if g.grant_option then " with grant option" else "")
+----
+"support read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub)"
+"support read auth::identities.(EmailPass | Google) (user, EmailPass.email, Google.gid)"
+"support read auth::identities.OAuth frozen (id, user, Google.gid, Apple.sub)"
+"support read auth::identities.Apple frozen (id, Apple.sub)"
+"support update auth::identities.(Google | Apple) (user)"
+"support insert auth::identities.(EmailPass | Apple)"
+"support delete auth::identities.Apple"
+"support retag auth::identities -> auth::identities except (Google -> Apple, Apple -> EmailPass, Apple -> Google)"
+
+migrate
+  module auth
+  revoke read auth::identities frozen (id, user, EmailPass.email, EmailPass.hash, Google.gid, Apple.sub) from support
+  revoke read auth::identities.(EmailPass | Google) (user, EmailPass.email, Google.gid) from support
+  revoke read auth::identities.OAuth frozen (id, user, Google.gid, Apple.sub) from support
+  revoke read auth::identities.Apple frozen (id, Apple.sub) from support
+  revoke update auth::identities.(Google | Apple) (user) from support
+  revoke insert auth::identities.(EmailPass | Apple) from support
+  revoke delete auth::identities.Apple from support
+  revoke retag auth::identities -> auth::identities except (Google -> Apple, Apple -> EmailPass, Apple -> Google) from support
+
+query
+  count(g for g in catalog::grants where g.kind == Log)
+----
+0
