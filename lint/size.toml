@@ -25,7 +25,7 @@
 "crates/adtb/src/storage/dump_tests.rs" = 10702
 
 [prod]
-"crates/adtb" = 234680
+"crates/adtb" = 234727
 "crates/adtb-codegen" = 4753
 "crates/adtb-exec" = 102379
 "crates/adtb-file" = 5955
@@ -52,7 +52,7 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 7390
-"crates/adtb-sim" = 304556
+"crates/adtb-sim" = 304614
 "crates/adtb-simkit" = 5378
 "crates/adtb-store" = 68874
 "crates/adtb-sys" = 8832
