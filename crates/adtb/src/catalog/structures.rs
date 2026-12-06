@@ -59,6 +59,7 @@ pub(crate) struct Structures {
     root: Pid,
     counters: Option<Pid>,
     rows: Option<Arc<Heap>>,
+    history_large: LargeStore,
     sums: Vec<Listed>,
     trees: Vec<(Holder, BTree)>,
 }
@@ -71,6 +72,7 @@ impl Catalog {
             root: self.root,
             counters: self.sequences(),
             rows: None,
+            history_large: self.kept.large(),
             sums: Vec::new(),
             trees: Vec::new(),
         };
@@ -144,8 +146,14 @@ impl Structures {
     /// Returns whether `owner` owns the tree recording when each transaction kept in history
     /// committed.
     pub(crate) fn is_commit_times(&self, owner: u32) -> bool {
-        let mut trees = self.trees.iter();
-        trees.any(|(h, t)| *h == Holder::CommitTimes && t.owner() == owner)
+        self.trees
+            .iter()
+            .any(|(h, t)| *h == Holder::CommitTimes && t.owner() == owner)
+    }
+
+    /// Returns whether `id` is the heap id of the large-value store of every history heap.
+    pub(crate) fn is_history_large(&self, id: u32) -> bool {
+        self.history_large.id() == id
     }
 
     /// Returns the heap of the catalog's rows, which also holds the kept rows.

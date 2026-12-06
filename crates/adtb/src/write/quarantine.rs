@@ -100,14 +100,13 @@ pub(super) fn named(
     objects: &BTreeMap<Quarantine, Option<MarkFailure>>,
     name: impl Fn(Quarantine) -> String,
 ) -> String {
-    let mut names = Vec::new();
-    for (object, failed) in objects {
-        let mut name = name(*object);
-        if let Some(e) = failed {
-            name.push_str(&format!(" (the mark holds only in memory: {e})"));
-        }
-        names.push(name);
-    }
+    let names: Vec<String> = objects
+        .iter()
+        .map(|(object, failed)| match failed {
+            Some(e) => format!("{} (the mark holds only in memory: {e})", name(*object)),
+            None => name(*object),
+        })
+        .collect();
     names.join(", ")
 }
 

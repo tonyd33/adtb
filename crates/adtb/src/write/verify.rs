@@ -88,23 +88,24 @@ pub enum Found {
 }
 
 impl Found {
-    fn of_damage(pid: Pid, damage: Damage) -> Found {
-        let at = PageError { pid, damage }.to_string();
-        match damage {
+    /// Returns the finding of `e`.
+    pub(crate) fn of_page(e: PageError) -> Found {
+        let at = e.to_string();
+        match e.damage {
             Damage::Checksum | Damage::Shape(_) => Found::Checksum {
                 at,
-                page: Some(pid),
+                page: Some(e.pid),
             },
             Damage::Unreadable => Found::Checksum { at, page: None },
-            Damage::Stale { .. } => Found::StalePage { at, page: pid },
-            Damage::Settled { .. } => Found::Settled { at, page: pid },
+            Damage::Stale { .. } => Found::StalePage { at, page: e.pid },
+            Damage::Settled { .. } => Found::Settled { at, page: e.pid },
             Damage::LogUnproven { .. } => Found::Structure { at },
         }
     }
 
     fn of_storage(f: storage::Finding) -> Found {
         match f {
-            storage::Finding::Page { pid, damage } => Found::of_damage(pid, damage),
+            storage::Finding::Page { pid, damage } => Found::of_page(PageError { pid, damage }),
             storage::Finding::Orphan(pid) => Found::Structure {
                 at: format!("page {} was written by no retained log record", pid.0),
             },
@@ -115,16 +116,14 @@ impl Found {
         }
     }
 
-    /// Returns the finding of `e`.
-    pub(crate) fn of_page(e: PageError) -> Found {
-        Found::of_damage(e.pid, e.damage)
-    }
-
     /// Returns the finding of `f`, each structure named by `name`, `None` for what a crash may
     /// leave on a sound file: an unsettled directory entry or an overcounted head.
     pub(crate) fn of_problem(f: &Finding, name: impl Fn(Owner) -> String) -> Option<Found> {
         match &f.problem {
-            Problem::Damaged(d) => Some(Found::of_damage(f.pid, *d)),
+            Problem::Damaged(damage) => Some(Found::of_page(PageError {
+                pid: f.pid,
+                damage: *damage,
+            })),
             Problem::Unsettled(..) | Problem::Overcounted { .. } => None,
             Problem::Leaked
             | Problem::Unallocated
@@ -199,12 +198,10 @@ impl<R: Runtime> Database<R> {
                 }) => Some(pid),
                 storage::Finding::Log(_) | storage::Finding::Unlisted => None,
             };
-            let wanted = match (&within, page) {
-                (None, _) => true,
-                (Some(w), Some(pid)) => w.contains(&pid),
-                (Some(_), None) => false,
-            };
-            if wanted {
+            if within
+                .as_ref()
+                .is_none_or(|w| page.is_some_and(|p| w.contains(&p)))
+            {
                 out.push(Found::of_storage(f));
             }
         }
@@ -392,16 +389,14 @@ impl<R: Runtime> Database<R> {
             held.insert((encoded, e.ctor, e.tid));
         }
         for (&ctor, &c) in &stored.ctors {
-            let heap = self.bindings.heaps()[&r.ctors[c as usize].heap]
-                .heap
-                .clone();
+            let heap = &self.bindings.heaps()[&r.ctors[c as usize].heap].heap;
             self.check_rows(
                 tx,
                 r,
                 (index, &stored.index),
                 ix,
                 (ctor, c),
-                &heap,
+                heap,
                 &held,
                 out,
             )?;
@@ -528,8 +523,10 @@ impl<R: Runtime> Database<R> {
                 if owner == Owner::Heap(self.bindings.heaps()[&c.heap].heap.id()) {
                     return named;
                 }
-                let past = retained.and_then(|p| p.heaps.get(&c.heap));
-                if past.is_some_and(|p| owner == Owner::Heap(p.heap.id())) {
+                if retained
+                    .and_then(|p| p.heaps.get(&c.heap))
+                    .is_some_and(|p| owner == Owner::Heap(p.heap.id()))
+                {
                     return format!("the history of {named}");
                 }
             }
@@ -545,17 +542,26 @@ impl<R: Runtime> Database<R> {
                 }
             }
         }
-        match owner {
-            Owner::Heap(id) if self.structures.rows().is_some_and(|h| h.id() == id) => {
-                "the catalog's rows".to_owned()
+        if let Some(rows) = self.structures.rows() {
+            if owner == Owner::Heap(rows.id()) {
+                return "the catalog's rows".to_owned();
             }
+            if owner == Owner::LargeStore(rows.large().id()) {
+                return "the large-value store".to_owned();
+            }
+        }
+        match owner {
             Owner::Tree(id) if self.structures.is_commit_times(id) => {
                 "the commit times tree".to_owned()
             }
+            Owner::LargeStore(id) if self.structures.is_history_large(id) => {
+                "the history large-value store".to_owned()
+            }
             Owner::CommitLog => "the commit log".to_owned(),
-            Owner::LargeStore(_) => "the large-value store".to_owned(),
             Owner::Caller => "the catalog's root or counters page".to_owned(),
-            Owner::Heap(_) | Owner::Tree(_) => format!("{owner}, of no relation"),
+            Owner::Heap(_) | Owner::Tree(_) | Owner::LargeStore(_) => {
+                format!("{owner}, of no relation")
+            }
         }
     }
 

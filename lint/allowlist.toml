@@ -494,7 +494,6 @@
 "crates/adtb-exec/src/plan/lower/split.rs" = 1
 "crates/adtb-heap/src/btree/btree_tests.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
-"crates/adtb-heap/src/heap/dir_tests.rs" = 1
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
 "crates/adtb-heap/src/heap/handle/put.rs" = 1
 "crates/adtb-heap/src/heap/handle/successor.rs" = 4

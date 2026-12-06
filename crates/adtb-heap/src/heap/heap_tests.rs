@@ -10,7 +10,7 @@ use crate::mvcc::{Fate, Writers, Xid};
 use crate::runtime::{Entropy, Threads};
 use crate::storage::{self, Options, PageError, PageKind, Pager, Pid};
 use crate::testing::Probe;
-use crate::verify::{Inventory, Sum};
+use crate::verify::{Finding, Inventory, Problem, Sum, verify_store};
 use adtb_sim::{Config, Fate as LedgerFate, Ledger, Sim, SimRuntime};
 use adtb_sys::runtime::Faults;
 
@@ -211,12 +211,9 @@ fn check_links(db: &mut Db) -> Vec<String> {
     problems
 }
 
-fn verify(db: &mut Db) -> Vec<String> {
-    let mut problems = Vec::new();
-    for heap in &db.heaps {
-        problems.extend(heap.verify(&db.pager).expect("verify"));
-    }
-    problems
+fn verify(db: &Db) -> Vec<Finding> {
+    let heaps: Vec<&Heap> = db.heaps.iter().collect();
+    verify_store(&db.pager, db.heaps[0].large(), &heaps).findings
 }
 
 fn rows(live: &Live) -> Rows {
@@ -253,7 +250,7 @@ fn inserts_updates_deletes_and_retags_match_a_model() {
                     assert_eq!(Vec::<String>::new(), dupes);
                     assert_eq!(rows(&live), rows(&found), "seed {seed} xid {xid}");
                     assert_eq!(live, found);
-                    assert_eq!(Vec::<String>::new(), verify(&mut db));
+                    assert_eq!(Vec::<Finding>::new(), verify(&db));
                     assert_eq!(Vec::<String>::new(), check_links(&mut db));
                 }
             }
@@ -394,7 +391,7 @@ fn large_values_go_out_of_line_and_a_retag_keeps_their_pointers() {
 fn the_directory_splits_and_its_root_stays() {
     let mut sim = Sim::new(6, Config::default());
     finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 3);
+        let (db, _) = Db::create(&rt, 3);
         let root = db.heaps[EMAIL].root();
         let mut tids = Vec::new();
         for key in 0..200 {
@@ -407,7 +404,7 @@ fn the_directory_splits_and_its_root_stays() {
                 db.heaps[EMAIL].insert(&db.pager, Xid(1), &row).unwrap(),
                 row,
             ));
-            assert_eq!(Vec::<String>::new(), verify(&mut db), "after key {key}");
+            assert_eq!(Vec::<Finding>::new(), verify(&db), "after key {key}");
         }
         assert_eq!(root, db.heaps[EMAIL].root());
         let pages = db.heaps[EMAIL].pages(&db.pager).unwrap();
@@ -507,7 +504,7 @@ fn writes_between_all_visible_pages_of_deep_directories_stay_within_the_latch_bo
         let wrong: Vec<_> = report
             .findings
             .iter()
-            .filter(|f| !matches!(f.problem, crate::verify::Problem::Overcounted { .. }))
+            .filter(|f| !matches!(f.problem, Problem::Overcounted { .. }))
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(report.pager.is_empty(), "{:#?}", report.pager);
@@ -570,7 +567,10 @@ fn an_old_format_page_is_read_as_it_is_and_converted_on_insert() {
             assert_eq!((k == 4).then_some(Xid(2)), v.header.writers.deleter());
         }
         assert_eq!(fresh, heap.read(pager, t).unwrap().unwrap().row);
-        assert!(heap.verify(pager).unwrap().is_empty());
+        assert_eq!(
+            Vec::<Finding>::new(),
+            verify_store(pager, large, &[&heap]).findings
+        );
     });
 }
 
@@ -629,7 +629,10 @@ fn a_page_whose_rows_outgrow_it_keeps_its_format_and_takes_no_insert() {
             .unwrap();
         assert!(!u.heap_only);
         assert_eq!(1, storage::format(&pager.read(first).unwrap()));
-        assert!(heap.verify(pager).unwrap().is_empty());
+        assert_eq!(
+            Vec::<Finding>::new(),
+            verify_store(pager, large, &[&heap]).findings
+        );
     });
 }
 
@@ -775,7 +778,7 @@ fn unsettled(pager: &Pager<SimRuntime>, inventory: &Inventory<'_, SimRuntime>) -
     crate::verify::verify(pager, inventory)
         .findings
         .iter()
-        .any(|f| matches!(f.problem, crate::verify::Problem::Unsettled(..)))
+        .any(|f| matches!(f.problem, Problem::Unsettled(..)))
 }
 
 #[test]
@@ -973,7 +976,6 @@ fn inspect(rt: SimRuntime, world: &Mutex<World>, ledger: &Ledger) -> Reopen {
             }
         }
     }
-    problems.extend(verify(&mut db));
     problems.extend(db.verify_file());
     Reopen::new(logged, problems)
 }

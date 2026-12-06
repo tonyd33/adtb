@@ -780,8 +780,7 @@ fn a_version_copy_clears_the_all_visible_flag_of_the_page_it_lands_on() {
                 .unwrap()
                 .expect("the version is copied");
             let after = all_visible_marks(&db);
-            let problems = db.heaps[OTHER].verify(&db.pager).unwrap();
-            assert_eq!(Vec::<String>::new(), problems, "seed {seed}");
+            assert_eq!(Vec::<String>::new(), db.verify(), "seed {seed}");
             ((OTHER, Pid(copy.page())), before, after)
         });
         assert_eq!(Some(&(true, true)), before.get(&landed), "seed {seed}");
@@ -943,7 +942,8 @@ fn vacuum_reopens_a_page_conversion_left_full() {
                 .freed;
         }
         assert!(freed >= old.len() * 3 / 4, "{freed} freed");
-        assert_eq!(Vec::<String>::new(), heap.verify(pager).unwrap());
+        let found = verify::verify_store(pager, large, &[&heap]).findings;
+        assert_eq!(Vec::<verify::Finding>::new(), found);
         let mut heap = Heap::open(pager, 31, heap.root(), counter_type(false), large).unwrap();
         heap.add_format(
             counter_type(true),
@@ -960,7 +960,8 @@ fn vacuum_reopens_a_page_conversion_left_full() {
         db.txns.commit(pager, begun).unwrap().done();
         let v = heap.read(pager, old[old.len() - 1]).unwrap().unwrap();
         assert_eq!(Value::Text("z".repeat(60)), v.row[2]);
-        assert_eq!(Vec::<String>::new(), heap.verify(pager).unwrap());
+        let found = verify::verify_store(pager, large, &[&heap]).findings;
+        assert_eq!(Vec::<verify::Finding>::new(), found);
     });
 }
 

@@ -145,17 +145,6 @@ impl Heap {
         Ok(put.kept(&Tested)?.0)
     }
 
-    /// Returns what is wrong with the heap's pages, directory and visibility map, directory
-    /// entries promising too little included.
-    pub fn verify<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<String>, PageError> {
-        let mut problems = self.check(pager)?;
-        problems.extend(self.unsettled(pager)?);
-        Ok(problems
-            .into_iter()
-            .map(|(pid, what)| format!("{pid:?} {what}"))
-            .collect())
-    }
-
     /// Returns the number of positions of the heap's directory that name no page.
     pub fn holes<R: Runtime>(&self, pager: &Pager<R>) -> Result<usize, PageError> {
         let check = self.space.check(pager)?;

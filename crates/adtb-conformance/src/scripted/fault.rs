@@ -33,6 +33,8 @@ pub(super) enum Page {
     Large { relation: String, ctor: String },
     /// The first data page of the history heap of a constructor.
     History { relation: String, ctor: String },
+    /// The first page of the store of the large values of the history heap of a constructor.
+    HistoryLarge { relation: String, ctor: String },
     /// The root of the history key index of a relation.
     HistoryIndex { relation: String },
     /// The root of an index, by its clause as the schema writes it.
@@ -64,6 +66,10 @@ impl Page {
                 ("index", relation) if !relation.contains(' ') => Page::HistoryIndex {
                     relation: relation.to_owned(),
                 },
+                ("large", rest) => {
+                    let (relation, ctor) = heap_words(rest)?;
+                    Page::HistoryLarge { relation, ctor }
+                }
                 _ => {
                     let (relation, ctor) = heap_words(rest)?;
                     Page::History { relation, ctor }
@@ -102,6 +108,10 @@ impl Page {
             Page::History { relation, ctor } => {
                 (t.history(relation, ctor).ok_or("no history heap")?, false)
             }
+            Page::HistoryLarge { relation, ctor } => (
+                t.history_large(relation, ctor).ok_or("no history heap")?,
+                false,
+            ),
             Page::HistoryIndex { relation } => (
                 t.history_index(relation).ok_or("no history key index")?,
                 true,
@@ -140,6 +150,7 @@ impl fmt::Display for Page {
             Page::Directory { relation, ctor } => write!(f, "directory {relation} {ctor}"),
             Page::Large { relation, ctor } => write!(f, "large {relation} {ctor}"),
             Page::History { relation, ctor } => write!(f, "history {relation} {ctor}"),
+            Page::HistoryLarge { relation, ctor } => write!(f, "history large {relation} {ctor}"),
             Page::HistoryIndex { relation } => write!(f, "history index {relation}"),
             Page::Index { relation, clause } => write!(f, "index {relation} {clause}"),
             Page::Catalog => f.write_str("catalog"),

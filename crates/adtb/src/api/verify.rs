@@ -847,13 +847,8 @@ impl<R: Runtime> Engine<R> {
             job.phase("the file", 0.9);
             let inventory = self.db.structures().inventory(Some(self.db.txns()));
             let report = verify::verify_with(&self.pager, &inventory, Depth::FILE);
-            let name = |owner| self.db.owner_name(owner);
-            found.extend(
-                report
-                    .findings
-                    .iter()
-                    .filter_map(|f| Found::of_problem(f, name)),
-            );
+            let found_of = |f| Found::of_problem(f, |o| self.db.owner_name(o));
+            found.extend(report.findings.iter().filter_map(found_of));
         }
         Ok(())
     }

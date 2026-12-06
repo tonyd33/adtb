@@ -6,6 +6,7 @@ use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Fate, StatusError, Transactions, Writers, Xid};
 use crate::runtime::{Clock, Threads};
 use crate::storage::{Options, PageError, PageKind, Pager, Pid};
+use crate::verify::{Finding, verify_store};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::profile;
 
@@ -159,8 +160,8 @@ fn heap_only_updates_from_many_threads_leave_the_directory_root_unlatched() {
             );
             assert_eq!(pages, db.heap.pages(&db.pager).unwrap(), "seed {seed}");
             assert_eq!(
-                Vec::<String>::new(),
-                db.heap.verify(&db.pager).unwrap(),
+                Vec::<Finding>::new(),
+                verify_store(&db.pager, db.heap.large(), &[&db.heap]).findings,
                 "seed {seed}"
             );
             for (key, tid) in kept {
@@ -282,8 +283,8 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
             rt.join(clearer);
             overlapped += usize::from(during.load(Ordering::Relaxed) > 0);
             assert_eq!(
-                Vec::<String>::new(),
-                heap.verify(&pager).unwrap(),
+                Vec::<Finding>::new(),
+                verify_store(&pager, heap.large(), &[&heap]).findings,
                 "round {round}"
             );
             assert_eq!(vec![high], heap_marked(&pager, &heap), "round {round}");
@@ -592,8 +593,8 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
                     "seed {seed}: {emptied:?} left the heap"
                 );
                 assert_eq!(
-                    Vec::<String>::new(),
-                    db.heap.verify(&db.pager).unwrap(),
+                    Vec::<Finding>::new(),
+                    verify_store(&db.pager, db.heap.large(), &[&db.heap]).findings,
                     "seed {seed}"
                 );
             }

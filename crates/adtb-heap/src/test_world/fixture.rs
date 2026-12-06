@@ -217,11 +217,6 @@ impl<R: Runtime> Storage<R> {
             &self.trees,
         )
     }
-
-    /// Returns what [`Parts::verify`] finds wrong with the world.
-    pub fn verify(&self) -> Vec<String> {
-        self.parts().verify()
-    }
 }
 
 /// The structures of a world, for a test that keeps them in its own fields.
@@ -327,7 +322,7 @@ mod tests {
             let s = Storage::reopen(&rt, &layout).expect("the world reopens");
             assert!(s.txns.is_some(), "the commit log reopens");
             assert_eq!(made, owners(&s));
-            assert_eq!(Vec::<String>::new(), s.verify());
+            assert_eq!(Vec::<String>::new(), s.parts().verify());
         });
     }
 

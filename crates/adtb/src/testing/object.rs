@@ -22,6 +22,8 @@ pub enum Object {
     History(HeapId),
     /// The store of the large values of a constructor's heap.
     Large(HeapId),
+    /// The store of the large values of a constructor's history heap.
+    HistoryLarge(HeapId),
     Index(IndexId),
     /// The history key index of the relation whose key index this is.
     HistoryIndex(IndexId),
@@ -97,6 +99,14 @@ impl<'a, R: Runtime> Testing<'a, R> {
             .map(Object::Large)
     }
 
+    /// Returns the store of the large values of the history heap of constructor `ctor` of
+    /// `relation`, while history is kept.
+    pub fn history_large(self, relation: &str, ctor: &str) -> Option<Object> {
+        let w = self.db.tested_db();
+        let id = w.heap_named(relation, ctor)?;
+        w.history_heap_of(id).map(|_| Object::HistoryLarge(id))
+    }
+
     /// Returns the index of relation `relation` of clause `clause`, as the schema writes it.
     pub fn index(self, relation: &str, clause: &str) -> Option<Object> {
         let w = self.db.tested_db();
@@ -132,7 +142,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let absent = Failed::Absent(object);
         match object {
             Object::Heap(id) | Object::History(id) => w.heap_holder(id).ok_or(absent),
-            Object::Large(id) => w.heap_of(id).map(|_| Holder::LargeStore).ok_or(absent),
+            Object::Large(_) | Object::HistoryLarge(_) => {
+                self.heap_object(object).map(|_| Holder::LargeStore)
+            }
             Object::Index(id) | Object::HistoryIndex(id) => w.index_holder(id).ok_or(absent),
             Object::CommitTimes => Ok(Holder::CommitTimes),
             Object::CommitLog => Ok(Holder::CommitLog),
@@ -175,7 +187,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
                 self.heap_object(object)?.id().0
             }
-            Object::Large(_) => self.heap_object(object)?.large().id(),
+            Object::Large(_) | Object::HistoryLarge(_) => self.heap_object(object)?.large().id(),
             _ => self.tree(object)?.owner(),
         })
     }
@@ -188,7 +200,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
                 self.heap_object(object)?.root()
             }
-            Object::Large(_) => self.heap_object(object)?.large().root(),
+            Object::Large(_) | Object::HistoryLarge(_) => self.heap_object(object)?.large().root(),
             Object::Index(_) | Object::HistoryIndex(_) | Object::CommitTimes => {
                 self.tree(object)?.root()
             }
@@ -208,7 +220,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
                 self.heap_object(object)?.pages(pager)?
             }
-            Object::Large(_) => self.heap_object(object)?.large().pages(pager)?,
+            Object::Large(_) | Object::HistoryLarge(_) => {
+                self.heap_object(object)?.large().pages(pager)?
+            }
             Object::Index(_) | Object::HistoryIndex(_) | Object::CommitTimes => {
                 self.tree(object)?.pages(pager)?
             }
@@ -224,7 +238,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
             Object::Heap(_) | Object::History(_) | Object::CatalogRows => {
                 self.heap_object(object)?.owned_pages(pager)?
             }
-            Object::Large(_) => self.heap_object(object)?.large().owned_pages(pager)?,
+            Object::Large(_) | Object::HistoryLarge(_) => {
+                self.heap_object(object)?.large().owned_pages(pager)?
+            }
             _ => return Err(Failed::Unlisted(object)),
         })
     }
@@ -325,7 +341,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let w = self.db.tested_db();
         match object {
             Object::Heap(id) | Object::Large(id) => w.heap_of(id),
-            Object::History(id) => w.history_heap_of(id),
+            Object::History(id) | Object::HistoryLarge(id) => w.history_heap_of(id),
             Object::CatalogRows => w.kept_store(),
             _ => None,
         }

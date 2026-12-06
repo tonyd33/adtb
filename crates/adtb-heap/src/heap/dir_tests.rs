@@ -15,6 +15,7 @@ use crate::storage::policy::{Holder, Phase};
 use crate::storage::{
     self, Damage, Options, PageError, PageKind, Pager, Pid, Quarantine, Shape, Stopped,
 };
+use crate::verify::{Finding, Problem, verify_store};
 
 use super::super::blame::{Blame, Holds};
 use super::super::page::{Arrangement, CONTENTS, HeapPage};
@@ -282,6 +283,13 @@ fn refused<T>(pid: Pid, shape: Shape) -> Result<T, PageError> {
     })
 }
 
+fn shaped(pid: Pid, shape: Shape) -> Finding {
+    Finding {
+        pid,
+        problem: Problem::Damaged(Damage::Shape(shape)),
+    }
+}
+
 #[test]
 fn a_directory_page_out_of_shape_stops_a_holder_walk_and_refuses_the_page_naming_it() {
     let scratch = Scratch::new("heap-dir", "shape");
@@ -362,7 +370,6 @@ fn vacating_a_page_reads_no_directory_page_ranked_before_the_level_0_page_it_lat
 }
 
 #[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     let scratch = Scratch::new("heap-dir", "placeholder");
     let pager = pager(&scratch);
@@ -373,10 +380,10 @@ fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     assert!(matches!(heap.held_pages(&pager).as_deref(), Ok([])));
     assert_eq!(Ok(Vec::new()), heap.owned_pages(&pager));
     assert_eq!(Ok(Vec::new()), large.owned_pages(&pager));
-    assert_eq!(Ok(Vec::new()), heap.verify(&pager));
-    assert_eq!(Ok(Vec::new()), large.check(&pager));
-    assert_eq!(Ok(Vec::new()), large.unsettled(&pager));
-    assert_eq!(Ok(Vec::new()), heap.unsettled(&pager));
+    assert_eq!(
+        Vec::<Finding>::new(),
+        verify_store(&pager, large, &[&heap]).findings
+    );
     let insert = heap.insert(&pager, Xid(1), &[Value::I64(1)]);
     assert_eq!(Err(Error::NoDirectory), insert.map(drop));
     let s = Space::open(9, Pid(0));
@@ -418,8 +425,8 @@ fn a_map_pointer_out_of_shape_stops_a_holder_walk_and_another_heaps_damage_marks
     });
     assert_eq!(Some(BTreeSet::from([heap(8)])), holders);
     assert_eq!(
-        refused(a.root(), Shape::Owner),
-        a.verify(&pager),
+        vec![shaped(a.root(), Shape::Owner)],
+        verify_store(&pager, a.large(), &[&a]).findings,
         "a map root of another heap"
     );
     pager.close();
@@ -459,8 +466,8 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
     );
     let (p, h) = (pager.clone(), heaps[1].0.clone());
     assert_eq!(
-        refused(heaps[1].1, Shape::Frame),
-        on_thread(&rt, move || h.verify(&p))
+        vec![shaped(heaps[1].1, Shape::Frame)],
+        on_thread(&rt, move || verify_store(&p, h.large(), &[&h]).findings)
     );
     let (p, h) = (pager.clone(), heaps[2].0.clone());
     let visible = on_thread(&rt, move || h.all_visible(&p, Pid(5)));
