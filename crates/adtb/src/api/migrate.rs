@@ -12,8 +12,8 @@ use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::storage::Pager;
 
-use super::cause::{Broken, corrupt, internal};
-use super::{Error, FatalReason, Log, OpenError, Opened, RejectReason, TxnId, registered};
+use super::cause::{Broken, corrupt};
+use super::{Error, FatalReason, Log, OpenError, Opened, TxnId, registered};
 
 /// An open of `pager` past its migrations, each durable once it committed. A later step of the
 /// open runs through [`Migrated::then`] and fails the open with its own failure, every migration
@@ -57,41 +57,25 @@ pub(super) fn migrate<'p, R: Runtime>(
     let deployed = catalog.committed_deployed(pager, txns).map_err(corrupt)?;
     for text in log.migrations.iter().skip(stored) {
         let version = catalog.source().version() + 1;
-        registered::recheck(catalog, text, live, &deployed)
-            .map_err(|reason| OpenError::MigrationRefused { version, reason })?;
+        let refused = move |reason| OpenError::MigrationRefused { version, reason };
+        registered::recheck(catalog, text, live, &deployed).map_err(refused)?;
         let applied = if let Some(held) = replay {
             catalog.replay_holding((pager, txns), text, held).map(drop)
         } else {
             catalog.migrate(pager, txns, text)
         };
         applied.map_err(|e| match e {
-            catalog::Error::Refused(why) => refused(
-                version,
-                RejectReason::SchemaRefused {
-                    operator: String::new(),
-                    detail: why.join("\n"),
-                },
-            ),
-            catalog::Error::RefusedBy { operator, why } => refused(
-                version,
-                RejectReason::SchemaRefused {
-                    operator,
-                    detail: why.join("\n"),
-                },
-            ),
-            catalog::Error::Internal(what) => refused(version, internal(Broken::Catalog(*what))),
-            catalog::Error::Quarantined(_, what) => OpenError::MigrationRefused {
-                version,
-                reason: Error::Fatal {
-                    reason: FatalReason::Quarantined { what },
-                },
-            },
+            catalog::Error::Refused(why) => refused(Error::schema_refused(String::new(), why)),
+            catalog::Error::RefusedBy { operator, why } => {
+                refused(Error::schema_refused(operator, why))
+            }
+            catalog::Error::Internal(what) => refused(Error::internal(Broken::Catalog(*what))),
+            catalog::Error::Quarantined(_, what) => refused(Error::Fatal {
+                reason: FatalReason::Quarantined { what },
+            }),
             catalog::Error::MissingFunction(name) => OpenError::HostFnMissing { name },
             catalog::Error::OtherVersion(name) => OpenError::HostFnMismatch { name },
-            catalog::Error::Exec(e) => OpenError::MigrationRefused {
-                version,
-                reason: Error::of_exec(TxnId(0), e.into_error(), |_| None),
-            },
+            catalog::Error::Exec(e) => refused(Error::of_exec(TxnId(0), e.into_error(), |_| None)),
             e @ (catalog::Error::Page(_)
             | catalog::Error::Heap(_)
             | catalog::Error::Index(_)
@@ -141,11 +125,4 @@ pub(super) fn normal(compiled: &Compiled) -> Result<NormalProgram, OpenError> {
 
 fn stored_not_normal(e: norm::Error) -> catalog::Error {
     catalog::Error::Internal(Box::new(catalog::Broken::StoredNotNormal(e)))
-}
-
-fn refused(version: u64, reason: RejectReason) -> OpenError {
-    OpenError::MigrationRefused {
-        version,
-        reason: Error::rejected(reason),
-    }
 }

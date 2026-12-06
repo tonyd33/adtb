@@ -178,27 +178,24 @@ impl Checker<'_> {
         self.schema.relation_sel(rel, sel)
     }
 
+    /// Record each name of `sel` as a constructor of `def`, else as the named set of `rel` when it
+    /// declares one, else as the set a selection over `def` resolves it to.
     pub(super) fn record_sel(&self, def: TypeId, rel: Option<RelId>, sel: &ast::CtorSel) {
         for n in sel.idents() {
-            if self.declared_ctor(n.span, def, &n.text).is_none() {
-                self.set_named(rel, n);
+            if self.declared_ctor(n.span, def, &n.text).is_some() {
+                continue;
+            }
+            let own = rel.filter(|&r| {
+                self.schema
+                    .relation(r)
+                    .sets
+                    .iter()
+                    .any(|s| s.name == n.text)
+            });
+            if let Some(r) = own.or_else(|| Some(self.schema.type_set(def, &n.text)?.0)) {
+                self.refs.push(n.span, Ref::Set(r, n.text.clone()));
             }
         }
-    }
-
-    /// Returns whether `name` names a named set of `rel`.
-    pub(super) fn set_named(&self, rel: Option<RelId>, name: &ast::Ident) -> bool {
-        let Some(r) = rel.filter(|&r| {
-            self.schema
-                .relation(r)
-                .sets
-                .iter()
-                .any(|s| s.name == name.text)
-        }) else {
-            return false;
-        };
-        self.refs.push(name.span, Ref::Set(r, name.text.clone()));
-        true
     }
 
     /// Returns the index of the constructor of `def` named `name`.

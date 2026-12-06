@@ -1052,12 +1052,8 @@ impl Checker<'_> {
                 s
             }
             Ty::Sum { ctors, sel: have } => {
-                let names: Vec<&ast::Ident> = match sel {
-                    ast::CtorSel::One(c) => vec![c],
-                    ast::CtorSel::Many(cs) => cs.iter().collect(),
-                };
                 let mut out = Vec::new();
-                for n in names {
+                for n in sel.idents() {
                     let i = ctors
                         .iter()
                         .position(|(c, _)| *c == n.text)
@@ -1072,6 +1068,7 @@ impl Checker<'_> {
                                 ),
                             )
                         })?;
+                    self.anonymous_ctor(n.span);
                     out.push(i as u32);
                 }
                 out.sort_unstable();

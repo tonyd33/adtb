@@ -157,8 +157,9 @@ impl Migrated {
         }
     }
 
-    /// Returns the diagnostic at `at` of why the declarations the migration leaves do not check.
-    pub(in crate::evolve) fn unchecked(&self, at: Span) -> Diag {
+    /// Returns the diagnostic at `at` of why the declarations the migration leaves do not check,
+    /// `None` when they do.
+    pub(in crate::evolve) fn unchecked(&self, at: Span) -> Option<Diag> {
         self.model.unchecked(at)
     }
 
@@ -358,7 +359,7 @@ impl Model {
         let late = run.take_late();
         let mut unresolved = late.iter().any(|(_, l)| matches!(l, Late::Unresolved));
         let checks = (late.is_empty() || model.resolve_late(&late, &mut ops, &mut unresolved)?)
-            && model.checks(&[])?;
+            && model.checks();
         if checks && !rekeyed.is_empty() {
             let Ok((built, _)) = model.built(&[], &[]) else {
                 return Err("declarations that check and do not build".into());
@@ -624,8 +625,10 @@ impl Model {
     }
 
     /// Lift declaration `item` again from `built`, the declarations as the migration leaves them.
-    /// Returns its canonical form there, `None` inside when a name of it does not resolve there,
-    /// and `None` when no declaration is `item`.
+    /// Returns its canonical form there, `None` inside when a name of it does not resolve there
+    /// while the declarations do not check, and `None` when no declaration is `item`.
+    ///
+    /// Fail when a name of it does not resolve there while the declarations check.
     fn late_decl(&mut self, built: &Built, item: Item) -> Result<Option<Option<String>>, String> {
         let Some(i) = self.decl_at(item) else {
             return Ok(None);
@@ -646,7 +649,11 @@ impl Model {
         .copying(&fine)
         .decl(self, d)?;
         self.decls.pop();
-        built.canonical(file).map(Some).map_err(Fail::reason)
+        match built.canonical(file).map_err(Fail::reason)? {
+            Ok(canonical) => Ok(Some(Some(canonical))),
+            Err(u) if self.checks() => Err(format!("in a declaration that checks, {u}")),
+            Err(_) => Ok(Some(None)),
+        }
     }
 
     /// Resolve operator `op` and apply it. Returns it resolved.

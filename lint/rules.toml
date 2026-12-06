@@ -123,6 +123,16 @@ why = "Decoding a raw value as one catalog id kind can make an id of the wrong k
 fix = "Take the id from the catalog read or the value that holds it typed; `from_raw` or `Stored::new` under a `use .. as` rename, a type alias, a turbofish or passed as a value does not count."
 
 [[rule]]
+query = "schema-refusals.tql"
+include = ["crates/adtb/src/**/*.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+
+[rule.rows.schema_refusals]
+kind = "zero"
+why = "A schema refusal built past its gate can reach a client with an empty reason, which names nothing that failed."
+fix = "Build it with `Error::schema_refused`, which makes a refusal with no reason an internal error; the variant under a `use .. as` rename or built in a macro's arguments does not count."
+
+[[rule]]
 query = "prelude.tql"
 include = ["crates/**/*.rs"]
 exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]

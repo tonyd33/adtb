@@ -80,10 +80,11 @@ For a fresh clone, host prerequisites and optional editor setup, read
   `house.tql`, struct and union fields visible past their module, lends of write access to a
   type's fields (`&mut` getters, setters, `DerefMut` and its kin, constructors taking every
   field), decode panics, engine names, catalog reads of a user heap outside `catalog::read`,
-  calls of `CatRelId::from_raw`, sim test open helpers and weak refusal assertions (`is_err()`,
-  `is_ok()`, `matches!(.., Err(_))`, a substring of error text, a bare `unwrap_err()`, a call of
-  `refused_with`), with their other rewrites counted as loose refusals: assert a refusal with
-  `adtb_testkit::refused_as`, its value and whole reason. Two ratchet rows count structure to
+  calls of `CatRelId::from_raw`, schema refusals built outside `Error::schema_refused`, sim test
+  open helpers and weak refusal assertions (`is_err()`, `is_ok()`, `matches!(.., Err(_))`, a
+  substring of error text, a bare `unwrap_err()`, a call of `refused_with`), with their other
+  rewrites counted as loose refusals: assert a refusal with `adtb_testkit::refused_as`, its value
+  and whole reason. Two ratchet rows count structure to
   remove: `From` impls in `adtb` of adtb-store types, which carry a storage error without naming
   what failed, and `match` or `matches!` on adtb-lang's kernel `Kind` outside the kernel module.
   The workspace denies `unreachable_pub`, so a `pub` item is reachable from outside its crate;

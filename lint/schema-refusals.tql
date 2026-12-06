@@ -1,0 +1,28 @@
+-- schema_refusals: a `SchemaRefused` value built outside the function `schema_refused` that
+-- gates it and outside a module named `tests`: a struct expression of the variant by any path, a `use .. as` rename of it, and a
+-- macro whose arguments write the variant followed by a brace. Not seen: a variant built by a
+-- macro from tokens that do not spell its name.
+
+builds = do {
+  e <- descendants_of_kind :struct_expression;
+  n <- pure e | #name;
+  guard $ text n ~ r"(^|::)SchemaRefused$";
+  return e;
+};
+
+renames = do {
+  u <- descendants_of_kind :use_as_clause;
+  guard $ text u ~ r"(^|::)SchemaRefused\s+as\s";
+  return u;
+};
+
+macro_args = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ text m ~ r"\bSchemaRefused\s*\{";
+  return m;
+};
+
+exempt n = has (ancestors | keep (is_kind :function_item) | #name | keep (\f -> text f == "schema_refused")) n
+  `or` has (ancestors | keep (is_kind :mod_item) | #name | keep (\m -> text m == "tests")) n;
+
+main = builds `alt` renames `alt` macro_args | keep (\n -> not (exempt n)) | arr range;

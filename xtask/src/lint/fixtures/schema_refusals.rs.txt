@@ -1,0 +1,8 @@
+use crate::api::RejectReason::SchemaRefused as Refused;
+fn a(d: String) -> RejectReason { RejectReason::SchemaRefused { operator: String::new(), detail: d } }
+fn b(operator: String, detail: String) -> Error { Error::rejected(SchemaRefused { operator, detail }) }
+fn c(r: &RejectReason) -> bool { matches!(r, RejectReason::SchemaRefused { .. }) }
+fn d(r: RejectReason) -> String { match r { RejectReason::SchemaRefused { detail, .. } => detail, _ => String::new() } }
+fn schema_refused(operator: String, why: Vec<String>) -> Error { Error::rejected(RejectReason::SchemaRefused { operator, detail: why.join("\n") }) }
+fn e() -> Vec<RejectReason> { vec![SchemaRefused { operator: o(), detail: d() }] }
+mod tests { fn f() -> RejectReason { RejectReason::SchemaRefused { operator: o(), detail: d() } } }

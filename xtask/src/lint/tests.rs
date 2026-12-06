@@ -186,18 +186,6 @@ fn fixture_paths(names: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
-fn a_file_that_does_not_parse_is_refused_by_name() {
-    let engine = rule("engine.tql", &[("engine_names", Kind::Ratchet)]);
-    assert_eq!(
-        applied(&engine, &["engine_names"], "unparsed.json"),
-        Err(
-            "tql cannot parse 1 files:\nxtask/src/lint/fixtures/unparsed.rs.txt:1: does not parse"
-                .to_owned()
-        )
-    );
-}
-
-#[test]
 fn tql_output_for_a_file_that_does_not_parse_names_it() {
     let engine = rule("engine.tql", &[("engine_names", Kind::Ratchet)]);
     let files = fixture_paths(&["unparsed.rs.txt", "em_dash.rs.txt"]);
@@ -867,5 +855,17 @@ fn each_match_naming_the_kernel_kind_by_path_import_or_rename_is_a_site_and_anot
     assert_eq!(
         sites_of("kind-matches.tql", "kind_matches", "kind_other.rs.txt"),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn each_schema_refusal_built_renamed_or_written_in_a_macro_outside_its_gate_is_a_site() {
+    assert_eq!(
+        sites_of(
+            "schema-refusals.tql",
+            "schema_refusals",
+            "schema_refusals.rs.txt"
+        ),
+        lines_of("schema_refusals.rs.txt", &[1, 2, 3, 4, 7])
     );
 }

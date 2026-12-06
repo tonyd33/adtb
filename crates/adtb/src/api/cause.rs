@@ -50,6 +50,8 @@ pub(super) enum Broken {
     Unnamed(mvcc::On),
     /// A conflict met by a registration's catalog reads.
     RegistrationConflict(mvcc::Conflict),
+    /// A schema change refused with no reason, blaming the operator of this text, if any.
+    Unexplained(String),
 }
 
 impl fmt::Display for Broken {
@@ -107,6 +109,7 @@ impl fmt::Display for Broken {
             Broken::RegistrationConflict(c) => {
                 write!(f, "a registration's catalog read met the conflict {c:?}")
             }
+            Broken::Unexplained(op) => write!(f, "a schema refusal blaming {op:?} gives a reason"),
         }
     }
 }

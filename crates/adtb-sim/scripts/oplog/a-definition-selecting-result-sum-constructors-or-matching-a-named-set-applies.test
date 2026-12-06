@@ -1,0 +1,55 @@
+# A definition the checker accepts applies as an operator: one selecting constructors of a
+# function's result sum and reading the selected rows, and one matching a named set of its
+# scrutinee's type.
+schema use running
+  fn rs () -> Set (A { n: I64 } | B { m: Text } | C) = [A { n: 1 }, B { m: "x" }, C]
+  fn picked () -> Set Text = from r in rs().(B | C) select match r | B b -> b.m | C -> "c"
+  fn only_a () -> Set (A { n: I64 } | B { m: Text } | C) = rs().A
+  fn ns () -> Set I64 = from a in rs().A select a.n
+  fn owner (i: Identity) -> Key users = match i | OAuth o -> o.user | EmailPass e -> e.user
+  fn shown (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | OAuth o     -> display_name(o)
+  fn sign_ins () -> Set (Local { id: Key identities, email: Text }
+                       | Remote { id: Key identities, provider: Text }) =
+    from i in identities select match i
+      | EmailPass e -> Local  { id: key e, email: e.email }
+      | Google g    -> Remote { id: key g, provider: "google" }
+      | Apple a     -> Remote { id: key a, provider: "apple" }
+  fn remote () -> Set Text = from l in sign_ins().Remote select l.provider
+
+run
+  insert users { id: users.key(1), name: "ann" }
+  insert users { id: users.key(2), name: "bo" }
+  insert identities.EmailPass { user: users.key(1), email: "a@x", hash: bytes("h") }
+  insert identities.Google { user: users.key(2), gid: "g-bo" }
+  insert identities.Apple { user: users.key(2), sub: "s-bo" }
+
+query rowsort
+  picked()
+----
+"c"
+"x"
+
+query
+  only_a()
+----
+A { n: 1 }
+
+query
+  ns()
+----
+1
+
+query rowsort
+  from i in identities select { o: owner(i), s: shown(i) }
+----
+{ o: users.key(1), s: "a@x" }
+{ o: users.key(2), s: "g-bo" }
+{ o: users.key(2), s: "s-bo" }
+
+query rowsort
+  remote()
+----
+"apple"
+"google"

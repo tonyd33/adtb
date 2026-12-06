@@ -246,7 +246,12 @@ impl Source {
                         "a migration of no operators does not check",
                     )));
                 };
-                operators.push(got.unchecked(last.span));
+                operators.push(got.unchecked(last.span).ok_or_else(|| {
+                    Failed::Broken(Diag::new(
+                        last.span,
+                        "a migration whose declarations check is refused with no reason",
+                    ))
+                })?);
                 blame.push(m.operators.len() - 1);
                 m.operators.len() - 1
             }

@@ -561,9 +561,7 @@ impl Checker<'_> {
                     _ => None,
                 };
                 if let Some(d) = def {
-                    if self.declared_ctor(name.span, d, &name.text).is_none() {
-                        self.set_named(origin.relation(), name);
-                    }
+                    self.record_sel(d, origin.relation(), &CtorSel::One(name.clone()));
                 } else {
                     self.anonymous_ctor(name.span);
                 }
@@ -675,16 +673,10 @@ impl Checker<'_> {
             }
         }
         let set: CtorSet = match ty {
-            Ty::Data { def, .. } => {
-                let t = self.schema.ty(*def);
-                match t.ctor_index(&name.text) {
-                    Some(i) => vec![i],
-                    None => self
-                        .schema
-                        .type_sel(*def, &CtorSel::One(name.clone()))
-                        .map_err(|_| not_ctor())?,
-                }
-            }
+            Ty::Data { def, .. } => self
+                .schema
+                .type_sel(*def, &CtorSel::One(name.clone()))
+                .map_err(|_| not_ctor())?,
             Ty::Tag(_) => {
                 let t = self.schema.ty(def.expect("a tag of a declared sum"));
                 vec![t.ctor_index(&name.text).ok_or_else(not_ctor)?]

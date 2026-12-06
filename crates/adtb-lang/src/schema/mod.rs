@@ -726,6 +726,18 @@ impl Schema {
         Ok(self.scope_ctors(rel, self.relation_scope(rel, sel)?))
     }
 
+    /// Returns the named set `name` a selection over type `def` names, the first a relation
+    /// variable of `def` declares, with that relation variable.
+    pub fn type_set(&self, def: TypeId, name: &str) -> Option<(RelId, &NamedSet)> {
+        self.relations.iter().enumerate().find_map(|(i, r)| {
+            let s = r
+                .sets
+                .iter()
+                .find(|s| s.name == name && r.elem_def == def)?;
+            Some((RelId(i as u32), s))
+        })
+    }
+
     /// Resolve a constructor selection at the type level, where a named set is any relation's set of that name.
     pub fn type_sel(&self, def: TypeId, sel: &ast::CtorSel) -> Result<CtorSet, String> {
         let t = self.ty(def);
@@ -734,12 +746,8 @@ impl Schema {
                 if let Some(i) = t.ctor_index(&c.text) {
                     return Ok(vec![i]);
                 }
-                self.relations
-                    .iter()
-                    .filter(|r| r.elem_def == def)
-                    .flat_map(|r| r.sets.iter())
-                    .find(|s| s.name == c.text)
-                    .map(|s| s.ctors.clone())
+                self.type_set(def, &c.text)
+                    .map(|(_, s)| s.ctors.clone())
                     .ok_or_else(|| {
                         format!(
                             "`{}` is neither a constructor nor a named set of `{}`",

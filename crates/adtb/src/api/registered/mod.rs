@@ -913,9 +913,7 @@ pub(super) fn recheck(
         let served = match translated.map_err(|b| Error::internal(*b))? {
             Ok(served) => served,
             Err((query, u)) => {
-                if let Some(op) = &u.operator {
-                    operator.get_or_insert_with(|| op.clone());
-                }
+                operator = operator.or_else(|| u.operator.clone());
                 lines.push(format!(
                     "bundle {} pins {pins}: `{query}` has no translation: {}",
                     c.name, u.reason
@@ -947,15 +945,12 @@ pub(super) fn recheck(
     if lines.is_empty() {
         return Ok(());
     }
-    Err(Error::rejected(RejectReason::SchemaRefused {
-        operator: operator.unwrap_or_else(|| {
-            file.operators
-                .first()
-                .map(|op| operator_text(text, op))
-                .unwrap_or_default()
-        }),
-        detail: lines.join("\n"),
-    }))
+    Err(Error::schema_refused(
+        operator
+            .or_else(|| Some(operator_text(text, file.operators.first()?)))
+            .unwrap_or_default(),
+        lines,
+    ))
 }
 
 /// The translation of each callable, or the name of the first that has none and why.

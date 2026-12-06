@@ -285,13 +285,26 @@ impl Error {
         })
     }
 
+    /// Returns the refusal of a schema change blaming `operator`, or no operator when it is
+    /// empty, for each reason of `why`, one per line.
+    ///
+    /// Returns an internal error when `why` holds no reason or a blank one.
+    pub(super) fn schema_refused(operator: String, why: Vec<String>) -> Error {
+        if why.is_empty() || why.iter().any(|w| w.trim().is_empty()) {
+            return Error::internal(Broken::Unexplained(operator));
+        }
+        Error::rejected(RejectReason::SchemaRefused {
+            operator,
+            detail: why.join("\n"),
+        })
+    }
+
     /// Returns the refusal of `diag`, its detail the line and column in `src` where it is and
     /// its message.
     ///
     /// Preconditions: `diag`'s span is in `src`.
     pub(super) fn diagnostic(diag: Diag, src: &str) -> Error {
-        let detail = diag.render(src);
-        Self::diagnosed(&diag.kind, detail)
+        Self::diagnosed(&diag.kind, diag.render(src))
     }
 
     /// Returns the refusal of `diags` by their messages alone, with no position.
@@ -303,12 +316,8 @@ impl Error {
         } else {
             DiagKind::Invalid
         };
-        let detail = diags
-            .into_iter()
-            .map(|diag| diag.message)
-            .collect::<Vec<_>>()
-            .join("\n");
-        Self::diagnosed(&kind, detail)
+        let detail: Vec<String> = diags.into_iter().map(|diag| diag.message).collect();
+        Self::diagnosed(&kind, detail.join("\n"))
     }
 
     fn diagnosed(kind: &DiagKind, detail: String) -> Error {
@@ -419,14 +428,12 @@ impl Error {
             write::Error::FileChanged(path) => Error::Retry {
                 reason: RetryReason::FileChanged { path },
             },
-            write::Error::Refused(why) => Error::rejected(RejectReason::SchemaRefused {
-                operator: String::new(),
-                detail: why
-                    .into_iter()
+            write::Error::Refused(why) => Error::schema_refused(
+                String::new(),
+                why.into_iter()
                     .map(|(c, d)| format!("constraint {c} is not admitted: {d}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            }),
+                    .collect(),
+            ),
         }
     }
 

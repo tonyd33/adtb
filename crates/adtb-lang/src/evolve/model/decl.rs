@@ -132,8 +132,8 @@ impl Model {
         let item = self.decls.last().expect("the added declaration").item;
         self.naming.hold(Holder::Decl(item), from);
         let decl = match built.canonical(at)? {
-            Some(decl) => decl,
-            None => run.late(Late::Decl(item)),
+            Ok(decl) => decl,
+            Err(_) => run.late(Late::Decl(item)),
         };
         self.enable(item, &built, at);
         Ok(self.added(item, decl))
@@ -321,8 +321,8 @@ impl Model {
             Resolved::RedefineFn {
                 function,
                 decl: match built.canonical(file)? {
-                    Some(decl) => decl,
-                    None => run.late(Late::Decl(Item::Fn(function))),
+                    Ok(decl) => decl,
+                    Err(_) => run.late(Late::Decl(Item::Fn(function))),
                 },
             },
             Vec::new(),

@@ -7,7 +7,7 @@ use super::op::{Res, broken, refuse_first};
 use super::slots::{Found, implied_key};
 use super::*;
 use crate::ast::{self, MigrationFile};
-use crate::canon::{self, Names, canonical_term};
+use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
 use crate::evolve::memo::{BuildInputs, Owner};
 use crate::evolve::{SourceDecl, decl_exprs, each_type, walk_type};
@@ -397,13 +397,13 @@ impl Built {
             .and_then(|(_, sf)| sf.decls.first())
     }
 
-    /// Returns the canonical form of file `file`'s declaration, names as they resolve there,
-    /// `None` when a name of it does not resolve there.
-    pub(super) fn canonical(&self, file: FileId) -> Res<Option<String>> {
+    /// Returns the canonical form of file `file`'s declaration, names as they resolve there, or
+    /// the first name of it that does not resolve there.
+    pub(super) fn canonical(&self, file: FileId) -> Res<Result<String, Unnamed>> {
         let Some(d) = self.decl(file) else {
             return broken("a declaration the model printed does not parse");
         };
-        Ok(canonical_term(self.text(file), d.span(), &self.names(file)).ok())
+        Ok(canonical_term(self.text(file), d.span(), &self.names(file)))
     }
 
     /// Returns the errors of checking the schema in file `file`, a declaration an operator
@@ -761,31 +761,22 @@ impl Model {
 
     /// Returns whether the declarations check: they name no object that is gone, and build and
     /// check.
-    pub(super) fn checks(&self, ahead: &[Ahead]) -> Result<bool, String> {
-        if self.dropped_names() {
-            return Ok(false);
-        }
-        Ok(self
-            .built(&[], ahead)
-            .is_ok_and(|(b, _)| checked_in_migration(&b.schema).is_ok()))
+    pub(super) fn checks(&self) -> bool {
+        self.unchecked(Span::default()).is_none()
     }
 
-    /// Returns the diagnostic at `at` of why the declarations do not check, with an empty message
-    /// when they do.
-    pub(super) fn unchecked(&self, at: Span) -> Diag {
+    /// Returns the diagnostic at `at` of why the declarations do not check, `None` when they do.
+    pub(super) fn unchecked(&self, at: Span) -> Option<Diag> {
         if self.dropped_names() {
-            return Diag::new(at, "a declaration names a dropped object");
+            return Some(Diag::new(at, "a declaration names a dropped object"));
         }
         let first = |ds: Vec<FileDiag>| match ds.into_iter().next() {
             Some(d) => Diag { span: at, ..d.diag },
             None => Diag::new(at, "a declaration names a poisoned name"),
         };
         match self.built(&[], &[]) {
-            Err(ds) => first(ds),
-            Ok((b, _)) => match checked_in_migration(&b.schema) {
-                Err(ds) => first(ds),
-                Ok(_) => Diag::new(at, ""),
-            },
+            Err(ds) => Some(first(ds)),
+            Ok((b, _)) => checked_in_migration(&b.schema).err().map(first),
         }
     }
 
