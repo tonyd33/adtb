@@ -718,6 +718,7 @@ impl Catalog {
         let enforced = checked(source, |ds| {
             Error::Refused(ds.iter().map(|d| no_image(&d.message)).collect())
         })?;
+        super::admit::expansion(enforced.schema())?;
         if !enforced
             .schema()
             .ids()

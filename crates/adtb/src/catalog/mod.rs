@@ -665,20 +665,22 @@ impl Catalog {
             .collect();
         let change = Change::begin(pager, txns, Scope::Every)?;
         let none = Readers::default();
-        let built = Indexing::new(&empty, &next, &none).and_then(|indexing| {
-            let data = admit::admit(pager, next.schema(), &every, &indexing, Data::new())?;
-            empty.build(
-                change.writes(),
-                &Built {
-                    next: &next,
-                    indexing: &indexing,
-                    data: &data,
-                    rewritten: &every,
-                    old: &Rows::new(),
-                    operators: &[],
-                },
-            )
-        });
+        let built = admit::expansion(next.schema())
+            .and_then(|()| Indexing::new(&empty, &next, &none))
+            .and_then(|indexing| {
+                let data = admit::admit(pager, next.schema(), &every, &indexing, Data::new())?;
+                empty.build(
+                    change.writes(),
+                    &Built {
+                        next: &next,
+                        indexing: &indexing,
+                        data: &data,
+                        rewritten: &every,
+                        old: &Rows::new(),
+                        operators: &[],
+                    },
+                )
+            });
         let catalog = match built {
             Ok(catalog) => catalog,
             Err(e) => return Err(change.abandon(e)),

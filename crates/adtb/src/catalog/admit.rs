@@ -1,12 +1,12 @@
 //! The admission of the rows a catalog transaction inserts to the row, value and key limits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use adtb_lang::ids::CatIndexId;
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::Schema;
-use adtb_lang::types::RelId;
+use adtb_lang::schema::{Schema, TypeDef, TypeDefKind};
+use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree;
 use crate::heap::{self, Heap, Oversize, RowLimits};
@@ -147,6 +147,81 @@ impl<'a> Indexing<'a> {
     pub(super) fn key_schema(&self, spec: &IndexSpec) -> Result<KeySchema, Error> {
         key_schema(self.held, self.normal(), &self.keys, spec)
     }
+}
+
+/// The most type nodes a constructor relation's row may expand to, as a multiple of the type
+/// nodes the schema declares. Admission expands at most this many times the declared nodes for
+/// each relation, and a chain of links each doubling its row passes it 4 links after the row
+/// outgrows the declared nodes.
+const EXPANSION: u64 = 16;
+
+/// Refuse each constructor relation of the schema's own modules whose row, its constructor with
+/// its fields, expands to more than [`EXPANSION`] times the type nodes the schema declares: those
+/// of the types of its own modules and of each type of the engine's modules they reach.
+///
+/// Fail with [`Error::Refused`] naming each such relation, its row's nodes and the schema's.
+pub(super) fn expansion(schema: &Schema) -> Result<(), Error> {
+    let mut todo: Vec<TypeId> = (schema.types.iter())
+        .filter(|d| !schema.module(d.module).engine)
+        .map(TypeDef::id)
+        .collect();
+    let mut seen = BTreeSet::new();
+    let (mut memo, mut declared) = (HashMap::new(), Some(0u64));
+    while let Some(def) = todo.pop() {
+        if !seen.insert(def) {
+            continue;
+        }
+        let d = schema.ty(def);
+        let n = match &d.kind {
+            TypeDefKind::Newtype { base, .. } => layout::type_nodes(schema, base, false, &mut memo),
+            TypeDefKind::Sum { .. } => {
+                let args = (0..d.params.len() as u32).map(Ty::Param).collect();
+                let ty = Ty::Data {
+                    def,
+                    args,
+                    ctors: None,
+                };
+                layout::definition_nodes(schema, &ty, false, &mut memo)
+            }
+        };
+        declared = declared.zip(n).and_then(|(a, b)| a.checked_add(b));
+        let mut tys: Vec<&Ty> = d.field_refs().map(|(_, f)| &f.ty).collect();
+        if let TypeDefKind::Newtype { base, .. } = &d.kind {
+            tys.push(base);
+        }
+        while let Some(t) = tys.pop() {
+            if let Ty::Data { def, .. } = t {
+                todo.push(*def);
+            }
+            tys.extend(t.children());
+        }
+    }
+    let Some(limit) = declared.and_then(|d| d.checked_mul(EXPANSION)) else {
+        let most = u64::MAX / EXPANSION;
+        return Err(Error::Refused(vec![format!(
+            "the schema declares more than {most} type nodes"
+        )]));
+    };
+    let mut memo = HashMap::new();
+    let mut why = Vec::new();
+    for (r, c) in ctor_relations(schema) {
+        let rel = schema.relation(r);
+        if schema.module(rel.module).engine {
+            continue;
+        }
+        let n = layout::ctor_nodes(schema, &layout::row(schema, r, c), true, &mut memo);
+        if n.is_some_and(|n| n <= limit) {
+            continue;
+        }
+        let ctor = &schema.ty(rel.elem_def).ctors()[c as usize].name;
+        let n = n.map_or_else(|| format!("more than {}", u64::MAX), |n| n.to_string());
+        why.push(format!(
+            "constructor relation {}.{ctor} expands its row to {n} type nodes, over {EXPANSION} times the {} the schema declares",
+            rel.name,
+            limit / EXPANSION
+        ));
+    }
+    why.is_empty().then_some(()).ok_or(Error::Refused(why))
 }
 
 /// Admit `data`, the rows a migration gives the relations of `schema` that `rewritten` names, as

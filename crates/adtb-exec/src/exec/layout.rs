@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::textual::{key_field_ty, key_names};
@@ -217,6 +217,68 @@ pub fn field_type(schema: &Schema, ty: &Ty) -> FieldType {
                 .collect(),
         ),
     }
+}
+
+/// Returns the type nodes of `ty`, `None` past `u64`: one for each record, sum, constructor,
+/// field, scalar and key, and for each other type it writes. With `expand`, each named type
+/// counts as its definition does, and each key also counts its target's key type. `memo` holds
+/// the count of each type reached at `expand`.
+pub fn type_nodes(
+    schema: &Schema,
+    ty: &Ty,
+    expand: bool,
+    memo: &mut HashMap<Ty, Option<u64>>,
+) -> Option<u64> {
+    let t = if expand { repr(schema, ty) } else { ty.clone() };
+    if let Some(n) = memo.get(&t) {
+        return *n;
+    }
+    let out = match &t {
+        Ty::Record(fs) => ctor_nodes(schema, fs, expand, memo),
+        Ty::Sum { ctors, .. } => ctors.iter().try_fold(1u64, |n, (_, fs)| {
+            n.checked_add(ctor_nodes(schema, fs, expand, memo)?)
+        }),
+        Ty::Key { rel, .. } if expand => {
+            type_nodes(schema, &key_value_ty(schema, *rel), expand, memo)?.checked_add(1)
+        }
+        Ty::Data { .. } | Ty::Tag(_) if expand => definition_nodes(schema, &t, expand, memo),
+        t => t.children().into_iter().try_fold(1u64, |n, c| {
+            n.checked_add(type_nodes(schema, c, expand, memo)?)
+        }),
+    };
+    memo.insert(t, out);
+    out
+}
+
+/// Returns the type nodes of the declared sum or record `ty` as its definition writes them, each
+/// constructor holding the sum's shared fields, each field's type counted as [`type_nodes`]
+/// counts it at `expand`.
+pub fn definition_nodes(
+    schema: &Schema,
+    ty: &Ty,
+    expand: bool,
+    memo: &mut HashMap<Ty, Option<u64>>,
+) -> Option<u64> {
+    let cs = ctor_fields(schema, ty);
+    if is_record(schema, ty) {
+        return ctor_nodes(schema, &cs[0], expand, memo);
+    }
+    cs.iter().try_fold(1u64, |n, fs| {
+        n.checked_add(ctor_nodes(schema, fs, expand, memo)?)
+    })
+}
+
+/// Returns the type nodes of a constructor or record of fields `fs`: one for it, and for each
+/// field one and those of its type as [`type_nodes`] counts them at `expand`.
+pub fn ctor_nodes(
+    schema: &Schema,
+    fs: &[(String, Ty)],
+    expand: bool,
+    memo: &mut HashMap<Ty, Option<u64>>,
+) -> Option<u64> {
+    fs.iter().try_fold(1u64, |n, (_, f)| {
+        n.checked_add(type_nodes(schema, f, expand, memo)?.checked_add(1)?)
+    })
 }
 
 /// Returns the type of a batch column holding values of type `ty`: as a heap stores it, with

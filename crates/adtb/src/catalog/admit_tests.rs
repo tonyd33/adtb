@@ -2,6 +2,7 @@ use adtb_lang::schema::ValueDef;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::fixture::Fixture;
+use adtb_testkit::profile::every_case;
 
 use crate::catalog::{Catalog, Error, Snapshot};
 use crate::key::Value;
@@ -347,4 +348,124 @@ fn a_migration_whose_text_passes_the_value_limit_is_refused_in_its_report() {
         assert_eq!(version, catalog.source().version());
         pager.close();
     });
+}
+
+/// A chain of links, each holding two values of the type of the link before.
+#[derive(Clone, Copy, Debug)]
+enum Chain {
+    /// Relation `r{i}` is keyed by two keys of `r{i-1}`, and `r0` by the scalar.
+    Keys(&'static str),
+    /// Record type `T{i}` holds two `T{i-1}`, and relation `u{i}` holds a `T{i}` beside its key.
+    Records,
+}
+
+impl Chain {
+    /// Returns the migration adding the chain of `links` links to an empty catalog, the type
+    /// nodes its declarations write, and each relation with the type nodes its row expands to.
+    ///
+    /// `K0` writes 3 nodes, a record and a field of a scalar; `K{i}` writes 5. A key of `k0`
+    /// expands to 2 nodes, and one of `k{i}` to 4 and twice one of `k{i-1}`: `6 * 2^i - 4`. The
+    /// row of `k{i}` is its constructor and two fields of keys of `k{i-1}`: `6 * 2^i - 5`.
+    ///
+    /// `T0` writes 3 nodes, and `T{i}` and `U{i}` 5 each. `T{i}` expands to 3 and twice `T{i-1}`:
+    /// `6 * 2^i - 3`. The row of `u{i}` is its constructor, two fields, a scalar and a `T{i}`:
+    /// `6 * 2^i + 1`.
+    fn migration(self, links: u32) -> (String, u64, Vec<(String, u64)>) {
+        let mut text = "module app\nadd module app\n".to_owned();
+        let mut rows = Vec::new();
+        let links64 = u64::from(links);
+        match self {
+            Chain::Keys(scalar) => {
+                text.push_str(&format!(
+                    "add type K0 = {{ id: {scalar} }}\nadd relation k0 : K0 key id\n"
+                ));
+                for i in 1..=links {
+                    let p = i - 1;
+                    text.push_str(&format!(
+                        "add type K{i} = {{ a: Key k{p}, b: Key k{p} }}\nadd relation k{i} : K{i} key (a, b)\n"
+                    ));
+                    rows.push((format!("k{i}.K{i}"), (6 << i) - 5));
+                }
+                (text, 3 + 5 * links64, rows)
+            }
+            Chain::Records => {
+                text.push_str("add type T0 = { x: I64 }\n");
+                for i in 1..=links {
+                    let p = i - 1;
+                    text.push_str(&format!(
+                        "add type T{i} = {{ a: T{p}, b: T{p} }}\nadd type U{i} = {{ id: I64, v: T{i} }}\nadd relation u{i} : U{i} key id\n"
+                    ));
+                    rows.push((format!("u{i}.U{i}"), (6 << i) + 1));
+                }
+                (text, 3 + 10 * links64, rows)
+            }
+        }
+    }
+}
+
+/// Returns the outcome of migrating an empty catalog by `text` and the allocations it made.
+fn migrated(seed: u64, text: &str) -> (Result<(), Error>, usize) {
+    adtb_testkit::process::once(seed, |rt| {
+        let pager = Pager::create(rt.clone(), &options(256)).expect("the file is created");
+        let (mut catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
+        let before = adtb_heap_cap::allocations();
+        let out = catalog.migrate(&pager, &txns, text);
+        let work = adtb_heap_cap::allocations() - before;
+        pager.close();
+        (out, work)
+    })
+}
+
+/// The most type nodes a row may expand to, as a multiple of those the schema declares.
+const EXPANSION: u64 = 16;
+
+/// The links of the shorter chain measured; the profile `deep` measures chains twice as long.
+const LINKS: u32 = 10;
+
+/// The most a migration of a chain of twice the links may allocate past the migration of no
+/// links, as a multiple of the shorter chain's.
+const WORK_RATIO: usize = 4;
+
+/// Admitting a schema costs work polynomial in its declarations however often its types nest one
+/// another, for chains of fixed-width keys, variable-width keys and records alike: past a chain
+/// of no links, a chain of 2n links allocates at most [`WORK_RATIO`] times a chain of n, each
+/// refused naming every relation whose row expands past [`EXPANSION`] times the type nodes the
+/// schema declares, with its count.
+#[test]
+fn chains_cost_polynomial_work_and_name_each_row_past_the_expansion_bound() {
+    let short = if every_case() { 2 * LINKS } else { LINKS };
+    let mut failed = Vec::new();
+    for chain in [Chain::Keys("I64"), Chain::Keys("Text"), Chain::Records] {
+        let mut work = Vec::new();
+        for links in [0, short, 2 * short] {
+            let (text, declared, rows) = chain.migration(links);
+            let (out, w) = migrated(u64::from(links), &text);
+            let past: Vec<String> = rows
+                .into_iter()
+                .filter(|(_, n)| *n > EXPANSION * declared)
+                .map(|(rel, n)| format!(
+                    "constructor relation {rel} expands its row to {n} type nodes, over {EXPANSION} times the {declared} the schema declares"
+                ))
+                .collect();
+            assert!(
+                links == 0 || !past.is_empty(),
+                "{chain:?} of {links} links reaches the bound"
+            );
+            let expected = if past.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::Refused(past))
+            };
+            assert_eq!(expected, out, "{chain:?} of {links} links");
+            work.push(w);
+        }
+        let (n, twice) = (work[1] - work[0], work[2] - work[0]);
+        if twice > WORK_RATIO * n {
+            failed.push(format!(
+                "{chain:?}: {n} allocations past no links at {short} links, {twice} at {}",
+                2 * short
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
