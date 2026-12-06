@@ -24,6 +24,28 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
+    /// Returns what `judge` decodes of page `pid`. Refuse the page, from then on, when `judge`
+    /// finds it out of shape under its exclusive latch too.
+    ///
+    /// Preconditions: the caller holds no latch on `pid`, and neither the log lock nor the meta
+    /// lock; `judge` takes no latch.
+    pub fn read_decoded<T>(
+        &self,
+        pid: Pid,
+        judge: impl Fn(&[u8]) -> Result<T, Shape>,
+    ) -> Result<T, PageError> {
+        loop {
+            let page = self.read(pid)?;
+            if let Ok(decoded) = judge(&page) {
+                return Ok(decoded);
+            }
+            drop(page);
+            if let Some(e) = self.refuse_if(pid, |p| judge(p).err()) {
+                return Err(e);
+            }
+        }
+    }
+
     /// Returns the exclusive latch on `pid`, as [`Pager::exclusive`] does, refusing the page when
     /// every byte of it is zero.
     ///

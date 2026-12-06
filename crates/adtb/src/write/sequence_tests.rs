@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use adtb_sys::os::{Backend, Faults, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
-use crate::storage::{Damage, HEADER_LEN, Options, PageKind, Pager};
+use crate::storage::{Damage, HEADER_LEN, Options, PageError, PageKind, Pager, Shape};
 use crate::write::CounterError;
 
 use super::{BLOCK, Counter, Sequences};
@@ -194,4 +194,21 @@ fn damaged_counter_page_refuses_retries_without_advancing_cached_reservations() 
         }
     }
     f.pager.close();
+}
+
+#[test]
+fn a_counter_page_whose_count_runs_past_it_is_refused_as_out_of_frame() {
+    let f = Fixture::new("count-past-page");
+    let pid = f.seqs.root();
+    f.pager
+        .update(&[pid], |p| p[0][HEADER_LEN..][..4].fill(0xff))
+        .unwrap();
+    let refused = PageError {
+        pid,
+        damage: Damage::Shape(Shape::Frame),
+    };
+    assert_eq!(
+        Err(refused),
+        Sequences::open(&f.pager, pid).map(|s| s.counters)
+    );
 }

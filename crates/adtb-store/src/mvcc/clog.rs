@@ -62,25 +62,6 @@ fn set_role(page: &mut [u8], role: u16) {
     ));
 }
 
-/// Returns what `judge` decodes of page `pid`. Refuses the page, from then on, when `judge` finds
-/// it out of shape under the exclusive latch too.
-fn decode<R: Runtime, T>(
-    pager: &Pager<R>,
-    pid: Pid,
-    judge: impl Fn(&[u8]) -> Result<T, Shape>,
-) -> Result<T, PageError> {
-    loop {
-        let page = pager.read(pid)?;
-        if let Ok(decoded) = judge(&page) {
-            return Ok(decoded);
-        }
-        drop(page);
-        if let Some(e) = pager.refuse_if(pid, |p| judge(p).err()) {
-            return Err(e);
-        }
-    }
-}
-
 /// Returns how `page` is out of shape as a commit log page of `role`.
 fn role_fault(page: &[u8], role: u16) -> Option<Shape> {
     if kind(page) != PageKind::CommitLog as u16 || flags(page) != role {
@@ -418,7 +399,7 @@ impl CommitLog {
     pub fn load<R: Runtime>(pager: &Pager<R>, root: Pid) -> Result<CommitLog, PageError> {
         let per_page = per_page(pager.page_size());
         loop {
-            let state = decode(pager, root, |p| match role_fault(p, ROOT_PAGE) {
+            let state = pager.read_decoded(root, |p| match role_fault(p, ROOT_PAGE) {
                 Some(fault) => Err(fault),
                 None => Root::read(p),
             })?;
@@ -430,7 +411,7 @@ impl CommitLog {
                     looped = true;
                     break;
                 }
-                let dir = decode(pager, pid, |p| match role_fault(p, DIRECTORY_PAGE) {
+                let dir = pager.read_decoded(pid, |p| match role_fault(p, DIRECTORY_PAGE) {
                     Some(fault) => Err(fault),
                     None => Directory::read(pid, p),
                 })?;

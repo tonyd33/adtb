@@ -192,6 +192,7 @@ TODO: an unlogged change of a clean frame, for kill bits (§5.2), is undecided.
 
 ```text
 pager.read(pid) -> Result<PageShared, PageError>     // a shared latch, read as &[u8]
+pager.read_decoded(pid, |page| -> Result<T, Shape>) -> Result<T, PageError>
 pager.update(&[pid, ...], |pages: &mut [&mut [u8]]| ...) -> Result<Lsn, PageError>
 pager.change(&[(pid, vec![Edit { offset, bytes }]), ...]) -> Result<Lsn, PageError>
 pager.allocate(format, kind, owner) -> Result<Pid, PageError>
@@ -255,6 +256,11 @@ Postconditions:
   verification (§3); they fail with `PageError` instead, and the page
   is refused from then on. The caller quarantines the heap or index it
   maps the page to (§8).
+- `read_decoded` returns what its judge decodes of the page, and
+  refuses the page with the shape the judge gives when the judge fails
+  under the page's exclusive latch too; a page that changed before that
+  latch is read again. Its caller holds no latch on the page and
+  neither the log lock nor the meta lock, and the judge takes no latch.
 - `update` and `change` change every page they name or, failing, none.
   `update` gives its closure a copy of every page and logs the bytes
   the closure changed; `change` applies the edits as given. Each page
@@ -346,7 +352,7 @@ one of three guards, each over the page state word of
 [sys.md §3](sys.md#3-page-state-word):
 
 ```text
-pager.shared(pid)     -> Result<Shared, PageError>      // count 1..252
+pager.read(pid)       -> Result<Shared, PageError>      // count 1..252
 pager.exclusive(pid)  -> Result<Exclusive, PageError>   // 253
 pager.optimistic(pid) -> Result<Optimistic, PageError>  // version, no latch
 optimistic.read(|page: &[u8]| ...) -> T             // a copy taken through atomic loads

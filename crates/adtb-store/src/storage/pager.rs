@@ -1131,7 +1131,7 @@ impl<R: Runtime> Pager<R> {
     /// Returns a shared latch on page `pid`, reading and verifying it if it is not resident.
     ///
     /// A page never written reads as zeros with LSN 0.
-    pub fn shared(&self, pid: Pid) -> Result<PageShared<'_>, PageError> {
+    pub fn read(&self, pid: Pid) -> Result<PageShared<'_>, PageError> {
         loop {
             self.refused(pid)?;
             if let Some(g) = self.mem.lock_shared(pid.0, &self.rt) {
@@ -1192,11 +1192,6 @@ impl<R: Runtime> Pager<R> {
         self.refused(pid).ok()?;
         let o = self.mem.optimistic(pid.0)?;
         Some(PageOptimistic { pager: self, o })
-    }
-
-    /// Returns the page `pid` under a shared latch; see [`Pager::shared`].
-    pub fn read(&self, pid: Pid) -> Result<PageShared<'_>, PageError> {
-        self.shared(pid)
     }
 
     /// Returns the number of page latches the calling thread holds, in debug builds and when

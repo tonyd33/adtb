@@ -336,7 +336,7 @@ fn worker<R: Runtime>(pager: &Pager<R>, rt: &R, host: &Host, client: &Client, st
                 }
             }
             9 => {
-                if let Ok(p) = pager.shared(pick()) {
+                if let Ok(p) = pager.read(pick()) {
                     assert!(plausible(p.pid(), &p), "a shared latch saw a torn page");
                 }
             }

@@ -93,22 +93,18 @@ impl<R: Runtime> Pager<R> {
     /// checksum, is no map page, its LSN is below `expected`, the LSN its parent gives it, or it
     /// cannot be read.
     fn map_page(&self, pid: Pid, expected: Lsn) -> Result<Vec<u8>, PageError> {
-        let misfit =
-            |p: &[u8]| (page::kind(p) != PageKind::LsnMap as u16).then(|| page::kind_fault(p));
-        loop {
-            let page = self.read(pid)?.to_vec();
-            if misfit(&page).is_some() {
-                if let Some(e) = self.refuse_if(pid, |p| misfit(p)) {
-                    return Err(e);
-                }
-                continue;
+        let page = self.read_decoded(pid, |p| {
+            if page::kind(p) == PageKind::LsnMap as u16 {
+                Ok(p.to_vec())
+            } else {
+                Err(page::kind_fault(p))
             }
-            if page::lsn(&page) < expected {
-                let found = page::lsn(&page);
-                return Err(self.damage(pid, Damage::Stale { expected, found }));
-            }
-            return Ok(page);
+        })?;
+        let found = page::lsn(&page);
+        if found < expected {
+            return Err(self.damage(pid, Damage::Stale { expected, found }));
         }
+        Ok(page)
     }
 
     /// Check the map's root against the LSN the checkpoint or the last fold gave it.

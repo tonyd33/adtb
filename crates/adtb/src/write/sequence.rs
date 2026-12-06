@@ -60,15 +60,28 @@ impl From<btree::Error> for CounterError {
     }
 }
 
-/// Returns how `page` is out of shape as a page of counters.
-fn counters_fault(page: &[u8]) -> Option<Shape> {
+/// Returns the counters of `page`, or how it is out of shape as a page of counters.
+fn counters(page: &[u8]) -> Result<BTreeMap<u32, Counter>, Shape> {
     if storage::kind(page) != PageKind::Catalog as u16 {
-        Some(storage::kind_fault(page))
-    } else if storage::format(page) != FORMAT {
-        Some(Shape::Format)
-    } else {
-        None
+        return Err(storage::kind_fault(page));
     }
+    if storage::format(page) != FORMAT {
+        return Err(Shape::Format);
+    }
+    let (n, body) = page[HEADER_LEN..].split_at(4);
+    let n = u32::from_le_bytes(n.try_into().expect("4 bytes")) as usize;
+    let entries = body.get(..n * 12).ok_or(Shape::Frame)?;
+    Ok(entries
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|e| {
+            let id = u32::from_le_bytes(e[..4].try_into().expect("4 bytes"));
+            let reserved = i64::from_le_bytes(e[4..].try_into().expect("8 bytes"));
+            let next = reserved;
+            (id, Counter { next, reserved })
+        })
+        .collect())
 }
 
 /// The values each counter draws past its reservation before it reserves again.
@@ -116,33 +129,9 @@ impl Sequences {
 
     /// Read the counters of page `pid`. Each counter next draws its reservation's end.
     ///
-    /// Refuse `pid`, from then on, if it is not a page of counters.
+    /// Refuse `pid`, from then on, if it is not a page of counters or its count runs past it.
     pub(crate) fn open<R: Runtime>(pager: &Pager<R>, pid: Pid) -> Result<Sequences, PageError> {
-        let page = loop {
-            let page = pager.read(pid)?;
-            if counters_fault(&page).is_none() {
-                break page;
-            }
-            drop(page);
-            if let Some(e) = pager.refuse_if(pid, |p| counters_fault(p)) {
-                return Err(e);
-            }
-        };
-        let body = &page[HEADER_LEN..];
-        let n = u32::from_le_bytes(body[..4].try_into().expect("4 bytes")) as usize;
-        let mut counters = BTreeMap::new();
-        for i in 0..n {
-            let at = 4 + i * 12;
-            let id = u32::from_le_bytes(body[at..at + 4].try_into().expect("4 bytes"));
-            let reserved = i64::from_le_bytes(body[at + 4..at + 12].try_into().expect("8 bytes"));
-            counters.insert(
-                id,
-                Counter {
-                    next: reserved,
-                    reserved,
-                },
-            );
-        }
+        let counters = pager.read_decoded(pid, counters)?;
         Ok(Sequences { pid, counters })
     }
 

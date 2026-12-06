@@ -531,18 +531,7 @@ impl<R: Runtime> Pager<R> {
     ///
     /// Fail, marking nothing, if the page cannot be read.
     pub(crate) fn load_marks(&self, page: Pid) -> Result<(), PageError> {
-        let misfit = |p: &PageExclusive<'_, R>| decode(p).is_none().then_some(Shape::Frame);
-        let read = loop {
-            match self.read(page).map(|p| decode(&p)) {
-                Ok(Some(marks)) => break Ok(marks),
-                Ok(None) => {
-                    if let Some(e) = self.refuse_if(page, misfit) {
-                        break Err(e);
-                    }
-                }
-                Err(e) => break Err(e),
-            }
-        };
+        let read = self.read_decoded(page, |p| decode(p).ok_or(Shape::Frame));
         if let Err(e) = read
             && e.damage == Damage::Unreadable
         {
