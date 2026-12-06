@@ -1,0 +1,143 @@
+# A revert of a revert of a revert applies as the inverse of the first migration, and its revert
+# applies the migration again with a new constructor.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
+{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
+{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "T", type: "Key ts" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "key id", r: "ts" }
+{ clause: "key id", r: "us" }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
+----
+{ c: "A", r: "ts", stage: Enabled }
+{ c: "B", r: "ts", stage: Enabled }
+{ c: "U", r: "us", stage: Enabled }
+
+migrate
+  module auth
+  add constructor T.C { z: Text }
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
+{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
+{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+{ at: 3, c: "C", fields: [{ at: 1, name: "z", type: "Text" }], t: "T" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "T", type: "Key ts" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "key id", r: "ts" }
+{ clause: "key id", r: "us" }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
+----
+{ c: "A", r: "ts", stage: Enabled }
+{ c: "B", r: "ts", stage: Enabled }
+{ c: "C", r: "ts", stage: Declared }
+{ c: "U", r: "us", stage: Enabled }
+
+migrate
+  module auth
+  revert 0002
+
+migrate
+  module auth
+  revert 0003
+
+migrate
+  module auth
+  revert 0004
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
+{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
+{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "T", type: "Key ts" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "key id", r: "ts" }
+{ clause: "key id", r: "us" }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
+----
+{ c: "A", r: "ts", stage: Enabled }
+{ c: "B", r: "ts", stage: Enabled }
+{ c: "U", r: "us", stage: Enabled }
+
+migrate
+  module auth
+  revert 0005
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
+{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
+{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+{ at: 3, c: "C", fields: [{ at: 1, name: "z", type: "Text" }], t: "T" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "T", type: "Key ts" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "key id", r: "ts" }
+{ clause: "key id", r: "us" }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
+----
+{ c: "A", r: "ts", stage: Enabled }
+{ c: "B", r: "ts", stage: Enabled }
+{ c: "C", r: "ts", stage: Declared }
+{ c: "U", r: "us", stage: Enabled }
+
+query rowsort
+  from c in catalog::constructors where c.name == "C" select { id: c.id, dropped: c.dropped }
+----
+{ dropped: None, id: constructors.key(1033) }
+{ dropped: Some { value: migrations.key(3) }, id: constructors.key(1031) }
+{ dropped: Some { value: migrations.key(5) }, id: constructors.key(1032) }

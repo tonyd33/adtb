@@ -1,0 +1,38 @@
+# The fill a revert of a move down asks for applies as the refusal writes it.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module auth
+  add field T.A.w: Text fill "a"
+
+migrate
+  module auth
+  move field T.A.w to T fill match | B b -> "b"
+
+migrate
+  module auth
+  move field T.w to T.(A)
+
+migrate
+  module auth
+  add constructor T.C { z: Text }
+
+migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0004", detail: "the inverse of moving `T.w` down needs a fill: `fill T.A.w = match | B b -> e | C c -> e`" } } }
+  module auth
+  revert 0004
+
+migrate
+  module auth
+  revert 0004
+    fill T.A.w = match | B b -> "z" | C c -> "z"
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "T" and f.dropped == None select f.name
+----
+"id"
+"w"

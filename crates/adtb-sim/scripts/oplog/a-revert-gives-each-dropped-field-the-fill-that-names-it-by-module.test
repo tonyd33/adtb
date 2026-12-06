@@ -1,0 +1,45 @@
+# A revert gives each dropped field the fill that names it by its module.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module b
+  add module b
+  add type T = { id: Key ts, f: I64 }
+  add relation ts : T key id generate sequence
+
+migrate
+  module auth
+  add field T.f: I64 fill 0
+
+run
+  insert auth::ts.A { f: 9, x: "a" }
+  insert b::ts { f: 5 }
+
+migrate
+  module auth
+  drop field T.f
+  drop field b::T.f
+
+migrate
+  module auth
+  revert 0004
+    fill b::T.f = 2
+    fill T.f = 1
+
+query
+  { auth: from t in auth::ts select t.f, b: from t in b::ts select t.f }
+----
+{ auth: [1], b: [2] }
+
+query rowsort
+  from c in catalog::migration_clauses, f in catalog::fields where c.migration == catalog::migrations.key(5)
+    and (match c.body | Fill l -> catalog::fields.key(l.field) == f.id | _ -> false)
+    select { clause: c.clause, field: match f | Header h -> h.sum.module ++ "::" ++ h.sum.name | Payload p -> p.ctor.sum.module ++ "::" ++ p.ctor.name, body: c.body }
+----
+{ body: Fill { field: 1032, fill: Term("2") }, clause: 1, field: "b::T" }
+{ body: Fill { field: 1033, fill: Term("1") }, clause: 2, field: "auth::T" }

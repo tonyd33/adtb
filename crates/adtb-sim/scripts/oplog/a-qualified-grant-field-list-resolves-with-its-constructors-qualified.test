@@ -1,0 +1,22 @@
+# A grant's field list naming a constructor's field is logged with the constructor qualified.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+role support
+
+migrate
+  module auth
+  add field T.B.x: Text fill "b"
+
+migrate
+  module auth
+  grant read ts.(A | B) (B.x) to support
+
+query
+  from o in catalog::migration_ops where o.migration == catalog::migrations.key(3) select o.op
+----
+Grant { privilege: "read", target: Some { value: Term("auth::ts . ( auth::A | auth::B ) ( auth::B . x )") }, grantee: "support", grant_option: False }

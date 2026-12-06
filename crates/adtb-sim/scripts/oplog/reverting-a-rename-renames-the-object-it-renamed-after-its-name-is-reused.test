@@ -1,0 +1,39 @@
+# Reverting a rename renames the object it renamed, by its id, after its old name is reused.
+schema use migrating
+
+query rowsort
+  from s in catalog::named_sets where s.relation.name == "identities" and s.dropped == None
+    select { set: s.name, id: s.id, members: from m in catalog::set_members where m.set == s.id select m.ctor.name }
+----
+{ id: named_sets.key(1024), members: ["Apple", "Google"], set: "OAuth" }
+
+migrate
+  module auth
+  rename set OAuth of identities to Federated
+
+migrate
+  module auth
+  rename set Federated of identities to Social
+
+migrate
+  module auth
+  add set Federated of identities = Google
+
+query rowsort
+  from s in catalog::named_sets where s.relation.name == "identities" and s.dropped == None
+    select { set: s.name, id: s.id, members: from m in catalog::set_members where m.set == s.id select m.ctor.name }
+----
+{ id: named_sets.key(1024), members: ["Apple", "Google"], set: "Social" }
+{ id: named_sets.key(1025), members: ["Google"], set: "Federated" }
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from s in catalog::named_sets where s.relation.name == "identities" and s.dropped == None
+    select { set: s.name, id: s.id, members: from m in catalog::set_members where m.set == s.id select m.ctor.name }
+----
+{ id: named_sets.key(1024), members: ["Apple", "Google"], set: "OAuth" }
+{ id: named_sets.key(1025), members: ["Google"], set: "Federated" }
+

@@ -1,0 +1,67 @@
+# A logged revert with a fill no inverse takes, or a field filled twice, folds to the fills its
+# inverse takes, the first for each field, and resolves.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module auth
+  add constructor T.C { z: Text }
+
+migrate
+  module auth
+  drop field T.A.x
+
+migrate stored
+  module auth
+  revert 0003
+    fill T.A.x = "q"
+    fill T.B.typo = "q"
+    fill T.A.x = "r"
+    fill T.B.y = "s"
+
+query rowsort
+  from c in catalog::migration_clauses, f in catalog::fields.Payload where c.migration == catalog::migrations.key(4)
+    and (match c.body | Fill l -> catalog::fields.key(l.field) == f.id | _ -> false)
+    select { field: f.ctor.name ++ "." ++ f.name, body: c.body }
+----
+{ body: Fill { field: 1030, fill: Term("\"q\"") }, field: "A.x" }
+
+query
+  count(c for c in catalog::migration_clauses where c.migration == catalog::migrations.key(4))
+----
+1
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.dropped == None
+    select { t: c.sum.name, at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "A", fields: [{ at: 1, name: "x", type: "Text" }], t: "T" }
+{ at: 1, c: "U", fields: [{ at: 1, name: "id", type: "Key us" }, { at: 2, name: "name", type: "Text" }], t: "U" }
+{ at: 2, c: "B", fields: [{ at: 1, name: "y", type: "Text" }], t: "T" }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.module == "auth" and f.dropped == None select { t: f.sum.name, at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", t: "T", type: "Key ts" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { r: i.relation.name, clause: i.clause }
+----
+{ clause: "key id", r: "ts" }
+{ clause: "key id", r: "us" }
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.module == "auth" select { r: s.relation.name, c: s.ctor.name, stage: s.stage }
+----
+{ c: "A", r: "ts", stage: Enabled }
+{ c: "B", r: "ts", stage: Enabled }
+{ c: "U", r: "us", stage: Enabled }
+

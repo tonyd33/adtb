@@ -1,0 +1,29 @@
+# Reverting a drop type restores the value-level state of each of its constructors.
+schema use migrating
+
+migrate
+  module auth
+  add type P = A | B
+
+migrate
+  module auth
+  add constructor P.C
+
+migrate
+  module auth
+  drop type P
+
+migrate
+  module auth
+  revert 0004
+
+migrate
+  module auth
+  add type Q = { p: P }
+
+query rowsort
+  from v in catalog::value_states where v.ctor.sum.name == "P" select { c: v.ctor.name, stage: v.stage }
+----
+{ c: "A", stage: Enabled }
+{ c: "B", stage: Enabled }
+{ c: "C", stage: Declared }

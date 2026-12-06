@@ -1,0 +1,21 @@
+# A revert is refused while a later grant lists a field it added.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+role support
+
+migrate
+  module auth
+  add field T.A.z: Text fill "a"
+
+migrate
+  module auth
+  grant read ts.A (z) to support
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0003 depends on it: it names field `auth::T.A.z`" } } }
+  module auth
+  revert 0002

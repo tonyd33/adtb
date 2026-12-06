@@ -1,0 +1,21 @@
+# A revert is refused naming a later migration that names what it created, by the names the
+# object has after a rename of its type.
+schema use migrating
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> false
+
+migrate
+  module auth
+  rename type Identity to Login
+
+migrate
+  module auth
+  enable identities.Corp
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0004 depends on it: it names constructor `auth::Login.Corp`" } } }
+  module auth
+  revert 0002

@@ -1,0 +1,49 @@
+# A revert is refused while a later migration declares in the module it added; a later migration
+# naming the module only in its header makes no dependant.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module m
+  add module m
+
+migrate
+  module m
+  add type X = X1 | X2
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0003 depends on it: it names module `m`" } } }
+  module m
+  revert 0002
+
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module m
+  add module m
+
+migrate
+  module m
+  rename field auth::U.name to label
+
+migrate
+  module m
+  revert 0002
+
+query rowsort
+  from m in catalog::migration_ops where m.migration == catalog::migrations.key(4) select m.op
+----
+Revert { migration: 2 }
+
+query rowsort
+  from f in catalog::fields where f.name == "label" and f.dropped == None select f.id
+----
+fields.key(1025)
