@@ -1,0 +1,95 @@
+# A rename keeps the id of every object it renames and of every clause naming it.
+schema use migrating
+
+query rowsort
+  from t in catalog::types where t.module == "auth" and t.dropped == None select { type: t.name, id: t.id }
+----
+{ id: types.key(1024), type: "User" }
+{ id: types.key(1027), type: "Identity" }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1030) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Google", id: constructors.key(1029) }
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.sum.name == "Identity" and f.dropped == None select { ctor: f.ctor.name, field: f.name, id: f.id }
+----
+{ ctor: "Apple", field: "sub", id: fields.key(1031) }
+{ ctor: "EmailPass", field: "email", id: fields.key(1028) }
+{ ctor: "EmailPass", field: "hash", id: fields.key(1029) }
+{ ctor: "Google", field: "gid", id: fields.key(1030) }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.dropped == None select { relation: r.name, id: r.id }
+----
+{ id: relations.key(1026), relation: "users" }
+{ id: relations.key(1031), relation: "identities" }
+
+query rowsort
+  from s in catalog::named_sets where s.dropped == None and s.relation.module == "auth" select { set: s.name, id: s.id }
+----
+{ id: named_sets.key(1024), set: "OAuth" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (user)", id: indexes.key(1029) }
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "key id", id: indexes.key(1025) }
+{ clause: "unique (email) in EmailPass", id: indexes.key(1026) }
+{ clause: "unique (gid) in Google", id: indexes.key(1027) }
+{ clause: "unique (sub) in Apple", id: indexes.key(1028) }
+
+migrate
+  module auth
+  rename constructor Identity.Google to Gmail
+  rename type Identity to Login
+  rename relation identities to logins
+  rename set OAuth of logins to Federated
+  rename field Login.Gmail.gid to subject
+
+query rowsort
+  from t in catalog::types where t.module == "auth" and t.dropped == None select { type: t.name, id: t.id }
+----
+{ id: types.key(1024), type: "User" }
+{ id: types.key(1027), type: "Login" }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Login" and c.dropped == None select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1030) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Gmail", id: constructors.key(1029) }
+
+query rowsort
+  from f in catalog::fields.Payload where f.ctor.sum.name == "Login" and f.dropped == None select { ctor: f.ctor.name, field: f.name, id: f.id }
+----
+{ ctor: "Apple", field: "sub", id: fields.key(1031) }
+{ ctor: "EmailPass", field: "email", id: fields.key(1028) }
+{ ctor: "EmailPass", field: "hash", id: fields.key(1029) }
+{ ctor: "Gmail", field: "subject", id: fields.key(1030) }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.dropped == None select { relation: r.name, id: r.id }
+----
+{ id: relations.key(1026), relation: "users" }
+{ id: relations.key(1031), relation: "logins" }
+
+query rowsort
+  from s in catalog::named_sets where s.dropped == None and s.relation.module == "auth" select { set: s.name, id: s.id }
+----
+{ id: named_sets.key(1024), set: "Federated" }
+
+query rowsort
+  from i in catalog::indexes where i.relation.module == "auth" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "index (user)", id: indexes.key(1029) }
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "key id", id: indexes.key(1025) }
+{ clause: "unique (email) in EmailPass", id: indexes.key(1026) }
+{ clause: "unique (sub) in Apple", id: indexes.key(1028) }
+{ clause: "unique (subject) in Gmail", id: indexes.key(1027) }
+

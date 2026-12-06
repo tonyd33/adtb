@@ -1,0 +1,20 @@
+# A revert's fill is logged with its names resolved.
+schema use migrating
+
+migrate
+  module auth
+  define fn blank () -> Text = ""
+
+migrate
+  module auth
+  drop field User.name
+
+migrate
+  module auth
+  revert 0003
+    fill User.name = blank()
+
+query rowsort
+  from c in catalog::migration_clauses where c.migration == catalog::migrations.key(4) select c
+----
+OpClause { migration: migrations.key(4), ordinal: 1, clause: 1, body: Fill { field: 1032, fill: Term("auth::blank ( )") } }

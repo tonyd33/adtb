@@ -1,0 +1,25 @@
+# A fill needs the selection its migration adds later only for a value holding a key.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add field W.p: Option (Key vs.Late) on delete clear fill Some { value: vs.key(1) }", detail: "a fill may not give Key vs as Key vs.Late: it has a selection this migration resolves at its end" } } }
+  module world
+  add module world
+  add type V { id: Key vs } = A | B
+  add relation vs : V key id generate sequence
+  add type W = { id: Key ws }
+  add relation ws : W key id generate sequence
+  add field W.p: Option (Key vs.Late) on delete clear fill Some { value: vs.key(1) }
+  add set Late of vs = B
+
+migrate
+  module world
+  add module world
+  add type V { id: Key vs } = A | B
+  add relation vs : V key id generate sequence
+  add type W = { id: Key ws }
+  add relation ws : W key id generate sequence
+  add field W.p: Option (Key vs.Late) on delete clear fill None
+  add set Late of vs = B
+
+query
+  count(f for f in catalog::fields where f.name == "p" and f.dropped == None)
+----
+1

@@ -1,0 +1,21 @@
+# A fill gives a key of a selection its migration adds only when the selection is added before
+# the fill.
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add field Visit.Visit.at: Key regions.Settled fill regions.key(1)", detail: "a fill may not give Key regions as Key regions.Settled: it has a selection this migration resolves at its end" } } }
+  module world
+  add module world
+  add type Region { id: Key regions } = Wild | Town
+  add relation regions : Region key id generate sequence
+  add type Visit = { id: Key visits }
+  add relation visits : Visit key id generate sequence
+  add field Visit.Visit.at: Key regions.Settled fill regions.key(1)
+  add set Settled of regions = Town
+
+migrate refused MigrationRefused { version: 1, reason: Rejected { reason: SchemaRefused { operator: "add field Visit.Visit.at: Key regions.Settled fill regions.key(1)", detail: "expected Key regions.Town, found Key regions" } } }
+  module world
+  add module world
+  add type Region { id: Key regions } = Wild | Town
+  add relation regions : Region key id generate sequence
+  add type Visit = { id: Key visits }
+  add relation visits : Visit key id generate sequence
+  add set Settled of regions = Town
+  add field Visit.Visit.at: Key regions.Settled fill regions.key(1)

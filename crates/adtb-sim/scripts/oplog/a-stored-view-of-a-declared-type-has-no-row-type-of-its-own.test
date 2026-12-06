@@ -1,0 +1,17 @@
+# A stored view of a declared type has that type as its row type.
+schema use migrating
+
+migrate
+  module auth
+  define fn named () -> Set User = from u in users select u
+  store named
+    key id
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.kind == Stored
+    select { view: r.name, id: r.id, type: r.sum.name, type_id: r.sum.id,
+             ctors: from c in catalog::constructors where c.sum == r.sum select { ctor: c.name, id: c.id,
+               fields: from f in catalog::fields.Payload where f.ctor == c.id select { field: f.name, id: f.id } } }
+----
+{ ctors: [{ ctor: "User", fields: [{ field: "id", id: fields.key(1024) }, { field: "name", id: fields.key(1025) }], id: constructors.key(1025) }], id: relations.key(1032), type: "User", type_id: types.key(1024), view: "named" }
+

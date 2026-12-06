@@ -1,9 +1,11 @@
-# An operator on a type reaches every relation of it; enable acts on one relation.
+# An operator on a type reaches every relation of it; enable acts on one relation and leaves the
+# state of the value-level constructor a field holds.
 schema use migrating
   type Badge { name: Text } = Plain | Color { rgb: I32 }
   relation post_badges : Badge key name
   relation user_badges : Badge key name
   set Simple of post_badges = Plain
+  type Pin = { badge: Badge }
 
 migrate
   module auth
@@ -31,3 +33,8 @@ query rowsort
 ----
 { r: "post_badges", stage: Enabled }
 { r: "user_badges", stage: Declared }
+
+query
+  from v in catalog::value_states where v.ctor.sum.name == "Badge" and v.ctor.name == "Emoji" select v.stage
+----
+Declared

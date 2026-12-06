@@ -1,0 +1,38 @@
+# A moved field keeps its id; a move down gives each constructor but the one it came from the next
+# ids, in the order of the constructors.
+schema use migrating
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+
+query rowsort
+  from f in catalog::fields where f.name == "verified" and f.dropped == None
+    select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, id: f.id }
+----
+{ at: "EmailPass", id: fields.key(1032) }
+
+migrate
+  module auth
+  move field Identity.EmailPass.verified to Identity fill match
+    | Google g -> true
+    | Apple a  -> true
+
+query rowsort
+  from f in catalog::fields where f.name == "verified" and f.dropped == None
+    select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, id: f.id }
+----
+{ at: "Identity", id: fields.key(1032) }
+
+migrate
+  module auth
+  move field Identity.verified to Identity.(Apple | Google | EmailPass)
+
+query rowsort
+  from f in catalog::fields where f.name == "verified" and f.dropped == None
+    select { at: match f | Header h -> h.sum.name | Payload p -> p.ctor.name, id: f.id }
+----
+{ at: "Apple", id: fields.key(1034) }
+{ at: "EmailPass", id: fields.key(1032) }
+{ at: "Google", id: fields.key(1033) }
+

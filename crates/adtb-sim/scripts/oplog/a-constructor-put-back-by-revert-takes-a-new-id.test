@@ -1,0 +1,32 @@
+# A constructor a revert puts back takes a new id.
+schema use migrating
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1030) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Google", id: constructors.key(1029) }
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate
+  module auth
+  remove constructor Identity.Apple
+  redefine fn display_name (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" and c.dropped == None select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1032) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Google", id: constructors.key(1029) }
+

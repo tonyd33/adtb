@@ -1,0 +1,24 @@
+# A grant or revoke target is logged with its names resolved.
+schema use migrating
+
+role support
+role web
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) (user) to support
+
+migrate
+  module auth
+  revoke read identities.(EmailPass | Google) (user) from support
+
+migrate
+  module auth
+  grant call fn display_name to web
+
+query rowsort
+  from o in catalog::migration_ops where o.migration != catalog::migrations.key(1) select o
+----
+MigrationOp { migration: migrations.key(2), ordinal: 1, op: Grant { privilege: "read", target: Some { value: Term("auth::identities . ( auth::EmailPass | auth::Google ) ( user )") }, grantee: "support", grant_option: False } }
+MigrationOp { migration: migrations.key(3), ordinal: 1, op: Revoke { privilege: "read", target: Some { value: Term("auth::identities . ( auth::EmailPass | auth::Google ) ( user )") }, grantee: "support" } }
+MigrationOp { migration: migrations.key(4), ordinal: 1, op: Grant { privilege: "call", target: Some { value: Term("auth::display_name") }, grantee: "web", grant_option: False } }

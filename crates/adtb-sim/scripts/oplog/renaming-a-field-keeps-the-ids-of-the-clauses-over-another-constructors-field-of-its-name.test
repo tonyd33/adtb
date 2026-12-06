@@ -1,0 +1,37 @@
+# Renaming a field keeps the id of a unique or default over another constructor's field of its
+# name.
+schema
+  module auth
+  type T { id: Key ts } = A { x: Text } | B { x: Text }
+  relation ts : T
+    key id generate sequence
+    unique (x) in A
+    default A.x = "a"
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (x) in A", id: indexes.key(1025) }
+
+query rowsort
+  from d in catalog::defaults where d.relation.name == "ts" and d.dropped == None select { text: d.text, id: d.id }
+----
+{ id: defaults.key(1024), text: "generate sequence" }
+{ id: defaults.key(1025), text: "\"a\"" }
+
+migrate
+  module auth
+  rename field T.B.x to y
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "ts" and i.dropped == None select { clause: i.clause, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024) }
+{ clause: "unique (x) in A", id: indexes.key(1025) }
+
+query rowsort
+  from d in catalog::defaults where d.relation.name == "ts" and d.dropped == None select { text: d.text, id: d.id }
+----
+{ id: defaults.key(1024), text: "generate sequence" }
+{ id: defaults.key(1025), text: "\"a\"" }

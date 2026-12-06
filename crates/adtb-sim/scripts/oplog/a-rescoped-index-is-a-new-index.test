@@ -1,0 +1,32 @@
+# An index a structural operator rescopes is a new index with the next id; an index it leaves
+# keeps its id.
+schema use migrating
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
+----
+{ clause: "index (user)", id: indexes.key(1029), kind: Implied }
+{ clause: "key id", id: indexes.key(1025), kind: PrimaryKey }
+{ clause: "unique (email) in EmailPass", id: indexes.key(1026), kind: Unique }
+{ clause: "unique (gid) in Google", id: indexes.key(1027), kind: Unique }
+{ clause: "unique (sub) in Apple", id: indexes.key(1028), kind: Unique }
+
+migrate
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+    arm display_name: Social s -> s.sub
+    arm login_present: Social s -> scalar_len(s.sub) == 0
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
+----
+{ clause: "index (user)", id: indexes.key(1029), kind: Implied }
+{ clause: "key id", id: indexes.key(1025), kind: PrimaryKey }
+{ clause: "unique (email) in EmailPass", id: indexes.key(1026), kind: Unique }
+{ clause: "unique (provider, sub) in Social", id: indexes.key(1030), kind: Unique }
+

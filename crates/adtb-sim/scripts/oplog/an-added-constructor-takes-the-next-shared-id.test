@@ -1,0 +1,38 @@
+# An added constructor takes the next id of the space types, relations and constructors share,
+# and every other constructor keeps its id.
+schema use migrating
+
+query rowsort
+  from t in catalog::types where t.module == "auth" select { type: t.name, id: t.id }
+----
+{ id: types.key(1024), type: "User" }
+{ id: types.key(1027), type: "Identity" }
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" select { relation: r.name, id: r.id }
+----
+{ id: relations.key(1026), relation: "users" }
+{ id: relations.key(1031), relation: "identities" }
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1030) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Google", id: constructors.key(1029) }
+{ ctor: "User", id: constructors.key(1025) }
+
+migrate
+  module auth
+  add constructor Identity.Corp { domain: Text }
+    arm display_name: Corp c -> c.domain
+    arm login_present: Corp c -> false
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" select { ctor: c.name, id: c.id }
+----
+{ ctor: "Apple", id: constructors.key(1030) }
+{ ctor: "Corp", id: constructors.key(1032) }
+{ ctor: "EmailPass", id: constructors.key(1028) }
+{ ctor: "Google", id: constructors.key(1029) }
+{ ctor: "User", id: constructors.key(1025) }

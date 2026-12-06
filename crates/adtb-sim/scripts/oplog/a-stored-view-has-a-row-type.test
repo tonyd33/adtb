@@ -1,0 +1,19 @@
+# A stored view of a record result has a row type and constructor of its own, with ids after the
+# view's, and a field id for each field.
+schema use migrating
+
+migrate
+  module auth
+  define fn per_user () -> Set ({ user: Key users, logins: I64 }) =
+    from u in users select { user: key u, logins: count(i for i in identities where i.user == key u) }
+  store per_user
+    key user
+
+query rowsort
+  from r in catalog::relations where r.module == "auth" and r.kind == Stored
+    select { view: r.name, id: r.id, type: r.sum.name, type_id: r.sum.id,
+             ctors: from c in catalog::constructors where c.sum == r.sum select { ctor: c.name, id: c.id,
+               fields: from f in catalog::fields.Payload where f.ctor == c.id select { field: f.name, id: f.id } } }
+----
+{ ctors: [{ ctor: "per_user", fields: [{ field: "logins", id: fields.key(1033) }, { field: "user", id: fields.key(1032) }], id: constructors.key(1034) }], id: relations.key(1032), type: "per_user", type_id: types.key(1033), view: "per_user" }
+

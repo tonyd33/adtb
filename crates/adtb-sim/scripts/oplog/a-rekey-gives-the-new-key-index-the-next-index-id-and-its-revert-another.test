@@ -1,0 +1,32 @@
+# A rekey gives the new key index the next index id, and its revert another.
+schema
+  module auth
+  type U = { id: I64, name: Text }
+  relation us : U key id unique (name)
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1024), kind: PrimaryKey }
+{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+
+migrate
+  module auth
+  rekey relation us key name
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
+----
+{ clause: "key name", id: indexes.key(1026), kind: PrimaryKey }
+{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "us" and i.dropped == None select { clause: i.clause, kind: i.kind, id: i.id }
+----
+{ clause: "key id", id: indexes.key(1027), kind: PrimaryKey }
+{ clause: "unique (name)", id: indexes.key(1025), kind: Unique }
+
