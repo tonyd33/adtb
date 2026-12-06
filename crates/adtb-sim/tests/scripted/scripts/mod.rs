@@ -46,8 +46,8 @@ fn run(dir: &Path) {
 fn parts(area: &str) -> usize {
     match area {
         "bundles" => 5,
-        "oplog" => 6,
-        "catalog" | "registration" | "roles" => 2,
+        "oplog" => 7,
+        "authority" | "catalog" | "registration" | "roles" => 2,
         _ => 1,
     }
 }
@@ -99,6 +99,11 @@ fn oplog_5() {
 }
 
 #[test]
+fn oplog_6() {
+    run_part("oplog", 6);
+}
+
+#[test]
 fn bundles_0() {
     run_part("bundles", 0);
 }
@@ -134,8 +139,13 @@ fn roles_1() {
 }
 
 #[test]
-fn authority() {
-    run(&root().join("authority"));
+fn authority_0() {
+    run_part("authority", 0);
+}
+
+#[test]
+fn authority_1() {
+    run_part("authority", 1);
 }
 
 #[test]
