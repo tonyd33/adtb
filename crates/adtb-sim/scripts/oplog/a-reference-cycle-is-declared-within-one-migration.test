@@ -1,0 +1,16 @@
+# A reference cycle is declared within one migration, each key naming the relation added after it.
+schema use migrating
+
+migrate
+  module auth
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add relation teams : Team key id generate sequence
+  add type Member = { id: Key members, team: Key teams }
+  add relation members : Member key id generate sequence
+
+query rowsort
+  from f in catalog::fields where (f.name == "lead" or f.name == "team") and f.dropped == None select { name: f.name, type: f.field_type }
+----
+{ name: "lead", type: "Key members" }
+{ name: "team", type: "Key teams" }
+

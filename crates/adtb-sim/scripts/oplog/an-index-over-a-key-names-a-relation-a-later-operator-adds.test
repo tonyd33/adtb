@@ -1,0 +1,22 @@
+# An index over a key field names a relation a later operator of the migration adds.
+schema use migrating
+
+migrate
+  module auth
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add type Member = { id: Key members, team: Key teams }
+  add relation teams : Team key id generate sequence index (lead)
+  add relation members : Member key id generate sequence index (team)
+
+query rowsort
+  from f in catalog::fields where (f.name == "lead" or f.name == "team") and f.dropped == None select { name: f.name, type: f.field_type }
+----
+{ name: "lead", type: "Key members" }
+{ name: "team", type: "Key teams" }
+
+query rowsort
+  from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.kind == Plain and i.dropped == None
+    select { relation: i.relation.name, clause: i.clause }
+----
+{ clause: "index (lead)", relation: "teams" }
+{ clause: "index (team)", relation: "members" }

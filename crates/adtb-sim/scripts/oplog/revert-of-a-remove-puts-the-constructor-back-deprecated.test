@@ -1,0 +1,42 @@
+# A revert of a constructor removal puts the constructor back, deprecated, with its arms.
+schema use migrating
+
+migrate
+  module auth
+  deprecate identities.Apple
+
+migrate
+  module auth
+  remove constructor Identity.Apple
+  redefine fn display_name (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+
+migrate
+  module auth
+  revert 0003
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+
+query
+  from c in catalog::constraints where c.name == "login_present" and c.dropped == None select c.text
+----
+"constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n  | Apple a     -> scalar_len(a.sub) == 0\n  select i"
+
+query
+  from f in catalog::functions.Language where f.name == "display_name" select f.body
+----
+"match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub"
+
+query rowsort
+  from s in catalog::ctor_states where s.relation.name == "identities" select { c: s.ctor.name, stage: s.stage }
+----
+{ c: "Apple", stage: Deprecated }
+{ c: "EmailPass", stage: Enabled }
+{ c: "Google", stage: Enabled }

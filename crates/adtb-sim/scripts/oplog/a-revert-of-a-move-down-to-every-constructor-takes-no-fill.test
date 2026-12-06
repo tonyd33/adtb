@@ -1,0 +1,36 @@
+# A revert of a move down to every constructor takes no fill.
+schema use migrating
+
+migrate
+  module auth
+  add field Identity.EmailPass.verified: Bool fill false
+
+migrate
+  module auth
+  move field Identity.EmailPass.verified to Identity fill match
+    | Google g -> true
+    | Apple a  -> true
+
+migrate
+  module auth
+  move field Identity.verified to Identity.(Apple | Google | EmailPass)
+
+migrate
+  module auth
+  revert 0004
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "Identity" and f.dropped == None select { at: f.position, name: f.name, type: f.field_type }
+----
+{ at: 1, name: "id", type: "Key identities" }
+{ at: 2, name: "user", type: "Key users" }
+{ at: 3, name: "verified", type: "Bool" }
+

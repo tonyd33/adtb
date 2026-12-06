@@ -1,0 +1,109 @@
+# Declarations added in any order give the same schema.
+schema use migrating
+
+migrate
+  module auth
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add relation teams : Team key id generate sequence
+  add type Member = { id: Key members, team: Key teams }
+  add relation members : Member key id generate sequence
+
+query rowsort
+  from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
+    select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
+----
+{ at: 1, field_type: "Key members", name: "id", type: "Member" }
+{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
+{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
+{ at: 2, field_type: "Text", name: "name", type: "Team" }
+{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+
+query rowsort
+  from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
+----
+{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
+{ clause: "index (team) in Member", kind: Implied, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+
+schema use migrating
+
+migrate
+  module auth
+  add type Member = { id: Key members, team: Key teams }
+  add relation members : Member key id generate sequence
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add relation teams : Team key id generate sequence
+
+query rowsort
+  from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
+    select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
+----
+{ at: 1, field_type: "Key members", name: "id", type: "Member" }
+{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
+{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
+{ at: 2, field_type: "Text", name: "name", type: "Team" }
+{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+
+query rowsort
+  from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
+----
+{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
+{ clause: "index (team) in Member", kind: Implied, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+
+schema use migrating
+
+migrate
+  module auth
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add type Member = { id: Key members, team: Key teams }
+  add relation teams : Team key id generate sequence
+  add relation members : Member key id generate sequence
+
+query rowsort
+  from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
+    select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
+----
+{ at: 1, field_type: "Key members", name: "id", type: "Member" }
+{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
+{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
+{ at: 2, field_type: "Text", name: "name", type: "Team" }
+{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+
+query rowsort
+  from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
+----
+{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
+{ clause: "index (team) in Member", kind: Implied, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+
+schema use migrating
+
+migrate
+  module auth
+  add type Member = { id: Key members, team: Key teams }
+  add type Team = { id: Key teams, name: Text, lead: Key members }
+  add relation members : Member key id generate sequence
+  add relation teams : Team key id generate sequence
+
+query rowsort
+  from f in catalog::fields.Payload where (f.ctor.sum.name == "Team" or f.ctor.sum.name == "Member") and f.dropped == None
+    select { type: f.ctor.sum.name, at: f.position, name: f.name, field_type: f.field_type }
+----
+{ at: 1, field_type: "Key members", name: "id", type: "Member" }
+{ at: 1, field_type: "Key teams", name: "id", type: "Team" }
+{ at: 2, field_type: "Key teams", name: "team", type: "Member" }
+{ at: 2, field_type: "Text", name: "name", type: "Team" }
+{ at: 3, field_type: "Key members", name: "lead", type: "Team" }
+
+query rowsort
+  from i in catalog::indexes where (i.relation.name == "teams" or i.relation.name == "members") and i.dropped == None select { relation: i.relation.name, kind: i.kind, clause: i.clause }
+----
+{ clause: "index (lead) in Team", kind: Implied, relation: "teams" }
+{ clause: "index (team) in Member", kind: Implied, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "members" }
+{ clause: "key id", kind: PrimaryKey, relation: "teams" }
+

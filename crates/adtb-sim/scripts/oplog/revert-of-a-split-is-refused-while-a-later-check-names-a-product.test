@@ -1,0 +1,22 @@
+# A revert of a split is refused while a later check names a product of it.
+schema
+  module auth
+  type Scale = Realm | Town
+  type Place { id: Key places } = Location { name: Text, scale: Scale } | Faction
+  relation places : Place key id generate sequence unique (name) in Location
+  check named on places.Location (scalar_len(name) > 0)
+
+migrate
+  module auth
+  split constructor Place.Location into Region { name: Text } | Settlement { name: Text }
+    by match
+      | Location { name, scale: Realm } -> Region { name: name }
+      | Location { name, scale: Town } -> Settlement { name: name }
+
+migrate
+  module auth
+  add check long on places.Region (scalar_len(name) > 3)
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0003 depends on it: it names constructor `auth::Place.Region`" } } }
+  module auth
+  revert 0002

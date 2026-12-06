@@ -1,0 +1,24 @@
+# A record keyed by all its fields gains a constructor, its own constructor left without fields.
+schema use migrating
+
+migrate
+  module auth
+  add type Label = { name: Text }
+  add relation labels : Label key name
+
+migrate
+  module auth
+  add constructor Label.Pinned { rank: I32 }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Label" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "Label", fields: [] }
+{ at: 2, c: "Pinned", fields: [{ at: 1, id: fields.key(1033), name: "rank", type: "I32" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "Label" and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type }
+----
+{ at: 1, id: fields.key(1032), name: "name", type: "Text" }
+

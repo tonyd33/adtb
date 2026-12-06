@@ -1,0 +1,37 @@
+# A revert of a split routed by a discriminator named otherwise than the products merges back,
+# with the split constructor's unique and check.
+schema
+  module auth
+  type Scale = Realm | Town
+  type Place { id: Key places } = Location { name: Text, scale: Scale } | Faction
+  relation places : Place key id generate sequence unique (name) in Location
+  check named on places.Location (scalar_len(name) > 0)
+
+migrate
+  module auth
+  split constructor Place.Location into Region { name: Text } | Settlement { name: Text }
+    by match
+      | Location { name, scale: Realm } -> Region { name: name }
+      | Location { name, scale: Town } -> Settlement { name: name }
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Place" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "Location", fields: [{ at: 1, name: "name", type: "Text" }, { at: 2, name: "scale", type: "Scale" }] }
+{ at: 2, c: "Faction", fields: [] }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "places" and i.dropped == None select i.clause
+----
+"key id"
+"unique (name) in Location"
+
+query
+  from c in catalog::constraints where c.name == "named" and c.dropped == None select c.text
+----
+"check named on places.Location (scalar_len(name) > 0)"

@@ -1,0 +1,27 @@
+# A revert of a constructor removal puts its arms back where they were.
+schema
+  module auth
+  type P { id: Key ps } = A { x: Text } | B { x: Text } | C { x: Text }
+  relation ps : P key id generate sequence
+  constraint pc = from p in ps where match p
+    | A a -> a.x == ""
+    | C c -> c.x == ""
+    | B b -> false
+    select p
+
+migrate
+  module auth
+  deprecate ps.C
+
+migrate
+  module auth
+  remove constructor P.C
+
+migrate
+  module auth
+  revert 0003
+
+query
+  from c in catalog::constraints where c.name == "pc" and c.dropped == None select c.text
+----
+"constraint pc = from p in ps where match p\n  | A a -> a.x == \"\"\n  | C c -> c.x == \"\"\n  | B b -> false\n  select p"

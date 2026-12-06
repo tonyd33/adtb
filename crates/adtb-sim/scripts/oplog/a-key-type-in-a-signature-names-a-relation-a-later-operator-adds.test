@@ -1,0 +1,13 @@
+# A key type in a function's signature names a relation a later operator of the migration adds.
+schema use migrating
+
+migrate
+  module auth
+  define fn same (t: Key teams) -> Key teams = t
+  add type Team = { id: Key teams }
+  add relation teams : Team key id generate sequence
+
+query
+  from f in catalog::functions where f.name == "same" and f.dropped == None select f.signature
+----
+"(t: Key teams) -> Key teams"

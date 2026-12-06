@@ -1,0 +1,44 @@
+# A keyed record gains a constructor with its key moved into the header under its id, and a
+# revert puts the key back.
+schema use migrating
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "User" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "User", fields: [{ at: 1, id: fields.key(1024), name: "id", type: "Key users" }, { at: 2, id: fields.key(1025), name: "name", type: "Text" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "User" and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type }
+----
+
+migrate
+  module auth
+  add constructor User.Admin { level: I32 }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "User" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "User", fields: [{ at: 1, id: fields.key(1025), name: "name", type: "Text" }] }
+{ at: 2, c: "Admin", fields: [{ at: 1, id: fields.key(1032), name: "level", type: "I32" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "User" and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type }
+----
+{ at: 1, id: fields.key(1024), name: "id", type: "Key users" }
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "User" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "User", fields: [{ at: 1, id: fields.key(1024), name: "id", type: "Key users" }, { at: 2, id: fields.key(1025), name: "name", type: "Text" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "User" and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type }
+----
+

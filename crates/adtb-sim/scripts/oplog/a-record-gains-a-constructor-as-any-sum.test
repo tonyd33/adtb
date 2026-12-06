@@ -1,0 +1,25 @@
+# A record gains a constructor as any sum does, its own constructor keeping the record's name.
+schema use migrating
+
+migrate
+  module auth
+  add type Point = { x: I64, y: I64 }
+
+migrate
+  module auth
+  add constructor Point.Polar { r: F64, theta: F64 }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Point" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "Point", fields: [{ at: 1, id: fields.key(1032), name: "x", type: "I64" }, { at: 2, id: fields.key(1033), name: "y", type: "I64" }] }
+{ at: 2, c: "Polar", fields: [{ at: 1, id: fields.key(1034), name: "r", type: "F64" }, { at: 2, id: fields.key(1035), name: "theta", type: "F64" }] }
+
+query rowsort
+  from f in catalog::fields.Header where f.sum.name == "Point" and f.dropped == None select { at: f.position, id: f.id, name: f.name, type: f.field_type }
+----
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add constructor Point.Point", detail: "`Point` is already a constructor of `Point`" } } }
+  module auth
+  add constructor Point.Point

@@ -1,0 +1,26 @@
+# A revert of a rekey puts the old key back.
+schema
+  module billing
+  type Price = { id: Key prices, sku: Text, during: Span Instant }
+  relation prices : Price key id generate sequence
+  type Order = { id: Key orders, price: Key prices }
+  relation orders : Order key id generate sequence
+
+migrate
+  module billing
+  rekey relation prices key id
+    carry Order.price
+
+migrate
+  module billing
+  revert 0002
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "prices" and i.dropped == None select { kind: i.kind, clause: i.clause }
+----
+{ clause: "key id", kind: PrimaryKey }
+
+query rowsort
+  from d in catalog::defaults where d.relation.name == "prices" and d.dropped == None select { field: d.field.name, text: d.text }
+----
+{ field: "id", text: "generate sequence" }

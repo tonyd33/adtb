@@ -1,0 +1,34 @@
+# A nest and an unnest rescope a unique written with its relation by the path to its field.
+schema
+  module auth
+  type Customer = { id: Key customers }
+  relation customers : Customer key id generate sequence
+  type Payment { id: Key payments, customer: Key customers } = Card { last4: Text } | Invoice { due: Text }
+  relation payments : Payment key id generate sequence
+
+migrate
+  module auth
+  add unique (last4) in payments.Card
+
+migrate
+  module auth
+  add type Method = Card { last4: Text } | Invoice { due: Text }
+  nest constructor Payment.(Card | Invoice) into Held { method: Method }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "payments" and i.dropped == None select i.clause
+----
+"index (customer)"
+"key id"
+"unique (method.Card.last4) in Held"
+
+migrate
+  module auth
+  unnest constructor Payment.Held
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "payments" and i.dropped == None select i.clause
+----
+"index (customer)"
+"key id"
+"unique (last4) in Card"

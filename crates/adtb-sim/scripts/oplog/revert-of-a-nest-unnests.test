@@ -1,0 +1,27 @@
+# A revert of a nest unnests the constructors and drops the type the nest's migration added.
+schema use migrating
+
+migrate
+  module auth
+  add type OAuthLogin = Google { gid: Text } | Apple { sub: Text }
+  nest constructor Identity.(Google | Apple) into Social { login: OAuthLogin }
+    arm display_name: Social s -> match s.login | Google g -> g.gid | Apple a -> a.sub
+    arm login_present: Social s ->
+      match s.login | Google g -> scalar_len(g.gid) == 0 | Apple a -> scalar_len(a.sub) == 0
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+
+query
+  count(t for t in catalog::types where t.name == "OAuthLogin" and t.dropped == None)
+----
+0

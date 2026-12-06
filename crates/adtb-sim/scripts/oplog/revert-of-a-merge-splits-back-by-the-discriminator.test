@@ -1,0 +1,45 @@
+# A revert of a merge splits the product back into its sources by the discriminator, with their
+# uniques and arms, and drops nothing the merge did not add.
+schema use migrating
+
+migrate
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social
+    { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+    arm display_name: Social s -> s.sub
+    arm login_present: Social s -> scalar_len(s.sub) == 0
+
+migrate
+  module auth
+  revert 0002
+
+query rowsort
+  from c in catalog::constructors where c.sum.module == "auth" and c.sum.name == "Identity" and c.dropped == None
+    select { at: c.position, c: c.name, fields: from f in catalog::fields.Payload where f.ctor == c.id and f.dropped == None select { at: f.position, name: f.name, type: f.field_type } }
+----
+{ at: 1, c: "EmailPass", fields: [{ at: 1, name: "email", type: "Text" }, { at: 2, name: "hash", type: "Bytes" }] }
+{ at: 2, c: "Google", fields: [{ at: 1, name: "gid", type: "Text" }] }
+{ at: 3, c: "Apple", fields: [{ at: 1, name: "sub", type: "Text" }] }
+
+query rowsort
+  from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select i.clause
+----
+"index (user)"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+
+query
+  count(t for t in catalog::types where t.name == "Provider" and t.dropped == None)
+----
+0
+
+query
+  from f in catalog::functions.Language where f.name == "display_name" select f.body
+----
+"match i\n  | EmailPass e -> e.email\n  | Google g    -> g.gid\n  | Apple a     -> a.sub"
