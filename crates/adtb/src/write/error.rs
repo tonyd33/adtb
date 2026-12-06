@@ -45,13 +45,6 @@ pub enum Rejection {
     Invalid {
         detail: String,
     },
-    /// A record of the statement's source failed: record `line` of relation `source`, or `""`
-    /// and 0 when the source is not one relation.
-    BadInput {
-        source: String,
-        line: i64,
-        detail: String,
-    },
     /// A new row of constructor `ctor` of `relation` stores in `size` bytes, over the heap's
     /// `limit`.
     RowTooLarge {
@@ -181,16 +174,12 @@ impl From<crate::heap::Error> for Error {
 impl From<vacuum::Error> for Error {
     fn from(e: vacuum::Error) -> Error {
         match e {
-            vacuum::Error::Page(p) | vacuum::Error::Heap(crate::heap::Error::Page(p)) => p.into(),
-            vacuum::Error::Index(i) => Error::from(i),
-            vacuum::Error::Heap(e @ crate::heap::Error::Changed { .. }) => Error::from(e),
-            vacuum::Error::Heap(crate::heap::Error::NoDirectory) => Broken::NoDirectory.into(),
-            vacuum::Error::Heap(crate::heap::Error::Unencodable(e)) => {
-                Broken::Unencodable(e).into()
-            }
+            vacuum::Error::Page(p) => p.into(),
+            vacuum::Error::Index(i) => i.into(),
             vacuum::Error::Heap(crate::heap::Error::TooLarge { len, limit }) => {
                 Broken::KeptTooLarge { len, limit }.into()
             }
+            vacuum::Error::Heap(e) => e.into(),
             vacuum::Error::Stopped => Error::Exec(exec::Error::Cancelled),
             vacuum::Error::Unkeyed(c) => Error::Exec(exec::Broken::UnkeyedRow(c.0).into()),
         }
@@ -199,13 +188,7 @@ impl From<vacuum::Error> for Error {
 
 impl From<crate::btree::Error> for Error {
     fn from(e: crate::btree::Error) -> Error {
-        use crate::btree::Error as B;
-        match e {
-            B::Page(p) => p.into(),
-            B::Key(e) => e.into(),
-            e @ (B::Malformed(_) | B::Entry(..) | B::NotEmpty(_)) => Rot::Index(e).into(),
-            B::TooLong { len, max } => Broken::EntryTooLong { len, max }.into(),
-        }
+        Error::Exec(e.into())
     }
 }
 

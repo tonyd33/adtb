@@ -16,7 +16,7 @@ use adtb_lang::types::{Base, CtorSet, DenialIdx, Fields, KeyCtors, RelId, RelRef
 
 use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::{Rot, engine_relation};
-use crate::exec::{Val, saturated};
+use crate::exec::{self, Val, saturated};
 use crate::plan::explain::{Actual, Node, json_text, object};
 use crate::runtime::Runtime;
 use crate::write::{
@@ -174,7 +174,7 @@ fn export_csv<'v>(
     sums_text: bool,
 ) -> Result<Vec<u8>, write::Error> {
     let columns = columns(schema, elem).ok_or_else(|| {
-        write::Error::Exec(crate::exec::Error::Unsupported(
+        write::Error::Exec(exec::Error::Unsupported(
             "`export` of rows that are not flat records".into(),
         ))
     })?;
@@ -185,9 +185,9 @@ fn export_csv<'v>(
             _ => false,
         };
         if !plain {
-            return Err(write::Error::Exec(crate::exec::Error::Unsupported(
-                format!("`export` of column `{name}` to CSV"),
-            )));
+            return Err(write::Error::Exec(exec::Error::Unsupported(format!(
+                "`export` of column `{name}` to CSV"
+            ))));
         }
     }
     let line = |cells: Vec<String>| {
@@ -451,9 +451,9 @@ impl<R: Runtime> Engine<R> {
         let schema = p.schema();
         let confined = bounds.confined;
         if !path.ends_with(".csv") {
-            return Err(write::Error::Exec(crate::exec::Error::Unsupported(
-                format!("`export` to `{path}`; only CSV is written"),
-            )));
+            return Err(write::Error::Exec(exec::Error::Unsupported(format!(
+                "`export` to `{path}`; only CSV is written"
+            ))));
         }
         let Ty::Set(elem) = p.terms().ty(source) else {
             return Err(write::Broken::ExportNotSetTyped.into());
@@ -469,7 +469,7 @@ impl<R: Runtime> Engine<R> {
             .map_err(|refused| match refused {
                 adtb_file::Refused::Outside(_) => write::Error::Denied(outside.clone()),
                 adtb_file::Refused::Unreadable(detail) => {
-                    write::Error::Rejected(Rejection::BadInput {
+                    write::Error::Exec(exec::Error::Rejected {
                         source: path.to_owned(),
                         line: 0,
                         detail,
@@ -861,9 +861,10 @@ impl<R: Runtime> Entered<'_, R> {
                 sums_text,
             } => self.export(tx, p, (*source, path, *sums_text), local, bounds),
             Command::PrintSchema => Err(write::Broken::Undispatched(word(c)).into()),
-            other => Err(write::Error::Exec(crate::exec::Error::Unsupported(
-                format!("`{}`", word(other)),
-            ))),
+            other => Err(write::Error::Exec(exec::Error::Unsupported(format!(
+                "`{}`",
+                word(other)
+            )))),
         }
     }
 }

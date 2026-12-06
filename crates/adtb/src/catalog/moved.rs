@@ -167,7 +167,9 @@ fn shown(e: exec::Error) -> Failed {
 fn evaluated(object: &str, e: exec::Error) -> Failed {
     match e {
         exec::Error::Fault(f) => Failed::Refused(format!("{object} faults with {}", f.name())),
-        exec::Error::Rejected(why) => Failed::Refused(format!("{object} rejects: {why}")),
+        exec::Error::Rejected { detail, .. } => {
+            Failed::Refused(format!("{object} rejects: {detail}"))
+        }
         other => failed(classify(object, other, Broken::Map)),
     }
 }

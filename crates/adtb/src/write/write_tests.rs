@@ -42,8 +42,12 @@ fn engine_error(schema: &Schema, e: &write::Error) -> Failed {
     match e {
         write::Error::Exec(exec::Error::Fault(f)) => plain(format!("Fault {}", f.name())),
         write::Error::Exec(exec::Error::StatementLimit(_)) => plain("Limit".into()),
-        write::Error::Exec(exec::Error::Rejected(detail)) => plain(format!(
-            "BadInput {{ source: \"\", line: 0, detail: {detail:?} }}"
+        write::Error::Exec(exec::Error::Rejected {
+            source,
+            line,
+            detail,
+        }) => plain(format!(
+            "BadInput {{ source: {source:?}, line: {line}, detail: {detail:?} }}"
         )),
         write::Error::Rejected(r) => match r {
             WRejection::KeyViolation { relation, key } => {
@@ -68,13 +72,6 @@ fn engine_error(schema: &Schema, e: &write::Error) -> Failed {
             WRejection::NotOpen { ctor, stage } => plain(format!("NotOpen {ctor} {stage:?}")),
             WRejection::UserError { message } => plain(format!("UserError {message}")),
             WRejection::Invalid { detail } => plain(format!("Invalid {detail}")),
-            WRejection::BadInput {
-                source,
-                line,
-                detail,
-            } => plain(format!(
-                "BadInput {{ source: {source:?}, line: {line}, detail: {detail:?} }}"
-            )),
             WRejection::RowTooLarge {
                 relation,
                 ctor,

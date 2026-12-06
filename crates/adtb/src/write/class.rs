@@ -30,51 +30,69 @@ impl Error {
         }
     }
 
-    /// Returns the damaged page the failure met, if the failure is one not yet mapped.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn page(&self) -> Option<PageError> {
+    /// Returns the damage the failure met, if it is one not yet mapped: the page that failed
+    /// verification under a statement or the transactions layer, the index of an entry naming
+    /// an unused slot, or the holder of a heap a kept row is absent from.
+    pub(crate) fn met(&self) -> Option<Met> {
+        use exec::Error as X;
         match self {
-            Error::Exec(exec::Error::Page(p)) => Some(*p),
-            _ => None,
+            Error::Exec(X::Page(p)) => Some(Met::Page(*p)),
+            Error::Exec(X::OrphanEntry(index)) => Some(Met::Orphan(*index)),
+            Error::Transactions(e) => transactions_page(e).map(Met::Transactions),
+            Error::Corrupt(Rot::Catalog(r)) => r.absent_from().map(Met::Absent),
+            Error::Corrupt(Rot::NoKeyIndex(_) | Rot::NoRoot(_) | Rot::Unkeyed(_))
+            | Error::Rejected(_)
+            | Error::Quarantined { .. }
+            | Error::Unarmed(_)
+            | Error::Denied(_)
+            | Error::SequenceExhausted
+            | Error::Internal(_)
+            | Error::Refused(_)
+            | Error::FileChanged(_)
+            | Error::Closed
+            | Error::Blocked { .. }
+            | Error::Exec(
+                X::Fault(_)
+                | X::StatementLimit(_)
+                | X::Serialization(_)
+                | X::Spill(_)
+                | X::Corrupt(_)
+                | X::Unsupported(_)
+                | X::NoCaller
+                | X::Rejected { .. }
+                | X::Cancelled
+                | X::Overloaded
+                | X::DeadlineExceeded
+                | X::MissingFunction(_)
+                | X::OtherVersion(_)
+                | X::Internal(_)
+                | X::HistoryUnavailable { .. }
+                | X::WrongVersion { .. },
+            ) => None,
         }
     }
+}
 
-    /// Returns the owner of the index whose entry names an unused slot, if the failure is one
-    /// not yet mapped.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn orphan(&self) -> Option<u32> {
-        match self {
-            Error::Exec(exec::Error::OrphanEntry(i)) => Some(*i),
-            _ => None,
-        }
-    }
+/// The damage a write-path failure met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Met {
+    /// A page a statement read that failed verification.
+    Page(PageError),
+    /// An entry of the index with this owner names an unused slot.
+    Orphan(u32),
+    /// A page of the commit log or of the record of the retention window.
+    Transactions(PageError),
+    /// The holder of the heap a row the writes keep is absent from.
+    Absent(Holder),
+}
 
-    /// Returns the holder of the heap a row its writes keep is absent from, if the failure is
-    /// one not yet mapped.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn absent(&self) -> Option<Holder> {
-        match self {
-            Error::Corrupt(Rot::Catalog(r)) => r.absent_from(),
-            _ => None,
-        }
+/// Returns the page whose damage made the transactions layer refuse a call.
+fn transactions_page(e: &crate::mvcc::Error) -> Option<PageError> {
+    use crate::btree::Error as B;
+    use crate::mvcc::Error as T;
+    match e {
+        T::Corrupt(p) | T::History(B::Page(p)) => Some(*p),
+        T::History(B::Rot(_) | B::TooLong { .. } | B::Key(_)) | T::Exhausted | T::Closed => None,
     }
 }
 
@@ -133,7 +151,6 @@ impl Broken {
             | Broken::Catalog(_)
             | Broken::EngineCtor { .. }
             | Broken::PastRange { .. }
-            | Broken::EntryTooLong { .. }
             | Broken::NoDenial(_)
             | Broken::ChecksSpent
             | Broken::Unadmitted { .. }

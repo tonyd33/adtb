@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 use crate::btree::build::BuildError;
-use crate::btree::{BTree, Cursor, Error, Index};
+use crate::btree::{BTree, Cursor, Error, Index, Rot};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::runtime::{Entropy, OpKind, Runtime, Threads};
 use crate::storage::{Options, Pager, Pid};
@@ -880,7 +880,7 @@ fn a_fill_of_a_tree_holding_an_entry_or_a_link_is_refused_and_writes_nothing() {
             }
             let pages = tree.reachable(&pager);
             assert_eq!(
-                Err(Error::NotEmpty(tree.root())),
+                Err(Error::Rot(Rot::NotEmpty(tree.root()))),
                 tree.fill(&pager, BTreeSet::from([b"q".to_vec()])),
                 "{n} entries"
             );
@@ -946,7 +946,7 @@ fn a_stray_refusal_of_an_entry_its_leaf_lacks_is_malformed_and_refuses_nothing()
         let absent = padded("k0150y");
         let leaf = tree.descend_tested(pager, tree.root(), &absent, 0).unwrap();
         assert_eq!(
-            Error::Malformed(leaf),
+            Error::Rot(Rot::Malformed(leaf)),
             tree.refuse_holding_tested(pager, &absent)
         );
         assert_eq!(BTreeMap::new(), pager.damaged());

@@ -271,7 +271,7 @@
 "crates/adtb/src/catalog/root.rs" = 2
 "crates/adtb/src/catalog/rot.rs" = 2
 "crates/adtb/src/write/broken.rs" = 2
-"crates/adtb/src/write/class.rs" = 4
+"crates/adtb/src/write/class.rs" = 1
 "crates/adtb/src/write/error.rs" = 4
 "crates/adtb/src/write/mod.rs" = 2
 "crates/adtb/src/write/quarantine.rs" = 4

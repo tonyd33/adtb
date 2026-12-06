@@ -484,9 +484,13 @@ impl Error {
             exec::Error::Corrupt(r) => Error::storage(Failure::Exec(r)),
             exec::Error::Unsupported(what) => Error::unsupported(&what),
             exec::Error::NoCaller => Error::unsupported("`caller` in a statement"),
-            exec::Error::Rejected(detail) => Error::rejected(RejectReason::BadInput {
-                source: String::new(),
-                line: 0,
+            exec::Error::Rejected {
+                source,
+                line,
+                detail,
+            } => Error::rejected(RejectReason::BadInput {
+                source,
+                line,
                 detail,
             }),
             exec::Error::Cancelled => Error::rejected(RejectReason::Cancelled),
@@ -804,15 +808,6 @@ fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
         },
         Rejection::UserError { message } => RejectReason::UserError { message },
         Rejection::Invalid { detail } => RejectReason::Invalid { detail },
-        Rejection::BadInput {
-            source,
-            line,
-            detail,
-        } => RejectReason::BadInput {
-            source,
-            line,
-            detail,
-        },
         Rejection::KeyTooLarge {
             relation,
             ctor,
@@ -926,7 +921,7 @@ mod tests {
                 (|_: &BTreeMap<_, _>| String::new(), |_| None),
             )
         };
-        let malformed = btree::Error::Malformed(crate::storage::Pid(3));
+        let malformed = btree::Error::Rot(btree::Rot::Malformed(crate::storage::Pid(3)));
         assert_eq!(
             storage("page 3 is not a node of its tree"),
             client(catalog::Error::Index(malformed))

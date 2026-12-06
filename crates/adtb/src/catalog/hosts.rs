@@ -72,7 +72,7 @@ pub(super) fn classify(
         e @ (exec::Error::Fault(_)
         | exec::Error::StatementLimit(_)
         | exec::Error::NoCaller
-        | exec::Error::Rejected(_)
+        | exec::Error::Rejected { .. }
         | exec::Error::Cancelled
         | exec::Error::Overloaded
         | exec::Error::DeadlineExceeded

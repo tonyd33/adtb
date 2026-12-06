@@ -7,7 +7,7 @@ use adtb_lang::textual::key_names;
 use adtb_lang::types::{RelRef, Ty};
 
 use crate::batch::{Batch, BatchBuilder, Schema as BatchSchema};
-use crate::btree::{self, Index, prefix_end};
+use crate::btree::{Index, prefix_end};
 use crate::heap::{FieldType, Heap, HeapNo, Link, Version, refuse_named, walk};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Logged, Reader, ScanId, SerialId, Serializer};
@@ -23,7 +23,7 @@ use super::reads::{AtMarker, AtSnapshot, Reads};
 use super::spill::Spill;
 use super::types::{ctors, repr};
 use super::value::{F32, F64, Val};
-use super::{Broken, Error, Rot};
+use super::{Broken, Error};
 use crate::mvcc::StopsEarly;
 
 /// An index entry a probe found: the constructor position and TID it names, and the entry when an
@@ -473,29 +473,6 @@ fn value_size(v: &Value) -> usize {
         }
 }
 
-/// The failure of a read of an index, its tree's failures mapped as [`index_error`] maps them.
-struct IndexRead(Error);
-
-impl From<btree::Error> for IndexRead {
-    fn from(e: btree::Error) -> IndexRead {
-        IndexRead(index_error(e))
-    }
-}
-
-impl From<Error> for IndexRead {
-    fn from(e: Error) -> IndexRead {
-        IndexRead(e)
-    }
-}
-
-fn index_error(e: btree::Error) -> Error {
-    match e {
-        btree::Error::Page(p) => Error::Page(p),
-        btree::Error::Key(e) => e.into(),
-        other => Rot::Index(other).into(),
-    }
-}
-
 impl<R: Runtime> Store<R> {
     /// Returns heap `id`, refused unless the store lists it and its reads cover it.
     fn heap(&self, id: HeapId) -> Result<&StoredHeap, Error> {
@@ -704,7 +681,7 @@ impl<R: Runtime> Store<R> {
         {
             return self.past_from_heaps(index, rows, key, routes, bounds);
         }
-        for e in past.probe(&self.pager, key).map_err(index_error)? {
+        for e in past.probe(&self.pager, key)? {
             let c = self.mapped(past, &ix.ctors, &e)?;
             let Some(&(_, heap)) = routes.iter().find(|(r, _)| *r == c) else {
                 continue;
@@ -716,7 +693,7 @@ impl<R: Runtime> Store<R> {
                 let Some(v) = stored.heap.read(&self.pager, e.tid)? else {
                     let at = (&*stored.heap, e.tid);
                     refuse_named(&self.pager, at, ix.index.tree().owner(), || {
-                        let found = past.probe(&self.pager, key).map_err(index_error)?;
+                        let found = past.probe(&self.pager, key)?;
                         Ok::<_, Error>(found.iter().any(|f| (f.ctor, f.tid) == (e.ctor, e.tid)))
                     })?;
                     break None;
@@ -856,7 +833,7 @@ impl<R: Runtime> Store<R> {
         {
             let ix = &self.index(*index)?.index;
             refuse_named(&self.pager, (heap, tid), ix.tree().owner(), || {
-                let found = ix.probe(&self.pager, &entry.key).map_err(index_error)?;
+                let found = ix.probe(&self.pager, &entry.key)?;
                 Ok::<_, Error>(
                     found
                         .iter()
@@ -989,24 +966,22 @@ impl<R: Runtime> Store<R> {
         self.reads
             .probed(ix.index.tree().root(), lo.clone(), hi.clone(), ctors)
             .map_err(Error::Serialization)?;
-        ix.index
-            .scan_each(
-                &self.pager,
-                lo.as_ref().map(Vec::as_slice),
-                hi.as_ref().map(Vec::as_slice),
-                |e| {
-                    let c = self.mapped(&ix.index, &ix.ctors, &e)?;
-                    if routes.contains_key(&c) {
-                        each(Named {
-                            ctor: c,
-                            tid: e.tid,
-                            entry: Some((id, e)),
-                        })?;
-                    }
-                    Ok::<_, IndexRead>(())
-                },
-            )
-            .map_err(|IndexRead(e)| e)
+        ix.index.scan_each(
+            &self.pager,
+            lo.as_ref().map(Vec::as_slice),
+            hi.as_ref().map(Vec::as_slice),
+            |e| {
+                let c = self.mapped(&ix.index, &ix.ctors, &e)?;
+                if routes.contains_key(&c) {
+                    each(Named {
+                        ctor: c,
+                        tid: e.tid,
+                        entry: Some((id, e)),
+                    })?;
+                }
+                Ok::<_, Error>(())
+            },
+        )
     }
 
     /// Returns the constructor position `ctors` maps the constructor of `e`, an entry of `index`,
@@ -1019,7 +994,7 @@ impl<R: Runtime> Store<R> {
     ) -> Result<u32, Error> {
         match ctors.get(&e.ctor) {
             Some(&c) => Ok(c),
-            None => Err(index_error(index.refuse_stray(&self.pager, e))),
+            None => Err(index.refuse_stray(&self.pager, e).into()),
         }
     }
 

@@ -10,7 +10,7 @@ use adtb_lang::types::Ty;
 use crate::catalog::{self, KeptField, KeptRow};
 use crate::exec;
 use crate::runtime::{FatalIo, IoError};
-use crate::{btree, heap, mvcc, storage, write};
+use crate::{mvcc, storage, write};
 
 use super::bundle::BadRow;
 use super::error::{Error, FatalReason, OpenError, RejectReason};
@@ -184,7 +184,6 @@ impl Error {
 pub(super) enum Corruption {
     Storage(storage::OpenError),
     Catalog(catalog::Error),
-    Exec(exec::Error),
     Normal(norm::Error),
     Write(write::Error),
     Engine(Error),
@@ -211,7 +210,6 @@ impl fmt::Display for Corruption {
             ),
             Corruption::Storage(e) => write!(f, "{e}"),
             Corruption::Catalog(e) => f.write_str(&catalog::detail(e)),
-            Corruption::Exec(e) => f.write_str(&exec::detail(e)),
             Corruption::Normal(e) => write!(f, "{e}"),
             Corruption::Write(e) => f.write_str(&write::detail(e)),
             Corruption::Engine(e) => write!(f, "{e}"),
@@ -249,10 +247,15 @@ macro_rules! corruption_of {
     )*};
 }
 
+impl From<exec::Error> for Corruption {
+    fn from(e: exec::Error) -> Corruption {
+        Corruption::Write(write::Error::Exec(e))
+    }
+}
+
 corruption_of!(
     Storage(storage::OpenError),
     Catalog(catalog::Error),
-    Exec(exec::Error),
     Normal(norm::Error),
     Write(write::Error),
     Engine(Error),
@@ -351,45 +354,37 @@ impl std::error::Error for Io {}
 impl Corruption {
     /// Returns the page whose refusal this is, `None` when it is no page's.
     fn page(&self) -> Option<storage::PageError> {
-        match self {
+        use storage::OpenError as O;
+        let lifted;
+        let e = match self {
+            Corruption::Storage(O::Page(e) | O::Unformatted(e)) => return Some(*e),
+            Corruption::Catalog(e) => {
+                lifted = write::Error::from(e.clone());
+                &lifted
+            }
+            Corruption::Write(e) => e,
             Corruption::Storage(
-                storage::OpenError::Page(e) | storage::OpenError::Unformatted(e),
-            ) => Some(*e),
-            Corruption::Catalog(e) => catalog_page(e),
-            Corruption::Exec(e) | Corruption::Write(write::Error::Exec(e)) => exec_page(e),
-            Corruption::Write(write::Error::Transactions(e)) => transactions_page(e),
-            Corruption::Storage(_)
+                O::NotFound
+                | O::Exists
+                | O::LogPresent
+                | O::Reserved
+                | O::Locked
+                | O::SegmentSize(_)
+                | O::NoHeader
+                | O::Io(_)
+                | O::OtherLayout(_)
+                | O::Log(_),
+            )
             | Corruption::Normal(_)
-            | Corruption::Write(_)
             | Corruption::Engine(_)
             | Corruption::BundleRow(_)
             | Corruption::Finding(..)
-            | Corruption::NoSchemaOwner => None,
+            | Corruption::NoSchemaOwner => return None,
+        };
+        match e.met()? {
+            write::Met::Page(p) | write::Met::Transactions(p) => Some(p),
+            write::Met::Orphan(_) | write::Met::Absent(_) => None,
         }
-    }
-}
-
-fn catalog_page(e: &catalog::Error) -> Option<storage::PageError> {
-    match e {
-        catalog::Error::Page(e)
-        | catalog::Error::Heap(heap::Error::Page(e))
-        | catalog::Error::Index(btree::Error::Page(e)) => Some(*e),
-        catalog::Error::Txn(e) => transactions_page(e),
-        _ => None,
-    }
-}
-
-fn exec_page(e: &exec::Error) -> Option<storage::PageError> {
-    match e {
-        exec::Error::Page(e) => Some(*e),
-        _ => None,
-    }
-}
-
-fn transactions_page(e: &mvcc::Error) -> Option<storage::PageError> {
-    match e {
-        mvcc::Error::Corrupt(e) | mvcc::Error::History(btree::Error::Page(e)) => Some(*e),
-        _ => None,
     }
 }
 

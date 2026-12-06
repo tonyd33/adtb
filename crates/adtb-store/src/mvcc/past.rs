@@ -140,7 +140,7 @@ impl Past {
         let mut commits = Vec::new();
         let mut cursor = self.tree.prefix(&[POSITION]);
         while let Some(e) = cursor.next(pager)? {
-            let malformed = btree::Error::Malformed(self.tree.root());
+            let malformed = btree::Error::Rot(btree::Rot::Malformed(self.tree.root()));
             let xid = Xid(word(&e, 1).ok_or(malformed)?);
             let time = word(&e, 9).ok_or(malformed)?;
             let epoch = word(&e, 17).ok_or(malformed)?;

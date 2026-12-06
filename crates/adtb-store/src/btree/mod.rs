@@ -17,6 +17,6 @@ pub use index::{Index, check_key};
 pub(crate) use node::FORMAT;
 #[cfg(any(test, feature = "testing"))]
 pub use tree::before_next_stray_refusal;
-pub use tree::{BTree, Error, prefix_end};
+pub use tree::{BTree, Error, Rot, prefix_end};
 #[cfg(any(test, feature = "testing"))]
 pub use tree::{Cursor, Entries};

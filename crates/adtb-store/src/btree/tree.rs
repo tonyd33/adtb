@@ -20,8 +20,7 @@ pub struct BTree {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Page(PageError),
-    /// A page of the tree is not a node of it, or breaks the tree's order.
-    Malformed(Pid),
+    Rot(Rot),
     /// An entry is longer than a page allows.
     TooLong {
         len: usize,
@@ -29,6 +28,14 @@ pub enum Error {
     },
     /// A key does not encode under its index's key schema.
     Key(EncodeError),
+}
+
+/// Stored state of a tree that contradicts the tree: a page that is not one of its nodes, an
+/// entry that does not decode, or a root a fill finds holding an entry or a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rot {
+    /// A page of the tree is not a node of it, or breaks the tree's order.
+    Malformed(Pid),
     /// A stored entry does not decode under its index's key schema, and this leaf, whose range
     /// holds it, no longer holds it under its exclusive latch.
     Entry(Pid, DecodeError),
@@ -42,18 +49,36 @@ impl From<PageError> for Error {
     }
 }
 
+/// Returns the failure naming `pid` as no node of its tree.
+pub(super) fn malformed(pid: Pid) -> Error {
+    Error::Rot(Rot::Malformed(pid))
+}
+
+/// Returns the map of a fault of page `pid` read as a node to the failure naming it.
+pub(super) fn node_fault(pid: Pid) -> impl Fn(Malformed) -> Error + Copy {
+    move |Malformed| malformed(pid)
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Page(e) => write!(f, "{e}"),
-            Error::Malformed(pid) => write!(f, "page {} is not a node of its tree", pid.0),
+            Error::Rot(r) => write!(f, "{r}"),
             Error::TooLong { len, max } => write!(
                 f,
                 "an entry of {len} bytes is longer than the {max} a page holds"
             ),
             Error::Key(e) => write!(f, "{e}"),
-            Error::Entry(pid, e) => write!(f, "an entry on page {} does not decode: {e}", pid.0),
-            Error::NotEmpty(pid) => {
+        }
+    }
+}
+
+impl std::fmt::Display for Rot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Rot::Malformed(pid) => write!(f, "page {} is not a node of its tree", pid.0),
+            Rot::Entry(pid, e) => write!(f, "an entry on page {} does not decode: {e}", pid.0),
+            Rot::NotEmpty(pid) => {
                 write!(f, "the root page {} of a tree to fill is not empty", pid.0)
             }
         }
@@ -191,15 +216,13 @@ pub(super) fn visit<R: Runtime, T>(
     pid: Pid,
     f: impl Fn(&Node) -> Result<T, Malformed>,
 ) -> Result<T, Error> {
-    observe(pager, owner, pid, f)?
-        .0
-        .map_err(|Malformed| Error::Malformed(pid))
+    observe(pager, owner, pid, f)?.0.map_err(node_fault(pid))
 }
 
 /// Returns the node of a page under a latch, refusing a page that is not a
 /// node of `owner`.
 fn latched<'a>(page: &'a [u8], pid: Pid, owner: u32) -> Result<Node<'a>, Error> {
-    node_of(page, owner).map_err(|Malformed| Error::Malformed(pid))
+    node_of(page, owner).map_err(node_fault(pid))
 }
 
 /// Returns whether `n` is a live page at `level` whose low key is at or below
@@ -233,7 +256,7 @@ fn marked_complete<R: Runtime>(g: &PageExclusive<'_, R>) -> Result<Vec<u8>, Erro
         n.set_incomplete(false);
         Ok(())
     })
-    .map_err(|Malformed| Error::Malformed(g.pid()))?;
+    .map_err(node_fault(g.pid()))?;
     Ok(copy)
 }
 
@@ -243,7 +266,7 @@ fn marked_deleted<R: Runtime>(g: &PageExclusive<'_, R>) -> Result<Vec<u8>, Error
         n.set_deleted();
         Ok(())
     })
-    .map_err(|Malformed| Error::Malformed(g.pid()))?;
+    .map_err(node_fault(g.pid()))?;
     Ok(copy)
 }
 
@@ -322,7 +345,7 @@ impl BTree {
     ///
     /// Preconditions: the caller holds no latch on a page of the tree.
     fn refused<R: Runtime>(&self, pager: &Pager<R>, e: Error) -> Error {
-        let Error::Malformed(pid) = e else {
+        let Error::Rot(Rot::Malformed(pid)) = e else {
             return e;
         };
         let own = |p: &PageExclusive<'_, R>| {
@@ -454,7 +477,7 @@ impl BTree {
                                 start = self.root;
                                 continue 'descent;
                             }
-                            Reached::Unjudged => return Err(Error::Malformed(pid)),
+                            Reached::Unjudged => return Err(malformed(pid)),
                         }
                     }
                     Err(e) => return Err(Error::Page(e)),
@@ -618,9 +641,9 @@ impl BTree {
                         Ok(false) => return Ok((g, passed)),
                         Ok(true) => match (n.right(), n.high()) {
                             (Some(r), Ok(Some(h))) => Some((r, h.to_vec())),
-                            _ => return Err(Error::Malformed(pid)),
+                            _ => return Err(malformed(pid)),
                         },
-                        Err(Malformed) => return Err(Error::Malformed(pid)),
+                        Err(Malformed) => return Err(malformed(pid)),
                     }
                 }
                 _ => None,
@@ -670,7 +693,7 @@ impl BTree {
 
     /// Refuse the leaf whose range holds `entry` as out of `shape`, judged under its exclusive
     /// latch to hold `entry`, descending again while a split has moved `entry` off the leaf
-    /// reached. Returns the refusal, the error reaching the leaf, or [`Error::Malformed`] naming a
+    /// reached. Returns the refusal, the error reaching the leaf, or [`Rot::Malformed`] naming a
     /// leaf whose range holds `entry` and which does not hold it.
     ///
     /// Preconditions: the caller holds no latch on a page of the tree, and no write removes
@@ -703,7 +726,7 @@ impl BTree {
             match pager.refuse_if(pid, judge) {
                 Some(e) => return Error::Page(e),
                 None if moved.get() => {}
-                None => return Error::Malformed(pid),
+                None => return malformed(pid),
             }
         }
     }
@@ -753,7 +776,7 @@ impl BTree {
             let (leaf, passed) = self.claim(pager, descent.pid, entry, 0)?;
             let pid = leaf.pid();
             let n = latched(&leaf, pid, self.owner)?;
-            if leaf::contains(&n, entry).map_err(|Malformed| Error::Malformed(pid))? {
+            if leaf::contains(&n, entry).map_err(node_fault(pid))? {
                 drop(leaf);
                 self.finish_all(pager, passed)?;
                 return Ok(false);
@@ -776,7 +799,7 @@ impl BTree {
         mut stack: Vec<Pid>,
     ) -> Result<(), Error> {
         let pid = g.pid();
-        let malformed = |Malformed| Error::Malformed(pid);
+        let malformed = node_fault(pid);
         let done = g
             .try_update(|p| leaf::insert(&mut NodeMut::new(p)?, entry))
             .map_err(malformed)?;
@@ -833,7 +856,7 @@ impl BTree {
         let mut g = pager.exclusive(pid)?;
         let items = latched(&g, pid, self.owner)?
             .items()
-            .map_err(|Malformed| Error::Malformed(pid))?;
+            .map_err(node_fault(pid))?;
         if items.len() < 2 {
             return Ok(None);
         }
@@ -883,7 +906,7 @@ impl BTree {
         let leaf = self.descend(pager, self.root, entry, 0)?.pid;
         let (mut g, passed) = self.claim(pager, leaf, entry, 0)?;
         let pid = g.pid();
-        let malformed = |Malformed| Error::Malformed(pid);
+        let malformed = node_fault(pid);
         let n = latched(&g, pid, self.owner)?;
         let place = leaf::find(&n, entry).map_err(malformed)?;
         if !place.found {
@@ -932,7 +955,7 @@ impl BTree {
             let leaf = self.descend(pager, self.root, &from, 0)?.pid;
             let (mut g, _) = self.claim(pager, leaf, &from, 0)?;
             let pid = g.pid();
-            let malformed = |Malformed| Error::Malformed(pid);
+            let malformed = node_fault(pid);
             let n = latched(&g, pid, self.owner)?;
             let (kept, gone) = leaf::retain(&n.items().map_err(malformed)?, &mut keep);
             let high = n.high().map_err(malformed)?.map(<[u8]>::to_vec);
@@ -979,7 +1002,9 @@ impl BTree {
         let (mut parent, passed) = self.latch(pager, self.root, key, 1)?;
         let ppid = parent.pid();
         let done = match self.unlink_under(pager, &mut parent, low) {
-            Err(Error::Malformed(p)) if p == ppid => Err(Error::Page(parent.refuse(Shape::Frame))),
+            Err(Error::Rot(Rot::Malformed(p))) if p == ppid => {
+                Err(Error::Page(parent.refuse(Shape::Frame)))
+            }
             done => {
                 drop(parent);
                 done
@@ -989,7 +1014,7 @@ impl BTree {
         done
     }
 
-    /// Returns [`Error::Malformed`] naming `parent` for a fault judged under its latch.
+    /// Returns [`Rot::Malformed`] naming `parent` for a fault judged under its latch.
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn unlink_under<'p, R: Runtime>(
         &self,
@@ -999,7 +1024,7 @@ impl BTree {
     ) -> Result<bool, Error> {
         let key = low.unwrap_or_default();
         let ppid = parent.pid();
-        let pm = |Malformed| Error::Malformed(ppid);
+        let pm = node_fault(ppid);
         let pn = latched(parent, ppid, self.owner)?;
         let j = pn.search(key, true).map_err(pm)?;
         if j >= pn.count() || pn.key(j).map_err(pm)? != key {
@@ -1028,9 +1053,9 @@ impl BTree {
         let mut leaf = pager.exclusive(lpid)?;
         let ln = latched(&leaf, lpid, self.owner)?;
         if !ln.is_leaf() {
-            return Err(Error::Malformed(ppid));
+            return Err(malformed(ppid));
         }
-        let lf = node::fences(&ln).map_err(|Malformed| Error::Malformed(lpid))?;
+        let lf = node::fences(&ln).map_err(node_fault(lpid))?;
         let (Some(rpid), Some(lhigh)) = (lf.right, lf.high) else {
             return Ok(false);
         };
@@ -1041,7 +1066,7 @@ impl BTree {
         freed.free(lpid);
         if let Some(x) = left.as_mut().filter(|_| !first) {
             let xpid = x.pid();
-            let xm = |Malformed| Error::Malformed(xpid);
+            let xm = node_fault(xpid);
             let xn = latched(x, xpid, self.owner)?;
             let xf = node::fences(&xn).map_err(xm)?;
             let shrinks = xf.high.as_ref().map_or(0, Vec::len);
@@ -1071,7 +1096,7 @@ impl BTree {
         };
         let mut right = pager.exclusive(next)?;
         let rn = latched(&right, next, self.owner)?;
-        let rm = |Malformed| Error::Malformed(next);
+        let rm = node_fault(next);
         let grows = key.len().saturating_sub(sep.len());
         if rn.incomplete() || rn.room().map_err(rm)? < grows {
             return Ok(false);
@@ -1082,7 +1107,7 @@ impl BTree {
             Some(x) => {
                 let xpid = x.pid();
                 let xn = latched(x, xpid, self.owner)?;
-                let xm = |Malformed| Error::Malformed(xpid);
+                let xm = node_fault(xpid);
                 Some((xn.items().map_err(xm)?, node::fences(&xn).map_err(xm)?))
             }
             None => None,
@@ -1132,12 +1157,12 @@ impl BTree {
         low: &[u8],
     ) -> Result<Option<PageExclusive<'p, R>>, Error> {
         let (ppid, pn) = parent;
-        let pm = |Malformed| Error::Malformed(ppid);
+        let pm = node_fault(ppid);
         if j == 0 {
             let start = self.descend_before(pager, low, 0)?;
             let x = pager.exclusive(start)?;
             let xn = latched(&x, start, self.owner)?;
-            let high = xn.high().map_err(|Malformed| Error::Malformed(start))?;
+            let high = xn.high().map_err(node_fault(start))?;
             let linked = !xn.deleted() && xn.level() == 0 && xn.right() == Some(lpid);
             return Ok((linked && high == Some(low)).then_some(x));
         }
@@ -1189,13 +1214,12 @@ impl BTree {
             let c = item.child.expect("a downlink names a child");
             let mut child = pager.exclusive(c)?;
             let cn = latched(&child, c, self.owner)?;
-            let same =
-                cn.low().map_err(|Malformed| Error::Malformed(c))? == Some(item.key.as_slice());
+            let same = cn.low().map_err(node_fault(c))? == Some(item.key.as_slice());
             if !cn.incomplete() || cn.deleted() || cn.level() + 1 != level || !same {
                 break !first;
             }
             let pid = g.pid();
-            let malformed = |Malformed| Error::Malformed(pid);
+            let malformed = node_fault(pid);
             let n = latched(&g, pid, self.owner)?;
             let i = n.search(&item.key, true).map_err(malformed)?;
             if n.room().map_err(malformed)? >= item.cost() {
@@ -1247,7 +1271,7 @@ impl BTree {
     ) -> Result<Option<(Vec<u8>, Pid)>, Error> {
         let pid = g.pid();
         let n = latched(g, pid, self.owner)?;
-        let f = node::fences(&n).map_err(|Malformed| Error::Malformed(pid))?;
+        let f = node::fences(&n).map_err(node_fault(pid))?;
         let s = split_point(items, at, f.right.is_none());
         let sep = if level == 0 {
             separator(&items[s - 1].last(), &items[s].first())

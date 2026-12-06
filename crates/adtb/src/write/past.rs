@@ -95,8 +95,7 @@ impl<R: Runtime> Pasts<R> {
             PastError::Unavailable { oldest } => exec::Error::HistoryUnavailable {
                 oldest: oldest.unwrap_or(self.upto),
             },
-            PastError::Damaged(crate::btree::Error::Page(p)) => exec::Error::Page(p),
-            PastError::Damaged(d) => exec::Rot::RetentionWindow(d).into(),
+            PastError::Damaged(d) => exec::Error::of_tree(d, exec::Rot::RetentionWindow),
         })
     }
 
@@ -133,10 +132,9 @@ impl<R: Runtime> Pasts<R> {
             return Ok(self.upto);
         };
         let made = self.retained.migrations.get(&v).copied();
-        let markers = record.markers(&self.pager).map_err(|e| match e {
-            crate::btree::Error::Page(p) => exec::Error::Page(p),
-            e => exec::Rot::Markers(e).into(),
-        })?;
+        let markers = record
+            .markers(&self.pager)
+            .map_err(|e| exec::Error::of_tree(e, exec::Rot::Markers))?;
         let mut oldest = self.upto;
         for m in markers
             .iter()

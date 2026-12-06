@@ -578,7 +578,11 @@ impl Code {
                 Ins::Reject { msg } => {
                     if let Some(&r) = sel.first() {
                         let t = self.get(*msg, f, regs, r).as_text()?;
-                        return Err(Error::Rejected(t.to_owned()));
+                        return Err(Error::Rejected {
+                            source: String::new(),
+                            line: 0,
+                            detail: t.to_owned(),
+                        });
                     }
                 }
                 Ins::Unreachable => {

@@ -84,6 +84,7 @@ pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
 pub(crate) use check::{Unadmitted, refusals};
+pub(crate) use class::Met;
 pub(crate) use delta::unchanged;
 pub use delta::{CheckPlan, Part};
 pub(crate) use engine_row::EngineRow;

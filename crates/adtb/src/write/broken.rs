@@ -96,12 +96,6 @@ pub enum Broken {
         row: String,
         field: &'static str,
     },
-    /// An index the write path writes was handed an entry of `len` bytes, longer than the `max`
-    /// a page holds.
-    EntryTooLong {
-        len: usize,
-        max: usize,
-    },
     /// The program of a checked schema holds no term of the constraint or check of this
     /// qualified name.
     NoDenial(String),
@@ -206,7 +200,7 @@ fn rejection(r: &Rejection) -> String {
             format!("{ctor} takes no write while {}", stage.name())
         }
         Rejection::UserError { message } => message.clone(),
-        Rejection::Invalid { detail } | Rejection::BadInput { detail, .. } => detail.clone(),
+        Rejection::Invalid { detail } => detail.clone(),
         Rejection::RowTooLarge { size, limit, .. } => {
             format!("a row of {size} bytes is over the limit of {limit}")
         }
@@ -311,10 +305,6 @@ impl fmt::Display for Broken {
             Broken::PastRange { row, field } => {
                 write!(f, "`{field}` of a row of {row} is past the range of an I64")
             }
-            Broken::EntryTooLong { len, max } => write!(
-                f,
-                "an entry of {len} bytes is longer than the {max} a page holds"
-            ),
             Broken::NoDenial(name) => write!(f, "constraint or check {name} has a checked term"),
             Broken::ChecksSpent => f.write_str("the running schema's checks spend past no text"),
         }

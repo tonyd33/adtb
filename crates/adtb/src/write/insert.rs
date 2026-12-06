@@ -9,7 +9,7 @@ use crate::runtime::Runtime;
 
 use super::eval::{Eff, Effects, Env, Stmt, bind};
 use super::input::{Input, is_temp};
-use super::{Broken, Error, Rejection, TermKind};
+use super::{Broken, Error, TermKind};
 
 /// A record of a source that an insert with `rejects into` rejected.
 pub(super) struct Rejected {
@@ -93,10 +93,7 @@ impl<R: Runtime> Stmt<'_, R> {
             return self.set(rows, env);
         };
         match self.set(rows, env) {
-            Err(
-                Error::Rejected(Rejection::BadInput { .. })
-                | Error::Exec(exec::Error::Rejected(_) | exec::Error::Fault(_)),
-            ) => {}
+            Err(Error::Exec(exec::Error::Rejected { .. } | exec::Error::Fault(_))) => {}
             other => return other,
         }
         let mut keyed: Held<Vec<(Val, Val)>> = self.grant().held();
@@ -110,10 +107,7 @@ impl<R: Runtime> Stmt<'_, R> {
             let line = i as i64 + 1;
             match self.set(body, &bind(env, x, p.clone())) {
                 Ok(vs) => out.append(vs),
-                Err(
-                    Error::Rejected(Rejection::BadInput { detail, .. })
-                    | Error::Exec(exec::Error::Rejected(detail)),
-                ) => match &mut rejected {
+                Err(Error::Exec(exec::Error::Rejected { detail, .. })) => match &mut rejected {
                     Some(js) => {
                         let ty = self.terms().var_info(x).ty.clone();
                         js.push(Rejected {
@@ -124,7 +118,7 @@ impl<R: Runtime> Stmt<'_, R> {
                         })?;
                     }
                     None => {
-                        return Err(Error::Rejected(Rejection::BadInput {
+                        return Err(Error::Exec(exec::Error::Rejected {
                             source,
                             line,
                             detail,
@@ -156,10 +150,7 @@ impl<R: Runtime> Stmt<'_, R> {
                         out.append(vs);
                         continue;
                     }
-                    Err(
-                        Error::Rejected(Rejection::BadInput { detail, .. })
-                        | Error::Exec(exec::Error::Rejected(detail)),
-                    ) => detail,
+                    Err(Error::Exec(exec::Error::Rejected { detail, .. })) => detail,
                     Err(e) => return Err(e),
                 },
                 Err(reason) => reason,
@@ -172,7 +163,7 @@ impl<R: Runtime> Stmt<'_, R> {
                     reason,
                 })?,
                 None => {
-                    return Err(Error::Rejected(Rejection::BadInput {
+                    return Err(Error::Exec(exec::Error::Rejected {
                         source: r.source,
                         line: r.line,
                         detail: reason,

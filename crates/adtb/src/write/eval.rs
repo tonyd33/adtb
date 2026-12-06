@@ -88,7 +88,7 @@ pub(super) struct Stmt<'a, R: Runtime> {
     /// The records of each file scan.
     scans: RefCell<BTreeMap<Var, Vec<Record<Val>>>>,
     /// Why each file scan holding a record that does not convert fails.
-    unconverted: RefCell<BTreeMap<Var, Rejection>>,
+    unconverted: RefCell<BTreeMap<Var, exec::Error>>,
     /// What the transaction holds outside the file, while the statement runs.
     local: RefCell<Local>,
     fresh: Occurrences,
@@ -327,7 +327,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                                 rows.insert(x.clone());
                             }
                             Err(detail) => {
-                                failed = Some(Rejection::BadInput {
+                                failed = Some(exec::Error::Rejected {
                                     source: r.source.clone(),
                                     line: r.line,
                                     detail: detail.clone(),
@@ -359,7 +359,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 .iter()
                 .find_map(|(v, why)| facts.mentions(&self.terms, t, &[*v]).then_some(why))
             {
-                return Err(Error::Rejected(why.clone()));
+                return Err(Error::Exec(why.clone()));
             }
         }
         let params: Vec<Var> = env.keys().copied().collect();

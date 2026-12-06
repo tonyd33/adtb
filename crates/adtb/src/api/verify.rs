@@ -866,7 +866,9 @@ impl<R: Runtime> Engine<R> {
         let rows = match self.db.relation_rows(tx, codec.relation(), None) {
             Ok(rows) => rows,
             // The page check reports the damage.
-            Err(e) if e.page().is_some() => return Ok(Vec::new()),
+            Err(e) if matches!(e.met(), Some(write::Met::Page(_))) => {
+                return Ok(Vec::new());
+            }
             Err(e) => return Err(e),
         };
         let mut stored = BTreeMap::new();
@@ -905,7 +907,7 @@ impl<R: Runtime> Engine<R> {
         }
         match e {
             write::Error::Transactions(_) => Some(damage),
-            e => (e.page() == Some(damage)).then_some(damage),
+            e => (e.met() == Some(write::Met::Page(damage))).then_some(damage),
         }
     }
 

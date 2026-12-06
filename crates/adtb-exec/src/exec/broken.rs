@@ -109,6 +109,11 @@ pub enum Broken {
         element: usize,
     },
     OtherVersion(String),
+    /// An entry of `len` bytes reached a tree, longer than the `max` a page holds.
+    EntryTooLong {
+        len: usize,
+        max: usize,
+    },
 }
 
 impl From<Broken> for Error {
@@ -266,6 +271,10 @@ impl fmt::Display for Broken {
             Broken::OtherVersion(name) => write!(
                 f,
                 "host function `{name}` is bound at the version its declaration names"
+            ),
+            Broken::EntryTooLong { len, max } => write!(
+                f,
+                "an entry of {len} bytes is longer than the {max} a page holds"
             ),
         }
     }

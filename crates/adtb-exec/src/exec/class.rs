@@ -1,5 +1,4 @@
 use super::Error;
-
 /// What kind of failure an error is, which decides whether it ends the transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
@@ -52,7 +51,7 @@ impl Error {
             | Error::Spill(_)
             | Error::Unsupported(_)
             | Error::NoCaller
-            | Error::Rejected(_)
+            | Error::Rejected { .. }
             | Error::Cancelled
             | Error::DeadlineExceeded
             | Error::MissingFunction(_)

@@ -362,8 +362,8 @@ impl<R: Runtime> Query<'_, R> {
                     f.name()
                 ))));
             }
-            Err(exec::Error::Rejected(why)) => {
-                return Ok(Err(Denied::Fault(format!("its query rejects: {why}"))));
+            Err(exec::Error::Rejected { detail, .. }) => {
+                return Ok(Err(Denied::Fault(format!("its query rejects: {detail}"))));
             }
             Err(exec::Error::StatementLimit(
                 exec::Exceeded::Memory { limit } | exec::Exceeded::Spill { grant: limit, .. },

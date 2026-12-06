@@ -10,12 +10,15 @@ use crate::runtime::Runtime;
 use crate::storage::{PageError, Pager};
 use crate::vacuum::Vacuuming;
 
-/// Why versions could not be kept in history.
+/// Why versions could not be kept in history, or a vacuum failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Page(PageError),
     Index(btree::Error),
+    /// A version could not be written to a history heap.
     Heap(heap::Error),
+    /// The vacuum's pace stopped it.
+    Stopped,
     /// A version of this constructor holds a row whose key does not compute.
     Unkeyed(CtorId),
 }

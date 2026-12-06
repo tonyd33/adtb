@@ -165,8 +165,14 @@ pub enum Error {
     Unsupported(String),
     /// The plan reads `caller` and the statement has none.
     NoCaller,
-    /// The evaluation reached `reject` with this text.
-    Rejected(String),
+    /// The evaluation reached `reject` with text `detail`, or a record of the statement's source
+    /// failed as `detail` states: record `line` of relation `source`, or `""` and 0 when the
+    /// source is not one relation.
+    Rejected {
+        source: String,
+        line: i64,
+        detail: String,
+    },
     Cancelled,
     /// The queue of calls waiting for memory was full.
     Overloaded,

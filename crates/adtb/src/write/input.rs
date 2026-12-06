@@ -8,8 +8,8 @@ use adtb_lang::kernel::{Build, FileFormat, Kind, Prim, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::exec::Val;
 use crate::exec::types::key_fields;
+use crate::exec::{self, Val};
 
 use super::eval::Eff;
 use super::{Error, Rejection};
@@ -220,7 +220,7 @@ impl Local {
         (format, path, row): (FileFormat, &str, &Ty),
     ) -> Result<Vec<Record<Val>>, Error> {
         let unreadable = |source: String, detail: String| {
-            Error::Rejected(Rejection::BadInput {
+            Error::Exec(exec::Error::Rejected {
                 source,
                 line: 0,
                 detail,
@@ -252,7 +252,7 @@ impl Local {
         adtb_file::records_in(schema, format, found, row).map_err(|e| match e {
             adtb_file::Error::Unreadable { source, detail } => unreadable(source, detail),
             adtb_file::Error::NotYet(what) => {
-                Error::Exec(crate::exec::Error::Unsupported(what.to_string()))
+                Error::Exec(exec::Error::Unsupported(what.to_string()))
             }
         })
     }

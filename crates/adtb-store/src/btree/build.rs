@@ -12,8 +12,8 @@ use crate::runtime::{Runtime, Threads};
 use crate::steps::{Retire, Step};
 use crate::storage::{Bitmapped, Damage, PageError, Pager, Pid, Quarantine};
 
-use super::node::{self, Bounds, FORMAT, Item, Malformed, NodeMut, kind_of};
-use super::tree::{BTree, Error, node_of, separator, visit};
+use super::node::{self, Bounds, FORMAT, Item, NodeMut, kind_of};
+use super::tree::{BTree, Error, Rot, node_fault, node_of, separator, visit};
 
 /// One entry of a run.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -355,7 +355,7 @@ impl BTree {
     /// Fill this tree with `entries`: the levels below the root are written as [`BTree::bulk`]
     /// writes them, each page logged once, and the top level into the root.
     ///
-    /// Fail with [`Error::NotEmpty`], writing nothing, when the root holds an entry or a link.
+    /// Fail with [`Rot::NotEmpty`], writing nothing, when the root holds an entry or a link.
     ///
     /// Postcondition: on failure the root is as it was, so no page this call wrote is reachable
     /// from it.
@@ -369,12 +369,12 @@ impl BTree {
         let empty = {
             let root = pager.read(self.root())?;
             node_of(&root, self.owner())
-                .map_err(|Malformed| Error::Malformed(self.root()))?
+                .map_err(node_fault(self.root()))?
                 .count()
                 == 0
         };
         if !empty {
-            return Err(Error::NotEmpty(self.root()));
+            return Err(Error::Rot(Rot::NotEmpty(self.root())));
         }
         if entries.is_empty() {
             return Ok(());

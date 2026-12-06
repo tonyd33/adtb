@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::btree::{self, Index};
-use crate::heap::{self, Heap, LargeStore};
+use crate::btree::Index;
+use crate::heap::{Heap, LargeStore};
 use crate::history::{self, History};
 use crate::key::CtorId;
 use crate::mvcc::{Horizon, Rule, Transactions, Xid};
@@ -10,51 +10,12 @@ use crate::runtime::Runtime;
 use crate::steps::{self, Vacuum};
 #[cfg(any(test, feature = "testing"))]
 use crate::storage::Pager;
-use crate::storage::{PageError, Walk};
+use crate::storage::Walk;
 use crate::vacuum::Vacuuming;
 
 use super::dead::DeadSet;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Error {
-    Page(PageError),
-    Index(btree::Error),
-    /// A version could not be written to a history heap.
-    Heap(heap::Error),
-    /// The vacuum's pace stopped it.
-    Stopped,
-    /// A version of this constructor holds a row whose key does not compute.
-    Unkeyed(CtorId),
-}
-
-impl From<heap::Error> for Error {
-    fn from(e: heap::Error) -> Error {
-        Error::Heap(e)
-    }
-}
-
-impl From<history::Error> for Error {
-    fn from(e: history::Error) -> Error {
-        match e {
-            history::Error::Page(e) => Error::Page(e),
-            history::Error::Index(e) => Error::Index(e),
-            history::Error::Heap(e) => Error::Heap(e),
-            history::Error::Unkeyed(c) => Error::Unkeyed(c),
-        }
-    }
-}
-
-impl From<PageError> for Error {
-    fn from(e: PageError) -> Error {
-        Error::Page(e)
-    }
-}
-
-impl From<btree::Error> for Error {
-    fn from(e: btree::Error) -> Error {
-        Error::Index(e)
-    }
-}
+pub use crate::history::Error;
 
 /// The heaps of some constructors of one sum, and the indexes over them.
 ///
@@ -116,7 +77,7 @@ pub fn prune<R: Runtime>(
     txns: &Transactions<R>,
     heap: &Heap,
     pid: crate::storage::Pid,
-) -> Result<heap::Pruned, heap::Refused> {
+) -> Result<crate::heap::Pruned, crate::heap::Refused> {
     let judge = txns.judge(pager, txns.horizon_now(heap.id().0));
     heap.prune(pager, pid, judge, &[], false)
 }

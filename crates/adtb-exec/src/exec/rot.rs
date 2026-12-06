@@ -3,7 +3,7 @@ use std::fmt;
 use super::layout::Step;
 use crate::btree;
 
-use super::{Error, Exceeded};
+use super::{Broken, Error, Exceeded};
 use crate::storage::io_text;
 
 /// Damage in a stored structure or a spill file that a plan reads.
@@ -16,10 +16,10 @@ pub enum Rot {
     DeferredNoVariable,
     /// A deferred row binds a variable twice, out of order or past the plan's variables.
     DeferredShape,
-    Index(btree::Error),
+    Index(btree::Rot),
     StoredPath(Vec<Step>),
-    RetentionWindow(btree::Error),
-    Markers(btree::Error),
+    RetentionWindow(btree::Rot),
+    Markers(btree::Rot),
     /// A migration the record of the retention window holds names a writer that is not reserved
     /// and that no slot of its page names.
     MigrationWriter(u64),
@@ -28,6 +28,25 @@ pub enum Rot {
 impl From<Rot> for Error {
     fn from(r: Rot) -> Error {
         Error::Corrupt(r)
+    }
+}
+
+impl From<btree::Error> for Error {
+    fn from(e: btree::Error) -> Error {
+        Error::of_tree(e, Rot::Index)
+    }
+}
+
+impl Error {
+    /// Returns the failure of an operation on a tree, its damage named by `rot`.
+    pub fn of_tree(e: btree::Error, rot: fn(btree::Rot) -> Rot) -> Error {
+        use btree::Error as B;
+        match e {
+            B::Page(p) => p.into(),
+            B::Rot(r) => rot(r).into(),
+            B::TooLong { len, max } => Broken::EntryTooLong { len, max }.into(),
+            B::Key(e) => e.into(),
+        }
     }
 }
 
@@ -58,7 +77,7 @@ pub fn detail(e: &Error) -> String {
         Error::Corrupt(r) => r.to_string(),
         Error::Unsupported(what) => format!("{what} does not run in this engine yet"),
         Error::NoCaller => "the plan reads `caller` and the statement has none".to_owned(),
-        Error::Rejected(text) => text.clone(),
+        Error::Rejected { detail, .. } => detail.clone(),
         Error::Cancelled => "the call was cancelled".to_owned(),
         Error::Overloaded => "the queue of calls waiting for memory was full".to_owned(),
         Error::DeadlineExceeded => "the call's deadline passed".to_owned(),

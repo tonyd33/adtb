@@ -309,11 +309,13 @@ impl<'p, R: Runtime> Walk<'p, R> {
         let owner = Owner::Tree(tree.owner());
         match e {
             btree::Error::Page(e) => self.damaged(e),
-            btree::Error::Malformed(pid) => {
+            btree::Error::Rot(btree::Rot::Malformed(pid)) => {
                 self.complete = false;
                 self.structure(pid, owner, "breaks the tree's structure");
             }
-            e => self.structure(tree.root(), owner, e.to_string()),
+            e @ (btree::Error::Rot(btree::Rot::Entry(..) | btree::Rot::NotEmpty(_))
+            | btree::Error::TooLong { .. }
+            | btree::Error::Key(_)) => self.structure(tree.root(), owner, e.to_string()),
         }
     }
 
@@ -541,8 +543,7 @@ impl<'p, R: Runtime> Walk<'p, R> {
                         self.structure(pid, Owner::Tree(tree.owner()), what);
                     }
                 }
-                Err(Error::Page(e)) => self.damaged(e),
-                Err(Error::Index(e)) => self.tree_error(tree, e),
+                Err(e) => self.tree_error(tree, e),
             }
         }
     }
@@ -569,24 +570,6 @@ impl<'p, R: Runtime> Walk<'p, R> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Error {
-    Page(PageError),
-    Index(btree::Error),
-}
-
-impl From<PageError> for Error {
-    fn from(e: PageError) -> Error {
-        Error::Page(e)
-    }
-}
-
-impl From<btree::Error> for Error {
-    fn from(e: btree::Error) -> Error {
-        Error::Index(e)
-    }
-}
-
 /// Returns each entry of `index` whose constructor has no heap in `heaps`, or whose TID names no
 /// version, dead slot or redirect of its constructor's heap, by the page the TID names. Entries
 /// naming a page in `broken` are not read.
@@ -595,7 +578,7 @@ pub(crate) fn entries<R: Runtime>(
     heaps: &BTreeMap<CtorId, &Heap>,
     index: &Index,
     broken: &BTreeSet<Pid>,
-) -> Result<Vec<(Pid, String)>, Error> {
+) -> Result<Vec<(Pid, String)>, btree::Error> {
     let mut problems = Vec::new();
     for e in index.range(pager, Bound::Unbounded, Bound::Unbounded)? {
         let pid = Pid(e.tid.page());

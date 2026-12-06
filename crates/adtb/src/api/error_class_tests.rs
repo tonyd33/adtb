@@ -145,7 +145,9 @@ fn write_rows() -> Vec<Row> {
             storage_failure("every transaction id is spent"),
         ),
         row(
-            write::Error::Transactions(mvcc::Error::History(btree::Error::Malformed(Pid(3)))),
+            write::Error::Transactions(mvcc::Error::History(btree::Error::Rot(
+                btree::Rot::Malformed(Pid(3)),
+            ))),
             Class::Transactions,
             true,
             storage_failure(
@@ -280,7 +282,11 @@ fn exec_rows() -> Vec<Row> {
             invalid("`caller` in a statement does not run in this engine yet"),
         ),
         exec_row(
-            exec::Error::Rejected("r".into()),
+            exec::Error::Rejected {
+                source: String::new(),
+                line: 0,
+                detail: "r".into(),
+            },
             Class::Reject,
             false,
             reject(RejectReason::BadInput {
@@ -574,14 +580,6 @@ fn call_broken_rows() -> Vec<Row> {
             "`lsn` of a row of sys::commit_times is past the range of an I64",
         ),
         broken_row(
-            B::EntryTooLong {
-                len: 9000,
-                max: 4000,
-            },
-            c,
-            "an entry of 9000 bytes is longer than the 4000 a page holds",
-        ),
-        broken_row(
             B::NoDenial("app::c".into()),
             c,
             "constraint or check app::c has a checked term",
@@ -629,7 +627,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 84;
+const SLOTS: usize = 83;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -667,7 +665,7 @@ fn slot(e: &write::Error) -> usize {
             exec::Error::Corrupt(_) => 22,
             exec::Error::Unsupported(_) => 23,
             exec::Error::NoCaller => 24,
-            exec::Error::Rejected(_) => 25,
+            exec::Error::Rejected { .. } => 25,
             exec::Error::Cancelled => 26,
             exec::Error::DeadlineExceeded => 27,
             exec::Error::MissingFunction(_) => 28,
@@ -713,9 +711,8 @@ fn slot(e: &write::Error) -> usize {
             B::Catalog(_) => 64,
             B::EngineCtor { .. } => 78,
             B::PastRange { .. } => 79,
-            B::EntryTooLong { .. } => 65,
             B::NoDenial(_) => 66,
-            B::ChecksSpent => 83,
+            B::ChecksSpent => 65,
             B::Unadmitted { .. } => 67,
             B::UniqueUnnamed { .. } => 68,
             B::UnsortedBuild(_) => 69,

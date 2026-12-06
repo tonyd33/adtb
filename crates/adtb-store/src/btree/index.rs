@@ -5,7 +5,7 @@ use crate::key::{CtorId, DecodeError, Entry, KeySchema, Value, ovarint};
 use crate::runtime::Runtime;
 use crate::storage::{PageError, Pager, Shape, Walk};
 
-use super::tree::{BTree, Cursor, Entries, Error, prefix_end};
+use super::tree::{BTree, Cursor, Entries, Error, Rot, prefix_end};
 
 /// The entries of an index, as its tree sees them, none dead.
 struct Encoded<'a> {
@@ -147,7 +147,7 @@ impl Index {
     /// Preconditions: the caller holds no latch on a page of the tree.
     fn undecoded<R: Runtime>(&self, pager: &Pager<R>, entry: &[u8], error: DecodeError) -> Error {
         match self.tree.refuse_holding(pager, entry, Shape::Frame) {
-            Error::Malformed(leaf) => Error::Entry(leaf, error),
+            Error::Rot(Rot::Malformed(leaf)) => Error::Rot(Rot::Entry(leaf, error)),
             e => e,
         }
     }
@@ -212,7 +212,7 @@ impl Index {
     }
 
     /// Refuse the leaf holding `entry` as a stray. Returns the refusal, the error reaching
-    /// the leaf, or [`Error::Malformed`] naming the leaf when it does not hold `entry`.
+    /// the leaf, or [`Rot::Malformed`] naming the leaf when it does not hold `entry`.
     ///
     /// Preconditions: the caller holds no latch on a page of the tree, and the index does not hold
     /// `entry`'s constructor.

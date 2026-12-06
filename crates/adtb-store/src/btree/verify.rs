@@ -7,7 +7,7 @@ use super::leaf;
 #[cfg(any(test, feature = "testing"))]
 use super::node;
 use super::node::{Item, Malformed, Node};
-use super::tree::{BTree, Error, Split, node_of, visit};
+use super::tree::{BTree, Error, Split, malformed, node_of, visit};
 
 struct Page {
     incomplete: bool,
@@ -139,7 +139,7 @@ impl BTree {
             let mut next = Some(downlinks[0].0);
             while let Some(pid) = next {
                 if !seen.insert(pid) {
-                    return Err(Error::Malformed(pid));
+                    return Err(malformed(pid));
                 }
                 let page = visit(pager, self.owner(), pid, |n| {
                     if n.level() != level
@@ -166,18 +166,18 @@ impl BTree {
                         .as_deref()
                         .is_none_or(|h| low.as_deref().is_none_or(|l| h > l));
                 if !ordered || page.low != low {
-                    return Err(Error::Malformed(pid));
+                    return Err(malformed(pid));
                 }
                 if level == 0 {
                     entries.extend(page.items.into_iter().map(|i| i.key));
                 } else {
-                    let first = page.items.first().ok_or(Error::Malformed(pid))?;
+                    let first = page.items.first().ok_or(malformed(pid))?;
                     if first.key != low.clone().unwrap_or_default() {
-                        return Err(Error::Malformed(pid));
+                        return Err(malformed(pid));
                     }
                     for (i, item) in page.items.into_iter().enumerate() {
                         let sep = if i == 0 { low.clone() } else { Some(item.key) };
-                        below.push((item.child.ok_or(Error::Malformed(pid))?, sep));
+                        below.push((item.child.ok_or(malformed(pid))?, sep));
                     }
                 }
                 chain.insert(pid, (chain.len(), low, page.incomplete));
@@ -188,12 +188,12 @@ impl BTree {
             for (pid, sep) in &downlinks {
                 match chain.get(pid) {
                     Some((at, l, false)) if last < Some(at) && l == sep => last = Some(at),
-                    _ => return Err(Error::Malformed(*pid)),
+                    _ => return Err(malformed(*pid)),
                 }
             }
             let linked: BTreeSet<Pid> = downlinks.iter().map(|(p, _)| *p).collect();
             if let Some((pid, _)) = chain.iter().find(|(p, c)| !c.2 && !linked.contains(p)) {
-                return Err(Error::Malformed(*pid));
+                return Err(malformed(*pid));
             }
             downlinks = below;
         }
@@ -370,7 +370,7 @@ impl BTree {
     ) -> Result<(), Error> {
         let low = l.page.low.clone();
         for (i, item) in l.page.items.iter().enumerate() {
-            let child = item.child.ok_or(Error::Malformed(pid))?;
+            let child = item.child.ok_or(malformed(pid))?;
             below.insert(child);
             let read = live_at(pager, self.owner(), child)?;
             if !unchanged(pager, pid, l.lsn)? {
@@ -405,13 +405,13 @@ impl BTree {
     pub fn misorder_leaf<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), Error> {
         let (mut items, bounds) = {
             let page = pager.read(pid)?;
-            let n = node_of(&page, self.owner()).map_err(|Malformed| Error::Malformed(pid))?;
+            let n = node_of(&page, self.owner()).map_err(super::tree::node_fault(pid))?;
             let items: Vec<Item> = leaf::entries(&n)
-                .map_err(|Malformed| Error::Malformed(pid))?
+                .map_err(super::tree::node_fault(pid))?
                 .into_iter()
                 .map(Item::entry)
                 .collect();
-            let f = node::fences(&n).map_err(|Malformed| Error::Malformed(pid))?;
+            let f = node::fences(&n).map_err(super::tree::node_fault(pid))?;
             (items, f)
         };
         items.swap(0, 1);
@@ -479,7 +479,7 @@ impl BTree {
                     continue;
                 }
                 if seen.incomplete {
-                    let low = low.ok_or(Error::Malformed(pid))?;
+                    let low = low.ok_or(malformed(pid))?;
                     let held = hold();
                     let reached = self.descend(pager, self.root(), &low, level)?.pid;
                     if reached == pid && self.seen(pager, pid, level, Some(&low))?.incomplete {
@@ -556,7 +556,7 @@ impl BTree {
             let mut at = Some(start);
             while let Some(pid) = at {
                 if !seen.insert(pid) {
-                    return Err(Error::Malformed(pid));
+                    return Err(malformed(pid));
                 }
                 out.push(pid);
                 let (right, down) = visit(pager, self.owner(), pid, |n| {

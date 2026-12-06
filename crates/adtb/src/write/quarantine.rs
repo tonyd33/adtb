@@ -17,6 +17,7 @@ use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Pageless, Phase};
 use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Quarantine};
 
+use super::class::Met;
 use super::schema::Rel;
 use super::verify::Found;
 use super::{Database, Error, Text};
@@ -627,8 +628,8 @@ impl<R: Runtime> Mapping<'_, R> {
             }
         };
         Mapped(match e.class() {
-            Class::Damage => match (e.page(), e.absent()) {
-                (Some(p), _) if p.damage != Damage::Unreadable => {
+            Class::Damage => match e.met() {
+                Some(Met::Page(p)) if p.damage != Damage::Unreadable => {
                     match self.db.pager.marked_to(p.pid) {
                         Some(objects) if !objects.is_empty() => {
                             quarantined_as(&objects, &failed, By::Met)
@@ -636,7 +637,7 @@ impl<R: Runtime> Mapping<'_, R> {
                         _ => e,
                     }
                 }
-                (None, Some(holder)) => {
+                Some(Met::Absent(holder)) => {
                     let objects = self.db.mark_pageless(Pageless::Absent, holder, &mut failed);
                     if objects.is_empty() {
                         e
@@ -646,14 +647,17 @@ impl<R: Runtime> Mapping<'_, R> {
                 }
                 _ => e,
             },
-            Class::Found => match e.orphan().and_then(|index| self.db.tree_holder(index)) {
-                Some(holder) => {
-                    let objects = self
-                        .db
-                        .mark_pageless(Pageless::Finding, holder, &mut failed);
-                    quarantined_as(&objects, &failed, By::Found)
-                }
-                None => e,
+            Class::Found => match e.met() {
+                Some(Met::Orphan(index)) => match self.db.tree_holder(index) {
+                    Some(holder) => {
+                        let objects = self
+                            .db
+                            .mark_pageless(Pageless::Finding, holder, &mut failed);
+                        quarantined_as(&objects, &failed, By::Found)
+                    }
+                    None => e,
+                },
+                _ => e,
             },
             Class::Transactions
                 if matches!(e, Error::Transactions(t) if t != crate::mvcc::Error::Closed)
