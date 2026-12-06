@@ -1,0 +1,30 @@
+# Whether an operator revoke leaves a live bundle without the grant option its registration relied
+# on is judged at the end of its migration: alone the revoke is refused, and followed by a grant of
+# a wider option it is admitted, the bundle kept.
+seed 309
+use granted-roles
+
+migrate
+  module shop
+  grant read customers (id, name) to web with grant option
+
+as web register shop-1.0 pins 2 edition "2026-10" use customer-names
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revoke read customers (id, name) from web", detail: "bundle shop-1.0 pins 2: names reads customers.Customer; web lacks read with grant option\nbundle shop-1.0 pins 2: names reads customers.Customer (id); web lacks read with grant option\nbundle shop-1.0 pins 2: names reads customers.Customer (name); web lacks read with grant option" } } }
+  module shop
+  revoke read customers (id, name) from web
+
+migrate
+  module shop
+  revoke read customers (id, name) from web
+  grant read customers to web with grant option
+
+query
+  from g in catalog::grants where g.grantee == "web" select g.privilege ++ " " ++ g.grantor ++ " " ++ print(g.target) ++ " " ++ print(g.grant_option)
+----
+"read owner Some { value: \"shop::customers frozen (id, name, email)\" } True"
+
+query
+  from b in catalog::bundles select b.name ++ " " ++ print(b.state)
+----
+"shop-1.0 Active"
