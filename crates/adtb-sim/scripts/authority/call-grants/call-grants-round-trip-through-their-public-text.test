@@ -1,0 +1,42 @@
+# A call grant of a bundle, a bundle's query, a family's query and a signed family query each
+# revokes by the text it was granted with, each grant audited once.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+query
+  count(a for a in catalog::audit)
+----
+3
+
+grant
+  grant call web-1.0 to bob
+
+query
+  count(a for a in catalog::audit)
+----
+4
+
+revoke
+  revoke call web-1.0 from bob
+grant
+  grant call web-1.0::q to bob
+revoke
+  revoke call web-1.0::q from bob
+grant
+  grant call web::q to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g.target
+----
+Some { value: "web::q at 2 (n: Text) -> Set Text" }
+
+revoke
+  revoke call web::q from bob
+grant
+  grant call web::q at 2 (n: Text) -> Set Text to bob
+revoke
+  revoke call web::q at 2 (n: Text) -> Set Text from bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----

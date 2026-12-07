@@ -1,0 +1,24 @@
+# A reindex naming an index a relation does not declare answers a role alike whatever it names,
+# and the owner that the relation declares no such index.
+use adhoc
+
+grant
+  grant maintain to bare
+
+as bare error Denied { detail: "this command as written runs only for the embedded owner's role" }
+  reindex secrets index (salary == "x") in Secret
+as bare error Denied { detail: "this command as written runs only for the embedded owner's role" }
+  reindex secrets index (salary == 1) in Secret
+error Invalid { detail: "`secrets` declares no index or unique with these fields in this constructor set" }
+  reindex secrets index (salary == "x") in Secret
+error Invalid { detail: "`secrets` declares no index or unique with these fields in this constructor set" }
+  reindex secrets index (salary == 1) in Secret
+
+as bare error Invalid { detail: "`docs` declares no index or unique with these fields in this constructor set" }
+  reindex docs index (owner) in Sent
+as bare error Invalid { detail: "`docs` declares no index or unique with these fields in this constructor set" }
+  reindex docs index (owner) in Nosuch
+error Invalid { detail: "`docs` declares no index or unique with these fields in this constructor set" }
+  reindex docs index (owner) in Sent
+error Invalid { detail: "`docs` declares no index or unique with these fields in this constructor set" }
+  reindex docs index (owner) in Nosuch

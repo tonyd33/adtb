@@ -1,0 +1,55 @@
+# A call grant naming an absent bundle, query or family, a function or a retired bundle is
+# refused, and one naming a superseded bundle is given.
+use call-grants
+register web-1.0 pins 2 edition "2026-10"
+  import shop
+  import fn names
+  query q (n: Text) -> Set Text = from c in customers where c.name == n select c.name
+register web-1.1 pins 2 edition "2026-10"
+  import shop
+  import fn names
+  query q (n: Text) -> Set Text = from c in customers where c.name == n select c.name
+register old-1.0 pins 2 edition "2026-10"
+  import shop
+  import fn names
+  query q (n: Text) -> Set Text = from c in customers where c.name == n select c.name
+
+grant error Invalid { detail: "`nope-1.0` names bundle nope-1.0, which is not registered" }
+  grant call nope-1.0 to bob
+grant error Invalid { detail: "`nope-1.0::q` names bundle nope-1.0, which is not registered" }
+  grant call nope-1.0::q to bob
+grant error Invalid { detail: "`web-1.0::absent` names no registered query or transaction of bundle web-1.0" }
+  grant call web-1.0::absent to bob
+grant error Invalid { detail: "`web-1.0::names` names a schema function the bundle imports; it takes `grant call fn`" }
+  grant call web-1.0::names to bob
+grant error Invalid { detail: "no live bundle of family nope declares `q`; live: []" }
+  grant call nope::q to bob
+grant error Invalid { detail: "no live bundle of family web declares `names`; live: [web-1.0, web-1.1]" }
+  grant call web::names to bob
+grant error Invalid { detail: "`grant call web` names a family and no query; grant a bundle by name" }
+  grant call web to bob
+grant error Invalid { detail: "`grant call fn` is a schema operator; write it in a migration" }
+  grant call fn shop::names to bob
+
+run
+  retire bundle old-1.0
+
+grant error Invalid { detail: "`old-1.0` names bundle old-1.0, which is retired" }
+  grant call old-1.0 to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+
+run
+  supersede bundle web-1.0 by web-1.1
+
+grant
+  grant call web-1.0 to bob
+  grant call web-1.0::q to bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g.target
+----
+Some { value: "web-1.0" }
+Some { value: "web-1.0::q" }

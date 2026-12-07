@@ -1,0 +1,22 @@
+# A family option covers a grant of a superseded bundle after a reopen, its query read from the
+# bundle's registration.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+as ann register web-1.1 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant
+  grant call web::q to bob with grant option
+
+run
+  supersede bundle web-1.0 by web-1.1
+
+reopen
+
+as bob grant
+  grant call web-1.0::q to cid
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(129), kind: Deployment, privilege: "call", target: Some { value: "web-1.0::q" }, grantee: "cid", grantor: "bob", grant_option: False, dormant: False }
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }

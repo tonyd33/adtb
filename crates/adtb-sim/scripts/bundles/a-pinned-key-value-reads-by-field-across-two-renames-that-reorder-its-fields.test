@@ -1,0 +1,28 @@
+# A pinned key value is written and read by field across two renames that reorder its fields.
+migrate
+  module auth
+  add module auth
+  add type P = { b: Text, d: Text, f: Text }
+  add relation p : P key (b, d, f)
+
+log
+  module auth
+  rename field P.b to e
+  module auth
+  rename field P.d to a
+bundle whole-1.0 pins 1 edition "2026-10"
+  import auth
+  txn put () -> Key p =
+    transact
+      let x = insert p { b: "1", d: "2", f: "3" }
+      return key x
+  query whole () -> Set { b: Text, d: Text, f: Text } = from x in p select value(key x)
+reopen
+
+call whole-1.0 1 committed
+----
+p.key(b: "1", d: "2", f: "3")
+
+call whole-1.0 2
+----
+{ b: "1", d: "2", f: "3" }

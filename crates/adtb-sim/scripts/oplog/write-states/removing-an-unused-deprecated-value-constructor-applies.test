@@ -1,0 +1,23 @@
+# Removing an unused deprecated value constructor applies.
+use write-states
+
+migrate
+  module shop
+  add constructor Provider.Okta
+  module shop
+  enable Provider.Okta
+  module shop
+  deprecate Provider.Okta
+  module shop
+  remove constructor Provider.Okta
+
+query rowsort
+  from a in accounts select a.provider
+----
+Local
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Provider" and c.dropped == None select c.name
+----
+"Google"
+"Local"

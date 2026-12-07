@@ -1,0 +1,18 @@
+# An embedded open holds back no drop.
+use write-states
+
+migrate
+  module shop
+  add constraint named = from c in customers where c.name == "" select c
+  module shop
+  drop constraint named
+
+run
+  insert customers { name: "" }
+
+query rowsort
+  from c in customers select c.name
+----
+""
+"ann"
+"bob"

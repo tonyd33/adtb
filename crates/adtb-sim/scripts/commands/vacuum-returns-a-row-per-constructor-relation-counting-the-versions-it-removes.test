@@ -1,0 +1,40 @@
+# Vacuum returns one row per constructor relation, counting the versions no snapshot sees that it
+# removes, and keeps every live row.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  add relation identities : Identity key id generate sequence
+
+run
+  insert users { id: users.key(1), name: "ann" }
+  insert users { id: users.key(2), name: "bo" }
+  insert identities.EmailPass { id: identities.key(1), user: users.key(1), email: "a@x" }
+  insert identities.Google { id: identities.key(2), user: users.key(2), gid: "g-bo" }
+
+query rowsort
+  from c in catalog::constructors where c.sum.name == "Identity" select { ctor: key c, name: c.name }
+----
+{ ctor: constructors.key(1028), name: "EmailPass" }
+{ ctor: constructors.key(1029), name: "Google" }
+{ ctor: constructors.key(1030), name: "Apple" }
+
+run
+  delete i in identities where value(key i) == 1
+
+command rowsort
+  vacuum identities
+----
+{ ctor: constructors.key(1028), freed: "1 pages, 0 out-of-line chunks of the relation", removed: 1 }
+{ ctor: constructors.key(1029), freed: "0 pages, 0 out-of-line chunks of the relation", removed: 0 }
+{ ctor: constructors.key(1030), freed: "0 pages, 0 out-of-line chunks of the relation", removed: 0 }
+
+query
+  from i in identities select value(key i)
+----
+2

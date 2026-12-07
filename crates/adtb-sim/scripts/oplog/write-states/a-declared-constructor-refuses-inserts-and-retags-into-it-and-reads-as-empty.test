@@ -1,0 +1,24 @@
+# A declared constructor refuses inserts and retags into it and reads as empty.
+use write-states
+
+migrate
+  module shop
+  add constructor Payment.Wire { iban: Text }
+
+error NotOpen { ctor: "payments.Wire", stage: "Declared" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Wire { customer: key c, iban: "DE00" }
+
+error NotOpen { ctor: "payments.Wire", stage: "Declared" }
+  update p in payments.Card where p.last4 == "4242" set Wire { iban: "DE01" }
+
+query
+  from p in payments.Wire select p.iban
+----
+
+query rowsort
+  from p in payments select p
+----
+Card { id: payments.key(1), customer: customers.key(1), last4: "4242" }
+Invoice { id: payments.key(2), customer: customers.key(1), due: "2027-01" }

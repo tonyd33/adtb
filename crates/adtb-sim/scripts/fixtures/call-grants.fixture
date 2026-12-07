@@ -1,0 +1,14 @@
+# Customers with the function `names`; roles ann, bob and cid, ann and bob holding the read of
+# customers with grant option, the log's second migration.
+schema
+  module shop
+  type Customer = { id: Key customers, name: Text }
+  relation customers : Customer key id generate sequence
+  fn names () -> Set Text = from c in customers select c.name
+role ann
+role bob
+role cid
+migrate
+  module shop
+  grant read customers to ann with grant option
+  grant read customers to bob with grant option

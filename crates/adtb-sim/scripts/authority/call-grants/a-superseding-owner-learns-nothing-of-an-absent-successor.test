@@ -1,0 +1,14 @@
+# A supersede by a bundle of another family and by an absent bundle are refused alike to the
+# owner of the superseded bundle.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+as bob register api-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant adhoc to ann
+
+as ann failed Invalid { detail: "bundle web-1.0 is superseded only by another live bundle of family web" }
+  supersede bundle web-1.0 by api-1.0
+
+as ann failed Invalid { detail: "bundle web-1.0 is superseded only by another live bundle of family web" }
+  supersede bundle web-1.0 by nope-1.0

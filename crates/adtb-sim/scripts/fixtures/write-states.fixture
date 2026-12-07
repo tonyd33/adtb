@@ -1,0 +1,30 @@
+# The shop with badges in two relations, accounts by provider and holds a delete retags, holding
+# two customers, ann with a card and an invoice, a plain badge and a local account.
+schema
+  module shop
+  type Customer = { id: Key customers, name: Text }
+  relation customers : Customer key id generate sequence
+  type Payment { id: Key payments, customer: Key customers }
+    = Card { last4: Text }
+    | Invoice { due: Text }
+  relation payments : Payment
+    key id generate sequence
+    index (customer)
+  type Badge { name: Text } = Plain | Color { rgb: I32 }
+  relation post_badges : Badge key name
+  relation user_badges : Badge key name
+  set Simple of post_badges = Plain
+  type Provider = Local | Google
+  type Account = { id: Key accounts, provider: Provider, note: Text }
+  relation accounts : Account key id generate sequence
+  type Hold { id: Key holds } = Live { payment: Key payments on delete retag Lapsed {} } | Lapsed
+  relation holds : Hold key id generate sequence
+
+run
+  transact
+    let c = insert customers { name: "ann" }
+    insert payments.Card { customer: key c, last4: "4242" }
+    insert payments.Invoice { customer: key c, due: "2027-01" }
+    insert customers { name: "bob" }
+    insert post_badges.Plain { name: "new" }
+    insert accounts { provider: Local, note: "a" }

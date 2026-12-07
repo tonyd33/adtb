@@ -1,0 +1,14 @@
+# A relation added after a declared constructor starts it declared.
+use write-states
+
+migrate
+  module shop
+  add constructor Badge.Emoji { glyph: Text }
+  module shop
+  add relation team_badges : Badge key name
+
+run
+  insert team_badges.Plain { name: "p" }
+
+error NotOpen { ctor: "team_badges.Emoji", stage: "Declared" }
+  insert team_badges.Emoji { name: "smile", glyph: ":)" }

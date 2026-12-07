@@ -1,0 +1,38 @@
+# A family call regrant without grant option that keeps the option of the row it replaces is
+# refused when that option would close a cycle, and changes nothing.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web::q to ann with grant option
+as ann grant
+  grant call web::q to bob with grant option
+
+run
+  retire bundle web-1.0
+
+register web-2.0 pins 2 edition "2026-10" use by-int
+
+grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web::q to ann with grant option
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "ann", grantor: "owner", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(66), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(67), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: I64) -> Set Text" }, grantee: "bob", grantor: "owner", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(68), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: I64) -> Set Text" }, grantee: "ann", grantor: "bob", grant_option: True, dormant: False }
+
+as ann grant error Invalid { detail: "`call` on `web::q at 2 (n: I64) -> Set Text` with grant option from `ann` to `bob` would close a cycle of grant options" }
+  grant call web::q to bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "ann", grantor: "owner", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(66), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(67), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: I64) -> Set Text" }, grantee: "bob", grantor: "owner", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(68), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: I64) -> Set Text" }, grantee: "ann", grantor: "bob", grant_option: True, dormant: False }

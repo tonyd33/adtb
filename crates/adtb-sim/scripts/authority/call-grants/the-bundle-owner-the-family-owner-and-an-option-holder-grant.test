@@ -1,0 +1,32 @@
+# The owner of a bundle grants calls of it, the owner of a family grants calls of its family, and
+# a role holding a call with grant option grants what the option covers.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+register web-1.1 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant
+  grant call web-1.0::q to cid
+as ann grant error Denied { detail: "role `ann` may not grant `call` on `web-1.1::q`" }
+  grant call web-1.1::q to cid
+as ann grant
+  grant call web::q to cid
+
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-1.0::r`" }
+  grant call web-1.0::r to cid
+as ann grant
+  grant call web-1.0 to bob with grant option
+as bob grant
+  grant call web-1.0::r to cid
+
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-1.1::q`" }
+  grant call web-1.1::q to cid
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web::q`" }
+  grant call web::q to cid
+as ann grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web-1.1::q to cid
+as bob grant
+  grant call web::q to cid
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web::r`" }
+  grant call web::r to cid

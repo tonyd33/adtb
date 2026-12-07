@@ -1,0 +1,2 @@
+import shop
+query q (n: Date) -> Set Text = from c in customers select c.name

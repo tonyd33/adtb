@@ -1,0 +1,18 @@
+# A family option given at one signature does not cover a bundle of another signature that is
+# live again.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+register web-2.0 pins 2 edition "2026-10" use by-int
+
+run
+  supersede bundle web-1.0 by web-2.0
+
+grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web-2.0::q to cid
+
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-1.0::q`" }
+  grant call web-1.0::q to cid

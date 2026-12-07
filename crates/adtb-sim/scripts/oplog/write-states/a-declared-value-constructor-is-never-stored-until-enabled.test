@@ -1,0 +1,25 @@
+# A declared value constructor is never stored until enabled.
+use write-states
+
+migrate
+  module shop
+  add constructor Provider.Okta
+
+error NotOpen { ctor: "Provider.Okta", stage: "Declared" }
+  insert accounts { provider: Okta, note: "o" }
+
+error NotOpen { ctor: "Provider.Okta", stage: "Declared" }
+  update a in accounts where a.note == "a" set Account { a with provider: Okta }
+
+migrate
+  module shop
+  enable Provider.Okta
+
+run
+  insert accounts { provider: Okta, note: "o" }
+
+query rowsort
+  from a in accounts select a.provider
+----
+Local
+Okta

@@ -1,0 +1,53 @@
+# A family call regrant at the same type ids keeps its row and its option, across a rename of a
+# type the signature names, and a signed revoke finds the row across the rename.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10"
+  import shop
+  query q () -> Set Customer = from c in customers select c
+
+as ann grant
+  grant call web::q to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 () -> Set shop::Customer" }, grantee: "bob", grantor: "ann", grant_option: False, dormant: False }
+
+as ann grant
+  grant call web::q to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 () -> Set shop::Customer" }, grantee: "bob", grantor: "ann", grant_option: False, dormant: False }
+
+migrate
+  module shop
+  rename type Customer to Client
+
+as ann register web-1.1 pins 3 edition "2026-10"
+  import shop
+  query q () -> Set Client = from c in customers select c
+
+as ann grant
+  grant call web::q to bob with grant option
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 () -> Set shop::Customer" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+
+as ann grant
+  grant call web::q to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 () -> Set shop::Customer" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+
+as ann revoke
+  revoke call web::q at 3 () -> Set shop::Client from bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----

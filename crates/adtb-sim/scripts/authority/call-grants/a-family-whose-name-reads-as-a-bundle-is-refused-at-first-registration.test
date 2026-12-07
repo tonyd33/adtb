@@ -1,0 +1,13 @@
+# A family whose name reads as a bundle name is refused at its first registration, and a family
+# name of words registers and is granted.
+use call-grants
+
+as ann register web-2-1.0 pins 2 edition "2026-10" use by-text-qr error Invalid { detail: "family `web-2` of bundle web-2-1.0 reads as a bundle name" }
+
+query
+  from b in catalog::bundles select b.name
+----
+
+as ann register web-two-1.0 pins 2 edition "2026-10" use by-text-qr
+as ann grant
+  grant call web-two::q to bob

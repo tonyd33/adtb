@@ -1,0 +1,17 @@
+# A revert of an enable on a constructor that holds rows is refused.
+use write-states
+
+migrate
+  module shop
+  add constructor Payment.Wire { iban: Text }
+  module shop
+  enable payments.Wire
+
+run
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Wire { customer: key c, iban: "DE00" }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0003", detail: "constructor relation payments.Wire holds rows; it cannot be disabled" } } }
+  module shop
+  revert 0003

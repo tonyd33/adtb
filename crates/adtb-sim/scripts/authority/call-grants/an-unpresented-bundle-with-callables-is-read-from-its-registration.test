@@ -1,0 +1,16 @@
+# A family call grant reads the signature of a bundle no open presents from its registration,
+# after a rename of a type it names.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+migrate
+  module shop
+  rename type Customer to Client
+
+as ann grant
+  grant call web::q to bob
+
+query
+  from g in catalog::grants where g.privilege == "call" select g.target
+----
+Some { value: "web::q at 2 (n: Text) -> Set Text" }

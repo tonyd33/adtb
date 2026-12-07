@@ -174,14 +174,6 @@ fn rows(called: Called) -> Vec<String> {
     }
 }
 
-/// Returns why binding `name` is refused.
-fn unbound(db: &Database<SimRuntime>, name: &str) -> RejectReason {
-    match db.registered(name) {
-        Ok(_) => panic!("{name} binds"),
-        Err(e) => reason(&e).clone(),
-    }
-}
-
 /// Returns the name and state of each row of `catalog::bundles`, sorted.
 fn states(db: &Database<SimRuntime>) -> Vec<String> {
     query(
@@ -2372,22 +2364,6 @@ fn a_bundle_going_live_is_refused_at_other_host_code_and_admitted_at_the_same() 
 }
 
 #[test]
-fn a_bundle_going_live_is_admitted_at_a_pin_of_a_language_function_changed_since() {
-    let define_l = "module auth\ndefine fn l (t: Text) -> Text = t\n";
-    let move_l = "module auth\nredefine fn l (t: Text) -> Text = t ++ t\n";
-    let pin = [BARE, CODED, define_l];
-    once(1178, |rt| {
-        let db = coded_open(
-            &rt,
-            &[BARE, CODED, define_l, move_l],
-            vec![bundle("web-1.0", &pin, " lease 1d", CODED_READS)],
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(vec!["web-1.0 active"], states(&db));
-    });
-}
-
-#[test]
 fn a_bundle_pinned_ahead_of_the_file_is_refused_at_other_host_code() {
     let define_g =
         "module auth\ndefine fn g (t: Text) -> Text = host \"a\" version \"1.0\" deterministic\n";
@@ -2409,119 +2385,6 @@ fn a_bundle_pinned_ahead_of_the_file_is_refused_at_other_host_code() {
             )
         );
     });
-}
-
-/// A bundle whose first registration is refused at `log`, and a migration past `log` that a
-/// reader of that bundle would block.
-struct NeverRegistered {
-    seed: u64,
-    pin: &'static [&'static str],
-    log: &'static [&'static str],
-    body: &'static str,
-    refused: RejectReason,
-    further: &'static str,
-    applied: fn(&Database<SimRuntime>) -> Vec<String>,
-    after: &'static [&'static str],
-}
-
-const ADD_X: &str = "module auth\nadd field H.R.x: Text fill \"s\"\n";
-const DROP_X: &str = "module auth\ndrop field H.R.x\n";
-const TO_C: &str =
-    "module auth\nredefine fn f (t: Text) -> Text = host \"c\" version \"1.0\" deterministic\n";
-const ADD_TS: &str = "module auth\nadd type T { id: Key ts } = S { n: Text }\nadd relation ts : T key id generate sequence\n";
-
-fn never_registered() -> [NeverRegistered; 2] {
-    [
-        NeverRegistered {
-            seed: 1190,
-            pin: &BARE_PIN,
-            log: &[BARE, CODED, TO_B],
-            body: CODED_READS,
-            refused: other_code("web-1.0::q"),
-            further: TO_C,
-            applied: stored_host_f,
-            after: &["c 1.0"],
-        },
-        NeverRegistered {
-            seed: 1192,
-            pin: &[BARE, CODED, ADD_X],
-            log: &[BARE, CODED, ADD_X, DROP_X],
-            body: "import auth\nquery q () -> Set Text = from h in hs select h.x\n",
-            refused: RejectReason::Untranslatable {
-                query: "web-1.0::q".into(),
-                detail: "across `drop field H.R.x`: it reads field `x` of `H`, which the current version lacks".into(),
-            },
-            further: ADD_TS,
-            applied: |db| query(db, "from t in ts select t.n"),
-            after: &[],
-        },
-    ]
-}
-
-impl NeverRegistered {
-    fn regs(&self) -> Vec<Registration> {
-        vec![bundle("web-1.0", self.pin, " lease 1d", self.body)]
-    }
-
-    fn further_log(&self) -> Vec<&'static str> {
-        let mut log = self.log.to_vec();
-        log.push(self.further);
-        log
-    }
-
-    /// Returns a simulation whose file holds the recorded row of the refused first registration.
-    fn recorded(&self, seed: u64) -> Sim {
-        let mut sim = Sim::new(seed, Config::default());
-        run(&mut sim, |rt| {
-            coded_open(&rt, self.pin, vec![]).expect("the file opens at the pin");
-        });
-        run(&mut sim, |rt| {
-            let got = coded_open(&rt, self.log, self.regs());
-            assert_eq!(self.refused, refusal(got, "web-1.0"), "seed {seed}");
-        });
-        sim
-    }
-}
-
-#[test]
-fn a_bundle_never_registered_holds_back_no_migration_and_is_refused_at_registration() {
-    for case in never_registered() {
-        let mut sim = case.recorded(case.seed);
-        run(&mut sim, |rt| {
-            let got = coded_open(&rt, &case.further_log(), case.regs());
-            assert_eq!(case.refused, refusal(got, "web-1.0"), "seed {}", case.seed);
-        });
-        run(&mut sim, |rt| {
-            let db = coded_open(&rt, case.log, vec![]).expect("the file is ahead of this log");
-            assert_eq!(case.after, (case.applied)(&db), "seed {}", case.seed);
-        });
-    }
-}
-
-#[test]
-fn a_bundle_never_registered_and_not_presented_again_holds_back_nothing_and_stays_not_live() {
-    for case in never_registered() {
-        let mut sim = case.recorded(case.seed + 1);
-        run(&mut sim, |rt| {
-            let db = coded_open(&rt, &case.further_log(), vec![])
-                .unwrap_or_else(|e| panic!("seed {}: {e:?}", case.seed));
-            assert_eq!(case.after, (case.applied)(&db), "seed {}", case.seed);
-            assert_eq!(
-                vec!["web-1.0 superseded"],
-                states(&db),
-                "seed {}",
-                case.seed
-            );
-            assert_eq!(
-                RejectReason::BundleSuperseded {
-                    bundle: "web-1.0".into()
-                },
-                unbound(&db, "web-1.0"),
-                "seed {}",
-                case.seed
-            );
-        });
-    }
 }
 
 #[test]
@@ -3054,28 +2917,4 @@ fn a_pinned_composite_key_reads_and_writes_by_field_across_every_rename_of_a_key
         vec![6 * (2 + KEY_READS) + 4, 12 * (2 + KEY_READS) + 6],
         reached
     );
-}
-
-#[test]
-fn a_pinned_key_value_reads_by_field_across_two_renames_that_reorder_its_fields() {
-    let schema = "module auth\nadd module auth\nadd type P = { b: Text, d: Text, f: Text }\nadd relation p : P key (b, d, f)\n";
-    let renames = [
-        "module auth\nrename field P.b to e\n",
-        "module auth\nrename field P.d to a\n",
-    ];
-    let body = r#"import auth
-txn put () -> Key p =
-  transact
-    let x = insert p { b: "1", d: "2", f: "3" }
-    return key x
-query whole () -> Set { b: Text, d: Text, f: Text } = from x in p select value(key x)
-"#;
-    once(32, |rt| {
-        let regs = vec![bundle("whole-1.0", &[schema], "", body)];
-        let db = opened(&rt, &[schema, renames[0], renames[1]], regs);
-        let put = committed(Ok(call(&db, "whole-1.0", 1, &[])), "put");
-        assert_eq!(vec![r#"p.key(b: "1", d: "2", f: "3")"#], put);
-        let got = rows(call(&db, "whole-1.0", 2, &[]));
-        assert_eq!(vec![r#"{ b: "1", d: "2", f: "3" }"#], got);
-    });
 }

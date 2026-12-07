@@ -1,0 +1,25 @@
+# The products of a split take the state of their source.
+use write-states
+
+migrate
+  module shop
+  deprecate payments.Card
+  module shop
+  split constructor Payment.Card into Visa { digits: Text } | Other { digits: Text }
+    by match
+      | Card { last4 } -> Visa { digits: last4 }
+
+query
+  from p in payments.Visa select p.digits
+----
+"4242"
+
+error NotOpen { ctor: "payments.Visa", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Visa { customer: key c, digits: "1" }
+
+error NotOpen { ctor: "payments.Other", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Other { customer: key c, digits: "1" }

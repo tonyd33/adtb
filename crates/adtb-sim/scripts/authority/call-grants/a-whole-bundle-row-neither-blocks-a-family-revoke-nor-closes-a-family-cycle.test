@@ -1,0 +1,24 @@
+# A call row of a whole bundle neither blocks the revoke of a family option nor closes a cycle
+# with family rows.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+as ann register mine-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web::q to ann with grant option
+as ann grant
+  grant call mine-1.0 to cid
+revoke
+  revoke call web::q from ann
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(66), kind: Deployment, privilege: "call", target: Some { value: "mine-1.0" }, grantee: "cid", grantor: "ann", grant_option: False, dormant: False }
+
+as ann grant
+  grant call mine-1.0 to bob with grant option
+grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web::q to ann with grant option

@@ -1,0 +1,76 @@
+# A capability and its grant option, given and kept by a regrant without it, persist across a
+# reopen without changing the schema, each grant audited, and a revoke takes them.
+use items
+role ann
+
+grant
+  grant adhoc to web
+
+query
+  from m in catalog::migrations select { version: m.version, hash: m.hash }
+----
+{ hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498, version: migrations.key(1) }
+
+as web assert Anonymous error Denied { detail: "role `web` lacks `assert`" }
+  caller
+
+grant
+  grant assert to web
+
+as web assert Anonymous query
+  caller
+----
+Anonymous
+
+as web grant error Denied { detail: "role `web` lacks `assert`" }
+  grant assert to ann
+
+grant
+  grant assert to web with grant option
+  grant assert to web
+
+as web grant
+  grant assert to ann
+
+as web grant error Denied { detail: "role `web` lacks `schema`" }
+  grant schema to ann
+
+
+query rowsort
+  from a in catalog::audit.Grant select { seq: a.seq, role: a.role, principal: a.principal, statement: a.statement }
+----
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(1), statement: "create role web" }
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(2), statement: "create role ann" }
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(3), statement: "grant adhoc to web" }
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(5), statement: "grant assert to web" }
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(7), statement: "grant assert to web with grant option" }
+{ principal: "Service { name: \"owner\" }", role: "owner", seq: audit.key(8), statement: "grant assert to web" }
+{ principal: "Service { name: \"web\" }", role: "web", seq: audit.key(9), statement: "grant assert to ann" }
+
+query
+  from m in catalog::migrations select { version: m.version, hash: m.hash }
+----
+{ hash: 0xebe0abab5e96ab4ce6155ddafb29351a8eed997d3daf5301b2950898e5d88498, version: migrations.key(1) }
+
+reopen
+
+query rowsort
+  from g in catalog::grants select g
+----
+RoleGrant { id: grants.key(1), kind: Deployment, privilege: "adhoc", target: None, grantee: "web", grantor: "owner", grant_option: False, dormant: False }
+RoleGrant { id: grants.key(2), kind: Deployment, privilege: "assert", target: None, grantee: "web", grantor: "owner", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(3), kind: Deployment, privilege: "assert", target: None, grantee: "ann", grantor: "web", grant_option: False, dormant: False }
+
+as web revoke
+  revoke assert from ann
+
+revoke
+  revoke assert from web
+
+as web assert Anonymous error Denied { detail: "role `web` lacks `assert`" }
+  caller
+
+query rowsort
+  from g in catalog::grants select g
+----
+RoleGrant { id: grants.key(1), kind: Deployment, privilege: "adhoc", target: None, grantee: "web", grantor: "owner", grant_option: False, dormant: False }

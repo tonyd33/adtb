@@ -1,0 +1,39 @@
+# A merge of only deprecated sources keeps their rows, refuses entry, and reverts to deprecated
+# sources holding their rows.
+use write-states
+
+migrate
+  module shop
+  deprecate payments.Card
+  deprecate payments.Invoice
+  module shop
+  add type Method = Card | Invoice
+  merge constructor Payment.(Card | Invoice) into Any { method: Method, detail: Text }
+    by match
+      | Card c    -> Any { method: Card, detail: c.last4 }
+      | Invoice i -> Any { method: Invoice, detail: i.due }
+
+error NotOpen { ctor: "payments.Any", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Any { customer: key c, method: Card, detail: "1" }
+
+query rowsort
+  from p in payments.Any select p.detail
+----
+"2027-01"
+"4242"
+
+migrate
+  module shop
+  revert 0003
+
+query
+  from p in payments.Card select p.last4
+----
+"4242"
+
+error NotOpen { ctor: "payments.Card", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Card { customer: key c, last4: "1111" }

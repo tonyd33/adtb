@@ -1,0 +1,9 @@
+# A key violation's key is shown to a role reading every row of its relation and hidden from one
+# that does not.
+use adhoc
+
+as upserter failed KeyViolation { relation: "shop::docs", key: "docs.key(1)" }
+  insert docs.Draft { id: docs.key(1), owner: "x", body: "b" }
+
+as writer failed KeyViolation { relation: "shop::docs", key: "" }
+  insert docs.Draft { id: docs.key(1), owner: "x", body: "b" }

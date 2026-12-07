@@ -1,4 +1,4 @@
-# A merge product is declared when a source is.
+# A merge product is declared when a source is, and refuses an insert.
 schema use migrating
 
 migrate
@@ -20,3 +20,8 @@ query
   from c in catalog::ctor_states where c.relation.name == "identities" and c.ctor.name == "Other" select c.stage
 ----
 Declared
+
+error NotOpen { ctor: "identities.Other", stage: "Declared" }
+  transact
+    let u = insert users { name: "u" }
+    insert identities.Other { user: key u, kind: Corp, sub: "s" }

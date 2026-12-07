@@ -1,0 +1,31 @@
+# A session's principal is the service of its role; asserting another needs the current grant of
+# `assert` and never asserts a service.
+use items
+
+grant
+  grant adhoc to web
+
+as web query
+  caller
+----
+Service { name: "web" }
+
+as web assert Anonymous error Denied { detail: "role `web` lacks `assert`" }
+  caller
+
+grant
+  grant assert to web
+
+as web assert Anonymous query
+  caller
+----
+Anonymous
+
+as web assert Service { name: "web" } error Denied { detail: "a service principal is the role the handle acts as; it is never asserted" }
+  caller
+
+revoke
+  revoke assert from web
+
+as web assert Anonymous error Denied { detail: "role `web` lacks `assert`" }
+  caller

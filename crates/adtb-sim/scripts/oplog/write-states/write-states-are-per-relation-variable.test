@@ -1,0 +1,19 @@
+# Write states are per relation variable.
+use write-states
+
+migrate
+  module shop
+  add constructor Badge.Emoji { glyph: Text }
+  enable post_badges.Emoji
+
+run
+  insert post_badges.Emoji { name: "smile", glyph: ":)" }
+
+error NotOpen { ctor: "user_badges.Emoji", stage: "Declared" }
+  insert user_badges.Emoji { name: "smile", glyph: ":)" }
+
+query rowsort
+  from b in post_badges select b
+----
+Plain { name: "new" }
+Emoji { name: "smile", glyph: ":)" }

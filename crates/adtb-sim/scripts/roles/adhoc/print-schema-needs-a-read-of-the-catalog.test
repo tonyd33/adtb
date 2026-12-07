@@ -1,0 +1,31 @@
+# Print schema needs a read of each catalog relation that states the schema, and a role reading
+# them prints it and gets the checker's refusal of a text naming what does not exist.
+use adhoc
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  print schema
+
+grant
+  grant read catalog::types to bare
+  grant read catalog::constructors to bare
+  grant read catalog::ctor_states to bare
+  grant read catalog::value_states to bare
+  grant read catalog::fields to bare
+  grant read catalog::relations to bare
+  grant read catalog::named_sets to bare
+  grant read catalog::set_members to bare
+  grant read catalog::indexes to bare
+  grant read catalog::index_ctors to bare
+  grant read catalog::constraints to bare
+  grant read catalog::functions to bare
+  grant read catalog::defaults to bare
+  grant read catalog::computed to bare
+  grant read catalog::grants to bare
+
+as bare query
+  print schema
+----
+{ text: "-- version 2 hash 8390fc477cad769fc9c1e02e432522c19579ada2166fc663e36f240667928676\nmodule shop\ntype Doc { id: Key docs, owner: Text } = Draft { body: Text } | Sent { to: Text }\nrelation docs: Doc\n  key id generate sequence\ntype Secret = { id: Key secrets, salary: I64 }\nrelation secrets: Secret\n  key id generate sequence\nfn salaries () -> Set I64 = from s in secrets select s.salary\nfn pure_answer () -> I64 = 42\nfn maybe (x: I64) -> Option I64 = if x > 0 then Some { value: x } else None\nrelation doc_rejects: RejectedRow\n  key (load, line)\ntype Note = { id: Key notes, about: Key secrets, doc: Key docs.Draft }\nrelation notes: Note\n  key id generate sequence\nconstraint no_blank = from d in docs.Draft where d.body == \"\" select d.owner\nconstraint no_negative = from s in secrets where s.salary < 0 select s.id\n" }
+
+as bare error Invalid { detail: "Secret has no field `nope`" }
+  from s in secrets select s.nope

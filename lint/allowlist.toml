@@ -202,7 +202,6 @@
 "crates/adtb-sim/tests/execution/loads.rs" = 4
 "crates/adtb-sim/tests/execution/system_writes.rs" = 1
 "crates/adtb-sim/tests/execution/tasks.rs" = 4
-"crates/adtb-sim/tests/execution/write_states.rs" = 2
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 2
 "crates/adtb-sim/tests/maintenance/scrub.rs" = 1
 "crates/adtb-sim/tests/server/api.rs" = 5
@@ -214,7 +213,7 @@
 "crates/adtb-sim/tests/server/principal.rs" = 4
 "crates/adtb-sim/tests/server/registered.rs" = 9
 "crates/adtb-sim/tests/server/server_adhoc.rs" = 1
-"crates/adtb-sim/tests/server/server_authority.rs" = 6
+"crates/adtb-sim/tests/server/server_authority.rs" = 5
 "crates/adtb-sim/tests/server/server_commands.rs" = 3
 "crates/adtb-sim/tests/server/server_files.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 1
@@ -417,7 +416,6 @@
 "crates/adtb-sim/tests/execution/isolation.rs" = 1
 "crates/adtb-sim/tests/execution/loads.rs" = 1
 "crates/adtb-sim/tests/execution/tasks.rs" = 2
-"crates/adtb-sim/tests/execution/write_states.rs" = 2
 "crates/adtb-sim/tests/export/dump_arrow.rs" = 2
 "crates/adtb-sim/tests/export/dump_sealed.rs" = 2
 "crates/adtb-sim/tests/export/dump_server.rs" = 2
@@ -438,7 +436,7 @@
 "crates/adtb-sim/tests/server/host_fns.rs" = 1
 "crates/adtb-sim/tests/server/principal.rs" = 1
 "crates/adtb-sim/tests/server/server_adhoc.rs" = 2
-"crates/adtb-sim/tests/server/server_authority.rs" = 3
+"crates/adtb-sim/tests/server/server_authority.rs" = 2
 "crates/adtb-sim/tests/server/server_binding.rs" = 1
 "crates/adtb-sim/tests/server/server_commands.rs" = 7
 "crates/adtb-sim/tests/server/server_files.rs" = 1

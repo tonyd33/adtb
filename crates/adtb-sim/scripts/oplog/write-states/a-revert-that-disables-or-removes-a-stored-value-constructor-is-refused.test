@@ -1,0 +1,29 @@
+# A revert that disables or removes a stored value constructor is refused.
+use write-states
+
+migrate
+  module shop
+  add constructor Provider.Okta
+  module shop
+  enable Provider.Okta
+
+run
+  insert accounts { provider: Okta, note: "o" }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0003", detail: "a field of accounts holds a value of Provider.Okta; it cannot be disabled" } } }
+  module shop
+  revert 0003
+
+use write-states
+
+migrate
+  module shop
+  add constructor Provider.Okta
+  enable Provider.Okta
+
+run
+  insert accounts { provider: Okta, note: "o" }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "a field of accounts holds a value of Provider.Okta; it cannot be disabled\na field of accounts holds a value of Provider.Okta; it cannot be removed\naccounts: a stored value holds constructor 1046 of a sum that no longer has it" } } }
+  module shop
+  revert 0002

@@ -1,0 +1,33 @@
+# A family call regrant at other type ids replaces its row, keeping its option, unless the
+# replaced row covers rows given under it.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web-1.0::q to cid
+
+as ann register web-2.0 pins 2 edition "2026-10" use by-int
+
+run
+  supersede bundle web-1.0 by web-2.0
+
+as ann grant error Invalid { detail: "a regrant of another signature leaves these grants uncovered: `call` on `web-1.0::q` given by `bob` to `cid`" }
+  grant call web::q to bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(65), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: Text) -> Set Text" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(66), kind: Deployment, privilege: "call", target: Some { value: "web-1.0::q" }, grantee: "cid", grantor: "bob", grant_option: False, dormant: False }
+
+as bob revoke
+  revoke call web-1.0::q from cid
+as ann grant
+  grant call web::q to bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(68), kind: Deployment, privilege: "call", target: Some { value: "web::q at 2 (n: I64) -> Set Text" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }

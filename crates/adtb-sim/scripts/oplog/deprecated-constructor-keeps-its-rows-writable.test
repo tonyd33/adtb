@@ -24,6 +24,9 @@ error NotOpen { ctor: "Address.Intl", stage: "Deprecated" }
   update c in customers where c.id == customers.key(1)
   set Customer { c with address: Intl { country: "de", postcode: "1" } }
 
+error NotOpen { ctor: "Address.Intl", stage: "Deprecated" }
+  insert customers { name: "f", address: Intl { country: "de", postcode: "2" } }
+
 error NotOpen { ctor: "marks.Apple", stage: "Deprecated" }
   insert marks.Apple { sub: "b" }
 

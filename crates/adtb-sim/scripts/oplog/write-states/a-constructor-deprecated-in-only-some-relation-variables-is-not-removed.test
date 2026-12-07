@@ -1,0 +1,10 @@
+# A constructor deprecated in only some relation variables is not removed.
+use write-states
+
+migrate
+  module shop
+  deprecate post_badges.Color
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Badge.Color", detail: "`remove constructor Badge.Color` is refused: `Color` is not deprecated in `user_badges` by an earlier migration" } } }
+  module shop
+  remove constructor Badge.Color

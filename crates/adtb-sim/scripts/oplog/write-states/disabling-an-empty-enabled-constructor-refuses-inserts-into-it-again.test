@@ -1,0 +1,15 @@
+# Disabling an empty enabled constructor refuses inserts into it again.
+use write-states
+
+migrate
+  module shop
+  add constructor Payment.Wire { iban: Text }
+  module shop
+  enable payments.Wire
+  module shop
+  disable payments.Wire
+
+error NotOpen { ctor: "payments.Wire", stage: "Declared" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Wire { customer: key c, iban: "DE00" }

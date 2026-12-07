@@ -248,96 +248,6 @@ const CATALOG_READS: [&str; 15] = [
 const READ_DRAFT: &str = "from d in docs.Draft select d.body";
 
 #[test]
-fn a_relation_it_cannot_read_and_one_that_does_not_exist_answer_the_same() {
-    fn doubling_over(field: &str) -> String {
-        let mut text =
-            format!("vacuum secrets\ntransact let a0 = (from s in secrets select s.{field})\n");
-        for i in 1..=33 {
-            let p = i - 1;
-            text.push_str(&format!("let a{i} = a{p} union a{p}\n"));
-        }
-        text.push_str("return a33");
-        text
-    }
-    let (over_salary, over_salry) = (doubling_over("salary"), doubling_over("salry"));
-    scenario(607, |rt, db| {
-        for role in ["bare", "reader"] {
-            db.role_authority()
-                .grant_capability(role, Capability::Maintain, false)
-                .expect("maintain");
-            for (present, absent) in [
-                (
-                    "vacuum secrets\ndelete s in secrets where s.salary == 1",
-                    "vacuum secrets\ndelete s in secrets where s.salry == 1",
-                ),
-                (
-                    "vacuum secrets\n(secrets.key(1))",
-                    "vacuum secrets\n(secrets.key(\"x\"))",
-                ),
-                (
-                    "vacuum secrets\n(secrets.key(id: 1))",
-                    "vacuum secrets\n(secrets.key(idd: 1))",
-                ),
-                (
-                    "vacuum notes\ntemp relation t : { n: Key notes.Note } key n",
-                    "vacuum notes\ntemp relation t : { n: Key notes.Nosuch } key n",
-                ),
-                (over_salary.as_str(), over_salry.as_str()),
-                (
-                    "vacuum secrets\ncancel call secrets.key(1)",
-                    "vacuum secrets\ncancel call secrets.key(\"x\")",
-                ),
-                ("cancel call shop::x.key(1)", "cancel call nomod::x.key(1)"),
-                ("from s in secrets select s", "from s in nosuch select s"),
-                (
-                    "from s in secrets select s.salary",
-                    "from s in secrets select s.nope",
-                ),
-                ("secrets.key(1)", "nosuch.key(1)"),
-                (
-                    "Secret { id: secrets.key(1), salary: 2 }",
-                    "Nosuch { id: secrets.key(1), salary: 2 }",
-                ),
-                (
-                    "(Secret { id: secrets.key(1), salary: 2 }).salary",
-                    "(Secret { id: secrets.key(1), salary: 2 }).salry",
-                ),
-                (
-                    "temp relation t : { n: Key secrets } key n",
-                    "temp relation t : { n: Key nosuch } key n",
-                ),
-                (
-                    "temp relation t : Secret key id",
-                    "temp relation t : Nosuch key id",
-                ),
-                ("salaries()", "nosuchfn()"),
-                ("no_negative", "nosuch"),
-                ("delete s in secrets", "delete s in nosuch"),
-                (
-                    "explain from s in secrets select s",
-                    "explain from s in nosuch select s",
-                ),
-                (
-                    "export (from s in secrets select s) to \"x.csv\"",
-                    "export (from s in nosuch select s) to \"x.csv\"",
-                ),
-            ] {
-                if role == "bare" || !present.starts_with("export") {
-                    let before = denied_rows(&db, role);
-                    assert_eq!(
-                        detail(send(&rt, &db, role, present)),
-                        detail(send(&rt, &db, role, absent)),
-                        "{role}: {present}"
-                    );
-                    assert_eq!(before + 2, denied_rows(&db, role), "{role}: {present}");
-                }
-            }
-        }
-        assert_eq!(0, call_rows(&db, "bare"));
-    });
-}
-
-#[test]
 fn a_parameter_cannot_widen_what_is_read() {
     scenario(611, |rt, db| {
         let reader = session(&db, "reader");
@@ -432,25 +342,6 @@ fn a_violation_redacts_what_the_role_cannot_read() {
     });
 }
 
-/// A key violation's key is shown to a role reading every row of its relation and hidden from
-/// one that does not.
-#[test]
-fn a_key_violation_shows_its_key_only_to_a_role_reading_its_relation() {
-    scenario(819, |rt, db| {
-        let again = r#"insert docs.Draft { id: docs.key(1), owner: "x", body: "b" }"#;
-        let rejected = |key: &str| {
-            Err(Error::Rejected {
-                reason: RejectReason::KeyViolation {
-                    relation: "shop::docs".into(),
-                    key: key.into(),
-                },
-            })
-        };
-        assert_eq!(rejected("docs.key(1)"), send(&rt, &db, "upserter", again));
-        assert_eq!(rejected(""), send(&rt, &db, "writer", again));
-    });
-}
-
 #[test]
 fn a_check_violation_shows_its_row_to_a_role_reading_it() {
     scenario(618, |rt, db| {
@@ -514,33 +405,6 @@ fn explain_of_a_write_shows_no_constraint_of_a_relation_it_cannot_read() {
         assert!(!plan[0].contains("salary\\\":7"), "{plan:?}");
         assert!(!plan[0].contains("docs"), "{plan:?}");
         assert!(!plan[0].contains("no_negative"), "{plan:?}");
-    });
-}
-
-#[test]
-fn print_schema_needs_a_read_of_the_catalog() {
-    scenario(621, |rt, db| {
-        detail(send(&rt, &db, "bare", "print schema"));
-        reads_schema(&db, "bare");
-        let printed = allowed(&rt, &db, "bare", "print schema");
-        assert!(printed[0].contains("relation secrets"), "{printed:?}");
-        assert!(printed[0].contains("version 2"), "{printed:?}");
-        let got = format!(
-            "{:?}",
-            send(&rt, &db, "bare", "from s in secrets select s.nope")
-        );
-        assert!(
-            got.contains("nope"),
-            "a role reading the schema gets the checker: {got}"
-        );
-    });
-}
-
-#[test]
-fn print_schema_runs_for_the_owner_in_process() {
-    scenario(622, |_, db| {
-        let printed = query(&db, "print schema");
-        assert!(printed[0].contains("relation docs"), "{printed:?}");
     });
 }
 
@@ -1779,39 +1643,6 @@ fn a_text_past_its_spend_is_refused_naming_the_pass_and_denied_to_a_role_that_do
         let got = send(&rt, &db, "owner", &large_type_copies(levels, 1)).map(|r| r.len());
         let what = format!("owner, a copy of {levels} levels within {base}");
         assert_eq!("Ok(1)", format!("{got:?}"), "{what}");
-    });
-}
-
-#[test]
-fn reindex_answers_one_way_for_what_the_index_does_not_declare() {
-    let pairs = [
-        (
-            "reindex secrets index (salary == \"x\") in Secret",
-            "reindex secrets index (salary == 1) in Secret",
-            "secrets",
-        ),
-        (
-            "reindex docs index (owner) in Sent",
-            "reindex docs index (owner) in Nosuch",
-            "docs",
-        ),
-    ];
-    scenario(805, |rt, db| {
-        db.role_authority()
-            .grant_capability("bare", Capability::Maintain, false)
-            .expect("maintain");
-        for (one, other, relation) in pairs {
-            let role = format!("{:?}", send(&rt, &db, "bare", one).map(drop));
-            let same = format!("{:?}", send(&rt, &db, "bare", other).map(drop));
-            assert_eq!(role, same, "{one}");
-            let none = answer_of(&format!(
-                "`{relation}` declares no index or unique with these fields in this constructor set"
-            ));
-            for text in [one, other] {
-                let owner = format!("{:?}", send(&rt, &db, "owner", text).map(drop));
-                assert_eq!(none, owner, "{text}");
-            }
-        }
     });
 }
 

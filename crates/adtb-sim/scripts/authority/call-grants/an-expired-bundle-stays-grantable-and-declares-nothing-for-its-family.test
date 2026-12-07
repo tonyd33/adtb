@@ -1,0 +1,18 @@
+# An expired bundle and its queries stay grantable, and it declares nothing for a family grant.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" lease 1d use by-text-qr
+
+advance 3d
+
+grant
+  grant call web-1.0 to bob
+  grant call web-1.0::q to bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g.target
+----
+Some { value: "web-1.0" }
+Some { value: "web-1.0::q" }
+
+grant error Invalid { detail: "no live bundle of family web declares `q`; live: []" }
+  grant call web::q to bob

@@ -2,6 +2,7 @@ seed 202
 use empty
 role ann
 role bob
+role cal
 as ann grant error Denied { detail: "role `ann` lacks `monitor`" }
   grant monitor to bob
 grant
@@ -18,3 +19,13 @@ query
 ----
 "ann owner True"
 "bob ann False"
+
+grant
+  grant schema to cal
+as cal grant
+  grant cancel to bob
+
+query
+  from g in catalog::grants where g.privilege == "cancel" select g.grantee ++ " " ++ g.grantor ++ " " ++ print(g.grant_option)
+----
+"bob cal False"

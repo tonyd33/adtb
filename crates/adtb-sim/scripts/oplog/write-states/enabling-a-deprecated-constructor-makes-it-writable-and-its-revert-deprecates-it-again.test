@@ -1,0 +1,30 @@
+# Enabling a deprecated constructor makes it writable, and its revert deprecates it again.
+use write-states
+
+migrate
+  module shop
+  deprecate payments.Card
+
+migrate
+  module shop
+  enable payments.Card
+
+run
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Card { customer: key c, last4: "1111" }
+
+migrate
+  module shop
+  revert 0003
+
+error NotOpen { ctor: "payments.Card", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "dee" }
+    insert payments.Card { customer: key c, last4: "2222" }
+
+query rowsort
+  from p in payments.Card select p.last4
+----
+"1111"
+"4242"

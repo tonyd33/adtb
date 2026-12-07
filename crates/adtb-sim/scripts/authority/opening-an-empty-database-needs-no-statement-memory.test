@@ -1,0 +1,13 @@
+# Creating a database and its owner needs no statement memory.
+option query_memory_bytes 0
+
+reopen
+
+option query_memory_bytes default
+
+reopen
+
+query
+  from r in catalog::roles select r.name
+----
+"owner"

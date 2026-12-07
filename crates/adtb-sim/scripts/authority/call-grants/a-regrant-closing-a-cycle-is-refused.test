@@ -1,0 +1,10 @@
+# A call grant with grant option that would close a cycle of options is refused.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant
+  grant call web-1.0 to bob with grant option
+as bob grant
+  grant call web-1.0 to cid with grant option
+as cid grant error Invalid { detail: "`call` on `web-1.0::q` with grant option from `cid` to `bob` would close a cycle of grant options" }
+  grant call web-1.0::q to bob with grant option

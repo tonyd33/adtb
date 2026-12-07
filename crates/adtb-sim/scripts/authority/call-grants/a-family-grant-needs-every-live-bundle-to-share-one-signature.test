@@ -1,0 +1,34 @@
+# A family call grant needs every live bundle of the family to declare the query at one
+# signature, and an option it gives covers only the bundles at that signature.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+as ann register web-2.0 pins 2 edition "2026-10" use by-int
+
+as ann grant error Invalid { detail: "the live bundles of family web declare `q` with different signatures: web-1.0, web-2.0" }
+  grant call web::q to bob with grant option
+
+query
+  from g in catalog::grants where g.privilege == "call" select g
+----
+
+run
+  retire bundle web-1.0
+
+as ann grant
+  grant call web::q to bob with grant option
+
+query
+  from g in catalog::grants where g.privilege == "call" select g.target
+----
+Some { value: "web::q at 2 (n: I64) -> Set Text" }
+
+as ann register web-3.0 pins 2 edition "2026-10" use by-text-qr
+as ann register web-4.0 pins 2 edition "2026-10" use by-int
+
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-3.0::q`" }
+  grant call web-3.0::q to cid
+as bob grant
+  grant call web-4.0::q to cid
+
+as ann grant error Invalid { detail: "the live bundles of family web declare `q` with different signatures: web-2.0, web-3.0, web-4.0" }
+  grant call web::q at 2 (n: Text) -> Set Text to cid

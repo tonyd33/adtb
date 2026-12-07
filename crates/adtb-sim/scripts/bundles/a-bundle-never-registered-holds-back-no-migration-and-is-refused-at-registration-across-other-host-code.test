@@ -1,0 +1,27 @@
+# A bundle whose first registration is refused for another code of a host function it calls
+# holds back no later migration and is refused again when presented.
+use coded
+reopen
+
+log
+  module auth
+  redefine fn f (t: Text) -> Text = host "b" version "1.0" deterministic
+bundle web-1.0 pins 2 edition "2026-10" lease 1d
+  import auth
+  query q () -> Set Text = from h in hs select h.n
+reopen refused RegistrationRefused { bundle: "web-1.0", reason: Rejected { reason: Untranslatable { query: "web-1.0::q", detail: "its version holds another code of host or Wasm function `f`" } } }
+
+log
+  module auth
+  redefine fn f (t: Text) -> Text = host "c" version "1.0" deterministic
+bundle web-1.0 pins 2 edition "2026-10" lease 1d
+  import auth
+  query q () -> Set Text = from h in hs select h.n
+reopen refused RegistrationRefused { bundle: "web-1.0", reason: Rejected { reason: Untranslatable { query: "web-1.0::q", detail: "its version holds another code of host or Wasm function `f`" } } }
+
+migrate at 4
+
+query
+  from h in catalog::functions.Host where h.name == "f" select h.symbol ++ " " ++ h.version
+----
+"c 1.0"

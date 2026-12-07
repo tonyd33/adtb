@@ -1,0 +1,17 @@
+# A revoke refused for the grants relying on its option names each by its target's text.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web-1.0 to ann with grant option
+as ann grant
+  grant call web-1.0::q to bob
+revoke error Invalid { detail: "`revoke call web-1.0 from ann` takes a grant option these grants rely on: `call` on `web-1.0::q` given by `ann` to `bob`" }
+  revoke call web-1.0 from ann
+
+grant
+  grant monitor to ann with grant option
+as ann grant
+  grant monitor to bob
+revoke error Invalid { detail: "`revoke monitor from ann` takes a grant option these grants rely on: `monitor` given by `ann` to `bob`" }
+  revoke monitor from ann

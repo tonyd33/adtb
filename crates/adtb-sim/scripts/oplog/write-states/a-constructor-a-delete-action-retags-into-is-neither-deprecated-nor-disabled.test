@@ -1,0 +1,10 @@
+# A constructor a delete action retags into is neither deprecated nor disabled.
+use write-states
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "deprecate holds.Lapsed", detail: "`deprecate holds.Lapsed` is refused: the delete action of field `payment` retags into it" } } }
+  module shop
+  deprecate holds.Lapsed
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "disable holds.Lapsed", detail: "`disable holds.Lapsed` is refused: the delete action of field `payment` retags into it" } } }
+  module shop
+  disable holds.Lapsed

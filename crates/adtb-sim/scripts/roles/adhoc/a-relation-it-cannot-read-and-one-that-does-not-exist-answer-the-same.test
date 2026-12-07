@@ -1,0 +1,542 @@
+# A role is refused a text naming a relation, field, key, type, function or constraint it cannot
+# read as it is refused one naming what does not exist, each refusal audited and no call run.
+use adhoc
+
+grant
+  grant maintain to bare
+  grant maintain to reader
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  delete s in secrets where s.salary == 1
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  delete s in secrets where s.salry == 1
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+2
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  (secrets.key(1))
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  (secrets.key("x"))
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+4
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  (secrets.key(id: 1))
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  (secrets.key(idd: 1))
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+6
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum notes
+  temp relation t : { n: Key notes.Note } key n
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum notes
+  temp relation t : { n: Key notes.Nosuch } key n
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+8
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  transact let a0 = (from s in secrets select s.salary)
+  let a1 = a0 union a0
+  let a2 = a1 union a1
+  let a3 = a2 union a2
+  let a4 = a3 union a3
+  let a5 = a4 union a4
+  let a6 = a5 union a5
+  let a7 = a6 union a6
+  let a8 = a7 union a7
+  let a9 = a8 union a8
+  let a10 = a9 union a9
+  let a11 = a10 union a10
+  let a12 = a11 union a11
+  let a13 = a12 union a12
+  let a14 = a13 union a13
+  let a15 = a14 union a14
+  let a16 = a15 union a15
+  let a17 = a16 union a16
+  let a18 = a17 union a17
+  let a19 = a18 union a18
+  let a20 = a19 union a19
+  let a21 = a20 union a20
+  let a22 = a21 union a21
+  let a23 = a22 union a22
+  let a24 = a23 union a23
+  let a25 = a24 union a24
+  let a26 = a25 union a25
+  let a27 = a26 union a26
+  let a28 = a27 union a27
+  let a29 = a28 union a28
+  let a30 = a29 union a29
+  let a31 = a30 union a30
+  let a32 = a31 union a31
+  let a33 = a32 union a32
+  return a33
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  transact let a0 = (from s in secrets select s.salry)
+  let a1 = a0 union a0
+  let a2 = a1 union a1
+  let a3 = a2 union a2
+  let a4 = a3 union a3
+  let a5 = a4 union a4
+  let a6 = a5 union a5
+  let a7 = a6 union a6
+  let a8 = a7 union a7
+  let a9 = a8 union a8
+  let a10 = a9 union a9
+  let a11 = a10 union a10
+  let a12 = a11 union a11
+  let a13 = a12 union a12
+  let a14 = a13 union a13
+  let a15 = a14 union a14
+  let a16 = a15 union a15
+  let a17 = a16 union a16
+  let a18 = a17 union a17
+  let a19 = a18 union a18
+  let a20 = a19 union a19
+  let a21 = a20 union a20
+  let a22 = a21 union a21
+  let a23 = a22 union a22
+  let a24 = a23 union a23
+  let a25 = a24 union a24
+  let a26 = a25 union a25
+  let a27 = a26 union a26
+  let a28 = a27 union a27
+  let a29 = a28 union a28
+  let a30 = a29 union a29
+  let a31 = a30 union a30
+  let a32 = a31 union a31
+  let a33 = a32 union a32
+  return a33
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+10
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  cancel call secrets.key(1)
+as bare error Denied { detail: "role `bare` may not run this text" }
+  vacuum secrets
+  cancel call secrets.key("x")
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+12
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  cancel call shop::x.key(1)
+as bare error Denied { detail: "role `bare` may not run this text" }
+  cancel call nomod::x.key(1)
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+14
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from s in secrets select s
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from s in nosuch select s
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+16
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from s in secrets select s.salary
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from s in secrets select s.nope
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+18
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  secrets.key(1)
+as bare error Denied { detail: "role `bare` may not run this text" }
+  nosuch.key(1)
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+20
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  Secret { id: secrets.key(1), salary: 2 }
+as bare error Denied { detail: "role `bare` may not run this text" }
+  Nosuch { id: secrets.key(1), salary: 2 }
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+22
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  (Secret { id: secrets.key(1), salary: 2 }).salary
+as bare error Denied { detail: "role `bare` may not run this text" }
+  (Secret { id: secrets.key(1), salary: 2 }).salry
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+24
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  temp relation t : { n: Key secrets } key n
+as bare error Denied { detail: "role `bare` may not run this text" }
+  temp relation t : { n: Key nosuch } key n
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+26
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  temp relation t : Secret key id
+as bare error Denied { detail: "role `bare` may not run this text" }
+  temp relation t : Nosuch key id
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+28
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  salaries()
+as bare error Denied { detail: "role `bare` may not run this text" }
+  nosuchfn()
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+30
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  no_negative
+as bare error Denied { detail: "role `bare` may not run this text" }
+  nosuch
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+32
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  delete s in secrets
+as bare error Denied { detail: "role `bare` may not run this text" }
+  delete s in nosuch
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+34
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  explain from s in secrets select s
+as bare error Denied { detail: "role `bare` may not run this text" }
+  explain from s in nosuch select s
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+36
+
+as bare error Denied { detail: "role `bare` lacks `write_files`" }
+  export (from s in secrets select s) to "x.csv"
+as bare error Denied { detail: "role `bare` lacks `write_files`" }
+  export (from s in nosuch select s) to "x.csv"
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "bare")
+----
+38
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  delete s in secrets where s.salary == 1
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  delete s in secrets where s.salry == 1
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+2
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  (secrets.key(1))
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  (secrets.key("x"))
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+4
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  (secrets.key(id: 1))
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  (secrets.key(idd: 1))
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+6
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum notes
+  temp relation t : { n: Key notes.Note } key n
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum notes
+  temp relation t : { n: Key notes.Nosuch } key n
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+8
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  transact let a0 = (from s in secrets select s.salary)
+  let a1 = a0 union a0
+  let a2 = a1 union a1
+  let a3 = a2 union a2
+  let a4 = a3 union a3
+  let a5 = a4 union a4
+  let a6 = a5 union a5
+  let a7 = a6 union a6
+  let a8 = a7 union a7
+  let a9 = a8 union a8
+  let a10 = a9 union a9
+  let a11 = a10 union a10
+  let a12 = a11 union a11
+  let a13 = a12 union a12
+  let a14 = a13 union a13
+  let a15 = a14 union a14
+  let a16 = a15 union a15
+  let a17 = a16 union a16
+  let a18 = a17 union a17
+  let a19 = a18 union a18
+  let a20 = a19 union a19
+  let a21 = a20 union a20
+  let a22 = a21 union a21
+  let a23 = a22 union a22
+  let a24 = a23 union a23
+  let a25 = a24 union a24
+  let a26 = a25 union a25
+  let a27 = a26 union a26
+  let a28 = a27 union a27
+  let a29 = a28 union a28
+  let a30 = a29 union a29
+  let a31 = a30 union a30
+  let a32 = a31 union a31
+  let a33 = a32 union a32
+  return a33
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  transact let a0 = (from s in secrets select s.salry)
+  let a1 = a0 union a0
+  let a2 = a1 union a1
+  let a3 = a2 union a2
+  let a4 = a3 union a3
+  let a5 = a4 union a4
+  let a6 = a5 union a5
+  let a7 = a6 union a6
+  let a8 = a7 union a7
+  let a9 = a8 union a8
+  let a10 = a9 union a9
+  let a11 = a10 union a10
+  let a12 = a11 union a11
+  let a13 = a12 union a12
+  let a14 = a13 union a13
+  let a15 = a14 union a14
+  let a16 = a15 union a15
+  let a17 = a16 union a16
+  let a18 = a17 union a17
+  let a19 = a18 union a18
+  let a20 = a19 union a19
+  let a21 = a20 union a20
+  let a22 = a21 union a21
+  let a23 = a22 union a22
+  let a24 = a23 union a23
+  let a25 = a24 union a24
+  let a26 = a25 union a25
+  let a27 = a26 union a26
+  let a28 = a27 union a27
+  let a29 = a28 union a28
+  let a30 = a29 union a29
+  let a31 = a30 union a30
+  let a32 = a31 union a31
+  let a33 = a32 union a32
+  return a33
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+10
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  cancel call secrets.key(1)
+as reader error Denied { detail: "role `reader` may not run this text" }
+  vacuum secrets
+  cancel call secrets.key("x")
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+12
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  cancel call shop::x.key(1)
+as reader error Denied { detail: "role `reader` may not run this text" }
+  cancel call nomod::x.key(1)
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+14
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from s in secrets select s
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from s in nosuch select s
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+16
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from s in secrets select s.salary
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from s in secrets select s.nope
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+18
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  secrets.key(1)
+as reader error Denied { detail: "role `reader` may not run this text" }
+  nosuch.key(1)
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+20
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  Secret { id: secrets.key(1), salary: 2 }
+as reader error Denied { detail: "role `reader` may not run this text" }
+  Nosuch { id: secrets.key(1), salary: 2 }
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+22
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  (Secret { id: secrets.key(1), salary: 2 }).salary
+as reader error Denied { detail: "role `reader` may not run this text" }
+  (Secret { id: secrets.key(1), salary: 2 }).salry
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+24
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  temp relation t : { n: Key secrets } key n
+as reader error Denied { detail: "role `reader` may not run this text" }
+  temp relation t : { n: Key nosuch } key n
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+26
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  temp relation t : Secret key id
+as reader error Denied { detail: "role `reader` may not run this text" }
+  temp relation t : Nosuch key id
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+28
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  salaries()
+as reader error Denied { detail: "role `reader` may not run this text" }
+  nosuchfn()
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+30
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  no_negative
+as reader error Denied { detail: "role `reader` may not run this text" }
+  nosuch
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+32
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  delete s in secrets
+as reader error Denied { detail: "role `reader` may not run this text" }
+  delete s in nosuch
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+34
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  explain from s in secrets select s
+as reader error Denied { detail: "role `reader` may not run this text" }
+  explain from s in nosuch select s
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "reader")
+----
+36
+
+query
+  count(a for a in catalog::audit.Call where a.role == "bare")
+----
+0

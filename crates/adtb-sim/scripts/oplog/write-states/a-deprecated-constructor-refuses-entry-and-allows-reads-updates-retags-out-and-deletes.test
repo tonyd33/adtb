@@ -1,0 +1,42 @@
+# A deprecated constructor refuses entry and allows reads, updates, retags out and deletes.
+use write-states
+
+migrate
+  module shop
+  deprecate payments.Card
+
+error NotOpen { ctor: "payments.Card", stage: "Deprecated" }
+  transact
+    let c = insert customers { name: "cy" }
+    insert payments.Card { customer: key c, last4: "1111" }
+
+error NotOpen { ctor: "payments.Card", stage: "Deprecated" }
+  update p in payments.Invoice where p.due == "2027-01" set Card { last4: "1" }
+
+query
+  from p in payments.Card select p.last4
+----
+"4242"
+
+run
+  update p in payments.Card where p.last4 == "4242" set Card { p with last4: "4243" }
+
+query
+  from p in payments.Card select p.last4
+----
+"4243"
+
+run
+  update p in payments.Card where p.last4 == "4243" set Invoice { due: "2028-01" }
+
+query
+  from p in payments.Card select p.last4
+----
+
+run
+  delete p in payments.Invoice where p.due == "2028-01"
+
+query rowsort
+  from p in payments select p
+----
+Invoice { id: payments.key(2), customer: customers.key(1), due: "2027-01" }

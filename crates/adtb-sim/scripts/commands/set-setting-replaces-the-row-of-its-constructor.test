@@ -1,0 +1,17 @@
+# Set setting returns the row it writes and replaces the row of its constructor.
+use users
+
+command
+  set setting RetryLimit = { retries: 3 }
+----
+RetryLimit { id: settings.key(451), retries: 3 }
+
+run
+  set setting RetryLimit = { retries: 7 }
+
+query
+  from s in catalog::settings select match s
+    | RetryLimit r -> r.retries
+    | _ -> 0
+----
+7

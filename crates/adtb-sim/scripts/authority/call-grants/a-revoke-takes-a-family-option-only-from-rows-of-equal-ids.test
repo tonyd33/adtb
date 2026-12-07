@@ -1,0 +1,33 @@
+# A revoke of a family call option is refused while rows given under it at its type ids depend on
+# it, and rows at other type ids keep nothing of it.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web-1.0::q to cid
+as ann revoke error Invalid { detail: "`revoke call web::q from bob` takes a grant option these grants rely on: `call` on `web-1.0::q` given by `bob` to `cid`" }
+  revoke call web::q from bob
+as bob revoke
+  revoke call web-1.0::q from cid
+
+as ann register web-2.0 pins 2 edition "2026-10" use by-int
+
+run
+  supersede bundle web-2.0 by web-1.0
+
+as ann grant
+  grant call web-2.0::q to bob with grant option
+as bob grant
+  grant call web-2.0::q to cid
+as ann revoke error Invalid { detail: "`revoke call web-2.0::q from bob` takes a grant option these grants rely on: `call` on `web-2.0::q` given by `bob` to `cid`" }
+  revoke call web-2.0::q from bob
+as ann revoke
+  revoke call web::q from bob
+
+query rowsort
+  from g in catalog::grants where g.privilege == "call" select g
+----
+RoleGrant { id: grants.key(67), kind: Deployment, privilege: "call", target: Some { value: "web-2.0::q" }, grantee: "bob", grantor: "ann", grant_option: True, dormant: False }
+RoleGrant { id: grants.key(68), kind: Deployment, privilege: "call", target: Some { value: "web-2.0::q" }, grantee: "cid", grantor: "bob", grant_option: False, dormant: False }

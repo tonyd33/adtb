@@ -1,0 +1,21 @@
+# A value constructor a stored value holds is neither disabled nor removed.
+use write-states
+
+migrate
+  module shop
+  add constructor Provider.Okta
+  module shop
+  enable Provider.Okta
+
+run
+  insert accounts { provider: Okta, note: "o" }
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "disable Provider.Okta", detail: "a field of accounts holds a value of Provider.Okta; it cannot be disabled" } } }
+  module shop
+  disable Provider.Okta
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Provider.Okta", detail: "a field of accounts holds a value of Provider.Okta; it cannot be removed\naccounts: a stored value holds constructor 1046 of a sum that no longer has it" } } }
+  module shop
+  deprecate Provider.Okta
+  module shop
+  remove constructor Provider.Okta

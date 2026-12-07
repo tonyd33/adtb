@@ -1,0 +1,40 @@
+# A family call row and a whole bundle row of its family overlap, and close a cycle of options,
+# only when the bundle declares the query.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web::q to cid with grant option
+grant
+  grant call web-1.0 to cid with grant option
+as cid grant error Invalid { detail: "`call` on `web-1.0` with grant option from `cid` to `bob` would close a cycle of grant options" }
+  grant call web-1.0 to bob with grant option
+
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web-1.0 to bob with grant option
+as bob grant
+  grant call web-1.0 to cid with grant option
+grant
+  grant call web::q to cid with grant option
+as cid grant error Invalid { detail: "`call` on `web::q at 2 (n: Text) -> Set Text` with grant option from `cid` to `bob` would close a cycle of grant options" }
+  grant call web::q to bob with grant option
+
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+register web-1.1 pins 2 edition "2026-10"
+  import shop
+  query r (n: Text) -> Set Text = from c in customers where c.name == n select c.name
+
+grant
+  grant call web::q to bob with grant option
+as bob grant
+  grant call web::q to cid with grant option
+grant
+  grant call web-1.1 to cid with grant option
+as cid grant
+  grant call web-1.1 to bob with grant option

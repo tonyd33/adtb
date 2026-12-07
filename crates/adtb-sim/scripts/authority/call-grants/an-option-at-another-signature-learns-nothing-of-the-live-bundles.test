@@ -1,0 +1,36 @@
+# A role holding a family call option at another signature is denied a family grant as a role
+# holding nothing is, whatever the live bundles declare.
+use call-grants
+register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+grant
+  grant call web::q to ann with grant option
+
+run
+  retire bundle web-1.0
+
+as ann grant error Denied { detail: "role `ann` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+as cid grant error Denied { detail: "role `cid` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+
+register web-2.0 pins 2 edition "2026-10" use by-int
+
+as ann grant error Denied { detail: "role `ann` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+as cid grant error Denied { detail: "role `cid` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+as ann grant error Denied { detail: "role `ann` may not grant `call` on `web::q`" }
+  grant call web::q at 2 (n: Date) -> Set Text to bob
+as cid grant error Denied { detail: "role `cid` may not grant `call` on `web::q`" }
+  grant call web::q at 2 (n: Date) -> Set Text to bob
+
+register web-3.0 pins 2 edition "2026-10" use by-date
+
+as ann grant error Denied { detail: "role `ann` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+as cid grant error Denied { detail: "role `cid` may not grant `call` on `web::q`" }
+  grant call web::q to bob
+
+grant error Invalid { detail: "the live bundles of family web declare `q` with different signatures: web-2.0, web-3.0" }
+  grant call web::q to bob

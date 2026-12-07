@@ -1,0 +1,21 @@
+# A grant to an absent role is invalid, naming it, for a role that may give the grant, and denied
+# to a role that may not.
+use call-grants
+as ann register web-1.0 pins 2 edition "2026-10" use by-text-qr
+
+as ann grant error Invalid { detail: "the grantee `nobody` is not a role" }
+  grant call web-1.0 to nobody
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-1.0`" }
+  grant call web-1.0 to nobody
+as ann grant error Invalid { detail: "the grantee `nobody` is not a role" }
+  grant call web-1.0::q to nobody
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web-1.0::q`" }
+  grant call web-1.0::q to nobody
+as ann grant error Invalid { detail: "the grantee `nobody` is not a role" }
+  grant call web::q to nobody
+as bob grant error Denied { detail: "role `bob` may not grant `call` on `web::q`" }
+  grant call web::q to nobody
+grant error Invalid { detail: "the grantee `nobody` is not a role" }
+  grant monitor to nobody
+as bob grant error Denied { detail: "role `bob` lacks `monitor`" }
+  grant monitor to nobody

@@ -1,0 +1,10 @@
+# A role a grant operator of the log names is not dropped, even after the operator's revoke.
+use items
+
+migrate
+  module example
+  grant read items to web
+  module example
+  revoke read items from web
+
+drop role web error Denied { detail: "the role is required by the schema log" }
