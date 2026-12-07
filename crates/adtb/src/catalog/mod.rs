@@ -127,6 +127,7 @@ pub(crate) use validate::Denial;
 
 use admit::{Admitted, Indexing};
 use change::Data;
+pub(crate) use history::Retained;
 use history::{Kept, key_indexes};
 use ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
 use readers::{Judged, Pending, Readers};
@@ -218,16 +219,16 @@ impl From<btree::Error> for Error {
     }
 }
 
-impl From<crate::write::CounterError> for Error {
-    fn from(e: crate::write::CounterError) -> Error {
-        use crate::write::CounterError as C;
+impl From<crate::sequence::CounterError> for Error {
+    fn from(e: crate::sequence::CounterError) -> Error {
+        use crate::sequence::CounterError as C;
         match e {
             C::Page(e) => Error::Page(e),
             C::Index(e) => e.into(),
             C::Exhausted => Error::Refused(vec![
                 "a generated counter exhausted its integer range".to_owned(),
             ]),
-            C::Full(room) => Error::Refused(vec![crate::write::past_room(room)]),
+            C::Full(room) => Error::Refused(vec![crate::sequence::past_room(room)]),
         }
     }
 }

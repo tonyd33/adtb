@@ -5,9 +5,8 @@ use adtb_sys::os::{Backend, Faults, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
 use crate::storage::{Damage, HEADER_LEN, Options, PageError, PageKind, Pager, Shape};
-use crate::write::CounterError;
 
-use super::{BLOCK, Counter, Sequences};
+use super::{BLOCK, Counter, CounterError, Sequences};
 
 struct Fixture {
     rt: OsRuntime,

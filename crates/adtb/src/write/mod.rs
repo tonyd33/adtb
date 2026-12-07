@@ -26,7 +26,6 @@ mod reindex;
 mod restore;
 mod rot;
 mod schema;
-mod sequence;
 mod session;
 mod stream;
 mod vacuums;
@@ -63,7 +62,7 @@ use adtb_lang::types::RelId;
 use adtb_sys::lock::{Lock, Ranked};
 
 use crate::btree::build::{IndexLatch, IndexTrees};
-use crate::catalog::{IndexSpec, Structures};
+use crate::catalog::{IndexSpec, Retained, Structures};
 use crate::exec::{self, Budget, Scheduler, Val};
 use crate::key::CtorId;
 use crate::mvcc::{
@@ -73,6 +72,7 @@ use crate::plan::explain::Node;
 use crate::plan::{Catalog, HeapId, IndexId};
 use crate::ranks;
 use crate::runtime::{Instant, Runtime, ThreadId};
+use crate::sequence::{self, Sequences};
 #[cfg(any(test, feature = "testing"))]
 use crate::storage::Pid;
 use crate::storage::{Pager, Position};
@@ -92,7 +92,6 @@ pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::either;
 pub(crate) use input::Local;
 pub(crate) use items::Items;
-pub(crate) use past::Retained;
 pub(crate) use past::position;
 pub(crate) use quarantine::{By, Mapped, Mapping};
 pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
@@ -104,11 +103,6 @@ pub(crate) use violation::{Violated, Violator};
 pub(crate) use writing::{Writing, outside_writer};
 
 use schema::Rels;
-pub(crate) use sequence::Sequences;
-pub(crate) use sequence::{CounterError, counter_page, past_room};
-
-#[cfg(test)]
-pub(crate) use sequence::full_counter_page;
 
 /// The rows of each constructor relation, by relation and constructor.
 pub(crate) type Rows = BTreeMap<(RelId, u32), BTreeSet<Val>>;

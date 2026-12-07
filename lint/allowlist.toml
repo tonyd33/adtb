@@ -275,7 +275,6 @@
 "crates/adtb/src/write/mod.rs" = 2
 "crates/adtb/src/write/quarantine.rs" = 4
 "crates/adtb/src/write/rot.rs" = 1
-"crates/adtb/src/write/sequence.rs" = 1
 "crates/adtb/src/write/verify.rs" = 1
 "crates/adtb/src/write/violation.rs" = 3
 
@@ -394,6 +393,7 @@
 "crates/adtb/src/catalog/deploy.rs" = 3
 "crates/adtb/src/catalog/deployment.rs" = 7
 "crates/adtb/src/catalog/grants.rs" = 4
+"crates/adtb/src/catalog/history.rs" = 6
 "crates/adtb/src/catalog/kept.rs" = 4
 "crates/adtb/src/catalog/readers.rs" = 8
 "crates/adtb/src/catalog/root.rs" = 7
@@ -404,7 +404,6 @@
 "crates/adtb/src/write/delta/mod.rs" = 14
 "crates/adtb/src/write/eval.rs" = 6
 "crates/adtb/src/write/mod.rs" = 38
-"crates/adtb/src/write/past.rs" = 6
 "crates/adtb/src/write/reindex.rs" = 6
 "crates/adtb/src/write/schema.rs" = 32
 
@@ -647,10 +646,10 @@
 "crates/adtb/src/api/cause.rs" = 1
 "crates/adtb/src/api/mod.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 4
+"crates/adtb/src/sequence.rs" = 2
 "crates/adtb/src/testing/mod.rs" = 3
 "crates/adtb/src/write/error.rs" = 5
 "crates/adtb/src/write/reindex.rs" = 1
-"crates/adtb/src/write/sequence.rs" = 2
 
 [system_leaves]
 "crates/adtb/src/api/backup.rs" = 1

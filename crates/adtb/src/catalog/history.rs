@@ -15,7 +15,6 @@ use crate::mvcc::{Past, Scope, Transactions, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::storage::{Pager, Pid, Quarantine};
-use crate::write::Retained;
 
 use super::ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
 use super::indexed::Indexes;
@@ -24,6 +23,25 @@ use super::roots::RootsRow;
 use super::rot::Rot;
 use super::structures::{Listed, ctor_named, index_holder, qualified, relation_holder};
 use super::{Catalog, Error, Migrating, ROOTS};
+
+/// The structures a database keeps history in, and the schema version each heap and each
+/// migration's transaction belongs to.
+#[derive(Debug)]
+pub(crate) struct Retained {
+    pub record: Past,
+    /// The history heap of each heap.
+    pub heaps: BTreeMap<HeapId, StoredHeap>,
+    /// The history key index of each relation, by its key index.
+    pub indexes: BTreeMap<IndexId, Index>,
+    /// The transaction that applied each migration and the page and slots of the roots version
+    /// recording it, by the version it made.
+    pub migrations: BTreeMap<u64, (Xid, (Pid, Slots))>,
+    /// The version whose migration made each heap; the heaps of the engine's own declarations
+    /// are absent.
+    pub born: BTreeMap<HeapId, u64>,
+    /// The version the database is at.
+    pub version: u64,
+}
 
 /// The transaction of each migration and the roots version recording it, by the version it made,
 /// and the version whose migration named each heap by heap id.

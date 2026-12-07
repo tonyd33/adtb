@@ -11,8 +11,8 @@ use adtb_lang::types::RelId;
 use crate::key::Value;
 use crate::mvcc::{Hold, Scope, Transactions, Xid};
 use crate::runtime::Runtime;
+use crate::sequence::{CounterError, Sequences};
 use crate::storage::Pager;
-use crate::write::{CounterError, Sequences};
 
 use super::Rot;
 use super::codec::{

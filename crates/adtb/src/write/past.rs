@@ -1,20 +1,20 @@
-//! The reads of the past: the history a database keeps for its retention window, the stores that
-//! read at a safe snapshot marker, and the vacuum that moves versions into history.
+//! The reads of the past: the stores that read at a safe snapshot marker, and the vacuum that
+//! moves versions into history.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel, held_id};
 use adtb_lang::types::RelId;
 
-use crate::btree::Index;
-use crate::exec::{self, Histories, PastReads, Store, StoredHeap, Val};
+use crate::catalog::Retained;
+use crate::exec::{self, Histories, PastReads, Store, Val};
 use crate::heap::{Heap, Refused, Slots};
 use crate::history::History;
 use crate::key::{CtorId, Value};
-use crate::mvcc::{Marker, Past, PastError, Pinned, Transactions, Xid};
-use crate::plan::{self, HeapId, IndexId};
+use crate::mvcc::{Marker, PastError, Pinned, Transactions, Xid};
+use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
 use crate::storage::{Lsn, Pager, Pid, Position};
 use crate::vacuum;
@@ -22,25 +22,6 @@ use crate::vacuum;
 use super::reindex::VacuumHold;
 use super::schema::Rel;
 use super::{Broken, Database, EngineRow, Error};
-
-/// The structures a database keeps history in, and the schema version each heap and each
-/// migration's transaction belongs to.
-#[derive(Debug)]
-pub(crate) struct Retained {
-    pub record: Past,
-    /// The history heap of each heap.
-    pub heaps: BTreeMap<HeapId, StoredHeap>,
-    /// The history key index of each relation, by its key index.
-    pub indexes: BTreeMap<IndexId, Index>,
-    /// The transaction that applied each migration and the page and slots of the roots version
-    /// recording it, by the version it made.
-    pub migrations: BTreeMap<u64, (Xid, (Pid, Slots))>,
-    /// The version whose migration made each heap; the heaps of the engine's own declarations
-    /// are absent.
-    pub born: BTreeMap<HeapId, u64>,
-    /// The version the database is at.
-    pub version: u64,
-}
 
 /// The reads of the past of one statement, whose transaction reads commits up to `upto`.
 pub(super) struct Pasts<R: Runtime> {

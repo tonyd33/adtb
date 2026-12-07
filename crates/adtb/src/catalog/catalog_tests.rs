@@ -695,7 +695,7 @@ fn crashed_naming(seed: u64) -> (BTreeMap<String, Vec<u8>>, Pid, Pid) {
         let (catalog, _txns) = Catalog::create(rt, &pager).expect("the catalog");
         let naming = Catalog::naming_sequences(&pager, catalog.root()).expect("the naming begins");
         drop(naming);
-        let orphan = crate::write::full_counter_page(&pager, 0).expect("a page of counters");
+        let orphan = crate::sequence::full_counter_page(&pager, 0).expect("a page of counters");
         let constructors = rel(&catalog, "catalog", "constructors");
         let key = catalog.plan().relations()[&constructors].key_index;
         made = Some((
@@ -773,7 +773,7 @@ fn a_migration_over_a_kept_change_applies_and_frees_what_it_left() {
         let (mut catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
         let naming = Catalog::naming_sequences(&pager, catalog.root()).expect("the naming begins");
         drop(naming);
-        let orphan = crate::write::full_counter_page(&pager, 0).expect("a page of counters");
+        let orphan = crate::sequence::full_counter_page(&pager, 0).expect("a page of counters");
         let migrated = catalog.migrate(&pager, &txns, RUNNING).map(drop);
         let root = Root::read(&pager.read(catalog.root()).expect("the root"));
         let allocated = pager.allocated().expect("the bitmaps");

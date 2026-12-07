@@ -12,14 +12,7 @@ const FORMAT: u16 = 0x5351;
 
 /// Why a counter could not be drawn, advanced or stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub enum CounterError {
+pub(crate) enum CounterError {
     Page(PageError),
     /// The key index a new page's counter starts past fails to read, other than on a page.
     Index(btree::Error),
@@ -88,7 +81,7 @@ fn counters(page: &[u8]) -> Result<BTreeMap<u32, Counter>, Shape> {
 const BLOCK: i64 = 64;
 
 /// The id of the counter of `load` values.
-pub(super) const LOADS: u32 = u32::MAX;
+pub(crate) const LOADS: u32 = u32::MAX;
 
 /// A counter's next candidate and the exclusive end of its durable reservation.
 /// The maximum candidate marks exhaustion.

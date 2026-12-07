@@ -420,7 +420,7 @@ fn opening_an_empty_legacy_roles_table_preserves_a_full_counter_page() {
         let roles = Codec::<RoleRow>::new(catalog.schema());
         assert!(catalog.committed(&pager, &txns, &roles).unwrap().is_empty());
         let roles = roles.relation();
-        let sequences = crate::write::full_counter_page(&pager, roles.0).unwrap();
+        let sequences = crate::sequence::full_counter_page(&pager, roles.0).unwrap();
         let naming = Catalog::naming_sequences(&pager, catalog.root()).unwrap();
         Catalog::name_sequences(&pager, catalog.root(), sequences, Some(naming)).unwrap();
         let before = pager.read(sequences).unwrap()[HEADER_LEN..].to_vec();

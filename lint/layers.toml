@@ -18,6 +18,7 @@ adtb = [
   "exec",
   "storage",
   "verify",
+  "sequence",
   "catalog",
   "write",
   "api",
@@ -112,7 +113,7 @@ xtask = [
 ]
 
 [upward.adtb]
-"catalog to write" = 13
+"catalog to write" = 7
 
 [upward.adtb-exec]
 "batch to exec" = 1

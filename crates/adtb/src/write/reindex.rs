@@ -30,9 +30,9 @@ use crate::steps::{Reindex, Step};
 use crate::storage::{self, Damage, Lsn, Pid, Quarantine};
 use crate::vacuum::{Busy, Holder, Vacuuming};
 
-use super::past::Retained;
 use super::schema::{Indexed, Rel};
 use super::{Bounds, Broken, Database, Error, Mapping, Rerun, Stop, Txn};
+use crate::catalog::Retained;
 
 /// One index to rebuild, how, and who follows it.
 pub(crate) struct Rebuild<'a> {

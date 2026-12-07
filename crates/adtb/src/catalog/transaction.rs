@@ -310,7 +310,7 @@ impl Catalog {
     /// nothing.
     pub(super) fn counter_page<R: Runtime>(&self, pager: &Pager<R>) -> Result<Pid, Error> {
         let ids = &self.schema().ids();
-        let pid = crate::write::counter_page(pager, self.schema(), |r| {
+        let pid = crate::sequence::counter_page(pager, self.schema(), |r| {
             ids.key_id(r).map(|k| &self.indexes[&k].1)
         })?;
         Ok(pid)

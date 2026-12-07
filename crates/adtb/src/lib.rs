@@ -6,6 +6,7 @@ mod catalog;
 mod exec;
 #[cfg(test)]
 mod history_tests;
+mod sequence;
 #[cfg(test)]
 mod sharing_tests;
 #[cfg(test)]

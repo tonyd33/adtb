@@ -4,6 +4,7 @@ use adtb_lang::types::RelId;
 
 use crate::exec::{self, Val};
 use crate::mvcc::{Conflict, Gate, Xid};
+use crate::sequence;
 use crate::storage::{MarkFailure, PageError, Quarantine};
 use crate::vacuum;
 
@@ -235,16 +236,14 @@ impl From<crate::catalog::Error> for Error {
     }
 }
 
-impl From<super::CounterError> for Error {
-    fn from(e: super::CounterError) -> Error {
-        use super::CounterError as C;
+impl From<sequence::CounterError> for Error {
+    fn from(e: sequence::CounterError) -> Error {
+        use sequence::CounterError as C;
         match e {
             C::Page(p) => p.into(),
             C::Index(e) => e.into(),
             C::Exhausted => Error::SequenceExhausted,
-            C::Full(room) => {
-                Error::Exec(exec::Error::Unsupported(super::sequence::past_room(room)))
-            }
+            C::Full(room) => Error::Exec(exec::Error::Unsupported(sequence::past_room(room))),
         }
     }
 }
