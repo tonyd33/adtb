@@ -25,7 +25,7 @@
 "crates/adtb/src/storage/dump_tests.rs" = 10702
 
 [prod]
-"crates/adtb" = 234696
+"crates/adtb" = 234670
 "crates/adtb-codegen" = 4753
 "crates/adtb-exec" = 102332
 "crates/adtb-file" = 5955
@@ -39,7 +39,7 @@
 "xtask" = 27953
 
 [test]
-"crates/adtb" = 196734
+"crates/adtb" = 196725
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 46219
