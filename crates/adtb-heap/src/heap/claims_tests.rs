@@ -219,11 +219,9 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
         ("out_of_line", |h, p, _| {
             h.out_of_line(p).map(drop).map_err(Error::from)
         }),
-        ("update", |h, p, t| {
-            h.update(p, t, Xid(3), &[Value::I64(3)], &[0]).map(drop)
-        }),
-        ("insert", |h, p, _| {
-            h.insert(p, Xid(3), &[Value::I64(3)]).map(drop)
+        ("take_back", |h, p, t| h.take_back(p, Undo::Kill(t, Xid(1)))),
+        ("refuse_absent", |h, p, t| {
+            h.refuse_absent(p, t).map_or(Ok(()), |e| Err(e.into()))
         }),
     ];
     for byte in [0u16, 2] {

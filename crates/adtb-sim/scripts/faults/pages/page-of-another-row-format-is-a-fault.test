@@ -1,0 +1,14 @@
+# A heap page whose format byte names another row format is refused as damage when verify reads
+# its rows, and a store page so is a fault of the store's structure.
+use pages
+
+scribble heap app::notes Note
+  format 2
+
+scribble large app::notes Note
+  format 0
+
+probe holding verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "heap app::notes Note is out of shape: its format byte names no format" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "large app::notes Note of the large-value store: names row format 0" }

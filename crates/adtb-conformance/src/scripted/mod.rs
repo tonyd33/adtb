@@ -140,7 +140,7 @@
 //!   differs, and the flip is not done.
 //! - `scribble PAGE`: the page edited as the body's one line states, as one logged change that
 //!   keeps its checksum valid: `kind KIND`, its header relabelled to page kind KIND, by name as
-//!   `HeapFixed`; `entry N names PAGE`, entry N of a directory page naming that page, its count
+//!   `HeapFixed`; `format N`, its format byte set to N; `entry N names PAGE`, entry N of a directory page naming that page, its count
 //!   raised to hold it; `no map`, a directory root naming no visibility map; `slot N broken`, slot
 //!   N of a slotted page in a state no slot holds; `slot N deleter unreserved`, the version in slot
 //!   N deleted by the first transaction id past the commit log's reservation; `slot N inserter

@@ -842,7 +842,7 @@ impl Space {
 
     fn at(&self, page: &impl Owned, position: u32) -> bool {
         self.claimed(page, position)
-            .is_some_and(|k| k.framed().is_some())
+            .is_some_and(|k| k.framed().is_ok())
     }
 
     /// Returns `page` when its header names a heap kind, the space's owner and `position`.
@@ -871,17 +871,17 @@ impl Space {
         let page = pager.read(pid)?;
         let (held, claimed) = (
             self.at(&page, position),
-            self.claimed(&page, position).is_some(),
+            self.claimed(&page, position).and_then(|k| k.framed().err()),
         );
         let (misfit, bytes) = (self.misfit(&page), page.to_vec());
         drop(page);
         Ok(match (held, seen.validate(), claimed) {
             (true, _, _) => Named::Held,
             (false, false, _) => Named::Changed,
-            (false, true, true) => {
-                Named::Blamed(Blame::of(Rank::Heap(pid), None, Shape::Frame, bytes))
+            (false, true, Some(shape)) => {
+                Named::Blamed(Blame::of(Rank::Heap(pid), None, shape, bytes))
             }
-            (false, true, false) => {
+            (false, true, None) => {
                 let parent = Some(self.rank(leaf, 0));
                 Named::Blamed(Blame::of(Rank::Heap(pid), parent, misfit, bytes))
             }

@@ -677,11 +677,11 @@ fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_i
 }
 
 #[test]
-fn a_position_reference_built_outside_type_def_by_path_value_macro_argument_rename_or_alias_is_a_site()
+fn a_position_reference_built_outside_type_def_by_path_value_macro_argument_self_rename_or_alias_is_a_site()
  {
     assert_eq!(
         sites_of("refs-new.tql", "refs_new", "refsnew.rs.txt"),
-        lines_of("refsnew.rs.txt", &[1, 2, 4, 5, 6, 7, 8, 22])
+        lines_of("refsnew.rs.txt", &[1, 2, 4, 5, 6, 7, 8, 22, 27, 32, 50])
     );
 }
 

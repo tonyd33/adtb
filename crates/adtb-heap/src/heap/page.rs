@@ -1,7 +1,9 @@
 use std::ops::{Deref, DerefMut, Range};
 
 use crate::runtime::Runtime;
-use crate::storage::{self, HEADER_LEN, PageExclusive, PageKind, PageShared, Pid, Reservation};
+use crate::storage::{
+    self, HEADER_LEN, PageExclusive, PageKind, PageShared, Pid, Reservation, Shape,
+};
 
 use super::version::Flags;
 use super::{fixed, slotted};
@@ -198,25 +200,36 @@ impl<'g> Kinded<'g> {
         position(self.bytes)
     }
 
-    /// Returns what is wrong with the slots of the page.
+    /// Returns what is wrong with the page: its format byte, or else its slots.
     pub(super) fn check(self) -> Vec<String> {
+        let format = storage::format(self.bytes);
+        if format != FORMAT {
+            return vec![format!("names row format {format}")];
+        }
         match arrangement(self.bytes) {
             Arrangement::Fixed { .. } => fixed::check(self.bytes),
             Arrangement::Slotted => slotted::check(self.bytes),
         }
     }
 
-    /// Returns the page as a heap page when its slot table fits the page.
-    pub(super) fn framed(self) -> Option<HeapPage<'g>> {
-        framed(self.bytes).then_some(HeapPage {
-            bytes: self.bytes,
-            owner: self.owner,
-        })
+    /// Returns the page as a heap page, or how it is out of shape: its format byte names another
+    /// row format, or its slot table does not fit the page.
+    pub(super) fn framed(self) -> Result<HeapPage<'g>, Shape> {
+        if storage::format(self.bytes) != FORMAT {
+            return Err(Shape::Format);
+        }
+        framed(self.bytes)
+            .then_some(HeapPage {
+                bytes: self.bytes,
+                owner: self.owner,
+            })
+            .ok_or(Shape::Frame)
     }
 }
 
-/// A heap page of either arrangement whose slot table fits the page: each version or chunk it
-/// names lies in the page and is at least a version header long.
+/// A heap page of either arrangement in the row format of heap pages whose slot table fits the
+/// page: each version or chunk it names lies in the page and is at least a version header long.
+/// [`Kinded::framed`] alone makes one from a page's bytes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct HeapPage<'g> {
     bytes: &'g [u8],
@@ -234,7 +247,7 @@ impl Deref for HeapPage<'_> {
 impl<'g> HeapPage<'g> {
     /// Returns `page` as a heap page of any owner.
     pub(super) fn any(page: &'g impl Owned) -> Option<HeapPage<'g>> {
-        Kinded::of(page)?.framed()
+        Kinded::of(page)?.framed().ok()
     }
 
     pub(super) fn owner(self) -> u32 {

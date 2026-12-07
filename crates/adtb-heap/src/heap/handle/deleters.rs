@@ -65,7 +65,8 @@ impl Heap {
             Undo::Restore(_, xid) => h.writers.deleted_by(xid),
         });
         let Some(header) = header else {
-            return Err(write.stage().refuse(pid, Shape::Frame).into());
+            let shape = self.fault(&copy).unwrap_or(Shape::Frame);
+            return Err(write.stage().refuse(pid, shape).into());
         };
         let target = WriteTarget::checked(tid, header);
         let stage = write.stage();
@@ -82,11 +83,14 @@ impl Heap {
         Ok(())
     }
 
-    /// Refuse the page of `tid` as out of frame when, under its exclusive latch, it holds no
-    /// version of this heap at `tid`. Returns `None` when it holds one: the caller reads it again.
+    /// Refuse the page of `tid` when, under its exclusive latch, it holds no version of this heap
+    /// at `tid`: as out of the shape [`Heap::fault`] finds, or else out of frame. Returns `None`
+    /// when it holds one: the caller reads it again.
     pub fn refuse_absent<R: Runtime>(&self, pager: &Pager<R>, tid: Tid) -> Option<PageError> {
-        let judge =
-            |p: &PageExclusive<'_, R>| self.header_at(p, tid).is_none().then_some(Shape::Frame);
+        let judge = |p: &PageExclusive<'_, R>| {
+            let absent = self.header_at(p, tid).is_none();
+            absent.then(|| self.fault(p).unwrap_or(Shape::Frame))
+        };
         pager.refuse_if(Pid(tid.page()), judge)
     }
 

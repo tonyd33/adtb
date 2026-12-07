@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::heap::Tested;
+use crate::storage;
 
 /// One position of a heap's directory, as a test prints it.
 #[derive(Clone, Debug, PartialEq, Eq)]

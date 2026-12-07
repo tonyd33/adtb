@@ -1,0 +1,13 @@
+# An insert finding room on a heap page whose format byte names another row format refuses the
+# page as out of format, and the relation is quarantined.
+use pages
+
+scribble heap app::notes Note
+  format 2
+
+fatal Quarantined { what: "app::notes.Note" }
+  insert notes { id: 3, tag: 3, text: "c" }
+
+probe damage
+----
+heap app::notes Note: Shape(Format)

@@ -1,0 +1,13 @@
+# The key check of an insert meeting a heap page whose format byte names another row format
+# refuses the page as out of format rather than deciding from it, and the relation is quarantined.
+use pages
+
+scribble heap app::notes Note
+  format 2
+
+fatal Quarantined { what: "app::notes.Note" }
+  insert notes { id: 1, tag: 1, text: "b" }
+
+probe damage
+----
+heap app::notes Note: Shape(Format)

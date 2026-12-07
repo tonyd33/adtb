@@ -22,3 +22,31 @@ impl Other {
         CtorRef::new(self.def, 0)
     }
 }
+impl CtorRef {
+    fn at(def: TypeId, c: u32) -> CtorRef {
+        Self::new(def, c)
+    }
+}
+impl FieldRef {
+    fn all(def: TypeId) -> Vec<FieldRef> {
+        vec![Self::new(def, FieldPart::Header, 0)]
+    }
+}
+impl CtorRef {
+    pub(crate) fn new(def: TypeId, ctor: u32) -> CtorRef {
+        Self { def, ctor }
+    }
+    fn first(def: TypeId) -> CtorRef {
+        Self::new(def, 0)
+    }
+}
+impl Other {
+    fn other() -> Other {
+        Self::new()
+    }
+}
+impl crate::refs::CtorRef {
+    fn second(def: TypeId) -> CtorRef {
+        Self::new(def, 1)
+    }
+}

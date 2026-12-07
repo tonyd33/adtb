@@ -26,37 +26,26 @@ impl Heap {
         pid: Pid,
         mut f: impl FnMut(Version, Vec<Tid>),
     ) -> Result<(), PageError> {
-        let mut found = Vec::new();
-        loop {
-            let guard = pager.read_formatted(pid)?;
-            let Some(page) = self.page(&guard) else {
-                return Ok(());
+        let found = self.viewed(pager, Pager::read_formatted, pid, |page| {
+            let Some(page) = page else {
+                return Ok(Ok(Vec::new()));
             };
-            if !Heap::in_format(page) {
-                self.refuse_format(pager, pid, guard)?;
-                continue;
-            }
             let mut roots: BTreeMap<usize, Vec<Tid>> = BTreeMap::new();
             for (root, members) in chain::roots(page, |s| chain::link(page, pid.0, s)) {
                 for member in members {
                     roots.entry(member).or_default().push(tid(pid, root));
                 }
             }
-            let versions = match self.versions_on(pager, pid, page)? {
-                Ok(versions) => versions,
-                Err(bad) => {
-                    self.refuse_bad(pager, pid, guard, bad)?;
-                    continue;
-                }
-            };
-            for v in versions {
-                let rooted = roots.remove(&usize::from(v.tid.slot()));
-                let root = rooted.unwrap_or_else(|| vec![v.tid]);
-                found.push((v, root));
-            }
-            break;
-        }
-        for (v, roots) in found {
+            let versions = self.versions_on(pager, pid, page)?;
+            Ok(versions.map(|versions| {
+                let root = |v: Version| {
+                    let rooted = roots.remove(&usize::from(v.tid.slot()));
+                    (rooted.unwrap_or_else(|| vec![v.tid]), v)
+                };
+                versions.into_iter().map(root).collect::<Vec<_>>()
+            }))
+        })?;
+        for (roots, v) in found {
             f(v, roots);
         }
         Ok(())
@@ -71,35 +60,26 @@ impl Heap {
         at: Tid,
     ) -> Result<Option<Vec<Vec<Value>>>, PageError> {
         let pid = Pid(at.page());
-        'read: loop {
-            let guard = pager.read(pid)?;
-            let Some(page) = self.page(&guard) else {
-                return Ok(None);
+        self.viewed(pager, Pager::read, pid, |page| {
+            let Some(page) = page else {
+                return Ok(Ok(None));
             };
-            if !Heap::in_format(page) {
-                self.refuse_format(pager, pid, guard)?;
-                continue;
-            }
             let link = |s| chain::link(page, pid.0, s);
             let Some(members) = chain::from(page, usize::from(at.slot()), link) else {
-                return Ok(None);
+                return Ok(Ok(None));
             };
             let mut rows = Vec::new();
             for slot in members {
                 let Slot::Normal { at: bytes, .. } = page.get(slot) else {
                     break;
                 };
-                let (row, _) = match self.decode(pager, &page[bytes])? {
-                    Ok(decoded) => decoded,
-                    Err(bad) => {
-                        self.refuse_bad(pager, pid, guard, bad)?;
-                        continue 'read;
-                    }
-                };
-                rows.push(row);
+                match self.decode(pager, &page[bytes])? {
+                    Ok((row, _)) => rows.push(row),
+                    Err(bad) => return Ok(Err(bad)),
+                }
             }
-            return Ok(Some(rows));
-        }
+            Ok(Ok(Some(rows)))
+        })
     }
 
     /// Returns what is wrong with the links of `pid`, as one latched read of the page shows. A
@@ -109,10 +89,11 @@ impl Heap {
         pager: &Pager<R>,
         pid: Pid,
     ) -> Result<Vec<String>, PageError> {
-        let guard = pager.read(pid)?;
-        Ok(self
-            .page(&guard)
-            .map_or_else(Vec::new, |page| chain::link_faults(page, pid.0)))
+        self.viewed(pager, Pager::read, pid, |page| {
+            Ok(Ok(page.map_or_else(Vec::new, |page| {
+                chain::link_faults(page, pid.0)
+            })))
+        })
     }
 
     /// Mark the version at `at` hot-updated with successor `next`. Plants a fault for a test of

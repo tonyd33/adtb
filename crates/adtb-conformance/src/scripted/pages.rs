@@ -24,7 +24,7 @@ const FLAGS: [(Flags, &str); 5] = [
 ];
 
 /// Make the edit `body` states to page `pid`, which `page` names: on a heap, directory or store
-/// page `kind KIND`, `entry N names PAGE`, `no map`, or `slot N` followed by `broken`,
+/// page `kind KIND`, `format N`, `entry N names PAGE`, `no map`, or `slot N` followed by `broken`,
 /// `deleter unreserved`, `inserter unreserved`, `writer unreserved` or `count C`; on an index `entry N again at slot S`, entry N of the
 /// index added again naming slot S of its page, or `leftmost leaf ends its level`. Names in `names` the page the edit names besides
 /// and the transaction id it writes.
@@ -59,6 +59,7 @@ pub(super) fn scribble(
             return Ok(());
         }
         ["kind", kind] => Edit::Kind(kind_named(kind).ok_or_else(bad)?),
+        ["format", format] => Edit::Format(format.parse().map_err(|_| bad())?),
         ["no", "map"] => Edit::NoMap,
         ["entry", at, "names", ..] => {
             let other = text.splitn(4, ' ').nth(3).ok_or_else(bad)?;

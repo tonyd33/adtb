@@ -214,7 +214,7 @@ fn chunk_fault(page: &impl Owned, owner: u32, slot: usize) -> Option<Shape> {
     }
     tuple_at(page, owner, slot)
         .is_none()
-        .then_some(Shape::Frame)
+        .then(|| kinded.framed().err().unwrap_or(Shape::Frame))
 }
 
 /// Change the chunk at `tid` on `page`, a page of store `owner`, by `f`, unless `f` refuses it.

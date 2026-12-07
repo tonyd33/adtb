@@ -1,14 +1,35 @@
 -- refs_new: a constructor or field reference built from a position, `CtorRef::new` or
 -- `FieldRef::new`, outside a method of `impl TypeDef`, named by a path with or without a qualified
--- `<..>` type, called or passed as a value, or written in a macro's arguments; and a `use .. as`
--- rename or a `type` alias of either, under which a call is not seen. A macro holding several
--- counts once. Not seen: a call through a function of another name that wraps one, and an
+-- `<..>` type, called or passed as a value, or written in a macro's arguments; `Self::new` so
+-- named inside an `impl CtorRef` or `impl FieldRef` block other than the one defining `new`; and a
+-- `use .. as` rename or a `type` alias of either, under which a call is not seen. A macro holding
+-- several counts once. Not seen: a call through a function of another name that wraps one, and an
 -- `impl TypeDef` block of another file.
 
 ctor = r"(^|::|<)(CtorRef|FieldRef)>?::new$";
 
 -- Returns whether `n` sits in an `impl TypeDef` block.
 in_type_def n = has (ancestors | keep (is_kind :impl_item) | #type | keep (\t -> text t == "TypeDef")) n;
+
+-- Returns whether `i`, an impl block, defines a function `new`.
+defines_new i = has (#body | children_of_kind :function_item | #name | keep (\n -> text n == "new")) i;
+
+-- Returns whether `n` sits in an `impl CtorRef` or `impl FieldRef` block that does not define `new`.
+in_ref_impl n = has (ancestors | keep (is_kind :impl_item) | keep (\i -> has (#type | keep (\t -> text t ~ r"(^|::)(CtorRef|FieldRef)$")) i) | keep (\i -> not (defines_new i))) n;
+
+selfs = do {
+  p <- descendants_of_kind :scoped_identifier;
+  guard $ text p ~ r"(^|<)Self>?::new$";
+  guard $ in_ref_impl p;
+  return p;
+};
+
+self_macros = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ text m ~ r"\bSelf\s*>?\s*::\s*new\b";
+  guard $ in_ref_impl m;
+  return m;
+};
 
 paths = do {
   p <- descendants_of_kind :scoped_identifier;
@@ -37,4 +58,4 @@ aliases = do {
   return t;
 };
 
-main = paths `alt` macro_args `alt` renames `alt` aliases | arr range;
+main = paths `alt` macro_args `alt` selfs `alt` self_macros `alt` renames `alt` aliases | arr range;

@@ -1,0 +1,13 @@
+# A delete meeting a heap page whose format byte names another row format refuses the page as out
+# of format, and the relation is quarantined.
+use pages
+
+scribble heap app::notes Note
+  format 2
+
+fatal Quarantined { what: "app::notes.Note" }
+  delete n in notes
+
+probe damage
+----
+heap app::notes Note: Shape(Format)

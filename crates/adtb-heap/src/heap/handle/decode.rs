@@ -54,25 +54,27 @@ impl Heap {
         }
     }
 
-    /// Returns whether `page` is a page of a heap kind this heap owns whose slot table does not
-    /// fit it.
-    pub(super) fn unframed(&self, page: &impl Owned) -> bool {
-        Kinded::of(page).is_some_and(|k| k.owner() == self.id && k.framed().is_none())
+    /// Returns how `page` is out of shape when it is a page of a heap kind this heap owns that
+    /// [`Heap::page`] makes no heap page of.
+    pub(in crate::heap) fn fault(&self, page: &impl Owned) -> Option<Shape> {
+        Kinded::of(page)
+            .filter(|k| k.owner() == self.id)?
+            .framed()
+            .err()
     }
 
-    /// Release `held`, then refuse page `pid` as out of frame when, under its exclusive latch,
-    /// [`Heap::unframed`] holds of it. Returns `Ok` when it no longer does: the caller reads it
-    /// again.
+    /// Release `held`, then refuse page `pid` as out of the shape [`Heap::fault`] finds under its
+    /// exclusive latch. Returns `Ok` when it finds none: the caller reads the page again.
     ///
     /// Precondition: `held` is every latch the caller holds on `pid`.
-    pub(super) fn refuse_unframed<R: Runtime>(
+    pub(in crate::heap) fn refuse_fault<R: Runtime>(
         &self,
         pager: &Pager<R>,
         pid: Pid,
         held: impl Sized,
     ) -> Result<(), PageError> {
         drop(held);
-        let judge = |p: &PageExclusive<'_, R>| self.unframed(p).then_some(Shape::Frame);
+        let judge = |p: &PageExclusive<'_, R>| self.fault(p);
         pager.refuse_if(pid, judge).map_or(Ok(()), Err)
     }
 
@@ -89,7 +91,7 @@ impl Heap {
     ) -> Result<(), PageError> {
         drop(held);
         let judge = |p: &PageExclusive<'_, R>| {
-            let page = self.page(p).filter(|&p| Heap::in_format(p))?;
+            let page = self.page(p).ok().flatten()?;
             (0..page.slot_count()).find_map(|slot| {
                 let Slot::Normal { at, .. } = page.get(slot) else {
                     return None;
@@ -112,7 +114,7 @@ impl Heap {
         version: &[u8],
     ) -> Result<(), PageError> {
         let judge = |p: &PageExclusive<'_, R>| {
-            let page = self.page(p)?;
+            let page = self.page(p).ok().flatten()?;
             (0..page.slot_count())
                 .any(|slot| matches!(page.get(slot), Slot::Normal { at, .. } if page[at.clone()] == *version))
                 .then_some(Shape::Row(Undecoded::Pointer))
@@ -182,10 +184,13 @@ impl Heap {
     pub fn release_page<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> bool {
         let held = match pager.read(pid) {
             Ok(guard) => match self.page(&guard) {
-                None => return true,
-                Some(page) => (page.check().is_empty() && Heap::in_format(page))
+                Ok(None) => return true,
+                Ok(Some(page)) => page
+                    .check()
+                    .is_empty()
                     .then(|| self.held_on(page).ok())
                     .flatten(),
+                Err(OutOfFormat) => None,
             },
             Err(_) => None,
         };
@@ -247,19 +252,11 @@ impl Heap {
     /// Refuse what [`Heap::refuse_bad`] blames when a version on page `pid` holds a row that does
     /// not decode. A page that is not a page of this heap with sound slots is skipped.
     pub fn check_rows<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), PageError> {
-        loop {
-            let guard = pager.read(pid)?;
-            let Some(page) = self.page(&guard).filter(|p| p.check().is_empty()) else {
-                return Ok(());
-            };
-            if !Heap::in_format(page) {
-                self.refuse_format(pager, pid, guard)?;
-                continue;
+        self.viewed(pager, Pager::read, pid, |page| {
+            match page.filter(|p| p.check().is_empty()) {
+                Some(page) => Ok(self.versions_on(pager, pid, page)?.map(drop)),
+                None => Ok(Ok(())),
             }
-            match self.versions_on(pager, pid, page)? {
-                Ok(_) => return Ok(()),
-                Err(bad) => self.refuse_bad(pager, pid, guard, bad)?,
-            }
-        }
+        })
     }
 }

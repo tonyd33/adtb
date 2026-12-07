@@ -1,0 +1,13 @@
+# An update meeting a heap page whose format byte names another row format refuses the page as out
+# of format, and the relation is quarantined.
+use pages
+
+scribble heap app::notes Note
+  format 2
+
+fatal Quarantined { what: "app::notes.Note" }
+  update n in notes where n.id == 1 set { n with text: "b" }
+
+probe damage
+----
+heap app::notes Note: Shape(Format)

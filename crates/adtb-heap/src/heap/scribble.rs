@@ -14,6 +14,8 @@ use super::{dir, large, slotted};
 pub enum Edit {
     /// Relabel the page as of `kind`.
     Kind(PageKind),
+    /// Set the page's format byte to `format`.
+    Format(u16),
     /// Make entry `at` of a directory page name `names`, raising the page's count to hold it.
     Entry { at: usize, names: Pid },
     /// Make a directory root name no visibility map.
@@ -59,6 +61,7 @@ fn edited(copy: &mut PageCopy, edit: Edit) -> bool {
             );
             copy[FIRST_EDITABLE..HEADER_LEN].copy_from_slice(&header);
         }
+        Edit::Format(format) => copy[FIRST_EDITABLE..][..2].copy_from_slice(&format.to_le_bytes()),
         Edit::Entry { at, names } => dir::plant_entry(copy, at, names),
         Edit::NoMap => dir::plant_no_map(copy),
         Edit::Broken(slot) => {

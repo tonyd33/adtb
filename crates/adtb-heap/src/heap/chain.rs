@@ -5,7 +5,7 @@ use crate::key::{Tid, Value};
 use crate::runtime::Runtime;
 use crate::storage::{PageError, Pager, Pid};
 
-use super::handle::{Heap, HeapNo, Link, tid};
+use super::handle::{Heap, HeapNo, Link, Viewed, tid};
 use super::page::{HeapPage, Owned, Slot};
 use super::version::{Flags, Header};
 
@@ -125,17 +125,17 @@ fn follows(
     placed && p.header.writers.precedes(&link.header.writers)
 }
 
-/// Returns the heap of `sum` holding `page`, with the page.
+/// Returns the heap of `sum` that `page` names as its owner, with the page as [`Heap::page`]
+/// returns it.
 fn holder<'s, 'g>(
     sum: &'s [impl Borrow<Heap>],
     page: &'g impl Owned,
-) -> Option<(&'s Heap, HeapPage<'g>)> {
-    let page = HeapPage::any(page)?;
+) -> Option<(&'s Heap, Viewed<'g>)> {
     let heap = sum
         .iter()
         .map(Borrow::borrow)
         .find(|h| h.id().0 == page.owner())?;
-    Some((heap, page))
+    Some((heap, heap.page(page)))
 }
 
 /// Returns the version at `at` on `page`, page `at.page()` held by `heap`, as a link, following a
@@ -168,7 +168,7 @@ pub fn successor<R: Runtime>(
         return Ok(None);
     };
     let guard = pager.read(Pid(next.page()))?;
-    let Some((heap, page)) = holder(sum, &guard) else {
+    let Some((heap, Ok(Some(page)))) = holder(sum, &guard) else {
         return Ok(None);
     };
     if !page.check().is_empty() {
@@ -204,10 +204,13 @@ fn stretch<R: Runtime>(
         let Some((holder, page)) = holder(sum, &guard) else {
             return Ok((found, None));
         };
-        if !Heap::in_format(page) {
-            holder.refuse_format(pager, Pid(pid), guard)?;
+        let Ok(page) = page else {
+            holder.refuse_fault(pager, Pid(pid), guard)?;
             continue;
-        }
+        };
+        let Some(page) = page else {
+            return Ok((found, None));
+        };
         loop {
             let Some((link, range)) = link_at(page, holder.id(), at) else {
                 return Ok((found, None));
@@ -280,15 +283,16 @@ impl Heap {
     /// written by the deleter of the one before it. A page no longer of the heap has none.
     pub fn hot_run<R: Runtime>(&self, pager: &Pager<R>, at: Tid) -> Result<Vec<Link>, PageError> {
         let pid = Pid(at.page());
-        let guard = pager.read_formatted(pid)?;
-        let Some(page) = self.page(&guard) else {
-            return Ok(Vec::new());
-        };
-        let members = from(page, usize::from(at.slot()), |s| link(page, pid.0, s));
-        Ok(members
-            .into_iter()
-            .flatten()
-            .filter_map(|slot| link_at(page, self.id(), tid(pid, slot)).map(|(link, _)| link))
-            .collect())
+        self.viewed(pager, Pager::read_formatted, pid, |page| {
+            let Some(page) = page else {
+                return Ok(Ok(Vec::new()));
+            };
+            let members = from(page, usize::from(at.slot()), |s| link(page, pid.0, s));
+            Ok(Ok(members
+                .into_iter()
+                .flatten()
+                .filter_map(|slot| link_at(page, self.id(), tid(pid, slot)).map(|(link, _)| link))
+                .collect()))
+        })
     }
 }

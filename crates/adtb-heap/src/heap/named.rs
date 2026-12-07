@@ -33,11 +33,11 @@ pub fn vacant<R: Runtime>(
     pager: &Pager<R>,
     (heap, tid): (&Heap, Tid),
 ) -> Result<Option<bool>, PageError> {
-    let guard = pager.read_formatted(Pid(tid.page()))?;
-    let Some(page) = heap.page(&guard) else {
-        return Ok(Some(true));
-    };
-    Ok((page.get(usize::from(tid.slot())) == Slot::Unused).then_some(false))
+    heap.viewed(pager, Pager::read_formatted, Pid(tid.page()), |page| {
+        Ok(Ok(page.map_or(Some(true), |p| {
+            (p.get(usize::from(tid.slot())) == Slot::Unused).then_some(false)
+        })))
+    })
 }
 
 /// Refuse a read through an entry of the index with owner `index`, naming TID `tid` of heap
