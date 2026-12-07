@@ -9,8 +9,8 @@ use adtb_lang::textual::{key_field_ty, key_names};
 use adtb_lang::translate::Map;
 use adtb_lang::types::Ty;
 
-use crate::catalog::layout::repr;
 use crate::exec::Val;
+use crate::plan::repr;
 
 /// A pinned version and the current one, with the map between them.
 pub(super) struct Versions<'a> {

@@ -9,8 +9,9 @@ use crate::batch::ipc::{
 };
 use crate::exec::{Val, conv, from_stored, from_stored_row, to_stored};
 use crate::key::Value;
+use crate::plan::repr;
 
-use super::layout::{ctors, field_type, is_record, key_value_ty, repr, row, scalar};
+use super::layout::{ctors, field_type, is_record, key_value_ty, row, scalar};
 
 /// Returns the columns of a row of constructor `ctor` of relation `rel`.
 #[cfg_attr(

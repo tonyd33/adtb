@@ -247,7 +247,7 @@ fn ctor_member(id: Option<CatCtorId>) -> Vec<(String, String)> {
 /// Returns the catalog id and the name of constructor `c` of a value of type `ty`, no id for
 /// a constructor the catalog does not hold. Fail when `ty` has no constructor `c`.
 pub fn ctor_of(schema: &Schema, ty: &Ty, c: u32) -> Result<(Option<CatCtorId>, String), Unnamed> {
-    let named = match crate::exec::types::repr(schema, ty) {
+    let named = match super::repr(schema, ty) {
         Ty::Data { def, .. } => schema.ty(def).ctors().get(c as usize).map(|k| {
             let id = schema
                 .ty(def)

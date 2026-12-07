@@ -9,6 +9,7 @@ use crate::heap::{self, FieldType};
 use crate::key::{
     self, AnonRecordType, AnonSumType, CtorId, KeyType, OrderKey, Scalar, SumType, stored,
 };
+use crate::plan::repr;
 
 /// One step of a field path through a row: a field by its position, or the constructor by its
 /// position that the value the steps before it reach must hold.
@@ -16,19 +17,6 @@ use crate::key::{
 pub enum Step {
     Field(usize),
     Ctor(u32),
-}
-
-/// Returns `ty` with every newtype replaced by its representation, down to a base, a sum or
-/// another type that is no newtype.
-pub fn repr(schema: &Schema, ty: &Ty) -> Ty {
-    let mut t = ty.clone();
-    while let Ty::Data { def, args, .. } = &t {
-        match &schema.ty(*def).kind {
-            TypeDefKind::Newtype { base, .. } => t = base.subst(args),
-            TypeDefKind::Sum { .. } => break,
-        }
-    }
-    t
 }
 
 /// The order key of each constructor of a declared sum, by the constructor's catalog id.

@@ -17,7 +17,7 @@ use crate::btree::Index;
 use crate::exec::{self, conv, from_stored_row, saturated};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
-use crate::plan::HeapId;
+use crate::plan::{HeapId, repr};
 use crate::runtime::Runtime;
 use crate::storage::Pager;
 use crate::write::Unadmitted;
@@ -931,7 +931,7 @@ fn holds_ctor(schema: &Schema, t: &Ty, v: &Value, id: CtorId) -> bool {
             .zip(vs)
             .any(|((_, t), v)| holds_ctor(schema, t, v, id))
     };
-    match (layout::repr(schema, t), v) {
+    match (repr(schema, t), v) {
         (Ty::Tag(_), _) => false,
         (Ty::Key { rel, .. }, v) => holds_ctor(schema, &layout::key_value_ty(schema, rel), v, id),
         (Ty::Record(fs), Value::Record(vs)) => within(&fs, vs),

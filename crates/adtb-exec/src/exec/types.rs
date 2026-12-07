@@ -1,20 +1,9 @@
-use adtb_lang::schema::{Schema, TypeDefKind};
+use adtb_lang::schema::Schema;
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
 use super::{Broken, Error};
-
-/// Returns `ty` with every newtype at its top replaced by its representation.
-pub fn repr(schema: &Schema, ty: &Ty) -> Ty {
-    let mut t = ty.clone();
-    while let Ty::Data { def, args, .. } = &t {
-        match &schema.ty(*def).kind {
-            TypeDefKind::Newtype { base, .. } => t = base.subst(args),
-            TypeDefKind::Sum { .. } => break,
-        }
-    }
-    t
-}
+use crate::plan::repr;
 
 /// The constructors a value of a sum type is built from, each with its fields in the order a
 /// `Val::Ctor` holds them.

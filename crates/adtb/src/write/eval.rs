@@ -13,7 +13,7 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::exec::types::ctors;
 use crate::exec::{self, Footprint, Held, Val, from_stored_row, to_key};
-use crate::plan::IndexId;
+use crate::plan::{IndexId, repr};
 use crate::runtime::Runtime;
 
 use super::apply::UndoLog;
@@ -831,7 +831,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         out: &mut Vec<(Vec<usize>, TypeId, u32, Val)>,
     ) -> Result<(), Error> {
         let schema = &self.db.schema;
-        let t = exec::types::repr(schema, ty);
+        let t = repr(schema, ty);
         let fields: Vec<Ty> = match (&t, v) {
             (Ty::Record(fs), Val::Record(_)) => fs.iter().map(|(_, t)| t.clone()).collect(),
             (Ty::Data { def, .. }, Val::Ctor(c, _)) => {

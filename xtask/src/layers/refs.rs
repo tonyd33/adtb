@@ -383,7 +383,8 @@ impl<'c> Resolver<'c> {
 
     /// Returns what the macro `path`, called in `module`, names, none when the crate defines no
     /// such macro and it is no standard macro or path into a crate of `externs`. A bare name
-    /// takes the `macro_rules!` its textual scope reaches before any import.
+    /// takes the `macro_rules!` its textual scope reaches before any import, and never names a
+    /// module.
     fn macro_path(
         &mut self,
         module: ModId,
@@ -401,7 +402,8 @@ impl<'c> Resolver<'c> {
                         .collect(),
                 );
             }
-            let found = self.name(module, first, true);
+            let mut found = self.name(module, first, true);
+            found.retain(|f| !matches!(f, Found::Module(_)));
             if !found.is_empty() {
                 return Some(found);
             }

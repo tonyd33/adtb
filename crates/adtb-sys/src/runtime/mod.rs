@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 mod faults;
 
 pub use crate::buf::AlignedBuf;
-pub use crate::fatal::{FATAL_IO, FatalIo};
+pub use crate::fatal::{FATAL_IO, FatalIo, IoError};
 pub use faults::{
     AllocateFate, Draw, Faults, ForceFate, Landing, ReadFate, WriteFate, decide_allocate,
     decide_force, decide_read, decide_unforced, decide_write,
@@ -270,20 +270,6 @@ pub enum Done {
     Present,
     Closed,
     Fired,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IoError {
-    NotFound,
-    /// An entry already has the name.
-    Exists,
-    /// A component of the path is not a directory.
-    NotADirectory,
-    /// The device has no space for the op; a `Full` `Write` may have changed any of its blocks.
-    Full,
-    /// The device refused the op; a failed `Write` may have changed any subset of its atomic units,
-    /// each whole.
-    Failed,
 }
 
 #[derive(Debug)]

@@ -2,7 +2,19 @@ use std::cell::Cell;
 use std::io::Write;
 use std::sync::{Arc, OnceLock};
 
-use crate::runtime::IoError;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoError {
+    NotFound,
+    /// An entry already has the name.
+    Exists,
+    /// A component of the path is not a directory.
+    NotADirectory,
+    /// The device has no space for the op; a `Full` `Write` may have changed any of its blocks.
+    Full,
+    /// The device refused the op; a failed `Write` may have changed any subset of its atomic units,
+    /// each whole.
+    Failed,
+}
 
 /// Prefix the diagnostic of a fatal storage I/O failure.
 pub const FATAL_IO: &str = "fatal I/O error";

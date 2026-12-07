@@ -15,9 +15,10 @@ use super::host::{HostCall, Hosts};
 use super::memory::{Arena, Grant};
 use super::prim::{self, Op};
 use super::store::conv;
-use super::types::{At, base, ctors, field, key_fields, repr};
+use super::types::{At, base, ctors, field, key_fields};
 use super::value::{F32, F64, Val, mistyped};
 use super::{Broken, Error, Fault};
+use crate::plan::repr;
 
 /// An operand of an instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

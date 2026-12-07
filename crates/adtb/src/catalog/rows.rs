@@ -17,7 +17,7 @@ use adtb_lang::types::{FnId, RelId, Ty, TypeId};
 pub(super) use crate::exec::layout::Step;
 use crate::exec::{self, Broken};
 use crate::key::Value;
-use crate::plan::{Element, declared_elements};
+use crate::plan::{Element, declared_elements, repr};
 
 use super::codec::{
     Codec, Decode, Field, MIGRATION_APPLIED, MIGRATION_HASH, MIGRATION_TEXT, MIGRATION_VERSION,
@@ -440,7 +440,7 @@ pub(super) fn path_steps(
         let name = match step {
             PathStep::Ctor(k) => {
                 steps.push(Step::Ctor(*k));
-                let mut ctors = layout::ctors(schema, &layout::repr(schema, &ty));
+                let mut ctors = layout::ctors(schema, &repr(schema, &ty));
                 if *k as usize >= ctors.len() {
                     return Err(Broken::PathCtor {
                         path: path.to_vec(),
@@ -455,7 +455,7 @@ pub(super) fn path_steps(
         };
         let fs = match fields.take() {
             Some(fs) => fs,
-            None => match layout::repr(schema, &ty) {
+            None => match repr(schema, &ty) {
                 Ty::Record(fs) => fs.into(),
                 t => match layout::ctors(schema, &t).into_iter().next() {
                     Some((_, fs)) => fs,

@@ -28,7 +28,16 @@ fn each_case_prints_its_expected_problems() {
         ran.push(name);
     }
     let cases = [
-        "alias", "edges", "glob", "include", "macros", "missing", "reexport", "root", "stale",
+        "alias",
+        "edges",
+        "glob",
+        "include",
+        "macros",
+        "missing",
+        "namespace",
+        "reexport",
+        "root",
+        "stale",
         "upward",
     ];
     for case in cases {

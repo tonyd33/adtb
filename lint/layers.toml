@@ -114,7 +114,6 @@ xtask = [
 
 [upward.adtb-exec]
 "batch to exec" = 1
-"plan to exec" = 1
 
 [upward.adtb-lang]
 "canon to check" = 1
@@ -134,6 +133,3 @@ xtask = [
 
 [upward.adtb-store]
 "storage to mvcc" = 3
-
-[upward.adtb-sys]
-"fatal to runtime" = 1

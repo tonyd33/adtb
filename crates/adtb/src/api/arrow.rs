@@ -7,7 +7,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
 use crate::batch::{self, Batch, BatchBuilder};
-use crate::catalog::layout::{self, batch_type, is_record, repr};
+use crate::catalog::layout::{self, batch_type, is_record};
 use crate::exec::types::ctor_set;
 use crate::exec::{self, Val};
 
@@ -153,7 +153,7 @@ fn unbatched(e: exec::Error) -> Error {
 /// Returns the fields of the columns of a result whose elements are of type `elem`, and how
 /// an element fills them.
 fn columns(schema: &Schema, elem: &Ty) -> Result<(Vec<Field>, exec::Rows), Error> {
-    let t = repr(schema, elem);
+    let t = crate::plan::repr(schema, elem);
     let column = |name: &str, ty: &Ty| -> Result<Field, Error> {
         Ok(Field {
             name: name.to_owned(),

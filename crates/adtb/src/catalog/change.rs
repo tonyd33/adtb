@@ -7,6 +7,7 @@ use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 
 use crate::heap::FieldType;
 use crate::key::{CtorId, Value, catalog};
+use crate::plan::repr;
 
 use super::ids::{
     CatCtorId, CatFieldId, CatRelId, CatTypeId, ctor_id, ctor_index, field_id, rel_id, relation,
@@ -62,7 +63,7 @@ type KeyIds = BTreeMap<CatRelId, Vec<Option<CatFieldId>>>;
 
 /// Add to `keys` the key field ids of each relation a value of type `ty` reaches through `Key`.
 fn reached_keys(schema: &Schema, ty: &Ty, seen: &mut Vec<Ty>, keys: &mut KeyIds) {
-    let t = layout::repr(schema, ty);
+    let t = repr(schema, ty);
     if seen.contains(&t) {
         return;
     }
@@ -390,7 +391,7 @@ fn apply(plan: &Plan<'_>, v: &Value) -> Result<Value, Failed> {
 /// of `types.b`: the fields of a declared type and of a key matched by catalog id.
 fn plan<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Result<Plan<'m>, Failed> {
     let (a, b) = (types.a, types.b);
-    let matched = match (layout::repr(a, ta), layout::repr(b, tb)) {
+    let matched = match (repr(a, ta), repr(b, tb)) {
         (Ty::Base(x), Ty::Base(y)) if x == y => Some(Plan::Copy),
         (ra @ Ty::Data { .. }, rb @ Ty::Data { .. }) => held(types, &ra, &rb)?,
         (Ty::Key { rel: x, .. }, Ty::Key { rel: y, .. }) => keyed(types, x, y)?,
@@ -526,7 +527,7 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
 /// type.
 fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
     let (a, b) = (types.a, types.b);
-    let (ra, rb) = (layout::repr(a, ta), layout::repr(b, tb));
+    let (ra, rb) = (repr(a, ta), repr(b, tb));
     let (tid, (da, _), _) = same_type(a, &ra, b, &rb)?;
     let ctors_b = layout::ctors(b, &rb);
     let at = |id: CtorId| ctors_b.iter().position(|(c, _)| *c == id).map(|k| k as u32);

@@ -29,6 +29,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Agg, Terms, Tm, Var};
+use adtb_lang::schema::{Schema, TypeDefKind};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
 /// A physical plan: the computation of one value from the database and the parameters.
@@ -453,4 +454,17 @@ impl std::fmt::Display for Error {
             Error::Outside(what) => write!(f, "`{what}` is outside the bound"),
         }
     }
+}
+
+/// Returns `ty` with every newtype at its top replaced by its representation, down to a base, a
+/// sum or another type that is no newtype.
+pub fn repr(schema: &Schema, ty: &Ty) -> Ty {
+    let mut t = ty.clone();
+    while let Ty::Data { def, args, .. } = &t {
+        match &schema.ty(*def).kind {
+            TypeDefKind::Newtype { base, .. } => t = base.subst(args),
+            TypeDefKind::Sum { .. } => break,
+        }
+    }
+    t
 }

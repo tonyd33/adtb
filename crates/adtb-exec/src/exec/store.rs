@@ -21,10 +21,11 @@ use super::memory::{Arena, Footprint, Grant, Held};
 use super::passed::Passed;
 use super::reads::{AtMarker, AtSnapshot, Reads};
 use super::spill::Spill;
-use super::types::{ctors, repr};
+use super::types::ctors;
 use super::value::{F32, F64, Val};
 use super::{Broken, Error};
 use crate::mvcc::StopsEarly;
+use crate::plan::repr;
 
 /// An index entry a probe found: the constructor position and TID it names, and the entry when an
 /// index rather than a heap scan answered.

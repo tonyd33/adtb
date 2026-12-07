@@ -11,6 +11,7 @@ use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
 use crate::exec::{self, Conv, Scalar, Val, conv, from_stored, from_stored_row, to_stored};
 use crate::heap::FieldType;
 use crate::key::Value;
+use crate::plan::repr;
 
 use super::change::{Data, Failed, Field, Fill, Moved, Route, convert, fields};
 use super::hosts::{self, classify};
@@ -440,7 +441,7 @@ impl Refs {
 
     /// Returns `of`, where `seen` holds the relations whose keys the path to `ty` passes through.
     fn within(schema: &Schema, ty: &Ty, rel: RelId, seen: &mut BTreeSet<RelRef>) -> Option<Refs> {
-        let ctors: Vec<Vec<Ty>> = match layout::repr(schema, ty) {
+        let ctors: Vec<Vec<Ty>> = match repr(schema, ty) {
             Ty::Key { rel: r, .. } if r == RelRef::Declared(rel) => return Some(Refs::Key),
             Ty::Key { rel: s, .. } => {
                 if !seen.insert(s) {
@@ -746,7 +747,7 @@ impl Mapping<'_> {
                     .into_iter()
                     .map(|(id, t)| {
                         if id == Some(discriminator) {
-                            let Ty::Data { def: disc, .. } = layout::repr(b, &t) else {
+                            let Ty::Data { def: disc, .. } = repr(b, &t) else {
                                 return Err(Failed::from(Broken::NoDiscriminator(
                                     discriminator.to_string(),
                                 )));
@@ -794,7 +795,7 @@ impl Mapping<'_> {
                 let Some(((_, held), outer)) = fb.split_last() else {
                     return Err(Failed::from(Broken::Fieldless(into.to_string())));
                 };
-                let Ty::Data { def: s, .. } = layout::repr(b, held) else {
+                let Ty::Data { def: s, .. } = repr(b, held) else {
                     return Err(Failed::from(Broken::LastNotSum));
                 };
                 let k = type_ctor_index(b, s, inner).ok_or_else(|| {
@@ -838,7 +839,7 @@ impl Mapping<'_> {
             let Some((_, held)) = fa.last() else {
                 return Err(Failed::from(Broken::Fieldless(outer.clone())));
             };
-            let s = layout::repr(a, held);
+            let s = repr(a, held);
             let Ty::Data { def: sd, .. } = &s else {
                 return Err(Failed::from(Broken::LastNotSum));
             };
