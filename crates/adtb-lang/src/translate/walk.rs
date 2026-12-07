@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::check::ty::subtype;
 use crate::evolve::Resolved;
 use crate::ids::{CatFunctionId, CatIndexId, CatRelId};
 use crate::kernel::{Agg, Build, Conflict, Kind, Prim, Terms, Tm, Var};
 use crate::schema::Schema;
+use crate::schema::ty::subtype;
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};

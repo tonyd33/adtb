@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::capability::{self, RootKind};
-use crate::check::prim_ty::Bounds;
 use crate::check::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
+use crate::kernel::prim_ty::Bounds;
 use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;

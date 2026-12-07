@@ -1,9 +1,8 @@
-use super::sums::forms_of_one_class;
-use super::ty::{join, subtype};
-use crate::kernel::{Const, Kind, Prim, Terms, Tm};
+use super::{Const, Kind, Prim, Terms, Tm};
 use crate::schema::prelude::ctor;
+use crate::schema::ty::{join, key_value_ty, subtype};
 use crate::schema::{Schema, TypeDefKind};
-use crate::types::{Base, Bound, Ty, TypeId};
+use crate::types::{Base, Bound, Ty, TypeId, forms_of_one_class};
 
 /// The bounds of the type parameters the types of a body may name, by position; `Unknown` where
 /// the body is not known, as when one node is checked alone.
@@ -272,7 +271,7 @@ impl Signature<'_> {
                     return Err(self.refused(&[a]));
                 };
                 let rel = self.schema.relation_of(*rel)?;
-                super::rel::key_value_ty(self.schema, rel)
+                key_value_ty(self.schema, rel)
             }
             Prim::ParseUuid => Ok(data(self.schema.prelude().uuid())),
             Prim::ToText => {
@@ -667,7 +666,7 @@ fn expect(holds: bool, what: impl FnOnce() -> String) -> Result<(), String> {
 
 /// Returns the join of `a` and `b`, or `a` when the two are forms of the same sums still being
 /// inferred.
-pub(super) fn comparable(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
+pub(crate) fn comparable(schema: &Schema, a: &Ty, b: &Ty) -> Option<Ty> {
     join(schema, a, b).or_else(|| forms_of_one_class(a, b).then(|| a.clone()))
 }
 

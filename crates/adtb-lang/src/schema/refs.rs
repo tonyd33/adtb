@@ -1,4 +1,4 @@
-use crate::types::TypeId;
+use crate::types::{FnId, RelId, Ty, TypeId};
 
 /// A constructor of a declared type, by its position among the type's constructors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -62,4 +62,31 @@ impl FieldRef {
     pub fn pos(self) -> u32 {
         self.pos
     }
+}
+
+/// A schema object a body names, as [`crate::check::schema_refs`] reports it at the span that
+/// names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ref {
+    Type(TypeId),
+    /// A type of the prelude with no declaration: a base type, `Key`, `Decimal`, `Set`, `Group` or `Tag`.
+    BuiltinType,
+    /// A constructor of an anonymous sum or of a tag type, which no declaration names.
+    Anonymous,
+    Relation(RelId),
+    Function(FnId),
+    Aggregate(u32),
+    Ctor(TypeId, u32),
+    Set(RelId, String),
+    /// A field of constructor `ctor`, or of the header when `ctor` is `None`; `pun` when the name is also the bound or given value.
+    Field {
+        def: TypeId,
+        ctor: Option<u32>,
+        name: String,
+        pun: bool,
+    },
+    /// A `match`, at its span, over a value of this type.
+    Match(Ty),
+    /// A name of a type, relation variable, constructor or named set the schema does not declare.
+    Unresolved,
 }

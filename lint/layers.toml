@@ -116,14 +116,11 @@ xtask = [
 "batch to exec" = 1
 
 [upward.adtb-lang]
-"canon to check" = 1
 "capability to check" = 3
 "capability to norm" = 1
 "check to analysis" = 4
 "check to norm" = 2
-"ids to check" = 3
-"kernel to check" = 16
-"schema to check" = 1
+"ids to check" = 2
 "schema to ids" = 13
 "types to ids" = 1
 

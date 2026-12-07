@@ -1,12 +1,11 @@
+use super::prim_ty::{Bounds, prim_ty};
 use super::{
     Agg, Conflict, Const, Kind, Prim, Site, StatedVersion, Terms, Tm, Transition, TxnOptions, Var,
 };
-use crate::check::prim_ty::{Bounds, prim_ty};
-use crate::check::sums::canonical;
-use crate::check::ty::{elem, held_fields, restrict};
+use crate::schema::ty::{elem, held_fields, restrict};
 use crate::schema::{Generator, Schema};
 use crate::span::Span;
-use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty};
+use crate::types::{Base, CtorSet, Fields, FnId, KeyCtors, RelId, RelRef, SumClass, Ty, canonical};
 
 /// Build kernel terms into one arena, typing each node from its children where its kind's rule
 /// fixes the type and at a given type where the rule leaves it open. Sort record and constructor
@@ -165,7 +164,7 @@ impl<'a> Build<'a> {
         );
         for (&was, &now) in old.iter().zip(children) {
             let (got, want) = (self.terms.ty(now), self.terms.ty(was));
-            if was != now && !crate::check::ty::subtype(self.schema, got, want) {
+            if was != now && !crate::schema::ty::subtype(self.schema, got, want) {
                 let reason = format!(
                     "the replacement {now:?} of {was:?} is `{}`, not a subtype of `{}`",
                     self.schema.show_ty(got),

@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Decl, RelationClause};
-use crate::check::{Ref, element_refs, view_element_refs};
+use crate::check::{element_refs, view_element_refs};
+use crate::schema::Ref;
 use crate::schema::prelude::PRINCIPAL;
 use crate::schema::same::{self, Atom, Tree};
 use crate::schema::{CtorRef, FieldRef, IndexDef, Schema, ScopePart, TypeDefKind, ValueDef};

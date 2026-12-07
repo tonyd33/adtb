@@ -403,7 +403,7 @@ fn only_key_names_sorts_the_fields_of_a_key() {
     );
     let membership = "crates/adtb-lang/src/evolve/ctor/mod.rs: \
          pub(in crate::evolve) fn key_fields(schema: &Schema, def: TypeId) -> BTreeSet<String> {";
-    let rule = "crates/adtb-lang/src/textual/form.rs: names.sort();";
+    let rule = "crates/adtb-lang/src/schema/ty.rs: names.sort();";
     assert_eq!(vec![membership, rule], found);
 }
 

@@ -2,7 +2,7 @@ use crate::schema::{FN_FIELD, FN_SET_ELEMENT, FN_TYPE_ARGUMENT, Schema, TypeDefK
 use crate::types::*;
 
 /// Returns whether type parameter `i` of `def` occurs in a field, so is covariant; otherwise it is bivariant.
-pub(super) fn occurs_in_field(schema: &Schema, def: TypeId, i: u32) -> bool {
+pub(crate) fn occurs_in_field(schema: &Schema, def: TypeId, i: u32) -> bool {
     let t = schema.ty(def);
     match &t.kind {
         TypeDefKind::Newtype { .. } => false,
@@ -582,5 +582,58 @@ pub(crate) fn fields_of_ctor(schema: &Schema, ty: &Ty, c: u32) -> Vec<(String, T
             .map(|(n, t)| (n.clone(), t.clone(), false))
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Returns the key fields of `rel` in the order a value of `Key rel` holds them.
+pub fn key_names(schema: &Schema, rel: RelId) -> Vec<String> {
+    let mut names = schema.relation(rel).key.clone();
+    names.sort();
+    names
+}
+
+/// Returns the type of key field `f` of `rel`, where a key field that is a key of `rel` itself
+/// has the type of the value its generator draws.
+pub fn key_field_ty(schema: &Schema, rel: RelId, f: &str) -> Ty {
+    let r = schema.relation(rel);
+    if schema.self_key(rel, f) {
+        return schema.generated_key_ty(rel).unwrap_or(Ty::Base(Base::I64));
+    }
+    schema
+        .ty(r.elem_def)
+        .field_named(0, f)
+        .unwrap_or_else(|| panic!("`{}` has key field `{f}`", r.name))
+        .ty
+        .subst(r.elem_args())
+}
+
+/// Returns the type of the value `r.key(v)` takes and `value(k)` returns.
+pub(crate) fn key_value_ty(schema: &Schema, rel: RelId) -> Result<Ty, String> {
+    let r = schema.relation(rel);
+    let def = schema.ty(r.elem_def);
+    let field_ty = |name: &str| -> Result<Ty, String> {
+        let f = def
+            .field_named(0, name)
+            .ok_or_else(|| format!("`{}` has no key field `{name}`", r.name))?;
+        match &f.ty {
+            _ if schema.self_key(rel, name) => schema.generated_key_ty(rel).ok_or_else(|| {
+                format!(
+                    "`{}` identifies its rows by `Key {}` with no generator, so its key has no value",
+                    r.name, r.name
+                )
+            }),
+            t => Ok(t.subst(r.elem_args())),
+        }
+    };
+    match r.key.as_slice() {
+        [one] => field_ty(one),
+        _ => {
+            let mut fs = Vec::new();
+            for k in key_names(schema, rel) {
+                let ty = field_ty(&k)?;
+                fs.push((k, ty));
+            }
+            Ok(Ty::Record(Fields::new(fs)))
+        }
     }
 }

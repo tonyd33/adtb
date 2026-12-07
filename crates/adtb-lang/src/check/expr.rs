@@ -1,4 +1,3 @@
-use super::sums::mentions_open;
 use super::*;
 use crate::ast::{BinOp, Expr, ExprKind, Lit, UnOp};
 use crate::kernel::{Const, Prim};
@@ -1220,7 +1219,7 @@ impl Checker<'_> {
         let Some(rel) = self.relation_name(x) else {
             return Err(diag(x.span, "`.key(...)` follows a relation name"));
         };
-        let vty = self.key_value_ty(rel).map_err(|e| diag(span, e))?;
+        let vty = ty::key_value_ty(self.schema, rel).map_err(|e| diag(span, e))?;
         let value = match (args, &vty) {
             (ast::KeyArgs::Value(_), Ty::Record(_)) => {
                 return Err(diag(

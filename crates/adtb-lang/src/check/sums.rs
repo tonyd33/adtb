@@ -1,5 +1,5 @@
 use super::*;
-use crate::check::ty::{sum_sel, sum_selected};
+use crate::schema::ty::{sum_sel, sum_selected};
 use crate::types::{Ctors, Fields, SumClass};
 
 /// The anonymous sums of the statement being checked: one class per constructor occurrence,
@@ -20,22 +20,6 @@ struct Class {
     fixed: bool,
 }
 
-/// Returns the root of class `c` among `parents`.
-fn find(parents: &[SumClass], mut c: SumClass) -> SumClass {
-    while parents[c.index()] != c {
-        c = parents[c.index()];
-    }
-    c
-}
-
-/// Returns `ty` with each sum still being inferred at the root of its class among `parents`.
-pub(crate) fn canonical(ty: &Ty, parents: &[SumClass]) -> Ty {
-    if !mentions_open(ty) {
-        return ty.clone();
-    }
-    map_classes(ty, &|c| find(parents, c))
-}
-
 impl Sums {
     /// Begin a statement whose first term and variable are `tm` and `var`.
     pub(super) fn begin(&mut self, tm: usize, var: usize) {
@@ -47,74 +31,12 @@ impl Sums {
     }
 
     fn find(&self, c: SumClass) -> SumClass {
-        find(&self.parents, c)
+        class_root(&self.parents, c)
     }
 
     fn class(&self, c: SumClass) -> &Class {
         &self.classes[self.find(c).index()]
     }
-}
-
-/// Returns whether `a` and `b` are equal but for the constructors of the forms of the sums
-/// still being inferred they hold, each pair of one class.
-pub(super) fn forms_of_one_class(a: &Ty, b: &Ty) -> bool {
-    fn erased(ty: &Ty) -> Ty {
-        map_sums(ty, &mut |ctors, sel| match ctors.class() {
-            Some(c) => Ty::Sum {
-                ctors: Ctors::open([], Some(c)),
-                sel: None,
-            },
-            None => Ty::Sum {
-                ctors: ctors.map(erased),
-                sel: sel.clone(),
-            },
-        })
-    }
-    mentions_open(a) && erased(a) == erased(b)
-}
-
-/// Returns `ty` with each anonymous sum replaced by `sum` of its constructors and selection.
-fn map_sums(ty: &Ty, sum: &mut impl FnMut(&Ctors, &Option<CtorSet>) -> Ty) -> Ty {
-    let mut go = |t: &Ty| map_sums(t, sum);
-    match ty {
-        Ty::Sum { ctors, sel } => sum(ctors, sel),
-        Ty::Base(_) | Ty::Param(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => ty.clone(),
-        Ty::Data { def, args, ctors } => Ty::Data {
-            def: *def,
-            args: args.iter().map(go).collect(),
-            ctors: ctors.clone(),
-        },
-        Ty::Set(t) => Ty::Set(Box::new(go(t))),
-        Ty::NonEmpty(t) => Ty::NonEmpty(Box::new(go(t))),
-        Ty::Group(k, t) => Ty::Group(Box::new(go(k)), Box::new(go(t))),
-        Ty::Tag(t) => Ty::Tag(Box::new(go(t))),
-        Ty::Record(fs) => Ty::Record(fs.map(go)),
-        Ty::Fn(a, b) => Ty::Fn(Box::new(go(a)), Box::new(go(b))),
-    }
-}
-
-/// Returns `ty` with the class `c` of each sum still being inferred replaced by `to` of it.
-fn map_classes(ty: &Ty, to: &impl Fn(SumClass) -> SumClass) -> Ty {
-    map_sums(ty, &mut |ctors, sel| Ty::Sum {
-        ctors: Ctors::open(
-            ctors.map(|t| map_classes(t, to)).iter().cloned(),
-            ctors.class().map(to),
-        ),
-        sel: sel.clone(),
-    })
-}
-
-/// Returns whether `ty` holds a sum still being inferred.
-pub(super) fn mentions_open(ty: &Ty) -> bool {
-    let mut open = false;
-    map_sums(ty, &mut |ctors, _| {
-        open |= ctors.class().is_some()
-            || ctors
-                .iter()
-                .any(|(_, fs)| fs.iter().any(|(_, t)| mentions_open(t)));
-        Ty::Unit
-    });
-    open
 }
 
 /// Returns the form of `ctors`'s class at `into` that selects the constructors `ctors` and `sel`

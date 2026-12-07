@@ -10,6 +10,8 @@ use crate::types::*;
 
 #[path = "kernel_build.rs"]
 mod build;
+#[path = "kernel_prim.rs"]
+pub(crate) mod prim_ty;
 #[cfg(test)]
 #[path = "kernel_tests.rs"]
 mod tests;
@@ -661,7 +663,7 @@ impl Terms {
             let s = match image(self, t, &new) {
                 Some(s) => {
                     let (got, want) = (&self.node(s).ty, &self.node(t).ty);
-                    if !crate::check::ty::subtype(schema, got, want) {
+                    if !crate::schema::ty::subtype(schema, got, want) {
                         let reason = format!(
                             "the image of {t:?} is `{}`, not a subtype of `{}`",
                             schema.show_ty(got),

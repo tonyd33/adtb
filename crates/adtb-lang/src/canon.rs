@@ -5,10 +5,9 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::ast::{self, CtorScope, CtorSel, Decl, RelationClause, TypeBody};
-use crate::check::Ref;
 use crate::ids::Space;
 use crate::lex::{Tok, decode_text, lex};
-use crate::schema::{PRELUDE, Schema, TypeName, ValueDef};
+use crate::schema::{PRELUDE, Ref, Schema, TypeName, ValueDef};
 use crate::span::{Diag, Span};
 use crate::types::{ModuleId, RelId, Ty, TypeId};
 

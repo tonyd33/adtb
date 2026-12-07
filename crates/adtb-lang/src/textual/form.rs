@@ -1,5 +1,6 @@
+use super::{key_field_ty, key_names};
 use crate::schema::{Schema, TypeDefKind};
-use crate::types::{Base, CtorSet, RelId, RelRef, Ty};
+use crate::types::{Base, CtorSet, RelRef, Ty};
 
 /// The shape of the values of a type, as their textual syntax needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,28 +49,6 @@ pub enum KeyForm {
     One(Box<Form>),
     /// The fields of a composite key, sorted by name.
     Fields(Vec<(String, Form)>),
-}
-
-/// Returns the key fields of `rel` in the order a value of `Key rel` holds them.
-pub fn key_names(schema: &Schema, rel: RelId) -> Vec<String> {
-    let mut names = schema.relation(rel).key.clone();
-    names.sort();
-    names
-}
-
-/// Returns the type of key field `f` of `rel`, where a key field that is a key of `rel` itself
-/// has the type of the value its generator draws.
-pub fn key_field_ty(schema: &Schema, rel: RelId, f: &str) -> Ty {
-    let r = schema.relation(rel);
-    if schema.self_key(rel, f) {
-        return schema.generated_key_ty(rel).unwrap_or(Ty::Base(Base::I64));
-    }
-    schema
-        .ty(r.elem_def)
-        .field_named(0, f)
-        .unwrap_or_else(|| panic!("`{}` has key field `{f}`", r.name))
-        .ty
-        .subst(r.elem_args())
 }
 
 fn fields_of<'a>(

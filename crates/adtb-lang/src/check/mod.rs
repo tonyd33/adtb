@@ -30,15 +30,15 @@ mod pat;
 mod placed;
 use placed::SlotBuild;
 mod prelude;
-pub(crate) mod prim_ty;
+use crate::kernel::prim_ty;
 mod query;
 mod record;
-pub(crate) mod rel;
+mod rel;
 mod row_body;
 mod rows;
-pub(crate) mod sums;
+mod sums;
 mod txn;
-pub(crate) mod ty;
+use crate::schema::ty;
 mod write;
 
 #[cfg(test)]
@@ -47,6 +47,7 @@ pub(crate) mod tests;
 use bodies::{Bodies, Demand, Demanded, bodies};
 use rows::RowOrigin;
 
+pub use crate::schema::Ref;
 pub use adhoc::{AdhocCommand, Bundles, Command, Explained, RestorePoint};
 pub use body::ProgramBody;
 pub use compiled::{AsCommitted, AsSchema, Compiled};
@@ -212,32 +213,6 @@ pub struct AggregateTerms {
     pub step: Tm,
     pub merge: Tm,
     pub finish: Tm,
-}
-
-/// A schema object a body names, as [`schema_refs`] reports it at the span that names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ref {
-    Type(TypeId),
-    /// A type of the prelude with no declaration: a base type, `Key`, `Decimal`, `Set`, `Group` or `Tag`.
-    BuiltinType,
-    /// A constructor of an anonymous sum or of a tag type, which no declaration names.
-    Anonymous,
-    Relation(RelId),
-    Function(FnId),
-    Aggregate(u32),
-    Ctor(TypeId, u32),
-    Set(RelId, String),
-    /// A field of constructor `ctor`, or of the header when `ctor` is `None`; `pun` when the name is also the bound or given value.
-    Field {
-        def: TypeId,
-        ctor: Option<u32>,
-        name: String,
-        pun: bool,
-    },
-    /// A `match`, at its span, over a value of this type.
-    Match(Ty),
-    /// A name of a type, relation variable, constructor or named set the schema does not declare.
-    Unresolved,
 }
 
 /// What a body may refer to besides its locals.

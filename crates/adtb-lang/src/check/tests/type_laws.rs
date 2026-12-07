@@ -1,6 +1,6 @@
 use super::*;
-use crate::check::prim_ty::comparable;
 use crate::check::ty::{join, meet, subtype};
+use crate::kernel::prim_ty::comparable;
 use crate::types::{Base, Ctors, Fields, KeyCtors, LateSel, RelRef, SumClass};
 
 /// A declared type whose parameter occurs in no field.

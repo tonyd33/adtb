@@ -44,12 +44,13 @@ mod relation;
 pub(crate) mod same;
 mod scope;
 mod temps;
+pub(crate) mod ty;
 mod types;
 
 pub use engine::EngineCtors;
 pub use inputs::{States, build_with};
 pub use prelude::Prelude;
-pub use refs::{CtorRef, FieldPart, FieldRef};
+pub use refs::{CtorRef, FieldPart, FieldRef, Ref};
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
 

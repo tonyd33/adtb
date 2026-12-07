@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::check::prim_ty::Bounds;
+use crate::kernel::prim_ty::Bounds;
 use crate::schema::Committed;
 
 fn int() -> Ty {

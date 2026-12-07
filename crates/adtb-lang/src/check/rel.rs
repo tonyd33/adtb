@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::Kind;
-use crate::textual::key_names;
 
 impl Checker<'_> {
     /// `r.S` as a set of rows.
@@ -41,11 +40,6 @@ impl Checker<'_> {
                 _ => None,
             }
         })
-    }
-
-    /// The type of the value `r.key(v)` takes and `value(k)` returns.
-    pub(super) fn key_value_ty(&self, rel: RelId) -> Result<Ty, String> {
-        key_value_ty(self.schema, rel)
     }
 
     /// The constructor set of a row or key type, `None` for every constructor.
@@ -99,36 +93,5 @@ impl Checker<'_> {
                     _ => false,
                 })
         })
-    }
-}
-
-/// Returns the type of the value `r.key(v)` takes and `value(k)` returns.
-pub(crate) fn key_value_ty(schema: &Schema, rel: RelId) -> Result<Ty, String> {
-    let r = schema.relation(rel);
-    let def = schema.ty(r.elem_def);
-    let field_ty = |name: &str| -> Result<Ty, String> {
-        let f = def
-            .field_named(0, name)
-            .ok_or_else(|| format!("`{}` has no key field `{name}`", r.name))?;
-        match &f.ty {
-            _ if schema.self_key(rel, name) => schema.generated_key_ty(rel).ok_or_else(|| {
-                format!(
-                    "`{}` identifies its rows by `Key {}` with no generator, so its key has no value",
-                    r.name, r.name
-                )
-            }),
-            t => Ok(t.subst(r.elem_args())),
-        }
-    };
-    match r.key.as_slice() {
-        [one] => field_ty(one),
-        _ => {
-            let mut fs = Vec::new();
-            for k in key_names(schema, rel) {
-                let ty = field_ty(&k)?;
-                fs.push((k, ty));
-            }
-            Ok(Ty::Record(Fields::new(fs)))
-        }
     }
 }
