@@ -50,8 +50,8 @@ pub use engine::EngineCtors;
 pub use inputs::{States, build_with};
 pub use prelude::Prelude;
 pub use refs::{CtorRef, FieldPart, FieldRef};
-pub use scope::Scope;
-pub(crate) use temps::{Temp, TempRow};
+pub use scope::{Scope, Unbound};
+pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
 
 pub(crate) use types::{
     FN_AGGREGATE, FN_FIELD, FN_QUERY_RESULT, FN_RELATION, FN_SET_ELEMENT, FN_TYPE_ARGUMENT,

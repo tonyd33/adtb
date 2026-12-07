@@ -1,5 +1,8 @@
 use super::*;
 
+/// The module that holds the temp relations of ad hoc text; no module can take its name.
+pub(crate) const TEMP_MODULE: &str = "temp";
+
 /// A temp relation of ad hoc text, its row type resolved.
 #[derive(Clone, Debug)]
 pub(crate) struct Temp {
@@ -35,12 +38,12 @@ pub(crate) enum TempRow {
 
 impl Schema {
     /// Returns the schema with each of `temps` appended to the relations of module
-    /// [`crate::check::TEMP_MODULE`], an anonymous record row declared as a record type of that
+    /// [`TEMP_MODULE`], an anonymous record row declared as a record type of that
     /// module; returns the relation of each.
     #[must_use]
     pub(crate) fn with_temps(&self, temps: &[Temp]) -> (Schema, Vec<RelId>) {
         let mut out = self.clone();
-        let temp = crate::check::TEMP_MODULE;
+        let temp = TEMP_MODULE;
         let module = out.module_named(temp).unwrap_or_else(|| {
             let defs = out.defs_mut();
             defs.modules.push(ModuleDef {

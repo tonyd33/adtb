@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use adtb_lang::ast::{BundleFile, BundleItem, Import, OperatorKind};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
-use adtb_lang::evolve::{DeployedGrant, LogGrant, Source};
+use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spent;
 use adtb_lang::norm::{self, NormalProgram, NormalQuery};
@@ -249,9 +249,9 @@ impl Checked {
     }
 
     /// Returns the identity of the signature of the query or transaction `query`.
-    pub(super) fn call_ids(&self, query: &str) -> Option<signature::Ids> {
+    pub(super) fn call_ids(&self, query: &str) -> Option<Ids> {
         let e = self.declared(query)?;
-        Some(signature::Ids::of(self.schema(), &e.types, &e.result))
+        Some(Ids::of(self.schema(), &e.types, &e.result))
     }
 
     /// Returns the version the bundle pins and the family call target of its query or transaction

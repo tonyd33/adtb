@@ -17,6 +17,7 @@ use crate::schema::{self, Committed, Schema, TypeDefKind, ValueDef};
 use crate::span::{Diag, FileDiag, FileId, Span};
 use crate::types::*;
 
+mod call_ids;
 mod carry;
 mod ctor;
 mod cx;
@@ -51,9 +52,9 @@ mod memo_tests;
 
 pub use crate::privilege::{Capability, Privilege};
 pub use crate::schema::{Adder, Stage};
+pub use call_ids::Ids;
 pub use expected::{Expected, Listed};
 use grant::HeldGrant;
-pub(crate) use grant::Statement;
 pub use grant::{
     Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
     GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, RowTarget, Stated,

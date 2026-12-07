@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use super::{Schema, Temp};
+use super::{Schema, TEMP_MODULE, Temp};
 use crate::types::{ModuleId, RelId, RelRef};
 
 /// A schema no migration is being applied to, whose objects outside the temp module have catalog
@@ -19,7 +19,7 @@ impl Committed {
     }
 
     /// Returns the schema with each of `temps` appended to the relations of module
-    /// [`crate::check::TEMP_MODULE`], an anonymous record row declared as a record type of that
+    /// [`TEMP_MODULE`], an anonymous record row declared as a record type of that
     /// module; returns the relation of each.
     pub(crate) fn with_temps(&self, temps: &[Temp]) -> (Committed, Vec<RelId>) {
         let (schema, rels) = self.0.with_temps(temps);
@@ -43,7 +43,7 @@ impl Committed {
 /// of a module of `schema` other than the temp module has a catalog id.
 fn identified(schema: &Schema) -> bool {
     let ids = schema.ids();
-    let held = |m: ModuleId| schema.module(m).name != crate::check::TEMP_MODULE;
+    let held = |m: ModuleId| schema.module(m).name != TEMP_MODULE;
     schema.types.iter().filter(|td| held(td.module)).all(|td| {
         ids.type_id(td.id()).is_some()
             && td.ctor_refs().all(|c| ids.ctor_id(c).is_some())

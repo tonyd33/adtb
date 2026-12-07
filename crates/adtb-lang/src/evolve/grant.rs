@@ -1,7 +1,7 @@
 use super::*;
 use crate::check::Checker;
 use crate::ids::KeyKind;
-use crate::signature::Ids;
+use crate::privilege::Statement;
 
 const USER_IDS: &str = "every object of a user module has a catalog id";
 
@@ -314,31 +314,6 @@ pub(super) fn log_privileges(
         .map(|p| r.privilege(p))
         .collect::<R<Vec<_>>>()?;
     Ok((out, r.names.resolved()))
-}
-
-/// Which statement a privilege is written in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Statement {
-    Grant,
-    Revoke,
-}
-
-impl Statement {
-    /// Returns the keyword that begins the statement.
-    pub(crate) fn word(self) -> &'static str {
-        match self {
-            Statement::Grant => "grant",
-            Statement::Revoke => "revoke",
-        }
-    }
-
-    /// Returns the refusal of a `call fn` privilege of this statement outside a migration.
-    pub(crate) fn call_fn_outside_migration(self) -> String {
-        format!(
-            "`{} call fn` is a schema operator; write it in a migration",
-            self.word()
-        )
-    }
 }
 
 /// A privilege of a statement, resolved to catalog ids.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::resolve::Unbound;
+use crate::schema::Unbound;
 
 /// The text a recorded name's span indexes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

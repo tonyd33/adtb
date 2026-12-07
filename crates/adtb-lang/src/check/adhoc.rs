@@ -3,9 +3,9 @@ use crate::ast::{
     AdhocItem, BundleName, CallArgs, CtorScope, CtorSel, ExplainTarget, Grant, PeerStmt, Privilege,
     RelationRef, Revoke, RoleStmt, TempDecl,
 };
-use crate::evolve::Statement;
 use crate::ids::{EngineRel, engine_rel, engine_type};
 use crate::kernel::alpha_equal;
+use crate::privilege::Statement;
 use crate::schema::{Committed, FN_QUERY_RESULT, Temp, TempRow};
 
 /// The registered queries of the live bundles, by bundle and query name, with their parameter

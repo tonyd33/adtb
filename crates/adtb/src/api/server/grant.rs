@@ -6,11 +6,11 @@ use std::sync::Arc;
 use super::super::text::Prepared;
 use adtb_lang::ast::{self, AdhocItem, Grant as Statement};
 use adtb_lang::evolve::{
-    CallSignatures, DeploymentGrant, GrantRow, Privilege, RowTarget, Stated, closes_option_cycle,
-    deployment_grant, family_query,
+    CallSignatures, DeploymentGrant, GrantRow, Ids, Privilege, RowTarget, Stated,
+    closes_option_cycle, deployment_grant, family_query,
 };
 use adtb_lang::ids::held_id;
-use adtb_lang::signature::{self, Ids};
+use adtb_lang::signature;
 
 use crate::catalog;
 use crate::catalog::codec::GrantKind;

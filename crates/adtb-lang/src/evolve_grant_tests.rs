@@ -1,6 +1,6 @@
 use super::*;
+use crate::privilege::Statement;
 use crate::schema::Committed;
-use crate::signature::Ids;
 use crate::types::{Base, KeyCtors, RelRef};
 
 const GRANTS: &str = r"

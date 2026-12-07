@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 
-use super::{Ahead, Schema, SchemaDefs, Scope, TypeDefKind, TypeName};
+use super::{Ahead, Schema, SchemaDefs, Scope, TypeDefKind, TypeName, Unbound};
 use crate::ast;
-use crate::resolve::Unbound;
 use crate::types::ModuleId;
 use crate::types::{AheadId, RelId, RelRef, Ty, TypeId};
 

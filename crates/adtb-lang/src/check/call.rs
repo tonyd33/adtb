@@ -3,7 +3,7 @@ use super::placed::Placed;
 use super::*;
 use crate::ast::{CallArgs, Expr, ExprKind};
 use crate::kernel::{Agg, Prim};
-use crate::resolve::Unbound;
+use crate::schema::Unbound;
 
 /// What the callee of a call denotes.
 pub(super) enum Callee {

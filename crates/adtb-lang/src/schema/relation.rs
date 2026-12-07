@@ -1,5 +1,4 @@
 use super::*;
-use crate::resolve::Unbound;
 
 impl Builder<'_> {
     /// Returns the declared sum `r` ranges over, else reports why it names none.

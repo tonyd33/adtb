@@ -120,15 +120,11 @@ xtask = [
 "capability to check" = 3
 "capability to norm" = 1
 "check to analysis" = 4
-"check to evolve" = 1
 "check to norm" = 2
-"evolve to signature" = 1
 "ids to check" = 3
 "kernel to check" = 16
-"norm to analysis" = 1
-"schema to check" = 3
+"schema to check" = 1
 "schema to ids" = 13
-"schema to resolve" = 2
 "types to ids" = 1
 
 [upward.adtb-store]

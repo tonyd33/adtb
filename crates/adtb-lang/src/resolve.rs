@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::ast::*;
-use crate::schema::{Schema, Scope as RoleScope, TypeDefKind, TypeName, ValueDef};
+use crate::schema::{Schema, Scope as RoleScope, TypeDefKind, TypeName, Unbound, ValueDef};
 use crate::span::{Diag, Span};
 use crate::types::{ModuleId, PRELUDE_FUNCTIONS, RelId, TypeId};
 
@@ -121,33 +121,6 @@ impl Visible {
             .first()
             .copied()
             .unwrap_or(crate::schema::PRELUDE)
-    }
-}
-
-/// A name a lookup finds no declaration for.
-#[derive(Debug)]
-pub enum Unbound {
-    /// The name of a relation variable a refused operator left poisoned.
-    Poisoned,
-    Missing(String),
-}
-
-impl std::fmt::Display for Unbound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Unbound::Poisoned => f.write_str("the declaration of this name was refused"),
-            Unbound::Missing(m) => f.write_str(m),
-        }
-    }
-}
-
-impl Unbound {
-    /// Returns the diagnostic of the name at `span`, one nothing reports for a poisoned name.
-    pub fn at(self, span: Span) -> Diag {
-        match self {
-            Unbound::Poisoned => Diag::poisoned(span),
-            Unbound::Missing(m) => Diag::new(span, m),
-        }
     }
 }
 

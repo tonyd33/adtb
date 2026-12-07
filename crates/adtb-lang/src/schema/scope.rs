@@ -79,3 +79,30 @@ impl Schema {
         scope.is_none_or(|s| s.value_open(m, &v)).then_some(v)
     }
 }
+
+/// A name a lookup finds no declaration for.
+#[derive(Debug)]
+pub enum Unbound {
+    /// The name of a relation variable a refused operator left poisoned.
+    Poisoned,
+    Missing(String),
+}
+
+impl std::fmt::Display for Unbound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unbound::Poisoned => f.write_str("the declaration of this name was refused"),
+            Unbound::Missing(m) => f.write_str(m),
+        }
+    }
+}
+
+impl Unbound {
+    /// Returns the diagnostic of the name at `span`, one nothing reports for a poisoned name.
+    pub fn at(self, span: Span) -> Diag {
+        match self {
+            Unbound::Poisoned => Diag::poisoned(span),
+            Unbound::Missing(m) => Diag::new(span, m),
+        }
+    }
+}

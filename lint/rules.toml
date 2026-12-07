@@ -378,6 +378,8 @@ include = [
   "crates/adtb-lang/src/norm/**/*.rs",
   "crates/adtb-lang/src/kernel*.rs",
   "crates/adtb-lang/src/resolve.rs",
+  "crates/adtb-lang/src/schema/temps.rs",
+  "crates/adtb-lang/src/schema/scope.rs",
 ]
 exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb-lang/src/check/adhoc.rs"]
 
@@ -532,7 +534,7 @@ fix = "Build it through the grant the call holds, as `ChangeSet::new`, `Violatio
 
 [[rule]]
 query = "evolve-builds.tql"
-include = ["crates/adtb-lang/src/evolve/**/*.rs"]
+include = ["crates/adtb-lang/src/evolve/**/*.rs", "crates/adtb-lang/src/privilege.rs"]
 
 [rule.rows.evolve_builds]
 kind = "zero"

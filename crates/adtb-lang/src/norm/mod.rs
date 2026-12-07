@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::analysis::Totality;
 use crate::capability::{self, RootKind};
 use crate::check::prim_ty::Bounds;
 use crate::check::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
@@ -11,14 +10,17 @@ use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var
 use crate::schema::Schema;
 use crate::types::*;
 
+pub(crate) mod fix;
 mod limit;
 mod normal;
+pub(crate) mod totality;
 
 #[cfg(feature = "testing")]
 pub use limit::MAX_RUN_HEIGHT;
 pub use limit::Written;
 use limit::{Budget, within_run_bound};
 pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
+use totality::Totality;
 
 /// A body of a program or of ad hoc text, by the object it belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

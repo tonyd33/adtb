@@ -10,9 +10,7 @@ use crate::schema::{DefaultValue, Schema};
 use crate::span::{Diag, DiagKind, FileDiag, FileId, Span};
 
 mod aggregate;
-mod fix;
 mod system;
-mod totality;
 mod volatile;
 
 #[cfg(test)]
@@ -20,10 +18,10 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod totality_tests;
 
+pub use crate::norm::fix::{bounded, stratified};
+pub use crate::norm::totality::{Totality, literal_count};
 pub use aggregate::ranges_over_bindings;
-pub use fix::{bounded, stratified};
 pub use system::writable_relation;
-pub use totality::{Totality, literal_count};
 pub use volatile::{reads_volatile, write_depends_on_volatile};
 
 /// Apply every acceptance rule stated over the normal form to the terms reachable from `roots`.

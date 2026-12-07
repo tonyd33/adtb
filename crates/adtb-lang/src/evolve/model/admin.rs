@@ -6,9 +6,10 @@ use super::*;
 use crate::ast;
 use crate::canon::{Names, canonical_term};
 use crate::check::{self, Ref};
-use crate::evolve::grant::{StatedRefs, Statement, log_privileges};
+use crate::evolve::grant::{StatedRefs, log_privileges};
 use crate::evolve::{Clause, LogGrant, Privilege, Resolved, SourceDecl};
 use crate::parse::{Options, parse_schema};
+use crate::privilege::Statement;
 use crate::schema::Schema;
 use crate::span::{FileId, Span};
 

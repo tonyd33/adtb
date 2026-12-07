@@ -627,7 +627,7 @@ pub struct Adhoc {
     commands: Vec<AdhocCommand>,
     params: BTreeMap<String, Var>,
     /// The schema the terms were checked against when the text declares temp relations: the given
-    /// schema with each temp relation appended to its relations in module [`TEMP_MODULE`].
+    /// schema with each temp relation appended to its relations in the temp module.
     temps: Option<Committed>,
     kind: RootKind,
 }
@@ -662,9 +662,6 @@ impl Adhoc {
         self.temps.as_ref().unwrap_or(given)
     }
 }
-
-/// The module that holds the temp relations of ad hoc text; no module can take its name.
-pub const TEMP_MODULE: &str = "temp";
 
 /// Type checks ad hoc text, its free names typed by `params`, against `program`, the checked `schema`,
 /// knowing no bundle.
