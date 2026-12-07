@@ -1,0 +1,77 @@
+# CSV quoting, glob wildcards, NDJSON values and their failures, and a load routing a tag column onto constructors.
+schema
+  module test
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Via = Email { addr: Text } | Phone { num: Text }
+  type Level = Low | High
+  type Point = { x: I32, y: I32 }
+  type Wide = { id: I64, name: Text, nick: Option Text, owner: Key users, level: Level,
+                pos: Point, via: Via, amount: Decimal 2, ratio: F64 }
+  type Small = { id: I64, name: Text }
+  type Measure = { x: F64 }
+  type Identity { id: Key identities, user: Key users } = Google { gid: Text } | Apple { sub: Text }
+  relation identities : Identity key id generate sequence
+  type Kinded = { user: Key users, kind: Tag Identity, ident: Text }
+run
+  insert users { id: users.key(1), name: "ann" }
+  insert users { id: users.key(2), name: "bo" }
+# A quoted cell holds separators, doubled quotes and line breaks.
+query rowsort
+  from r in read_csv("data/scan/quoted.csv", Small) select r.name
+----
+"a,b"
+"say \"hi\""
+"two\nlines"
+# A star matches an empty run, and a question mark one byte.
+query rowsort
+  from r in read_csv("data/scan/glob-star/a*.csv", Small) select r.name
+----
+"ann"
+"bo"
+query
+  from r in read_csv("data/scan/glob-star/a?.csv", Small) select r.name
+----
+"ann"
+query
+  count(r for r in read_csv("data/scan/glob-star/a?*b.csv", Small))
+----
+0
+# NDJSON reads the JSON mapping of every value.
+query
+  read_ndjson("data/scan/wide.ndjson", Wide)
+----
+Wide { id: 1, name: "ann", nick: Some { value: "a" }, owner: users.key(1), level: High, pos: Point { x: 3, y: 4 }, via: Email { addr: "a@b.example" }, amount: 12.50, ratio: 0.5 }
+# A float reads NaN and the infinities from strings.
+query
+  from r in read_ndjson("data/scan/floats.ndjson", Measure) select r.x
+----
+-inf
+1.5
+inf
+NaN
+# A JSON string takes its escapes.
+query
+  from r in read_ndjson("data/scan/escapes.ndjson", Small) select r.name
+----
+"a\"b\\c\n\u{e9}\u{1f600}"
+# A number for a scalar the mapping writes as a string, and a line that is not JSON, do not convert.
+error BadInput { source: "data/scan/number-id.ndjson", line: 1 }
+  read_ndjson("data/scan/number-id.ndjson", Small)
+error BadInput { source: "data/scan/not-json.ndjson", line: 2 }
+  read_ndjson("data/scan/not-json.ndjson", Small)
+# A load routes a Tag column onto constructors.
+run
+  insert identities from (
+    from r in read_csv("data/scan/kinded.csv", Kinded)
+    select match r.kind
+      | Google -> Google { user: r.user, gid: r.ident }
+      | Apple  -> Apple { user: r.user, sub: r.ident })
+query
+  from g in identities.Google select { user: g.user, gid: g.gid }
+----
+{ gid: "g-1", user: users.key(1) }
+query
+  from a in identities.Apple select { user: a.user, sub: a.sub }
+----
+{ sub: "a-2", user: users.key(2) }

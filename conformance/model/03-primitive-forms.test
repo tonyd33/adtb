@@ -1,0 +1,255 @@
+# Each primitive gives its value or names its fault, at the edges of its type.
+schema
+  module test
+  fn f (x: F64) -> F64 = x
+  fn i8_of (x: I8) -> I8 = x
+  fn d0 (x: Decimal 0) -> Decimal 0 = x
+  fn min64 () -> I64 = -9223372036854775807 - 1
+  fn twice [a: Num] (x: a) -> a = x + x
+  fn at (t: Text) -> Set Instant = match Instant.parse(t) | Some s -> [s.value] | None -> []
+  fn day (t: Text) -> Set Date = match Date.parse(t) | Some s -> [s.value] | None -> []
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Member = { user: Key users, team: Text }
+  relation members : Member key (user, team)
+  type Price = { id: Key prices, amount: Decimal 2 }
+  relation prices : Price key id generate sequence
+  type Reading = { id: Key readings, v: F64 }
+  relation readings : Reading key id generate sequence
+run
+  insert prices { id: prices.key(1), amount: 1.25 }
+  insert prices { id: prices.key(2), amount: 2.50 }
+  insert readings { id: readings.key(1), v: f(0.0) / f(0.0) }
+  insert readings { id: readings.key(2), v: f(1.0) / f(0.0) }
+  insert readings { id: readings.key(3), v: -1.5 }
+# Integer arithmetic faults outside its type.
+query
+  try (9223372036854775807 + 1)
+----
+Err { error: ArithmeticOverflow }
+query
+  try (-min64())
+----
+Err { error: ArithmeticOverflow }
+query
+  min64() % -1
+----
+0
+query
+  try abs(min64())
+----
+Err { error: ArithmeticOverflow }
+query
+  try (i8_of(127) + 1)
+----
+Err { error: ArithmeticOverflow }
+query
+  i8_of(127) - 1
+----
+126
+# NaN is the greatest float, and an aggregate over it gives NaN.
+query
+  min(r.v for r in readings)
+----
+Some { value: -1.5 }
+query
+  avg(r.v for r in readings)
+----
+Some { value: NaN }
+query
+  { neg_zero: -f(0.0), nan: f(0.0) / f(0.0), inf: 1.0 / f(0.0) }
+----
+{ inf: inf, nan: NaN, neg_zero: 0.0 }
+# Decimals keep their scale through arithmetic, division and rounding.
+query
+  1.25 + 0.5
+----
+1.75
+query
+  -1.25
+----
+-1.25
+query
+  1.5 > 1.49
+----
+true
+query
+  { a: div(1.00, 3.00, 4, HalfEven), b: div(2.0, 3.0, 4, HalfUp) }
+----
+{ a: 0.3333, b: 0.6667 }
+query
+  { even: round(2.345, 2, HalfEven), up: round(2.345, 2, HalfUp), floor: round(-2.345, 2, Floor) }
+----
+{ even: 2.34, floor: -2.35, up: 2.35 }
+query
+  rescale(1.5, 3)
+----
+1.500
+query
+  try div(1.0, 0.0, 2, Up)
+----
+Err { error: DivisionByZero }
+query
+  sum(p.amount for p in prices)
+----
+3.75
+# A Decimal overflows past 38 digits.
+query
+  try (d0(99999999999999999999999999999999999999) + d0(1))
+----
+Err { error: ArithmeticOverflow }
+query
+  checked_add(d0(99999999999999999999999999999999999999), d0(1))
+----
+None
+query
+  d0(99999999999999999999999999999999999999) - d0(1)
+----
+99999999999999999999999999999999999998
+query
+  try rescale(d0(99999999999999999999999999999999999999), 2)
+----
+Err { error: ArithmeticOverflow }
+# A conversion faults out of range or not finite, or rounds by its mode.
+query
+  try i8(300)
+----
+Err { error: OutOfRange }
+query
+  checked_i8(-128)
+----
+Some { value: -128 }
+query
+  { even: i32(2.5, HalfEven), up: i32(2.5, HalfUp), floor: i64(-2.5, Floor) }
+----
+{ even: 2, floor: -3, up: 3 }
+query
+  decimal(3, 2)
+----
+3.00
+query
+  { a: f64(0.1), b: f32(0.1) }
+----
+{ a: 0.1, b: 0.1 }
+query
+  try decimal(f(0.0) / f(0.0), 2, HalfEven)
+----
+Err { error: NotFinite }
+query
+  try f32(f(1e300))
+----
+Err { error: OutOfRange }
+query
+  checked_f32(f(1e300))
+----
+None
+query
+  try i64(f(1e300), Down)
+----
+Err { error: OutOfRange }
+query
+  { even: decimal(f(0.1), 2, HalfEven), up: decimal(f(0.1), 2, Up) }
+----
+{ even: 0.10, up: 0.11 }
+# Text functions count scalars, bytes and clusters, and map case fully.
+query
+  "ann" ++ " " ++ "bo"
+----
+"ann bo"
+query
+  { scalars: scalar_len("añb"), bytes: bytes_len("añb"), clusters: grapheme_len("e\u{301}x") }
+----
+{ bytes: 4, clusters: 2, scalars: 3 }
+query
+  { starts: starts_with("abc", "ab"), ends: ends_with("abc", "bc"), empty: contains("abc", "") }
+----
+{ empty: true, ends: true, starts: true }
+query
+  { lower: lower("STRAßE"), upper: upper("straße") }
+----
+{ lower: "straße", upper: "STRASSE" }
+query
+  utf8(bytes("hé"))
+----
+Some { value: "hé" }
+query
+  { email: matches("a@b", "^[^@]+@[^@]+$"), inner: matches("xaby", "ab"), anchored: matches("xaby", "^ab") }
+----
+{ anchored: false, email: true, inner: true }
+# text gives a value's textual form, without quotes for text.
+query
+  { int: text(-12), dec: text(1.50), small: text(-0.05), dur: text(30s), nan: text(f(0.0) / f(0.0)) }
+----
+{ dec: "1.50", dur: "30s", int: "-12", nan: "NaN", small: "-0.05" }
+query
+  match Instant.parse("1970-01-01T00:00:01.000001Z") | Some i -> text(i.value) | None -> "none"
+----
+"1970-01-01T00:00:01.000001Z"
+query
+  text(uuid("0190A4B2-7C3E-7D4F-9A21-5B6C7D8E9F01"))
+----
+"0190a4b2-7c3e-7d4f-9a21-5b6c7d8e9f01"
+query
+  try uuid("0190a4b2")
+----
+Err { error: InvalidText }
+# print gives the textual syntax.
+query
+  print(users.key(1))
+----
+"users.key(1)"
+query
+  print(User { id: users.key(1), name: "a\"b" })
+----
+"User { id: users.key(1), name: \"a\\\"b\" }"
+query
+  print([10, 2, 10])
+----
+"[2, 10]"
+query
+  print(members.key(user: users.key(1), team: "x"))
+----
+"members.key(team: \"x\", user: users.key(1))"
+# A span is half open, and its start may not pass its end.
+query
+  try span(2, 1)
+----
+Err { error: InvalidSpan }
+query
+  { a: overlaps(span(1, 3), span(2, 4)), b: overlaps(span(1, 2), span(2, 4)), c: covers(span(1, 5), span(2, 4)), d: covers(span(1, 5), 1), e: covers(span(1, 5), 5), f: end(span(1, 3)) }
+----
+{ a: true, b: false, c: true, d: true, e: false, f: 3 }
+# Durations, periods and instants.
+query
+  { sum: 30s + 5min, twice: 30s * 2, neg: -millis(1), years: years(2) }
+----
+{ neg: -1ms, sum: 330s, twice: 1min, years: P24M0D }
+query
+  try (30s / 0)
+----
+Err { error: DivisionByZero }
+query
+  try days(3000000000)
+----
+Err { error: OutOfRange }
+query
+  from d in day("2021-01-31") select add_period(d, months(1), Clamp)
+----
+2021-02-28
+query
+  from a in at("1970-01-01T00:00:00.00001Z"), b in at("1970-01-01T00:00:00.000004Z") select { diff: a - b, later: a + 30s }
+----
+{ diff: 6us, later: 1970-01-01T00:00:30.000010Z }
+# A generic function runs at its type argument.
+query
+  { int: twice(3), dec: twice(1.50) }
+----
+{ dec: 3.00, int: 6 }
+query
+  try twice(i8_of(100))
+----
+Err { error: ArithmeticOverflow }
+query
+  { a: I64.parse("12"), b: I64.parse("twelve") }
+----
+{ a: Some { value: 12 }, b: None }

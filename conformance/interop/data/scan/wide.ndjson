@@ -1,0 +1,1 @@
+{"id": "1", "name": "ann", "nick": {"Some": {"value": "a"}}, "owner": "1", "level": "High", "pos": {"x": 3, "y": 4}, "via": {"Email": {"addr": "a@b.example"}}, "amount": "12.50", "ratio": 0.5}

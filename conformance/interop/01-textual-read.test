@@ -1,0 +1,74 @@
+# T.parse reads one value at T in the textual syntax, accepting what the printer does not emit and refusing what is not a value of T.
+schema
+  module test
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Order = { id: Key orders, user: Key users }
+  relation orders : Order key id generate sequence
+  type Member = { user: Key users, team: Text }
+  relation members : Member key (user, team)
+  type Login { id: Key logins, user: Key users }
+    = Password { hash: Bytes }
+    | Social   { sub: Text, at: Instant }
+  relation logins : Login key id generate uuidv7
+  type Email = new Text
+  type Stage ordered = Draft | Sent { at: I64 } | Paid { at: I64, ref: Text }
+# A reader accepts fewer fractional digits, either hex case, leading zeros, spaces, a scale below the type's and any field order.
+query
+  { whole: print(Instant.parse("2026-10-25T09:30:00Z")), half: print(Instant.parse("2026-10-25T09:30:00.5Z")), hex: print(Bytes.parse("0x00FF")) }
+----
+{ half: "Some { value: 2026-10-25T09:30:00.500000Z }", hex: "Some { value: 0x00ff }", whole: "Some { value: 2026-10-25T09:30:00.000000Z }" }
+query
+  { zeros: I64.parse("007"), spaced: I64.parse(" - 7 "), short: print((Decimal 2).parse("1.5")), whole: print((Decimal 2).parse("3")) }
+----
+{ short: "Some { value: 1.50 }", spaced: Some { value: -7 }, whole: "Some { value: 3.00 }", zeros: Some { value: 7 } }
+query
+  { int: print(F64.parse("3")), exp: print(F64.parse("-2.5E-3")), neg_zero: print(F64.parse("-0.0")), inf: print(F64.parse("inf")) }
+----
+{ exp: "Some { value: -0.0025 }", inf: "Some { value: inf }", int: "Some { value: 3.0 }", neg_zero: "Some { value: 0.0 }" }
+query
+  { set: print((Set I64).parse("[3, 1, 2, 1]")), unordered: print((Set I64).parse("[2, 1]")), bool: Bool.parse("true") }
+----
+{ bool: Some { value: True }, set: "Some { value: [1, 2, 3] }", unordered: "Some { value: [1, 2] }" }
+query
+  { user: print(User.parse("User { name: \"ann\", id: users.key(1) }")), member: print((Key members).parse("members.key(user: users.key(1), team: \"x\")")) }
+----
+{ member: "Some { value: members.key(team: \"x\", user: users.key(1)) }", user: "Some { value: User { id: users.key(1), name: \"ann\" } }" }
+query
+  { qualified: (Key users).parse("test::users.key(3)"), plain: (Key users).parse("users.key(3)"), uuid: print(Uuid.parse("uuid(\"01010101-0101-0101-0101-01010101010A\")")) }
+----
+{ plain: Some { value: users.key(3) }, qualified: Some { value: users.key(3) }, uuid: "Some { value: uuid(\"01010101-0101-0101-0101-01010101010a\") }" }
+query
+  { period: Period.parse("P1M0D") == Some { value: months(1) }, social: (Tag Login).parse("Social"), google: (Tag Login).parse("Google") }
+----
+{ google: None, period: true, social: Some { value: Social } }
+# Text reads in NFC, with its escapes; an unknown escape, a surrogate, an unclosed quote and a raw line break are refused.
+query
+  { escaped: Text.parse("\"e\\u{301}\""), raw: Text.parse("\"e\u{301}\""), tab: Text.parse("\"a\\tb\"") }
+----
+{ escaped: Some { value: "\u{e9}" }, raw: Some { value: "\u{e9}" }, tab: Some { value: "a\tb" } }
+query
+  { unknown: Text.parse("\"\\q\""), surrogate: Text.parse("\"\\u{d800}\""), open: Text.parse("\"open"), line: Text.parse("\"a\nb\"") }
+----
+{ line: None, open: None, surrogate: None, unknown: None }
+# A reader refuses what is not a value of the type.
+query
+  { a: I8.parse("128"), b: I8.parse("-129"), c: I64.parse("9223372036854775808"), d: I64.parse("1.5"), e: (Decimal 2).parse("1.234"), f: (Decimal 0).parse("100000000000000000000000000000000000000"), g: F32.parse("1e39"), h: F64.parse("1e400"), i: F64.parse("nan"), j: I64.parse("12 13"), k: I64.parse("") }
+----
+{ a: None, b: None, c: None, d: None, e: None, f: None, g: None, h: None, i: None, j: None, k: None }
+query
+  { a: Date.parse("2026-02-29"), b: Date.parse("2026-13-01"), c: Date.parse("2026-1-01"), d: Time.parse("24:00:00"), e: Time.parse("09:30:00.0000001"), f: Instant.parse("2026-10-25T09:30:00"), g: DateTime.parse("2026-10-25T09:30:00Z"), h: ZonedDateTime.parse("2026-10-25T09:30:00[Nowhere/Special]"), i: Period.parse("P1M"), j: Period.parse("P2147483648M0D") }
+----
+{ a: None, b: None, c: None, d: None, e: None, f: None, g: None, h: None, i: None, j: None }
+query
+  { a: Bytes.parse("0x0"), b: Bytes.parse("0xzz"), c: Duration.parse("30"), d: Duration.parse("9223372036854776s"), e: Bool.parse("Maybe") }
+----
+{ a: None, b: None, c: None, d: None, e: None }
+query
+  { a: Stage.parse("Sent"), b: Stage.parse("Draft { at: 1 }"), c: Stage.parse("Sent { at: 1, at: 2 }"), d: Stage.parse("Sent { at: 1, ref: \"a\" }"), e: User.parse("User { id: users.key(1) }"), f: (Key users).parse("orders.key(1)"), g: (Key members).parse("members.key(user: users.key(1))") }
+----
+{ a: None, b: None, c: None, d: None, e: None, f: None, g: None }
+query
+  { a: Email.parse("Email(1)"), b: Email.parse("Mail(\"a@b\")"), c: Uuid.parse("uuid(\"0190a4b2\")"), d: (Span I64).parse("span(2, 1)"), e: (Span I64).parse("Span { start: 1, end: 2 }"), f: (Set I64).parse("[1, 2"), g: (Set I64).parse("[1,, 2]"), h: (Tag Stage).parse("Unknown") }
+----
+{ a: None, b: None, c: None, d: None, e: None, f: None, g: None, h: None }

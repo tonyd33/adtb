@@ -1,0 +1,105 @@
+# A zone gives an instant its civil time; a civil time in a gap or an overlap resolves by its policy.
+schema
+  module test
+  fn at (t: Text) -> Set Instant = match Instant.parse(t) | Some s -> [s.value] | None -> []
+  fn dt (t: Text) -> Set DateTime = match DateTime.parse(t) | Some s -> [s.value] | None -> []
+query
+  from i in at("2026-07-01T12:00:00Z") select in_zone(i, "America/New_York")
+----
+2026-07-01T08:00:00.000000[America/New_York]
+query
+  from i in at("2026-01-01T12:00:00Z") select in_zone(i, "America/New_York")
+----
+2026-01-01T07:00:00.000000[America/New_York]
+query
+  from i in at("2026-01-01T12:00:00Z") select in_zone(i, "Asia/Kathmandu")
+----
+2026-01-01T17:45:00.000000[Asia/Kathmandu]
+query
+  from i in at("1970-01-01T00:00:01Z") select to_instant(in_zone(i, "UTC"))
+----
+1970-01-01T00:00:01.000000Z
+# A zone name no zone rules hold faults.
+query
+  from i in at("1970-01-01T00:00:00Z") select try in_zone(i, "Nowhere/Special")
+----
+Err { error: UnknownZone }
+query
+  from d in dt("1970-01-01T00:00:00") select try zoned(d, "", Clamp)
+----
+Err { error: UnknownZone }
+# Reject gives None in a gap; Clamp moves forward by the length of the gap.
+query
+  from d in dt("2026-03-08T02:30:00") select zoned(d, "America/New_York", Reject)
+----
+None
+query
+  from d in dt("2026-03-08T02:30:00") select zoned(d, "America/New_York", Clamp)
+----
+2026-03-08T03:30:00.000000[America/New_York]
+query
+  from d in dt("2026-03-08T02:30:00") select to_instant(zoned(d, "America/New_York", Clamp))
+----
+2026-03-08T07:30:00.000000Z
+# An overlap names the earlier instant, and Reject accepts it.
+query
+  from d in dt("2026-11-01T01:30:00") select to_instant(zoned(d, "America/New_York", Clamp))
+----
+2026-11-01T05:30:00.000000Z
+query
+  from d in dt("2026-11-01T01:30:00") select zoned(d, "America/New_York", Reject)
+----
+Some { value: 2026-11-01T01:30:00.000000[America/New_York] }
+# to_instant inverts in_zone, except that the later instant of an overlap reads back as the earlier.
+query
+  from t in ["1970-01-01T00:00:00Z", "2026-03-08T06:59:00Z", "2026-11-01T05:00:00Z", "0940-01-01T00:00:00Z"], i in at(t)
+  select to_instant(in_zone(i, "America/New_York")) == i
+----
+true
+query
+  count(i for t in ["1970-01-01T00:00:00Z", "2026-03-08T06:59:00Z", "2026-11-01T05:00:00Z", "0940-01-01T00:00:00Z"], i in at(t))
+----
+4
+query
+  from i in at("2026-11-01T06:00:00Z") select to_instant(in_zone(i, "America/New_York"))
+----
+2026-11-01T05:00:00.000000Z
+# Zone rules hold far from the present, with local mean time before the first transition.
+query
+  from i in at("+30000-07-01T12:00:00Z") select in_zone(i, "America/New_York")
+----
++30000-07-01T08:00:00.000000[America/New_York]
+query
+  from i in at("+30000-01-01T12:00:00Z") select in_zone(i, "America/New_York")
+----
++30000-01-01T07:00:00.000000[America/New_York]
+query
+  from i in at("-30000-01-01T12:00:00Z") select in_zone(i, "America/New_York")
+----
+-30000-01-01T07:03:58.000000[America/New_York]
+# A duration moves the instant, then shows it in the zone.
+query
+  from i in at("2026-03-08T06:30:00Z") select in_zone(i, "America/New_York") + hours(1)
+----
+2026-03-08T03:30:00.000000[America/New_York]
+query
+  from i in at("2026-03-08T06:30:00Z") select in_zone(i, "America/New_York") - hours(1)
+----
+2026-03-08T00:30:00.000000[America/New_York]
+# add_period keeps the wall time, resolving a gap by its policy.
+query
+  from i in at("2026-03-07T07:30:00Z") select add_period(in_zone(i, "America/New_York"), days(1), Clamp)
+----
+2026-03-08T03:30:00.000000[America/New_York]
+query
+  from i in at("2026-03-07T07:30:00Z") select add_period(in_zone(i, "America/New_York"), days(1), Reject)
+----
+None
+query
+  from i in at("2026-01-31T17:00:00Z") select add_period(in_zone(i, "America/New_York"), months(1), Clamp)
+----
+2026-02-28T12:00:00.000000[America/New_York]
+query
+  from i in at("2026-10-25T08:30:00Z") select text(in_zone(i, "Europe/Paris"))
+----
+"2026-10-25T09:30:00.000000[Europe/Paris]"

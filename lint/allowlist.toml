@@ -557,8 +557,6 @@
 "crates/adtb-reference/src/boundary.rs" = 3
 "crates/adtb-reference/src/eval.rs" = 2
 "crates/adtb-reference/src/prim.rs" = 1
-"crates/adtb-reference/tests/forms.rs" = 1
-"crates/adtb-reference/tests/textual.rs" = 1
 "crates/adtb-server/tests/wire_primitives.rs" = 1
 "crates/adtb-sim/tests/export/quarantine.rs" = 1
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 2

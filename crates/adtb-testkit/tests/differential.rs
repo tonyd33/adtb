@@ -209,7 +209,7 @@ fn reference(case: &Case) -> Fixture {
         .schema
         .strip_prefix("module app\n")
         .expect("a case's schema is module `app`");
-    let mut fx = Fixture::new(src);
+    let mut fx = Fixture::new(src).with_fix_limit(FIX_ROUNDS);
     for w in &case.load {
         if let Err(a) = fx.run(w) {
             panic!("the reference refuses `{w}`: {a:?}");
@@ -297,12 +297,21 @@ fn open(rt: SimRuntime, log: &[String]) -> Database<SimRuntime> {
     })
 }
 
-fn try_open(rt: SimRuntime, log: &[String]) -> Result<Database<SimRuntime>, OpenError> {
-    let options = OpenOptions {
+/// The rounds a statement's fixpoint may take before it is rejected, on the engine and the
+/// reference alike.
+const FIX_ROUNDS: usize = 200;
+
+/// Returns the options creating a database whose fixpoints stop at [`FIX_ROUNDS`].
+fn creating() -> OpenOptions {
+    OpenOptions {
         create: Some(CreateOptions::default()),
+        fix_rounds: Some(FIX_ROUNDS),
         ..OpenOptions::default()
-    };
-    Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &options)
+    }
+}
+
+fn try_open(rt: SimRuntime, log: &[String]) -> Result<Database<SimRuntime>, OpenError> {
+    Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &creating())
 }
 
 fn write(db: &Database<SimRuntime>, writes: &[String]) {
@@ -630,9 +639,6 @@ const FUZZ_LOAD: [&str; 5] = [
 /// transaction rolled back after it, over [`FUZZ_LOAD`].
 const FUZZ_SEEDS: u64 = 1000;
 
-/// The rounds a fuzzed statement's fixpoint may take before it is rejected.
-const FUZZ_FIX_ROUNDS: usize = 200;
-
 /// The checks of the planner's validator the fuzzed statements must reach: all but `Past`, as the
 /// generator writes no `at` block, and `Bounded`, as a statement declares no constraint, whose
 /// incremental checks alone are planned bounded.
@@ -683,12 +689,7 @@ fn every_plan_of_the_fuzzed_statements_keeps_the_plan_invariants() {
     let writes: Vec<String> = FUZZ_LOAD.iter().map(ToString::to_string).collect();
     let before = plans_checked();
     process(&mut Sim::new(0, Config::default()), |rt| {
-        let options = OpenOptions {
-            create: Some(CreateOptions::default()),
-            fix_rounds: Some(FUZZ_FIX_ROUNDS),
-            ..OpenOptions::default()
-        };
-        let db = Database::open_in(rt, "fuzzed.adt", &Log::new(log), &options)
+        let db = Database::open_in(rt, "fuzzed.adt", &Log::new(log), &creating())
             .unwrap_or_else(|e| panic!("the engine does not open the fuzz schema: {e:?}"));
         write(&db, &writes);
         for seed in 0..profile::deep(FUZZ_SEEDS) {
@@ -849,9 +850,8 @@ fn registered_got(
         let log = Log::new(vec![case.migration.clone()]);
         let db = loop {
             let options = OpenOptions {
-                create: Some(CreateOptions::default()),
                 registrations: bundles.iter().map(|(_, r)| r.clone()).collect(),
-                ..OpenOptions::default()
+                ..creating()
             };
             match Database::open_in(rt.clone(), "differential.adt", &log, &options) {
                 Ok(db) => break db,

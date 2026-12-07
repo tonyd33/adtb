@@ -9,9 +9,7 @@ use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, States, ValueDef, build, build_with};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{RelId, Ty, TypeId};
-use adtb_reference::{
-    Abort, Database, Fault, InMemory, Interpreter, Outcome, Rejection, Supply, Value,
-};
+use adtb_reference::{Abort, Database, InMemory, Interpreter, Outcome, Rejection, Supply, Value};
 
 #[derive(Debug)]
 pub struct Fixture {
@@ -21,6 +19,7 @@ pub struct Fixture {
     pub supply: Supply,
     /// The files a file scan reads.
     pub files: InMemory,
+    fix_limit: Option<usize>,
 }
 
 impl Fixture {
@@ -39,6 +38,15 @@ impl Fixture {
             db: Database::new(),
             supply: Supply::default(),
             files: InMemory::default(),
+            fix_limit: None,
+        }
+    }
+
+    /// Returns the fixture whose fixpoints are rejected past `rounds` rounds.
+    pub fn with_fix_limit(self, rounds: usize) -> Fixture {
+        Fixture {
+            fix_limit: Some(rounds),
+            ..self
         }
     }
 
@@ -50,6 +58,7 @@ impl Fixture {
             db: Database::new(),
             supply: Supply::default(),
             files: InMemory::default(),
+            fix_limit: None,
         }
     }
 
@@ -137,7 +146,12 @@ impl Fixture {
     }
 
     pub fn interp(&self) -> Interpreter<'_> {
-        Interpreter::new(self.schema(), self.program(), &self.db).with_files(&self.files)
+        let interp =
+            Interpreter::new(self.schema(), self.program(), &self.db).with_files(&self.files);
+        match self.fix_limit {
+            Some(rounds) => interp.with_fix_limit(rounds),
+            None => interp,
+        }
     }
 
     /// Add to relation `rel` the rows the set expression `rows` denotes.
@@ -362,10 +376,6 @@ impl Fixture {
         assert_eq!(1, s.len(), "`{text}` has one element");
         s.into_iter().next().expect("one element")
     }
-
-    pub fn fault(&self, f: Fault) -> Value {
-        self.interp().fault_value(f)
-    }
 }
 
 pub fn set(vs: impl IntoIterator<Item = Value>) -> Value {
@@ -380,20 +390,8 @@ pub fn text(t: &str) -> Value {
     Value::text(t)
 }
 
-pub fn texts<'a>(ts: impl IntoIterator<Item = &'a str>) -> Value {
-    Value::set(ts.into_iter().map(Value::text))
-}
-
-pub fn ints(is: impl IntoIterator<Item = i64>) -> Value {
-    Value::set(is.into_iter().map(Value::Int))
-}
-
 pub fn key(i: i64) -> Value {
     Value::key(Value::Int(i))
-}
-
-pub fn keys(is: impl IntoIterator<Item = i64>) -> Value {
-    Value::set(is.into_iter().map(key))
 }
 
 fn checked(schema: adtb_lang::schema::Schema) -> Compiled {

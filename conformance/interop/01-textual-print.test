@@ -1,0 +1,87 @@
+# print gives a value's canonical textual syntax: its literal where it has one, else its form.
+schema
+  module test
+  fn f (x: F64) -> F64 = x
+  fn at (t: Text) -> Set Instant = match Instant.parse(t) | Some s -> [s.value] | None -> []
+  type User = { id: Key users, name: Text }
+  relation users : User key id generate sequence
+  type Login { id: Key logins, user: Key users }
+    = Password { hash: Bytes }
+    | Social   { sub: Text, at: Instant }
+  relation logins : Login key id generate uuidv7
+  type Email = new Text
+  type Cents = new I64
+  type Profile = { user: Key users, email: Email }
+  relation profiles : Profile key user
+  type Stage ordered = Draft | Sent { at: I64 } | Paid { at: I64, ref: Text }
+# Literals print in their query syntax.
+query
+  { int: print(-12), dec: print(1.50), small: print(-0.05), tenth: print(f(0.1)), big: print(f(1e300)), single: print(f32(0.1)) }
+----
+{ big: "1e300", dec: "1.50", int: "-12", single: "0.1", small: "-0.05", tenth: "0.1" }
+query
+  print("a\"b\\c\nd\u{7}")
+----
+"\"a\\\"b\\\\c\\nd\\u{7}\""
+query
+  { a: print(30s), b: print(-(90min)), c: print(0s), d: print(true), e: print(I64.parse("x")), f: print(I64.parse("3")) }
+----
+{ a: "30s", b: "-90min", c: "0s", d: "True", e: "None", f: "Some { value: 3 }" }
+# Values with no literal print in their forms.
+query
+  { nan: print(f(0.0) / f(0.0)), inf: print(f(1.0) / f(0.0)), neg: print(f32(-1.0) / f32(0.0)) }
+----
+{ inf: "inf", nan: "NaN", neg: "-inf" }
+query
+  { instant: print(Instant.parse("2026-10-25T09:30:00Z")), date: print(Date.parse("2026-10-25")), time: print(Time.parse("09:30:00")), datetime: print(DateTime.parse("2026-10-25T09:30:00")), zoned: print(ZonedDateTime.parse("2026-10-25T09:30:00[Europe/Paris]")) }
+----
+{ date: "Some { value: 2026-10-25 }", datetime: "Some { value: 2026-10-25T09:30:00.000000 }", instant: "Some { value: 2026-10-25T09:30:00.000000Z }", time: "Some { value: 09:30:00.000000 }", zoned: "Some { value: 2026-10-25T09:30:00.000000[Europe/Paris] }" }
+query
+  { month: print(months(1)), back: print(days(-15)), empty: print(bytes("")), two: print(Bytes.parse("0x00FF")) }
+----
+{ back: "P0M-15D", empty: "0x", month: "P1M0D", two: "Some { value: 0x00ff }" }
+# A year outside 0000 to 9999 prints expanded, with a sign and at least five digits, and reads back.
+query
+  { zero: print(Date.parse("0000-01-01")), last: print(Date.parse("9999-12-31")), past: print(Date.parse("+10000-01-01")), before: print(Date.parse("-00001-12-31")), padded: print(Date.parse("+02026-01-02")) }
+----
+{ before: "Some { value: -00001-12-31 }", last: "Some { value: 9999-12-31 }", padded: "Some { value: 2026-01-02 }", past: "Some { value: +10000-01-01 }", zero: "Some { value: 0000-01-01 }" }
+query
+  { short: Date.parse("-0001-12-31"), unsigned: Date.parse("10000-01-01") }
+----
+{ short: None, unsigned: None }
+# Dates and times stop at the range of Instant.
+query
+  { last: print(Date.parse("+294247-01-10")), first: print(Date.parse("-290308-12-21")), after: Date.parse("+294247-01-11"), before: Date.parse("-290308-12-20") }
+----
+{ after: None, before: None, first: "Some { value: -290308-12-21 }", last: "Some { value: +294247-01-10 }" }
+query
+  { last: print(Instant.parse("+294247-01-10T04:00:54.775807Z")), first: print(Instant.parse("-290308-12-21T19:59:05.224192Z")), after: Instant.parse("+294247-01-10T04:00:54.775808Z"), before: Instant.parse("-290308-12-21T19:59:05.224191Z") }
+----
+{ after: None, before: None, first: "Some { value: -290308-12-21T19:59:05.224192Z }", last: "Some { value: +294247-01-10T04:00:54.775807Z }" }
+query
+  { first: print(DateTime.parse("-290308-12-21T19:59:05.224192")), last: print(DateTime.parse("+294247-01-10T04:00:54.775807")) }
+----
+{ first: "Some { value: -290308-12-21T19:59:05.224192 }", last: "Some { value: +294247-01-10T04:00:54.775807 }" }
+# Constructors, records, keys, newtypes, tags, spans and sets print as the spec states.
+query
+  { key: print(users.key(3)), keyed: print(profiles.key(users.key(2))), set: print([10, 2, 1]), empty: print((Set I64).parse("[]")) }
+----
+{ empty: "Some { value: [] }", key: "users.key(3)", keyed: "profiles.key(users.key(2))", set: "[1, 2, 10]" }
+query
+  { record: print({ b: "x", a: 1 }), unit_record: print({}), email: print(Email("a@b")), tag: print((Tag Stage).parse("Sent")), span: print(span(3, 7)), spaced: (Span I64).parse(" span( 3 ,7 ) ") == Some { value: span(3, 7) } }
+----
+{ email: "Email(\"a@b\")", record: "{ a: 1, b: \"x\" }", spaced: true, span: "span(3, 7)", tag: "Some { value: Sent }", unit_record: "{}" }
+query
+  from t in at("1970-01-01T00:00:00Z")
+  select print(Social { id: logins.key(uuid("01010101-0101-0101-0101-010101010101")), user: users.key(4), sub: "s", at: t })
+----
+"Social { id: logins.key(uuid(\"01010101-0101-0101-0101-010101010101\")), user: users.key(4), sub: \"s\", at: 1970-01-01T00:00:00.000000Z }"
+query
+  { bytes: print(bytes("hé")), option: print(Some { value: 1.50 }), cents: print(Cents(5)) }
+----
+{ bytes: "0x68c3a9", cents: "Cents(5)", option: "Some { value: 1.50 }" }
+# Equal values print identically.
+query
+  { set: print(Some { value: [2, 1] }) == print((Set I64).parse("[1, 2, 2]")), text: print(Text.parse("\"\u{e9}\"")) == print(Text.parse("\"e\\u{301}\"")) }
+----
+{ set: true, text: true }

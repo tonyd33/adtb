@@ -1,0 +1,72 @@
+# Text functions follow the Unicode tables: normalisation, full case mapping and folding, clusters, patterns and collation.
+schema
+  module test
+# Concatenation renormalises, reordering combining marks canonically.
+query
+  "\u{1e0b}" ++ "\u{323}"
+----
+"\u{1e0d}\u{307}"
+query
+  "e" ++ "\u{301}" == "\u{e9}"
+----
+true
+# Case mapping is full, renormalised and has no locale.
+query
+  { a: upper("\u{390}"), b: lower("\u{130}"), c: lower("\u{3a3}\u{3a3}"), d: upper("\u{fb03}"), e: lower("ISTANBUL") }
+----
+{ a: "\u{3aa}\u{301}", b: "i\u{307}", c: "\u{3c3}\u{3c2}", d: "FFI", e: "istanbul" }
+query
+  { a: fold("\u{1e9e}"), b: fold("\u{390}"), c: fold("\u{fb03}"), d: fold("Straße") == fold("STRASSE"), e: fold("\u{3c2}") }
+----
+{ a: "ss", b: "\u{390}", c: "ffi", d: true, e: "\u{3c3}" }
+# utf8 decodes to NFC, and bytes that are not UTF-8 give None.
+query
+  match Bytes.parse("0x65cc81") | Some b -> utf8(b.value) | None -> None
+----
+Some { value: "\u{e9}" }
+query
+  match Bytes.parse("0xff") | Some b -> utf8(b.value) | None -> None
+----
+None
+# grapheme_len counts extended grapheme clusters.
+query
+  { empty: grapheme_len(""), abc: grapheme_len("abc"), crlf: grapheme_len("\r\n"), flags: grapheme_len("\u{1f1eb}\u{1f1f7}\u{1f1e9}\u{1f1ea}"), family: grapheme_len("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}") }
+----
+{ abc: 3, crlf: 1, empty: 0, family: 1, flags: 2 }
+query
+  { syllable: grapheme_len("\u{1100}\u{1161}\u{11a8}"), composed: scalar_len("\u{1100}\u{1161}\u{11a8}"), trailing: grapheme_len("\u{1100}\u{1161}\u{11a8}\u{11a8}") }
+----
+{ composed: 1, syllable: 1, trailing: 1 }
+# matches is unanchored unless anchored, and ^ is the start of the text.
+query
+  { a: matches("xaby", "a.y$"), b: matches("xaby", "^a"), c: matches("", ""), d: matches("ab\nc", "^c") }
+----
+{ a: true, b: false, c: true, d: false }
+# matches works over scalar values, and its Perl classes are Unicode.
+query
+  { a: matches("\u{e9}", "^.$"), b: matches("\u{1f600}", "^.$"), c: matches("añb", "^\\p{L}+$"), d: matches("a1", "^\\p{L}+$"), e: matches("ПРИВЕТ", "^[а-я]+$") }
+----
+{ a: true, b: true, c: true, d: false, e: false }
+query
+  { a: matches("٣", "^\\d$"), b: matches("x", "^\\d$"), c: matches("é_1", "^\\w+$"), d: matches("a-b", "^\\w+$"), e: matches("a\u{2003}b", "^a\\sb$"), f: matches("café bar", "café\\b"), g: matches("cafés", "café\\b") }
+----
+{ a: true, b: false, c: true, d: false, e: true, f: true, g: false }
+# matches is case sensitive unless it begins with (?i), which folds one scalar to one.
+query
+  { a: matches("ABC", "abc"), b: matches("ABC", "(?i)abc"), c: matches("ПРИВЕТ", "(?i)^привет$"), d: matches("\u{df}", "(?i)^ss$") }
+----
+{ a: false, b: true, c: true, d: false }
+# collate gives UTS 10 sort keys under the named tailoring and strength.
+query
+  { root: collate("a", "und@cldr-49") < collate("B", "und@cldr-49"), code_points: "B" < "a", de: collate("\u{f6}", "de@cldr-49") < collate("z", "de@cldr-49"), sv: collate("z", "sv@cldr-49") < collate("\u{f6}", "sv@cldr-49"), numeric: collate("a2", "en-u-kn-true@cldr-49") < collate("a10", "en-u-kn-true@cldr-49"), plain: collate("a10", "en@cldr-49") < collate("a2", "en@cldr-49") }
+----
+{ code_points: true, de: true, numeric: true, plain: true, root: true, sv: true }
+query
+  { a: collate("a", "und-u-ks-level1@cldr-49") == collate("A", "und-u-ks-level1@cldr-49"), b: collate("a", "und-u-ks-level1@cldr-49") == collate("\u{e1}", "und-u-ks-level1@cldr-49"), c: collate("a", "und-u-ks-level2@cldr-49") == collate("\u{e1}", "und-u-ks-level2@cldr-49"), d: collate("a", "und-u-ks-level2@cldr-49") == collate("A", "und-u-ks-level2@cldr-49"), e: collate("a", "und-u-ks-level3@cldr-49") == collate("A", "und-u-ks-level3@cldr-49"), f: collate("a", "und@cldr-49") == collate("A", "und@cldr-49") }
+----
+{ a: true, b: true, c: false, d: true, e: false, f: false }
+# A sort key is fixed by its collation name.
+query
+  collate("Straße", "de@cldr-49")
+----
+0x4f514d2b4f4f330142700601dcc3e0d305
