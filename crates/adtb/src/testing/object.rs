@@ -342,7 +342,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
         match object {
             Object::Heap(id) | Object::Large(id) => w.heap_of(id),
             Object::History(id) | Object::HistoryLarge(id) => w.history_heap_of(id),
-            Object::CatalogRows => w.kept_store(),
+            Object::CatalogRows => w.structures().rows(),
             _ => None,
         }
         .ok_or(Failed::Absent(object))

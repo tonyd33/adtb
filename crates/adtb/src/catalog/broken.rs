@@ -9,6 +9,7 @@ use adtb_lang::types::Ty;
 
 use crate::exec::{self, Val};
 use crate::key::Value;
+use crate::storage::Quarantine;
 use crate::{plan, write};
 
 use super::Error;
@@ -62,6 +63,8 @@ pub enum Broken {
     ChangeMoved(Changing),
     /// A grant row id is drawn with no page of id counters named.
     NoSequences,
+    /// A mark a read or change of the catalog meets is of no structure the catalog holds.
+    UnheldMark(Quarantine),
     /// Rows share a key of a unique, of this catalog id, whose constructors at the migration's
     /// end do not reach theirs.
     UnreachedShared(CatIndexId),
@@ -189,6 +192,7 @@ impl fmt::Display for Broken {
                 write!(f, "a change of the catalog ended during its change {c:?}")
             }
             Broken::NoSequences => f.write_str("a grant row id needs a named page of id counters"),
+            Broken::UnheldMark(m) => write!(f, "{m:?} marks no structure the catalog holds"),
             Broken::UnreachedShared(id) => {
                 write!(
                     f,

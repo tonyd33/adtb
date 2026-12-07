@@ -42,10 +42,10 @@ mod transaction;
 mod validate;
 pub(crate) mod values;
 
-pub(crate) use structures::Structures;
 pub(crate) use structures::index_holder;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use structures::relation_holder;
+pub(crate) use structures::{Name, Structures};
 
 #[cfg(test)]
 mod admit_tests;
@@ -983,28 +983,6 @@ impl Catalog {
     /// Returns every heap of this catalog, current and history.
     fn every_heap(&self) -> impl Iterator<Item = &Arc<Heap>> {
         self.heaps.values().chain(self.kept.heaps())
-    }
-
-    /// Returns the name a client sees of the heap or index of this catalog that `mark` marks, and
-    /// "the database" for any other.
-    fn mark_named(&self, mark: Quarantine) -> String {
-        let schema = self.schema();
-        let relation = |r: RelId| {
-            let relation = schema.relation(r);
-            format!("{}::{}", schema.module(relation.module).name, relation.name)
-        };
-        for (&(r, c), heap) in &self.heaps {
-            if mark == Quarantine::Heap(heap.id().0) {
-                let ctor = &schema.ty(schema.relation(r).elem_def).ctors()[c as usize].name;
-                return format!("{}.{ctor}", relation(r));
-            }
-        }
-        for (spec, index, _) in self.indexes.values() {
-            if mark == Quarantine::Index(index.tree().owner()) {
-                return format!("{} {}", relation(spec.relation), spec.clause);
-            }
-        }
-        "the database".to_owned()
     }
 
     /// Returns the mark of each heap and index of this catalog that `next` does not hold, and of

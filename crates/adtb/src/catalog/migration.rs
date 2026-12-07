@@ -128,8 +128,7 @@ impl Catalog {
             Ok(release) => release,
             Err((mark, _)) => {
                 (self.source.grants, self.sequences) = before;
-                let what = self.mark_named(mark);
-                return Err(change.fail(self, Error::Quarantined(mark, what)));
+                return Err(change.fail(self, self.structures().refusal(mark)));
             }
         };
         let landed = match change.commit_naming(self.root, |r| r.sequences = sequences, release) {

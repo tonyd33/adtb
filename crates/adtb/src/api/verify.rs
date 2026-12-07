@@ -833,7 +833,8 @@ impl<R: Runtime> Engine<R> {
             Denial::Orphaned { id, index } => Found::Structure {
                 at: format!(
                     "constraint {id}: an entry of {} names no version",
-                    self.db.owner_name(Owner::Tree(index))
+                    (self.db.structures().name(Owner::Tree(index)))
+                        .unwrap_or_else(|| format!("tree {index}, of no relation"))
                 ),
             },
             Denial::Unrun { id, why } => Found::Structure {
@@ -847,7 +848,12 @@ impl<R: Runtime> Engine<R> {
             job.phase("the file", 0.9);
             let inventory = self.db.structures().inventory(Some(self.db.txns()));
             let report = verify::verify_with(&self.pager, &inventory, Depth::FILE);
-            let found_of = |f| Found::of_problem(f, |o| self.db.owner_name(o));
+            let found_of = |f| {
+                Found::of_problem(f, |o| {
+                    let name = self.db.structures().name(o);
+                    name.unwrap_or_else(|| format!("{o}, of no relation"))
+                })
+            };
             found.extend(report.findings.iter().filter_map(found_of));
         }
         Ok(())

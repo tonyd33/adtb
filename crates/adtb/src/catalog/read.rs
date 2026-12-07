@@ -17,7 +17,7 @@ use crate::storage::{PageError, Pager, Quarantine};
 
 use super::codec::{Codec, MigrationRow};
 use super::oplog::StoredHashes;
-use super::structures::relation_holder;
+use super::structures::{Structures, ctor_named, relation_holder};
 use super::{Abandoning, Catalog, Error, Hash, Migrating, Rot, VersionHash};
 
 /// What a catalog transaction reads: the rows the snapshot of a hold sees, with the writes of a
@@ -113,15 +113,10 @@ impl Catalog {
 
     /// Returns the store of queries over this catalog's heaps and indexes at `at`.
     pub(super) fn store<R: Runtime>(&self, at: &Snapshot<'_, R>) -> Judged<R> {
-        let names = self
-            .heaps
-            .iter()
-            .map(|(&(r, c), heap)| (heap.id().0, self.ctor_named(r, c)))
-            .collect();
         let reader = at.txns.reader(at.pager, at.hold, at.own);
         Judged {
             store: Arc::new(Store::migrating(reader, self.bindings())),
-            names: Some(names),
+            structures: Some(self.structures()),
         }
     }
 
@@ -130,28 +125,10 @@ impl Catalog {
     fn admit<R: Runtime>(&self, at: &Snapshot<'_, R>, r: RelId, c: u32) -> Result<(), Error> {
         let id = self.heap(r, c).id().0;
         if at.marked(id) {
-            return Err(Error::Quarantined(
-                Quarantine::Heap(id),
-                self.ctor_named(r, c),
-            ));
+            return Err(self.structures().refusal(Quarantine::Heap(id)));
         }
         Ok(())
     }
-
-    /// Returns the name a client sees of constructor `c` of relation `r`.
-    fn ctor_named(&self, r: RelId, c: u32) -> String {
-        ctor_named(self.schema(), r, c)
-    }
-}
-
-fn ctor_named(schema: &Schema, r: RelId, c: u32) -> String {
-    let relation = schema.relation(r);
-    let ctor = &schema.ty(relation.elem_def).ctors()[c as usize].name;
-    format!(
-        "{}::{}.{ctor}",
-        schema.module(relation.module).name,
-        relation.name
-    )
 }
 
 /// Returns the rows of `heap` in the latest state of a database whose commit log has `damage`.
@@ -252,17 +229,20 @@ pub(super) fn stored_hashes<R: Runtime>(
     VersionHash::stored(version, Arc::new(migrations))
 }
 
-/// The store a catalog query runs over, and the name of each heap whose mark refuses a query
-/// reading it.
+/// The store a catalog query runs over, and the structures whose marks refuse a query reading
+/// them.
 pub(super) struct Judged<R: Runtime> {
     store: Arc<Store<R>>,
-    names: Option<BTreeMap<u32, String>>,
+    structures: Option<Structures>,
 }
 
 impl<R: Runtime> Judged<R> {
     /// Returns `store` with no mark judged, for `verify`.
     pub(super) fn verifying(store: Arc<Store<R>>) -> Judged<R> {
-        Judged { store, names: None }
+        Judged {
+            store,
+            structures: None,
+        }
     }
 
     pub(super) fn store(&self) -> &Arc<Store<R>> {
@@ -271,7 +251,7 @@ impl<R: Runtime> Judged<R> {
 
     /// Fail with [`Error::Quarantined`] naming the first heap of `reads` the pager marks.
     pub(super) fn admit(&self, reads: &plan::Reads) -> Result<(), Error> {
-        let Some(names) = &self.names else {
+        let Some(structures) = &self.structures else {
             return Ok(());
         };
         let pager = self.store.pager();
@@ -281,10 +261,8 @@ impl<R: Runtime> Judged<R> {
         let marks = pager.quarantined();
         for &HeapId(id) in &reads.heaps {
             let id = u32::try_from(id).expect("a heap id is a structure id");
-            if marks.contains(&Quarantine::Heap(id))
-                && let Some(name) = names.get(&id)
-            {
-                return Err(Error::Quarantined(Quarantine::Heap(id), name.clone()));
+            if marks.contains(&Quarantine::Heap(id)) {
+                return Err(structures.refusal(Quarantine::Heap(id)));
             }
         }
         Ok(())

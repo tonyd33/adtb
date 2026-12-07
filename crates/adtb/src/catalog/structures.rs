@@ -7,17 +7,17 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
 use crate::btree::{BTree, Index};
-use crate::heap::{Heap, LargeStore};
+use crate::heap::{Heap, HeapNo, LargeStore};
 use crate::key::CtorId;
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Phase};
 use crate::storage::{PageError, Pager, Pid, Quarantine, Stopped};
-use crate::verify::{Inventory, Sum};
+use crate::verify::{Inventory, Owner, Sum};
 
 use super::ids::{ctor_id, stored};
 use super::root::Root;
-use super::{Catalog, roots};
+use super::{Broken, Catalog, Error, roots};
 
 /// Returns the holder of the pages of a heap or tree of relation `r`, named `object`.
 pub(crate) fn relation_holder(schema: &Schema, r: RelId, object: Quarantine) -> Holder {
@@ -32,22 +32,22 @@ pub(crate) fn index_holder(schema: &Schema, r: RelId, owner: u32) -> Holder {
     relation_holder(schema, r, Quarantine::Index(owner))
 }
 
-/// The heaps and indexes of one sum, each with its holder.
+/// The heaps and indexes of one sum, each with its holder and the name a client sees of it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Listed {
-    heaps: Vec<(CtorId, Holder, Arc<Heap>)>,
-    indexes: Vec<(Holder, Index)>,
+    heaps: Vec<(CtorId, Holder, Arc<Heap>, String)>,
+    indexes: Vec<(Holder, Index, String)>,
 }
 
 impl Listed {
-    /// Add `heap`, the heap of constructor `ctor`, held by `holder`.
-    pub(super) fn heap(&mut self, ctor: CtorId, holder: Holder, heap: Arc<Heap>) {
-        self.heaps.push((ctor, holder, heap));
+    /// Add `heap`, the heap of constructor `ctor`, held by `holder`, named `name`.
+    pub(super) fn heap(&mut self, ctor: CtorId, holder: Holder, heap: Arc<Heap>, name: String) {
+        self.heaps.push((ctor, holder, heap, name));
     }
 
-    /// Add `index`, held by `holder`.
-    pub(super) fn index(&mut self, holder: Holder, index: Index) {
-        self.indexes.push((holder, index));
+    /// Add `index`, held by `holder`, named `name`.
+    pub(super) fn index(&mut self, holder: Holder, index: Index, name: String) {
+        self.indexes.push((holder, index, name));
     }
 }
 
@@ -61,7 +61,28 @@ pub(crate) struct Structures {
     rows: Option<Arc<Heap>>,
     history_large: LargeStore,
     sums: Vec<Listed>,
-    trees: Vec<(Holder, BTree)>,
+    trees: Vec<(Holder, BTree, &'static str)>,
+}
+
+/// What a client reads a structure of the file as.
+#[derive(Debug)]
+pub(crate) enum Name {
+    Database,
+    Of(String),
+    /// A structure no relation and no part of the catalog holds, which has no name.
+    Outside(Owner),
+}
+
+/// Returns the name a client sees of relation `r`, qualified by its module.
+pub(super) fn qualified(schema: &Schema, r: RelId) -> String {
+    let relation = schema.relation(r);
+    format!("{}::{}", schema.module(relation.module).name, relation.name)
+}
+
+/// Returns the name a client sees of constructor `c` of relation `r`.
+pub(super) fn ctor_named(schema: &Schema, r: RelId, c: u32) -> String {
+    let ctor = &schema.ty(schema.relation(r).elem_def).ctors()[c as usize].name;
+    format!("{}.{ctor}", qualified(schema, r))
 }
 
 impl Catalog {
@@ -82,28 +103,23 @@ impl Catalog {
         out.rows = Some(self.roots.verified());
         let schema = &self.schema();
         for (r, _) in schema.ids().relation_ids() {
-            let heaps = self
-                .heaps
-                .range((r, 0)..=(r, u32::MAX))
-                .map(|(&(_, c), h)| {
-                    let holder = relation_holder(schema, r, Quarantine::Heap(h.id().0));
-                    (stored(ctor_id(schema, r, c)), holder, h.clone())
-                })
-                .collect();
-            let indexes = self
-                .indexes
-                .of(r)
-                .map(|(_, index, _)| {
-                    let owner = index.tree().owner();
-                    let holder = index_holder(schema, r, owner);
-                    (holder, index.clone())
-                })
-                .collect();
-            out.sums.push(Listed { heaps, indexes });
+            let mut listed = Listed::default();
+            for (&(_, c), h) in self.heaps.range((r, 0)..=(r, u32::MAX)) {
+                let holder = relation_holder(schema, r, Quarantine::Heap(h.id().0));
+                let name = ctor_named(schema, r, c);
+                listed.heap(stored(ctor_id(schema, r, c)), holder, h.clone(), name);
+            }
+            for (spec, index, _) in self.indexes.of(r) {
+                let holder = index_holder(schema, r, index.tree().owner());
+                let name = format!("{} {}", qualified(schema, r), spec.clause);
+                listed.index(holder, index.clone(), name);
+            }
+            out.sums.push(listed);
         }
         let (past, record) = self.kept.structures(schema);
         out.sums.extend(past);
-        out.trees.push((Holder::CommitTimes, record));
+        out.trees
+            .push((Holder::CommitTimes, record, "the commit times tree"));
         out
     }
 }
@@ -127,8 +143,8 @@ impl Structures {
     /// history.
     pub(crate) fn objects(&self) -> BTreeSet<Quarantine> {
         let holders = self.sums.iter().flat_map(|s| {
-            let heaps = s.heaps.iter().map(|(_, holder, _)| holder);
-            heaps.chain(s.indexes.iter().map(|(holder, _)| holder))
+            let heaps = s.heaps.iter().map(|(_, holder, ..)| holder);
+            heaps.chain(s.indexes.iter().map(|(holder, ..)| holder))
         });
         holders
             .filter_map(|holder| match holder {
@@ -143,20 +159,58 @@ impl Structures {
         self.counters
     }
 
-    /// Returns whether `owner` owns the tree recording when each transaction kept in history
-    /// committed.
-    pub(crate) fn is_commit_times(&self, owner: u32) -> bool {
-        self.trees
-            .iter()
-            .any(|(h, t)| *h == Holder::CommitTimes && t.owner() == owner)
+    /// Returns what a client reads the structure `owner` as, from the entry naming it among the
+    /// structures [`Structures::inventory`] and [`Structures::holders`] walk; `None` when no
+    /// entry holds it.
+    pub(crate) fn name(&self, owner: Owner) -> Option<String> {
+        let heaps = || self.sums.iter().flat_map(|s| &s.heaps);
+        let indexes = || self.sums.iter().flat_map(|s| &s.indexes);
+        let rows = self.rows.as_ref();
+        let of = |name: &str| Some(name.to_owned());
+        match owner {
+            Owner::CommitLog => of("the commit log"),
+            Owner::Caller => of("the catalog's root or counters page"),
+            Owner::Heap(id) if rows.is_some_and(|r| r.id() == id) => of("the catalog's rows"),
+            Owner::Heap(id) => (heaps().find(|(_, _, h, _)| h.id() == id)).map(|(.., n)| n.clone()),
+            Owner::Tree(id) => indexes()
+                .find(|(_, i, _)| i.tree().owner() == id)
+                .map(|(.., n)| n.clone())
+                .or_else(|| {
+                    self.trees
+                        .iter()
+                        .find(|(_, t, _)| t.owner() == id)
+                        .and_then(|(.., n)| of(n))
+                }),
+            Owner::LargeStore(id) if self.history_large.id() == id => {
+                of("the history large-value store")
+            }
+            Owner::LargeStore(id) => (rows.iter().map(|r| r.large()))
+                .chain(heaps().map(|(_, _, h, _)| h.large()))
+                .find(|l| l.id() == id)
+                .and_then(|_| of("the large-value store")),
+        }
     }
 
-    /// Returns whether `id` is the heap id of the large-value store of every history heap.
-    pub(crate) fn is_history_large(&self, id: u32) -> bool {
-        self.history_large.id() == id
+    /// Returns what a client reads the object `mark` marks as.
+    pub(crate) fn mark_name(&self, mark: Quarantine) -> Name {
+        let owner = match mark {
+            Quarantine::Database => return Name::Database,
+            Quarantine::Heap(id) => Owner::Heap(HeapNo(id)),
+            Quarantine::Index(owner) => Owner::Tree(owner),
+        };
+        self.name(owner).map_or(Name::Outside(owner), Name::Of)
+    }
+
+    /// Returns the refusal of a read or change of the catalog meeting `mark`.
+    pub(super) fn refusal(&self, mark: Quarantine) -> Error {
+        match self.mark_name(mark) {
+            Name::Of(name) => Error::Quarantined(mark, name),
+            Name::Database | Name::Outside(_) => Broken::UnheldMark(mark).into(),
+        }
     }
 
     /// Returns the heap of the catalog's rows, which also holds the kept rows.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn rows(&self) -> Option<Arc<Heap>> {
         self.rows.clone()
     }
@@ -180,7 +234,7 @@ impl Structures {
                 h.walk(Holder::CatalogRows, || rows.held_pages(pager));
             }
             for sum in &self.sums {
-                for (_, holder, heap) in &sum.heaps {
+                for (_, holder, heap, _) in &sum.heaps {
                     h.walk(*holder, || heap.held_pages(pager));
                 }
             }
@@ -188,11 +242,11 @@ impl Structures {
                 h.walk(Holder::LargeStore, || store.held_pages(pager));
             }
             for sum in &self.sums {
-                for (holder, index) in &sum.indexes {
+                for (holder, index, _) in &sum.indexes {
                     h.walk(*holder, || index.tree().walk(pager));
                 }
             }
-            for (holder, tree) in &self.trees {
+            for (holder, tree, _) in &self.trees {
                 h.walk(*holder, || tree.walk(pager));
             }
         })
@@ -201,7 +255,7 @@ impl Structures {
     /// Returns the large-value store of every heap of a relation, current or history, once each.
     fn large(&self) -> Vec<LargeStore> {
         let mut out = Vec::new();
-        for (_, _, heap) in self.sums.iter().flat_map(|s| &s.heaps) {
+        for (_, _, heap, _) in self.sums.iter().flat_map(|s| &s.heaps) {
             if !out.contains(&heap.large()) {
                 out.push(heap.large());
             }
@@ -219,13 +273,17 @@ impl Structures {
             indexes: Vec::new(),
         });
         let sums = self.sums.iter().map(|s| Sum {
-            heaps: s.heaps.iter().map(|(c, _, h)| (*c, h.as_ref())).collect(),
-            indexes: s.indexes.iter().map(|(_, i)| i).collect(),
+            heaps: s
+                .heaps
+                .iter()
+                .map(|(c, _, h, _)| (*c, h.as_ref()))
+                .collect(),
+            indexes: s.indexes.iter().map(|(_, i, _)| i).collect(),
         });
         Inventory {
             transactions,
             sums: rows.chain(sums).collect(),
-            trees: self.trees.iter().map(|(_, t)| *t).collect(),
+            trees: self.trees.iter().map(|(_, t, _)| *t).collect(),
             pages: std::iter::once(self.root).chain(self.counters).collect(),
         }
     }

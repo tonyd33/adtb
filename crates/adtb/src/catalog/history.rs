@@ -22,7 +22,7 @@ use super::indexed::Indexes;
 use super::root::Root;
 use super::roots::RootsRow;
 use super::rot::Rot;
-use super::structures::{Listed, index_holder, relation_holder};
+use super::structures::{Listed, ctor_named, index_holder, qualified, relation_holder};
 use super::{Catalog, Error, Migrating, ROOTS};
 
 /// The transaction of each migration and the roots version recording it, by the version it made,
@@ -235,11 +235,15 @@ impl Kept {
         for (&(r, c), (past, of)) in &self.heaps {
             let holder = relation_holder(schema, r, Quarantine::Heap(*of));
             let sum = sums.entry(r).or_default();
-            sum.heap(stored(ctor_id(schema, r, c)), holder, past.clone());
+            let name = format!("the history of {}", ctor_named(schema, r, c));
+            sum.heap(stored(ctor_id(schema, r, c)), holder, past.clone(), name);
         }
         for (r, (past, owner)) in &self.indexes {
             let holder = index_holder(schema, *r, *owner);
-            sums.entry(*r).or_default().index(holder, past.clone());
+            let name = format!("the history key index of {}", qualified(schema, *r));
+            sums.entry(*r)
+                .or_default()
+                .index(holder, past.clone(), name);
         }
         (sums.into_values().collect(), self.record)
     }

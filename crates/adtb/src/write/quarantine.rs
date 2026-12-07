@@ -8,7 +8,7 @@ use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::schema::OnDelete;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::catalog::index_holder;
+use crate::catalog::{Name, index_holder};
 use crate::exec::Class;
 use crate::mvcc::Serializer;
 use crate::plan::{Catalog, IndexId};
@@ -21,8 +21,6 @@ use super::class::Met;
 use super::schema::Rel;
 use super::verify::Found;
 use super::{Database, Error, Text};
-use crate::heap::HeapNo;
-use crate::verify::Owner;
 
 /// What made a call fail as quarantined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,10 +136,10 @@ fn element(ty: &Ty) -> Option<&Ty> {
 impl<R: Runtime> Database<R> {
     /// Returns the name a client sees of `object`.
     pub(crate) fn quarantined_name(&self, object: Quarantine) -> String {
-        match object {
-            Quarantine::Database => "the database".to_owned(),
-            Quarantine::Heap(id) => self.owner_name(Owner::Heap(HeapNo(id))),
-            Quarantine::Index(owner) => self.owner_name(Owner::Tree(owner)),
+        match self.structures.mark_name(object) {
+            Name::Database => "the database".to_owned(),
+            Name::Of(name) => name,
+            Name::Outside(owner) => format!("{owner}, of no relation"),
         }
     }
 

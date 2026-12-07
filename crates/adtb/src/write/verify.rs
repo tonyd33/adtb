@@ -513,58 +513,6 @@ impl<R: Runtime> Database<R> {
         Ok(())
     }
 
-    /// Returns the name a client sees of the structure `owner`.
-    pub(crate) fn owner_name(&self, owner: Owner) -> String {
-        let retained = self.retained.as_deref();
-        let tree = |i: &Index| Owner::Tree(i.tree().owner());
-        for r in self.rels.values() {
-            for c in &r.ctors {
-                let named = format!("{}.{}", r.qualified, c.name);
-                if owner == Owner::Heap(self.bindings.heaps()[&c.heap].heap.id()) {
-                    return named;
-                }
-                if retained
-                    .and_then(|p| p.heaps.get(&c.heap))
-                    .is_some_and(|p| owner == Owner::Heap(p.heap.id()))
-                {
-                    return format!("the history of {named}");
-                }
-            }
-            for (id, ix) in &r.indexes {
-                if owner == tree(&self.bindings.indexes()[id].index) {
-                    return format!("{} {}", r.qualified, ix.clause);
-                }
-                if retained
-                    .and_then(|p| p.indexes.get(id))
-                    .is_some_and(|i| owner == tree(i))
-                {
-                    return format!("the history key index of {}", r.qualified);
-                }
-            }
-        }
-        if let Some(rows) = self.structures.rows() {
-            if owner == Owner::Heap(rows.id()) {
-                return "the catalog's rows".to_owned();
-            }
-            if owner == Owner::LargeStore(rows.large().id()) {
-                return "the large-value store".to_owned();
-            }
-        }
-        match owner {
-            Owner::Tree(id) if self.structures.is_commit_times(id) => {
-                "the commit times tree".to_owned()
-            }
-            Owner::LargeStore(id) if self.structures.is_history_large(id) => {
-                "the history large-value store".to_owned()
-            }
-            Owner::CommitLog => "the commit log".to_owned(),
-            Owner::Caller => "the catalog's root or counters page".to_owned(),
-            Owner::Heap(_) | Owner::Tree(_) | Owner::LargeStore(_) => {
-                format!("{owner}, of no relation")
-            }
-        }
-    }
-
     fn ctor_id(&self, r: &Rel, c: u32) -> u64 {
         let def = self.schema.relation(r.id).elem_def;
         let ctor = self.schema.ty(def).ctor_at(c);
@@ -574,30 +522,29 @@ impl<R: Runtime> Database<R> {
 
 #[cfg(any(test, feature = "testing"))]
 impl<R: Runtime> Database<R> {
+    fn rel_of(&self, relation: &str) -> Option<&Rel> {
+        self.rels.values().find(|r| r.qualified == relation)
+    }
+
     /// Returns the heap of constructor `ctor` of relation `relation`, by qualified name.
     pub(crate) fn heap_named(&self, relation: &str, ctor: &str) -> Option<HeapId> {
-        let r = self.rels.values().find(|r| r.qualified == relation)?;
+        let r = self.rel_of(relation)?;
         Some(r.ctors.iter().find(|c| c.name == ctor)?.heap)
     }
 
     /// Returns relation `relation`, by qualified name.
     pub(crate) fn rel_named(&self, relation: &str) -> Option<RelId> {
-        Some(self.rels.values().find(|r| r.qualified == relation)?.id)
+        Some(self.rel_of(relation)?.id)
     }
 
     /// Returns the key index of relation `relation`, by qualified name.
     pub(crate) fn key_index_named(&self, relation: &str) -> Option<IndexId> {
-        Some(
-            self.rels
-                .values()
-                .find(|r| r.qualified == relation)?
-                .key_index,
-        )
+        Some(self.rel_of(relation)?.key_index)
     }
 
     /// Returns the index of relation `relation`, by qualified name, of clause `clause`.
     pub(crate) fn index_named(&self, relation: &str, clause: &str) -> Option<IndexId> {
-        let r = self.rels.values().find(|r| r.qualified == relation)?;
+        let r = self.rel_of(relation)?;
         let (id, _) = r.indexes.iter().find(|(_, ix)| ix.clause == clause)?;
         Some(*id)
     }
@@ -656,11 +603,6 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn index_ids(&self) -> Vec<IndexId> {
         let indexes = self.rels.values().flat_map(|r| &r.indexes);
         indexes.map(|(id, _)| *id).collect()
-    }
-
-    /// Returns the heap of the catalog's rows.
-    pub(crate) fn kept_store(&self) -> Option<Arc<Heap>> {
-        self.structures.rows()
     }
 }
 
