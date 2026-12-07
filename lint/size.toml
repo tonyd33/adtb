@@ -36,7 +36,7 @@
 "crates/adtb-store" = 103115
 "crates/adtb-sys" = 17221
 "crates/adtb-tree-sitter" = 107
-"xtask" = 27937
+"xtask" = 27953
 
 [test]
 "crates/adtb" = 196734
@@ -58,7 +58,7 @@
 "crates/adtb-sys" = 8832
 "crates/adtb-testkit" = 152306
 "crates/adtb-tree-sitter" = 1237
-"xtask" = 6897
+"xtask" = 6937
 
 [unparsed]
 "crates/adtb-heap-cap/src/lib.rs" = 15
