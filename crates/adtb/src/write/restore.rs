@@ -197,10 +197,10 @@ impl<R: Runtime> Restoring<'_, R> {
         }
         let schema = &*db.schema;
         let mut terms = Terms::extending(Arc::clone(db.normal.valid().shared()));
-        let named: Vec<(Violator, String, Tm)> = super::delta::denials(schema, &db.normal)?
+        let named: Vec<(Violator, String, Tm)> = crate::delta::denials(schema, &db.normal)?
             .into_iter()
             .map(|(of, name, t)| {
-                let t = super::delta::unchanged(schema, &mut terms, t);
+                let t = crate::delta::unchanged(schema, &mut terms, t);
                 (Violator::Denial(of), name, t)
             })
             .collect();

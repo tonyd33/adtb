@@ -10,7 +10,7 @@ use adtb_lang::types::Ty;
 use crate::exec::{self, Val};
 use crate::key::Value;
 use crate::storage::Quarantine;
-use crate::{plan, write};
+use crate::{delta, plan};
 
 use super::Error;
 use super::change::Failed;
@@ -58,7 +58,7 @@ pub enum Broken {
     /// A constraint's query has this type, not a set's.
     NotSetTyped(Ty),
     /// Compiling the incremental checks of a schema breaks a guarantee of the checker.
-    Admission(write::Broken),
+    Admission(delta::Broken),
     /// A change of the catalog ended while its root page records this other change in progress.
     ChangeMoved(Changing),
     /// A grant row id is drawn with no page of id counters named.

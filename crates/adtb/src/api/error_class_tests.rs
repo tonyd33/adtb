@@ -378,11 +378,9 @@ fn store_broken_rows() -> Vec<Row> {
     let plan = || crate::plan::Broken::GroupFieldMissing;
     let c = Class::Checker;
     vec![
-        broken_row(B::BoundedPlan(plan()), c, "a group has a key and rows"),
         broken_row(B::StatementPlan(plan()), c, "a group has a key and rows"),
-        broken_row(B::WholePlan(plan()), c, "a group has a key and rows"),
         broken_row(
-            B::Compile(exec::Broken::EmptyRange),
+            B::Delta(crate::delta::Broken::Compile(exec::Broken::EmptyRange)),
             c,
             "an aggregate that is not an Option ranges over a nonempty range",
         ),
@@ -627,7 +625,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 83;
+const SLOTS: usize = 81;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -676,7 +674,7 @@ fn slot(e: &write::Error) -> usize {
             exec::Error::Overloaded => 70,
         },
         write::Error::Internal(b) => match b.as_ref() {
-            B::BoundedPlan(_) => 33,
+            B::Delta(_) => 33,
             B::StatementPlan(_) => 34,
             B::DuplicateKey(_) => 35,
             B::DenialNotSet(_) => 36,
@@ -716,14 +714,12 @@ fn slot(e: &write::Error) -> usize {
             B::Unadmitted { .. } => 67,
             B::UniqueUnnamed { .. } => 68,
             B::UnsortedBuild(_) => 69,
-            B::WholePlan(_) => 71,
-            B::Compile(_) => 72,
             B::IdleDeltaReports(_) => 73,
             B::NoDirectory => 75,
             B::Unencodable(_) => 76,
             B::KeptTooLarge { .. } => 77,
-            B::ResultNotSet(_) => 81,
-            B::Undispatched(_) => 82,
+            B::ResultNotSet(_) => 72,
+            B::Undispatched(_) => 71,
         },
     }
 }

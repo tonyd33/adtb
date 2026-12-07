@@ -641,7 +641,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns each incremental check the constraint or check `name`, by qualified name, is
     /// admitted with, or an invalid error when the schema has no constraint or check `name`.
-    pub fn explain_checks(&self, name: &str) -> Result<Vec<write::CheckPlan>, Error> {
+    pub fn explain_checks(&self, name: &str) -> Result<Vec<crate::CheckPlan>, Error> {
         let e = &self.engine.call()?;
         let plans = e.db.checks(name).ok_or_else(|| {
             Error::invalid(format!("the schema has no constraint or check `{name}`"))

@@ -122,7 +122,7 @@ pub(crate) use root::Unbegun;
 pub(crate) use rot::{Rot, detail};
 #[cfg(test)]
 pub(crate) use rows::declared;
-pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexed_fields, indexes};
+pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexes};
 pub(crate) use validate::Denial;
 
 use admit::{Admitted, Indexing};

@@ -238,7 +238,7 @@ fn unchanged(
     let mut terms = normal.terms().clone();
     let mut held = held(schema, normal)?;
     for h in &mut held {
-        h.t = crate::write::unchanged(schema, &mut terms, h.t);
+        h.t = crate::delta::unchanged(schema, &mut terms, h.t);
     }
     let roots: Vec<(Tm, Vec<Var>)> = held.iter().map(|h| (h.t, Vec::new())).collect();
     let terms = kernel::ValidTerms::new(schema, terms, &roots)

@@ -537,6 +537,7 @@ include = [
   "crates/adtb/src/write/input.rs",
   "crates/adtb/src/write/keyed.rs",
   "crates/adtb/src/write/change.rs",
+  "crates/adtb/src/delta/admission.rs",
 ]
 
 [rule.rows.write_collections]

@@ -4,9 +4,9 @@ use adtb_lang::ids::CatCtorId;
 use adtb_lang::kernel::{Const, Invalid, Kind};
 use adtb_lang::textual::PrintError;
 
-use crate::catalog;
 use crate::exec::{self, Val};
 use crate::plan;
+use crate::{catalog, delta};
 
 use crate::storage::Quarantine;
 
@@ -22,15 +22,10 @@ use super::{Error, Rejection};
     )
 )]
 pub enum Broken {
-    /// Planning an incremental check breaks a guarantee of the checker or the normaliser.
-    BoundedPlan(plan::Broken),
+    /// Compiling a schema's incremental checks breaks a guarantee of the checker or the planner.
+    Delta(delta::Broken),
     /// Planning a statement's read breaks a guarantee of the checker or the normaliser.
     StatementPlan(plan::Broken),
-    /// Planning the whole query of a constraint or check breaks a guarantee of the checker or the
-    /// normaliser.
-    WholePlan(plan::Broken),
-    /// Compiling a plan breaks a guarantee of the planner.
-    Compile(exec::Broken),
     DuplicateKey(Vec<u8>),
     /// A bulk build was handed this entry after one not below it.
     UnsortedBuild(Vec<u8>),
@@ -150,6 +145,12 @@ impl From<Broken> for Error {
     }
 }
 
+impl From<delta::Broken> for Error {
+    fn from(b: delta::Broken) -> Error {
+        Broken::Delta(b).into()
+    }
+}
+
 /// Returns `e` as a person reads it, each quarantined object named by `name`.
 pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> String {
     match e {
@@ -213,10 +214,8 @@ fn rejection(r: &Rejection) -> String {
 impl fmt::Display for Broken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Broken::BoundedPlan(b) | Broken::StatementPlan(b) | Broken::WholePlan(b) => {
-                write!(f, "{b}")
-            }
-            Broken::Compile(b) => write!(f, "{b}"),
+            Broken::StatementPlan(b) => write!(f, "{b}"),
+            Broken::Delta(b) => write!(f, "{b}"),
             Broken::DuplicateKey(key) => write!(f, "a duplicate of key {key:?} in a unique index"),
             Broken::UnsortedBuild(entry) => {
                 write!(

@@ -4,7 +4,7 @@ use adtb_lang::kernel::{Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
-use super::delta::scope_name;
+use super::scope_name;
 
 /// The positions a read can sit in, relative to the query's result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

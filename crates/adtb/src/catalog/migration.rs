@@ -14,13 +14,13 @@ use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::btree::Index;
+use crate::delta::{self, admission::Unadmitted};
 use crate::exec::{self, conv, from_stored_row, saturated};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
 use crate::plan::{HeapId, repr};
 use crate::runtime::Runtime;
 use crate::storage::Pager;
-use crate::write::Unadmitted;
 
 use super::admit::{self, Indexing};
 use super::codec::{Codec, MigrationRow};
@@ -235,11 +235,11 @@ impl Catalog {
             index_keys(schema, Some(&normal), spec, &self.hosts)?;
         }
         let catalog = planned(schema, specs.values(), &heaps);
-        let why = crate::write::refusals(schema, &normal, &catalog).map_err(|e| match e {
+        let why = delta::admission::refusals(schema, &normal, &catalog).map_err(|e| match e {
             Unadmitted::Broken(b) => Error::from(Broken::Admission(b)),
             Unadmitted::Spent(s) => Error::Refused(vec![s.to_string()]),
             Unadmitted::Exec(c, e) => classify(&format!("constraint {c}"), e, |b| {
-                Broken::Admission(crate::write::Broken::Compile(b))
+                Broken::Admission(delta::Broken::Compile(b))
             }),
         })?;
         if why.is_empty() {

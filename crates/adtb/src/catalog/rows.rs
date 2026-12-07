@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::ast::{Decl, ExprKind, QName, RelationClause, RelationDecl};
+use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
@@ -393,18 +393,6 @@ pub(super) fn index_heads(schema: &Schema) -> BTreeMap<u64, (RelId, bool, Vec<u3
         (id.raw(), (r, false, ctors))
     });
     keys.chain(declared).chain(implied).collect()
-}
-
-/// Returns the fields an index's clause names, or `None` if one of its expressions is not a
-/// field.
-pub(crate) fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
-    def.fields
-        .iter()
-        .map(|e| match &e.kind {
-            ExprKind::Name(QName { module: None, name }) => Some(name.text.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// Returns the steps of field path `path` through a row of constructor `c` of `r`, and the type

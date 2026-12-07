@@ -7,9 +7,9 @@ use adtb_lang::types::{RelId, Ty};
 use crate::plan::explain::{Arm, Describe, Node, Unnamed, ctor_of};
 use crate::runtime::Runtime;
 
-use super::delta::CheckPlan;
 use super::eval::Stmt;
 use super::{Broken, Database, Error};
+use crate::delta::CheckPlan;
 
 impl<R: Runtime> Database<R> {
     /// Returns each incremental check the constraint or check `name`, by qualified name, is

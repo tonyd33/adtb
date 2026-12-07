@@ -5,19 +5,23 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Agg, Build, Kind, Prim, Terms, Tm, Transition, Var};
 use adtb_lang::limit::{Pass, Spent};
 use adtb_lang::norm::{NormalProgram, Written};
-use adtb_lang::schema::{Committed, Schema};
+use adtb_lang::schema::{Committed, IndexDef, Schema};
 use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 
-use crate::catalog::indexed_fields;
+use adtb_lang::ast::{ExprKind, QName};
+
 use crate::plan::explain::{Describe, Node, Unnamed};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
 
-use super::Broken;
-
+pub(crate) mod admission;
 mod arms;
+mod broken;
+mod polarity;
 mod reads;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use broken::Broken;
 
 /// The rows of a constructor set that a delta query reads from the change set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -171,7 +175,7 @@ pub(super) fn compile(
     let mut found = Vec::new();
     let mut refused = Vec::new();
     for (of, qualified, t) in named {
-        let outside = super::polarity::non_monotone(schema, terms, t);
+        let outside = polarity::non_monotone(schema, terms, t);
         if !outside.is_empty() {
             refused.extend(outside.into_iter().map(|detail| Refusal {
                 constraint: qualified.clone(),
@@ -1441,4 +1445,16 @@ pub(crate) fn unchanged(schema: &Schema, terms: &mut Terms, t: Tm) -> Tm {
             Transition::Inserted | Transition::Deleted => b.empty_set(ty),
         })
     })
+}
+
+/// Returns the fields an index's clause names, or `None` if one of its expressions is not a
+/// field.
+fn indexed_fields(def: &IndexDef) -> Option<Vec<String>> {
+    def.fields
+        .iter()
+        .map(|e| match &e.kind {
+            ExprKind::Name(QName { module: None, name }) => Some(name.text.clone()),
+            _ => None,
+        })
+        .collect()
 }

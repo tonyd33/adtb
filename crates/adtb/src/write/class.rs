@@ -110,10 +110,8 @@ impl By {
 impl Broken {
     fn class(&self) -> Class {
         match self {
-            Broken::BoundedPlan(_)
+            Broken::Delta(_)
             | Broken::StatementPlan(_)
-            | Broken::WholePlan(_)
-            | Broken::Compile(_)
             | Broken::DuplicateKey(_)
             | Broken::UnsortedBuild(_)
             | Broken::DenialNotSet(_)

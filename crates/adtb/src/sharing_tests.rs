@@ -16,9 +16,9 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_testkit::profile::every_case;
 
+use crate::delta::admission::{Unadmitted, refusals};
 use crate::plan::{self, fixture};
 use crate::spend_tests::ALLOCATIONS_PER_SPEND;
-use crate::write::Unadmitted;
 
 const RAWS: &str = "type Raw = { id: Key raws, n: I64 }
 relation raws : Raw key id generate sequence
@@ -235,7 +235,7 @@ fn constraint(text: &str) -> Option<String> {
         Err(e) => return Some(e.to_string()),
     };
     let catalog = fixture::catalog(compiled.schema());
-    match crate::write::refusals(compiled.committed(), &normal, &catalog) {
+    match refusals(compiled.committed(), &normal, &catalog) {
         Ok(why) if why.is_empty() => None,
         Ok(why) => panic!("the witness is not admitted: {why:?}"),
         Err(Unadmitted::Spent(s)) => Some(s.to_string()),
