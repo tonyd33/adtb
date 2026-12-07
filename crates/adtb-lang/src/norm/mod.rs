@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+pub use crate::capability::Root;
 use crate::capability::{self, RootKind};
 use crate::check::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
-use crate::kernel::prim_ty::Bounds;
 use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;
@@ -21,72 +21,6 @@ pub use limit::Written;
 use limit::{Budget, within_run_bound};
 pub use normal::{AdhocParts, NormalAdhoc, NormalAggregate, NormalProgram, NormalQuery};
 use totality::Totality;
-
-/// A body of a program or of ad hoc text, by the object it belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Root {
-    Function(FnId),
-    Constraint(ConstraintIdx),
-    Check(CheckIdx),
-    Domain(TypeId),
-    Retag(RelId),
-    Default(RelId, usize),
-    Computed(RelId, usize),
-    IndexField(RelId, usize, usize),
-    /// An index field of a stored view, by function, index position and field position.
-    ViewIndexField(FnId, usize, usize),
-    Aggregate(usize),
-    Item(usize),
-    /// A term of the command at this position among the text's commands.
-    Command(usize),
-    Query,
-}
-
-impl Root {
-    /// Returns the bounds of the type parameters a body of this root names.
-    pub(crate) fn bounds(self, schema: &Schema) -> Bounds<'_> {
-        match self {
-            Root::Function(f) => Bounds::Declared(&schema.functions[f.0 as usize].type_params),
-            _ => Bounds::Declared(&[]),
-        }
-    }
-
-    /// Returns the qualified name of the declaration a program body of this root belongs to,
-    /// `None` for a root of ad hoc text or of a registered body.
-    pub fn object(self, schema: &Schema) -> Option<String> {
-        let (module, name) = match self {
-            Root::Function(f) | Root::ViewIndexField(f, ..) => {
-                let d = schema.function(f);
-                (d.module, &d.name)
-            }
-            Root::Constraint(c) => {
-                let d = schema.constraint(c);
-                (d.module, &d.name)
-            }
-            Root::Check(c) => {
-                let d = schema.check(c);
-                (d.module, &d.name)
-            }
-            Root::Domain(t) => {
-                let d = schema.ty(t);
-                (d.module, &d.name)
-            }
-            Root::Aggregate(i) => {
-                let d = &schema.aggregates[i];
-                (d.module, &d.name)
-            }
-            Root::Retag(r)
-            | Root::Default(r, _)
-            | Root::Computed(r, _)
-            | Root::IndexField(r, ..) => {
-                let d = schema.relation(r);
-                (d.module, &d.name)
-            }
-            Root::Item(_) | Root::Command(_) | Root::Query => return None,
-        };
-        Some(format!("{}::{name}", schema.module(module).name))
-    }
-}
 
 /// Why a body has no normal form.
 #[derive(Clone, Debug, PartialEq, Eq)]

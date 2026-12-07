@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use crate::capability::{self, Judge, Reach, RootKind};
-use crate::check::{Adhoc, AsSchema, Compiled};
+use crate::capability::{self, Reach, RootKind};
+use crate::check::{Adhoc, AsSchema, Compiled, Judge};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, Root};
 use crate::schema::{DefaultValue, Schema};

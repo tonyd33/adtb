@@ -16,7 +16,7 @@ impl Source {
     ) -> Result<Vec<Function>, Vec<FileDiag>> {
         let schema = checked.schema();
         let names = self.names_in(schema);
-        let judge = crate::capability::Judge::new(checked);
+        let judge = check::Judge::new(checked);
         let mut out = Vec::new();
         for (file, f) in self.files()? {
             let Some(module) = schema.module_named(&f.module.text) else {

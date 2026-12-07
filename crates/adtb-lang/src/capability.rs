@@ -1,14 +1,12 @@
-//! What each kind of root reads and what it may reach, and the judge of a root over its call closure.
+//! The roots of programs and ad hoc text, what each kind of root reads and what it may reach.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
-use crate::ast::FnBody;
-use crate::check::{AsSchema, Compiled, ProgramBody};
+use crate::kernel::prim_ty::Bounds;
 use crate::kernel::{Agg, Kind, Prim, Terms, Tm};
-use crate::norm::Root;
 use crate::schema::Schema;
-use crate::types::FnId;
+use crate::types::*;
 
 /// A body the checker admits, by what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -247,113 +245,79 @@ pub fn kind_of(schema: &Schema, root: Root) -> RootKind {
     }
 }
 
-/// A function or a user aggregate of a checked program.
+/// A body of a program or of ad hoc text, by the object it belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Callee {
+pub enum Root {
     Function(FnId),
-    Aggregate(u32),
+    Constraint(ConstraintIdx),
+    Check(CheckIdx),
+    Domain(TypeId),
+    Retag(RelId),
+    Default(RelId, usize),
+    Computed(RelId, usize),
+    IndexField(RelId, usize, usize),
+    /// An index field of a stored view, by function, index position and field position.
+    ViewIndexField(FnId, usize, usize),
+    Aggregate(usize),
+    Item(usize),
+    /// A term of the command at this position among the text's commands.
+    Command(usize),
+    Query,
 }
 
-/// What a body reaches itself and the functions and aggregates it calls.
-#[derive(Debug, Default)]
-struct Scan {
-    reaches: BTreeSet<Reach>,
-    calls: BTreeSet<Callee>,
-}
+impl Root {
+    /// Returns the bounds of the type parameters a body of this root names.
+    pub(crate) fn bounds(self, schema: &Schema) -> Bounds<'_> {
+        match self {
+            Root::Function(f) => Bounds::Declared(&schema.function(f).type_params),
+            _ => Bounds::Declared(&[]),
+        }
+    }
 
-/// The reaches of every function and aggregate of a checked program, each through everything it
-/// calls, cycles included.
-#[derive(Debug)]
-pub struct Judge<'a> {
-    schema: &'a Schema,
-    closed: HashMap<Callee, BTreeSet<Reach>>,
-}
-
-impl<'a> Judge<'a> {
-    pub fn new(c: &'a Compiled<impl AsSchema>) -> Self {
-        let (schema, program) = (c.schema(), c.program());
-        let mut scans: HashMap<Callee, Scan> = HashMap::new();
-        for (i, def) in schema.functions.iter().enumerate() {
-            let scan = match &def.body {
-                FnBody::Host {
-                    deterministic: false,
-                    ..
-                } => Scan {
-                    reaches: BTreeSet::from([Reach::Nondeterministic]),
-                    calls: BTreeSet::new(),
-                },
-                _ => Scan::default(),
-            };
-            scans.insert(Callee::Function(FnId(i as u32)), scan);
-        }
-        for (i, _) in schema.aggregates.iter().enumerate() {
-            scans.insert(Callee::Aggregate(i as u32), Scan::default());
-        }
-        for body in program.roots() {
-            let callee = match body {
-                ProgramBody::Function(f, _) => Callee::Function(f),
-                ProgramBody::Aggregate(i, _) => Callee::Aggregate(i as u32),
-                _ => continue,
-            };
-            let terms: Vec<Tm> = body.terms().into_iter().map(|(t, _)| t).collect();
-            scans.insert(callee, scan(schema, program.terms(), &terms));
-        }
-        let mut closed: HashMap<Callee, BTreeSet<Reach>> =
-            scans.iter().map(|(c, s)| (*c, s.reaches.clone())).collect();
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (c, s) in &scans {
-                let mut r = closed[c].clone();
-                for d in &s.calls {
-                    r.extend(closed.get(d).into_iter().flatten().copied());
-                }
-                if r.len() != closed[c].len() {
-                    closed.insert(*c, r);
-                    changed = true;
-                }
+    /// Returns the qualified name of the declaration a program body of this root belongs to,
+    /// `None` for a root of ad hoc text or of a registered body.
+    pub fn object(self, schema: &Schema) -> Option<String> {
+        let (module, name) = match self {
+            Root::Function(f) | Root::ViewIndexField(f, ..) => {
+                let d = schema.function(f);
+                (d.module, &d.name)
             }
-        }
-        Judge { schema, closed }
-    }
-
-    /// Refuse `t` of `terms`, a body of kind `root`, when it reaches what the entry of `root`
-    /// forbids, through every function and aggregate it calls, dead terms included.
-    pub fn judge(&self, root: RootKind, terms: &Terms, t: Tm) -> Result<(), Refusal> {
-        admit(root, &self.reaches(terms, t))
-    }
-
-    /// Returns whether function `f` reaches nothing nondeterministic through everything it calls.
-    pub(crate) fn deterministic_function(&self, f: FnId) -> bool {
-        self.deterministic(Callee::Function(f))
-    }
-
-    /// Returns whether the aggregate at position `i` reaches nothing nondeterministic through
-    /// everything it calls.
-    pub(crate) fn deterministic_aggregate(&self, i: usize) -> bool {
-        self.deterministic(Callee::Aggregate(i as u32))
-    }
-
-    fn deterministic(&self, c: Callee) -> bool {
-        !self
-            .closed
-            .get(&c)
-            .is_some_and(|r| r.contains(&Reach::Nondeterministic))
-    }
-
-    /// Returns everything `t` of `terms` reaches.
-    pub fn reaches(&self, terms: &Terms, t: Tm) -> BTreeSet<Reach> {
-        let Scan { mut reaches, calls } = scan(self.schema, terms, &[t]);
-        for c in calls {
-            reaches.extend(self.closed.get(&c).into_iter().flatten().copied());
-        }
-        reaches
+            Root::Constraint(c) => {
+                let d = schema.constraint(c);
+                (d.module, &d.name)
+            }
+            Root::Check(c) => {
+                let d = schema.check(c);
+                (d.module, &d.name)
+            }
+            Root::Domain(t) => {
+                let d = schema.ty(t);
+                (d.module, &d.name)
+            }
+            Root::Aggregate(i) => {
+                let d = &schema.aggregates[i];
+                (d.module, &d.name)
+            }
+            Root::Retag(r)
+            | Root::Default(r, _)
+            | Root::Computed(r, _)
+            | Root::IndexField(r, ..) => {
+                let d = schema.relation(r);
+                (d.module, &d.name)
+            }
+            Root::Item(_) | Root::Command(_) | Root::Query => return None,
+        };
+        Some(format!("{}::{name}", schema.module(module).name))
     }
 }
 
-/// Returns what the terms under `roots` reach themselves and what they call.
-fn scan(schema: &Schema, terms: &Terms, roots: &[Tm]) -> Scan {
-    let mut out = Scan::default();
+/// Returns what the terms under `roots` reach themselves and the functions and aggregates they call.
+pub(crate) fn scan(
+    schema: &Schema,
+    terms: &Terms,
+    roots: &[Tm],
+) -> (BTreeSet<Reach>, BTreeSet<Root>) {
+    let (mut reaches, mut calls) = (BTreeSet::new(), BTreeSet::new());
     let mut seen = HashSet::new();
     let mut todo = roots.to_vec();
     while let Some(t) = todo.pop() {
@@ -363,15 +327,15 @@ fn scan(schema: &Schema, terms: &Terms, roots: &[Tm]) -> Scan {
         let reach = match terms.kind(t) {
             Kind::Rel(r, _) => {
                 if schema.relation(*r).volatile {
-                    out.reaches.insert(Reach::Volatile);
+                    reaches.insert(Reach::Volatile);
                 }
                 Some(Reach::Relation)
             }
             Kind::Transition(_, r, _) => {
                 if schema.relation(*r).volatile {
-                    out.reaches.insert(Reach::Volatile);
+                    reaches.insert(Reach::Volatile);
                 }
-                out.reaches.insert(Reach::Relation);
+                reaches.insert(Reach::Relation);
                 Some(Reach::Transition)
             }
             Kind::Caller => Some(Reach::Caller),
@@ -379,20 +343,20 @@ fn scan(schema: &Schema, terms: &Terms, roots: &[Tm]) -> Scan {
             Kind::Fresh(..) => Some(Reach::Generate),
             Kind::Prim(Prim::ReadFile { .. }, _) => Some(Reach::File),
             Kind::Call { func, .. } => {
-                out.calls.insert(Callee::Function(*func));
+                calls.insert(Root::Function(*func));
                 None
             }
             Kind::Agg {
                 op: Agg::User(i), ..
             } => {
-                out.calls.insert(Callee::Aggregate(*i));
+                calls.insert(Root::Aggregate(*i as usize));
                 Some(Reach::UserAggregate)
             }
             k if k.is_write() => Some(Reach::Write),
             _ => None,
         };
-        out.reaches.extend(reach);
+        reaches.extend(reach);
         todo.extend(terms.children(t));
     }
-    out
+    (reaches, calls)
 }

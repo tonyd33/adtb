@@ -1,5 +1,5 @@
 use super::*;
-use crate::norm::Root;
+use crate::capability::Root;
 
 impl Program {
     /// Returns every body of the program, by the object it belongs to.

@@ -430,6 +430,6 @@ fn a_row_body_under_shared_branches_is_walked_once() {
     let row = terms.var("row", Ty::Unit);
     let leaf = terms.add_ill_typed(Kind::Var(row), Ty::Unit);
     let body = terms.doubled(test, leaf, 64);
-    let judge = crate::capability::Judge::new(&compiled);
+    let judge = Judge::new(&compiled);
     assert_eq!(Ok(()), judge.judge(RootKind::Fill, &terms, body));
 }
