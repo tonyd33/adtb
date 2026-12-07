@@ -32,17 +32,17 @@ impl Heap {
             let Some(page) = self.page(&guard) else {
                 return Ok(());
             };
-            let Some(format) = self.format_of(page) else {
+            if !Heap::in_format(page) {
                 self.refuse_format(pager, pid, guard)?;
                 continue;
-            };
+            }
             let mut roots: BTreeMap<usize, Vec<Tid>> = BTreeMap::new();
             for (root, members) in chain::roots(page, |s| chain::link(page, pid.0, s)) {
                 for member in members {
                     roots.entry(member).or_default().push(tid(pid, root));
                 }
             }
-            let versions = match self.versions_on(pager, pid, page, format)? {
+            let versions = match self.versions_on(pager, pid, page)? {
                 Ok(versions) => versions,
                 Err(bad) => {
                     self.refuse_bad(pager, pid, guard, bad)?;
@@ -76,10 +76,10 @@ impl Heap {
             let Some(page) = self.page(&guard) else {
                 return Ok(None);
             };
-            let Some(format) = self.format_of(page) else {
+            if !Heap::in_format(page) {
                 self.refuse_format(pager, pid, guard)?;
                 continue;
-            };
+            }
             let link = |s| chain::link(page, pid.0, s);
             let Some(members) = chain::from(page, usize::from(at.slot()), link) else {
                 return Ok(None);
@@ -89,14 +89,14 @@ impl Heap {
                 let Slot::Normal { at: bytes, .. } = page.get(slot) else {
                     break;
                 };
-                let (row, _) = match self.decode(pager, format, &page[bytes])? {
+                let (row, _) = match self.decode(pager, &page[bytes])? {
                     Ok(decoded) => decoded,
                     Err(bad) => {
                         self.refuse_bad(pager, pid, guard, bad)?;
                         continue 'read;
                     }
                 };
-                rows.push(self.upgrade(format, row));
+                rows.push(row);
             }
             return Ok(Some(rows));
         }

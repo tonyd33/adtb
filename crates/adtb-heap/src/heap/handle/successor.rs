@@ -7,7 +7,7 @@ use crate::storage::{Pager, Pid};
 use super::super::version::{Flags, Header};
 use super::super::write::{HeapWrite, Took};
 use super::super::{Error, Superseded, Undo, Undoable, WriteTarget};
-use super::{Heap, Judge, Put, Updated, version_bytes};
+use super::{Heap, Judge, Updated, version_bytes};
 
 impl Heap {
     /// Write `row` as the successor `xid` makes of the version at `at`, and point that version at
@@ -41,55 +41,49 @@ impl Heap {
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<(Updated, Superseded)>, Error> {
         let at = target.tid;
-        let (format, old_row, pointers) = loop {
+        let (old_row, pointers) = loop {
             let raw = self.raw(pager, at)?;
-            let Some((format, _, old)) = raw else {
+            let Some(old) = raw else {
                 target.check(self.id(), None)?;
                 panic!("{at:?} holds no version of heap {}", self.id);
             };
             target.check(self.id(), Some(Header::read(&old)))?;
-            match self.decode(pager, format, &old)? {
-                Ok((row, pointers)) => break (format, row, pointers),
+            match self.decode(pager, &old)? {
+                Ok(decoded) => break decoded,
                 Err(bad) => self.refuse_bad(pager, Pid(at.page()), (), bad)?,
             }
         };
-        let old_row = self.upgrade(format, old_row);
         let keys_kept = indexed.iter().all(|&i| old_row[i] == row[i]);
         let (body, held) = self.body(pager, xid, row, &pointers)?;
         let version = version_bytes(Header::new(xid), &body);
         let o = Pid(at.page());
         let mut tries = 0;
         while keys_kept && tries < 2 {
-            let pre = self.preconvert(pager, o, xid)?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(self, o)])?;
-            match self.try_put(write.stage(), pager, o, &version, Flags::HEAP_ONLY, pre)? {
-                Put::Done(t, c) => {
-                    self.supersede(
-                        write.stage(),
-                        pager,
-                        target,
-                        |w| w.superseded_by(xid),
-                        Some(t),
-                        Flags::HOT_UPDATED,
-                    )?;
-                    let retain = [&held[..], &c.gained].concat();
-                    let committed = write.commit(Took::HeapOnly(self, o), &retain, &c.dropped);
-                    let updated = Updated {
-                        tid: t,
-                        heap_only: true,
-                    };
-                    let change = Change::Update { heap_only: true };
-                    return Undoable::committed(
-                        (committed, self.id()),
-                        (updated, self.superseded(at, change)),
-                        Some(Undo::Restore(at, xid)),
-                        Some(Undo::Kill(t, xid)),
-                    );
-                }
-                Put::Stale => continue,
-                Put::Full => tries += 1,
+            if let Some(t) = self.try_put(write.stage(), pager, o, &version, Flags::HEAP_ONLY)? {
+                self.supersede(
+                    write.stage(),
+                    pager,
+                    target,
+                    |w| w.superseded_by(xid),
+                    Some(t),
+                    Flags::HOT_UPDATED,
+                )?;
+                let committed = write.commit(Took::HeapOnly(self, o), &held);
+                let updated = Updated {
+                    tid: t,
+                    heap_only: true,
+                };
+                let change = Change::Update { heap_only: true };
+                return Undoable::committed(
+                    (committed, self.id()),
+                    (updated, self.superseded(at, change)),
+                    Some(Undo::Restore(at, xid)),
+                    Some(Undo::Kill(t, xid)),
+                );
             }
+            tries += 1;
             drop(write);
             if !self
                 .prune_full(pager, o, judge.as_deref_mut())
@@ -100,35 +94,29 @@ impl Heap {
         }
         loop {
             let n = self.candidate(pager, version.len())?;
-            let pre = self.preconvert(pager, n, xid)?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(self, o), (self, n)])?;
-            match self.try_put(write.stage(), pager, n, &version, Flags::NONE, pre)? {
-                Put::Done(t, c) => {
-                    self.supersede(
-                        write.stage(),
-                        pager,
-                        target,
-                        |w| w.superseded_by(xid),
-                        Some(t),
-                        Flags::NONE,
-                    )?;
-                    let retain = [&held[..], &c.gained].concat();
-                    let committed = write.commit(Took::Found(self, n), &retain, &c.dropped);
-                    let updated = Updated {
-                        tid: t,
-                        heap_only: false,
-                    };
-                    let change = Change::Update { heap_only: false };
-                    return Undoable::committed(
-                        (committed, self.id()),
-                        (updated, self.superseded(at, change)),
-                        Some(Undo::Restore(at, xid)),
-                        Some(Undo::Kill(t, xid)),
-                    );
-                }
-                Put::Stale => continue,
-                Put::Full => {}
+            if let Some(t) = self.try_put(write.stage(), pager, n, &version, Flags::NONE)? {
+                self.supersede(
+                    write.stage(),
+                    pager,
+                    target,
+                    |w| w.superseded_by(xid),
+                    Some(t),
+                    Flags::NONE,
+                )?;
+                let committed = write.commit(Took::Found(self, n), &held);
+                let updated = Updated {
+                    tid: t,
+                    heap_only: false,
+                };
+                let change = Change::Update { heap_only: false };
+                return Undoable::committed(
+                    (committed, self.id()),
+                    (updated, self.superseded(at, change)),
+                    Some(Undo::Restore(at, xid)),
+                    Some(Undo::Kill(t, xid)),
+                );
             }
             drop(write);
             if n != o
@@ -182,12 +170,12 @@ impl Heap {
         let at = target.tid;
         let pointers = loop {
             let raw = self.raw(pager, at)?;
-            let Some((format, _, old)) = raw else {
+            let Some(old) = raw else {
                 target.check(self.id(), None)?;
                 panic!("{at:?} holds no version of heap {}", self.id);
             };
             target.check(self.id(), Some(Header::read(&old)))?;
-            match self.pointers(format, &old) {
+            match self.pointers(&old) {
                 Ok(pointers) => break pointers,
                 Err(_) => self.refuse_row(pager, Pid(at.page()), ())?,
             }
@@ -197,30 +185,24 @@ impl Heap {
         let o = Pid(at.page());
         loop {
             let n = to.candidate(pager, version.len())?;
-            let pre = to.preconvert(pager, n, xid)?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(self, o), (to, n)])?;
-            match to.try_put(write.stage(), pager, n, &version, Flags::RETAGGED_IN, pre)? {
-                Put::Done(t, c) => {
-                    self.supersede(
-                        write.stage(),
-                        pager,
-                        target,
-                        |w| w.superseded_by(xid),
-                        Some(t),
-                        Flags::MOVED,
-                    )?;
-                    let retain = [&held[..], &c.gained].concat();
-                    let committed = write.commit(Took::Found(to, n), &retain, &c.dropped);
-                    return Undoable::committed(
-                        (committed, self.id()),
-                        (t, self.superseded(at, Change::Retag)),
-                        Some(Undo::Restore(at, xid)),
-                        Some(Undo::Kill(t, xid)),
-                    );
-                }
-                Put::Stale => continue,
-                Put::Full => {}
+            if let Some(t) = to.try_put(write.stage(), pager, n, &version, Flags::RETAGGED_IN)? {
+                self.supersede(
+                    write.stage(),
+                    pager,
+                    target,
+                    |w| w.superseded_by(xid),
+                    Some(t),
+                    Flags::MOVED,
+                )?;
+                let committed = write.commit(Took::Found(to, n), &held);
+                return Undoable::committed(
+                    (committed, self.id()),
+                    (t, self.superseded(at, Change::Retag)),
+                    Some(Undo::Restore(at, xid)),
+                    Some(Undo::Kill(t, xid)),
+                );
             }
             drop(write);
             if to

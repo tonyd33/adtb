@@ -95,9 +95,6 @@ impl<R: Runtime> Drop for Retained<'_, R> {
     }
 }
 
-/// The row format of every store page.
-const FORMAT: u16 = 1;
-
 const HEAD: u32 = 0;
 const TAIL: u32 = 1;
 
@@ -343,7 +340,7 @@ impl LargeStore {
         let size = pager.page_size();
         let need = need_category(Arrangement::Slotted.need(tuple.len()), size);
         loop {
-            let room = self.space.room(pager, need, Arrangement::Slotted, FORMAT)?;
+            let room = self.space.room(pager, need, Arrangement::Slotted)?;
             let pid = room.ok_or(Error::NoDirectory)?;
             drop(pager.read_formatted(pid)?);
             let mut write = HeapWrite::new(pager);
@@ -380,8 +377,8 @@ impl LargeStore {
                     true
                 })?;
             }
-            let above = (self.space.reflect(stage, pager, pid, FORMAT, Fit::Chunk))
-                .map_err(|e| e.of_heap(heap))?;
+            let above =
+                (self.space.reflect(stage, pager, pid, Fit::Chunk)).map_err(|e| e.of_heap(heap))?;
             write
                 .commit_store(pager.reserve(), above)
                 .map_err(|f| f.of_heap(heap))?;
@@ -397,9 +394,7 @@ impl LargeStore {
         if store_page(copy, self.id()).is_none() {
             return Ok(());
         }
-        let above = self
-            .space
-            .reflect(fix.stage(), pager, pid, FORMAT, Fit::Refused)?;
+        let above = self.space.reflect(fix.stage(), pager, pid, Fit::Category)?;
         Ok(fix.commit_store(pager.reserve(), above)?)
     }
 
@@ -738,8 +733,7 @@ impl LargeStore {
                 gone.free(here);
                 self.space.vacate(stage, pager, here, position)?
             } else {
-                let fit = Fit::Pruned { roomier: true };
-                self.space.reflect(stage, pager, here, FORMAT, fit)?
+                self.space.reflect(stage, pager, here, Fit::Category)?
             };
             write.commit_store(gone, above)?;
             freed += 1;

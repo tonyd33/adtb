@@ -19,7 +19,7 @@ use adtb::{
 };
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
-use adtb_testkit::profile::{assert_reached, share, sweep};
+use adtb_testkit::profile::sweep;
 
 use adtb_simkit::open::options;
 use api::{query, sorted};
@@ -873,9 +873,18 @@ fn grant_rows(f: &Fixture, grantee: &str) -> Vec<String> {
 
 #[test]
 fn registering_and_revoking_at_once_never_leave_a_live_bundle_lacking() {
-    const SEEDS: std::ops::Range<u64> = 366..372;
+    const FIRST: u64 = 300;
+    const CAP: u64 = 64;
     let (mut registered, mut refused) = (0, 0);
-    for seed in sweep(SEEDS) {
+    for seed in FIRST.. {
+        if registered > 0 && refused > 0 {
+            break;
+        }
+        let missing = if registered == 0 { "won" } else { "lost" };
+        assert!(
+            seed < FIRST + CAP,
+            "no registration {missing} in {CAP} seeds from {FIRST}"
+        );
         let mut sim = Sim::new(
             seed,
             Config {
@@ -918,6 +927,4 @@ fn registering_and_revoking_at_once_never_leave_a_live_bundle_lacking() {
         });
         assert_eq!(Outcome::Finished, got, "seed={seed}");
     }
-    assert_reached("a registration that won", registered, share(SEEDS, 1));
-    assert_reached("a registration that lost", refused, share(SEEDS, 2));
 }

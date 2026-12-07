@@ -89,13 +89,12 @@ impl Heap {
     ) -> Result<(), PageError> {
         drop(held);
         let judge = |p: &PageExclusive<'_, R>| {
-            let page = self.page(p)?;
-            let format = self.format_of(page)?;
+            let page = self.page(p).filter(|&p| Heap::in_format(p))?;
             (0..page.slot_count()).find_map(|slot| {
                 let Slot::Normal { at, .. } = page.get(slot) else {
                     return None;
                 };
-                self.on_page(format, &page[at]).err().map(Shape::Row)
+                self.on_page(&page[at]).err().map(Shape::Row)
             })
         };
         pager.refuse_if(pid, judge).map_or(Ok(()), Err)
@@ -121,24 +120,22 @@ impl Heap {
         pager.refuse_if(pid, judge).map_or(Ok(()), Err)
     }
 
-    /// Fail with why the bytes of `version`, in format `format`, do not decode. Out-of-line
-    /// values are not read.
-    fn on_page(&self, format: FormatNo, version: &[u8]) -> Result<(), Undecoded> {
-        let layout = &self.format(format).layout;
+    /// Fail with why the bytes of `version` do not decode. Out-of-line values are not read.
+    fn on_page(&self, version: &[u8]) -> Result<(), Undecoded> {
+        let layout = &self.layout;
         let body = version.get(HEADER_LEN..).ok_or(Undecoded::Cut)?;
         let (fixed, stored) = layout.split(body)?;
         layout.check(fixed, &stored)
     }
 
-    /// Returns the row of `version` in format `format`, and the pointers of its out-of-line
-    /// values, or why the row does not decode.
+    /// Returns the row of `version` and the pointers of its out-of-line values, or why the row
+    /// does not decode.
     pub(in crate::heap) fn decode<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        format: FormatNo,
         version: &[u8],
     ) -> Result<Result<Decoded, Bad>, PageError> {
-        let layout = &self.format(format).layout;
+        let layout = &self.layout;
         let split = version.get(HEADER_LEN..).map(|body| layout.split(body));
         let Some(Ok((fixed, stored))) = split else {
             return Ok(Err(Bad::Page));
@@ -177,7 +174,7 @@ impl Heap {
 
     /// Count each version on page `pid` off the head of every large value it points at, each in
     /// an update of its own. Returns whether it counted off every version: `false` when a heap
-    /// page of this heap fails its check, names no format of it or holds a row that does not
+    /// page of this heap fails its check, names another row format or holds a row that does not
     /// decode, changing no count, or when a release fails.
     ///
     /// Precondition: no structure reaches the heap and no transaction reads it, and no version
@@ -186,41 +183,30 @@ impl Heap {
         let held = match pager.read(pid) {
             Ok(guard) => match self.page(&guard) {
                 None => return true,
-                Some(page) => page
-                    .check()
-                    .is_empty()
-                    .then(|| self.format_of(page))
-                    .flatten()
-                    .and_then(|format| self.held_on(page, format).ok()),
+                Some(page) => (page.check().is_empty() && Heap::in_format(page))
+                    .then(|| self.held_on(page).ok())
+                    .flatten(),
             },
             Err(_) => None,
         };
         held.is_some_and(|held| release_each(pager, &self.large, &held).is_ok())
     }
 
-    /// Returns the pointer of every out-of-line value a version on `page`, in row format
-    /// `format`, holds, or why the row of one does not decode.
-    pub(super) fn held_on(
-        &self,
-        page: HeapPage<'_>,
-        format: FormatNo,
-    ) -> Result<Vec<Pointer>, Undecoded> {
+    /// Returns the pointer of every out-of-line value a version on `page` holds, or why the row of
+    /// one does not decode.
+    pub(super) fn held_on(&self, page: HeapPage<'_>) -> Result<Vec<Pointer>, Undecoded> {
         let mut held = Vec::new();
         for slot in 0..page.slot_count() {
             if let Slot::Normal { at, .. } = page.get(slot) {
-                held.extend(self.pointers(format, &page[at])?);
+                held.extend(self.pointers(&page[at])?);
             }
         }
         Ok(held)
     }
 
-    pub(super) fn pointers(
-        &self,
-        format: FormatNo,
-        version: &[u8],
-    ) -> Result<Vec<Pointer>, Undecoded> {
+    pub(super) fn pointers(&self, version: &[u8]) -> Result<Vec<Pointer>, Undecoded> {
         let body = version.get(HEADER_LEN..).ok_or(Undecoded::Cut)?;
-        let (_, stored) = self.format(format).layout.split(body)?;
+        let (_, stored) = self.layout.split(body)?;
         Ok(stored
             .into_iter()
             .filter_map(|s| match s {
@@ -230,14 +216,13 @@ impl Heap {
             .collect())
     }
 
-    /// Returns the versions on `page`, page `pid` of the heap in row format `format`, in slot
-    /// order, or why the row of one does not decode.
+    /// Returns the versions on `page`, page `pid` of the heap, in slot order, or why the row of
+    /// one does not decode.
     pub(in crate::heap) fn versions_on<R: Runtime>(
         &self,
         pager: &Pager<R>,
         pid: Pid,
         page: HeapPage<'_>,
-        format: FormatNo,
     ) -> Result<Result<Vec<Version>, Bad>, PageError> {
         let mut found = Vec::new();
         for slot in 0..page.slot_count() {
@@ -245,7 +230,7 @@ impl Heap {
                 continue;
             };
             let bytes = &page[at];
-            let (row, _) = match self.decode(pager, format, bytes)? {
+            let (row, _) = match self.decode(pager, bytes)? {
                 Ok(decoded) => decoded,
                 Err(bad) => return Ok(Err(bad)),
             };
@@ -253,7 +238,7 @@ impl Heap {
                 tid: tid(pid, slot),
                 header: Header::read(bytes),
                 flags,
-                row: self.upgrade(format, row),
+                row,
             });
         }
         Ok(Ok(found))
@@ -267,11 +252,11 @@ impl Heap {
             let Some(page) = self.page(&guard).filter(|p| p.check().is_empty()) else {
                 return Ok(());
             };
-            let Some(format) = self.format_of(page) else {
+            if !Heap::in_format(page) {
                 self.refuse_format(pager, pid, guard)?;
                 continue;
-            };
-            match self.versions_on(pager, pid, page, format)? {
+            }
+            match self.versions_on(pager, pid, page)? {
                 Ok(_) => return Ok(()),
                 Err(bad) => self.refuse_bad(pager, pid, guard, bad)?,
             }

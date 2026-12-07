@@ -34,7 +34,7 @@ fn space(pager: &Pager<OsRuntime>, pages: usize) -> Space {
     let space = Space::create(pager, 7, 2, None).unwrap();
     for _ in 0..pages {
         space
-            .append(pager, space.root(), Arrangement::Slotted, 1)
+            .append(pager, space.root(), Arrangement::Slotted)
             .unwrap();
     }
     space
@@ -296,7 +296,7 @@ fn a_directory_page_out_of_shape_stops_a_holder_walk_and_refuses_the_page_naming
     let pager = pager(&scratch);
     let s = space(&pager, 0);
     put_u16(&pager, s.root(), LEVEL, 32);
-    let got = s.append(&pager, s.root(), Arrangement::Slotted, 1);
+    let got = s.append(&pager, s.root(), Arrangement::Slotted);
     assert_eq!(
         refused(s.root(), Shape::Frame),
         got,
@@ -327,7 +327,7 @@ fn a_directory_page_out_of_shape_stops_a_holder_walk_and_refuses_the_page_naming
         let damaged = pager.damaged();
         assert!(matches!(s.held(&pager), Err(Stopped::Shape)), "{what}");
         assert_eq!(damaged, pager.damaged(), "{what}: the walk recorded damage");
-        let got = s.append(&pager, s.root(), Arrangement::Slotted, 1);
+        let got = s.append(&pager, s.root(), Arrangement::Slotted);
         assert_eq!(refused(nodes[blamed], Shape::Frame), got, "{what}");
     }
     pager.close();
@@ -346,7 +346,7 @@ fn an_inner_entry_naming_a_staged_page_refuses_its_directory_page_and_keeps_the_
     let mut stage = Stage::new();
     let end = pager.page_size() - 1;
     stage.page(&pager, Rank::Heap(last)).unwrap()[end] = 9;
-    let got = s.reflect(&mut stage, &pager, last, 1, Fit::Took).map(drop);
+    let got = s.reflect(&mut stage, &pager, last, Fit::Category).map(drop);
     assert_eq!(refused(root, Shape::Kind).map_err(Refused::Page), got);
     assert_eq!(9, stage.read(&pager, Rank::Heap(last)).unwrap()[end]);
     drop(stage);
@@ -387,7 +387,7 @@ fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     let insert = heap.insert(&pager, Xid(1), &[Value::I64(1)]);
     assert_eq!(Err(Error::NoDirectory), insert.map(drop));
     let s = Space::open(9, Pid(0));
-    assert_eq!(Ok(None), s.find(&pager, 1, Arrangement::Slotted, 1));
+    assert_eq!(Ok(None), s.find(&pager, 1, Arrangement::Slotted));
     assert_eq!(Ok(false), s.names(&pager, 0, Pid(5), None));
     assert_eq!(Ok(Vec::new()), s.touched(&pager));
     assert_eq!(Ok(()), s.settle(&pager));
@@ -503,7 +503,7 @@ fn an_all_zero_page_an_entry_names_stops_a_holder_walk_and_refuses_the_page_nami
     redirect(&pager, s.root(), page, Pid((1 << 20) + 1));
     assert_eq!(
         refused(s.root(), Shape::Blank),
-        s.find(&pager, 1, Arrangement::Slotted, 1)
+        s.find(&pager, 1, Arrangement::Slotted)
     );
 
     for (what, at, blamed) in [("a map leaf", 3, 1), ("a map root", 1, 0)] {
@@ -540,7 +540,7 @@ fn a_search_meeting_an_entry_that_names_a_map_page_holds_no_latch_a_map_writer_w
     let (found, answer) = mpsc::channel();
     let p = pager.clone();
     rt.spawn("search", move || {
-        found.send(s.find(&p, 1, Arrangement::Slotted, 1)).unwrap();
+        found.send(s.find(&p, 1, Arrangement::Slotted)).unwrap();
     });
     std::thread::sleep(Duration::from_millis(200));
     let (latched, leaf_held) = mpsc::channel();
@@ -637,7 +637,7 @@ fn a_root_entry_past_the_last_position_refuses_the_root_within_a_bound() {
     options.page_size = 32768;
     let pager = Arc::new(Pager::create(rt.clone(), &options).unwrap());
     let s = Space::create(&pager, 7, 2048, None).unwrap();
-    s.append(&pager, s.root(), Arrangement::Slotted, 1).unwrap();
+    s.append(&pager, s.root(), Arrangement::Slotted).unwrap();
     let data = s.pages(&pager).unwrap()[0];
     let fresh = || pager.allocate(1, PageKind::FreeSpaceMap, 7).unwrap();
     let (inner, leaf, empty) = (fresh(), fresh(), fresh());

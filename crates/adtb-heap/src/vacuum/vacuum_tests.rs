@@ -4,7 +4,7 @@ use std::ops::{Bound, Range};
 use std::sync::{Arc, Mutex};
 
 use crate::btree::Index;
-use crate::heap::{FieldType, Flags, HEADER_LEN, Heap, HeapNo, Link, walk};
+use crate::heap::{Flags, HEADER_LEN, Heap, HeapNo, Link, walk};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Begun, Hold, Scope, Status, Transactions, Xid};
 use crate::runtime::Entropy;
@@ -874,94 +874,6 @@ fn a_value_no_version_points_at_waits_for_its_writer_then_goes() {
         assert!(large.pages(&db.pager).unwrap().is_empty());
         assert!(large.touched(&db.pager).unwrap().is_empty());
         assert_eq!(Vec::<String>::new(), db.verify_file());
-    });
-}
-
-fn counter_type(note: bool) -> Vec<FieldType> {
-    let mut t = vec![
-        FieldType::Scalar(Scalar::I64),
-        FieldType::Scalar(Scalar::I32),
-    ];
-    if note {
-        t.push(FieldType::Scalar(Scalar::Text));
-    }
-    t
-}
-
-#[test]
-fn vacuum_reopens_a_page_conversion_left_full() {
-    let mut sim = Sim::new(35, Config::default());
-    finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 4);
-        let pager = &mut db.pager;
-        let large = db.heaps[EMAIL].large();
-        let mut heap = Heap::create(pager, 31, counter_type(false), large).unwrap();
-        let begun = db.txns.begin(pager).unwrap();
-        let x = begun.xid();
-        let mut old: Vec<Tid> = Vec::new();
-        for k in 0.. {
-            let t = heap
-                .insert(pager, x, &[Value::I64(k), Value::I32(0)])
-                .unwrap();
-            if !old.is_empty() && t.page() != old[0].page() {
-                break;
-            }
-            old.push(t);
-        }
-        db.txns.commit(pager, begun).unwrap().done();
-        let first = old[0].page();
-        heap.add_format(
-            counter_type(true),
-            Box::new(|mut row| {
-                row.push(Value::Text("z".repeat(60)));
-                row
-            }),
-        )
-        .unwrap();
-        let begun = db.txns.begin(pager).unwrap();
-        let x = begun.xid();
-        let fresh = |k: i64| [Value::I64(k), Value::I32(1), Value::Text(String::new())];
-        let t = heap.insert(pager, x, &fresh(1000)).unwrap();
-        assert_ne!(first, t.page());
-        for t in &old[..old.len() * 3 / 4] {
-            heap.delete(pager, *t, x)
-                .kept(&crate::heap::Tested)
-                .unwrap()
-                .unchecked(&crate::heap::Tested);
-        }
-        db.txns.commit(pager, begun).unwrap().done();
-        let w = db.txns.horizon_now(31);
-        let mut freed = 0;
-        for pid in heap.pages(pager).unwrap() {
-            let slots = heap
-                .dead_slots(pager, pid, db.txns.judge(pager, w))
-                .unwrap();
-            freed += heap
-                .prune(pager, pid, db.txns.judge(pager, w), &slots, true)
-                .unwrap()
-                .freed;
-        }
-        assert!(freed >= old.len() * 3 / 4, "{freed} freed");
-        let found = verify::verify_store(pager, large, &[&heap]).findings;
-        assert_eq!(Vec::<verify::Finding>::new(), found);
-        let mut heap = Heap::open(pager, 31, heap.root(), counter_type(false), large).unwrap();
-        heap.add_format(
-            counter_type(true),
-            Box::new(|mut row| {
-                row.push(Value::Text("z".repeat(60)));
-                row
-            }),
-        )
-        .unwrap();
-        let begun = db.txns.begin(pager).unwrap();
-        let x = begun.xid();
-        let t = heap.insert(pager, x, &fresh(1001)).unwrap();
-        assert_eq!(first, t.page());
-        db.txns.commit(pager, begun).unwrap().done();
-        let v = heap.read(pager, old[old.len() - 1]).unwrap().unwrap();
-        assert_eq!(Value::Text("z".repeat(60)), v.row[2]);
-        let found = verify::verify_store(pager, large, &[&heap]).findings;
-        assert_eq!(Vec::<verify::Finding>::new(), found);
     });
 }
 

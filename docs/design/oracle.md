@@ -415,7 +415,7 @@ split constructor Login.Social into Google { gid: Text } | Apple { sub: Text }
 
 ### 5.8 Schema walks
 
-A schema walk (§4) exercises recompilation of registered queries, lazy
-page format rewrites and staged schema jobs.
+A schema walk (§4) exercises recompilation of registered queries and
+staged schema jobs.
 
 Rulings: project/testing/differential, project/testing/ctor-partition, project/testing/tlp, project/testing/plan-toggle, project/testing/front-fuzz, project/testing/smo-laws

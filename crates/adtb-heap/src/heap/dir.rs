@@ -5,7 +5,9 @@ use crate::storage::{self, PageError, PageKind, Pager, Pid, Shape, Stopped};
 
 use super::Refused;
 use super::blame::{Blame, Holds, unchanged};
-use super::page::{Arrangement, CONTENTS, HeapPage, Kinded, Owned, PageCopy, u16_at, u64_at};
+use super::page::{
+    Arrangement, CONTENTS, FORMAT, HeapPage, Kinded, Owned, PageCopy, u16_at, u64_at,
+};
 use super::stage::Stage;
 use super::vm;
 use super::write::{Level, Rank, commit_settling};
@@ -239,17 +241,12 @@ pub(super) fn page_category(page: HeapPage<'_>, page_size: usize) -> u8 {
 /// What a write did to a page, which decides its level-0 directory entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fit {
-    /// The page took a version: its entry gets the page's category.
-    Took,
+    /// The page took or freed a version, or could not take one: its entry gets the page's
+    /// category.
+    Category,
     /// The page took a chunk of a large value: its entry gets the page's category and is marked
     /// touched.
     Chunk,
-    /// The page could not take a version: its entry gets the page's category in the newest
-    /// format and 0 in an older one.
-    Refused,
-    /// The page was pruned: its entry gets the page's category when the page is in the newest
-    /// format or has more room than before, and is left alone otherwise.
-    Pruned { roomier: bool },
 }
 
 /// Returns the least category of a page certain to have `need` bytes free.
@@ -772,17 +769,16 @@ impl Space {
 
     /// Returns a page whose entry has category `need` or more, if there is one.
     ///
-    /// A hole found first gets a new empty page in `arrangement` and row format `format`, written
-    /// with its entry in one update of its own. An inner entry found to promise more than its
-    /// child holds is set to its child's greatest category, in one update of its own. When an
-    /// entry still names a page that is not a page of the space at the entry's position, the
-    /// directory page holding the entry is refused as damaged.
+    /// A hole found first gets a new empty page in `arrangement`, written with its entry in one
+    /// update of its own. An inner entry found to promise more than its child holds is set to its
+    /// child's greatest category, in one update of its own. When an entry still names a page that
+    /// is not a page of the space at the entry's position, the directory page holding the entry
+    /// is refused as damaged.
     fn find<R: Runtime>(
         &self,
         pager: &Pager<R>,
         need: u16,
         arrangement: Arrangement,
-        format: u16,
     ) -> Result<Option<Pid>, PageError> {
         let stage = &mut Stage::new();
         'search: loop {
@@ -814,7 +810,7 @@ impl Space {
                     node = below;
                     here = child;
                 } else if child == HOLE {
-                    match self.fill(pager, position as u32, arrangement, format)? {
+                    match self.fill(pager, position as u32, arrangement)? {
                         Some(pid) => return Ok(Some(pid)),
                         None => continue 'search,
                     }
@@ -1020,10 +1016,9 @@ impl Space {
         pager: &Pager<R>,
         position: u32,
         arrangement: Arrangement,
-        format: u16,
     ) -> Result<Option<Pid>, PageError> {
         let mut new = pager.reserve();
-        let page = new.page(format, arrangement.kind(), self.owner)?;
+        let page = new.page(FORMAT, arrangement.kind(), self.owner)?;
         let mut stage = Stage::new();
         let image = stage.put_reserved(&new, page, new.image(page));
         arrangement.init(image, position);
@@ -1094,8 +1089,7 @@ impl Space {
     }
 
     /// Set the level-0 entry of `pid`, at the position its staged copy records, in `stage`, as
-    /// `fit` says from the staged copy, `newest` being the newest row format of the space's
-    /// pages. An entry that names another page is left alone.
+    /// `fit` says from the staged copy. An entry that names another page is left alone.
     ///
     /// Precondition: `stage` holds `pid` and no directory page.
     pub(super) fn reflect<'p, R: Runtime>(
@@ -1103,23 +1097,16 @@ impl Space {
         stage: &mut Stage<'p, R>,
         pager: &'p Pager<R>,
         pid: Pid,
-        newest: u16,
         fit: Fit,
     ) -> Result<Above, Refused> {
         let copy = stage.read(pager, Rank::Heap(pid))?;
         let page = HeapPage::any(&copy).expect("a page a write reflects is a heap page");
         let category = page_category(page, pager.page_size());
-        let current = storage::format(&page) == newest;
-        let (category, mark) = match fit {
-            Fit::Took => (Some(category), None),
-            Fit::Chunk => (Some(category), Some(true)),
-            Fit::Refused => (Some(if current { category } else { 0 }), None),
-            Fit::Pruned { roomier } => ((roomier || current).then_some(category), None),
+        let mark = match fit {
+            Fit::Category => None,
+            Fit::Chunk => Some(true),
         };
-        if category.is_none() {
-            return Ok(Above::default());
-        }
-        self.set_entry(stage, pager, pid, page.position(), category, mark)
+        self.set_entry(stage, pager, pid, page.position(), Some(category), mark)
     }
 
     /// Mark or unmark the entry at `position`, which names `page`, as touched in `stage`. An entry
@@ -1270,19 +1257,18 @@ impl Space {
         pager: &Pager<R>,
         need: u16,
         arrangement: Arrangement,
-        format: u16,
     ) -> Result<Option<Pid>, PageError> {
         let Some(root) = self.root else {
             return Ok(None);
         };
-        match self.find(pager, need, arrangement, format)? {
+        match self.find(pager, need, arrangement)? {
             Some(pid) => Ok(Some(pid)),
-            None => self.append(pager, root, arrangement, format).map(Some),
+            None => self.append(pager, root, arrangement).map(Some),
         }
     }
 
-    /// Add a new page in `arrangement` and row format `format`, empty, at the next position of
-    /// the space whose directory's root is `root`.
+    /// Add a new page in `arrangement`, empty, at the next position of the space whose
+    /// directory's root is `root`.
     ///
     /// Each step is an update of its own: growing the root, adding each directory page the
     /// position needs, then the new page with its entry, latching one level-0 directory page;
@@ -1292,7 +1278,6 @@ impl Space {
         pager: &Pager<R>,
         root: Pid,
         arrangement: Arrangement,
-        format: u16,
     ) -> Result<Pid, PageError> {
         'append: loop {
             let stage = &mut Stage::new();
@@ -1326,7 +1311,7 @@ impl Space {
                 self.add_node(pager, at, l, digit(u64::from(position), l, cap))?;
                 continue;
             }
-            if let Some(pid) = self.add_page(pager, at, position, arrangement, format)? {
+            if let Some(pid) = self.add_page(pager, at, position, arrangement)? {
                 return Ok(pid);
             }
         }
@@ -1389,10 +1374,9 @@ impl Space {
         leaf: Pid,
         position: u32,
         arrangement: Arrangement,
-        format: u16,
     ) -> Result<Option<Pid>, PageError> {
         let mut new = pager.reserve();
-        let page = new.page(format, arrangement.kind(), self.owner)?;
+        let page = new.page(FORMAT, arrangement.kind(), self.owner)?;
         let mut stage = Stage::new();
         let image = stage.put_reserved(&new, page, new.image(page));
         arrangement.init(image, position);

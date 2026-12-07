@@ -204,10 +204,10 @@ fn stretch<R: Runtime>(
         let Some((holder, page)) = holder(sum, &guard) else {
             return Ok((found, None));
         };
-        let Some(format) = holder.format_of(page) else {
+        if !Heap::in_format(page) {
             holder.refuse_format(pager, Pid(pid), guard)?;
             continue;
-        };
+        }
         loop {
             let Some((link, range)) = link_at(page, holder.id(), at) else {
                 return Ok((found, None));
@@ -215,7 +215,7 @@ fn stretch<R: Runtime>(
             if !seen.insert(link.tid) || !follows(prior.as_ref(), heap, in_sum, &link) {
                 return Ok((found, None));
             }
-            let (row, _) = match holder.decode(pager, format, &page[range])? {
+            let (row, _) = match holder.decode(pager, &page[range])? {
                 Ok(decoded) => decoded,
                 Err(bad) => {
                     seen.remove(&link.tid);
@@ -226,7 +226,7 @@ fn stretch<R: Runtime>(
                     continue 'read;
                 }
             };
-            found.push((link, holder.upgrade(format, row)));
+            found.push((link, row));
             match link.header.next {
                 Some(next) if next.page() == pid => at = next,
                 next => return Ok((found, next)),
@@ -237,8 +237,8 @@ fn stretch<R: Runtime>(
 }
 
 /// Follow the chain from the version at `start`, in heap `heap`, through each `next`, across
-/// the heaps of `sum`, and return the first version `accept` accepts, with its row in its heap's
-/// newest format. Returns `None` when the chain ends first, and the first error `accept` returns.
+/// the heaps of `sum`, and return the first version `accept` accepts. Returns `None` when the
+/// chain ends first, and the first error `accept` returns.
 ///
 /// Precondition: `sum` holds the heap of every constructor of `heap`'s relation.
 ///

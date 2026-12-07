@@ -6,6 +6,9 @@ use crate::storage::{self, HEADER_LEN, PageExclusive, PageKind, PageShared, Pid,
 use super::version::Flags;
 use super::{fixed, slotted};
 
+/// The row format of every heap and store page.
+pub(super) const FORMAT: u16 = 1;
+
 pub(super) const CONTENTS: usize = HEADER_LEN;
 const POSITION: usize = CONTENTS;
 const PAGE_FLAGS: usize = 20;
@@ -298,24 +301,6 @@ impl<'g> HeapPage<'g> {
             Arrangement::Slotted => slotted::free(self.bytes),
         }
     }
-
-    /// Returns a copy of the page with its header naming row format `format` and arrangement
-    /// `arrangement`, and its contents formatted empty at the page's position.
-    pub(super) fn reformat(self, format: u16, arrangement: Arrangement) -> PageCopy {
-        let mut bytes = self.bytes.to_vec();
-        let header = storage::header_edit(
-            format,
-            arrangement.kind(),
-            self.owner,
-            storage::flags(self.bytes),
-        );
-        bytes[storage::FIRST_EDITABLE..HEADER_LEN].copy_from_slice(&header);
-        arrangement.init(&mut bytes, self.position());
-        PageCopy {
-            owner: self.owner,
-            bytes,
-        }
-    }
 }
 
 /// A heap page, as [`HeapPage`], open to change.
@@ -395,26 +380,6 @@ impl<'g> HeapPageMut<'g> {
                 slotted::release(page, slot, Some(slotted::Content::Redirect(*to)));
             }
             (a, c) => panic!("a {a:?} page cannot release a slot to {c:?}"),
-        }
-    }
-
-    /// Fill the unused slot `slot` with what `content` holds. Returns `false`, changing nothing,
-    /// when the page cannot.
-    pub(super) fn put(&mut self, slot: usize, content: &Slot, version: &[u8]) -> bool {
-        let page = &mut *self.bytes;
-        match (arrangement(page), content) {
-            (Arrangement::Fixed { .. }, Slot::Normal { flags, .. }) => {
-                fixed::put(page, slot, version, *flags)
-            }
-            (Arrangement::Fixed { .. }, Slot::Dead | Slot::Redirect(_)) => false,
-            (Arrangement::Slotted, Slot::Normal { flags, .. }) => {
-                slotted::put(page, slot, slotted::Content::Version(version, *flags))
-            }
-            (Arrangement::Slotted, Slot::Dead) => slotted::put(page, slot, slotted::Content::Dead),
-            (Arrangement::Slotted, Slot::Redirect(to)) => {
-                slotted::put(page, slot, slotted::Content::Redirect(*to))
-            }
-            (Arrangement::Fixed { .. } | Arrangement::Slotted, Slot::Unused) => true,
         }
     }
 }

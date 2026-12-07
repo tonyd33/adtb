@@ -140,87 +140,25 @@ pub(super) fn compact(page: &mut [u8]) {
     set_upper(page, top);
 }
 
-pub(super) enum Content<'a> {
-    Version(&'a [u8], Flags),
+/// What a released slot is left holding.
+pub(super) enum Content {
     Dead,
     Redirect(u16),
-}
-
-/// Fill slot `slot` with `content`, adding unused line pointers up to it. Returns `false`,
-/// changing nothing, when the slot is taken or the page lacks the room.
-pub(super) fn put(page: &mut [u8], slot: usize, content: Content) -> bool {
-    let n = count(page);
-    if slot < n && pointer(page, slot).state != UNUSED {
-        return false;
-    }
-    let pointers = (slot + 1).saturating_sub(n);
-    let need = match content {
-        Content::Version(v, _) => align8(v.len()),
-        Content::Dead | Content::Redirect(_) => 0,
-    };
-    if unclaimed(page) < need + POINTER * pointers {
-        return false;
-    }
-    let lower = POINTERS + POINTER * n.max(slot + 1);
-    if upper(page) < lower + need {
-        compact(page);
-    }
-    if pointers > 0 {
-        set_count(page, slot + 1);
-    }
-    let p = match content {
-        Content::Version(v, flags) => {
-            let top = upper(page) - need;
-            page[top..top + v.len()].copy_from_slice(v);
-            page[top + v.len()..top + need].fill(0);
-            set_upper(page, top);
-            Pointer {
-                offset: top,
-                len: v.len(),
-                state: NORMAL,
-                flags: flags.0,
-            }
-        }
-        Content::Dead => Pointer {
-            offset: 0,
-            len: 0,
-            state: DEAD,
-            flags: 0,
-        },
-        Content::Redirect(to) => Pointer {
-            offset: usize::from(to),
-            len: 0,
-            state: REDIRECT,
-            flags: 0,
-        },
-    };
-    set_pointer(page, slot, &p);
-    true
 }
 
 /// Empty slot `slot` of whatever it holds, leaving it `content`, and drop the line pointers of
 /// unused slots at the end of the page.
 pub(super) fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
-    let p = match content {
-        None => Pointer {
-            offset: 0,
-            len: 0,
-            state: UNUSED,
-            flags: 0,
-        },
-        Some(Content::Dead) => Pointer {
-            offset: 0,
-            len: 0,
-            state: DEAD,
-            flags: 0,
-        },
-        Some(Content::Redirect(to)) => Pointer {
-            offset: usize::from(to),
-            len: 0,
-            state: REDIRECT,
-            flags: 0,
-        },
-        Some(Content::Version(..)) => panic!("release leaves no version in a slot"),
+    let (offset, state) = match content {
+        None => (0, UNUSED),
+        Some(Content::Dead) => (0, DEAD),
+        Some(Content::Redirect(to)) => (usize::from(to), REDIRECT),
+    };
+    let p = Pointer {
+        offset,
+        len: 0,
+        state,
+        flags: 0,
     };
     set_pointer(page, slot, &p);
     let mut n = count(page);
@@ -232,8 +170,8 @@ pub(super) fn release(page: &mut [u8], slot: usize, content: Option<Content>) {
     set_count(page, n);
 }
 
-/// Write `version` into the first unused slot. Returns the slot, or `None` if the page lacks the
-/// room.
+/// Write `version` into the first unused slot, adding a line pointer when none is unused.
+/// Returns the slot, or `None`, changing nothing, if the page lacks the room.
 pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<usize> {
     let n = count(page);
     let slot = (0..n)
@@ -242,7 +180,27 @@ pub(super) fn insert(page: &mut [u8], version: &[u8], flags: Flags) -> Option<us
     if slot >= usize::from(u16::MAX) {
         return None;
     }
-    put(page, slot, Content::Version(version, flags)).then_some(slot)
+    let added = usize::from(slot == n);
+    let need = align8(version.len());
+    if unclaimed(page) < need + POINTER * added {
+        return None;
+    }
+    if upper(page) < POINTERS + POINTER * (n + added) + need {
+        compact(page);
+    }
+    set_count(page, n + added);
+    let top = upper(page) - need;
+    page[top..top + version.len()].copy_from_slice(version);
+    page[top + version.len()..top + need].fill(0);
+    set_upper(page, top);
+    let p = Pointer {
+        offset: top,
+        len: version.len(),
+        state: NORMAL,
+        flags: flags.0,
+    };
+    set_pointer(page, slot, &p);
+    Some(slot)
 }
 
 /// Returns whether the line pointers and tuples of a slotted page fit the page: every line

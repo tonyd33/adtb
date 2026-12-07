@@ -34,8 +34,6 @@ mod tests;
 mod unreserved_tests;
 
 pub use chain::{successor, walk};
-#[cfg(test)]
-pub(crate) use dir::max_fanout;
 #[cfg(any(test, feature = "testing"))]
 pub use dir::planted::create_directories_with_fanout;
 #[cfg(any(test, feature = "testing"))]

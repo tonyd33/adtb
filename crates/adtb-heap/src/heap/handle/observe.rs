@@ -59,19 +59,6 @@ impl Heap {
         Ok(out)
     }
 
-    /// Add a newer row format whose rows `upgrade` makes from rows of the newest one. Returns its
-    /// format version.
-    pub fn add_format(&mut self, row: Vec<FieldType>, upgrade: Upgrade) -> Result<u16, Error> {
-        let layout = Layout::new(row);
-        let arrangement = arrangement_of(&layout, self.page_size)?;
-        self.formats.push(Format {
-            layout,
-            arrangement,
-            upgrade: Some(upgrade),
-        });
-        Ok(self.newest())
-    }
-
     /// Returns the pointers the version at `tid` holds, if a version of this heap is there.
     pub fn pointers_at<R: Runtime>(
         &self,
@@ -79,10 +66,10 @@ impl Heap {
         tid: Tid,
     ) -> Result<Option<Vec<Pointer>>, PageError> {
         loop {
-            let Some((format, _, bytes)) = self.raw(pager, tid)? else {
+            let Some(bytes) = self.raw(pager, tid)? else {
                 return Ok(None);
             };
-            match self.pointers(format, &bytes) {
+            match self.pointers(&bytes) {
                 Ok(pointers) => return Ok(Some(pointers)),
                 Err(_) => self.refuse_row(pager, Pid(tid.page()), ())?,
             }

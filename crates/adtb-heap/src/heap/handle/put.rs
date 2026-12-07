@@ -9,7 +9,7 @@ use super::super::stage::Stage;
 use super::super::version::{Flags, Header};
 use super::super::write::{Failed, HeapWrite, Rank, Took};
 use super::super::{Abandons, Error, Refused};
-use super::{Heap, Judge, Put, tid, version_bytes};
+use super::{Heap, Judge, tid, version_bytes};
 
 /// A version ready to put, and the pointers of its out-of-line values.
 type Ready = (Vec<u8>, Vec<Pointer>);
@@ -49,7 +49,7 @@ impl Heap {
             let Some((first, rest)) = ready.split_first() else {
                 return Ok(());
             };
-            let (tids, committed) = self.put_run(pager, xid, first, rest, Some(&mut *judge))?;
+            let (tids, committed) = self.put_run(pager, first, rest, Some(&mut *judge))?;
             committed.map_err(|f| f.of_heap(self.id()))?;
             ready.drain(..tids.len());
             for (row, t) in waiting.drain(..tids.len()).zip(tids) {
@@ -65,35 +65,28 @@ impl Heap {
     pub(super) fn put_run<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        xid: Xid,
         (first, held): &Ready,
         rest: &[Ready],
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<(Vec<Tid>, Result<(), Failed>), Error> {
         loop {
             let pid = self.candidate(pager, first.len())?;
-            let pre = self.preconvert(pager, pid, xid)?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(self, pid)])?;
-            match self.try_put(write.stage(), pager, pid, first, Flags::NONE, pre)? {
-                Put::Done(t, c) => {
-                    let mut tids = vec![t];
-                    let mut retain = [&held[..], &c.gained].concat();
-                    for (version, held) in rest {
-                        let Some(t) = put_staged(write.stage(), pager, pid, version)? else {
-                            break;
-                        };
-                        tids.push(t);
-                        retain.extend(held.iter().cloned());
-                    }
-                    let took = Took::Found(self, pid);
-                    return match write.commit(took, &retain, &c.dropped) {
-                        Err(f) if !f.written() => Err(f.of_heap(self.id())),
-                        committed => Ok((tids, committed)),
+            if let Some(t) = self.try_put(write.stage(), pager, pid, first, Flags::NONE)? {
+                let mut tids = vec![t];
+                let mut retain = held.clone();
+                for (version, held) in rest {
+                    let Some(t) = put_staged(write.stage(), pager, pid, version)? else {
+                        break;
                     };
+                    tids.push(t);
+                    retain.extend(held.iter().cloned());
                 }
-                Put::Stale => continue,
-                Put::Full => {}
+                return match write.commit(Took::Found(self, pid), &retain) {
+                    Err(f) if !f.written() => Err(f.of_heap(self.id())),
+                    committed => Ok((tids, committed)),
+                };
             }
             drop(write);
             let gone = |e: Refused| e.of_heap(self.id());
@@ -108,7 +101,7 @@ impl Heap {
     }
 }
 
-/// Put `version` on the staged copy of `pid`, a listed page of the newest format the stage
+/// Put `version` on the staged copy of `pid`, a listed page of the heap's row format the stage
 /// holds. Returns its TID, or `None` when the page has no room.
 fn put_staged<'p, R: Runtime>(
     stage: &mut Stage<'p, R>,

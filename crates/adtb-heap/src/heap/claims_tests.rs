@@ -212,7 +212,7 @@ fn headers_and_out_of_line_values_skip_a_page_another_heap_owns_that_the_directo
 #[test]
 fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
     type Read = fn(&Heap, &Pager<SimRuntime>, Tid) -> Result<(), Error>;
-    let reads: [(&str, Read); 3] = [
+    let reads: [(&str, Read); 4] = [
         ("read", |h, p, t| {
             h.read(p, t).map(drop).map_err(Error::from)
         }),
@@ -221,6 +221,9 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
         }),
         ("update", |h, p, t| {
             h.update(p, t, Xid(3), &[Value::I64(3)], &[0]).map(drop)
+        }),
+        ("insert", |h, p, _| {
+            h.insert(p, Xid(3), &[Value::I64(3)]).map(drop)
         }),
     ];
     for byte in [0u16, 2] {

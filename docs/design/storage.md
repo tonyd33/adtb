@@ -169,17 +169,26 @@ Rows and pages are little-endian. Index keys use their own
 order-preserving encoding
 ([indexes.md §3](indexes.md#3-key-encoding)), independent of byte order.
 
-Each page states its own format version, so one heap may hold pages of
-several row formats at once while each page stays uniform.
+Each page states its own format version, the version of the layout
+that owns its kind. A heap page's format names the heap page layout,
+not a row type: every page of a heap holds rows of the heap's one row
+type, and a migration that changes a constructor's fields copies the
+relation into new heaps
+([mvcc.md §12.4](mvcc.md#124-row-format-changes)).
 
 Postconditions for a layout that owns a page kind:
 
-- A page written in an old format is decoded by the old decoder and is
-  rewritten in the newest format only when it is next written.
+- The heap, B-tree, commit log and sequence layouts each have one
+  format, and refuse a page whose format field holds any other as
+  damage.
+- A layout that gains a newer format decodes pages of its older
+  formats, and rewrites such a page in the newest format only when it
+  is next written. The heap page layout gains none for a row type
+  change: a heap page of any format but the heap's one is refused.
 - The file header records the range of formats present, so a decoder
   can be retired once no page of its format remains.
 
-Rulings: layout/checksum/in-page-32, layout/endian/little, layout/format-version/read-old, layout/heap-format/page-version
+Rulings: layout/checksum/in-page-32, layout/endian/little, layout/format-version/read-old, layout/heap-format/copy
 
 ### 2.3 Page access
 

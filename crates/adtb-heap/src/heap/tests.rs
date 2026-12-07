@@ -158,55 +158,6 @@ fn compaction_keeps_slots_and_bytes() {
 }
 
 #[test]
-fn slotted_put_fills_gaps_and_keeps_dead_and_redirect_slots() {
-    let mut p = heap_page(Arrangement::Slotted, 0);
-    let v = version(1, b"abc");
-    let normal = Slot::Normal {
-        flags: Flags::MOVED,
-        at: 0..0,
-    };
-    assert!(edit(&mut p).put(4, &Slot::Dead, &[]));
-    assert!(edit(&mut p).put(2, &normal, &v));
-    assert!(edit(&mut p).put(0, &Slot::Redirect(2), &[]));
-    assert_eq!(5, view(&p).slot_count());
-    assert_eq!(Slot::Redirect(2), view(&p).get(0));
-    assert_eq!(Slot::Unused, view(&p).get(1));
-    assert_eq!(Slot::Dead, view(&p).get(4));
-    assert!(!edit(&mut p).put(4, &Slot::Dead, &[]));
-    assert_eq!(Some(1), edit(&mut p).insert(&v, Flags::NONE));
-    assert_eq!(Some(3), edit(&mut p).insert(&v, Flags::NONE));
-    assert_eq!(Some(5), edit(&mut p).insert(&v, Flags::NONE));
-}
-
-#[test]
-fn a_fixed_page_holds_no_dead_or_redirect_slot() {
-    let mut p = heap_page(Arrangement::Fixed { width: 32 }, 0);
-    assert!(!edit(&mut p).put(0, &Slot::Dead, &[]));
-    assert!(!edit(&mut p).put(0, &Slot::Redirect(1), &[]));
-}
-
-#[test]
-fn a_dead_slot_frees_its_tuple_space() {
-    let mut p = heap_page(Arrangement::Slotted, 0);
-    let big = version(1, &[7; 900]);
-    let mut slots = Vec::new();
-    while let Some(s) = edit(&mut p).insert(&big, Flags::NONE) {
-        slots.push(s);
-    }
-    assert_eq!(4, slots.len());
-    let mut rebuilt = heap_page(Arrangement::Slotted, 0);
-    for &s in &slots {
-        let Slot::Normal { at, .. } = view(&p).get(s) else {
-            panic!("slot {s} is empty");
-        };
-        let content = if s == 1 { Slot::Dead } else { view(&p).get(s) };
-        assert!(edit(&mut rebuilt).put(s, &content, &p[at]));
-    }
-    assert_eq!(Some(4), edit(&mut rebuilt).insert(&big, Flags::NONE));
-    assert_eq!(Slot::Dead, view(&rebuilt).get(1));
-}
-
-#[test]
 fn categories_never_promise_more_than_the_page_has() {
     for page_size in [4096, 8192, 65536] {
         let mut promised = 0;

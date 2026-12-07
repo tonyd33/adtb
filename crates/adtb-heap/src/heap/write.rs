@@ -209,18 +209,12 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
     /// change wrote; set the level-0 directory entry of the page `took` names from its staged
     /// copy; write every staged page in one update; point the heap's next insert at a page found
     /// for the version. The counts and the map bits change in updates of their own. A failure
-    /// before the update counts each of `retain` it counted off again. After the update, count
-    /// one version fewer pointing at each of `released` in that store and settle the directory
-    /// entries above, as `finish` does.
+    /// before the update counts each of `retain` it counted off again. After the update, settle
+    /// the directory entries above, as `finish` does.
     ///
     /// Panic if a staged heap page the change wrote was not latched through [`HeapWrite::latch`].
     #[track_caller]
-    pub(super) fn commit(
-        self,
-        took: Took<'h>,
-        retain: &[Pointer],
-        released: &[Pointer],
-    ) -> Result<(), Failed> {
+    pub(super) fn commit(self, took: Took<'h>, retain: &[Pointer]) -> Result<(), Failed> {
         let pager = self.pager;
         let (Took::HeapOnly(heap, pid) | Took::Found(heap, pid)) = took;
         let store = heap.large();
@@ -234,11 +228,7 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
                 if let Took::Found(..) = took {
                     heap.hint_at(pid);
                 }
-                Ok(After {
-                    released: Some((store, released)),
-                    above,
-                    done: (),
-                })
+                Ok(After::settling(above))
             }
             Err(e) => {
                 // The write, and every latch it held, is gone: the counts raised go back.
@@ -269,9 +259,8 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
         let above = match took {
             Some((heap, pid)) => {
                 fault(Step::Reflect)?;
-                let newest = heap.newest();
                 heap.space
-                    .reflect(&mut self.stage, pager, pid, newest, Fit::Took)?
+                    .reflect(&mut self.stage, pager, pid, Fit::Category)?
             }
             None => Above::default(),
         };
@@ -323,20 +312,18 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
 
     fn write_refused(mut self, heap: &Heap, pid: Pid) -> Result<Above, Refused> {
         let pager = self.pager;
-        let newest = heap.newest();
         let above = heap
             .space
-            .reflect(&mut self.stage, pager, pid, newest, Fit::Refused)?;
+            .reflect(&mut self.stage, pager, pid, Fit::Category)?;
         self.stage.commit(pager)?;
         Ok(above)
     }
 
     /// Write `pruned` as page `pid` of `heap`, latched, with its all-visible flag and map bit set
     /// when `all_visible` holds and cleared otherwise. A page left empty leaves the directory and
-    /// is freed in the same update; any other gets its directory entry from its staged copy as
-    /// [`Fit::Pruned`] says. After the update, count one version fewer pointing at each of
-    /// `released` and settle the entries above, as `finish` does. Returns whether the page was
-    /// freed.
+    /// is freed in the same update; any other's directory entry gets the category of its staged
+    /// copy. After the update, count one version fewer pointing at each of `released` and settle
+    /// the entries above, as `finish` does. Returns whether the page was freed.
     ///
     /// Precondition: the map has the path to `pid` when `all_visible` holds.
     #[track_caller]
@@ -379,7 +366,6 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
         if bit && !visible {
             self.clear_bit(heap, pid)?;
         }
-        let roomier = after.view().free() > page.free();
         self.stage
             .put(pager, Rank::Heap(pid), pruned.into_bytes())?;
         let mut gone = pager.reserve();
@@ -388,9 +374,8 @@ impl<'p, 'h, R: Runtime> HeapWrite<'p, 'h, R> {
             heap.space
                 .vacate(&mut self.stage, pager, pid, page.position())?
         } else {
-            let fit = Fit::Pruned { roomier };
             heap.space
-                .reflect(&mut self.stage, pager, pid, heap.newest(), fit)?
+                .reflect(&mut self.stage, pager, pid, Fit::Category)?
         };
         if visible && !bit {
             vm.put(&mut self.stage, pager, pid, true)?;

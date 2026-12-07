@@ -12,7 +12,7 @@ use super::blame::unchanged;
 use super::dir::planted::fanout;
 use super::dir::{Space, need_category, page_category};
 use super::large::{self, LargeStore};
-use super::page::{Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot};
+use super::page::{Arrangement, FORMAT, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot};
 use super::row::{FieldType, Layout, POINTER_LEN, Pointer, Stored, value_limit};
 use super::stage::Stage;
 use super::version::{Flags, HEADER_LEN, Header};
@@ -27,7 +27,6 @@ mod limits;
 mod put;
 mod successor;
 
-use decode::Bad;
 #[cfg(test)]
 pub(in crate::heap) use decode::before_next_row_refusal;
 pub use limits::{Oversize, RowLimits};
@@ -41,20 +40,7 @@ pub use observe::Laid;
 /// A stored row and the pointers of its out-of-line values.
 type Decoded = (Vec<Value>, Vec<Pointer>);
 
-/// A conversion of a row of the previous format into a row of this one.
-pub(super) type Upgrade = Box<dyn Fn(Vec<Value>) -> Vec<Value> + Send + Sync>;
-
-struct Format {
-    layout: Layout,
-    arrangement: Arrangement,
-    upgrade: Option<Upgrade>,
-}
-
-/// A row format of a heap, read from a page whose format byte names one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FormatNo(u16);
-
-/// A row version as a heap returns it, its row in the heap's newest format.
+/// A row version as a heap returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub tid: Tid,
@@ -180,22 +166,6 @@ pub struct Pruned {
 /// Returns the fate of a version from its writers, for pruning.
 pub(super) type Judge<'a> = dyn FnMut(&Writers) -> Result<Fate, StatusError> + 'a;
 
-/// What converting a page to the newest format made of it.
-#[derive(Debug, Default)]
-struct Converted {
-    page: Vec<u8>,
-    /// Pointers the converted versions hold that they did not before.
-    gained: Vec<Pointer>,
-    /// Pointers the versions held before and no longer do.
-    dropped: Vec<Pointer>,
-}
-
-/// A page's conversion to the newest format, made from `source`, a copy of the page.
-struct Preconverted {
-    source: PageCopy,
-    done: Converted,
-}
-
 /// A page of a heap that its directory names at the position the page records.
 #[derive(Clone, Copy, Debug)]
 struct Listed<'g>(HeapPage<'g>);
@@ -208,15 +178,6 @@ impl<'g> std::ops::Deref for Listed<'g> {
     }
 }
 
-/// What [`Heap::try_put`] made of a page.
-enum Put {
-    Done(Tid, Converted),
-    /// The page cannot take the version or is no longer a page of the heap.
-    Full,
-    /// The page changed since its conversion was made.
-    Stale,
-}
-
 /// The row versions of one constructor relation.
 pub struct Heap {
     pub(super) id: u32,
@@ -225,7 +186,8 @@ pub struct Heap {
     value_limit: u64,
     pub(super) space: Space,
     large: LargeStore,
-    formats: Vec<Format>,
+    layout: Layout,
+    arrangement: Arrangement,
     /// The page that took the last insert, 0 for none.
     hint: AtomicU64,
 }
@@ -235,7 +197,6 @@ impl std::fmt::Debug for Heap {
         f.debug_struct("Heap")
             .field("id", &self.id)
             .field("root", &self.space.root())
-            .field("formats", &self.formats.len())
             .finish_non_exhaustive()
     }
 }
@@ -278,7 +239,7 @@ impl Heap {
         Ok(Heap::assemble(pager, id, space, large, layout, arrangement))
     }
 
-    /// Open the heap `id` whose directory root is `root`, with its first row format.
+    /// Open the heap `id` whose directory root is `root`, whose rows have fields `row`.
     pub fn open<R: Runtime>(
         pager: &Pager<R>,
         id: u32,
@@ -312,11 +273,8 @@ impl Heap {
             value_limit: value_limit(pager),
             space,
             large,
-            formats: vec![Format {
-                layout,
-                arrangement,
-                upgrade: None,
-            }],
+            layout,
+            arrangement,
             hint: AtomicU64::new(0),
         }
     }
@@ -334,29 +292,13 @@ impl Heap {
         self.large
     }
 
-    /// Returns the newest row format version.
-    pub fn newest(&self) -> u16 {
-        self.formats.len() as u16
-    }
-
-    fn format(&self, version: FormatNo) -> &Format {
-        &self.formats[usize::from(version.0) - 1]
-    }
-
-    /// Returns the row format of `page`, or `None` when its format byte names no format of the
-    /// heap.
-    pub(super) fn format_of(&self, page: HeapPage<'_>) -> Option<FormatNo> {
-        let n = storage::format(&page);
-        (1..=self.newest()).contains(&n).then_some(FormatNo(n))
-    }
-
-    /// Returns the newest row format.
-    fn newest_format(&self) -> FormatNo {
-        FormatNo(self.newest())
+    /// Returns whether the format byte of `page` names the row format of heap pages.
+    pub(super) fn in_format(page: HeapPage<'_>) -> bool {
+        storage::format(&page) == FORMAT
     }
 
     /// Release `held`, then refuse page `pid` as out of format when, under its exclusive latch, it
-    /// is a page of the heap whose format byte names no format of it. Returns `Ok` when the page
+    /// is a page of the heap whose format byte names another row format. Returns `Ok` when the page
     /// changed since: the caller reads it again.
     ///
     /// Precondition: `held` is every latch the caller holds on `pid`.
@@ -369,7 +311,7 @@ impl Heap {
         drop(held);
         let judge = |p: &PageExclusive<'_, R>| {
             let page = self.page(p)?;
-            self.format_of(page).is_none().then_some(Shape::Format)
+            (!Heap::in_format(page)).then_some(Shape::Format)
         };
         pager.refuse_if(pid, judge).map_or(Ok(()), Err)
     }
@@ -397,13 +339,9 @@ impl Heap {
         unreserved(pager.refuse_if(pid, judge))
     }
 
-    fn current(&self) -> &Format {
-        self.formats.last().unwrap()
-    }
-
-    /// Returns the field types of the heap's newest row format.
+    /// Returns the field types of the heap's rows.
     pub fn row_type(&self) -> Vec<FieldType> {
-        self.current().layout.fields().to_vec()
+        self.layout.fields().to_vec()
     }
 
     /// Returns every page of the heap, in directory order.
@@ -411,13 +349,9 @@ impl Heap {
         self.space.pages(pager)
     }
 
-    /// Returns the row format, flags and bytes of the version at `tid`, if a version of this heap
-    /// is there. Refuse its page when its format byte names no format of the heap.
-    fn raw<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        tid: Tid,
-    ) -> Result<Option<(FormatNo, Flags, Vec<u8>)>, PageError> {
+    /// Returns the bytes of the version at `tid`, if a version of this heap is there. Refuse its
+    /// page when its format byte names another row format.
+    fn raw<R: Runtime>(&self, pager: &Pager<R>, tid: Tid) -> Result<Option<Vec<u8>>, PageError> {
         let pid = Pid(tid.page());
         loop {
             let guard = pager.read(pid)?;
@@ -428,22 +362,15 @@ impl Heap {
                 }
                 return Ok(None);
             };
-            let Some(format) = self.format_of(page) else {
+            if !Heap::in_format(page) {
                 self.refuse_format(pager, pid, guard)?;
                 continue;
-            };
-            let Slot::Normal { flags, at } = page.get(usize::from(tid.slot())) else {
+            }
+            let Slot::Normal { at, .. } = page.get(usize::from(tid.slot())) else {
                 return Ok(None);
             };
-            return Ok(Some((format, flags, page[at].to_vec())));
+            return Ok(Some(page[at].to_vec()));
         }
-    }
-
-    pub(super) fn upgrade(&self, from: FormatNo, mut row: Vec<Value>) -> Vec<Value> {
-        for f in &self.formats[usize::from(from.0)..] {
-            row = (f.upgrade.as_ref().unwrap())(row);
-        }
-        row
     }
 
     /// Returns the version at `tid`, if a version of this heap is there. Its out-of-line values
@@ -463,15 +390,15 @@ impl Heap {
                 }
                 return Ok(None);
             };
-            let Some(format) = self.format_of(page) else {
+            if !Heap::in_format(page) {
                 self.refuse_format(pager, pid, guard)?;
                 continue;
-            };
+            }
             let Slot::Normal { flags, at } = page.get(usize::from(tid.slot())) else {
                 return Ok(None);
             };
             let bytes = &page[at];
-            let (row, _) = match self.decode(pager, format, bytes)? {
+            let (row, _) = match self.decode(pager, bytes)? {
                 Ok(decoded) => decoded,
                 Err(bad) => {
                     self.refuse_bad(pager, pid, guard, bad)?;
@@ -482,7 +409,7 @@ impl Heap {
                 tid,
                 header: Header::read(bytes),
                 flags,
-                row: self.upgrade(format, row),
+                row,
             }));
         }
     }
@@ -515,11 +442,11 @@ impl Heap {
                     self.space.refuse_misnamed(pager, pid)?;
                     break Vec::new();
                 };
-                let Some(format) = self.format_of(page) else {
+                if !Heap::in_format(page) {
                     self.refuse_format(pager, pid, guard)?;
                     continue;
-                };
-                let versions = match self.versions_on(pager, pid, page, format)? {
+                }
+                let versions = match self.versions_on(pager, pid, page)? {
                     Ok(versions) => versions,
                     Err(bad) => {
                         self.refuse_bad(pager, pid, guard, bad)?;
@@ -543,7 +470,7 @@ impl Heap {
         HeapPageMut::any(page).filter(|p| p.view().owner() == self.id)
     }
 
-    /// Returns the body of `row` in the newest format, its large values out of line and written
+    /// Returns the body of `row`, its large values out of line and written
     /// by `xid`, and the pointers it holds.
     ///
     /// A variable-width field equal to a value one of `reuse` points at keeps that pointer. Others
@@ -555,8 +482,7 @@ impl Heap {
         row: &[Value],
         reuse: &[Pointer],
     ) -> Result<(Vec<u8>, Vec<Pointer>), Error> {
-        let f = self.current();
-        let (fixed_part, vars) = f.layout.encode(row).map_err(Error::Unencodable)?;
+        let (fixed_part, vars) = self.layout.encode(row).map_err(Error::Unencodable)?;
         let mut known: Vec<Option<Option<Vec<u8>>>> = vec![None; reuse.len()];
         let mut stored = Vec::with_capacity(vars.len());
         for bytes in vars {
@@ -576,7 +502,7 @@ impl Heap {
             stored.push(s.unwrap_or(Stored::Inline(bytes)));
         }
         self.check_lengths(stored.iter().map(Stored::len))?;
-        while HEADER_LEN + f.layout.body_len(&stored) > self.page_size / 4 {
+        while HEADER_LEN + self.layout.body_len(&stored) > self.page_size / 4 {
             let largest = stored
                 .iter()
                 .enumerate()
@@ -598,21 +524,20 @@ impl Heap {
                 Stored::Inline(_) => None,
             })
             .collect();
-        Ok((f.layout.assemble(&fixed_part, &stored), held))
+        Ok((self.layout.assemble(&fixed_part, &stored), held))
     }
 
     /// Refuse with `TooLarge` a row past a limit, as [`RowLimits::check`] judges it in the
-    /// heap's newest format, `len` the length past the limit.
+    /// heap's row format, `len` the length past the limit.
     pub fn check_row(&self, row: &[Value]) -> Result<(), Error> {
         Ok(self.oversize(row)?)
     }
 
-    /// Refuse a row past a limit, as [`RowLimits::check`] judges it in the heap's newest format.
+    /// Refuse a row past a limit, as [`RowLimits::check`] judges it in the heap's row format.
     pub fn oversize(&self, row: &[Value]) -> Result<(), Oversize> {
-        let f = self.current();
         oversize(
-            &f.layout,
-            f.arrangement,
+            &self.layout,
+            self.arrangement,
             self.page_size,
             self.value_limit,
             row,
@@ -620,58 +545,8 @@ impl Heap {
     }
 
     fn check_lengths(&self, lengths: impl Iterator<Item = usize>) -> Result<(), Error> {
-        let f = self.current();
-        let least = smallest(&f.layout, f.arrangement, self.page_size, lengths);
+        let least = smallest(&self.layout, self.arrangement, self.page_size, lengths);
         Ok(least.map_err(|(len, limit)| Oversize::Row { len, limit })?)
-    }
-
-    /// Returns `page`, in row format `from`, with every version on it in the newest format, at the
-    /// same slots, with the pointers the versions gained and dropped, or `None` if they would not
-    /// fit. Values that move out of line are written by `xid`.
-    fn convert<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        xid: Xid,
-        page: HeapPage<'_>,
-        from: FormatNo,
-    ) -> Result<Result<Option<Converted>, Bad>, Error> {
-        let target = match page.arrangement() {
-            Arrangement::Slotted => Arrangement::Slotted,
-            Arrangement::Fixed { .. } => self.current().arrangement,
-        };
-        let mut copy = page.reformat(self.newest(), target);
-        let mut out = HeapPageMut::any(&mut copy).expect("a page formatted empty is a heap page");
-        let mut done = Converted::default();
-        for slot in 0..page.slot_count() {
-            let content = page.get(slot);
-            let version = match &content {
-                Slot::Normal { at, .. } => {
-                    let old = &page[at.clone()];
-                    let (row, pointers) = match self.decode(pager, from, old)? {
-                        Ok(decoded) => decoded,
-                        Err(bad) => return Ok(Err(bad)),
-                    };
-                    let row = self.upgrade(from, row);
-                    match self.body(pager, xid, &row, &pointers) {
-                        Ok((body, held)) => {
-                            done.gained
-                                .extend(held.iter().filter(|p| !pointers.contains(p)));
-                            done.dropped
-                                .extend(pointers.iter().filter(|p| !held.contains(p)));
-                            version_bytes(Header::read(old), &body)
-                        }
-                        Err(Error::TooLarge { .. }) => return Ok(Ok(None)),
-                        Err(e) => return Err(e),
-                    }
-                }
-                _ => Vec::new(),
-            };
-            if !out.put(slot, &content, &version) {
-                return Ok(Ok(None));
-            }
-        }
-        done.page = copy.into_bytes();
-        Ok(Ok(Some(done)))
     }
 
     /// Returns `page`, read under a latch as page `pid`, as a page of this heap that its directory
@@ -690,41 +565,9 @@ impl Heap {
         Ok(named.then_some(Listed(page)))
     }
 
-    /// Returns page `pid` converted to the newest format, the values that move out of line written
-    /// by `xid` while no page is latched, or `None` if the page is in the newest format, is not a
-    /// page of this heap, or its versions would not fit.
-    fn preconvert<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        pid: Pid,
-        xid: Xid,
-    ) -> Result<Option<Preconverted>, Error> {
-        loop {
-            let source = PageCopy::of(&pager.read(pid)?);
-            let Some(page) = self.page(&source) else {
-                return Ok(None);
-            };
-            let Some(from) = self.format_of(page) else {
-                self.refuse_format(pager, pid, ())?;
-                continue;
-            };
-            if from == self.newest_format() {
-                return Ok(None);
-            }
-            let done = match self.convert(pager, xid, page, from)? {
-                Ok(done) => done,
-                Err(bad) => {
-                    self.refuse_bad(pager, pid, (), bad)?;
-                    continue;
-                }
-            };
-            return Ok(done.map(|done| Preconverted { source, done }));
-        }
-    }
-
-    /// Insert `version` on page `pid`, which `stage` holds, taking `pre` as the page in the newest
-    /// format when it is in an older one.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
+    /// Insert `version` on page `pid`, which `stage` holds. Returns `None` when the page cannot
+    /// take it or is no longer a page of the heap. Refuse the page when its format byte names
+    /// another row format.
     fn try_put<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
@@ -732,29 +575,20 @@ impl Heap {
         pid: Pid,
         version: &[u8],
         flags: Flags,
-        pre: Option<Preconverted>,
-    ) -> Result<Put, Error> {
+    ) -> Result<Option<Tid>, Error> {
         let mut page = stage.read(pager, Rank::Heap(pid))?;
-        if self.listed(pager, pid, &page, stage.top())?.is_none() {
-            return Ok(Put::Full);
-        }
-        let mut converted = Converted::default();
-        if storage::format(&page) != self.newest() {
-            match pre {
-                Some(p) if p.source == page => {
-                    page.replace(p.done.page.clone());
-                    converted = p.done;
-                }
-                Some(_) => return Ok(Put::Stale),
-                None => return Ok(Put::Full),
-            }
+        let Some(listed) = self.listed(pager, pid, &page, stage.top())? else {
+            return Ok(None);
+        };
+        if !Heap::in_format(*listed) {
+            return Err(stage.refuse(pid, Shape::Format).into());
         }
         let mut heap_page = HeapPageMut::any(&mut page).expect("a listed page is a heap page");
         let Some(slot) = heap_page.insert(version, flags) else {
-            return Ok(Put::Full);
+            return Ok(None);
         };
         stage.put(pager, Rank::Heap(pid), page.into_bytes())?;
-        Ok(Put::Done(tid(pid, slot), converted))
+        Ok(Some(tid(pid, slot)))
     }
 
     /// Make `pid` the page the heap's next insert tries first.
@@ -769,8 +603,8 @@ impl Heap {
             .ok();
     }
 
-    /// Correct the directory entry of `pid`, which could not take a version: an old-format page
-    /// gets category 0, any other page of the heap its actual category.
+    /// Correct the directory entry of `pid`, a page of the heap that could not take a version, to
+    /// its actual category.
     fn refused<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), Refused> {
         self.forget_hint(pid);
         drop(pager.read_formatted(pid)?);
@@ -793,10 +627,8 @@ impl Heap {
         if hint != 0 {
             return Ok(Pid(hint));
         }
-        let f = self.current();
-        let need = need_category(f.arrangement.need(need), self.page_size);
-        let (arrangement, newest) = (f.arrangement, self.newest());
-        let room = self.space.room(pager, need, arrangement, newest)?;
+        let need = need_category(self.arrangement.need(need), self.page_size);
+        let room = self.space.room(pager, need, self.arrangement)?;
         room.ok_or(Error::NoDirectory)
     }
 
@@ -863,7 +695,7 @@ impl Heap {
 
     /// Returns the pointer of every out-of-line value a version of the heap holds, or `None` if
     /// a page the directory names is not a page of this heap with sound slots. Refuse a page
-    /// whose format byte names no format of the heap.
+    /// whose format byte names another row format.
     pub fn out_of_line<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -875,11 +707,11 @@ impl Heap {
                 let Some(page) = self.page(&guard).filter(|p| p.check().is_empty()) else {
                     return Ok(None);
                 };
-                let Some(format) = self.format_of(page) else {
+                if !Heap::in_format(page) {
                     self.refuse_format(pager, pid, guard)?;
                     continue;
-                };
-                let Ok(held) = self.held_on(page, format) else {
+                }
+                let Ok(held) = self.held_on(page) else {
                     self.refuse_row(pager, pid, guard)?;
                     continue;
                 };
@@ -967,11 +799,10 @@ impl Heap {
     /// heap-only versions whose leading versions are removed keeps its first slot as a redirect.
     /// Versions whose deleter aborted have their deleter, `next` and successor flags cleared.
     /// When `mark` holds, the page's all-visible bit is set if every version left is judged
-    /// all-visible and no dead slot is left. The directory entry takes the page's free space when
-    /// the page is in the newest format or pruning freed space on it. A page left empty leaves the
-    /// directory and is freed in the same pager update. Each out-of-line value a freed version
-    /// pointed at is counted one version fewer afterwards. A page no longer of this heap is left
-    /// alone.
+    /// all-visible and no dead slot is left. The directory entry takes the page's free space. A
+    /// page left empty leaves the directory and is freed in the same pager update. Each
+    /// out-of-line value a freed version pointed at is counted one version fewer afterwards. A
+    /// page no longer of this heap is left alone.
     ///
     /// Panics:
     /// - A slot in `cleaned` still leads to a version `judge` keeps.
@@ -992,9 +823,9 @@ impl Heap {
         let Some(page) = self.listed(pager, pid, &copy, write.stage().top())? else {
             return Ok(Pruned::default());
         };
-        let Some(format) = self.format_of(*page) else {
+        if !Heap::in_format(*page) {
             return Err(write.stage().refuse(pid, Shape::Format).into());
-        };
+        }
         let fates = match prune::judge(*page, judge) {
             Ok(fates) => fates,
             Err(StatusError::Page(e)) => return Err(e.into()),
@@ -1011,7 +842,7 @@ impl Heap {
         let mut released = Vec::new();
         for (s, _) in &plan.release {
             if let Slot::Normal { at, .. } = page.get(*s) {
-                match self.pointers(format, &page[at]) {
+                match self.pointers(&page[at]) {
                     Ok(pointers) => released.extend(pointers),
                     Err(cause) => return Err(write.stage().refuse(pid, Shape::Row(cause)).into()),
                 }
@@ -1039,7 +870,7 @@ impl Heap {
     /// before looking further. Returns its TID, with the change that takes the insert back.
     ///
     /// Panics:
-    /// - `row` is not a row of the newest format.
+    /// - `row` is not a row of the heap's row type.
     pub fn insert_pruning<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -1055,7 +886,7 @@ impl Heap {
     /// looking further. Returns the copy's TID, or `None`, copying nothing, when `from` no longer
     /// holds that version.
     ///
-    /// Panic if `from` is this heap or `v.row` is not a row of the newest format.
+    /// Panic if `from` is this heap or `v.row` is not a row of the heap's row type.
     pub fn copy_version_pruning<R: Runtime>(
         &self,
         held: &Vacuuming<'_, R>,
@@ -1083,22 +914,16 @@ impl Heap {
         let o = Pid(v.tid.page());
         loop {
             let n = self.candidate(pager, version.len())?;
-            let pre = self.preconvert(pager, n, writer)?;
             let mut write = HeapWrite::new(pager);
             write.latch(&[(from, o), (self, n)])?;
             if !from.mark_kept(write.stage(), pager, v)? {
                 return Ok(None);
             }
-            match self.try_put(write.stage(), pager, n, &version, Flags::NONE, pre)? {
-                Put::Done(t, c) => {
-                    let retain = [&held[..], &c.gained].concat();
-                    write
-                        .commit(Took::Found(self, n), &retain, &c.dropped)
-                        .map_err(|e| e.of_heap(self.id()))?;
-                    return Ok(Some(t));
-                }
-                Put::Stale => continue,
-                Put::Full => {}
+            if let Some(t) = self.try_put(write.stage(), pager, n, &version, Flags::NONE)? {
+                write
+                    .commit(Took::Found(self, n), &held)
+                    .map_err(|e| e.of_heap(self.id()))?;
+                return Ok(Some(t));
             }
             drop(write);
             if self
@@ -1144,7 +969,7 @@ impl Heap {
     ) -> Result<Undoable<Tid>, Error> {
         let (body, held) = self.body(pager, xid, row, &[])?;
         let ready = (version_bytes(Header::new(xid), &body), held);
-        let (tids, committed) = self.put_run(pager, xid, &ready, &[], judge)?;
+        let (tids, committed) = self.put_run(pager, &ready, &[], judge)?;
         Undoable::committed(
             (committed, self.id()),
             tids[0],
@@ -1153,8 +978,8 @@ impl Heap {
         )
     }
 
-    /// Prune `pid` by `judge`, if there is one and the page is in the newest format. Returns
-    /// whether pruning freed a slot.
+    /// Prune `pid` by `judge`, if there is one, as [`Heap::prune`] does. Returns whether pruning
+    /// freed a slot.
     fn prune_full<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -1164,11 +989,6 @@ impl Heap {
         let Some(judge) = judge else {
             return Ok(false);
         };
-        let copy = PageCopy::of(&pager.read(pid)?);
-        let listed = self.listed(pager, pid, &copy, None)?;
-        if listed.is_none_or(|page| storage::format(&page) != self.newest()) {
-            return Ok(false);
-        }
         let done = self.prune(pager, pid, judge, &[], false)?;
         Ok(done.freed > 0 && !done.removed)
     }
@@ -1229,8 +1049,7 @@ impl Heap {
                 problems.push((pid, format!("records position {}", page.position())));
             }
             let actual = page_category(page, self.page_size);
-            let current = storage::format(&page) == self.newest();
-            if cat > actual || current && cat != actual {
+            if cat != actual {
                 problems.push((
                     pid,
                     format!("has category {cat} in the directory, {actual} on the page"),

@@ -46,9 +46,9 @@ Invariants:
   `fanout`, the entries a directory page holds, is fixed when the heap
   is created.
 - An entry with category `c` names a page with at least `c` times the
-  page size over 256 bytes free. A level-0 entry of a page in the
-  heap's newest row format has exactly its page's category, and
-  changes only in the update that changes its page.
+  page size over 256 bytes free. A level-0 entry has exactly its
+  page's category, and changes only in the update that changes its
+  page.
 - An inner entry has at least the greatest category of its child, and
   is touched when an entry of its child is, except above a change not
   yet settled: a crash then may leave the entries above it promising
@@ -76,9 +76,7 @@ Postconditions:
   the level-0 entry of the page that takes the version in one update,
   the entry set from that page as written. Before it, in updates of
   their own:
-  the out-of-line values a page's conversion
-  ([§12.4](#124-row-format-changes)) moves, written while no page is
-  latched; the counts of every value the new version points at
+  the counts of every value the new version points at
   ([§12.5](#125-large-values)), at most three store pages each; the
   bit of each all-visible page it changes, cleared in the visibility
   map; and the pages it allocates. A crash between them leaves values
@@ -131,7 +129,7 @@ field of the row type, in its order. Consumers rely on this row type:
 Preconditions: every row a caller writes has a value of each field's
 type; the heap panics on a row that does not.
 
-`Heap::check_row(row)` checks that a row fits the newest format without
+`Heap::check_row(row)` checks that a row fits the heap's row format without
 reading or changing pages. It returns `TooLarge { len, limit }` with `len`
 a field's stored length and `limit` the value limit when a field's whole
 value, a split sum's tag and payload together, is longer than the limit,
@@ -142,10 +140,7 @@ It has the same row-type precondition as a write.
 
 Postconditions:
 
-- Every row a heap returns is in the heap's newest row format, whatever
-  format its page holds ([§12.4](#124-row-format-changes)).
-- A row read back equals the row written, after each newer format's
-  conversion.
+- A row read back equals the row written.
 - How a row is laid out in its page, which fields go out of line and
   in what order fields are stored is the heap's
   ([§12.2](#122-row-body)); no consumer depends on it.
@@ -199,10 +194,10 @@ aborted writer left; a delete sets the deleter and clears `next` and
 both flags.
 
 There is no attribute count, header length or null bitmap: the heap's
-schema and the page's format version fix the body layout, and no field
-is NULL. There are no commit-status bits; readers consult the commit
-log (§4). A transaction's command ids for its own versions live in
-its local state.
+row type fixes the body layout, and no field is NULL. There are no
+commit-status bits; readers consult the commit log (§4). A
+transaction's command ids for its own versions live in its local
+state.
 
 Rulings: layout/tuple-header/lean
 
@@ -1217,9 +1212,7 @@ Non-binding.
 The heap's schema picks the page arrangement. A constructor whose
 fields all have fixed width (including value-level sums stored at
 maximum payload, §12.3) has fixed-slot pages; any other constructor has
-slotted pages. A page keeps its arrangement when it is converted to a
-newer row format (§12.4), except that a fixed-slot page converted to a
-format with variable-width fields becomes slotted.
+slotted pages.
 
 Both arrangements start with the page's position in its heap's
 directory (§1).
@@ -1297,8 +1290,8 @@ when the row has variable-width fields, a table of `u16` end offsets
 for them from the next even offset, then a bitmap with one bit per
 variable-width field, set when it is out of line (§12.5), then the
 variable-width bytes. End offsets count from the start of the body.
-The catalog records, per heap format version, each field id's offset,
-so a rename or a move of a field changes no stored byte.
+The catalog records each field id's offset, so a rename or a move of a
+field changes no stored byte.
 
 | Base type | Fixed part |
 | --- | --- |
@@ -1349,8 +1342,8 @@ carries. Where the tag lies in the variable-width part of a row it is
 an unsigned LEB128 varint. Where it lies in the fixed part (a fixed-slot
 page, or the fixed part of any row) it is a little-endian unsigned
 integer of 1, 2 or 4 bytes, the smallest that holds the largest
-constructor id of the type when the page format is created; an id
-outgrowing it gives the heap a new format version. Nullary constructors
+constructor id of the type when the heap is created; an id outgrowing
+it changes the row type's layout (§12.4). Nullary constructors
 store only the tag. A one-constructor sum (a record) stores no tag.
 
 ```adt
@@ -1362,32 +1355,27 @@ status field, fixed: u16 tag | pad 6 | i64 at       16 B; Draft leaves 8 B unuse
 ```
 
 Adding a constructor whose payload is larger, or whose id outgrows
-the format's tag width, gives the heap a new format version; rows are
-rewritten lazily as their pages are written (§12.4).
+the tag width, copies every relation holding the type into new heaps
+(§12.4).
 
 Rulings: layout/vsum/by-shape, layout/vsum-tag/varint, layout/vsum/widen/rewrite, layout/tag-value/catalog-id
 
 ### 12.4 Row format changes
 
-Each page holds rows of one format version. A schema operator that
-changes a constructor's fields or widens a value-level sum gives the
-heap a new format version, with a function that makes a row of the new
-format from a row of the one before. Pages are converted lazily. Reads
-decode a page by its own version and pass the row through each newer
-format's function.
-
-A change to a version's header or flags leaves the page's format as it
-is. An insert into a page of an older format first converts every
-version on it to the newest format, each in its own slot. A page whose
-converted versions would not fit keeps its rows and format and gets
-category 0 in the directory, so it takes no insert until vacuum frees
-space on it. No conversion moves a row: TIDs and index entries are
-unchanged.
+Every page of a heap holds rows of the heap's one row type, in the one
+heap page format; a heap page whose format field holds another value
+is refused as damage. A migration that changes a constructor's fields
+or widens a value-level sum reads every row of the relation, applies
+the operators' data maps, writes the rows into new heaps of every
+constructor of the relation and builds its indexes again, all inside
+the migration's transaction; the old heaps' roots rows go. The
+migration holds the relation for its duration: nothing converts rows
+beside writers.
 
 Per-constructor row heaps are the only storage format; analytic speed
 comes from execution.
 
-Rulings: layout/heap-format/page-version, project/nongoals/columnar-store
+Rulings: layout/heap-format/copy, project/nongoals/columnar-store
 
 ### 12.5 Large values
 
@@ -1424,12 +1412,8 @@ tail, before the version that points at them; each is written as a
 head of count 0 on a page its update marks touched. Before the update
 that writes a version, updates of their own count it once more in the
 head of every value it points at, so a value shared by an update or a
-retag counts each version; after it, updates of their own count one
-version fewer for each value the page's conversion left no version
-pointing at. A page's conversion counts the values it moves out of line in
-updates of their own before the update that writes the converted
-page. Pruning a version counts it off afterwards, in an update of
-its own; a head left at count 0 marks its page touched.
+retag counts each version. Pruning a version counts it off afterwards,
+in an update of its own; a head left at count 0 marks its page touched.
 
 The directory's level-0 entries carry the touched mark in bit 56, and
 an inner entry carries it when any entry of its child does (§1), so

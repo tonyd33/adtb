@@ -62,7 +62,7 @@
 "crates/adtb-heap/src/heap/chain.rs" = 2
 "crates/adtb-heap/src/heap/dir.rs" = 10
 "crates/adtb-heap/src/heap/fixed.rs" = 1
-"crates/adtb-heap/src/heap/handle/mod.rs" = 10
+"crates/adtb-heap/src/heap/handle/mod.rs" = 7
 "crates/adtb-heap/src/heap/handle/observe.rs" = 1
 "crates/adtb-heap/src/heap/handle/successor.rs" = 4
 "crates/adtb-heap/src/heap/large.rs" = 12
@@ -70,7 +70,7 @@
 "crates/adtb-heap/src/heap/prune.rs" = 3
 "crates/adtb-heap/src/heap/rooted.rs" = 2
 "crates/adtb-heap/src/heap/row.rs" = 14
-"crates/adtb-heap/src/heap/slotted.rs" = 3
+"crates/adtb-heap/src/heap/slotted.rs" = 2
 "crates/adtb-heap/src/heap/stage.rs" = 3
 "crates/adtb-heap/src/heap/version.rs" = 3
 "crates/adtb-heap/src/heap/vm.rs" = 1
@@ -167,7 +167,7 @@
 
 [literal_sweeps]
 "crates/adtb-heap/src/btree/btree_tests.rs" = 1
-"crates/adtb-heap/src/heap/heap_tests.rs" = 2
+"crates/adtb-heap/src/heap/heap_tests.rs" = 1
 "crates/adtb-heap/src/heap/heap_threads_tests.rs" = 4
 "crates/adtb-lang/src/evolve_ids_tests.rs" = 1
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 1
@@ -411,7 +411,6 @@
 
 [sim_test_opens]
 "crates/adtb-heap/src/btree/btree_tests.rs" = 1
-"crates/adtb-heap/src/heap/heap_tests.rs" = 1
 "crates/adtb-heap/src/mvcc/clog_tests.rs" = 1
 "crates/adtb-heap/src/test_world/fixture.rs" = 1
 "crates/adtb-sim/tests/execution/checked_registration.rs" = 2
@@ -494,7 +493,7 @@
 "crates/adtb-exec/src/plan/lower/split.rs" = 1
 "crates/adtb-heap/src/btree/btree_tests.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
-"crates/adtb-heap/src/heap/handle/mod.rs" = 2
+"crates/adtb-heap/src/heap/handle/mod.rs" = 1
 "crates/adtb-heap/src/heap/handle/put.rs" = 1
 "crates/adtb-heap/src/heap/handle/successor.rs" = 4
 "crates/adtb-heap/src/heap/heap_threads_tests.rs" = 1
