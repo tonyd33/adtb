@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::ast;
-use crate::ids::{CatCtorId, CatRelId, CatalogIds, TempRelId};
+use crate::ids::{CatCtorId, CatRelId, CatalogIds, TempRelId, is_prelude_type};
 use crate::span::{Diag, FileDiag, FileId, Span};
 use crate::types::*;
 
@@ -37,9 +37,9 @@ use built_in::{BUILT_IN, BuiltIn};
 mod committed;
 pub use committed::Committed;
 mod engine;
+mod ids;
 mod inputs;
 pub mod prelude;
-mod refs;
 mod relation;
 pub(crate) mod same;
 mod scope;
@@ -47,10 +47,11 @@ mod temps;
 pub(crate) mod ty;
 mod types;
 
+pub use crate::refs::{CtorRef, FieldPart, FieldRef, Ref};
 pub use engine::EngineCtors;
+pub use ids::*;
 pub use inputs::{States, build_with};
 pub use prelude::Prelude;
-pub use refs::{CtorRef, FieldPart, FieldRef, Ref};
 pub use scope::{Scope, Unbound};
 pub(crate) use temps::{TEMP_MODULE, Temp, TempRow};
 
@@ -1442,7 +1443,7 @@ fn build_over(
     }
     b.schema.defs_mut().engine_ctors = Some(EngineCtors::of(&b.schema));
     b.schema.defs_mut().engine_ids = Some(built_in.engine_ids(&b.schema));
-    b.schema.ids = Arc::new(crate::ids::declared(&b.schema, files));
+    b.schema.ids = Arc::new(declared(&b.schema, files));
     Ok(b.schema)
 }
 

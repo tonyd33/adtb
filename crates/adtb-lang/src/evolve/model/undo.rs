@@ -7,8 +7,8 @@ use crate::ast::{self, Fill};
 use crate::check::{self, Ref};
 use crate::evolve::model::inverse::{DeclOf, Late as Gone, PlacedArms, Term, UNHELD, Undo};
 use crate::evolve::{Resolved, holds, match_arms};
-use crate::ids::KeyKind;
 use crate::parse::{Options, parse_schema};
+use crate::schema::KeyKind;
 use crate::span::FileId;
 
 /// The parts of a structural inverse: the uniques and indexes it drops first, its operator, the

@@ -47,13 +47,13 @@ impl BuiltIn {
     pub(super) fn engine_ids(&self, schema: &Schema) -> Arc<CatalogIds> {
         let ids = self
             .engine_ids
-            .get_or_init(|| Arc::new(crate::ids::engine(schema)))
+            .get_or_init(|| Arc::new(super::engine(schema)))
             .clone();
         #[cfg(any(test, feature = "testing"))]
         if crate::sampled::ENGINE_IDS.due() {
             assert_eq!(
                 *ids,
-                crate::ids::engine(schema),
+                super::engine(schema),
                 "the engine's fixed ids are the same in every build over the built-in files"
             );
         }

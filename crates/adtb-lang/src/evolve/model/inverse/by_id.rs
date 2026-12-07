@@ -1,7 +1,8 @@
 use super::*;
 use crate::evolve::model::ClauseM;
 use crate::evolve::model::op::{Res, refuse};
-use crate::ids::{KeyKind, Space};
+use crate::ids::Space;
+use crate::schema::KeyKind;
 
 /// A declaration, by the id of the object it declares, a stored view's by the id of its
 /// function.

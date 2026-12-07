@@ -4,11 +4,11 @@ use adtb_lang::ast::{Decl, ExprKind, QName, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, anonymous_row, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{CatIndexId, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
-    DefaultValue, IndexDef, Schema, ScopePart, Stage, TypeDefKind, field_path,
+    DefaultValue, IndexDef, Schema, ScopePart, Stage, TypeDefKind, anonymous_row, field_path,
 };
 use adtb_lang::span::Span;
 use adtb_lang::textual::key_names;

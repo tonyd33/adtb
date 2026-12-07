@@ -1,5 +1,6 @@
 use crate::evolve::*;
-use crate::ids::{KeyKind, Owner, Space, is_named};
+use crate::ids::Space;
+use crate::schema::{KeyKind, Owner, is_named};
 
 use super::apply::Input;
 use super::op::{Kind as OpKind, Op, StateKey};

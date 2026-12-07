@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::key::{KeyKind, KeyName, ObjectKey, Part};
-use super::{Slot, Space};
+use crate::ids::Slot;
+use crate::ids::Space;
 use crate::schema::same::Atom;
 
 /// The fields and constructors a schema held before and holds after, by which the keys of

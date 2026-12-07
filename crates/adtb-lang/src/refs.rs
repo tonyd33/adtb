@@ -8,7 +8,7 @@ pub struct CtorRef {
 }
 
 impl CtorRef {
-    pub(super) fn new(def: TypeId, ctor: u32) -> CtorRef {
+    pub(crate) fn new(def: TypeId, ctor: u32) -> CtorRef {
         CtorRef { def, ctor }
     }
 
@@ -39,7 +39,7 @@ pub struct FieldRef {
 }
 
 impl FieldRef {
-    pub(super) fn new(def: TypeId, part: FieldPart, pos: u32) -> FieldRef {
+    pub(crate) fn new(def: TypeId, part: FieldPart, pos: u32) -> FieldRef {
         FieldRef { def, part, pos }
     }
 

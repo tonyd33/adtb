@@ -5,7 +5,7 @@ use crate::schema::TypeName;
 use crate::span::FileId;
 
 use super::key::{KeyKind, ObjectKey, Owner};
-use super::{FIRST_LOG_ID, Space};
+use crate::ids::{FIRST_LOG_ID, Space};
 
 /// What holds a named object: a module, an object listed before it, or the relation variable of
 /// a module of that name.

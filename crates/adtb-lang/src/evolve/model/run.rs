@@ -10,11 +10,11 @@ use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
 use crate::evolve::memo::{BuildInputs, Owner};
-use crate::evolve::{SourceDecl, decl_exprs, each_type, walk_type};
-use crate::ids::{CatalogIds, objects, placing};
+use crate::evolve::{ELEMENT_REFS, SourceDecl, decl_exprs, each_type, walk_type};
+use crate::ids::CatalogIds;
 use crate::lex::{Tok, lex};
 use crate::resolve::{Visible, lookup_type, lookup_value};
-use crate::schema::{Adder, Ahead, AheadKind, AheadState, PRELUDE, Schema};
+use crate::schema::{Adder, Ahead, AheadKind, AheadState, PRELUDE, Schema, objects, placing};
 use crate::span::Diag;
 use crate::span::{FileDiag, FileId, Span};
 use crate::types::ModuleId;
@@ -309,8 +309,8 @@ impl Built {
     }
 
     /// Returns every object the built declarations declare, in creation order.
-    pub(super) fn objects(&self) -> Vec<crate::ids::Object> {
-        objects(&self.schema, &self.files)
+    pub(super) fn objects(&self) -> Vec<crate::schema::Object> {
+        objects(&self.schema, &self.files, Some(ELEMENT_REFS))
     }
 
     /// Returns the text of file `file`, its module header included.
@@ -540,7 +540,7 @@ impl Model {
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
         let mut out = schema.ids().clone();
-        let objs = objects(schema, files);
+        let objs = objects(schema, files, Some(ELEMENT_REFS));
         let ids = placing(&objs, &|s| placed.get(s).copied(), &self.held_ids, next);
         for o in &objs {
             out.forget(o.slot());

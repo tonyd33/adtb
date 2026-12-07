@@ -1,15 +1,13 @@
 use super::*;
-use crate::ids::{
-    CatalogIds, FIRST_LOG_ID, KeyKind, Object, ObjectKey, Owner, Space, assign, is_named,
-    named_ids, objects,
-};
+use crate::ids::{CatalogIds, FIRST_LOG_ID, Space};
+use crate::schema::{KeyKind, Object, ObjectKey, Owner, assign, is_named, named_ids, objects};
 
 impl Source {
     /// The built schema and every object of its user modules.
     fn objects(&self) -> Option<(Arc<Schema>, Vec<Object>)> {
         let schema = self.built().ok()?;
         let files = self.files().ok()?;
-        let out = objects(&schema, &files);
+        let out = objects(&schema, &files, Some(ELEMENT_REFS));
         Some((schema, out))
     }
 
@@ -62,7 +60,7 @@ impl Source {
     pub(super) fn assigned_ids(&self, schema: &Schema) -> CatalogIds {
         let mut out = schema.ids().clone();
         if let Ok(files) = self.files() {
-            let objs = objects(schema, &files);
+            let objs = objects(schema, &files, Some(ELEMENT_REFS));
             let mut next = self.next.clone();
             let mut known = self.ids.clone();
             let named = named_ids(&files, &self.ids, &mut next, &mut BTreeSet::new());

@@ -7,8 +7,8 @@ use super::term::Bound;
 use super::*;
 use crate::ast::Expr;
 use crate::evolve::Clause;
-use crate::ids::{KeyKind, ObjectKey, Owner};
 use crate::schema::same::{self, Atom, Place, Said, Tree};
+use crate::schema::{KeyKind, ObjectKey, Owner};
 
 /// The clauses of a relation variable in written order, each unique and index held beside the
 /// marker of its clause.

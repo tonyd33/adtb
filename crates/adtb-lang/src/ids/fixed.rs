@@ -1,3 +1,11 @@
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use crate::types::Base;
+
+/// The name a program gives the principal type, the prelude's or its own.
+pub const PRINCIPAL: &str = "Principal";
+
 /// An engine-defined type's module, name and id, with each constructor's name and id.
 pub type FixedType = (
     &'static str,
@@ -49,7 +57,7 @@ pub const TYPES: &[FixedType] = &[
     ("prelude", "Span", 35, &[("Span", 36)]),
     (
         "prelude",
-        crate::schema::prelude::PRINCIPAL,
+        PRINCIPAL,
         37,
         &[("EndUser", 38), ("Service", 39), ("Anonymous", 40)],
     ),
@@ -614,7 +622,7 @@ const fn fixed_ctor(module: &str, ty: &str, ctor: &str) -> super::CatCtorId {
 
 /// The first constructor whose fields take ids after the fields of every engine type, in the
 /// order of its id.
-pub(super) const FIRST_ADDED_CTOR: super::CatCtorId =
+pub(crate) const FIRST_ADDED_CTOR: super::CatCtorId =
     fixed_ctor("prelude", "RejectReason", "KeyTooLarge");
 
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
@@ -1079,4 +1087,18 @@ pub mod engine_ctor {
             FINDING_STRUCTURE "Structure",
         }
     }
+}
+
+/// Returns whether `name` names a prelude type: a scalar, a built-in type constructor or a prelude sum.
+pub fn is_prelude_type(name: &str) -> bool {
+    static NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+        TYPES
+            .iter()
+            .filter(|&&(module, ..)| module == "prelude")
+            .map(|&(_, name, ..)| name)
+            .collect()
+    });
+    matches!(name, "Set" | "Key" | "Group" | "Decimal" | "Tag")
+        || Base::from_name(name).is_some()
+        || NAMES.contains(name)
 }

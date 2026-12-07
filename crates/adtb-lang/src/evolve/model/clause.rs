@@ -8,9 +8,9 @@ use crate::ast::{self, Expr, RelationClause};
 use crate::canon::{Names, canonical_term};
 use crate::check;
 use crate::evolve::{Clause, Resolved};
-use crate::ids::{KeyKind, ObjectKey, Owner};
 use crate::lex::{Tok, lex};
 use crate::schema::same::{self, Place};
+use crate::schema::{KeyKind, ObjectKey, Owner};
 use crate::span::{FileId, Span};
 use crate::types::RelId;
 

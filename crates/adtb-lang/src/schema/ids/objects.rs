@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Decl, RelationClause};
-use crate::check::{element_refs, view_element_refs};
 use crate::schema::Ref;
 use crate::schema::prelude::PRINCIPAL;
 use crate::schema::same::{self, Atom, Tree};
@@ -12,7 +11,9 @@ use crate::types::*;
 use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
 use super::reach::Correspondence;
-use super::{FIRST_LOG_ID, Slot, Space};
+use crate::ids::{
+    CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Slot, Space, TYPES,
+};
 
 /// What holds an object, before the ids of the objects are known.
 #[derive(Clone, Debug)]
@@ -247,12 +248,19 @@ pub fn assign(
         .collect()
 }
 
+/// The resolvers of the schema objects each element of a unique or index of a relation, then of a
+/// view, names, by the span of each name.
+pub(crate) type ElementRefs = (
+    fn(&Schema, RelId, Option<&CtorSet>, &[ast::Expr]) -> (Vec<(Span, Ref)>, Vec<Span>),
+    fn(&Schema, FnId, Option<&CtorSet>, &[ast::Expr]) -> (Vec<(Span, Ref)>, Vec<Span>),
+);
+
 /// The objects of a schema, in creation order.
 struct Objects<'a> {
     schema: &'a Schema,
-    /// Whether the keys of uniques and indexes hold their elements, which only a schema whose
-    /// build ended can resolve.
-    elements: bool,
+    /// The resolvers of elements when the keys of uniques and indexes hold their elements, which
+    /// only a schema whose build ended can resolve.
+    elements: Option<ElementRefs>,
     out: Vec<Object>,
 }
 
@@ -271,22 +279,23 @@ impl Objects<'_> {
     }
 }
 
-/// Every object the user modules of `files` declare, in creation order, each element of a unique
-/// or index keyed by what the checker resolves its names to in `schema`.
-pub fn objects(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Object> {
-    gathered(schema, files, true)
-}
-
 /// Returns where the id of each object the user modules of `files` declare goes, in creation
 /// order.
-pub(super) fn slots(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Slot> {
-    gathered(schema, files, false)
+fn slots(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> Vec<Slot> {
+    objects(schema, files, None)
         .into_iter()
         .map(|o| o.slot)
         .collect()
 }
 
-fn gathered(schema: &Schema, files: &[(FileId, ast::SchemaFile)], elements: bool) -> Vec<Object> {
+/// Every object the user modules of `files` declare, in creation order, each element of a unique
+/// or index keyed by what `elements` resolves its names to in `schema`, and by nothing when
+/// `elements` is `None`.
+pub(crate) fn objects(
+    schema: &Schema,
+    files: &[(FileId, ast::SchemaFile)],
+    elements: Option<ElementRefs>,
+) -> Vec<Object> {
     let mut o = Objects {
         schema,
         elements,
@@ -501,11 +510,7 @@ impl Objects<'_> {
                         Clauses::Relation(r) => Slot::Index(r, ix),
                         Clauses::View(f) => Slot::ViewIndex(f, ix),
                     };
-                    let parts = if self.elements {
-                        self.index_parts(of, ix)
-                    } else {
-                        Vec::new()
-                    };
+                    let parts = self.index_parts(of, ix);
                     self.push(slot, kind, owner(), parts);
                     ix += 1;
                 }
@@ -558,9 +563,13 @@ impl Objects<'_> {
         Named::Element(Some(vec![Atom::Name(fields)]))
     }
 
-    /// Returns the parts of the key of unique or index `ix` of `of`: each element as the tree the
-    /// checker resolves it to, then each constructor and named set its `in` names.
+    /// Returns the parts of the key of unique or index `ix` of `of`, none when the objects resolve no
+    /// elements: each element as the tree the element resolvers `objects` was given resolve it to,
+    /// then each constructor and named set its `in` names.
     fn index_parts(&self, of: Clauses, ix: usize) -> Vec<Named> {
+        let Some((element_refs, view_element_refs)) = self.elements else {
+            return Vec::new();
+        };
         let schema = self.schema;
         let (def, refs): (&IndexDef, _) = match of {
             Clauses::Relation(r) => {
@@ -782,4 +791,93 @@ impl Clauses {
             Clauses::View(f) => Slot::View(f),
         }
     }
+}
+
+/// Returns the ids of a schema built from `files`: the engine's fixed ones, and for the user modules
+/// those one migration declaring every declaration of `files` in order, as `add` operators, gives.
+pub(crate) fn declared(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> CatalogIds {
+    let mut ids = schema.engine_ids().clone();
+    let mut next: BTreeMap<Space, u64> = BTreeMap::new();
+    for slot in slots(schema, files) {
+        let n = next.entry(slot.space()).or_insert(FIRST_LOG_ID);
+        ids.set(&slot, *n);
+        *n += 1;
+    }
+    ids
+}
+
+#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
+pub(crate) fn engine(schema: &Schema) -> CatalogIds {
+    let mut ids = CatalogIds::default();
+    for (i, t) in schema.types.iter().enumerate() {
+        let m = &schema.module(t.module).name;
+        if !schema.module(t.module).engine {
+            continue;
+        }
+        let Some((_, _, id, ctors)) = TYPES.iter().find(|(tm, tn, _, _)| tm == m && *tn == t.name)
+        else {
+            continue;
+        };
+        let def = TypeId(i as u32);
+        ids.set(&Slot::Type(def), *id);
+        let newtype = matches!(t.kind, TypeDefKind::Newtype { .. });
+        for (c, cid) in *ctors {
+            let at = if newtype {
+                t.ctor_at(0)
+            } else {
+                t.ctor_named(c)
+            };
+            if let Some(at) = at {
+                ids.set(&Slot::Ctor(at), *cid);
+            }
+        }
+    }
+    for (i, r) in schema.relations.iter().enumerate() {
+        let m = &schema.module(r.module).name;
+        if !schema.module(r.module).engine {
+            continue;
+        }
+        if let Some((_, _, id)) = RELATIONS
+            .iter()
+            .find(|(rm, rn, _)| rm == m && *rn == r.name)
+        {
+            ids.set(&Slot::Relation(RelId(i as u32)), *id);
+        }
+    }
+    let mut types: Vec<(CatTypeId, TypeId)> = ids.type_ids().map(|(t, id)| (id, t)).collect();
+    types.sort();
+    let mut field = 0;
+    let mut added = Vec::new();
+    for (_, def) in types {
+        let td = schema.ty(def);
+        for (f, _) in td.field_refs() {
+            let ctor = f.ctor().and_then(|c| td.ctor_at(c)).map(|c| {
+                ids.ctor_id(c)
+                    .expect("every constructor of a fixed engine type has a fixed id")
+            });
+            if let Some(ctor) = ctor.filter(|ctor| *ctor >= FIRST_ADDED_CTOR) {
+                added.push((ctor, Slot::Field(f)));
+                continue;
+            }
+            ids.set(&Slot::Field(f), field);
+            field += 1;
+        }
+    }
+    added.sort_by_key(|(ctor, _)| *ctor);
+    for (_, slot) in added {
+        ids.set(&slot, field);
+        field += 1;
+    }
+    let mut relations: Vec<(CatRelId, RelId)> = ids.relation_ids().map(|(r, id)| (id, r)).collect();
+    relations.sort();
+    let mut index = 0;
+    for (_, r) in relations {
+        ids.set(&Slot::Key(r), index);
+        index += 1;
+        for i in 0..schema.relation(r).indexes.len() {
+            ids.set(&Slot::Index(r, i), index);
+            index += 1;
+        }
+    }
+    ids
 }

@@ -1,7 +1,7 @@
 use super::{PResult, Parser};
 use crate::ast::*;
+use crate::ids::is_prelude_type;
 use crate::lex::{Kw, Tok};
-use crate::types::is_prelude_type;
 
 /// Words that end a type because a clause follows it, so they are never type arguments.
 const CLAUSE_WORDS: &[&str] = &[

@@ -1,7 +1,6 @@
 //! Define the resolved types and the ids of types, relations, functions and modules.
 
-use std::collections::{BTreeSet, HashSet};
-use std::sync::LazyLock;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TypeId(pub u32);
@@ -181,20 +180,6 @@ pub fn decimal_in_range(coefficient: i128) -> bool {
 
 /// Built-in type and bound names; no type or type parameter may take one.
 pub const RESERVED_TYPE_NAMES: &[&str] = &["Set", "Key", "Group", "Eq", "Ord", "Hash", "Num"];
-
-/// Returns whether `name` names a prelude type: a scalar, a built-in type constructor or a prelude sum.
-pub fn is_prelude_type(name: &str) -> bool {
-    static NAMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
-        crate::ids::TYPES
-            .iter()
-            .filter(|&&(module, ..)| module == "prelude")
-            .map(|&(_, name, ..)| name)
-            .collect()
-    });
-    matches!(name, "Set" | "Key" | "Group" | "Decimal" | "Tag")
-        || Base::from_name(name).is_some()
-        || NAMES.contains(name)
-}
 
 macro_rules! prelude_functions {
     ($($family:ident($ty:ident) { $($v:ident = $name:literal,)* })*) => {

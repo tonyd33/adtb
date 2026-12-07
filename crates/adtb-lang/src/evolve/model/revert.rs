@@ -9,8 +9,8 @@ use crate::evolve::model::inverse::{
     DeclOf, Inverse, Late as Gone, Recreated, Term, UNHELD, holding, recreate,
 };
 use crate::evolve::{Clause, Cx, Failed, Logged, Resolved, Written};
-use crate::ids::KeyKind;
 use crate::parse::{Options, parse_migration};
+use crate::schema::KeyKind;
 use crate::span::{Diag, Span};
 
 /// How a step of an inverse applies an operator of its text.

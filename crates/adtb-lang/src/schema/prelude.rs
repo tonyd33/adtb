@@ -1,8 +1,7 @@
 use super::{PRELUDE, SchemaDefs};
 use crate::types::TypeId;
 
-/// The name a program gives the principal type, the prelude's or its own.
-pub const PRINCIPAL: &str = "Principal";
+pub use crate::ids::PRINCIPAL;
 
 macro_rules! prelude_types {
     ($($field:ident $name:expr),* $(,)?) => {

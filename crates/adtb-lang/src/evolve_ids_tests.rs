@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::ids::{KeyKind, Space};
+use crate::ids::Space;
 use crate::parse::parse_migration;
+use crate::schema::KeyKind;
 
 /// A schema object described by the names a schema gives it and its position among clauses.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

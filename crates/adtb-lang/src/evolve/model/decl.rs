@@ -8,9 +8,8 @@ use super::*;
 use crate::ast;
 use crate::check;
 use crate::evolve::{Clause, Resolved, SourceDecl, Target, mentions_def, mentions_rel};
-use crate::ids::named_ids;
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
-use crate::schema::{self, PRELUDE, Stage};
+use crate::schema::{self, PRELUDE, Stage, named_ids};
 use crate::span::{FileDiag, FileId, Span};
 
 impl Model {

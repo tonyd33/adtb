@@ -1,6 +1,6 @@
 use super::*;
 use crate::evolve::expected;
-use crate::ids::{KeyKind, Owner, keyed};
+use crate::schema::{KeyKind, Owner, keyed};
 
 impl Model {
     /// Returns the source the model holds: its declarations printed, a name of dropped objects as

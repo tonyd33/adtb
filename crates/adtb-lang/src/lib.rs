@@ -23,6 +23,7 @@ pub mod pattern;
 pub mod permission;
 pub mod privilege;
 pub mod reads;
+pub mod refs;
 pub mod resolve;
 #[cfg(any(test, feature = "testing"))]
 pub mod sampled;

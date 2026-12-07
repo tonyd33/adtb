@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use super::{LogGrant, Source, State};
 use crate::ast::{self, MigrationFile, OperatorKind};
-use crate::ids::{FIRST_LOG_ID, ObjectKey, Space};
-use crate::schema::{Adder, AheadKind};
+use crate::ids::{FIRST_LOG_ID, Space};
+use crate::schema::{Adder, AheadKind, ObjectKey};
 
 mod admin;
 mod apply;

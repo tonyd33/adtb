@@ -3,8 +3,8 @@ use super::*;
 use crate::evolve::carry::Structural;
 use crate::evolve::model::structural::{Fixed, Image};
 use crate::evolve::model::{CtorM, cat_ctor, cat_type, fault};
-use crate::ids::{KeyKind, Owner, Space};
-use crate::schema::CtorRef;
+use crate::ids::Space;
+use crate::schema::{CtorRef, KeyKind, Owner};
 
 /// How a structural operator's inverse applies its operator.
 #[derive(Clone, Debug)]

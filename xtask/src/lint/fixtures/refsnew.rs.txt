@@ -1,0 +1,24 @@
+use crate::refs::CtorRef as Ctor;
+type Field = FieldRef;
+fn f(def: TypeId) {
+    let a = CtorRef::new(def, 0);
+    let b = (0..3).map(|c| crate::refs::FieldRef::new(def, FieldPart::Header, c));
+    let c = positions.map(CtorRef::new);
+    let d = <FieldRef>::new(def, FieldPart::Header, 0);
+    let e = vec![CtorRef::new(def, 1)];
+    let g = td.ctor_at(0);
+    let h = MyCtorRef::new(def, 0);
+}
+impl TypeDef {
+    fn ctor_at(&self, at: u32) -> Option<CtorRef> {
+        Some(CtorRef::new(self.id, at))
+    }
+    fn fields(&self) -> Vec<FieldRef> {
+        vec![FieldRef::new(self.id, FieldPart::Header, 0)]
+    }
+}
+impl Other {
+    fn ctor(&self) -> CtorRef {
+        CtorRef::new(self.def, 0)
+    }
+}

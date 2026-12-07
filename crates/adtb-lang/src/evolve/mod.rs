@@ -10,12 +10,15 @@ use crate::ast::{
 };
 use crate::canon::Names;
 use crate::check::{self, Compiled, Ref};
-use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatSetId, ObjectKey};
+use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatSetId};
 use crate::lex::{Tok, lex};
 use crate::parse::{Options, parse_schema};
-use crate::schema::{self, Committed, Schema, TypeDefKind, ValueDef};
+use crate::schema::{self, Committed, ObjectKey, Schema, TypeDefKind, ValueDef};
 use crate::span::{Diag, FileDiag, FileId, Span};
 use crate::types::*;
+
+pub(crate) const ELEMENT_REFS: schema::ElementRefs =
+    (check::element_refs, check::view_element_refs);
 
 mod call_ids;
 mod carry;

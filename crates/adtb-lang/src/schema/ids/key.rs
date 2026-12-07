@@ -1,4 +1,4 @@
-use super::Space;
+use crate::ids::Space;
 use crate::schema::same::{Atom, Tree};
 use std::collections::{BTreeMap, BTreeSet};
 

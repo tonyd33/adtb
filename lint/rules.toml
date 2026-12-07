@@ -113,6 +113,16 @@ why = "An engine module, relation, type or constructor looked up by its spelling
 fix = "Name it by its id: a relation by `engine_rel` through `catalog::engine_relation`, a type by `engine_type`, a constructor by `engine_ctor`; a const holding the name, `.eq(..)`, `matches!`, `if let` or an array's `contains` in its place does not count. The reservation of user module names, `RESERVED_MODULES`, is the one place the spellings are listed: add a new engine module there, not spelled elsewhere."
 
 [[rule]]
+query = "refs-new.tql"
+include = ["crates/**/*.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+
+[rule.rows.refs_new]
+kind = "zero"
+why = "A constructor or field reference built from a position skips the bounds the schema checks, so it can name a constructor or field its type lacks."
+fix = "Get it from the `TypeDef` that holds it, by `ctor_at`, `ctor_named`, `ctor_refs`, `field_refs` or another of its methods; a helper of another name that calls `new` does not count."
+
+[[rule]]
 query = "from-raw.tql"
 include = ["crates/**/*.rs"]
 exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]

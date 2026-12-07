@@ -48,9 +48,10 @@ adtb-lang = [
   "pattern",
   "collation",
   "types",
+  "refs",
+  "ids",
   "parse",
   "schema",
-  "ids",
   "canon",
   "resolve",
   "textual",
@@ -118,9 +119,6 @@ xtask = [
 [upward.adtb-lang]
 "check to analysis" = 4
 "check to norm" = 1
-"ids to check" = 2
-"schema to ids" = 13
-"types to ids" = 1
 
 [upward.adtb-store]
 "storage to mvcc" = 3

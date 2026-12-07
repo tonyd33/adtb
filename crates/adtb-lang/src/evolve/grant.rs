@@ -1,7 +1,7 @@
 use super::*;
 use crate::check::Checker;
-use crate::ids::KeyKind;
 use crate::privilege::Statement;
+use crate::schema::KeyKind;
 
 const USER_IDS: &str = "every object of a user module has a catalog id";
 

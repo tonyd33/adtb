@@ -1,28 +1,19 @@
-//! Assign and hold the catalog ids of a schema's objects.
+//! Catalog id kinds, the engine's fixed ids, and the catalog ids of a schema's objects by handle.
 
 use std::collections::BTreeMap;
 
-use crate::ast;
-use crate::schema::{CtorRef, FieldRef, Schema, TypeDefKind};
-use crate::span::FileId;
+use crate::refs::{CtorRef, FieldRef};
 use crate::types::*;
 
 #[cfg(test)]
 mod tests;
 
 mod fixed;
-mod key;
-mod named;
-mod objects;
-mod reach;
+pub(crate) use fixed::FIRST_ADDED_CTOR;
 pub use fixed::{
-    EngineRel, FixedType, RELATIONS, TYPES, engine_ctor, engine_field, engine_rel, engine_type,
-    same_text,
+    EngineRel, FixedType, PRINCIPAL, RELATIONS, TYPES, engine_ctor, engine_field, engine_rel,
+    engine_type, is_prelude_type, same_text,
 };
-pub use key::{KeyKind, ObjectKey, Owner, forget};
-pub use named::{anonymous_row, is_named, named_ids};
-pub use objects::{Object, assign, objects};
-pub use objects::{keyed, placing};
 
 /// A catalog id of one kind.
 pub trait CatalogId: Copy {
@@ -643,92 +634,3 @@ impl CatalogIds {
 
 /// The first id the log gives in every space.
 pub const FIRST_LOG_ID: u64 = 1024;
-
-/// Returns the ids of a schema built from `files`: the engine's fixed ones, and for the user modules
-/// those one migration declaring every declaration of `files` in order, as `add` operators, gives.
-pub fn declared(schema: &Schema, files: &[(FileId, ast::SchemaFile)]) -> CatalogIds {
-    let mut ids = schema.engine_ids().clone();
-    let mut next: BTreeMap<Space, u64> = BTreeMap::new();
-    for slot in objects::slots(schema, files) {
-        let n = next.entry(slot.space()).or_insert(FIRST_LOG_ID);
-        ids.set(&slot, *n);
-        *n += 1;
-    }
-    ids
-}
-
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-pub(crate) fn engine(schema: &Schema) -> CatalogIds {
-    let mut ids = CatalogIds::default();
-    for (i, t) in schema.types.iter().enumerate() {
-        let m = &schema.module(t.module).name;
-        if !schema.module(t.module).engine {
-            continue;
-        }
-        let Some((_, _, id, ctors)) = TYPES.iter().find(|(tm, tn, _, _)| tm == m && *tn == t.name)
-        else {
-            continue;
-        };
-        let def = TypeId(i as u32);
-        ids.set(&Slot::Type(def), *id);
-        let newtype = matches!(t.kind, TypeDefKind::Newtype { .. });
-        for (c, cid) in *ctors {
-            let at = if newtype {
-                t.ctor_at(0)
-            } else {
-                t.ctor_named(c)
-            };
-            if let Some(at) = at {
-                ids.set(&Slot::Ctor(at), *cid);
-            }
-        }
-    }
-    for (i, r) in schema.relations.iter().enumerate() {
-        let m = &schema.module(r.module).name;
-        if !schema.module(r.module).engine {
-            continue;
-        }
-        if let Some((_, _, id)) = RELATIONS
-            .iter()
-            .find(|(rm, rn, _)| rm == m && *rn == r.name)
-        {
-            ids.set(&Slot::Relation(RelId(i as u32)), *id);
-        }
-    }
-    let mut types: Vec<(CatTypeId, TypeId)> = ids.type_ids().map(|(t, id)| (id, t)).collect();
-    types.sort();
-    let mut field = 0;
-    let mut added = Vec::new();
-    for (_, def) in types {
-        let td = schema.ty(def);
-        for (f, _) in td.field_refs() {
-            let ctor = f.ctor().and_then(|c| td.ctor_at(c)).map(|c| {
-                ids.ctor_id(c)
-                    .expect("every constructor of a fixed engine type has a fixed id")
-            });
-            if let Some(ctor) = ctor.filter(|ctor| *ctor >= fixed::FIRST_ADDED_CTOR) {
-                added.push((ctor, Slot::Field(f)));
-                continue;
-            }
-            ids.set(&Slot::Field(f), field);
-            field += 1;
-        }
-    }
-    added.sort_by_key(|(ctor, _)| *ctor);
-    for (_, slot) in added {
-        ids.set(&slot, field);
-        field += 1;
-    }
-    let mut relations: Vec<(CatRelId, RelId)> = ids.relation_ids().map(|(r, id)| (id, r)).collect();
-    relations.sort();
-    let mut index = 0;
-    for (_, r) in relations {
-        ids.set(&Slot::Key(r), index);
-        index += 1;
-        for i in 0..schema.relation(r).indexes.len() {
-            ids.set(&Slot::Index(r, i), index);
-            index += 1;
-        }
-    }
-    ids
-}

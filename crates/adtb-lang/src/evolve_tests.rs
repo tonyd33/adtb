@@ -1,7 +1,6 @@
 use super::*;
-use crate::ids as ids_key;
 use crate::parse::parse_migration;
-use crate::schema::{Committed, CtorRef, FieldRef};
+use crate::schema::{Committed, CtorRef, FieldRef, KeyKind, Owner};
 
 #[path = "evolve_grant_tests.rs"]
 mod grants;
@@ -49,23 +48,23 @@ type StateNames = (String, String, String);
 /// Returns the write states of `src` by the names of their objects: of constructor relations,
 /// then of value-level constructors, a constructor of the source's or the engine's.
 fn named_states(src: &Source) -> (BTreeMap<StateNames, State>, BTreeMap<StateNames, State>) {
-    let key = |id: u64, kind: ids_key::KeyKind| {
+    let key = |id: u64, kind: KeyKind| {
         src.ids
             .iter()
             .find(|(k, x)| **x == id && k.kind() == kind)
             .map(|(k, _)| k.clone())
     };
-    let held = |id: u64, kind: ids_key::KeyKind| {
+    let held = |id: u64, kind: KeyKind| {
         key(id, kind).expect("a write state names objects the source holds")
     };
     let named = |k: &ObjectKey| k.name().expect("a named object").to_string();
     let module = |k: &ObjectKey| match k.owner() {
-        ids_key::Owner::Module(m) => m.clone(),
-        ids_key::Owner::Object(..) => panic!("a module's object"),
+        Owner::Module(m) => m.clone(),
+        Owner::Object(..) => panic!("a module's object"),
     };
     let ctor = |c: CatCtorId| -> StateNames {
-        let Some(k) = key(c.raw(), ids_key::KeyKind::Ctor) else {
-            return ids_key::TYPES
+        let Some(k) = key(c.raw(), KeyKind::Ctor) else {
+            return crate::ids::TYPES
                 .iter()
                 .find_map(|&(m, t, _, ctors)| {
                     let (name, _) = ctors.iter().find(|&&(_, id)| id == c.raw())?;
@@ -73,17 +72,17 @@ fn named_states(src: &Source) -> (BTreeMap<StateNames, State>, BTreeMap<StateNam
                 })
                 .expect("a write state names a constructor of the source or the engine");
         };
-        let &ids_key::Owner::Object(_, t) = k.owner() else {
+        let &Owner::Object(_, t) = k.owner() else {
             panic!("a constructor is a type's");
         };
-        let t = held(t, ids_key::KeyKind::Type);
+        let t = held(t, KeyKind::Type);
         (module(&t), named(&t), named(&k))
     };
     let relations = src
         .states
         .iter()
         .map(|(&(r, c), &v)| {
-            let r = held(r.raw(), ids_key::KeyKind::Relation);
+            let r = held(r.raw(), KeyKind::Relation);
             ((module(&r), named(&r), ctor(c).2), v)
         })
         .collect();
