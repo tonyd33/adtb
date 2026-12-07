@@ -234,32 +234,18 @@ impl Txn {
     }
 }
 
-/// Type checks a registered transaction of a bundle that reads `module`, against `program`, the checked `schema`.
-pub fn check_txn(
-    c: &Compiled<impl AsSchema>,
-    module: ModuleId,
-    t: &ast::TxnDecl,
-) -> Result<Txn, Diag> {
-    check_txn_in(c, Visible::module(module), t)
-}
-
-/// Type checks a registered transaction of a bundle that reads the modules of `vis`, as [`check_txn`] does.
-pub fn check_txn_in(
+/// Type checks a registered transaction of a bundle that reads the modules of `vis` against `c`.
+pub(crate) fn txn_in(
     c: &Compiled<impl AsSchema>,
     vis: Visible,
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
-    let compiled = c;
-    let schema = compiled.schema();
-    let mut c = Checker::registered(compiled, vis);
+    let mut c = Checker::registered(c, vis);
     let term = c.txn(t)?;
-    let txn = Txn {
+    Ok(Txn {
         terms: c.terms,
         term,
-    };
-    crate::analysis::query_diag(compiled, &txn.terms, txn.term, t.span)?;
-    crate::kernel::assert_valid(schema, &txn.terms, &[(txn.term, Vec::new())]);
-    Ok(txn)
+    })
 }
 
 impl Checker<'_> {

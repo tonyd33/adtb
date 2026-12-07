@@ -57,9 +57,10 @@ adtb-lang = [
   "textual",
   "kernel",
   "capability",
-  "check",
+  "elab",
   "norm",
   "analysis",
+  "check",
   "depends",
   "reads",
   "evolve",
@@ -115,10 +116,6 @@ xtask = [
 
 [upward.adtb-exec]
 "batch to exec" = 1
-
-[upward.adtb-lang]
-"check to analysis" = 4
-"check to norm" = 1
 
 [upward.adtb-store]
 "storage to mvcc" = 3

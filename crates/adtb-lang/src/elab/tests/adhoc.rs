@@ -1,4 +1,5 @@
 use super::*;
+use crate::norm::NormalAdhoc;
 
 #[test]
 fn adhoc_items_without_terms_leave_the_others_in_order() {

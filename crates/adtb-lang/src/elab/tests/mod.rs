@@ -1,6 +1,7 @@
 use super::*;
 use crate::ast::{BundleItem, ExampleItem};
 use crate::capability::RootKind;
+use crate::check::*;
 use crate::kernel::Const;
 use crate::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
 use crate::schema::{Committed, build};

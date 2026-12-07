@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 pub use crate::capability::Root;
 use crate::capability::{self, RootKind};
-use crate::check::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
+use crate::elab::{Adhoc, AdhocCommand, AsCommitted, AsSchema, Compiled, Program, Query, Txn};
 use crate::kernel::{Agg, Build, Frees, Invalid, Kind, Node, Site, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::types::*;

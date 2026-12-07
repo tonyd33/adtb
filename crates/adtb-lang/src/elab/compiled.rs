@@ -72,7 +72,7 @@ impl<S: AsSchema> Compiled<S> {
 }
 
 impl<S> Compiled<S> {
-    pub(super) fn new(schema: S, program: Program) -> Compiled<S> {
+    pub(crate) fn new(schema: S, program: Program) -> Compiled<S> {
         Compiled {
             schema: Arc::new(schema),
             program: Arc::new(program),

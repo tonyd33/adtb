@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{Error, FNS, MAIN, Normaliser, Root};
-use crate::check::{AdhocCommand, AsSchema, Compiled, ProgramBody};
+use crate::elab::{AdhocCommand, AsSchema, Compiled, ProgramBody};
 use crate::kernel::{self, Body, IndexField, Invalid, Terms, Tm, Valid, Var};
 use crate::schema::Schema;
 use crate::types::*;

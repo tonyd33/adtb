@@ -120,7 +120,7 @@ impl<'s> Owner<'s> {
 /// Returns the program of every body of `schema`, each function and aggregate checked before
 /// the first body that names it, with the diagnostics of the bodies that do not check. With
 /// `record`, appends the schema objects each body names.
-pub(super) fn bodies(
+pub(crate) fn bodies(
     schema: &Schema,
     record: Option<&mut Vec<(FileId, Span, Ref)>>,
     judged: Judged,

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::check::{AsSchema, Compiled};
+use crate::elab::{AsSchema, Compiled};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::schema::Schema;
 use crate::types::RelId;

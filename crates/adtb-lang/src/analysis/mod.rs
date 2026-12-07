@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::capability::{self, Reach, RootKind};
-use crate::check::{Adhoc, AsSchema, Compiled, Judge};
+use crate::elab::{Adhoc, AsSchema, Compiled, Judge};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, Root};
 use crate::schema::{DefaultValue, Schema};
@@ -138,7 +138,8 @@ pub(crate) fn schema_diags(c: &Compiled<impl AsSchema>) -> Vec<FileDiag> {
 const VOLATILE_WRITE: &str = "a write must not depend on a volatile relation: not in its target, its predicate, its values, or a value or condition it depends on";
 
 /// Returns checked ad hoc text normalised, refused by the acceptance rules over the normal forms
-/// of its items and its commands' terms, `spans` giving each item's span.
+/// of its items and its commands' terms, `spans` giving each item's span. Panics when a term of
+/// admitted text is no valid kernel term.
 pub(crate) fn adhoc_normal(
     c: &Compiled<impl AsSchema>,
     a: &Adhoc,
@@ -194,11 +195,11 @@ pub(crate) fn adhoc_normal(
         .chain(commands)
         .filter_map(|(t, span)| accepted(t).err().map(|m| Diag::new(span, m)))
         .collect();
-    if unaccepted.is_empty() {
-        Ok(n)
-    } else {
-        Err(unaccepted)
+    if !unaccepted.is_empty() {
+        return Err(unaccepted);
     }
+    crate::kernel::assert_valid(schema, a.terms(), &a.roots());
+    Ok(n)
 }
 
 /// Returns the diagnostic at `span` of normalisation over `schema` failing with `e`.
@@ -235,7 +236,7 @@ fn judged(
 }
 
 /// Normalise checked registered query or transaction `term` and apply the acceptance rules over
-/// its normal form.
+/// its normal form. Panics when an admitted `term` is no valid kernel term.
 pub(crate) fn query_diag(
     c: &Compiled<impl AsSchema>,
     terms: &Terms,
@@ -246,5 +247,7 @@ pub(crate) fn query_diag(
     system::program(c, terms, [term], span)?;
     judged(schema, &Judge::new(c), RootKind::Query, terms, term).map_err(|m| Diag::new(span, m))?;
     let n = norm::registered(c, terms, term, RootKind::Query).map_err(|e| diag(schema, span, e))?;
-    accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))
+    accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))?;
+    crate::kernel::assert_valid(schema, terms, &[(term, Vec::new())]);
+    Ok(())
 }

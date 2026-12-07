@@ -384,6 +384,7 @@ fix = "Compile through the functions of `catalog::hosts` and `catalog::keying`; 
 query = "defs-only.tql"
 include = [
   "crates/adtb-lang/src/check/**/*.rs",
+  "crates/adtb-lang/src/elab/**/*.rs",
   "crates/adtb-lang/src/analysis/**/*.rs",
   "crates/adtb-lang/src/norm/**/*.rs",
   "crates/adtb-lang/src/kernel*.rs",
@@ -392,12 +393,12 @@ include = [
   "crates/adtb-lang/src/schema/scope.rs",
   "crates/adtb-lang/src/schema/ty.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb-lang/src/check/adhoc.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb-lang/src/elab/adhoc.rs"]
 
 [rule.rows.schema_labels]
 kind = "zero"
 why = "A check, analysis or normalisation that reads a schema's catalog ids or write states can judge a schema built from its declarations alone, which holds neither, differently from the labelled schema."
-fix = "Judge from the declarations alone, reaching catalog ids only in `check::adhoc`; a method of the same ids under another name does not count."
+fix = "Judge from the declarations alone, reaching catalog ids only in `elab::adhoc`; a method of the same ids under another name does not count."
 
 [[rule]]
 query = "domain.tql"

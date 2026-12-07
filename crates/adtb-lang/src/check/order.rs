@@ -72,7 +72,7 @@ pub fn declaration_order(
         place(i, &kept, &mut state, &mut out).map_err(|j| {
             vec![FileDiag {
                 file: FileId(0),
-                diag: diag(
+                diag: Diag::new(
                     decls[j].span(),
                     "the declaration needs itself through the declarations it names",
                 ),

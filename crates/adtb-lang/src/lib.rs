@@ -12,6 +12,7 @@ pub mod capability;
 pub mod check;
 pub mod collation;
 pub mod depends;
+mod elab;
 pub mod evolve;
 pub mod ids;
 pub mod kernel;
