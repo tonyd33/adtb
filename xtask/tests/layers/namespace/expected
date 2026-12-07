@@ -1,2 +1,4 @@
+app/src/call.rs: crate::line! names no macro the layers stage can place: define it with macro_rules! in the crate, or import it from a dependency
 app: base to write: 1 upward references, allowed 0: name only modules below, do not raise the count
+app: call to fmt: 1 upward references, allowed 0: name only modules below, do not raise the count
 app: low to write: 1 upward references, allowed 0: name only modules below, do not raise the count

@@ -2,19 +2,24 @@
 # `test-support = true`, its code compiled for tests left out. [order] lists, lowest first, the
 # top-level modules of each crate with more than two, a library by its package's name and a binary
 # by its package's name, or PACKAGE/BINARY beside a library. The crate root's own items form the
-# layer `crate`, above every top-level module. A path the code writes, through `use`, in place or
-# as a macro, is resolved through the crate's imports, re-exports and globs to the module defining
-# what it names; a glob import also names the module it reaches into. Each distinct pair of a
-# module and an item or module it names counts once, so splitting a module into submodules can
-# raise a count. A method call names no path and counts nothing. [upward.CRATE] holds, for each
-# pair of layers FROM and TO with TO above FROM, the references of FROM to TO: the stage fails when
-# a pair holds more or fewer, and on a module the order lacks or names that is gone. Entries only
-# fall: `cargo xtask layers --against REV` fails when an entry is above the one this file holds at
-# REV, so a rise is a maintainer's act on main. `cargo xtask layers --counts` prints this file for
-# the tree.
+# layer `crate`, above every top-level module. A key CRATE::PATH orders, lowest first, the child
+# modules of the module at PATH of an ordered crate, each module below a child counted in it; the
+# module's own items form the layer `self`, below every child, and a re-export among them counts
+# nothing. Its references to and from modules outside it count only in the crate's order. A path
+# the code writes, through `use`, in place or as a macro, is resolved through the crate's imports,
+# re-exports and globs to the module defining what it names; a macro's path names only a macro,
+# any other bare name outside `use` only an item, and a glob import also names the module it
+# reaches into. Each distinct pair of a module and an item or module it names counts once, so
+# splitting a module into submodules can raise a count. A method call names no path and counts
+# nothing.
+# [upward.CRATE] and [upward."CRATE::PATH"] hold, for each pair of layers FROM and TO with TO
+# above FROM, the references of FROM to TO: the stage fails when a pair holds more or fewer, and on
+# a module the order lacks or names that is gone. Entries only fall: `cargo xtask layers --against
+# REV` fails when an entry is above the one this file holds at REV, so a rise is a maintainer's act
+# on main. `cargo xtask layers --counts` prints this file for the tree.
 
 [order]
-adtb = [
+"adtb" = [
   "exec",
   "storage",
   "verify",
@@ -24,12 +29,12 @@ adtb = [
   "write",
   "api",
 ]
-adtb-exec = [
+"adtb-exec" = [
   "batch",
   "plan",
   "exec",
 ]
-adtb-heap = [
+"adtb-heap" = [
   "btree",
   "consumed",
   "mvcc",
@@ -39,7 +44,7 @@ adtb-heap = [
   "vacuum",
   "verify",
 ]
-adtb-lang = [
+"adtb-lang" = [
   "span",
   "lex",
   "calendar",
@@ -70,12 +75,55 @@ adtb-lang = [
   "permission",
   "translate",
 ]
-adtb-shell = [
+"adtb-lang::elab" = [
+  "adhoc",
+  "bodies",
+  "write",
+  "body",
+  "expr",
+  "placed",
+  "call",
+  "compiled",
+  "fields",
+  "judge",
+  "names",
+  "rows",
+  "pat",
+  "prelude",
+  "query",
+  "record",
+  "rel",
+  "row_body",
+  "sums",
+  "txn",
+]
+"adtb-lang::evolve" = [
+  "call_ids",
+  "grant",
+  "carry",
+  "ctor",
+  "cx",
+  "expected",
+  "field",
+  "grant_text",
+  "ids",
+  "resolved",
+  "logged",
+  "memo",
+  "keep",
+  "rowmap",
+  "text",
+  "model",
+  "recorded",
+  "source",
+  "names",
+]
+"adtb-shell" = [
   "schema",
   "session",
   "text",
 ]
-adtb-store = [
+"adtb-store" = [
   "key",
   "ranks",
   "steps",
@@ -84,7 +132,7 @@ adtb-store = [
   "faults",
   "mvcc",
 ]
-adtb-sys = [
+"adtb-sys" = [
   "buf",
   "crc32c",
   "fatal",
@@ -96,7 +144,7 @@ adtb-sys = [
   "pages",
   "sync",
 ]
-xtask = [
+"xtask" = [
   "cfg",
   "listing",
   "step",
@@ -113,11 +161,35 @@ xtask = [
   "check",
 ]
 
-[upward.adtb]
+[upward."adtb"]
 "catalog to write" = 1
 
-[upward.adtb-exec]
+[upward."adtb-exec"]
 "batch to exec" = 1
 
-[upward.adtb-store]
+[upward."adtb-lang::elab"]
+"bodies to write" = 1
+"self to adhoc" = 5
+"self to bodies" = 3
+"self to compiled" = 3
+"self to names" = 1
+"self to placed" = 1
+"self to rows" = 1
+"self to sums" = 1
+"self to write" = 1
+"write to record" = 1
+
+[upward."adtb-lang::evolve"]
+"logged to model" = 2
+"model to recorded" = 1
+"model to source" = 1
+"self to expected" = 1
+"self to field" = 1
+"self to grant" = 2
+"self to logged" = 1
+"self to memo" = 2
+"self to resolved" = 1
+"self to text" = 2
+
+[upward."adtb-store"]
 "storage to mvcc" = 3

@@ -37,16 +37,21 @@ const HEADER: &str = "\
 # `test-support = true`, its code compiled for tests left out. [order] lists, lowest first, the
 # top-level modules of each crate with more than two, a library by its package's name and a binary
 # by its package's name, or PACKAGE/BINARY beside a library. The crate root's own items form the
-# layer `crate`, above every top-level module. A path the code writes, through `use`, in place or
-# as a macro, is resolved through the crate's imports, re-exports and globs to the module defining
-# what it names; a glob import also names the module it reaches into. Each distinct pair of a
-# module and an item or module it names counts once, so splitting a module into submodules can
-# raise a count. A method call names no path and counts nothing. [upward.CRATE] holds, for each
-# pair of layers FROM and TO with TO above FROM, the references of FROM to TO: the stage fails when
-# a pair holds more or fewer, and on a module the order lacks or names that is gone. Entries only
-# fall: `cargo xtask layers --against REV` fails when an entry is above the one this file holds at
-# REV, so a rise is a maintainer's act on main. `cargo xtask layers --counts` prints this file for
-# the tree.
+# layer `crate`, above every top-level module. A key CRATE::PATH orders, lowest first, the child
+# modules of the module at PATH of an ordered crate, each module below a child counted in it; the
+# module's own items form the layer `self`, below every child, and a re-export among them counts
+# nothing. Its references to and from modules outside it count only in the crate's order. A path
+# the code writes, through `use`, in place or as a macro, is resolved through the crate's imports,
+# re-exports and globs to the module defining what it names; a macro's path names only a macro,
+# any other bare name outside `use` only an item, and a glob import also names the module it
+# reaches into. Each distinct pair of a module and an item or module it names counts once, so
+# splitting a module into submodules can raise a count. A method call names no path and counts
+# nothing.
+# [upward.CRATE] and [upward.\"CRATE::PATH\"] hold, for each pair of layers FROM and TO with TO
+# above FROM, the references of FROM to TO: the stage fails when a pair holds more or fewer, and on
+# a module the order lacks or names that is gone. Entries only fall: `cargo xtask layers --against
+# REV` fails when an entry is above the one this file holds at REV, so a rise is a maintainer's act
+# on main. `cargo xtask layers --counts` prints this file for the tree.
 ";
 
 #[derive(Deserialize, Default)]
@@ -104,7 +109,7 @@ fn problems(
     for (name, file, externs) in crates(root, &packages)? {
         let krate = tree::Crate::load(root, &file);
         problems.extend(krate.problems.iter().cloned());
-        let tops: BTreeSet<String> = krate.tops().into_keys().collect();
+        let tops = krate.children(tree::ROOT);
         if tops.len() <= UNORDERED {
             continue;
         }
@@ -121,9 +126,7 @@ fn problems(
             ));
             continue;
         };
-        problems.extend(mismatch(&name, order, &tops));
         let scan = refs::scan(&krate, &externs);
-        problems.extend(scan.problems);
         problems.extend(
             scan.includes
                 .iter()
@@ -132,10 +135,33 @@ fn problems(
                     "{site}: the layers stage does not read the code it includes: write it as a module, or list the site under [{UNRESOLVED}] in {SIZE_PATH}"
                 )),
         );
-        let upward = upward(order, &scan.pairs);
-        if !upward.is_empty() {
-            found.insert(name, upward);
+        let prefix = format!("{name}::");
+        let gated = listed.order.iter().filter_map(|(key, order)| {
+            let gate = key.strip_prefix(&prefix).filter(|gate| !gate.is_empty())?;
+            Some((key, gate, order))
+        });
+        for (key, gate, order) in std::iter::once((&name, "", order)).chain(gated) {
+            seen.insert(key.clone());
+            let gate: Vec<String> = gate.split_terminator("::").map(str::to_owned).collect();
+            let Some(module) = gate.iter().try_fold(tree::ROOT, |m, n| krate.child(m, n)) else {
+                problems.push(format!(
+                    "{PATH} orders {key}, which is no module: delete the order"
+                ));
+                continue;
+            };
+            let modules = krate.children(module);
+            let what = if gate.is_empty() {
+                "top-level module"
+            } else {
+                "submodule"
+            };
+            problems.extend(mismatch(key, order, &modules, what));
+            let upward = scan.upward(&krate, &gate, order);
+            if !upward.is_empty() {
+                found.insert(key.clone(), upward);
+            }
         }
+        problems.extend(scan.problems);
     }
     for name in listed.order.keys().filter(|name| !seen.contains(*name)) {
         problems.push(format!(
@@ -211,48 +237,26 @@ fn crates(root: &Path, packages: &[edges::Package]) -> Result<Vec<Counted>, Stri
     Ok(crates)
 }
 
-/// Returns a line for each top-level module of `name` its order lacks, each it names twice and
-/// each it names that is gone.
-fn mismatch(name: &str, order: &[String], tops: &BTreeSet<String>) -> Vec<String> {
+/// Returns a line for each module of `modules`, the top-level modules or submodules `what` of
+/// `name`, its order lacks, each it names twice and each it names that is gone.
+fn mismatch(name: &str, order: &[String], modules: &BTreeSet<String>, what: &str) -> Vec<String> {
     let mut problems = Vec::new();
     let mut listed = BTreeSet::new();
     for module in order {
         if !listed.insert(module) {
             problems.push(format!("{name}: {PATH} orders {module} twice: keep one"));
-        } else if !tops.contains(module) {
+        } else if !modules.contains(module) {
             problems.push(format!(
-                "{name}: {PATH} orders {module}, which is no top-level module: delete it from the order"
+                "{name}: {PATH} orders {module}, which is no {what}: delete it from the order"
             ));
         }
     }
-    for module in tops.iter().filter(|m| !listed.contains(m)) {
+    for module in modules.iter().filter(|m| !listed.contains(m)) {
         problems.push(format!(
-            "{name}: top-level module {module} is missing from its order in {PATH}: place it"
+            "{name}: {what} {module} is missing from its order in {PATH}: place it"
         ));
     }
     problems
-}
-
-/// Returns the key of the pair `from`, `to` in `[upward.CRATE]`.
-fn key(from: &str, to: &str) -> String {
-    format!("{from} to {to}")
-}
-
-/// Returns the references of each pair whose second layer `order` places above the first, the
-/// crate root's own items above every top-level module.
-fn upward(order: &[String], pairs: &refs::Pairs) -> BTreeMap<String, u64> {
-    let at = |module: &str| {
-        if module == refs::ROOT_LAYER {
-            Some(order.len())
-        } else {
-            order.iter().position(|m| m == module)
-        }
-    };
-    pairs
-        .iter()
-        .filter(|((from, to), _)| matches!((at(from), at(to)), (Some(f), Some(t)) if f < t))
-        .map(|((from, to), &count)| (key(from, to), count))
-        .collect()
 }
 
 /// Returns a line for each entry of `listed` above the one of `base`, `lint/layers.toml` at
@@ -310,14 +314,14 @@ fn render(order: &BTreeMap<String, Vec<String>>, found: &Counts) -> String {
     let mut text = HEADER.to_owned();
     text.push_str("\n[order]\n");
     for (name, modules) in order {
-        text.push_str(&format!("{name} = [\n"));
+        text.push_str(&format!("{name:?} = [\n"));
         for module in modules {
             text.push_str(&format!("  {module:?},\n"));
         }
         text.push_str("]\n");
     }
     for (name, pairs) in found {
-        text.push_str(&format!("\n[upward.{name}]\n"));
+        text.push_str(&format!("\n[upward.{name:?}]\n"));
         for (pair, count) in pairs {
             text.push_str(&format!("{pair:?} = {count}\n"));
         }

@@ -1,1 +1,6 @@
+app::middle: lint/layers.toml orders gone, which is no submodule: delete it from the order
+app::middle: submodule extra is missing from its order in lint/layers.toml: place it
+lint/layers.toml orders app::missing, which is no module: delete the order
 app: low to high: 2 upward references, allowed 0: name only modules below, do not raise the count
+app::middle: down to up: 1 upward references, allowed 0: name only modules below, do not raise the count
+app::middle: self to down: 1 upward references, allowed 0: name only modules below, do not raise the count

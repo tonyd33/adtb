@@ -1,2 +1,2 @@
 [order]
-app = ["base", "low", "write"]
+app = ["base", "low", "call", "fmt", "line", "write"]

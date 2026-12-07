@@ -1,7 +1,7 @@
 //! The module tree of one crate, read with syn from its root source: each module's items, its
 //! imports and its glob imports, without the items compiled only for tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use syn::visit::Visit;
@@ -31,15 +31,6 @@ pub(super) enum Def {
     },
 }
 
-impl Def {
-    pub(super) fn local(self) -> bool {
-        match self {
-            Self::Module(_) => false,
-            Self::Item { local } | Self::Macro { local } => local,
-        }
-    }
-}
-
 /// A path a `use` names, from the module it is written in. A path starting `::` holds `"::"` first.
 #[derive(Clone, Debug)]
 pub(super) struct Import {
@@ -59,8 +50,8 @@ pub(super) struct Leaf {
 #[derive(Default)]
 pub(super) struct Module {
     pub(super) parent: Option<ModId>,
-    /// The top-level module it lies in, none for the crate root.
-    pub(super) top: Option<String>,
+    /// The names of the modules from the crate root down to it, empty for the root.
+    pub(super) path: Vec<String>,
     pub(super) defs: BTreeMap<String, Vec<Def>>,
     pub(super) imports: BTreeMap<String, Vec<Import>>,
     pub(super) globs: Vec<Import>,
@@ -99,17 +90,12 @@ impl Crate {
         krate
     }
 
-    /// Returns each top-level module by name.
-    pub(super) fn tops(&self) -> BTreeMap<String, ModId> {
-        self.modules[ROOT]
-            .defs
-            .iter()
-            .flat_map(|(name, defs)| {
-                defs.iter().filter_map(move |def| match def {
-                    Def::Module(id) => Some((name.clone(), *id)),
-                    Def::Item { .. } | Def::Macro { .. } => None,
-                })
-            })
+    /// Returns the name of each child module of `module`.
+    pub(super) fn children(&self, module: ModId) -> BTreeSet<String> {
+        let names = self.modules[module].defs.keys();
+        names
+            .filter(|name| self.child(module, name).is_some())
+            .cloned()
             .collect()
     }
 
@@ -231,14 +217,12 @@ impl Crate {
                 file.display()
             ));
         }
-        let top = self.modules[parent]
-            .top
-            .clone()
-            .or_else(|| Some(name.clone()));
+        let mut path_from_root = self.modules[parent].path.clone();
+        path_from_root.push(name.clone());
         let id = self.modules.len();
         self.modules.push(Module {
             parent: Some(parent),
-            top,
+            path: path_from_root,
             macro_use: inner.attrs.iter().any(|a| a.path().is_ident("macro_use")),
             ..Module::default()
         });

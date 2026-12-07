@@ -1,2 +1,4 @@
 [order]
 app = ["low", "middle", "high"]
+"app::middle" = ["down", "up", "gone"]
+"app::missing" = ["a"]

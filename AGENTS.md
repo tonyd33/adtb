@@ -174,24 +174,32 @@ The `xtask` crate's commands and the conformance runner:
   the feature `testing`. Each crate with more than two top-level modules lists them, lowest first,
   under `[order]` in `lint/layers.toml`; the stage fails on a top-level module the order lacks and
   on one it lists that is gone. The crate root's own items form the layer `crate`, above every
-  top-level module. Each path the code writes, in a `use`, in place, in a macro's tokens or as a
-  macro's name, resolves through the crate's imports, re-exports, glob imports, `extern crate self`
-  aliases, `#[macro_export]` and the textual scope of `#[macro_use]` modules to the module that
-  defines what it names, so a re-export charges the defining module, never the one passing the
-  name on; a glob import also names the module it reaches into. A method call writes no path and
-  counts nothing: a call on a value of a type from a module above counts only where that type or
-  its trait is named. Each distinct pair of a module and an item or module it names counts once,
-  and `[upward.CRATE]` holds, for each pair of layers FROM and TO with TO above FROM, how many of
-  FROM's references reach TO: the stage fails when a pair holds more or fewer. A macro it cannot
-  place that is no standard macro or path into a dependency, an `include!` or `use` of `include`
-  that `[unresolved]` in `lint/size.toml` does not list, a `#[path]` on or inside an inline module
-  and a module declared in a block fail it. It also fails when the build of a package without
-  `test-support = true`, with its default features or any other feature but `testing` and
-  `test-heap-cap`, reaches through its dependencies other than development ones a test-support
-  package or a feature `testing` or `test-heap-cap` of any package, read from
-  `cargo metadata --offline`. With REVSET it also fails on an entry above the one at the parent of
-  REVSET's root. `cargo xtask layers [--against REV] [--counts]` runs the stage alone; `--counts`
-  prints the file for the tree.
+  top-level module. adtb-lang's `elab` and `evolve` are gated one level deeper: the keys
+  `"adtb-lang::elab"` and `"adtb-lang::evolve"` under `[order]` list each one's child modules,
+  lowest first, each module below a child counted in it, and the stage fails on a child the order
+  lacks and on one it lists that is gone; the module's own items form the layer `self`, below every
+  child, a re-export among them counts nothing, and references to or from modules outside it count
+  only at the crate level. The levels differ because a gated module's own items hold the state and
+  types every child names, while a crate root is the facade over its modules. Each path the code
+  writes, in a `use`, in place, in a macro's tokens or as a macro's name, resolves through the
+  crate's imports, re-exports, glob imports, `extern crate self` aliases, `#[macro_export]` and the
+  textual scope of `#[macro_use]` modules to the module that defines what it names, so a re-export
+  charges the defining module, never the one passing the name on; a macro's name or path names only
+  a macro, any other bare name outside a `use` only an item, never a module; a glob import also
+  names the module it reaches into. A method call writes no path and counts nothing: a call on a
+  value of a type from a module above counts only where that type or its trait is named. Each
+  distinct pair of a module and an item or module it names counts once, and `[upward.CRATE]`, or
+  `[upward."CRATE::MODULE"]` for a gated module, holds, for each pair of layers FROM and TO with TO
+  above FROM, how many of FROM's references reach TO: the stage fails when a pair holds more or
+  fewer. A macro it cannot place that is no standard macro or path into a dependency, an `include!`
+  or `use` of `include` that `[unresolved]` in `lint/size.toml` does not list, a `#[path]` on or
+  inside an inline module and a module declared in a block fail it. It also fails when the build of
+  a package without `test-support = true`, with its default features or any other feature but
+  `testing` and `test-heap-cap`, reaches through its dependencies other than development ones a
+  test-support package or a feature `testing` or `test-heap-cap` of any package, read from `cargo
+  metadata --offline`. With REVSET it also fails on an entry above the one at the parent of REVSET's
+  root. `cargo xtask layers [--against REV] [--counts]` runs the stage alone; `--counts` prints the
+  file for the tree.
 - `cargo xtask check` runs the damage search under `--profile damage`: one case of each page
   kind and fault, unsteered, with its pairs and its concurrent tier. `--profile deep` runs 32
   cases of each, steers write-outs toward rows still unasked, and alone fails on a row of the

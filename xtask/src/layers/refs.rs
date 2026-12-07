@@ -14,7 +14,11 @@ use crate::cfg::{expr_attrs, gated, impl_item_attrs, item_attrs, trait_item_attr
 
 /// The name of the crate root's own items as a layer, above every top-level module. No module can
 /// be named `crate`.
-pub(super) const ROOT_LAYER: &str = "crate";
+const ROOT_LAYER: &str = "crate";
+
+/// The name of a gated module's own items as a layer, below each of its children. No module can
+/// be named `self`.
+const OWN_LAYER: &str = "self";
 
 /// The crates a path may start with outside any manifest.
 const BUILTIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
@@ -59,28 +63,73 @@ const STD_MACROS: &[&str] = &[
     "writeln",
 ];
 
-/// What a path names: a module, an item by the module defining it and its name, or something
-/// outside the crate.
+/// What a path names: a module, an item or a `macro_rules!` by the module defining it and its
+/// name, or something outside the crate.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Found {
     Module(ModId),
     Item(ModId, String),
+    Macro(ModId, String),
     Outside,
 }
 
-/// Per pair of layers, the distinct items of the second that the modules in the first name.
-pub(super) type Pairs = BTreeMap<(String, String), u64>;
+/// Each module that names something, with the module defining it and its name, empty for a
+/// module itself, and whether a `use` with a visibility re-exports it there.
+type Named = BTreeSet<(ModId, (ModId, String), bool)>;
 
 /// What the code of a crate names, and what the stage cannot follow in it.
 pub(super) struct Scan {
-    /// Per pair of distinct layers, how many distinct pairs of a module in the first and an item
-    /// or module in the second the first's code names. A layer is a top-level module or
-    /// `ROOT_LAYER`.
-    pub(super) pairs: Pairs,
+    found: Named,
     /// A line for each macro the stage cannot place.
     pub(super) problems: Vec<String>,
     /// Each `include!` and each `use` of `include`, keyed as the size stage keys them.
     pub(super) includes: BTreeSet<String>,
+}
+
+impl Scan {
+    /// Returns, keyed `FROM to TO` for each pair of layers with TO above FROM, how many distinct
+    /// pairs of a module in FROM and an item or module in TO the first names. The layers are the
+    /// child modules of the module `gate` names from the crate root in `order`, lowest first,
+    /// each module below a child counted in it, and the gate's own items: `ROOT_LAYER` above every
+    /// child for the crate root, else `OWN_LAYER` below every child, where a re-export counts
+    /// nothing.
+    pub(super) fn upward(
+        &self,
+        krate: &Crate,
+        gate: &[String],
+        order: &[String],
+    ) -> BTreeMap<String, u64> {
+        let mut layers = order.to_vec();
+        let own = if gate.is_empty() {
+            layers.push(ROOT_LAYER.to_owned());
+            ROOT_LAYER
+        } else {
+            layers.insert(0, OWN_LAYER.to_owned());
+            OWN_LAYER
+        };
+        let layer = |module: ModId| {
+            let path = krate.modules[module].path.strip_prefix(gate)?;
+            let name = path.first().map_or(own, String::as_str);
+            layers.iter().position(|l| l == name)
+        };
+        let counted: BTreeSet<_> = self
+            .found
+            .iter()
+            .filter(|(from, _, export)| !export || krate.modules[*from].path != gate)
+            .map(|(from, to, _)| (from, to))
+            .collect();
+        let mut upward = BTreeMap::new();
+        for (from, (defining, _)) in counted {
+            if let (Some(f), Some(t)) = (layer(*from), layer(*defining))
+                && f < t
+            {
+                *upward
+                    .entry(format!("{} to {}", layers[f], layers[t]))
+                    .or_default() += 1;
+            }
+        }
+        upward
+    }
 }
 
 /// Returns what the code of `krate` names. `externs` holds the names of the crates outside it
@@ -91,7 +140,7 @@ pub(super) fn scan(krate: &Crate, externs: &BTreeSet<String>) -> Scan {
         externs,
         module: ROOT,
         file: Path::new(""),
-        found: BTreeSet::new(),
+        found: Named::new(),
         problems: Vec::new(),
         includes: BTreeSet::new(),
     };
@@ -107,21 +156,8 @@ pub(super) fn scan(krate: &Crate, externs: &BTreeSet<String>) -> Scan {
             refs.visit_item(item);
         }
     }
-    let layer = |module: ModId| {
-        krate.modules[module]
-            .top
-            .clone()
-            .unwrap_or_else(|| ROOT_LAYER.to_owned())
-    };
-    let mut pairs = Pairs::new();
-    for (from, (defining, _)) in refs.found {
-        let (from, to) = (layer(from), layer(defining));
-        if from != to {
-            *pairs.entry((from, to)).or_default() += 1;
-        }
-    }
     Scan {
-        pairs,
+        found: refs.found,
         problems: refs.problems,
         includes: refs.includes,
     }
@@ -132,31 +168,36 @@ struct Refs<'c> {
     externs: &'c BTreeSet<String>,
     module: ModId,
     file: &'c Path,
-    /// Each module that names something, with the module defining it and its name, empty for a
-    /// module itself.
-    found: BTreeSet<(ModId, (ModId, String))>,
+    found: Named,
     problems: Vec<String>,
     includes: BTreeSet<String>,
 }
 
 impl Refs<'_> {
-    /// Record what `found` names. The crate root as a module counts only through a glob: a path
-    /// through it names what it reaches.
-    fn record(&mut self, found: Vec<Found>, glob: bool) {
+    /// Record what `found` names, as a re-export when `export`. The crate root as a module counts
+    /// only through a glob: a path through it names what it reaches.
+    fn record(&mut self, found: Vec<Found>, glob: bool, export: bool) {
         for found in found {
             let target = match found {
                 Found::Module(ROOT) if !glob => continue,
                 Found::Module(id) => (id, String::new()),
-                Found::Item(id, name) => (id, name),
+                Found::Item(id, name) | Found::Macro(id, name) => (id, name),
                 Found::Outside => continue,
             };
-            self.found.insert((self.module, target));
+            self.found.insert((self.module, target, export));
         }
     }
 
+    /// Record what the path `path`, written in code or in a macro's tokens and not called as a
+    /// macro, names: a bare name only an item, a longer path no macro.
     fn resolve(&mut self, path: &[String]) {
-        let found = Resolver::new(self.krate).path(self.module, path);
-        self.record(found, false);
+        let mut found = Resolver::new(self.krate).path(self.module, path);
+        if path.len() == 1 {
+            found.retain(|f| matches!(f, Found::Item(..)));
+        } else {
+            found.retain(|f| !matches!(f, Found::Macro(..)));
+        }
+        self.record(found, false, false);
     }
 
     /// Record the macro `path` names, called with `tokens`, or a problem when it names none the
@@ -175,7 +216,7 @@ impl Refs<'_> {
             self.includes
                 .insert(format!("{}: include!({tokens})", self.file.display()));
         }
-        self.record(found, false);
+        self.record(found, false, false);
     }
 
     /// Resolve each path written in `tokens`, which no parser reads as code. A name after `.` is
@@ -251,8 +292,9 @@ impl<'ast> Visit<'ast> for Refs<'_> {
                     Vec::new()
                 };
                 leaves_of(&used.tree, &start, &mut leaves);
+                let export = !matches!(used.vis, syn::Visibility::Inherited);
                 for leaf in leaves {
-                    self.leaf(&leaf);
+                    self.leaf(&leaf, export);
                 }
                 syn::visit::visit_item_use(self, used);
             }
@@ -358,9 +400,9 @@ fn segments(path: &syn::Path) -> Vec<String> {
 impl Refs<'_> {
     /// Record what a `use` leaf names. A glob names the module or item it reaches into, besides
     /// each name the code takes through it where it is used.
-    fn leaf(&mut self, leaf: &Leaf) {
+    fn leaf(&mut self, leaf: &Leaf, export: bool) {
         let found = Resolver::new(self.krate).path(self.module, &leaf.path);
-        self.record(found, leaf.glob);
+        self.record(found, leaf.glob, export);
     }
 }
 
@@ -382,9 +424,9 @@ impl<'c> Resolver<'c> {
     }
 
     /// Returns what the macro `path`, called in `module`, names, none when the crate defines no
-    /// such macro and it is no standard macro or path into a crate of `externs`. A bare name
-    /// takes the `macro_rules!` its textual scope reaches before any import, and never names a
-    /// module.
+    /// such macro and it is no standard macro or path into a crate of `externs`. The path names
+    /// only macros, and a bare name takes the `macro_rules!` its textual scope reaches before any
+    /// import.
     fn macro_path(
         &mut self,
         module: ModId,
@@ -398,12 +440,12 @@ impl<'c> Resolver<'c> {
                 return Some(
                     textual
                         .into_iter()
-                        .map(|m| Found::Item(m, first.clone()))
+                        .map(|m| Found::Macro(m, first.clone()))
                         .collect(),
                 );
             }
             let mut found = self.name(module, first, true);
-            found.retain(|f| !matches!(f, Found::Module(_)));
+            found.retain(|f| matches!(f, Found::Macro(..) | Found::Outside));
             if !found.is_empty() {
                 return Some(found);
             }
@@ -418,7 +460,8 @@ impl<'c> Resolver<'c> {
             let outside = externs.contains(first) || BUILTIN_CRATES.contains(&first.as_str());
             return outside.then(|| vec![Found::Outside]);
         }
-        let found = self.path(module, path);
+        let mut found = self.path(module, path);
+        found.retain(|f| matches!(f, Found::Macro(..) | Found::Outside));
         (!self.unplaced && !found.is_empty()).then_some(found)
     }
 
@@ -499,8 +542,11 @@ impl<'c> Resolver<'c> {
             .flatten()
             .filter_map(|def| match *def {
                 Def::Module(id) => Some(Found::Module(id)),
-                Def::Item { .. } | Def::Macro { .. } => {
-                    (inside || !def.local()).then(|| Found::Item(module, name.to_owned()))
+                Def::Item { local } => {
+                    (inside || !local).then(|| Found::Item(module, name.to_owned()))
+                }
+                Def::Macro { local } => {
+                    (inside || !local).then(|| Found::Macro(module, name.to_owned()))
                 }
             })
             .collect();
