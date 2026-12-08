@@ -665,7 +665,7 @@ impl Cx<'_> {
                 .collect();
             let why = format!(
                 "the inverse of `drop field {}` needs a fill: `fill {key} = e`",
-                path_text(&path),
+                field::path_text(&path),
             );
             (owner, why)
         });
@@ -699,7 +699,7 @@ impl Cx<'_> {
         let Some(Decl::Relation(rd)) = before.parsed(i) else {
             return Err(missing().into());
         };
-        let ranges = clause_ranges(header(&m).len(), &rd);
+        let ranges = text::clause_ranges(header(&m).len(), &rd);
         let Some((k, fields)) = rd.clauses.iter().enumerate().find_map(|(k, c)| match c {
             RelationClause::Key(fields, _) => Some((k, fields)),
             _ => None,

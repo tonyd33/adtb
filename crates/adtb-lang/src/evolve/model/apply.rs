@@ -8,7 +8,6 @@ use crate::ast::{MigrationFile, OperatorKind};
 use crate::canon::Names;
 use crate::evolve::grant::IdKind;
 use crate::evolve::memo::RelabelMemo;
-use crate::evolve::source::rekey_leaves_no_old_reference;
 use crate::evolve::{Clause, Kept, Resolved, ResolvedOp};
 use crate::span::{Diag, FileDiag, FileId, Span};
 
@@ -1009,4 +1008,48 @@ impl Model {
         }
         Ok(())
     }
+}
+
+/// Refuse a rekey of `relation` whose relation's own type keeps a field typed by its key outside
+/// the new key.
+fn rekey_leaves_no_old_reference(
+    schema: &crate::schema::Schema,
+    module: &str,
+    relation: &ast::QName,
+    span: Span,
+) -> Result<(), Diag> {
+    let m = relation.module.as_ref().map_or(module, |m| m.text.as_str());
+    let Some(mid) = schema.module_named(m) else {
+        return Ok(());
+    };
+    let Some(&crate::schema::ValueDef::Relation(rel)) =
+        schema.module(mid).values.get(&relation.name.text)
+    else {
+        return Ok(());
+    };
+    let r = schema.relation(rel);
+    let t = schema.ty(r.elem_def);
+    for (c, f) in t
+        .ctors()
+        .iter()
+        .flat_map(|c| c.fields.iter().map(move |f| (Some(&c.name), f)))
+        .chain(t.header().iter().map(|f| (None, f)))
+    {
+        if matches!(f.ty, crate::types::Ty::Key { rel: own, .. } if own == crate::types::RelRef::Declared(rel))
+            && !r.key.contains(&f.name)
+        {
+            let path = match c {
+                Some(c) if t.ctors().len() > 1 => format!("{}.{c}.{}", t.name, f.name),
+                _ => format!("{}.{}", t.name, f.name),
+            };
+            return Err(Diag::new(
+                span,
+                format!(
+                    "field `{path}` of `{}`'s own type is typed `Key {}` and is outside the new key; drop it in the same migration",
+                    r.name, r.name
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

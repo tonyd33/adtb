@@ -113,10 +113,7 @@ impl Compiled {
     /// with this pair's program.
     pub fn of_text(&self, a: &Adhoc) -> Compiled {
         match &a.temps {
-            Some(t) => Compiled {
-                schema: Arc::new(t.clone()),
-                program: Arc::clone(&self.program),
-            },
+            Some(t) => self.sharing(t.clone()),
             None => self.clone(),
         }
     }

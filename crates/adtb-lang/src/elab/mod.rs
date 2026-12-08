@@ -44,12 +44,13 @@ mod write;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use bodies::Demand;
 pub(crate) use bodies::bodies;
-use bodies::{Bodies, Demand, Demanded};
 use rows::RowOrigin;
 
 pub use crate::schema::Ref;
 pub use adhoc::{AdhocCommand, Bundles, Command, Explained, RestorePoint};
+pub(crate) use adhoc::{adhoc_in, script};
 pub use body::ProgramBody;
 pub use compiled::{AsCommitted, AsSchema, Compiled};
 pub(crate) use row_body::view_element_refs;
@@ -600,140 +601,6 @@ impl Adhoc {
     pub fn schema<'a>(&'a self, given: &'a Committed) -> &'a Committed {
         self.temps.as_ref().unwrap_or(given)
     }
-}
-
-/// Type checks ad hoc text, its free names typed by `params`, against `c`, its `explain` of a
-/// registered call against `bundles`, its names finding only what `scope` holds when given. With
-/// `record`, appends the schema objects the text names, as [`schema_refs`] reports them, those of
-/// items before a refused one included.
-pub(crate) fn adhoc_in(
-    c: &Compiled<impl AsCommitted>,
-    scope: Option<&crate::schema::Scope>,
-    items: &[ast::AdhocItem],
-    params: &BTreeMap<String, Ty>,
-    bundles: &Bundles,
-    record: Option<&mut Vec<(Span, Ref)>>,
-) -> Result<Adhoc, Vec<Diag>> {
-    let schema = c.committed();
-    let mut diags = Vec::new();
-    let vis = Visible::all(schema).scoped(scope.cloned());
-    let temps = adhoc::temp_relations(schema, &vis, items, &mut diags);
-    let (checked, declared) = match &temps {
-        Some((s, d)) => (c.sharing(s), d.clone()),
-        None => (c.sharing(schema), Vec::new()),
-    };
-    let text = Text {
-        scope,
-        items,
-        params,
-        bundles,
-        late_writer: None,
-        kind: RootKind::Adhoc,
-    };
-    let mut adhoc = checked_items(&checked, &text, declared, diags, record)?;
-    adhoc.temps = temps.map(|(s, _)| s);
-    Ok(adhoc)
-}
-
-/// Type checks the write of a migration's `script` against `c`, the schema the operators before
-/// it produce, as [`adhoc_in`] does.
-pub(crate) fn script(
-    c: &Compiled<impl AsSchema>,
-    write: &ast::Write,
-    record: Option<&mut Vec<(Span, Ref)>>,
-) -> Result<Adhoc, Vec<Diag>> {
-    let text = Text {
-        scope: None,
-        items: &[ast::AdhocItem::Write(Box::new(write.clone()))],
-        params: &BTreeMap::new(),
-        bundles: &Bundles::default(),
-        late_writer: Some("script"),
-        kind: RootKind::Script,
-    };
-    checked_items(c, &text, Vec::new(), Vec::new(), record)
-}
-
-/// Ad hoc text and what it is checked with.
-struct Text<'a> {
-    scope: Option<&'a crate::schema::Scope>,
-    items: &'a [ast::AdhocItem],
-    params: &'a BTreeMap<String, Ty>,
-    bundles: &'a Bundles,
-    late_writer: Option<&'static str>,
-    kind: RootKind,
-}
-
-/// Returns `text` checked against `c`, each relation of `declared` hidden until its declaration,
-/// failing with `diags` and every diagnostic of its items.
-fn checked_items(
-    c: &Compiled<impl AsSchema>,
-    text: &Text<'_>,
-    declared: Vec<Option<RelId>>,
-    mut diags: Vec<Diag>,
-    record: Option<&mut Vec<(Span, Ref)>>,
-) -> Result<Adhoc, Vec<Diag>> {
-    let Text {
-        scope,
-        items,
-        params,
-        bundles,
-        late_writer,
-        kind,
-    } = *text;
-    let vis = Visible::all(c.schema()).scoped(scope.cloned());
-    let hidden = declared.iter().flatten().copied().collect();
-    let mut c = Checker::of_program(c, vis, Context::Adhoc, bundles, late_writer, hidden);
-    for (name, ty) in params {
-        let v = c.terms.var(name, ty.clone());
-        c.params.insert(name.clone(), (v, ty.clone()));
-    }
-    let mut declared = declared.into_iter();
-    let mut out = Vec::new();
-    let mut commands = Vec::new();
-    for item in items {
-        if let ast::AdhocItem::Temp(_) = item {
-            if let Some(Some(r)) = declared.next() {
-                c.hidden.remove(&r);
-            }
-            continue;
-        }
-        match c.adhoc_item(item) {
-            Ok(adhoc::Checked::Statement(tm)) => out.push(tm),
-            Ok(adhoc::Checked::Command(command, span)) => commands.push(AdhocCommand {
-                at: out.len(),
-                command,
-                span,
-            }),
-            Ok(adhoc::Checked::Nothing) => {}
-            Err(d) => {
-                let spent = d.kind == DiagKind::Spent;
-                diags.push(d);
-                if spent {
-                    break;
-                }
-            }
-        }
-    }
-    if let Some(out) = record {
-        out.extend(c.refs.take_checked());
-    }
-    // A charge that ran out without failing its item fails the text here.
-    if diags.is_empty()
-        && let Err(s) = crate::limit::charge(crate::limit::Pass::Check, 0)
-    {
-        diags.push(s.at(Span::default()));
-    }
-    if !diags.is_empty() {
-        return Err(diags);
-    }
-    Ok(Adhoc {
-        params: c.params.iter().map(|(n, (v, _))| (n.clone(), *v)).collect(),
-        terms: c.terms,
-        items: out,
-        commands,
-        temps: None,
-        kind,
-    })
 }
 
 /// A checked registered query: its term, a `Lam` over its parameters.

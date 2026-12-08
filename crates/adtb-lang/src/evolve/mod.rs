@@ -42,9 +42,6 @@ mod rowmap;
 mod source;
 mod text;
 
-use field::path_text;
-use text::*;
-
 #[cfg(test)]
 #[path = "../evolve_tests.rs"]
 mod tests;
@@ -57,7 +54,6 @@ pub use crate::privilege::{Capability, Privilege};
 pub use crate::schema::{Adder, Stage};
 pub use call_ids::Ids;
 pub use expected::{Expected, Listed};
-use grant::HeldGrant;
 pub use grant::{
     Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
     GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, RowTarget, Stated,
@@ -66,25 +62,17 @@ pub use grant::{
 pub use grant_text::GrantNames;
 pub use keep::Kept;
 pub use logged::Logged;
-pub use recorded::{Migrated, OpSteps, Recorded};
-use resolved::Reached;
+pub use recorded::{Migrated, Recorded};
 pub use resolved::{
     ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedOp, Target,
 };
-pub use rowmap::{Merged, RowFn, RowMap, Step};
+pub use rowmap::{Merged, OpSteps, RowFn, RowMap, Step};
 
 /// Returns the operator a fault the end of a migration finds is blamed on: the last operator after
 /// which the fault holds in every later state, `holds(k)` saying whether it holds in the state
 /// after operator `k` of `ops`. Returns `None` when it does not hold after the last.
 pub fn blamed(ops: usize, holds: impl Fn(usize) -> bool) -> Option<usize> {
-    let mut at = None;
-    for k in (0..ops).rev() {
-        if !holds(k) {
-            break;
-        }
-        at = Some(k);
-    }
-    at
+    (0..ops).rev().take_while(|&k| holds(k)).last()
 }
 
 /// A stage and the version whose migration set it.

@@ -9,7 +9,7 @@ use syn::ext::IdentExt;
 use syn::visit::Visit;
 use syn::{ImplItem, Item, TraitItem};
 
-use super::tree::{Body, Crate, Def, Import, Leaf, ModId, ROOT, leaves_of};
+use super::tree::{Body, Crate, Def, Import, Kind, Leaf, ModId, ROOT, defined, leaves_of, prefix};
 use crate::cfg::{expr_attrs, gated, impl_item_attrs, item_attrs, trait_item_attrs};
 
 /// The name of the crate root's own items as a layer, above every top-level module. No module can
@@ -143,6 +143,7 @@ pub(super) fn scan(krate: &Crate, externs: &BTreeSet<String>) -> Scan {
         found: Named::new(),
         problems: Vec::new(),
         includes: BTreeSet::new(),
+        scopes: Vec::new(),
     };
     for Body {
         module,
@@ -171,9 +172,51 @@ struct Refs<'c> {
     found: Named,
     problems: Vec<String>,
     includes: BTreeSet<String>,
+    /// Each enclosing local scope, innermost last.
+    scopes: Vec<Scope>,
+}
+
+/// A local scope: the names its bindings bind, and the names its block's items and imports
+/// declare and the paths of its block's glob imports, which shadow the bindings of every scope
+/// around it.
+#[derive(Default)]
+struct Scope {
+    bound: BTreeSet<String>,
+    declared: BTreeSet<String>,
+    globs: Vec<Vec<String>>,
 }
 
 impl Refs<'_> {
+    /// Run `visit` in a new local scope.
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self)) {
+        self.scopes.push(Scope::default());
+        visit(self);
+        self.scopes.pop();
+    }
+
+    /// Returns whether `path` is one name a local binding in scope binds, with no item or import
+    /// of a block inside that binding's scope declaring it.
+    fn bound(&self, path: &[String]) -> bool {
+        let [name] = path else {
+            return false;
+        };
+        let mut resolver = Resolver::new(self.krate);
+        for scope in self.scopes.iter().rev() {
+            if scope.bound.contains(name) {
+                return true;
+            }
+            if scope.declared.contains(name)
+                || scope
+                    .globs
+                    .iter()
+                    .any(|glob| !resolver.glob(self.module, glob, name).is_empty())
+            {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Record what `found` names, as a re-export when `export`. The crate root as a module counts
     /// only through a glob: a path through it names what it reaches.
     fn record(&mut self, found: Vec<Found>, glob: bool, export: bool) {
@@ -186,6 +229,20 @@ impl Refs<'_> {
             };
             self.found.insert((self.module, target, export));
         }
+    }
+
+    /// Record each item the bare name `path` names whose kind `keep` accepts for that name, or
+    /// whose kind the stage does not know. Returns whether it recorded one.
+    fn resolve_as(&mut self, path: &[String], keep: fn(&Kind, &str) -> bool) -> bool {
+        let mut found = Resolver::new(self.krate).path(self.module, path);
+        found.retain(|f| {
+            let kinds = kinds(self.krate, f);
+            matches!(f, Found::Item(..))
+                && (kinds.is_empty() || kinds.iter().any(|k| keep(k, &path[0])))
+        });
+        let any = !found.is_empty();
+        self.record(found, false, false);
+        any
     }
 
     /// Record what the path `path`, written in code or in a macro's tokens and not called as a
@@ -252,6 +309,11 @@ impl Refs<'_> {
                         .flatten();
                     match called {
                         Some(TokenTree::Group(group)) => self.call(&path, &group.stream()),
+                        _ if self.bound(&path) => {
+                            self.resolve_as(&path, |k, _| {
+                                matches!(k, Kind::Struct | Kind::Enum(_) | Kind::Type)
+                            });
+                        }
                         _ => self.resolve(&path),
                     }
                 }
@@ -270,28 +332,22 @@ impl<'ast> Visit<'ast> for Refs<'_> {
         if gated(item_attrs(item)) {
             return;
         }
+        let scopes = std::mem::replace(&mut self.scopes, vec![Scope::default()]);
         match item {
             Item::Mod(inner) => {
-                let Some((_, items)) = &inner.content else {
-                    return;
-                };
-                let Some(child) = self.krate.child(self.module, &inner.ident.to_string()) else {
-                    return;
-                };
-                let outer = std::mem::replace(&mut self.module, child);
-                for item in items {
-                    self.visit_item(item);
+                if let Some((_, items)) = &inner.content
+                    && let Some(child) = self.krate.child(self.module, &inner.ident.to_string())
+                {
+                    let outer = std::mem::replace(&mut self.module, child);
+                    for item in items {
+                        self.visit_item(item);
+                    }
+                    self.module = outer;
                 }
-                self.module = outer;
             }
             Item::Use(used) => {
                 let mut leaves = Vec::new();
-                let start = if used.leading_colon.is_some() {
-                    vec!["::".to_owned()]
-                } else {
-                    Vec::new()
-                };
-                leaves_of(&used.tree, &start, &mut leaves);
+                leaves_of(&used.tree, &prefix(used), &mut leaves);
                 let export = !matches!(used.vis, syn::Visibility::Inherited);
                 for leaf in leaves {
                     self.leaf(&leaf, export);
@@ -300,17 +356,109 @@ impl<'ast> Visit<'ast> for Refs<'_> {
             }
             _ => syn::visit::visit_item(self, item),
         }
+        self.scopes = scopes;
     }
 
     fn visit_impl_item(&mut self, item: &'ast ImplItem) {
         if !gated(impl_item_attrs(item)) {
-            syn::visit::visit_impl_item(self, item);
+            self.scoped(|refs| syn::visit::visit_impl_item(refs, item));
         }
     }
 
     fn visit_trait_item(&mut self, item: &'ast TraitItem) {
         if !gated(trait_item_attrs(item)) {
-            syn::visit::visit_trait_item(self, item);
+            self.scoped(|refs| syn::visit::visit_trait_item(refs, item));
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let mut scope = Scope::default();
+        for stmt in &block.stmts {
+            let syn::Stmt::Item(item) = stmt else {
+                continue;
+            };
+            if gated(item_attrs(item)) {
+                continue;
+            }
+            if let Item::Use(used) = item {
+                let mut leaves = Vec::new();
+                leaves_of(&used.tree, &prefix(used), &mut leaves);
+                for leaf in leaves {
+                    if leaf.glob {
+                        scope.globs.push(leaf.path);
+                    } else if let Some(name) = leaf.binding {
+                        scope.declared.insert(name);
+                    }
+                }
+            } else if let Some((name, Def::Item { .. })) = defined(item, true) {
+                scope.declared.insert(name);
+            }
+        }
+        self.scopes.push(scope);
+        syn::visit::visit_block(self, block);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        self.scoped(|refs| syn::visit::visit_expr_closure(refs, closure));
+    }
+
+    fn visit_expr_if(&mut self, expr: &'ast syn::ExprIf) {
+        self.scoped(|refs| {
+            refs.visit_expr(&expr.cond);
+            refs.visit_block(&expr.then_branch);
+        });
+        if let Some((_, other)) = &expr.else_branch {
+            self.visit_expr(other);
+        }
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast syn::ExprWhile) {
+        self.scoped(|refs| syn::visit::visit_expr_while(refs, expr));
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
+        self.visit_expr(&expr.expr);
+        self.scoped(|refs| {
+            refs.visit_pat(&expr.pat);
+            refs.visit_block(&expr.body);
+        });
+    }
+
+    fn visit_expr_let(&mut self, expr: &'ast syn::ExprLet) {
+        self.visit_expr(&expr.expr);
+        self.visit_pat(&expr.pat);
+    }
+
+    /// Record a bare name that no local binding shadows and that names a constant, a static, a
+    /// unit or tuple struct or a variant as a reference to it; bind any other in the innermost
+    /// scope.
+    fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+        let path = [pat.ident.to_string()];
+        if pat.by_ref.is_none()
+            && pat.mutability.is_none()
+            && pat.subpat.is_none()
+            && !self.bound(&path)
+        {
+            let compared = self.resolve_as(&path, |k, name| match k {
+                Kind::Value | Kind::Struct => true,
+                Kind::Enum(variants) => variants.contains(name),
+                Kind::Fn | Kind::Type => false,
+            });
+            if compared {
+                return;
+            }
+        }
+        let [name] = path;
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.bound.insert(name);
+        }
+        syn::visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if expr.qself.is_some() || !self.bound(&segments(&expr.path)) {
+            syn::visit::visit_expr_path(self, expr);
         }
     }
 
@@ -349,7 +497,10 @@ impl<'ast> Visit<'ast> for Refs<'_> {
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if !gated(&local.attrs) {
-            syn::visit::visit_local(self, local);
+            if let Some(init) = &local.init {
+                self.visit_local_init(init);
+            }
+            self.visit_pat(&local.pat);
         }
     }
 
@@ -379,13 +530,35 @@ impl<'ast> Visit<'ast> for Refs<'_> {
 
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {
         if !gated(&arm.attrs) {
-            syn::visit::visit_arm(self, arm);
+            self.scoped(|refs| syn::visit::visit_arm(refs, arm));
         }
     }
 
     fn visit_attribute(&mut self, _: &'ast syn::Attribute) {}
 
     fn visit_vis_restricted(&mut self, _: &'ast syn::VisRestricted) {}
+}
+
+/// Returns the kind of each item `found` names, none for a module, a macro, something outside
+/// the crate or a name no item of its module defines.
+fn kinds<'k>(krate: &'k Crate, found: &Found) -> Vec<&'k Kind> {
+    let Found::Item(id, name) = found else {
+        return Vec::new();
+    };
+    let defs = krate.modules[*id].defs.get(name).into_iter().flatten();
+    defs.filter_map(|def| match def {
+        Def::Item { kind, .. } => Some(kind),
+        Def::Module(_) | Def::Macro { .. } => None,
+    })
+    .collect()
+}
+
+/// Returns whether `found`, an item through which the bare name `name` resolves, is an enum of a
+/// variant `name`.
+fn variant(krate: &Crate, found: &Found, name: &str) -> bool {
+    kinds(krate, found)
+        .iter()
+        .any(|k| matches!(k, Kind::Enum(variants) if variants.contains(name)))
 }
 
 fn segments(path: &syn::Path) -> Vec<String> {
@@ -542,7 +715,7 @@ impl<'c> Resolver<'c> {
             .flatten()
             .filter_map(|def| match *def {
                 Def::Module(id) => Some(Found::Module(id)),
-                Def::Item { local } => {
+                Def::Item { local, .. } => {
                     (inside || !local).then(|| Found::Item(module, name.to_owned()))
                 }
                 Def::Macro { local } => {
@@ -563,15 +736,25 @@ impl<'c> Resolver<'c> {
         if found.is_empty() {
             let globs: Vec<&Import> = data.globs.iter().filter(|g| inside || !g.local).collect();
             for glob in globs {
-                let targets = self.path(glob.origin, &glob.path);
-                for target in targets {
-                    if let Found::Module(id) = target {
-                        found.extend(self.name(id, name, false));
-                    }
-                }
+                found.extend(self.glob(glob.origin, &glob.path, name));
             }
         }
         self.open.pop();
+        found
+    }
+
+    /// Returns what `name` stands for through a glob import of `path` written in `origin`: what
+    /// the modules it reaches hold under it, or the enum it reaches when that has a variant
+    /// `name`.
+    fn glob(&mut self, origin: ModId, path: &[String], name: &str) -> Vec<Found> {
+        let mut found = Vec::new();
+        for target in self.path(origin, path) {
+            match target {
+                Found::Module(id) => found.extend(self.name(id, name, false)),
+                Found::Item(..) if variant(self.krate, &target, name) => found.push(target),
+                _ => {}
+            }
+        }
         found
     }
 }

@@ -1,3 +1,5 @@
+use crate::evolve::grant::HeldGrant;
+use crate::evolve::resolved::Reached;
 use crate::evolve::*;
 use crate::ids::Space;
 use crate::schema::{KeyKind, Owner, is_named};

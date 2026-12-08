@@ -17,18 +17,34 @@ pub(super) type ModId = usize;
 pub(super) const ROOT: ModId = 0;
 
 /// What a name of a module stands for.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Def {
     Module(ModId),
     /// An item the module defines; `local` when only its own code can name it, as an item in a
     /// function body.
     Item {
         local: bool,
+        kind: Kind,
     },
     /// A `macro_rules!` the module defines, `local` as for an item.
     Macro {
         local: bool,
     },
+}
+
+/// The namespaces an item lives in, as a pattern and a local binding see them.
+#[derive(Clone, Debug)]
+pub(super) enum Kind {
+    /// A function: a value a local binding shadows.
+    Fn,
+    /// A constant or static: a value a bare pattern name refers to.
+    Value,
+    /// A unit or tuple struct: a type, and a value a bare pattern name refers to.
+    Struct,
+    /// An enum, with the names of its variants, each a value a bare pattern name refers to.
+    Enum(BTreeSet<String>),
+    /// Any other type or trait.
+    Type,
 }
 
 /// A path a `use` names, from the module it is written in. A path starting `::` holds `"::"` first.
@@ -395,7 +411,7 @@ impl<'ast> Visit<'ast> for Locals {
     }
 }
 
-fn prefix(used: &syn::ItemUse) -> Vec<String> {
+pub(super) fn prefix(used: &syn::ItemUse) -> Vec<String> {
     if used.leading_colon.is_some() {
         vec!["::".to_owned()]
     } else {
@@ -480,7 +496,7 @@ fn exported(item: &Item) -> bool {
 
 /// Returns the name `item` defines in its module's namespaces and what it stands for, none for a
 /// module, an import, an impl or a macro call.
-fn defined(item: &Item, local: bool) -> Option<(String, Def)> {
+pub(super) fn defined(item: &Item, local: bool) -> Option<(String, Def)> {
     if let Item::Macro(mac) = item {
         let name = mac.ident.as_ref()?;
         return mac
@@ -489,17 +505,21 @@ fn defined(item: &Item, local: bool) -> Option<(String, Def)> {
             .is_ident("macro_rules")
             .then(|| (name.to_string(), Def::Macro { local }));
     }
-    let ident = match item {
-        Item::Const(i) => &i.ident,
-        Item::Enum(i) => &i.ident,
-        Item::Fn(i) => &i.sig.ident,
-        Item::Static(i) => &i.ident,
-        Item::Struct(i) => &i.ident,
-        Item::Trait(i) => &i.ident,
-        Item::TraitAlias(i) => &i.ident,
-        Item::Type(i) => &i.ident,
-        Item::Union(i) => &i.ident,
+    let (ident, kind) = match item {
+        Item::Const(i) => (&i.ident, Kind::Value),
+        Item::Enum(i) => (
+            &i.ident,
+            Kind::Enum(i.variants.iter().map(|v| v.ident.to_string()).collect()),
+        ),
+        Item::Fn(i) => (&i.sig.ident, Kind::Fn),
+        Item::Static(i) => (&i.ident, Kind::Value),
+        Item::Struct(i) if matches!(i.fields, syn::Fields::Named(_)) => (&i.ident, Kind::Type),
+        Item::Struct(i) => (&i.ident, Kind::Struct),
+        Item::Trait(i) => (&i.ident, Kind::Type),
+        Item::TraitAlias(i) => (&i.ident, Kind::Type),
+        Item::Type(i) => (&i.ident, Kind::Type),
+        Item::Union(i) => (&i.ident, Kind::Type),
         _ => return None,
     };
-    Some((ident.to_string(), Def::Item { local }))
+    Some((ident.to_string(), Def::Item { local, kind }))
 }

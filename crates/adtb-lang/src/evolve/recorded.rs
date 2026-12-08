@@ -8,9 +8,6 @@ pub struct Recorded {
     resolved: Result<Vec<ResolvedOp>, Vec<Diag>>,
 }
 
-/// The steps of one operator, or why they fail.
-pub type OpSteps = Result<Vec<Step>, Vec<Diag>>;
-
 /// The source a migration leaves, its schema and checked program, and the migration as
 /// [`Recorded`].
 pub type Migrated = (Source, Compiled<Schema>, Recorded);
@@ -87,20 +84,5 @@ impl Source {
         let mut out = got.source();
         out.settled();
         Ok(out)
-    }
-
-    /// Returns why each of `ops` that adopts release data this source lacks cannot be resolved.
-    pub(super) fn unavailable(&self, ops: &[Operator]) -> Vec<Diag> {
-        ops.iter()
-            .filter_map(|op| match &op.kind {
-                OperatorKind::AdoptTzdb { from, .. } if !self.packages.contains_key(from) => {
-                    Some(Diag::new(
-                        op.span,
-                        format!("the release data `{from}` is not available"),
-                    ))
-                }
-                _ => None,
-            })
-            .collect()
     }
 }

@@ -4,11 +4,13 @@ use super::run::Run;
 use super::*;
 use crate::ast::{self, Fill, OperatorKind};
 use crate::canon::Names;
+use crate::evolve::logged::Resolution;
 use crate::evolve::model::inverse::Replayed;
 use crate::evolve::model::inverse::{
     DeclOf, Inverse, Late as Gone, Recreated, Term, UNHELD, holding, recreate,
 };
-use crate::evolve::{Clause, Cx, Failed, Logged, Resolved, Written};
+use crate::evolve::resolved::Reached;
+use crate::evolve::{Clause, Cx, Failed, Logged, Replaying, Resolved, ResolvedOp, Written};
 use crate::parse::{Options, parse_migration};
 use crate::schema::KeyKind;
 use crate::span::{Diag, Span};
@@ -37,7 +39,7 @@ pub(super) struct Undone {
 pub(super) struct Stepped {
     after: Model,
     maps: Vec<crate::evolve::RowMap>,
-    applied: Option<crate::evolve::ResolvedOp>,
+    applied: Option<ResolvedOp>,
 }
 
 impl Stepped {
@@ -77,7 +79,7 @@ impl Default for Undone {
 impl Undone {
     /// Add a step leaving `after` that moves rows as `maps` and applies `applied`; keep the
     /// first failure.
-    fn step(&mut self, after: &Model, maps: Maps, applied: Option<crate::evolve::ResolvedOp>) {
+    fn step(&mut self, after: &Model, maps: Maps, applied: Option<ResolvedOp>) {
         let Ok(steps) = &mut self.steps else {
             return;
         };
@@ -122,13 +124,103 @@ pub(in crate::evolve) fn logged_file(logged: &Logged) -> MigrationFile {
     }
 }
 
+impl Logged {
+    /// Returns the migration applied again to the source before it, as
+    /// [`Source::resolved`] and [`Logged::names`] give it, applying it once for this migration
+    /// and every clone of it.
+    pub(in crate::evolve) fn resolution(&self) -> Replaying<Resolution> {
+        self.resolved_once(|| {
+            let (_, names, got) = replay(self)?;
+            Ok((got.resolved(), names?))
+        })
+    }
+}
+
+impl Source {
+    /// Returns the operators of migration `number` of the log in ordinal order, each resolved as
+    /// the migration applies again to the source before it.
+    ///
+    /// Fail with the operators whose data the source lacks, at their spans, or with the operands
+    /// whose names do not resolve, or when the log holds no migration `number`.
+    pub fn resolved(&self, number: u64) -> Replaying<Vec<ResolvedOp>> {
+        self.resolving(number).map(|(ops, _)| ops)
+    }
+
+    /// Returns every object the operators of migration `number` name: as an operand, in a clause,
+    /// or in a text they copy into the schema. A `revert k` names what migration `k` named and
+    /// created.
+    ///
+    /// Fail as [`Source::resolved`] does.
+    pub(in crate::evolve) fn named_by(&self, number: u64) -> Replaying<BTreeSet<Reached>> {
+        let (ops, names) = self.resolving(number)?;
+        let mut out: BTreeSet<Reached> = ops
+            .iter()
+            .flat_map(ResolvedOp::operands)
+            .chain(names.ids().map(|(space, id)| Reached::Object(space, id)))
+            .collect();
+        for op in &ops {
+            if let Resolved::Revert { migration } = op.op {
+                out.extend(self.named_by(migration)?);
+                out.extend(self.created(self.at(migration)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns the position of migration `number` in the log.
+    ///
+    /// Fail when the log holds no migration `number`.
+    fn at(&self, number: u64) -> Result<usize, Vec<Diag>> {
+        self.log
+            .iter()
+            .position(|l| l.number() == number)
+            .ok_or_else(|| {
+                vec![Diag::new(
+                    Span::default(),
+                    format!("migration {number} is not in the log"),
+                )]
+            })
+    }
+
+    /// Returns the position in the log of the migration whose number `migration` spells.
+    pub(in crate::evolve) fn logged_at(&self, migration: &str) -> Option<usize> {
+        self.at(migration.parse().ok()?).ok()
+    }
+
+    /// Resolve migration `number` as [`Source::resolved`] does. Returns its operators resolved and
+    /// the names of its text.
+    fn resolving(&self, number: u64) -> Replaying<Resolution> {
+        let logged = &self.log[self.at(number)?];
+        let unavailable = self.unavailable(logged.operators());
+        if !unavailable.is_empty() {
+            return Err(Failed::Refused(unavailable));
+        }
+        logged.resolution()
+    }
+
+    /// Returns why each of `ops` that adopts release data this source lacks cannot be resolved.
+    pub(in crate::evolve) fn unavailable(&self, ops: &[ast::Operator]) -> Vec<Diag> {
+        ops.iter()
+            .filter_map(|op| match &op.kind {
+                OperatorKind::AdoptTzdb { from, .. } if !self.packages.contains_key(from) => {
+                    Some(Diag::new(
+                        op.span,
+                        format!("the release data `{from}` is not available"),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// Apply migration `logged` again to the source before it.
 ///
 /// Fail with the refusals of its operators that do not apply.
 ///
 /// Fail with an internal diagnostic when the source before it does not lift or the model fails
 /// on it.
-pub(in crate::evolve) fn replay(logged: &Logged) -> crate::evolve::Replaying<Replay> {
+pub(in crate::evolve) fn replay(logged: &Logged) -> Replaying<Replay> {
     let m = logged_file(logged);
     let got =
         migrated(logged.before(), &m, logged.text(), &[], false, true).map_err(Failed::Broken)?;
@@ -570,12 +662,10 @@ impl Model {
                     .and_then(|t| {
                         self.merge(&mut sub, (t, sel), into, arms.as_deref(), clauses, true)
                     })
-                    .map(|((op, clauses, maps), _)| {
-                        (crate::evolve::ResolvedOp { op, clauses }, maps)
-                    }),
+                    .map(|((op, clauses, maps), _)| (ResolvedOp { op, clauses }, maps)),
                 (OperatorKind::MoveField { path, fill, .. }, How::UpFrom(from)) => self
                     .move_up_from(&mut sub, path, from, fill.as_ref())
-                    .map(|(op, clauses, maps)| (crate::evolve::ResolvedOp { op, clauses }, maps)),
+                    .map(|(op, clauses, maps)| (ResolvedOp { op, clauses }, maps)),
                 (kind, _) => self.operator(&mut sub, kind),
             };
             let (resolved, maps) = match applied {

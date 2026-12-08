@@ -186,7 +186,10 @@ The `xtask` crate's commands and the conformance runner:
   textual scope of `#[macro_use]` modules to the module that defines what it names, so a re-export
   charges the defining module, never the one passing the name on; a macro's name or path names only
   a macro, any other bare name outside a `use` only an item, never a module; a glob import also
-  names the module it reaches into. A method call writes no path and counts nothing: a call on a
+  names the module it reaches into. A local binding shadows a bare name as a value only: a
+  parameter of a function or closure, or a name a `let`, match arm, `if let`, `while let` or `for`
+  pattern binds. A pattern's bare name that names a constant, static, unit or tuple struct or
+  variant in scope is a reference to it, not a binding. A method call writes no path and counts nothing: a call on a
   value of a type from a module above counts only where that type or its trait is named. Each
   distinct pair of a module and an item or module it names counts once, and `[upward.CRATE]`, or
   `[upward."CRATE::MODULE"]` for a gated module, holds, for each pair of layers FROM and TO with TO

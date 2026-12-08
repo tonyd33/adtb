@@ -5,8 +5,8 @@ use super::run::Run;
 use super::*;
 use crate::ast::{self, Fill};
 use crate::check::{self, Ref};
+use crate::evolve::Resolved;
 use crate::evolve::model::inverse::{DeclOf, Late as Gone, PlacedArms, Term, UNHELD, Undo};
-use crate::evolve::{Resolved, holds, match_arms};
 use crate::parse::{Options, parse_schema};
 use crate::schema::KeyKind;
 use crate::span::FileId;
@@ -224,7 +224,7 @@ impl Model {
             let (Some((_, at, _)), Some(d)) = (at, built.decl(file)) else {
                 continue;
             };
-            let arms = match_arms(d, *at).unwrap_or_default();
+            let arms = crate::evolve::text::match_arms(d, *at).unwrap_or_default();
             let place = match beside {
                 Some(b) => arms
                     .iter()
@@ -483,7 +483,7 @@ impl Model {
 
 /// Returns whether type `ty` of `schema` is type `def` or a constructor set of it.
 fn over(schema: &crate::schema::Schema, ty: &crate::types::Ty, def: crate::types::TypeId) -> bool {
-    (0..schema.ty(def).ctors().len() as u32).any(|c| holds(schema, ty, def, c))
+    (0..schema.ty(def).ctors().len() as u32).any(|c| crate::evolve::text::holds(schema, ty, def, c))
 }
 
 /// Returns the constructor of type `def` the first pattern of arm `a` of file `file` names.

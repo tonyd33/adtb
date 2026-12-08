@@ -76,6 +76,7 @@
   "translate",
 ]
 "adtb-lang::elab" = [
+  "compiled",
   "adhoc",
   "bodies",
   "write",
@@ -83,7 +84,6 @@
   "expr",
   "placed",
   "call",
-  "compiled",
   "fields",
   "judge",
   "names",
@@ -169,9 +169,9 @@
 
 [upward."adtb-lang::elab"]
 "bodies to write" = 1
-"self to adhoc" = 5
-"self to bodies" = 3
-"self to compiled" = 3
+"self to adhoc" = 3
+"self to bodies" = 1
+"self to compiled" = 2
 "self to names" = 1
 "self to placed" = 1
 "self to rows" = 1
@@ -180,16 +180,10 @@
 "write to record" = 1
 
 [upward."adtb-lang::evolve"]
-"logged to model" = 2
-"model to recorded" = 1
-"model to source" = 1
 "self to expected" = 1
-"self to field" = 1
-"self to grant" = 2
+"self to grant" = 1
 "self to logged" = 1
 "self to memo" = 2
-"self to resolved" = 1
-"self to text" = 2
 
 [upward."adtb-store"]
 "storage to mvcc" = 3

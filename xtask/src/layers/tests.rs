@@ -37,6 +37,7 @@ fn each_case_prints_its_expected_problems() {
         "namespace",
         "reexport",
         "root",
+        "shadow",
         "stale",
         "upward",
     ];

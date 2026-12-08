@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use super::{Replaying, ResolvedOp, Source, model};
+use super::{Replaying, ResolvedOp, Source};
 use crate::ast::Operator;
 use crate::canon::Names;
 
@@ -73,14 +73,12 @@ impl Logged {
         &self.before
     }
 
-    /// Returns the migration applied again to the source before it, as
-    /// [`Source::resolved`] and [`Logged::names`] give it, applying it once for this migration
-    /// and every clone of it.
-    pub(super) fn resolution(&self) -> Replaying<Resolution> {
-        let resolve = || {
-            let (_, names, got) = model::replay(self)?;
-            Ok((got.resolved(), names?))
-        };
+    /// Returns the migration applied again to the source before it as `resolve` gives it,
+    /// calling `resolve` once for this migration and every clone of it.
+    pub(super) fn resolved_once(
+        &self,
+        resolve: impl Fn() -> Replaying<Resolution>,
+    ) -> Replaying<Resolution> {
         let Some(held) = self.resolution.get() else {
             return self.resolution.get_or_init(resolve).clone();
         };

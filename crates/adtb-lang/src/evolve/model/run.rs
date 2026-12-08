@@ -10,7 +10,7 @@ use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
 use crate::evolve::memo::{BuildInputs, Owner};
-use crate::evolve::{ELEMENT_REFS, SourceDecl, decl_exprs, each_type, walk_type};
+use crate::evolve::{ELEMENT_REFS, SourceDecl, each_type, walk_type};
 use crate::ids::CatalogIds;
 use crate::lex::{Tok, lex};
 use crate::resolve::{Visible, lookup_type, lookup_value};
@@ -813,7 +813,7 @@ pub(super) fn unbuilt<T>(ds: &[FileDiag]) -> Res<T> {
 /// parameters and type calls.
 pub(super) fn each_written_type<'a>(d: &'a ast::Decl, f: &mut dyn FnMut(&'a ast::Type)) {
     each_type(d, f);
-    for e in decl_exprs(d) {
+    for e in crate::evolve::text::decl_exprs(d) {
         crate::visit::each_expr(e, &mut |x| match &x.kind {
             ast::ExprKind::TypeCall { ty, .. } => walk_type(ty, f),
             ast::ExprKind::Lambda(ast::LambdaParams::List(ps), _) => {

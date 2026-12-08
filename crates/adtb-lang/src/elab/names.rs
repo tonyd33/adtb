@@ -148,8 +148,8 @@ impl Checker<'_> {
         let at = name.name.span;
         if let Some(d) = &self.demand {
             match v {
-                ValueDef::Function(f) => d.named(Demanded::Function(f)),
-                ValueDef::Aggregate(a) => d.named(Demanded::Aggregate(a)),
+                ValueDef::Function(f) => d.named(bodies::Demanded::Function(f)),
+                ValueDef::Aggregate(a) => d.named(bodies::Demanded::Aggregate(a)),
                 _ => {}
             }
         }

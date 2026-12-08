@@ -135,6 +135,9 @@ impl Merged {
     }
 }
 
+/// The steps of one operator, or why they fail.
+pub type OpSteps = Result<Vec<Step>, Vec<Diag>>;
+
 /// One step of applying an operator: the source after it, how it moves rows, and the operator
 /// it applies, as applying it resolved it, when it applies one.
 #[derive(Debug)]

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::ids::{Desc, by_desc, type_name};
 use super::revert::headed;
 use super::*;
+use crate::evolve::resolved::Reached;
 use crate::ids::Space;
 
 /// The shape a generated source varies by.
@@ -1558,7 +1559,7 @@ fn outside(logged: &Logged, next: &Source, ops: &[ResolvedOp]) -> Vec<String> {
             .iter()
             .find(|s| s.schema().is_ok())
             .expect("the source after the migration builds");
-        let around: BTreeSet<Reached> = held(&sources[k]).union(&held(after)).cloned().collect();
+        let around = &held(&sources[k]) | &held(after);
         for o in op.operands() {
             if !around.contains(&o) {
                 let shown = logged.text()[logged.operators()[k].span.range()]

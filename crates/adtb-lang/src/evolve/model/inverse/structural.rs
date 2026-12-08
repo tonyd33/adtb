@@ -151,7 +151,7 @@ impl Inverting<'_> {
                 let Some(d) = before.parsed(i) else { continue };
                 let h = header(&m).len();
                 let mut ranges = Vec::new();
-                for e in decl_exprs(&d) {
+                for e in text::decl_exprs(&d) {
                     crate::visit::each_expr(e, &mut |x| {
                         if let ast::ExprKind::Match(_, arms) = &x.kind {
                             for arm in arms {
@@ -202,7 +202,7 @@ impl Inverting<'_> {
         let Some(Decl::Type(t)) = before.parsed(i) else {
             return Err(unparsed());
         };
-        let ctors = ctor_extents(
+        let ctors = text::ctor_extents(
             &before.decls[i].text,
             header(&before.decls[i].module).len(),
             &t,
@@ -560,7 +560,7 @@ impl Cx<'_> {
             .collect();
         let why = format!(
             "the inverse of moving `{}` down needs a fill: `fill {key} = match | {}`",
-            path_text(path),
+            field::path_text(path),
             arms.join(" | ")
         );
         let ty = match ty {
@@ -622,7 +622,7 @@ impl Cx<'_> {
         let Some(Decl::Type(td)) = before.parsed(i) else {
             return Err(missing().into());
         };
-        let ctors = ctor_extents(&before.decls[i].text, header(&m).len(), &td);
+        let ctors = text::ctor_extents(&before.decls[i].text, header(&m).len(), &td);
         let k = ctors.iter().position(|c| c.0 == name).ok_or_else(missing)?;
         let text = at.decl_range(i, ctors[k].1.start..ctors[k].2)?;
         let schema = before
@@ -712,7 +712,7 @@ impl Cx<'_> {
                 let mut texts = Vec::new();
                 let mut prev = None;
                 let mut beside = None;
-                for a in match_arms(&d, *span).unwrap_or_default() {
+                for a in text::match_arms(&d, *span).unwrap_or_default() {
                     let named = arm_ctor(&refs, j, def, &a);
                     if named == Some(c) {
                         if texts.is_empty() {
