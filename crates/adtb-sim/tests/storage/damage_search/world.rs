@@ -628,6 +628,14 @@ pub(super) struct Ran {
     pub recorded: BTreeSet<Pid>,
     /// The reads of the data file a plan failed, by process.
     pub failed_reads: Vec<usize>,
+    /// Each read of the data file: the write-outs submitted before it, the operation it ran
+    /// during, an open before an operation counted as during it, and the pages it read.
+    pub reads: Vec<(u64, usize, Vec<Pid>)>,
+    /// The migrations, by their operation's index, whose open came back without reading the
+    /// catalog and no later open read whether they committed.
+    pub unsettled: BTreeSet<usize>,
+    /// The first mapping of the damage record of each page, by page.
+    pub mapped: BTreeMap<Pid, Mapped>,
     /// What the file held after each process, when the run watched it.
     pub evidence: Vec<Evidence>,
     /// Every write to the log, in order.
@@ -665,12 +673,133 @@ struct Runner<'a> {
     refused_under_mark: BTreeSet<usize>,
     refused_by_relation: BTreeMap<usize, (u8, BTreeSet<Quarantine>)>,
     recorded: BTreeSet<Pid>,
+    unknown: Option<Unknown>,
+    unsettled: BTreeSet<usize>,
+    /// The length of `logged` when each operation, or each open before one, began, with the
+    /// operation's index.
+    began: Vec<(usize, usize)>,
+    /// The marks after the last operation or open.
+    marks: BTreeSet<Quarantine>,
+    /// The pages first named by a damage record whose mapping no call or open has yet run, with
+    /// the operations whose holdings place them and the marks before the record.
+    unmapped: Vec<(Pid, Vec<usize>, BTreeSet<Quarantine>)>,
+    mapped: BTreeMap<Pid, Mapped>,
+}
+
+/// The first mapping the faulted run saw of a damage record of a page.
+#[derive(Debug)]
+pub(super) struct Mapped {
+    /// The operations after which the observing run's holdings may place the page as it mapped.
+    pub placed: Vec<usize>,
+    pub phase: Phase,
+    /// The marks before the record was made.
+    pub before: BTreeSet<Quarantine>,
+    /// The marks after the call or open that mapped it.
+    pub after: BTreeSet<Quarantine>,
+}
+
+/// An open of a migration that came back without reading its catalog, which leaves whether the
+/// migration committed unknown until an open reads it.
+#[derive(Clone, Copy)]
+struct Unknown {
+    /// The migration's operation.
+    op: usize,
+    /// The length of `logged` when the open returned.
+    logged: usize,
+    /// Whether the file held the whole database's mark durably before the open.
+    durable: bool,
 }
 
 impl Runner<'_> {
-    fn note_records<R: Runtime>(&mut self, db: &Database<R>) {
+    /// Settle whether the migration whose open came back unread committed, from the log the
+    /// catalog of `db` holds, when `db` read its catalog with the log the run acknowledged, which
+    /// applies no migration.
+    fn settle<R: Runtime>(&mut self, db: &Database<R>) {
+        let Some(unknown) = self.unknown else {
+            return;
+        };
+        let stored = db.testing().source().version().checked_sub(1);
+        let Some(stored) = stored.and_then(|v| u8::try_from(v).ok()) else {
+            return;
+        };
+        self.unknown = None;
+        if stored > self.acked.version {
+            if unknown.durable {
+                self.applied_under_mark.insert(unknown.op);
+            }
+            self.acked.version = stored;
+            let rows = applied(self.acked.last().clone(), &Op::Migrate);
+            self.acked.push(rows, unknown.logged);
+        }
+    }
+
+    /// Open the file with the log the run acknowledged and settle from its catalog whether the
+    /// migration whose open came back unread committed, before operation `i` opens it again.
+    fn read_stored(&mut self, rt: &SimRuntime, i: usize) {
+        if self.unknown.is_none() {
+            return;
+        }
+        self.opens
+            .push((self.writes.len() as u64, i.saturating_sub(1), i));
+        if let (Ok(db), _) = open_own(rt, self.acked.version, &options(), false) {
+            self.settle(&db);
+            if let Err(e) = db.close() {
+                self.failed.insert(i, format!("close: {e:?}"));
+            }
+        }
+    }
+
+    /// Note that whether the migration of `unknown` committed stays unknown when no open from it
+    /// on read the catalog.
+    fn unsettle(&mut self, unknown: Option<Unknown>) {
+        if let Some(u) = unknown {
+            self.unsettled.insert(u.op);
+        }
+    }
+
+    /// Note the pages the damage records name after operation `op`, or after the open that
+    /// begins a process when `None`. A record first made after an operation is mapped at the end
+    /// of the first call, or by the first open, from that operation on: note the operations
+    /// around both, whose holdings place its page, and the marks before it and after that
+    /// mapping.
+    fn note_records<R: Runtime>(&mut self, db: &Database<R>, op: Option<usize>) {
+        let marks = db.testing().probe().marks();
         let records = db.testing().probe().records();
-        self.recorded.extend(records.pages().keys().copied());
+        let (around, phase) = match op {
+            None => (vec![self.next.saturating_sub(1)], Some(Phase::Opening)),
+            Some(i) => (
+                vec![i.saturating_sub(1), i],
+                match self.ops[i] {
+                    Op::Insert(..) | Op::Update(..) | Op::Delete(..) | Op::Vacuum(_) => {
+                        Some(Phase::Running)
+                    }
+                    Op::Reopen | Op::Migrate => Some(Phase::Opening),
+                    _ => None,
+                },
+            ),
+        };
+        for pid in records.pages().keys() {
+            if self.recorded.insert(*pid) {
+                self.unmapped
+                    .push((*pid, around.clone(), self.marks.clone()));
+            }
+        }
+        if let Some(phase) = phase {
+            for (pid, mut placed, before) in self.unmapped.drain(..) {
+                placed.extend(&around);
+                placed.sort_unstable();
+                placed.dedup();
+                let after = marks.clone();
+                let mapped = Mapped {
+                    placed,
+                    phase,
+                    before,
+                    after,
+                };
+                self.mapped.insert(pid, mapped);
+            }
+        }
+        self.marks = marks;
     }
 
     /// Returns the database `opened` opened and the version of its log, recording its failure
@@ -718,6 +847,7 @@ impl Runner<'_> {
     #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
     fn process(&mut self, rt: &SimRuntime) -> bool {
+        self.began.push((self.logged.len(), self.next));
         let crashed = self.next.saturating_sub(1);
         self.opens
             .push((self.writes.len() as u64, crashed, crashed));
@@ -729,16 +859,18 @@ impl Runner<'_> {
             self.refused_naming(self.next.saturating_sub(1), at);
             return false;
         }
+        self.settle(&db);
         if self.next == 0 && self.during.is_empty() {
             let keep = "set setting RetentionWindow = { length: 1h }";
             db.query_text(keep, &[], &adtb::CallOptions::default())
                 .expect("a new file keeps history");
         }
-        self.note_records(&db);
+        self.note_records(&db, None);
         while self.next < self.ops.len() {
             let i = self.next;
             let op = &self.ops[i];
             self.during.push((self.writes.len(), i));
+            self.began.push((self.logged.len(), i));
             self.next += 1;
             match op {
                 Op::Insert(rel, _) | Op::Update(rel, _) | Op::Delete(rel, _) if self.concurrent => {
@@ -763,6 +895,9 @@ impl Runner<'_> {
                     let durable = durably_whole(&db);
                     if let Err(e) = db.close() {
                         self.failed.insert(i, format!("close: {e:?}"));
+                    }
+                    if *op == Op::Migrate {
+                        self.read_stored(rt, i);
                     }
                     let version = if *op == Op::Migrate {
                         (self.acked.version + 1).min(LAST)
@@ -790,8 +925,19 @@ impl Runner<'_> {
                     let version = opened_at;
                     let marked = marked_whole(&db);
                     let migrated = version != self.acked.version && applies(&db, version);
-                    if version != self.acked.version && marked && !migrated && !unread(&db) {
+                    let unmigrated = version != self.acked.version && marked && !migrated;
+                    if unmigrated && unread(&db) {
+                        self.unsettle(self.unknown);
+                        self.unknown = Some(Unknown {
+                            op: i,
+                            logged: self.logged.len(),
+                            durable,
+                        });
+                    } else if unmigrated {
                         self.under_mark.insert(i);
+                    }
+                    if *op == Op::Reopen {
+                        self.settle(&db);
                     }
                     if durable && migrated {
                         self.applied_under_mark.insert(i);
@@ -804,7 +950,7 @@ impl Runner<'_> {
                 }
                 Op::Crash => {}
             }
-            self.note_records(&db);
+            self.note_records(&db, Some(i));
             if self.observe {
                 self.held.push(holdings(&db, self.acked.version));
                 let log = db.testing().commit_log();
@@ -951,6 +1097,12 @@ pub(super) fn run(
         refused_under_mark: BTreeSet::new(),
         refused_by_relation: BTreeMap::new(),
         recorded: BTreeSet::new(),
+        unknown: None,
+        unsettled: BTreeSet::new(),
+        began: Vec::new(),
+        marks: BTreeSet::new(),
+        unmapped: Vec::new(),
+        mapped: BTreeMap::new(),
     };
     let reads = sim.logged(on_data(Match::kind(OpKind::Read)));
     let mut starts = Vec::new();
@@ -1014,6 +1166,8 @@ pub(super) fn run(
         .iter()
         .any(|r| r.kind() == OpKind::Read && failed(&r));
     starts.push(reads.len());
+    let data_reads = data_reads(&entries, &runner.began);
+    runner.unsettle(runner.unknown);
     let failed_reads = starts
         .windows(2)
         .map(|w| reads[w[0]..w[1]].iter().filter(failed).count())
@@ -1038,10 +1192,37 @@ pub(super) fn run(
         refused_by_relation: runner.refused_by_relation,
         recorded: runner.recorded,
         failed_reads,
+        reads: data_reads,
+        unsettled: runner.unsettled,
+        mapped: runner.mapped,
         evidence,
         log,
         files,
     }
+}
+
+/// Returns each read of the data file among `entries`, the run's log of writes and reads, with
+/// the write-outs submitted before it, the operation `began` places it during, and the pages it
+/// read. `began` holds the length of `entries` when each operation or open before one began.
+fn data_reads(entries: &[Submitted], began: &[(usize, usize)]) -> Vec<(u64, usize, Vec<Pid>)> {
+    let log = format!("{FILE}-log/");
+    let mut outs = 0;
+    let mut out = Vec::new();
+    for (n, e) in entries.iter().enumerate() {
+        if e.path().is_some_and(|p| p.starts_with(&log)) {
+            continue;
+        }
+        match (e.kind(), e.offset(), e.length()) {
+            (OpKind::Write, ..) => outs += 1,
+            (OpKind::Read, Some(at), Some(len)) => {
+                let op = began.iter().rev().find(|b| b.0 <= n).map_or(0, |b| b.1);
+                let pages = at / PAGE as u64..(at + len).div_ceil(PAGE as u64);
+                out.push((outs, op, pages.map(Pid).collect()));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Returns the class of the page whose header names `kind` and `owner`: a heap, directory,

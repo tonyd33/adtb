@@ -5,7 +5,7 @@
 [profile.default]
 slow-timeout = { period = "20s", terminate-after = 15 }
 failure-output = "immediate-final"
-default-filter = "not (binary(=differential) and (test(=every_schema_walk_keeps_engine_equal_to_reference) or test(=every_operator_keeps_its_laws))) and not (binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_known_failure_still_shows) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule)) and not (package(=adtb-store) and test(/^storage::pager_tests::every_cell_/))"
+default-filter = "not (binary(=differential) and (test(=every_schema_walk_keeps_engine_equal_to_reference) or test(=every_operator_keeps_its_laws))) and not (binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule)) and not (package(=adtb-store) and test(/^storage::pager_tests::every_cell_/))"
 
 # Lists and starts every test binary, and builds them when an earlier step did not.
 [[profile.default.overrides]]
@@ -55,12 +55,12 @@ threads-required = 4
 
 # For iteration: one seed per `profile::sweep` sweep, and no crash sweeps.
 [profile.quick]
-default-filter = "not test(/crash/) and not (binary(=differential) and (test(=every_schema_walk_keeps_engine_equal_to_reference) or test(=every_operator_keeps_its_laws))) and not (binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_known_failure_still_shows) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule))"
+default-filter = "not test(/crash/) and not (binary(=differential) and (test(=every_schema_walk_keeps_engine_equal_to_reference) or test(=every_operator_keeps_its_laws))) and not (binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule))"
 
 # The damage search's per-change tier: one case of each page kind and fault. The default profile
 # runs its pinned cases.
 [profile.damage]
-default-filter = "binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_known_failure_still_shows) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule)"
+default-filter = "binary(=storage) and test(/^damage_search::/) and not test(=damage_search::a_pinned_case_of_each_row_asks_it_and_breaks_no_rule)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 
 # The damage search tests start longest first.

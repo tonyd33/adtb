@@ -334,7 +334,7 @@ impl Plan {
 
     /// Returns the operation after which the incarnation `w` writes is first free, if the
     /// sequence frees it.
-    fn freed_by(&self, w: WriteOut) -> Option<usize> {
+    pub(super) fn freed_by(&self, w: WriteOut) -> Option<usize> {
         let held = &self.held;
         let During::Op(during) = w.during else {
             return None;
@@ -495,6 +495,9 @@ pub(super) struct Outcome {
     pub opened: bool,
     /// Whether a process after the first a planned read failure struck in had one too.
     pub failed_after_restart: bool,
+    /// Whether a migration's open came back without reading the catalog and no later open read
+    /// whether it committed.
+    pub unsettled: bool,
     /// Whether the faulted run of a pair ended with a page torn whose retained log holds an image
     /// of it after a settled record of it.
     pub torn_settle: bool,
@@ -600,6 +603,7 @@ fn run_all(plan: &Plan, points: &[Point]) -> Option<Outcome> {
             .position(|n| *n > 0)
             .is_some_and(|first| ran.failed_reads[first + 1..].iter().any(|n| *n > 0)),
         torn_settle: paired && torn_settle(&ran.files),
+        unsettled: !ran.unsettled.is_empty(),
         blank: world::page(&ran.files, damaged[0]).iter().all(|b| *b == 0),
         verdicts,
     })

@@ -149,6 +149,9 @@ struct Facts<'a> {
     /// that open only.
     open_only: bool,
     baseline: BTreeSet<Quarantine>,
+    /// The marks a copy restored from a backup may hold for the damaged pages: the backup copies
+    /// a page it cannot read or that fails its checks so that it fails its checksum in the copy.
+    copied: BTreeSet<Quarantine>,
 }
 
 impl Facts<'_> {
@@ -370,6 +373,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let mut pages = Vec::new();
     let mut open_only = false;
     let mut unarmed = BTreeSet::new();
+    let mut copied = BTreeSet::new();
     let end = case.ran.cut.unwrap_or(usize::MAX);
     let follows = followed(case);
     let left = ledger::evidence(&case.ran.files);
@@ -405,19 +409,25 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                 fault => is_lost(fault) && found < w.lsn,
             };
             let alive = at_end.is_none_or(|p| p.0.0 != Held::Free);
-            let must_report = matches!(
-                hit.fault,
-                Fault::LostCurrent | Fault::Recycled | Fault::Flipped
-            ) && stale
+            let read = hit.fault == Fault::LostEarlier
+                && read_stale(case, &w)
+                && left.as_ref().is_some_and(|e| !ended(e, &w));
+            let must_report = (read
+                || matches!(
+                    hit.fault,
+                    Fault::LostCurrent | Fault::Recycled | Fault::Flipped
+                ))
+                && stale
                 && alive
                 && !unlogged_before_gap(case, &w, found);
             let must_not_name = case.ran.damaged != Some(w.pid)
-                && !left.as_ref().is_some_and(|e| recorded(e, &w))
                 && match hit.fault {
                     Fault::Torn | Fault::UnreadableOnce => true,
-                    Fault::LostEarlier => !stale,
+                    Fault::LostEarlier => !stale && !read,
                     _ => false,
                 };
+            let held = [Some(placed.0), at_end.map(|p| p.0)];
+            copied.extend(copied_marks(hit.fault, stale, held.iter().flatten()));
             let settles = settles(case, &w, hit.fault);
             let judged = judged(case, &w, hit.fault, placed.0, settles);
             open_only |= judged.open || judged.unproven;
@@ -509,17 +519,53 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         unreadable,
         open_only,
         baseline,
+        copied,
     }
 }
 
-/// Returns whether `e` holds damage of the page `w` wrote that verify reports, of the copy `w`
-/// wrote: no free or image of the page follows `w` in the retained log, and the damage list names
-/// the page or a record of it follows `w` there.
-fn recorded(e: &Evidence, w: &WriteOut) -> bool {
-    let listed = e.list.as_ref().is_some_and(|l| l.contains(&w.pid));
-    let ended = e.ended.iter().any(|&(p, at, _)| p == w.pid && at > w.lsn);
-    let record = e.records.iter().any(|&(p, at, _)| p == w.pid && at > w.lsn);
-    !ended && (listed || record)
+/// Returns the marks a copy restored from a backup may hold for a page that `fault` hit, left
+/// `stale` at the end and placed at each of `held`: a page the backup cannot read, or that fails
+/// its checks, is copied failing its checksum, and the copy maps it as damage of its holder.
+fn copied_marks<'a>(
+    fault: Fault,
+    stale: bool,
+    held: impl Iterator<Item = &'a Holding>,
+) -> Vec<Quarantine> {
+    if !(fault == Fault::UnreadableLasting || (damages_file(fault) && stale)) {
+        return Vec::new();
+    }
+    held.filter(|h| h.0 != Held::Free)
+        .flat_map(|h| {
+            PHASES
+                .iter()
+                .filter_map(|p| stated::durable(Class::Damaged, *h, *p))
+        })
+        .collect()
+}
+
+/// Returns whether the faulted run read from the device the copy of `w`'s page that the loss of
+/// `w` left while the page was allocated: a read of the page submitted after `w` and before the
+/// page's next write-out, during the operation after which the incarnation `w` wrote is first
+/// free or an earlier one. A read of a free page refuses nothing.
+fn read_stale(case: &Case<'_>, w: &WriteOut) -> bool {
+    let next = case
+        .ran
+        .trace
+        .writes
+        .iter()
+        .filter(|x| x.pid == w.pid && x.op > w.op)
+        .map(|x| x.op)
+        .min()
+        .unwrap_or(u64::MAX);
+    let freed = case.plan.freed_by(*w).unwrap_or(usize::MAX);
+    case.ran.reads.iter().any(|(outs, op, pages)| {
+        *outs > w.op && *outs <= next && *op <= freed && pages.contains(&w.pid)
+    })
+}
+
+/// Returns whether the retained log of `e` holds a free or an image of `w`'s page past `w`.
+fn ended(e: &Evidence, w: &WriteOut) -> bool {
+    e.ended.iter().any(|&(p, at, _)| p == w.pid && at > w.lsn)
 }
 
 /// Returns the mark of every page that lost a write, whatever its state at the end: a detection
@@ -735,6 +781,11 @@ pub(super) fn judge(case: &Case<'_>) -> Verdicts {
             v(Consumer::Dump, what, detail);
         }
     }
+    let (running, mut rows) = judge_mapped(&f);
+    for (what, detail) in running {
+        v(Consumer::Read, what, detail);
+    }
+    rows.extend(asked(&f));
     let mut held = (0, 0);
     if let Some((snapshots, ended)) = case.evidence {
         let records: BTreeSet<&Record> = snapshots.iter().flat_map(|s| &s.records).collect();
@@ -753,7 +804,7 @@ pub(super) fn judge(case: &Case<'_>) -> Verdicts {
     }
     Verdicts {
         violations: out,
-        rows: asked(&f),
+        rows,
         reached: reached(&f),
         met: met(&f, &f.pages[0]),
         named: named(&f),
@@ -1069,13 +1120,78 @@ fn judge_marks(f: &Facts<'_>) -> Vec<(String, String)> {
     out
 }
 
-fn judge_copy(f: &Facts<'_>, copy: &Copy, prefix: &str) -> Vec<(String, String)> {
+/// Returns the violations of the marks the faulted run set as a call's end or an open first mapped
+/// the record of a damaged page, with the rows of the stated table they ask. The page's holdings
+/// are those the observing run had after the operations around the record and the mapping, and
+/// the incarnation the lost write wrote. The mark the row of one of them states is set, or the
+/// database's that covers it; for a row that states nothing, the mapping sets no mark the rows of
+/// the damaged pages do not state. A row counts as asked when every holding is held alike. A
+/// status page whose settling the search cannot judge is left out.
+fn judge_mapped(f: &Facts<'_>) -> (Vec<(String, String)>, BTreeSet<Row>) {
+    let plan = f.case.plan;
+    let judged: Vec<(Pid, Vec<Holding>, &world::Mapped)> = f
+        .pages
+        .iter()
+        .filter(|p| p.class == Some(Class::Damaged) && p.settles.is_some())
+        .filter(|p| f.case.ran.damaged != Some(p.pid))
+        .filter_map(|p| {
+            let mapped = f.case.ran.mapped.get(&p.pid)?;
+            let around = mapped.placed.iter().map(|op| plan.placed(p.pid, *op));
+            let hit = f.case.hits.iter().find(|h| h.written.pid == p.pid);
+            let written = hit.and_then(|h| plan.placed_written(h.written));
+            let held = around.map(|placed| placed.unwrap_or(world::FREE));
+            Some((
+                p.pid,
+                held.chain(written).map(|placed| placed.0).collect(),
+                mapped,
+            ))
+        })
+        .collect();
+    let stated =
+        |held: &Holding, m: &world::Mapped| stated::durable(Class::Damaged, *held, m.phase);
+    let all: BTreeSet<Quarantine> = judged
+        .iter()
+        .flat_map(|(_, held, m)| held.iter().filter_map(|h| stated(h, m)))
+        .collect();
+    let mut out = Vec::new();
+    let mut rows = BTreeSet::new();
+    for (pid, held, m) in judged {
+        if let [first, rest @ ..] = held.as_slice()
+            && rest.iter().all(|h| h.0 == first.0)
+        {
+            rows.insert((Class::Damaged, first.0, m.phase));
+        }
+        let set: BTreeSet<Quarantine> = m
+            .after
+            .difference(&m.before)
+            .filter(|q| !f.baseline.contains(q))
+            .copied()
+            .collect();
+        let holds = held.iter().any(|h| match stated(h, m) {
+            Some(q) => m.after.contains(&q) || m.after.contains(&Quarantine::Database),
+            None => set.is_subset(&all),
+        });
+        if !holds {
+            out.push((
+                "the run maps a damaged page to other than its row".into(),
+                format!("page {} held {held:?}, {m:?}", pid.0),
+            ));
+        }
+    }
+    (out, rows)
+}
+
+/// Returns the violations of the reads of a restored copy, judged as reads of the file it copies,
+/// with a refusal naming a mark that a page the backup copied damaged may set also allowed when
+/// `backup`.
+fn judge_copy(f: &Facts<'_>, copy: &Copy, prefix: &str, backup: bool) -> Vec<(String, String)> {
     copy.reads
         .iter()
-        .filter_map(|(rel, read)| match read {
-            Read::Rows(_) | Read::Garbage(_) => judge_read(f, *rel, read, None, prefix),
-            Read::Refused(_) | Read::Failed(_) => None,
+        .filter(|(_, read)| {
+            !matches!(read, Read::Refused(what)
+                if backup && refused_marks(f, what).iter().any(|m| f.copied.contains(m)))
         })
+        .filter_map(|(rel, read)| judge_read(f, *rel, read, None, prefix))
         .collect()
 }
 
@@ -1090,10 +1206,10 @@ fn judge_backup(f: &Facts<'_>, b: &Backup) -> Vec<(String, String)> {
         out.push(("the backup fails".into(), format!("{e:?}")));
     }
     if let Some(Ok(copy)) = &b.copy {
-        out.extend(judge_copy(f, copy, "the backup's copy: "));
+        out.extend(judge_copy(f, copy, "the backup's copy: ", true));
         let proven = matches!(b.proof, Some(Ok(Proof::Proven)));
         let clean = copy.verify.as_ref().is_ok_and(Vec::is_empty);
-        let intact = judge_copy(f, copy, "").is_empty();
+        let intact = judge_copy(f, copy, "", false).is_empty();
         if proven && !(clean && intact) {
             out.push((
                 "the proof passes over a damaged copy".into(),
@@ -1117,7 +1233,7 @@ fn judge_dump(f: &Facts<'_>, d: &Dumped) -> Vec<(String, String)> {
         out.push(("the dump fails".into(), format!("{e:?}")));
     }
     if let Some(Ok(copy)) = &d.copy {
-        out.extend(judge_copy(f, copy, "the dump's copy: "));
+        out.extend(judge_copy(f, copy, "the dump's copy: ", false));
     }
     out
 }

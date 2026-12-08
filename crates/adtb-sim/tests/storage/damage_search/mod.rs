@@ -102,44 +102,32 @@ struct Known {
     then: Option<(Point, Kind)>,
 }
 
-const APPLIES_UNDER_MARK: &str = "migrate-applies-under-mark";
+const COPY_OF_FREE: &str = "backup-copy-of-unreadable-free-page-quarantined";
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
 /// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
 const KNOWN: &[Known] = &[
     Known {
         vacuum: false,
-        fault: Fault::LostCurrent,
-        kind: Kind::Engine,
-        owner: None,
-        consumer: Consumer::Catalog,
-        what: "applies a migration under a whole-database mark",
-        ticket: APPLIES_UNDER_MARK,
-        seed: 3,
-        at: 679,
+        fault: Fault::UnreadableLasting,
+        kind: Kind::Heap,
+        owner: Some(world::Rel::Users),
+        consumer: Consumer::Backup,
+        what: "the backup's copy: refused the database with no Database mark",
+        ticket: COPY_OF_FREE,
+        seed: 1,
+        at: 663,
         then: None,
     },
     Known {
-        vacuum: false,
-        fault: Fault::Flipped,
-        kind: Kind::Engine,
-        owner: None,
-        consumer: Consumer::Catalog,
-        what: "applies a migration under a whole-database mark",
-        ticket: APPLIES_UNDER_MARK,
-        seed: 6,
-        at: 649,
-        then: None,
-    },
-    Known {
-        vacuum: false,
-        fault: Fault::Flipped,
-        kind: Kind::CommitLog,
-        owner: None,
-        consumer: Consumer::Catalog,
-        what: "applies a migration under a whole-database mark",
-        ticket: APPLIES_UNDER_MARK,
-        seed: 6,
-        at: 713,
+        vacuum: true,
+        fault: Fault::UnreadableLasting,
+        kind: Kind::Heap,
+        owner: Some(world::Rel::Users),
+        consumer: Consumer::Backup,
+        what: "the backup's copy: refused the database with no Database mark",
+        ticket: COPY_OF_FREE,
+        seed: 1,
+        at: 663,
         then: None,
     },
 ];
@@ -214,69 +202,47 @@ fn classes(fault: Fault) -> &'static [Class] {
     }
 }
 
-const AT_THE_OPEN: &str = "at the damage tier the consumers' open records every stale page of \
-                           the structure, so its mapping is surely the open's";
-
-/// Why no case of a fault asks a row of the stated table.
-#[derive(Clone, Copy, Debug)]
-enum Unasked {
-    /// No case can: the rule is in the reason.
-    Never(&'static str),
-    /// No case at the damage tier did: a deeper tier may.
-    AtTier(&'static str),
-}
-
-impl Unasked {
-    fn reason(self) -> &'static str {
-        match self {
-            Unasked::Never(why) | Unasked::AtTier(why) => why,
-        }
-    }
-}
-
-/// Returns why no case of `fault` asks `row`, `None` for a row its cases must ask.
+/// Returns the rule by which no case of `fault` asks `row`, `None` for a row its cases must ask.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-fn unasked(fault: Fault, row: Row) -> Option<Unasked> {
+fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
     use Phase::{Opening, Running};
     let (class, held, phase) = row;
     match (class, held) {
         (Class::Settled, h) if h != Held::CommitLog => {
-            return Some(Unasked::Never("only a commit log status page settles"));
+            return Some("only a commit log status page settles");
         }
         (Class::Unarmed, h) if h != Held::LsnMap => {
-            return Some(Unasked::Never(
+            return Some(
                 "of the pages a fault hits only an LSN map page out of shape leaves the open \
                  unproven",
-            ));
+            );
         }
         (Class::Unarmed, _) if phase == Running => {
-            return Some(Unasked::Never(
-                "only an open's recovery reads the map to prove the expected LSNs",
-            ));
+            return Some("only an open's recovery reads the map to prove the expected LSNs");
         }
         (_, Held::Retired) => {
-            return Some(Unasked::Never("no operation of a sequence swaps a tree"));
+            return Some(
+                "no operation of a sequence swaps a tree; adtb-store's \
+                 a_change_racing_the_mapper_leaves_no_mark_set_after_it asks it with a swap",
+            );
         }
         (Class::Unread, Held::Free) if fault == Fault::UnreadableLasting && phase == Running => {}
         (_, Held::Free) => {
-            return Some(Unasked::Never(
+            return Some(
                 "a page free at the run's end is met only when the consumers allocate it again, \
                  which only a read failure that lasts shows",
-            ));
+            );
         }
         (_, Held::Unreached) => {
-            return Some(Unasked::Never(
-                "every page a sequence allocates is listed by the structure holding it",
-            ));
+            return Some("every page a sequence allocates is listed by the structure holding it");
         }
         _ => {}
     }
-    let lost = matches!(fault, Fault::LostCurrent | Fault::Recycled | Fault::Flipped);
     match (fault, class, held, phase) {
-        (Fault::LostEarlier, _, Held::CommitLog, _) => Some(Unasked::Never(
+        (Fault::LostEarlier, _, Held::CommitLog, _) => Some(
             "truncation frees only a status page wholly below its bound, and one page holds the \
              status of 32 thousand ids while a sequence assigns some thousands",
-        )),
+        ),
         (
             Fault::LostEarlier,
             _,
@@ -286,71 +252,59 @@ fn unasked(fault: Fault, row: Row) -> Option<Unasked> {
             | Held::Counters
             | Held::CommitTimes,
             _,
-        ) => Some(Unasked::Never(
-            "no sequence without a vacuum beside its writes frees a page of the catalog or of an \
-             engine structure",
-        )),
+        ) => Some(SERIAL),
         (
             Fault::LostEarlier,
             _,
             Held::Bitmap | Held::MarksPage | Held::DamageList | Held::LsnMap,
             _,
-        ) => Some(Unasked::Never(
-            "a lost write of an earlier incarnation hits only a kind the engine's code frees",
-        )),
-        (Fault::LostEarlier, _, Held::Relation | Held::LargeStore, _) => Some(Unasked::Never(
-            "a chain start or a free ends an incarnation, and nothing of one incarnation judges \
-             another",
-        )),
-        (
-            _,
-            Class::Damaged,
-            Held::CatalogRoot
-            | Held::CatalogRows
-            | Held::Counters
-            | Held::CommitLog
-            | Held::CommitTimes
-            | Held::Bitmap
-            | Held::MarksPage
-            | Held::DamageList
-            | Held::LsnMap,
-            Running,
-        ) if lost => Some(Unasked::AtTier(AT_THE_OPEN)),
-        (_, Class::Damaged, Held::EngineRelation, Running) if lost => {
-            Some(Unasked::AtTier(AT_THE_OPEN))
+        ) => {
+            Some("a lost write of an earlier incarnation hits only a kind the engine's code frees")
         }
-        (Fault::Recycled, Class::Settled, Held::CommitLog, Opening) => Some(Unasked::Never(
+        (_, Class::Damaged, Held::MarksPage | Held::DamageList | Held::LsnMap, Running) => Some(
+            "the open reads this page into memory and maps a damaged copy of it, and no call \
+             reads it from the device again",
+        ),
+        (Fault::Recycled, Class::Damaged, Held::CommitLog, Running) => Some(
+            "gap: past a recycle the search cannot judge whether the commit log settles a status \
+             page, so it judges no mark of one",
+        ),
+        (_, Class::Damaged, Held::CatalogRoot | Held::CatalogRows, Running) => Some(
+            "gap: a call reads a catalog page from the device only after the pool evicts it, \
+             which no sequence's working set forces",
+        ),
+        (Fault::Recycled, Class::Settled, Held::CommitLog, Opening) => Some(
             "a recycle past the lost write leaves the search no record of the log the open after \
              the loss read",
-        )),
-        (_, Class::Settled, Held::CommitLog, Running) => Some(Unasked::Never(
-            "only the open of the commit log settles a status page",
-        )),
+        ),
+        (_, Class::Settled, Held::CommitLog, Running) => {
+            Some("only the open of the commit log settles a status page")
+        }
         (
             Fault::UnreadableOnce,
             Class::Unread,
             Held::CatalogRoot | Held::CatalogRows | Held::MarksPage | Held::DamageList,
             Running,
-        ) => Some(Unasked::Never(
+        ) => Some(
             "the faulted run reads this page only while it opens, and the read that failed once \
              is not repeated by a consumer",
-        )),
+        ),
         (Fault::UnreadableOnce, Class::Unread, Held::EngineRelation, Running) => {
-            Some(Unasked::Never(
-                "no operation of a sequence reads a relation of an engine module while it runs",
-            ))
+            Some("no operation of a sequence reads a relation of an engine module while it runs")
         }
-        (Fault::UnreadableOnce, Class::Unread, Held::LsnMap, Running) => Some(Unasked::Never(
+        (Fault::UnreadableOnce, Class::Unread, Held::LsnMap, Running) => Some(
             "the faulted run meets an LSN map page that fails once in a recycle's fold, which then \
              takes no checkpoint and fails no operation, or in an open, whose next call reads it \
              again and fails naming no page",
-        )),
-        (Fault::UnreadableOnce, Class::Unread, _, Opening) => Some(Unasked::AtTier(
-            "at the damage tier a read failure that does not last leaves no record the open holds",
-        )),
-        (Fault::UnreadableLasting, Class::Unread, Held::LsnMap, Running) => Some(Unasked::Never(
+        ),
+        (Fault::UnreadableOnce, Class::Unread, h, Opening) if h != Held::Relation => Some(
+            "a read the device fails records nothing, so the consumers' open holds a record of \
+             the page only when the sequence recorded it damaged on purpose, a page of a \
+             relation's heap",
+        ),
+        (Fault::UnreadableLasting, Class::Unread, Held::LsnMap, Running) => Some(
             "the open's recovery reads every LSN map page, so it meets one unreadable for good",
-        )),
+        ),
         (
             Fault::UnreadableLasting,
             Class::Unread,
@@ -361,19 +315,23 @@ fn unasked(fault: Fault, row: Row) -> Option<Unasked> {
             | Held::CommitTimes
             | Held::MarksPage,
             _,
-        ) => Some(Unasked::AtTier(
-            "at the damage tier no case with this page unreadable for good observes marks after \
-             an open that read it",
-        )),
-        (Fault::UnreadableLasting, Class::Unread, Held::EngineRelation, Opening)
-        | (Fault::UnreadableLasting, Class::Unread, Held::Bitmap | Held::DamageList, Running) => {
-            Some(Unasked::AtTier(
-                "at the damage tier no case asks this phase of the page unreadable for good",
-            ))
+        ) => Some(
+            "an open that cannot read this page fails or opens the database without its catalog, \
+             and the consumers read no mapping of it",
+        ),
+        (Fault::UnreadableLasting, Class::Unread, Held::Bitmap | Held::DamageList, Running) => {
+            Some(
+                "every open reads this page, so the consumers' open meets it unreadable and maps \
+                 it while opening",
+            )
         }
         _ => None,
     }
 }
+
+/// The rule of the rows only the tier with a vacuum beside each write asks.
+const SERIAL: &str = "no sequence without a vacuum beside its writes frees a page of the catalog or of an engine \
+     structure";
 
 /// Returns every row of the stated table for the classes of `fault`.
 fn rows_of(fault: Fault) -> impl Iterator<Item = Row> {
@@ -392,7 +350,7 @@ fn rows_due(fault: Fault, s: &Searched) -> Vec<Row> {
         .collect()
 }
 
-/// Fail if the cases of `fault` asked a row [`unasked`] lists as never asked, or with `every_row`,
+/// Fail if the cases of `fault` asked a row [`unasked`] lists, or with `every_row`,
 /// unless they asked every row of the stated table for its classes but those it lists.
 fn assert_rows_asked(fault: Fault, s: &Searched, every_row: bool, text: &str) {
     if every_row {
@@ -404,7 +362,7 @@ fn assert_rows_asked(fault: Fault, s: &Searched, every_row: bool, text: &str) {
         );
     }
     let came: Vec<Row> = rows_of(fault)
-        .filter(|r| matches!(unasked(fault, *r), Some(Unasked::Never(_))))
+        .filter(|r| unasked(fault, *r).is_some())
         .filter(|r| s.rows.contains_key(r))
         .collect();
     assert_eq!(
@@ -625,6 +583,7 @@ fn rerun(k: &Known) {
 }
 
 /// What a search of one fault found.
+#[derive(Default)]
 struct Searched {
     kinds: Vec<Kind>,
     cases: BTreeMap<Kind, usize>,
@@ -649,6 +608,8 @@ struct Searched {
     settled: usize,
     /// The cases whose planned read failures struck again after a restart.
     failed_after_restart: usize,
+    /// The cases a migration of which no open settled.
+    unsettled: usize,
     /// The cases of each kind that left their page blank, and of those the cases a read of the
     /// page through its structure met.
     blank: BTreeMap<Kind, (usize, usize)>,
@@ -679,6 +640,7 @@ impl Searched {
         if outcome.failed_after_restart {
             self.failed_after_restart += 1;
         }
+        self.unsettled += usize::from(outcome.unsettled);
         if outcome.blank {
             let through = [
                 Consumer::Catalog,
@@ -887,20 +849,7 @@ fn steer(fault: Fault, plan: &case::Plan, s: &Searched, most: usize) -> Vec<(Hel
 fn search(fault: Fault, kinds: Vec<Kind>, tier: &Tier, concurrent: bool) -> Searched {
     let mut s = Searched {
         kinds: kinds.clone(),
-        cases: BTreeMap::new(),
-        endings: BTreeMap::new(),
-        reached: BTreeMap::new(),
-        rows: BTreeMap::new(),
-        steered: BTreeMap::new(),
-        steer_tries: BTreeMap::new(),
-        failed_opens: BTreeMap::new(),
-        found: Vec::new(),
-        overlapped: 0,
-        walked: 0,
-        settled: 0,
-        failed_after_restart: 0,
-        blank: BTreeMap::new(),
-        tearable: BTreeMap::new(),
+        ..Searched::default()
     };
     let done = |kind: Kind, s: &Searched| {
         let counted = s.cases.get(&kind).copied().unwrap_or(0);
@@ -1012,7 +961,8 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
     }
     let mut text = format!(
         "{fault:?}: cases {:?}, reached {:?}, walks compared {}, settles compared {}, steered {:?}, \
-         endings {:?}, failed opens {:?}, stated rows asked {} of {}, blank and met {:?}\n",
+         endings {:?}, failed opens {:?}, stated rows asked {} of {}, blank and met {:?}, \
+         migrations no open settled {}\n",
         s.cases,
         s.reached,
         s.walked,
@@ -1022,12 +972,13 @@ fn report(fault: Fault, s: &Searched, tier: &Tier) -> String {
         s.failed_opens,
         s.rows.len(),
         rows_of(fault).count(),
-        s.blank
+        s.blank,
+        s.unsettled
     );
     text += &format!("{fault:?} asked {:?}\n", s.rows);
     for row in rows_of(fault) {
         if let Some(u) = unasked(fault, row) {
-            text += &format!("{fault:?} unasked {row:?}: {}\n", u.reason());
+            text += &format!("{fault:?} unasked {row:?}: {u}\n");
         }
     }
     for ((kind, owner, consumer, what), (n, f)) in &shapes {
@@ -1255,21 +1206,6 @@ fn a_pinned_case_of_each_row_asks_it_and_breaks_no_rule() {
 }
 
 #[test]
-fn a_pinned_known_failure_still_shows() {
-    let pinned = KNOWN
-        .iter()
-        .find(|k| {
-            k.ticket == APPLIES_UNDER_MARK
-                && k.fault == Fault::LostCurrent
-                && k.kind == Kind::Engine
-                && k.consumer == Consumer::Catalog
-                && (k.seed, k.at) == (3, 679)
-        })
-        .expect("the entry of a migration applied under the mark is known");
-    rerun(pinned);
-}
-
-#[test]
 fn a_lost_write_of_an_earlier_incarnation_judges_nothing_of_the_next() {
     eprintln!("{}", shard(Fault::LostEarlier));
     reruns(Fault::LostEarlier);
@@ -1330,6 +1266,7 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
         every_row: every_case(),
     };
     let mut unknown = Vec::new();
+    let mut came_rows = Vec::new();
     let mut overlapped = BTreeMap::new();
     let mut text = String::new();
     for fault in FAULTS.into_iter().filter(|f| of(*f)) {
@@ -1339,6 +1276,12 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
             "concurrent {fault:?}: cases {:?}, {} with a vacuum during a write\n",
             s.cases, s.overlapped
         );
+        text += &format!("concurrent {fault:?} rows asked: {:?}\n", s.rows);
+        let came: Vec<Row> = rows_of(fault)
+            .filter(|r| unasked(fault, *r).is_some_and(|u| u != SERIAL))
+            .filter(|r| s.rows.contains_key(r))
+            .collect();
+        came_rows.extend(came.into_iter().map(|r| (fault, r)));
         for f in &s.found {
             let v = &f.violation;
             text += &format!(
@@ -1360,6 +1303,11 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
         Vec::<(Fault, Kind, Consumer, String, u64, usize)>::new(),
         unknown,
         "{text}"
+    );
+    assert_eq!(
+        Vec::<(Fault, Row)>::new(),
+        came_rows,
+        "rows no case can ask were asked; drop their entries\n{text}"
     );
     text
 }
@@ -1497,6 +1445,7 @@ struct Ran {
     consumed: usize,
     opened: usize,
     fired: usize,
+    unsettled: usize,
 }
 
 /// Run the pairs of a lost write with each of `seconds` the tier asks, over up to four times the
@@ -1550,6 +1499,7 @@ fn pairs(seconds: &[Second]) -> String {
             counts.consumed += usize::from(paired.consumed);
             counts.opened += usize::from(paired.opened);
             counts.fired += usize::from(paired.read_failed);
+            counts.unsettled += usize::from(paired.unsettled);
             let (records, marks) = paired.verdicts.evidence;
             recorded += usize::from(records > 0);
             marked += usize::from(marks > 0);
