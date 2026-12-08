@@ -1,0 +1,51 @@
+# A fix applying arithmetic to its own elements, or to values built from them, is partial: a field
+# beside it does not reduce.
+schema use analysis
+probe normal
+  { a: 1, b: fix n = [1] union (from x in n where x < 10 select x + 1) in n }.a
+----
+Field(Tm(0), "a"): I64
+. Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Set I64 }
+. . Const(Int(1)): I64
+. . Fix([(n0, Tm(0))], Tm(1)): Set I64
+. . . Union(Tm(0), Tm(1)): Set I64
+. . . . Singleton(Tm(0)): Set I64
+. . . . . Const(Int(1)): I64
+. . . . For(x1, Tm(0), Tm(1)): Set I64
+. . . . . Var(n0): Set I64
+. . . . . If(Tm(0), Tm(1), Tm(2)): Set I64
+. . . . . . Prim(Lt, [Tm(0), Tm(1)]): Bool
+. . . . . . . Var(x1): I64
+. . . . . . . Const(Int(10)): I64
+. . . . . . Singleton(Tm(0)): Set I64
+. . . . . . . Prim(Add, [Tm(0), Tm(1)]): I64
+. . . . . . . . Var(x1): I64
+. . . . . . . . Const(Int(1)): I64
+. . . . . . EmptySet: Set I64
+. . . Var(n0): Set I64
+
+probe normal
+  { a: 1, b: fix n = [1] union (from x in n, y in [x + 1] where y < 10 select y) in n }.a
+----
+Field(Tm(0), "a"): I64
+. Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: Set I64 }
+. . Const(Int(1)): I64
+. . Fix([(n0, Tm(0))], Tm(1)): Set I64
+. . . Union(Tm(0), Tm(1)): Set I64
+. . . . Singleton(Tm(0)): Set I64
+. . . . . Const(Int(1)): I64
+. . . . For(x1, Tm(0), Tm(1)): Set I64
+. . . . . Var(n0): Set I64
+. . . . . For(y2, Tm(0), Tm(1)): Set I64
+. . . . . . Singleton(Tm(0)): Set I64
+. . . . . . . Prim(Add, [Tm(0), Tm(1)]): I64
+. . . . . . . . Var(x1): I64
+. . . . . . . . Const(Int(1)): I64
+. . . . . . If(Tm(0), Tm(1), Tm(2)): Set I64
+. . . . . . . Prim(Lt, [Tm(0), Tm(1)]): Bool
+. . . . . . . . Var(y2): I64
+. . . . . . . . Const(Int(10)): I64
+. . . . . . . Singleton(Tm(0)): Set I64
+. . . . . . . . Var(y2): I64
+. . . . . . . EmptySet: Set I64
+. . . Var(n0): Set I64

@@ -1,0 +1,16 @@
+# A field of a record reduces when the other fields are total, and a partial field stays.
+schema use analysis
+probe normal with n: I64
+  { a: 1, b: n }.a
+----
+Const(Int(1)): I64
+
+probe normal with n: I64
+  { a: 1, b: 10 / n }.a
+----
+Field(Tm(0), "a"): I64
+. Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: I64 }
+. . Const(Int(1)): I64
+. . Prim(Div, [Tm(0), Tm(1)]): I64
+. . . Const(Int(10)): I64
+. . . Var(n0): I64

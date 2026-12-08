@@ -29,9 +29,10 @@
 //!   parse or check, D a text of its messages one per line, a position in it counted from the
 //!   body's first line when the body continues the fixture's last module; then the log is
 //!   unchanged and nothing opens. A schema that checks must also normalise, or the step
-//!   differs. The step opens the file at once, creating it, unless it has no `refused` and every step up to the
-//!   next open is a `probe type` or `probe kernel`: then nothing opens, those steps read the
-//!   schema the front end builds of the module files, and the next open creates the file.
+//!   differs. The step opens the file at once, creating it, unless it has no `refused` and every
+//!   step up to the next open is a `probe type`, `probe kernel` or `probe normal`: then nothing
+//!   opens, those steps read the schema the front end builds of the module files, and the next
+//!   open creates the file.
 //! - `log`: the body's migrations appended to the log the next open applies.
 //! - `bundle HEADER [use NAME] [refused VALUE]`: the bundle file of `HEADER` and the body, or
 //!   of `fixtures/NAME.bundle`, registered at the next open; with no HEADER the file
@@ -206,6 +207,8 @@
 //!   order of its first occurrence in the term, each relation and function by its name; then `: `
 //!   and the node's type as a signature writes it, `NonEmpty` in place of `Set` for a nonempty
 //!   set.
+//! - `probe normal [with NAME: TYPE; ...]`: the rows are the normal form of each item of the body
+//!   checked as `probe type` checks it, printed as `probe kernel` prints a term.
 //! - `probe locks NAME`: the rows are the read locks transaction NAME holds, sorted, each `tuple
 //!   REL.CTOR`, `page REL.CTOR`, `heap REL.CTOR` or `scan REL.CTOR` for a lock on a version, a
 //!   page or the whole of the heap of CTOR, or `range REL CLAUSE over CTOR | ...` or `index REL

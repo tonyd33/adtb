@@ -1,0 +1,13 @@
+# A lambda applied to literals reduces.
+schema use analysis
+  fn twice (x: I64) -> I64 = x + x
+  fn const_one (x: I64) -> I64 = 1
+  fn ap (g: I64 -> I64, n: I64) -> I64 = g(n)
+  fn via_twice (y: I64) -> I64 = ap(twice, y)
+  fn curried () -> I64 = ap(fn (a: I64) -> a * 3, 7)
+probe normal
+  curried()
+----
+Prim(Mul, [Tm(0), Tm(1)]): I64
+. Const(Int(7)): I64
+. Const(Int(3)): I64

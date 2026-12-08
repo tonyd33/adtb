@@ -1,0 +1,34 @@
+# Try of a reject is partial: a field beside it does not reduce, as it does beside a try of a
+# total expression.
+schema use analysis
+probe normal
+  insert posts from (from u in users select { author: key u, title: { a: "t", b: try (lower(reject "x")) }.a })
+----
+Insert(posts, Tm(0)): a write
+. For(u0, Tm(0), Tm(1)): Set Post
+. . Rel(users, None): Set User
+. . Singleton(Tm(0)): Set Post
+. . . Ctor { ctor: 0, fields: [("author", Tm(0)), ("id", Tm(1)), ("title", Tm(2))] }: Post
+. . . . Key(Tm(0)): Key users
+. . . . . Var(u0): User
+. . . . Fresh(Sequence, posts): Key posts
+. . . . Field(Tm(0), "a"): Text
+. . . . . Record([("a", Tm(0)), ("b", Tm(1))]): { a: Text, b: Result Text Fault }
+. . . . . . Const(Text("t")): Text
+. . . . . . Try(Tm(0)): Result Text Fault
+. . . . . . . Prim(Lower, [Tm(0)]): Text
+. . . . . . . . Reject(Tm(0)): Text
+. . . . . . . . . Const(Text("x")): Text
+
+probe normal
+  insert posts from (from u in users select { author: key u, title: { a: "t", b: try (lower(u.name)) }.a })
+----
+Insert(posts, Tm(0)): a write
+. For(u0, Tm(0), Tm(1)): Set Post
+. . Rel(users, None): Set User
+. . Singleton(Tm(0)): Set Post
+. . . Ctor { ctor: 0, fields: [("author", Tm(0)), ("id", Tm(1)), ("title", Tm(2))] }: Post
+. . . . Key(Tm(0)): Key users
+. . . . . Var(u0): User
+. . . . Fresh(Sequence, posts): Key posts
+. . . . Const(Text("t")): Text

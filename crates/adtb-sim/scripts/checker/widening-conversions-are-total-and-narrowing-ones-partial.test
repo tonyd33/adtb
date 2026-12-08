@@ -1,0 +1,34 @@
+# Widening conversions are total and narrowing ones partial.
+schema use analysis
+probe normal with x: I32
+  { a: 1, b: i64(x) }.a
+----
+Const(Int(1)): I64
+
+probe normal with x: I64
+  { a: 1, b: i32(x) }.a
+----
+Field(Tm(0), "a"): I64
+. Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: I32 }
+. . Const(Int(1)): I64
+. . Prim(Convert { checked: false }, [Tm(0)]): I32
+. . . Var(x0): I64
+
+probe normal with x: I32
+  { a: 1, b: f64(x) }.a
+----
+Const(Int(1)): I64
+
+probe normal with x: F64
+  { a: 1, b: f32(x) }.a
+----
+Field(Tm(0), "a"): I64
+. Record([("a", Tm(0)), ("b", Tm(1))]): { a: I64, b: F32 }
+. . Const(Int(1)): I64
+. . Prim(Convert { checked: false }, [Tm(0)]): F32
+. . . Var(x0): F64
+
+probe normal with x: I64
+  { a: 1, b: checked_i32(x) }.a
+----
+Const(Int(1)): I64

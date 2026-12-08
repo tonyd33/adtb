@@ -1,0 +1,36 @@
+# A computed field and an index field through a schema function are computed from the row, and an
+# equality on the indexed expression probes its index.
+schema use analysis
+  fn twice (x: F64) -> F64 = x + x
+  type Disc = { id: Key discs, r: F64 }
+  relation discs : Disc
+    key id generate sequence
+    computed d: F64 = twice(self.r)
+    index (twice(r))
+run
+  insert discs { r: 1.5 }
+  insert discs { r: 4.0 }
+
+query rowsort
+  from x in discs select x.d
+----
+3.0
+8.0
+
+query
+  from x in discs where twice(x.r) == 8.0 select x.r
+----
+4.0
+
+probe plan
+  explain from x in discs where twice(x.r) == 8.0 select x.r
+----
+Set total
+  reads discs.Disc, discs (#0.0)
+  Pipeline
+    One row
+    Probe discs (#0.0)
+      Disc ->
+        Chain
+          Filter
+          Emit

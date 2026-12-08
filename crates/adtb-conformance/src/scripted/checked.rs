@@ -1,4 +1,5 @@
-//! The `probe type` and `probe kernel` steps: text checked against the open database's schema.
+//! The `probe type`, `probe kernel` and `probe normal` steps: text checked against the open
+//! database's schema.
 
 use std::collections::BTreeMap;
 
@@ -18,21 +19,28 @@ use adtb_sim::SimRuntime;
 use super::Step;
 use super::session::{Differs, text};
 
-/// What a `probe type` or `probe kernel` step prints.
+/// What a `probe type`, `probe kernel` or `probe normal` step prints.
 #[derive(Clone, Debug)]
 pub(super) enum Checked {
-    /// The type of each item of the body, ad hoc text, each parameter by name and written type.
-    Type(Vec<(String, String)>),
-    /// The term of each item of the body, as [`Checked::Type`] checks it.
-    Kernel(Vec<(String, String)>),
+    /// Each item of the body, ad hoc text, as the form prints it, each parameter by name and
+    /// written type.
+    Adhoc(Form, Vec<(String, String)>),
     /// The term of the function of this name.
     Function(String),
     /// The path and term of each index field of the relation of this name.
     Index(String),
 }
 
-/// Returns the probe `rest` states after `type` when not `kernel`, or after `kernel`.
-pub(super) fn probed(kernel: bool, rest: &str) -> Option<Checked> {
+/// What is printed of an item of ad hoc text.
+#[derive(Clone, Debug)]
+pub(super) enum Form {
+    Type,
+    Kernel,
+    Normal,
+}
+
+/// Returns the probe `rest` states after `word`, `type`, `kernel` or `normal`.
+pub(super) fn probed(word: &str, rest: &str) -> Option<Checked> {
     let params = |rest: &str| -> Option<Vec<(String, String)>> {
         if rest.is_empty() {
             return Some(Vec::new());
@@ -44,11 +52,12 @@ pub(super) fn probed(kernel: bool, rest: &str) -> Option<Checked> {
         pairs.collect()
     };
     let named = |name: &str| (!name.is_empty() && !name.contains(' ')).then(|| name.to_owned());
-    Some(match (kernel, rest.split_once(' ')) {
-        (false, _) => Checked::Type(params(rest)?),
-        (true, Some(("fn", name))) => Checked::Function(named(name)?),
-        (true, Some(("index", name))) => Checked::Index(named(name)?),
-        (true, _) => Checked::Kernel(params(rest)?),
+    Some(match (word, rest.split_once(' ')) {
+        ("kernel", Some(("fn", name))) => Checked::Function(named(name)?),
+        ("kernel", Some(("index", name))) => Checked::Index(named(name)?),
+        ("kernel", _) => Checked::Adhoc(Form::Kernel, params(rest)?),
+        ("normal", _) => Checked::Adhoc(Form::Normal, params(rest)?),
+        _ => Checked::Adhoc(Form::Type, params(rest)?),
     })
 }
 
@@ -77,8 +86,7 @@ pub(super) fn sound(c: &Compiled) -> Result<(), String> {
 pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), Differs> {
     let at = |e: String| Differs::at(step, e);
     let got = match probe {
-        Checked::Type(params) => adhoc(c, &step.body, params, false).map_err(at)?,
-        Checked::Kernel(params) => adhoc(c, &step.body, params, true).map_err(at)?,
+        Checked::Adhoc(form, params) => adhoc(c, &step.body, params, form).map_err(at)?,
         Checked::Function(name) => function(c, name).map_err(at)?,
         Checked::Index(name) => index(c, name).map_err(at)?,
     };
@@ -88,14 +96,14 @@ pub(super) fn compare(c: &Compiled, step: &Step, probe: &Checked) -> Result<(), 
     Err(at("the probe differs".into()).rows(&step.rows, &got))
 }
 
-/// Returns the type or the term of each item of ad hoc `body`, or one row `Invalid { detail: D
-/// }` when it does not parse or check, D its diagnostics one per line, or an error when it
-/// checks and does not normalise.
+/// Returns the type, the term or the normal form of each item of ad hoc `body`, or one row
+/// `Invalid { detail: D }` when it does not parse or check, D its diagnostics one per line, or an
+/// error when it checks and does not normalise.
 fn adhoc(
     c: &Compiled,
     body: &str,
     params: &[(String, String)],
-    kernel: bool,
+    form: &Form,
 ) -> Result<Vec<String>, String> {
     let s = c.committed();
     let checker = Checker::of_adhoc(s, Visible::all(s));
@@ -121,15 +129,18 @@ fn adhoc(
             )]);
         }
     };
-    norm::adhoc(c, &a).map_err(|e| format!("the text does not normalise: {e:?}"))?;
-    let terms = a.terms();
+    let n = norm::adhoc(c, &a).map_err(|e| format!("the text does not normalise: {e:?}"))?;
+    let (terms, items) = match form {
+        Form::Normal => (n.terms(), n.items()),
+        Form::Type | Form::Kernel => (a.terms(), a.items()),
+    };
     let s = a.schema(s);
     let mut out = Vec::new();
-    for &item in a.items() {
-        if kernel {
-            printed(s, terms, item, &mut out);
-        } else {
+    for &item in items {
+        if let Form::Type = form {
             out.push(s.show_ty(terms.ty(item)));
+        } else {
+            printed(s, terms, item, &mut out);
         }
     }
     Ok(out)

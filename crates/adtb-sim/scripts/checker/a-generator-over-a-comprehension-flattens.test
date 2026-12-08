@@ -1,0 +1,10 @@
+# A generator over a comprehension flattens.
+schema use analysis
+probe normal
+  from x in (from o in orders select o.total) select x
+----
+For(o0, Tm(0), Tm(1)): Set I64
+. Rel(orders, None): Set Order
+. Singleton(Tm(0)): Set I64
+. . Field(Tm(0), "total"): I64
+. . . Var(o0): Order

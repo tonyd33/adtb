@@ -558,7 +558,8 @@ impl Script {
         }
     }
 
-    /// Returns whether every step up to the next open is a `probe type` or `probe kernel`.
+    /// Returns whether every step up to the next open is a `probe type`, `probe kernel` or `probe
+    /// normal`.
     fn checked_only(&self) -> bool {
         self.steps[self.next..]
             .iter()
@@ -566,8 +567,8 @@ impl Script {
             .all(|s| matches!(s.head, Head::ProbeChecked(_)))
     }
 
-    /// Run each `probe type` and `probe kernel` step up to the next open against schema `c`,
-    /// opening no database.
+    /// Run each `probe type`, `probe kernel` and `probe normal` step up to the next open against
+    /// schema `c`, opening no database.
     fn checked(&mut self, c: &Compiled) {
         while let Some(step) = self.steps.get(self.next).cloned() {
             let Head::ProbeChecked(probe) = &step.head else {

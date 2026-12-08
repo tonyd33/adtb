@@ -1,0 +1,12 @@
+# A total argument to a function passed as an argument is substituted into its body.
+schema use analysis
+  fn twice (x: I64) -> I64 = x + x
+  fn const_one (x: I64) -> I64 = 1
+  fn ap (g: I64 -> I64, n: I64) -> I64 = g(n)
+  fn via_twice (y: I64) -> I64 = ap(twice, y)
+probe normal with y: I64
+  via_twice(y)
+----
+Prim(Add, [Tm(0), Tm(1)]): I64
+. Var(y0): I64
+. Var(y0): I64

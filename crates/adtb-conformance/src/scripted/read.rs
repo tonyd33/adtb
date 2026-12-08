@@ -504,7 +504,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
             Head::Bundle { fixture: None, .. }
                 | Head::Register { fixture: None, .. }
                 | Head::Schema { fixture: None, .. }
-                | Head::ProbeChecked(Checked::Type(_) | Checked::Kernel(_))
+                | Head::ProbeChecked(Checked::Adhoc(..))
         );
         let free = matches!(
             head,

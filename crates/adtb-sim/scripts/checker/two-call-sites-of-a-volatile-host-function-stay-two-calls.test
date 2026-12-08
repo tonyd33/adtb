@@ -1,0 +1,72 @@
+# Two call sites of a volatile host function with the same text stay two calls.
+schema use analysis
+  fn stamp (t: Text) -> Text = host "stamp" version "1"
+  fn stamped (t: Text) -> Text = stamp(t)
+  fn twice (t: Text) -> Bool = stamped(t) == stamped(t)
+probe normal
+  from u in users select stamp(u.name) == stamp(u.name)
+----
+For(u0, Tm(0), Tm(1)): Set Bool
+. Rel(users, None): Set User
+. Singleton(Tm(0)): Set Bool
+. . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+
+probe normal
+  from u in users select stamped(u.name) == stamped(u.name)
+----
+For(u0, Tm(0), Tm(1)): Set Bool
+. Rel(users, None): Set User
+. Singleton(Tm(0)): Set Bool
+. . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+
+probe normal
+  from u in users select twice(u.name)
+----
+For(u0, Tm(0), Tm(1)): Set Bool
+. Rel(users, None): Set User
+. Singleton(Tm(0)): Set Bool
+. . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . row 6
+
+probe normal
+  stamp("x") == stamp("x")
+----
+Prim(Eq, [Tm(0), Tm(1)]): Bool
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text
+
+probe normal
+  stamped("x") == stamped("x")
+----
+Prim(Eq, [Tm(0), Tm(1)]): Bool
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text
+
+probe normal
+  twice("x")
+----
+Prim(Eq, [Tm(0), Tm(1)]): Bool
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text
+. Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . Const(Text("x")): Text

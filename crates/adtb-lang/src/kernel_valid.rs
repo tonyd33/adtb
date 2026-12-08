@@ -163,8 +163,9 @@ fn rebound(terms: &Terms, roots: &[(Tm, Vec<Var>)]) -> Option<(Var, Tm)> {
 }
 
 /// Check that every term reachable from `roots` is in normal form: no `Lam` but the new-value
-/// function of a `Replace`, no `App`, no `Call` but of a Wasm or host function, no `Only`, and no
-/// variable bound by two terms.
+/// function of a `Replace`, no `App`, no `Call` but of a Wasm or host function, no `Only`, no
+/// term of a type mentioning a function but that new-value function, and no variable bound by two
+/// terms.
 #[deny(
     clippy::wildcard_enum_match_arm,
     clippy::match_wildcard_for_single_variants
@@ -242,6 +243,8 @@ pub fn validate_normal(
             | Kind::Block(..)
             | Kind::Transact(..) => None,
         };
+        let refused = refused.or((terms.ty(t).mentions_fn() && !replacing.contains(&t))
+            .then_some("a term of function type remains"));
         if let Some(reason) = refused {
             return Err(Invalid {
                 at: t,

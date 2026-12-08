@@ -1,0 +1,14 @@
+# A partial argument is bound once before the body.
+schema use analysis
+  fn twice (x: I64) -> I64 = x + x
+  fn const_one (x: I64) -> I64 = 1
+  fn ap (g: I64 -> I64, n: I64) -> I64 = g(n)
+  fn via_twice (y: I64) -> I64 = ap(twice, y)
+probe normal with y: I64
+  const_one(10 / y)
+----
+Let(x0, Tm(0), Tm(1)): I64
+. Prim(Div, [Tm(0), Tm(1)]): I64
+. . Const(Int(10)): I64
+. . Var(y1): I64
+. Const(Int(1)): I64

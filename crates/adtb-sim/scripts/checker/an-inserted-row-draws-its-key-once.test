@@ -1,0 +1,27 @@
+# An inserted row draws its key once, however often it is read, and each nested insert draws its own.
+schema use analysis
+run
+  transact
+    let u = insert users { name: "eve" }
+    insert follows { src: key u, dst: key u }
+    return key u
+
+query
+  from f in follows select { same: f.src == f.dst, name: f.src.name }
+----
+{ name: "eve", same: True }
+
+run
+  insert follows { src: key (insert users { name: "nest" }), dst: key (insert users { name: "other" }) }
+
+query rowsort
+  from f in follows where f.src != f.dst select { s: f.src.name, d: f.dst.name }
+----
+{ d: "other", s: "nest" }
+
+query rowsort
+  from u in users select u.name
+----
+"eve"
+"nest"
+"other"

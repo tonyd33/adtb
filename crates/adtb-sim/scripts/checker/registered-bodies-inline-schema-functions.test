@@ -1,0 +1,23 @@
+# A registered query and a registered transaction inline the schema functions they call.
+schema use analysis
+  fn twice (x: I64) -> I64 = x + x
+  fn ap (g: I64 -> I64, n: I64) -> I64 = g(n)
+  fn via_twice (y: I64) -> I64 = ap(twice, y)
+loose q
+  import auth
+  query q (y: I64) -> I64 = via_twice(y)
+  txn t (y: I64) -> I64 =
+    transact
+      delete o in orders where key o == key o
+      return via_twice(y)
+reopen
+
+call q 1
+  5
+----
+10
+
+call q 2 committed
+  6
+----
+12

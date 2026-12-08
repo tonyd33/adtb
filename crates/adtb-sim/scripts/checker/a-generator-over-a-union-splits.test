@@ -1,0 +1,14 @@
+# A generator over a union splits.
+schema use analysis
+probe normal
+  from x in [1, 2] select x + 1
+----
+Union(Tm(0), Tm(1)): Set I64
+. Singleton(Tm(0)): Set I64
+. . Prim(Add, [Tm(0), Tm(1)]): I64
+. . . Const(Int(1)): I64
+. . . Const(Int(1)): I64
+. Singleton(Tm(0)): Set I64
+. . Prim(Add, [Tm(0), Tm(1)]): I64
+. . . Const(Int(2)): I64
+. . . Const(Int(1)): I64

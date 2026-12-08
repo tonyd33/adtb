@@ -1,0 +1,17 @@
+# One call site of a volatile host function bound by let stays one call.
+schema use analysis
+  fn stamp (t: Text) -> Text = host "stamp" version "1"
+probe normal
+  from u in users, s in [stamp(u.name)] select s == s
+----
+For(u0, Tm(0), Tm(1)): Set Bool
+. Rel(users, None): Set User
+. For(s1, Tm(0), Tm(1)): Set Bool
+. . Singleton(Tm(0)): Set Text
+. . . Call { func: stamp, type_args: [], args: [Tm(0)] }: Text
+. . . . Field(Tm(0), "name"): Text
+. . . . . Var(u0): User
+. . Singleton(Tm(0)): Set Bool
+. . . Prim(Eq, [Tm(0), Tm(1)]): Bool
+. . . . Var(s1): Text
+. . . . Var(s1): Text

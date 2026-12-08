@@ -1,0 +1,16 @@
+# A function chosen by a condition is applied in each branch.
+schema use analysis
+  fn twice (x: I64) -> I64 = x + x
+  fn const_one (x: I64) -> I64 = 1
+  fn ap (g: I64 -> I64, n: I64) -> I64 = g(n)
+  fn via_twice (y: I64) -> I64 = ap(twice, y)
+  fn chosen (b: Bool, n: I64) -> I64 = ap(if b then fn (x: I64) -> x else fn (x: I64) -> x + 1, n)
+probe normal with b: Bool; n: I64
+  chosen(b, n)
+----
+If(Tm(0), Tm(1), Tm(2)): I64
+. Var(b0): Bool
+. Var(n1): I64
+. Prim(Add, [Tm(0), Tm(1)]): I64
+. . Var(n1): I64
+. . Const(Int(1)): I64

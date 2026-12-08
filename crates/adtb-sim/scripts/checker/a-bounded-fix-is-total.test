@@ -1,0 +1,43 @@
+# A bounded fix is total: a field beside it reduces.
+schema use analysis
+probe normal with me: Key users
+  { a: 1, b: fix reach = (from f in follows where f.src == me select f.dst)
+             union (from r in reach, f in follows where f.src == r select f.dst)
+      in reach }.a
+----
+Const(Int(1)): I64
+
+probe normal
+  { a: 1, b: fix p = (from f in follows select { a: f.src, b: f.dst })
+             union (from x in p, f in follows where x.b == f.src select { a: x.a, b: f.dst })
+      in p }.a
+----
+Const(Int(1)): I64
+
+probe normal with me: Key users
+  { a: 1, b: fix a = (from u in users select key u)
+             union (from x in a where { k: x } != { k: me } select x)
+      in a }.a
+----
+Const(Int(1)): I64
+
+probe normal with me: Key users
+  { a: 1, b: fix reach = (from f in follows where f.src == me select f.dst)
+             union (from r in reach, s in r.<sessions.owner, f in follows where f.src == r select f.dst)
+      in reach }.a
+----
+Const(Int(1)): I64
+
+probe normal
+  { a: 1, b: fix a = (from u in users select key u)
+             union (from x in a, y in [{ k: x }] select y.k)
+      in a }.a
+----
+Const(Int(1)): I64
+
+probe normal
+  { a: 1, b: fix p = (from f in follows select f.dst)
+             union (from x in p, f in follows where f.src == x and checked_add(value(x), 1) != None select f.dst)
+      in p }.a
+----
+Const(Int(1)): I64

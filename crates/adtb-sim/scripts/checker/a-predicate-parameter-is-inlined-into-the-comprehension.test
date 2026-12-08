@@ -1,0 +1,17 @@
+# A predicate parameter is inlined into the comprehension.
+schema use analysis
+  fn having (p: Order -> Bool) -> Set (Key orders) = from o in orders where p(o) select key o
+probe normal
+  having(fn (o: Order) -> o.qty > 10)
+----
+For(o0, Tm(0), Tm(1)): Set (Key orders)
+. Rel(orders, None): Set Order
+. If(Tm(0), Tm(1), Tm(2)): Set (Key orders)
+. . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . Field(Tm(0), "qty"): I64
+. . . . Var(o0): Order
+. . . Const(Int(10)): I64
+. . Singleton(Tm(0)): Set (Key orders)
+. . . Key(Tm(0)): Key orders
+. . . . Var(o0): Order
+. . EmptySet: Set (Key orders)

@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::ast::{BundleItem, ExampleItem};
-use crate::check::{Checker, Compiled, check_adhoc, check_query, check_schema, check_txn};
-use crate::kernel::{Agg, Const, Prim, Var};
-use crate::norm::{NormalAdhoc, NormalProgram, NormalQuery};
-use crate::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
+use crate::check::{Checker, check_adhoc, check_schema};
+use crate::kernel::{Agg, Var};
+use crate::norm::{self, NormalAdhoc};
+use crate::parse::{Options, parse_adhoc, parse_schema, parse_type};
 use crate::resolve::Visible;
 use crate::schema::{Committed, build};
 use crate::types::{RelId, Ty};
@@ -48,29 +47,6 @@ fn schema(extra: &str) -> Committed {
             ds.into_iter().map(|d| d.diag.message).collect::<Vec<_>>()
         ),
     }
-}
-
-fn program(extra: &str) -> Result<Compiled, Vec<String>> {
-    match check_schema(schema(extra)) {
-        Ok(c) => Ok(c),
-        Err(ds) => Err(ds.into_iter().map(|d| d.diag.message).collect()),
-    }
-}
-
-fn normal(extra: &str) -> (Committed, NormalProgram) {
-    let c = program(extra).unwrap_or_else(|e| panic!("{extra}\nrefused: {e:?}"));
-    let n = norm::program(&c).expect("normalises");
-    (c.committed().clone(), n)
-}
-
-/// The normal form of function `name`.
-fn body(s: &Schema, n: &NormalProgram, name: &str) -> Tm {
-    let i = s
-        .functions
-        .iter()
-        .position(|f| f.name == name)
-        .expect("a function of that name");
-    n.functions()[i].as_ref().expect("first-order").1
 }
 
 pub(super) fn adhoc(
@@ -143,56 +119,6 @@ pub(crate) fn reachable(terms: &Terms, root: Tm) -> Vec<Tm> {
     out
 }
 
-/// Assert the postconditions of a normal form: no λ but a `Replace`'s row function, no application, no call of a schema function, and a `let` only over a bound expression that is partial or draws a fresh value.
-fn assert_normal(s: &Schema, terms: &Terms, root: Tm) {
-    let mut tot = Totality::new(s, RootKind::Query);
-    let all = reachable(terms, root);
-    let row_functions: HashSet<Tm> = all
-        .iter()
-        .filter_map(|t| match terms.kind(*t) {
-            Kind::Replace(_, _, f) => Some(*f),
-            _ => None,
-        })
-        .collect();
-    for t in all {
-        if row_functions.contains(&t) {
-            continue;
-        }
-        match terms.kind(t) {
-            Kind::Lam(..) => panic!("a λ remains: {:?}", terms.node(t)),
-            Kind::App(..) => panic!("an application remains: {:?}", terms.node(t)),
-            Kind::Call { .. } => panic!("a call remains: {:?}", terms.node(t)),
-            Kind::Let(_, b, _) => assert!(
-                !tot.total(terms, *b) || fresh_draws(terms, *b) > 0,
-                "a `let` of a total expression that draws nothing remains: {:?}",
-                terms.node(*b)
-            ),
-            _ => {}
-        }
-        assert!(
-            !terms.ty(t).mentions_fn() || row_functions.contains(&t),
-            "a term of function type remains: {:?}",
-            terms.node(t)
-        );
-    }
-}
-
-fn mentions_param(t: &Ty) -> bool {
-    match t {
-        Ty::Param(_) => true,
-        Ty::Base(_) | Ty::Key { .. } | Ty::Unit | Ty::Change => false,
-        Ty::Data { args, .. } => args.iter().any(mentions_param),
-        Ty::Set(t) | Ty::NonEmpty(t) | Ty::Tag(t) => mentions_param(t),
-        Ty::Group(k, t) | Ty::Fn(k, t) => mentions_param(k) || mentions_param(t),
-        Ty::Record(fs) => fs.iter().any(|(_, t)| mentions_param(t)),
-        Ty::Sum { ctors, .. } => ctors
-            .iter()
-            .any(|(_, fs)| fs.iter().any(|(_, t)| mentions_param(t))),
-    }
-}
-
-// Normalisation
-
 const HIGHER_ORDER: &str = "
 fn twice (x: I64) -> I64 = x + x
 fn const_one (x: I64) -> I64 = 1
@@ -209,547 +135,61 @@ constraint big_orders = from k in big() where k == k select k
 ";
 
 #[test]
-fn normal_forms_have_no_lambda_application_or_schema_call() {
-    let (s, n) = normal(HIGHER_ORDER);
-    for f in [
-        "twice",
-        "const_one",
-        "big",
-        "via_twice",
-        "partial_arg",
-        "curried",
-        "chosen",
-        "generic_use",
-    ] {
-        assert_normal(&s, n.terms(), body(&s, &n, f));
-    }
-    for (_, c) in n.constraints() {
-        assert_normal(&s, n.terms(), c);
-    }
-}
-
-#[test]
-fn functions_taking_functions_have_no_standalone_normal_form() {
-    let (s, n) = normal(HIGHER_ORDER);
-    for f in ["ap", "having"] {
-        let i = s.functions.iter().position(|d| d.name == f).unwrap();
-        assert!(n.functions()[i].is_none(), "`{f}` takes a function");
-    }
-}
-
-#[test]
-fn a_total_argument_is_substituted_and_shared() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "via_twice");
-    let Kind::Prim(Prim::Add, xs) = n.terms().kind(t) else {
-        panic!("expected `y + y`, found {:?}", n.terms().node(t));
-    };
-    assert_eq!(xs[0], xs[1], "the argument is one shared term");
-    assert!(matches!(n.terms().kind(xs[0]), Kind::Var(_)));
-}
-
-#[test]
-fn a_partial_argument_is_bound_once_before_the_body() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "partial_arg");
-    let Kind::Let(_, bound, rest) = n.terms().kind(t) else {
-        panic!("expected a `let`, found {:?}", n.terms().node(t));
-    };
-    assert!(matches!(n.terms().kind(*bound), Kind::Prim(Prim::Div, _)));
-    assert!(matches!(n.terms().kind(*rest), Kind::Const(Const::Int(1))));
-}
-
-#[test]
-fn a_lambda_applied_to_literals_reduces() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "curried");
-    let Kind::Prim(Prim::Mul, xs) = n.terms().kind(t) else {
-        panic!("expected `7 * 3`, found {:?}", n.terms().node(t));
-    };
-    assert!(matches!(n.terms().kind(xs[0]), Kind::Const(Const::Int(7))));
-    assert!(matches!(n.terms().kind(xs[1]), Kind::Const(Const::Int(3))));
-}
-
-#[test]
-fn a_function_chosen_by_a_condition_is_applied_in_each_branch() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "chosen");
-    let Kind::If(_, a, b) = n.terms().kind(t) else {
-        panic!("expected an `if`, found {:?}", n.terms().node(t));
-    };
-    assert!(matches!(n.terms().kind(*a), Kind::Var(_)));
-    assert!(matches!(n.terms().kind(*b), Kind::Prim(Prim::Add, _)));
-}
-
-#[test]
-fn a_generic_call_is_inlined_at_its_type_arguments() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "generic_use");
-    for u in reachable(n.terms(), t) {
-        assert!(
-            !mentions_param(n.terms().ty(u)),
-            "a type parameter remains: {:?}",
-            n.terms().node(u)
-        );
-    }
-}
-
-#[test]
-fn a_predicate_parameter_is_inlined_into_the_comprehension() {
-    let (s, n) = normal(HIGHER_ORDER);
-    let t = body(&s, &n, "big");
-    let Kind::For(_, src, inner) = n.terms().kind(t) else {
-        panic!("expected a comprehension, found {:?}", n.terms().node(t));
-    };
-    assert!(matches!(n.terms().kind(*src), Kind::Rel(..)));
-    let Kind::If(c, _, _) = n.terms().kind(*inner) else {
-        panic!("expected a `where`, found {:?}", n.terms().node(*inner));
-    };
-    assert!(matches!(n.terms().kind(*c), Kind::Prim(Prim::Gt, _)));
-}
-
-#[test]
-fn a_generator_over_a_comprehension_flattens() {
-    let (_, n) = adhoc_normal(
-        "",
-        &[],
-        "from x in (from o in orders select o.total) select x",
-    );
-    let t = n.items()[0];
-    let Kind::For(_, src, inner) = n.terms().kind(t) else {
-        panic!("expected a comprehension, found {:?}", n.terms().node(t));
-    };
-    assert!(matches!(n.terms().kind(*src), Kind::Rel(..)));
-    let Kind::Singleton(e) = n.terms().kind(*inner) else {
-        panic!("expected `{{o.total}}`, found {:?}", n.terms().node(*inner));
-    };
-    assert!(matches!(n.terms().kind(*e), Kind::Field(_, f) if f == "total"));
-}
-
-#[test]
-fn a_generator_over_a_union_splits() {
-    let (_, n) = adhoc_normal("", &[], "from x in [1, 2] select x + 1");
-    let mut sums = 0;
-    for t in reachable(n.terms(), n.items()[0]) {
-        match n.terms().kind(t) {
-            Kind::For(..) => panic!("a generator remains: {:?}", n.terms().node(t)),
-            Kind::Singleton(e) => {
-                assert!(matches!(n.terms().kind(*e), Kind::Prim(Prim::Add, _)));
-                sums += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!(2, sums);
-}
-
-#[test]
-fn a_field_of_a_record_reduces_when_the_other_fields_are_total() {
-    let (_, n) = adhoc_normal("", &[("n", "I64")], "{ a: 1, b: n }.a");
-    assert!(matches!(
-        n.terms().kind(n.items()[0]),
-        Kind::Const(Const::Int(1))
-    ));
-    let (_, n) = adhoc_normal("", &[("n", "I64")], "{ a: 1, b: 10 / n }.a");
-    assert!(
-        matches!(n.terms().kind(n.items()[0]), Kind::Field(..)),
-        "a partial field is still evaluated: {:?}",
-        n.terms().node(n.items()[0])
-    );
-}
-
-#[test]
-fn a_case_of_a_constructor_selects_its_arm() {
-    let (_, n) = adhoc_normal(
-        "fn wrap (n: I64) -> Option I64 = Some { value: n }",
-        &[],
-        "match wrap(1) | None -> 0 | Some s -> s.value",
-    );
-    assert!(
-        matches!(n.terms().kind(n.items()[0]), Kind::Const(Const::Int(1))),
-        "{:?}",
-        n.terms().node(n.items()[0])
-    );
-}
-
-#[test]
-fn ad_hoc_text_inlines_schema_functions() {
-    let (s, n) = adhoc_normal(HIGHER_ORDER, &[("y", "I64")], "via_twice(y)");
-    assert_normal(&s, n.terms(), n.items()[0]);
-    assert!(matches!(
-        n.terms().kind(n.items()[0]),
-        Kind::Prim(Prim::Add, _)
-    ));
-}
-
-#[test]
-fn a_registered_query_inlines_schema_functions() {
-    let s = schema(HIGHER_ORDER);
-    let items = parse_example("query q (y: I64) -> I64 = via_twice(y)", Options::default())
-        .ok()
-        .expect("parses");
-    let Some(ExampleItem::BundleItem(BundleItem::Query(q))) = items.into_iter().next() else {
-        panic!("a query");
-    };
-    let module = s.module_named("auth").unwrap();
-    let p = check_schema(&s).unwrap();
-    let checked = check_query(&p, module, &q).expect("checks");
-    let n = norm::query(&p, &checked).expect("normalises");
-    assert_eq!(1, n.params().len());
-    assert_normal(&s, n.terms(), n.body());
-    let Kind::Prim(Prim::Add, xs) = n.terms().kind(n.body()) else {
-        panic!("expected `y + y`");
-    };
-    assert!(matches!(n.terms().kind(xs[0]), Kind::Var(v) if *v == n.params()[0]));
-}
-
-#[test]
-fn normalisation_preserves_types() {
-    let (s, n) = normal(HIGHER_ORDER);
-    for (f, def) in s.functions.iter().enumerate() {
-        if let Some((_, b)) = &n.functions()[f] {
-            let ty = n.terms().ty(*b);
-            assert!(
-                crate::check::subtype(&s, ty, &def.result),
-                "`{}` normalises to {}, declared {}",
-                def.name,
-                s.show_ty(ty),
-                s.show_ty(&def.result)
-            );
-        }
-    }
-}
-
-// Stratification
-
-// Boundedness and totality
-
-#[test]
-fn a_reachability_fix_is_bounded_and_total() {
-    assert!(is_total(
-        &[("me", "Key users")],
-        "fix reach = (from f in follows where f.src == me select f.dst)
-                  union (from r in reach, f in follows where f.src == r select f.dst)
-         in reach",
-    ));
-}
-
-#[test]
-fn a_fix_building_pairs_from_fields_is_bounded() {
-    assert!(is_total(
-        &[],
-        "fix p = (from f in follows select { a: f.src, b: f.dst })
-              union (from x in p, f in follows where x.b == f.src select { a: x.a, b: f.dst })
-         in p",
-    ));
-}
-
-#[test]
-fn a_fix_applying_arithmetic_to_its_own_elements_is_unbounded_and_partial() {
-    assert!(!is_total(
-        &[],
-        "fix n = [1] union (from x in n where x < 10 select x + 1) in n",
-    ));
-}
-
-#[test]
-fn a_fix_comparing_a_record_of_its_elements_is_bounded() {
-    assert!(is_total(
-        &[("me", "Key users")],
-        "fix a = (from u in users select key u)
-              union (from x in a where { k: x } != { k: me } select x)
-         in a",
-    ));
-}
-
-#[test]
-fn a_fix_using_arithmetic_only_in_a_condition_is_bounded() {
-    assert!(fix_bounded(
-        &[],
-        "fix p = (from f in follows select f.dst)
-              union (from x in p, f in follows where f.src == x and value(x) + 1 > 0 select f.dst)
-         in p",
-    ));
-    assert!(!is_total(
-        &[],
-        "fix p = (from f in follows select f.dst)
-              union (from x in p, f in follows where f.src == x and value(x) + 1 > 0 select f.dst)
-         in p",
-    ));
-}
-
-#[test]
-fn a_fix_comparing_through_a_backlink_is_bounded() {
-    assert!(is_total(
-        &[("me", "Key users")],
-        "fix reach = (from f in follows where f.src == me select f.dst)
-                  union (from r in reach, s in r.<sessions.owner, f in follows where f.src == r select f.dst)
-         in reach",
-    ));
-}
-
-#[test]
-fn a_fix_selecting_a_value_built_by_a_partial_let_is_unbounded() {
-    assert!(!is_total(
-        &[],
-        "fix n = [1] union (from x in n, y in [x + 1] where y < 10 select y) in n",
-    ));
-}
-
-#[test]
-fn boundedness_is_judged_on_the_normal_form() {
-    assert!(is_total(
-        &[],
-        "fix a = (from u in users select key u)
-              union (from x in a, y in [{ k: x }] select y.k)
-         in a",
-    ));
-}
-
-#[test]
-fn try_of_a_reject_is_partial() {
-    let (s, n) = adhoc_normal(
-        "",
-        &[],
-        "insert posts from (from u in users select { author: key u, title: print(try (lower(reject \"x\"))) })",
-    );
-    let tries: Vec<Tm> = reachable(n.terms(), n.items()[0])
-        .into_iter()
-        .filter(|t| matches!(n.terms().kind(*t), Kind::Try(_)))
+fn a_let_in_a_normal_form_binds_only_a_value_it_may_not_copy() {
+    let c = check_schema(schema(HIGHER_ORDER)).expect("the schema checks");
+    let n = norm::program(&c).expect("normalises");
+    let mut bodies: Vec<(&Schema, &Terms, Tm)> = n
+        .functions()
+        .iter()
+        .flatten()
+        .map(|(_, t)| (c.schema(), n.terms(), *t))
         .collect();
-    assert_eq!(1, tries.len());
-    assert!(!Totality::new(&s, RootKind::Query).total(n.terms(), tries[0]));
+    bodies.extend(n.constraints().map(|(_, t)| (c.schema(), n.terms(), t)));
+    let texts = [
+        r#"transact
+             let u = insert users { name: "eve" }
+             insert follows { src: key u, dst: key u }
+             return key u"#,
+        r#"insert follows { src: key (insert users { name: "nest" }), dst: key (insert users { name: "other" }) }"#,
+    ];
+    let adhoc: Vec<_> = texts
+        .iter()
+        .map(|text| adhoc_normal("", &[], text))
+        .collect();
+    bodies.extend(adhoc.iter().map(|(s, a)| (&**s, a.terms(), a.items()[0])));
+    let mut lets = 0;
+    for (s, terms, root) in bodies {
+        let mut tot = Totality::new(s, RootKind::Query);
+        for t in reachable(terms, root) {
+            if let Kind::Let(_, b, _) = terms.kind(t) {
+                assert!(
+                    !tot.copyable(terms, *b),
+                    "a `let` of a copyable value: {:?}",
+                    terms.node(*b)
+                );
+                lets += 1;
+            }
+        }
+    }
+    assert!(lets >= 2, "the bodies hold {lets} `let`s");
 }
 
 #[test]
-fn widening_conversions_are_total_and_narrowing_ones_partial() {
-    assert!(is_total(&[("x", "I32")], "i64(x)"));
-    assert!(!is_total(&[("x", "I64")], "i32(x)"));
-    assert!(is_total(&[("x", "I32")], "f64(x)"));
-    assert!(!is_total(&[("x", "F64")], "f32(x)"));
-    assert!(is_total(&[("x", "I64")], "checked_i32(x)"));
-}
-
-// Aggregates over bindings
-
-// Writes and stored bodies
-
-fn txn(extra: &str, text: &str) -> Result<(Committed, NormalQuery), String> {
-    let s = schema(extra);
-    let items = parse_example(text, Options::default())
-        .ok()
-        .expect("parses");
-    let Some(ExampleItem::BundleItem(BundleItem::Txn(t))) = items.into_iter().next() else {
-        panic!("{text}\nis not a txn");
-    };
-    let module = s.module_named("auth").expect("module auth");
-    let p = check_schema(&s).expect("the schema checks");
-    let t = check_txn(&p, module, &t).map_err(|d| d.message)?;
-    let n = norm::txn(&p, &t).expect("normalises");
-    Ok((s, n))
+fn a_fix_using_arithmetic_only_in_a_condition_is_bounded_and_partial() {
+    let text = "fix p = (from f in follows select f.dst)
+              union (from x in p, f in follows where f.src == x and value(x) + 1 > 0 select f.dst)
+         in p";
+    assert!(fix_bounded(&[], text));
+    assert!(!is_total(&[], text));
 }
 
 #[test]
-fn an_update_through_a_function_normalises_its_row_function() {
-    let (s, n) = adhoc_normal(
-        "fn zeroed (o: Order) -> Order = Order { o with qty: 0 }",
-        &[],
-        "update o in orders where o.qty > 0 set zeroed(o)",
-    );
-    assert_normal(&s, n.terms(), n.items()[0]);
-    let Kind::Replace(_, _, f) = n.terms().kind(n.items()[0]) else {
-        panic!(
-            "expected a replace, found {:?}",
-            n.terms().node(n.items()[0])
-        );
-    };
-    let Kind::Lam(x, body) = n.terms().kind(*f) else {
-        panic!("expected a row function, found {:?}", n.terms().node(*f));
-    };
-    let Kind::Ctor { fields, .. } = n.terms().kind(*body) else {
-        panic!("expected the new row, found {:?}", n.terms().node(*body));
-    };
-    let qty = fields.iter().find(|(l, _)| l == "qty").unwrap().1;
-    assert!(matches!(n.terms().kind(qty), Kind::Const(Const::Int(0))));
-    let id = fields.iter().find(|(l, _)| l == "id").unwrap().1;
-    assert!(
-        matches!(n.terms().kind(id), Kind::Field(r, _) if matches!(n.terms().kind(*r), Kind::Var(v) if v == x))
-    );
-}
-
-#[test]
-fn a_replace_is_partial() {
+fn a_replace_is_partial_and_a_delete_total() {
     assert!(!is_total(
         &[],
         "update o in orders set Order { o with qty: 0 }"
     ));
     assert!(is_total(&[], "delete o in orders where o.qty == 0"));
-}
-
-#[test]
-fn a_registered_transaction_inlines_and_is_stratified() {
-    let (s, n) = txn(
-        HIGHER_ORDER,
-        "txn t (y: I64) -> I64 =
-           transact
-             delete o in orders where key o == key o
-             return via_twice(y)",
-    )
-    .unwrap_or_else(|e| panic!("refused: {e}"));
-    assert_normal(&s, n.terms(), n.body());
-    let e = txn(
-        "",
-        "txn t (me: Key users) -> Set (Key users) =
-           transact
-             return fix a = (from f in follows where f.src == me select f.dst)
-                          union (from u in users where not exists r in a where r == key u select key u)
-                    in a",
-    )
-    .map(|_| ())
-    .expect_err("refused");
-    assert!(e.contains("not positive"), "{e}");
-}
-
-const STORED: &str = "
-fn twice (x: F64) -> F64 = x + x
-type Disc = { id: Key discs, r: F64 }
-relation discs : Disc
-  key id generate sequence
-  computed d: F64 = twice(self.r)
-  index (twice(r))
-";
-
-#[test]
-fn computed_fields_and_index_fields_are_normalised() {
-    let (s, n) = normal(STORED);
-    let discs = s
-        .relations
-        .iter()
-        .position(|r| r.name == "discs")
-        .expect("discs");
-    assert_eq!(1, n.computed().len());
-    let index_fields: Vec<_> = n
-        .index_fields()
-        .iter()
-        .filter(|((rel, ..), _)| rel.0 as usize == discs)
-        .map(|(_, (_, f))| f.value)
-        .collect();
-    assert_eq!(1, index_fields.len());
-    let computed = n.computed().values().map(|(_, t)| *t);
-    for t in computed.chain(index_fields) {
-        assert_normal(&s, n.terms(), t);
-        assert!(matches!(n.terms().kind(t), Kind::Prim(Prim::Add, _)));
-    }
-}
-
-#[test]
-fn retags_and_defaults_are_normalised() {
-    let (s, n) = normal(
-        "type Grant { id: Key grants } = Live { holder: Key users on delete retag Gone { } } | Gone
-         relation grants : Grant key id generate sequence
-         type Counter = { id: Key counters, n: I64 }
-         relation counters : Counter
-           key id generate sequence
-           default n = 0",
-    );
-    assert_eq!(1, n.retags().len());
-    assert_eq!(1, n.defaults().len());
-    for (_, t) in n.retags().values() {
-        assert_normal(&s, n.terms(), *t);
-    }
-    for t in n.defaults().values() {
-        assert!(matches!(n.terms().kind(*t), Kind::Const(Const::Int(0))));
-    }
-}
-
-/// Returns the number of `Fresh` occurrences in `root` read as a tree, a shared node counting once per parent.
-fn fresh_draws(terms: &Terms, root: Tm) -> usize {
-    match terms.kind(root) {
-        Kind::Fresh(..) => 1,
-        _ => terms
-            .children(root)
-            .into_iter()
-            .map(|c| fresh_draws(terms, c))
-            .sum(),
-    }
-}
-
-#[test]
-fn a_let_bound_to_an_inserted_row_draws_its_key_once() {
-    let (s, n) = adhoc_normal(
-        "",
-        &[],
-        r#"transact
-             let u = insert users { name: "eve" }
-             insert follows { src: key u, dst: key u }
-             return key u"#,
-    );
-    assert_normal(&s, n.terms(), n.items()[0]);
-    assert_eq!(1, fresh_draws(n.terms(), n.items()[0]));
-    let lets = reachable(n.terms(), n.items()[0])
-        .into_iter()
-        .filter(|t| {
-            matches!(n.terms().kind(*t), Kind::Let(_, b, _)
-                if fresh_draws(n.terms(), *b) == 1)
-        })
-        .count();
-    assert_eq!(1, lets, "the inserted row stays bound by one `let`");
-}
-
-#[test]
-fn a_nested_insert_draws_its_key_once() {
-    let (s, n) = adhoc_normal(
-        "",
-        &[],
-        r#"insert follows { src: key (insert users { name: "nest" }), dst: key (insert users { name: "other" }) }"#,
-    );
-    assert_normal(&s, n.terms(), n.items()[0]);
-    assert_eq!(2, fresh_draws(n.terms(), n.items()[0]));
-}
-
-/// Returns the number of distinct calls of host function `name` reachable from `root`.
-fn host_calls(s: &Schema, terms: &Terms, root: Tm, name: &str) -> usize {
-    reachable(terms, root)
-        .into_iter()
-        .filter(
-            |t| matches!(terms.kind(*t), Kind::Call { func, .. } if s.function(*func).name == name),
-        )
-        .count()
-}
-
-const STAMPS: &str = r#"fn stamp (t: Text) -> Text = host "stamp" version "1"
-fn stamped (t: Text) -> Text = stamp(t)
-fn twice (t: Text) -> Bool = stamped(t) == stamped(t)
-"#;
-
-#[test]
-fn two_call_sites_of_a_volatile_host_function_with_the_same_text_stay_two_calls() {
-    let cases = [
-        "from u in users select stamp(u.name) == stamp(u.name)",
-        "from u in users select stamped(u.name) == stamped(u.name)",
-        "from u in users select twice(u.name)",
-        r#"stamp("x") == stamp("x")"#,
-        r#"stamped("x") == stamped("x")"#,
-        r#"twice("x")"#,
-    ];
-    for text in cases {
-        let (s, n) = adhoc_normal(STAMPS, &[], text);
-        assert_eq!(
-            2,
-            host_calls(&s, n.terms(), n.items()[0], "stamp"),
-            "`{text}`"
-        );
-    }
-}
-
-#[test]
-fn one_call_site_of_a_volatile_host_function_bound_by_let_stays_one_call() {
-    let (s, n) = adhoc_normal(
-        STAMPS,
-        &[],
-        "from u in users, s in [stamp(u.name)] select s == s",
-    );
-    assert_eq!(1, host_calls(&s, n.terms(), n.items()[0], "stamp"));
 }
 
 /// The depth of the `if`s over a shared term.
@@ -827,43 +267,10 @@ fn a_sum_over_shared_branches_is_checked_for_merged_bindings_once() {
 }
 
 #[test]
-fn ad_hoc_text_over_a_doubling_chain_of_functions_is_refused_past_the_spend() {
-    let doubling: String = (0..40)
-        .map(|i| format!("fn d{} (x: I64) -> I64 = d{i}(x) + d{i}(x)\n", i + 1))
-        .collect();
-    let extra = format!("fn d0 (x: I64) -> I64 = x + 1\n{doubling}");
-    for text in [
-        "from o in orders select d40(o.total)",
-        "transact insert orders { user: users.key(1), total: d40(2), qty: 1 }",
-        "transact if d40(1) > 0 then insert orders { user: users.key(1), total: d40(2), qty: 1 } else skip",
-    ] {
-        let got = adhoc(&extra, &[], text).map(drop);
-        let spent = "the text spends past this build's limits normalising it".to_owned();
-        assert_eq!(Err(vec![spent]), got, "{text}");
-    }
-}
-
-#[test]
-fn a_fresh_draw_is_total_and_not_copyable() {
-    let (s, n) = adhoc_normal("", &[], r#"insert users { name: "eve" }"#);
-    let fresh = reachable(n.terms(), n.items()[0])
-        .into_iter()
-        .find(|t| matches!(n.terms().kind(*t), Kind::Fresh(..)))
-        .expect("a fresh draw");
-    let mut tot = Totality::new(&s, RootKind::Query);
-    assert!(tot.total(n.terms(), fresh));
-    assert!(tot.draws(n.terms(), fresh));
-    assert!(!tot.copyable(n.terms(), fresh));
-}
-
-#[test]
 fn a_call_of_a_host_function_draws_only_when_volatile() {
-    let extra = r#"fn pure (t: Text) -> Text = host "pure" version "1" deterministic"#;
-    let (s, n) = adhoc_normal(
-        &format!("{STAMPS}\n{extra}"),
-        &[],
-        r#"[stamp("x"), pure("x")]"#,
-    );
+    let extra = r#"fn stamp (t: Text) -> Text = host "stamp" version "1"
+fn pure (t: Text) -> Text = host "pure" version "1" deterministic"#;
+    let (s, n) = adhoc_normal(extra, &[], r#"[stamp("x"), pure("x")]"#);
     let mut tot = Totality::new(&s, RootKind::Query);
     let call = |name: &str| {
         reachable(n.terms(), n.items()[0])
@@ -873,14 +280,4 @@ fn a_call_of_a_host_function_draws_only_when_volatile() {
     };
     assert!(tot.draws(n.terms(), call("stamp")));
     assert!(!tot.draws(n.terms(), call("pure")));
-}
-
-#[test]
-fn a_constant_is_copyable() {
-    let (s, n) = adhoc_normal("", &[], "[1]");
-    let constant = reachable(n.terms(), n.items()[0])
-        .into_iter()
-        .find(|t| matches!(n.terms().kind(*t), Kind::Const(_)))
-        .expect("a constant");
-    assert!(Totality::new(&s, RootKind::Query).copyable(n.terms(), constant));
 }

@@ -1,0 +1,11 @@
+# A generic call is inlined at its type arguments.
+schema use analysis
+  fn or_else [a] (p: Option a, d: a) -> a = match p | None -> d | Some s -> s.value
+probe normal with p: Option I64
+  or_else(p, 0)
+----
+Case { scrutinee: Tm(0), arms: [(0, ξ0, Tm(1)), (1, ξ1, Tm(2))] }: I64
+. Var(p2): Option I64
+. Const(Int(0)): I64
+. Field(Tm(0), "value"): I64
+. . Var(ξ1): Option.Some I64

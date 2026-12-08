@@ -325,8 +325,8 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
             ("locks", name) if !name.is_empty() && !name.contains(' ') => {
                 return Some(Head::ProbeLocks(name.to_owned()));
             }
-            (word @ ("type" | "kernel"), rest) => {
-                return checked::probed(word == "kernel", rest).map(Head::ProbeChecked);
+            (word @ ("type" | "kernel" | "normal"), rest) => {
+                return checked::probed(word, rest).map(Head::ProbeChecked);
             }
             _ => return None,
         },

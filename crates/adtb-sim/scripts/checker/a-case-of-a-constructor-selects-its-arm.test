@@ -1,0 +1,7 @@
+# A case of a constructor selects its arm.
+schema use analysis
+  fn wrap (n: I64) -> Option I64 = Some { value: n }
+probe normal
+  match wrap(1) | None -> 0 | Some s -> s.value
+----
+Const(Int(1)): I64

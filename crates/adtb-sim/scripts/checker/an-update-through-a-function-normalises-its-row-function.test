@@ -1,0 +1,26 @@
+# An update through a function normalises its row function.
+schema use analysis
+  fn zeroed (o: Order) -> Order = Order { o with qty: 0 }
+probe normal
+  update o in orders where o.qty > 0 set zeroed(o)
+----
+Replace(orders, Tm(0), Tm(1)): a write
+. For(o0, Tm(0), Tm(1)): Set Order
+. . Rel(orders, None): Set Order
+. . If(Tm(0), Tm(1), Tm(2)): Set Order
+. . . Prim(Gt, [Tm(0), Tm(1)]): Bool
+. . . . Field(Tm(0), "qty"): I64
+. . . . . Var(o0): Order
+. . . . Const(Int(0)): I64
+. . . Singleton(Tm(0)): Set Order
+. . . . Var(o0): Order
+. . . EmptySet: Set Order
+. Lam(ξ1, Tm(0)): Order -> Order
+. . Ctor { ctor: 0, fields: [("id", Tm(0)), ("qty", Tm(1)), ("total", Tm(2)), ("user", Tm(3))] }: Order
+. . . Field(Tm(0), "id"): Key orders
+. . . . Var(ξ1): Order
+. . . Const(Int(0)): I64
+. . . Field(Tm(0), "total"): I64
+. . . . Var(ξ1): Order
+. . . Field(Tm(0), "user"): Key users
+. . . . Var(ξ1): Order
