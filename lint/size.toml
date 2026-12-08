@@ -29,11 +29,11 @@
 "crates/adtb-codegen" = 4753
 "crates/adtb-exec" = 102332
 "crates/adtb-file" = 5955
-"crates/adtb-heap" = 48091
+"crates/adtb-heap" = 48077
 "crates/adtb-lang" = 366270
 "crates/adtb-server" = 3216
 "crates/adtb-shell" = 3276
-"crates/adtb-store" = 103115
+"crates/adtb-store" = 102672
 "crates/adtb-sys" = 17220
 "crates/adtb-tree-sitter" = 107
 "xtask" = 28194
@@ -45,7 +45,7 @@
 "crates/adtb-conformance" = 46219
 "crates/adtb-exec" = 14740
 "crates/adtb-file" = 93
-"crates/adtb-heap" = 62065
+"crates/adtb-heap" = 57333
 "crates/adtb-heap-cap" = 4988
 "crates/adtb-lang" = 102263
 "crates/adtb-reference" = 29690
