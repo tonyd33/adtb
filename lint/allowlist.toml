@@ -177,7 +177,7 @@
 "crates/adtb-sim/tests/storage/io_contract/faults.rs" = 7
 "crates/adtb-sim/tests/storage/replay.rs" = 1
 "crates/adtb-store/src/btree/btree_threads_tests.rs" = 1
-"crates/adtb-store/src/storage/pager_tests.rs" = 2
+"crates/adtb-store/src/storage/pager_tests.rs" = 1
 "crates/adtb-sys/src/runtime/tests.rs" = 4
 "crates/adtb-testkit/src/corpus.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 2

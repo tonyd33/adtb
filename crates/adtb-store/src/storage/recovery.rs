@@ -4,7 +4,9 @@ use std::collections::btree_map::Entry;
 use crate::runtime::{IoError, Runtime};
 
 use super::arming::Arming;
-use super::block::{LogFinding, LogProblem, Mode, batch_at, scan};
+use super::block::{
+    LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, misplaced_below, scan,
+};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
@@ -69,6 +71,22 @@ struct Replay {
 
 fn damaged_at(lsn: Lsn, problem: LogProblem) -> OpenError {
     OpenError::Log(LogFinding { lsn, problem })
+}
+
+/// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap where the log
+/// read from its oldest batch stops below `ck`, unless [`LogImage::unread_at`] finds a foreign
+/// block; else what it finds at `ck`.
+fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
+    let unread = img.unread_at(ck);
+    let end = img
+        .first_batch()
+        .map(|first| scan(img, first, Mode::Verify, |_, _| {}).end);
+    match end {
+        Some(end) if end < ck && unread.problem != LogProblem::Foreign => {
+            damaged_at(end, LogProblem::Gap)
+        }
+        _ => OpenError::Log(unread),
+    }
 }
 
 impl<R: Runtime> Pager<R> {
@@ -171,9 +189,9 @@ impl<R: Runtime> Pager<R> {
             self.io(|d| segments.load(d))
         };
         let ck = self.checkpoint_lsn();
-        let ck_batch = img
-            .batch_start(ck)
-            .ok_or_else(|| OpenError::Log(img.unread_at(ck)))?;
+        let Some(ck_batch) = img.batch_start(ck) else {
+            return Err(checkpoint_lost(&mut img, ck));
+        };
         let (redo, map) = batch_at(&mut img, ck_batch)
             .and_then(|b| b.records(img.block).ok())
             .and_then(|rs| {
@@ -182,13 +200,13 @@ impl<R: Runtime> Pager<R> {
                     _ => None,
                 })
             })
-            .ok_or_else(|| OpenError::Log(img.unread_at(ck)))?;
+            .ok_or_else(|| checkpoint_lost(&mut img, ck))?;
         self.recover_map_root(&Replaying(()), map);
         let from = img
             .batch_start(redo)
             .ok_or_else(|| OpenError::Log(img.unread_at(redo)))?;
         let s = scan(&mut img, from, Mode::Recovery, |_, _| {});
-        if let Some(f) = s.fatal {
+        if let Some(f) = s.fatal.or_else(|| misplaced_below(&mut img, from, s.end)) {
             return Err(OpenError::Log(f));
         }
         if s.first != Some(from) || s.end <= ck {

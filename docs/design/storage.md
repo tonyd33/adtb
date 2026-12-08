@@ -447,7 +447,7 @@ operating error and never handed out as data.
 | Lost or zeroed bitmap | A blank bitmap page of a started group (§1.1) is refused on every allocation, free and read of the bitmap, before anything is written, and marks the database (§8) |
 | Lost write | Page LSN older than the retained log says it must be, in recovery (§7); after recovery, an LSN below the page's expected LSN, the one LSN every check of a copy read from the file compares against: its last record in the retained log, or else its entry in the page LSN map (§6), or the LSN of the last record logged for it since the open. A record the open read before a gap in the retained log still gives its page a least expected LSN. A read refuses such a copy as stale, a backup copies it as damaged, and `verify` and scrub ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)) report and refuse it; while the database is held quarantined because the open could not prove the retained log (§10.3), only `verify` and scrub check it. A blank page with an expected LSN is stale with LSN 0. A copy below its expected LSN of a page the allocation bitmap calls free is not refused at read-in: the expected LSN is of the incarnation a free ended (§5.1), whose lost write `verify` reports as a chain break (§7). A page whose bitmap page is refused counts as allocated. The commit log alone reads a stale status page, settles it and writes it back ([mvcc.md §4.2](mvcc.md#42-the-commit-log)) |
 | Page out of shape | A page whose checksum and LSN pass but whose bytes are not what the page naming it, or the role it is read for, requires: blank, of another kind, of another owner, with a header or entries outside their bounds (frame), or of an unknown format. A shape fault is refused, and recorded as `Shape`, only by a caller holding the page's exclusive latch that finds it still out of shape there; a page that changed before that latch is recorded as nothing and read again, or, when the caller abandoned its write to take that latch in order, the write fails as changed. The page refused is the one whose bytes are wrong under that latch: for an entry naming a page of another shape, the page holding the entry. Its `verify` finding is `Checksum`, or `Structure` for a page of an unknown format |
-| Lost or misdirected log write | A page read from the file at or past the end of the log recovery kept, or past the log's next LSN once the open has written the page, refused as stale on every read, write, replay and backup that reads it, and in `verify` and scrub; a page LSN, on the page or as a record's previous LSN, that no retained record wrote: past the page's last record in a log with no gap, or at or past the end of the log recovery kept in a gapless log retained from at or before that end; in `verify` and scrub, as an `Unlogged` log finding (§7), judged from the file's copy on every check, whether or not an earlier check refused the page. A read serves a page past its last record below the end of the log; `verify` and scrub refuse it |
+| Lost or misdirected log write | A batch found only at another position of its segment, forced or not, since the file cannot tell which, stops recovery at a gap at the end of the log, which refuses the open naming that LSN (§7); a page read from the file at or past the end of the log recovery kept, or past the log's next LSN once the open has written the page, refused as stale on every read, write, replay and backup that reads it, and in `verify` and scrub; a page LSN, on the page or as a record's previous LSN, that no retained record wrote: past the page's last record in a log with no gap, or at or past the end of the log recovery kept in a gapless log retained from at or before that end; in `verify` and scrub, as an `Unlogged` log finding (§7), judged from the file's copy on every check, whether or not an earlier check refused the page. A read serves a page past its last record below the end of the log; `verify` and scrub refuse it; a trailing forced batch the device loses whole, with no later force and no page carrying its LSN, one misdirected into another file, and one misdirected onto bytes a later torn write overwrites leave no evidence in the file and are not detected |
 
 A page that fails verification on read quarantines the heap or index
 holding it (§8).
@@ -898,7 +898,11 @@ Rulings: buffer/checkpoint/fuzzy
 ## 7. Recovery
 
 Recovery reads the checkpoint record named by the file header and
-replays the log from its redo LSN to the end of the log. For each
+replays the log from its redo LSN to the end of the log. When it cannot
+read that record, it reads the log from its oldest batch and refuses the
+open at a gap where that log stops below the record's LSN, naming the
+first batch the device lost with it, or else at damage at the record's
+LSN; a foreign block found there names the other file instead. For each
 record naming page `p`:
 
 | Condition | Action |
@@ -984,10 +988,16 @@ Past the last accepted batch, with sequence number `n`:
 | Zero | Never written |
 | Valid, sequence `n + 1` | Part of the discarded batch |
 | Valid, sequence `n` or lower | A stale block: reported as log damage |
-| Neither zero nor valid where it lies | A torn block of the discarded batch, or damage; not reported |
+| Neither zero nor valid where it lies, holding from one of its sectors a block of this file's log valid only for a position at or past the end | The device wrote the batch elsewhere, losing it; recovery stops at a gap at the end |
+| Any other block neither zero nor valid where it lies | A torn block of the discarded batch, or damage; not reported |
 | Valid, sequence `n + 2` or higher | Batch `n + 1` was forced, so the log is corrupt; recovery stops |
 
-An unreadable log block in the range recovery reads also stops it.
+A device writes a misdirected block into the file it was meant for, at
+any sector, so recovery also reads the blocks of the segment holding the
+end of the log below the batch it starts from, and stops as above at a
+block there holding from one of its sectors a block valid only for a
+position at or past the end. An unreadable log block in
+the range recovery reads also stops it.
 
 Before it zeroes the tail, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow

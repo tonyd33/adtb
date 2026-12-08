@@ -562,7 +562,11 @@ impl Disk {
                 Err(IoError::Failed)
             }
             WriteFate::Lost => {
-                trace!(cx.trace, "fault lost write ino {ino} {path:?} @{offset}");
+                let len = data.len();
+                trace!(
+                    cx.trace,
+                    "fault lost write ino {ino} {path:?} @{offset} len {len}"
+                );
                 Ok(())
             }
             WriteFate::At(target) => {

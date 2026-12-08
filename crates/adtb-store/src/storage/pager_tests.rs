@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::runtime::{Entropy, FatalIo, IoError, OpKind, Runtime};
 use crate::storage::{
     Damage, Edit, Finding, HEADER_LEN, LATCHES_PER_THREAD, LogFinding, LogProblem, Lsn, OpenError,
-    Options, PageError, PageKind, Pager, Pid,
+    Options, PageError, PageKind, Pager, Pid, Quarantine,
 };
 use adtb_sim::{
     Action, Config, Fate, FindingKind, Ledger, Match, Outcome, Plan, Recovered, Sim, SimRuntime,
@@ -16,7 +16,11 @@ use adtb_sim::{
 };
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_sys::runtime::Faults;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+
+#[path = "lost_write_tests.rs"]
+mod lost_writes;
+use lost_writes::{log_range, logged_below, traced};
 
 use adtb_testkit::Rng;
 use adtb_testkit::crash;
@@ -97,6 +101,8 @@ struct World {
     /// The recorded-event count when each transaction was submitted and acknowledged.
     submitted: BTreeMap<u64, usize>,
     acked: BTreeMap<u64, usize>,
+    /// The LSN of each transaction's commit record.
+    logged: BTreeMap<u64, Lsn>,
 }
 
 #[derive(Clone)]
@@ -169,11 +175,15 @@ fn setup(sim: &mut Sim, client: &Client, layout: Layout) {
     assert_eq!(Outcome::Finished, outcome);
 }
 
-/// Open the database and run random transactions, flushes and checkpoints for `steps` steps.
+/// Open the database and run random transactions, flushes and checkpoints for `steps` steps,
+/// none on an open that holds the whole database.
 fn workload<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, steps: usize) {
     let Ok((mut pager, _)) = Pager::open(rt, &options(layout)) else {
         return;
     };
+    if pager.is_quarantined(Quarantine::Database) {
+        return;
+    }
     let pages = client.world.lock().unwrap().pages.clone();
     let mut unacked: Vec<u64> = Vec::new();
     let ack = |pager: &mut Pager<R>, unacked: &mut Vec<u64>| {
@@ -234,7 +244,10 @@ fn workload<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, ste
                     }
                 });
                 match committed {
-                    Ok(_) => unacked.push(xid),
+                    Ok(lsn) => {
+                        client.world.lock().unwrap().logged.insert(xid, lsn);
+                        unacked.push(xid);
+                    }
                     Err(_) => client.ledger.abort(xid),
                 }
                 if host.draw().is_multiple_of(2) {
@@ -308,7 +321,7 @@ fn worker<R: Runtime>(pager: &Pager<R>, rt: &R, host: &Host, client: &Client, st
                 };
                 client.ledger.submit(xid);
                 let mut refs: Vec<_> = guards.iter_mut().collect();
-                pager.commit_all(xid, &mut refs, |copies| {
+                let lsn = pager.commit_all(xid, &mut refs, |copies| {
                     for (page, (pid, slots)) in copies.iter_mut().zip(&writes) {
                         for &s in slots {
                             let at = HEADER_LEN + s * SLOT;
@@ -319,6 +332,7 @@ fn worker<R: Runtime>(pager: &Pager<R>, rt: &R, host: &Host, client: &Client, st
                     }
                 });
                 drop(guards);
+                client.world.lock().unwrap().logged.insert(xid, lsn);
                 unacked.push(xid);
                 if host.draw().is_multiple_of(3) {
                     ack(&mut unacked);
@@ -350,11 +364,15 @@ fn worker<R: Runtime>(pager: &Pager<R>, rt: &R, host: &Host, client: &Client, st
     ack(&mut unacked);
 }
 
-/// Open the database and run `layout.threads` workers over it for `steps` steps each.
+/// Open the database and run `layout.threads` workers over it for `steps` steps each, none on an
+/// open that holds the whole database.
 fn concurrent<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, steps: usize) {
     let Ok((pager, _)) = Pager::open(rt.clone(), &options(layout)) else {
         return;
     };
+    if pager.is_quarantined(Quarantine::Database) {
+        return;
+    }
     let workers: Vec<_> = (0..layout.threads)
         .map(|i| {
             let (pager, rt2, host, client) =
@@ -387,11 +405,17 @@ struct Report {
     pages: BTreeMap<Pid, Option<Vec<u8>>>,
     /// Whether the faults may damage the file.
     damage_allowed: bool,
-    /// Whether the log was found damaged or lost a write.
-    log_trouble: bool,
-    /// The commits acknowledged by the end of an earlier round whose faults lost or misdirected a
-    /// write to the log, each allowed lost.
-    exempt: BTreeSet<u64>,
+    /// The end of the log recovery kept, `None` when the open refused.
+    end: Option<Lsn>,
+    /// When the open refused, the LSN its log was read from without an open: the data file holds
+    /// the commits below it.
+    checkpointed: Option<Lsn>,
+    /// The LSNs of each write to the log the round's faults lost, reporting success.
+    lost_writes: Vec<Range<Lsn>>,
+    /// The commits an earlier round lost with the loss accounted for.
+    earlier: BTreeSet<u64>,
+    /// The acknowledged commits the log lacks whose loss the round accounts for.
+    lost: BTreeSet<u64>,
     /// Each way the pages disagree with what the client wrote.
     problems: Vec<String>,
     /// Every transaction a page shows.
@@ -421,9 +445,7 @@ impl Recovered for Report {
 impl Reopened for Report {
     fn allows(&self, v: &Violation) -> bool {
         match v {
-            Violation::Lost(x) => {
-                self.log_trouble || self.open.is_some() || self.exempt.contains(x)
-            }
+            Violation::Lost(x) => self.lost.contains(x),
             Violation::Found(f) => self.damage_allowed && f.kind == FindingKind::Structure,
             Violation::Phantom(_) => false,
         }
@@ -440,11 +462,18 @@ impl Reopened for Report {
 }
 
 fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
-    let (pager, opening) = match Pager::open(rt, &options(layout)) {
+    let (pager, opening) = match Pager::open(rt.clone(), &options(layout)) {
         Ok(opened) => opened,
         Err(e) => {
+            let below = match e {
+                OpenError::Log(f) => f.lsn,
+                _ => Lsn(u64::MAX),
+            };
+            let (commits, checkpointed) = logged_below(rt, layout, below);
             return Report {
                 open: Some(e),
+                commits,
+                checkpointed,
                 ..Report::default()
             };
         }
@@ -457,6 +486,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
     findings.dedup();
     let mut report = Report {
         open: None,
+        end: Some(recovery.end),
         findings,
         commits: v.commits.into_iter().collect(),
         ..Report::default()
@@ -493,10 +523,56 @@ fn slots(pid: Pid, page: &[u8], world: &World) -> Result<Vec<u64>, String> {
     Ok(out)
 }
 
+impl Report {
+    /// Returns whether the round accounts for the loss of the commit record of `xid`: an earlier
+    /// round lost it; the open refused for a lost header, for damage of a page `xid` wrote or for
+    /// the log at or below its record; a lost write at or past the end of the log recovery kept
+    /// held it; or a gap in the log or a page LSN the log never wrote lies at or below it.
+    fn accounts_for(&self, xid: u64, world: &World) -> bool {
+        let Some(&at) = world.logged.get(&xid) else {
+            return false;
+        };
+        let wrote = |pid| world.writes[&xid].iter().any(|(p, _)| *p == pid);
+        let refused = match self.open {
+            Some(OpenError::NoHeader) => true,
+            Some(OpenError::Page(e)) => wrote(e.pid),
+            Some(OpenError::Log(f)) => f.lsn <= at,
+            _ => false,
+        };
+        self.earlier.contains(&xid)
+            || refused
+            || self
+                .lost_writes
+                .iter()
+                .any(|w| self.end.is_some_and(|end| w.start >= end) && w.contains(&at))
+            || self.findings.iter().any(|f| match f {
+                Finding::Log(f) => {
+                    f.lsn <= at
+                        && matches!(f.problem, LogProblem::Gap | LogProblem::Unlogged { .. })
+                }
+                _ => false,
+            })
+    }
+}
+
 /// Record in `report` each way its pages disagree with the client's records, given the fates of
-/// `ledger`, and every transaction they show. `lost_log_write` tells whether the faults lost a write
-/// to the log.
-fn judge(report: &mut Report, ledger: &Ledger, world: &World, lost_log_write: bool) {
+/// `ledger`, every transaction they show and each acknowledged commit the log lacks whose loss the
+/// round accounts for.
+fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
+    if let Some(redo) = report.checkpointed {
+        let flushed = world
+            .logged
+            .iter()
+            .filter(|&(x, at)| *at < redo && ledger.fate(*x) == Some(Fate::Acknowledged));
+        report.commits.extend(flushed.map(|(x, _)| *x));
+    }
+    report.lost = world
+        .writes
+        .keys()
+        .copied()
+        .filter(|x| ledger.fate(*x) == Some(Fate::Acknowledged) && !report.commits.contains(x))
+        .filter(|x| report.accounts_for(*x, world))
+        .collect();
     if let Some(e) = report.open {
         let damage = matches!(
             e,
@@ -507,8 +583,6 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World, lost_log_write: bo
         }
         return;
     }
-    report.log_trouble =
-        report.findings.iter().any(|f| matches!(f, Finding::Log(_))) || lost_log_write;
     let mut problems = Vec::new();
     for (pid, page) in &report.pages {
         let Some(page) = page else {
@@ -532,8 +606,7 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World, lost_log_write: bo
             .visible
             .extend(shown.iter().copied().filter(|&x| x != 0));
         for (s, &x) in shown.iter().enumerate() {
-            let exempt = report.log_trouble || report.exempt.contains(&x);
-            if x != 0 && !exempt && !report.commits.contains(&x) {
+            if x != 0 && !report.commits.contains(&x) && !report.accounts_for(x, world) {
                 problems.push(format!("{pid:?} slot {s} shows {x}, which never committed"));
             }
             if x != 0 && ledger.fate(x) == Some(Fate::Aborted) {
@@ -542,13 +615,10 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World, lost_log_write: bo
             let newer_acked = world.writes.iter().find(|(w, ws)| {
                 **w > x
                     && report.commits.contains(w)
-                    && !report.exempt.contains(w)
                     && ledger.fate(**w) == Some(Fate::Acknowledged)
                     && ws.iter().any(|(p, ss)| p == pid && ss.contains(&s))
             });
-            if let Some((w, _)) = newer_acked
-                && !report.log_trouble
-            {
+            if let Some((w, _)) = newer_acked {
                 problems.push(format!(
                     "{pid:?} slot {s} shows {x}, losing acknowledged {w}"
                 ));
@@ -561,7 +631,7 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World, lost_log_write: bo
 /// Returns each violation of `ledger` and each page problem `report` shows, with no damage
 /// allowed and no log write lost.
 fn judged(mut report: Report, ledger: &Ledger, world: &World) -> Vec<String> {
-    judge(&mut report, ledger, world, false);
+    judge(&mut report, ledger, world);
     check(ledger, &report)
         .into_iter()
         .filter(|v| !report.allows(v))
@@ -760,7 +830,7 @@ struct Tally {
     logs: usize,
     reopened: usize,
     unopenable: usize,
-    /// Pages a reopen with no log trouble served, each checked against every acknowledged commit.
+    /// Pages a reopen served, each checked against every acknowledged commit.
     served: usize,
     /// Pages a reopen refused.
     refused: usize,
@@ -782,7 +852,7 @@ impl Tally {
         let refused = report.pages.values().filter(|p| p.is_none()).count();
         self.damage += report.findings.len() + refused;
         self.refused += refused;
-        if report.open.is_none() && !report.log_trouble {
+        if report.open.is_none() {
             self.served += report.pages.len() - refused;
         }
         for f in &report.findings {
@@ -875,7 +945,9 @@ fn crash_row(
     t
 }
 
-/// Crash a random workload four times under `fault`, reopening and checking after each.
+/// Crash a random workload four times under `fault`, reopening and checking after each: an
+/// acknowledged commit the reopen lacks fails the round unless the round accounts for its loss as
+/// [`Report::accounts_for`] states.
 fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
     let quiet = Faults {
         atomic_unit: if layout.atomic { PAGE as u64 } else { 512 },
@@ -895,7 +967,8 @@ fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
     let client = Client::new();
     setup(&mut sim, &client, layout);
     let world = client.world.clone();
-    let lost_log_write = Cell::new(false);
+    let lost_writes = RefCell::new(Vec::new());
+    let earlier = RefCell::new(BTreeSet::new());
     let out = crash_loop(
         &mut sim,
         seed,
@@ -906,26 +979,22 @@ fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
                 ledger: r.ledger().clone(),
                 world: world.clone(),
             };
+            let before = r.sim().trace().len();
             r.crash(Box::new(|rt| {
                 drive(rt.clone(), &Host::sim(&rt), &c, layout, 400);
             }));
-            lost_log_write.set(
-                r.sim()
-                    .trace()
-                    .lines()
-                    .any(|l| l.starts_with("fault lost write") && l.contains("-log/")),
-            );
+            *lost_writes.borrow_mut() = traced(&r.sim().trace()[before..], "fault lost write")
+                .filter_map(|(path, offset, len)| log_range(path, offset, len, layout))
+                .collect();
         },
         &mut |rt, ledger| {
             let pages = world.lock().unwrap().pages.clone();
             let mut report = inspect(rt, &pages, layout);
             report.damage_allowed = fault.damages();
-            judge(
-                &mut report,
-                ledger,
-                &world.lock().unwrap(),
-                lost_log_write.get(),
-            );
+            report.lost_writes.clone_from(&lost_writes.borrow());
+            report.earlier.clone_from(&earlier.borrow());
+            judge(&mut report, ledger, &world.lock().unwrap());
+            earlier.borrow_mut().extend(report.lost.iter().copied());
             report
         },
     );
@@ -952,9 +1021,7 @@ fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
 const SECTOR: u64 = 4096;
 
 /// Run six rounds of a random workload under `fault` and `shape` on real files, each ending in a
-/// crash of the device and a reopen with no faults that is checked as [`crash_rounds`] checks it,
-/// allowing the loss of an acknowledged commit only in a round whose faults lost or misdirected a
-/// write to the log, or of one acknowledged by the end of such a round.
+/// crash of the device and a reopen with no faults that is checked as [`crash_rounds`] checks it.
 fn os_rounds(tally: &mut Tally, backend: Backend, fault: Fault, shape: Shape, seed: u64) {
     const ROUNDS: u64 = 6;
     silence_fatal_panics();
@@ -967,8 +1034,7 @@ fn os_rounds(tally: &mut Tally, backend: Backend, fault: Fault, shape: Shape, se
     let dir = held.path();
     let client = Client::new();
     create(OsRuntime::new(dir, backend), &client, layout);
-    let log = format!("{}/", options(layout).log_dir());
-    let mut exempt = BTreeSet::new();
+    let mut earlier = BTreeSet::new();
     for round in 0..ROUNDS {
         let rt = OsRuntime::with_faults(
             dir,
@@ -998,17 +1064,16 @@ fn os_rounds(tally: &mut Tally, backend: Backend, fault: Fault, shape: Shape, se
         }
         tally.torn += rt.crash().torn;
         tally.crashes += 1;
-        let dropped_log_write = rt.dropped_writes().iter().any(|p| p.starts_with(&log));
         let pages = client.world.lock().unwrap().pages.clone();
         let mut report = inspect(OsRuntime::new(dir, backend), &pages, layout);
         report.damage_allowed = fault.damages();
-        report.exempt.clone_from(&exempt);
-        judge(
-            &mut report,
-            &client.ledger,
-            &client.world.lock().unwrap(),
-            dropped_log_write,
-        );
+        report.lost_writes = rt
+            .lost_writes()
+            .into_iter()
+            .filter_map(|(path, offset, len)| log_range(&path, offset, len, layout))
+            .collect();
+        report.earlier.clone_from(&earlier);
+        judge(&mut report, &client.ledger, &client.world.lock().unwrap());
         let (allowed, violations): (Vec<Violation>, Vec<Violation>) =
             check(&client.ledger, &report)
                 .into_iter()
@@ -1023,15 +1088,8 @@ fn os_rounds(tally: &mut Tally, backend: Backend, fault: Fault, shape: Shape, se
                 tally.lost.push((seed, round as usize, x));
             }
         }
+        earlier.extend(report.lost.iter().copied());
         report.settle(&client.ledger);
-        if dropped_log_write {
-            let world = client.world.lock().unwrap();
-            let acked = world
-                .writes
-                .keys()
-                .filter(|&&x| client.ledger.fate(x) == Some(Fate::Acknowledged));
-            exempt.extend(acked);
-        }
         tally.count(&report);
         if report.last() {
             break;
@@ -2017,108 +2075,6 @@ fn flush_first_under(
         ..Faults::none(512)
     });
     (changed, before)
-}
-
-/// Returns the page the first misdirected write to the data file in `trace` landed on.
-fn misdirected_to(trace: &str) -> Pid {
-    let line = trace
-        .lines()
-        .find(|l| l.starts_with("fault misdirect") && l.contains(NAME))
-        .expect("no write to the data file was misdirected");
-    let at: u64 = line.rsplit_once('@').unwrap().1.parse().unwrap();
-    Pid(at / PAGE as u64)
-}
-
-#[test]
-fn a_misdirected_page_write_is_refused_where_it_was_meant_and_where_it_landed() {
-    let layout = Layout {
-        log_block: PAGE as u32,
-        ..PLAIN
-    };
-    let mut landed_on_a_read_page = false;
-    for seed in 0..4 {
-        let mut sim = Sim::new(
-            seed,
-            Config {
-                faults: Faults::none(PAGE as u64),
-                ..Config::default()
-            },
-        );
-        let client = Client::new();
-        setup(&mut sim, &client, layout);
-        let pages = client.world.lock().unwrap().pages.clone();
-        let mut seen = None;
-        let outcome = sim.run(|rt| {
-            let (p, _) = Pager::open(rt.clone(), &options(layout)).unwrap();
-            let misdirect = Faults {
-                misdirect_p: 1.0,
-                ..Faults::none(PAGE as u64)
-            };
-            let (expected, found) = flush_first_under(&rt, &p, &pages, misdirect);
-            let mut refused = BTreeMap::new();
-            for _ in 0..3 {
-                for &pid in &pages[1..] {
-                    if let Err(e) = p.read(pid) {
-                        refused.insert(pid, e.damage);
-                    }
-                }
-            }
-            let back = p.read(pages[0]).map(|_| ()).map_err(|e| e.damage);
-            seen = Some((Damage::Stale { expected, found }, back, refused));
-        });
-        assert_eq!(Outcome::Finished, outcome, "seed {seed}");
-        let (stale, back, refused) = seen.unwrap();
-        assert_eq!(Err(stale), back, "seed {seed}");
-        let landed = misdirected_to(&sim.trace());
-        let hit: BTreeMap<Pid, Damage> = pages[1..]
-            .contains(&landed)
-            .then_some((landed, Damage::Checksum))
-            .into_iter()
-            .collect();
-        landed_on_a_read_page |= !hit.is_empty();
-        assert_eq!(hit, refused, "seed {seed}");
-    }
-    assert!(
-        landed_on_a_read_page,
-        "no misdirected write landed on a page read back"
-    );
-}
-
-#[test]
-fn a_lost_log_write_refuses_the_reopen_at_its_gap() {
-    let mut sim = Sim::new(42, Config::default());
-    let client = Client::new();
-    setup(&mut sim, &client, PLAIN);
-    let pages = client.world.lock().unwrap().pages.clone();
-    let mut cut = None;
-    let outcome = sim.run(|rt| {
-        let (p, _) = Pager::open(rt.clone(), &options(PLAIN)).unwrap();
-        let change = |pid| p.update(&[pid], |v| v[0][HEADER_LEN] ^= 1).unwrap();
-        change(pages[1]);
-        p.flush_log();
-        cut = Some(Probe::of(&p).durable());
-        rt.set_faults(Faults {
-            lost_write_p: 1.0,
-            ..Faults::none(512)
-        });
-        change(pages[2]);
-        p.flush_log();
-        rt.set_faults(Faults::none(512));
-        change(pages[3]);
-        p.flush_log();
-    });
-    assert_eq!(Outcome::Finished, outcome);
-    let gap = LogFinding {
-        lsn: cut.unwrap(),
-        problem: LogProblem::Gap,
-    };
-    let outcome = sim.run(|rt| {
-        assert_eq!(
-            Some(OpenError::Log(gap)),
-            Pager::open(rt, &options(PLAIN)).err()
-        );
-    });
-    assert_eq!(Outcome::Finished, outcome);
 }
 
 #[test]

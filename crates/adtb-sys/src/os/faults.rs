@@ -24,8 +24,8 @@ pub(crate) struct Injector {
     bad: BTreeSet<(String, u64)>,
     /// The creations and removals no completed `SyncDir` covers, in completion order.
     entries: Vec<Entry>,
-    /// The path of each write the faults lost or misdirected, in admission order.
-    dropped: Vec<String>,
+    /// The path, offset and length of each write the faults lost, in admission order.
+    lost: Vec<(String, u64, u64)>,
 }
 
 #[derive(Debug, Default)]
@@ -189,12 +189,12 @@ impl Injector {
             pending: BTreeMap::new(),
             bad: BTreeSet::new(),
             entries: Vec::new(),
-            dropped: Vec::new(),
+            lost: Vec::new(),
         }
     }
 
-    pub(crate) fn dropped_writes(&self) -> Vec<String> {
-        self.dropped.clone()
+    pub(crate) fn lost_writes(&self) -> Vec<(String, u64, u64)> {
+        self.lost.clone()
     }
 
     /// Inject `faults` from now on, keeping what earlier faults left and the generator's state.
@@ -470,14 +470,11 @@ impl Injector {
                 return Err((Some(buf), Err(IoError::Failed)));
             }
             WriteFate::Lost => {
-                self.dropped.push(path);
+                self.lost.push((path, offset, len));
                 return Err((Some(buf), Ok(Done::Written)));
             }
             WriteFate::At(target) => target,
         };
-        if target != offset {
-            self.dropped.push(path.clone());
-        }
         if self.record(&fd, &path, target, &buf).is_err() {
             return Err((Some(buf), Err(IoError::Failed)));
         }

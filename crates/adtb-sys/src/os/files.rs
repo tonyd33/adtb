@@ -94,7 +94,7 @@ impl Files {
 
     /// Panics:
     /// - The files inject no faults.
-    fn injector(&self) -> MutexGuard<'_, Injector> {
+    pub(crate) fn injector(&self) -> MutexGuard<'_, Injector> {
         self.faults
             .as_ref()
             .expect("the runtime was made with faults")
@@ -105,10 +105,6 @@ impl Files {
     /// Stop the device as a power loss would. Returns the unforced writes it dropped and tore.
     pub(crate) fn crash(&self) -> Loss {
         self.injector().crash(self)
-    }
-
-    pub(crate) fn dropped_writes(&self) -> Vec<String> {
-        self.injector().dropped_writes()
     }
 
     pub(crate) fn set_faults(&self, faults: Faults) {

@@ -73,7 +73,9 @@ pub(super) fn frame(
 pub(super) enum BlockState<'a> {
     Zero,
     Valid(BlockHeader, &'a [u8]),
-    /// Neither zero nor a block that verifies at this position.
+    /// A block that verifies at the LSN its header names, not at this position.
+    Misplaced(BlockHeader),
+    /// Neither zero nor a block that verifies, here or at the LSN its header names.
     Invalid,
 }
 
@@ -97,8 +99,11 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
         file_id: b[FILE_ID..BLOCK_HEADER].try_into().unwrap(),
     };
     let fits = usize::from(header.used) <= payload(b.len());
-    if header.lsn != at || header.count == 0 || header.index >= header.count || !fits {
+    if header.count == 0 || header.index >= header.count || !fits {
         return BlockState::Invalid;
+    }
+    if header.lsn != at {
+        return BlockState::Misplaced(header);
     }
     BlockState::Valid(
         header,
@@ -334,7 +339,8 @@ impl Batch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogProblem {
     /// A block neither zero nor valid where it lies. Past the end of the log recovery cannot
-    /// tell it from a torn block of the discarded batch, and only `verify` reports it.
+    /// tell one holding no misplaced block of its log from a torn block of the discarded batch,
+    /// and only `verify` reports it.
     Damaged,
     /// A valid block of an older batch past the end of the log.
     Stale,
@@ -450,6 +456,57 @@ fn accept<S: LogSource>(
     })
 }
 
+/// The least sector a device writes: a misdirected write lands at a multiple of it.
+const LEAST_SECTOR: usize = 512;
+
+/// Returns a gap at `end` when a block of `img`'s own log written for a position at or past `end`
+/// starts at the block at `at`, or at a sector inside it, which then holds neither zero nor a
+/// valid block.
+fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<LogFinding> {
+    let file_id = img.file_id;
+    let forced_past = |h: BlockHeader| {
+        (h.file_id == file_id && h.lsn >= end).then_some(LogFinding {
+            lsn: end,
+            problem: LogProblem::Gap,
+        })
+    };
+    let Slot::Bytes(mut b) = img.slot(at) else {
+        return None;
+    };
+    match read_block(at, &b) {
+        BlockState::Misplaced(h) => return forced_past(h),
+        BlockState::Invalid => {}
+        BlockState::Zero | BlockState::Valid(..) => return None,
+    }
+    let Slot::Bytes(next) = img.slot(Lsn(at.0 + img.block as u64)) else {
+        return None;
+    };
+    b.extend_from_slice(&next);
+    (LEAST_SECTOR..img.block)
+        .step_by(LEAST_SECTOR)
+        .find_map(
+            |k| match read_block(Lsn(at.0 + k as u64), &b[k..k + img.block]) {
+                BlockState::Misplaced(h) => forced_past(h),
+                _ => None,
+            },
+        )
+}
+
+/// Returns a gap at `end` when a block of the segment holding `end`, below `from`, was written
+/// for a position at or past `end`: a batch lost to a misdirected write lies in its own segment.
+pub(super) fn misplaced_below<S: LogSource>(
+    img: &mut LogImage<S>,
+    from: Lsn,
+    end: Lsn,
+) -> Option<LogFinding> {
+    let base = end.0 - end.0 % img.segment;
+    let below: Vec<Lsn> = img
+        .blocks_from(Lsn(base))
+        .take_while(|at| at.0 < from.0.min(base + img.segment))
+        .collect();
+    below.into_iter().find_map(|at| landed_at(img, at, end))
+}
+
 /// Read the batches of `img` from the batch starting at `from`, and classify what lies past them.
 ///
 /// Each accepted batch goes to `visit` as it is read, with whether it is the first after a gap,
@@ -527,11 +584,15 @@ pub(super) fn scan<S: LogSource>(
                 }),
                 Slot::Bytes(b) => match read_block(at, &b) {
                     BlockState::Zero => {}
-                    BlockState::Invalid if mode == Mode::Recovery => {}
-                    BlockState::Invalid => out.findings.push(LogFinding {
-                        lsn: at,
-                        problem: LogProblem::Damaged,
-                    }),
+                    BlockState::Invalid | BlockState::Misplaced(_) if mode == Mode::Recovery => {
+                        out.findings.extend(landed_at(img, at, pos));
+                    }
+                    BlockState::Invalid | BlockState::Misplaced(_) => {
+                        out.findings.push(LogFinding {
+                            lsn: at,
+                            problem: LogProblem::Damaged,
+                        });
+                    }
                     BlockState::Valid(h, _) if h.file_id != img.file_id => {
                         out.findings.push(LogFinding {
                             lsn: at,

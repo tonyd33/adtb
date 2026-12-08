@@ -600,10 +600,15 @@ fn a_scan_accepts_whole_batches_in_sequence_and_stops_or_reports_at_the_rest() {
     let at = s[1].0 as usize;
     seg(&mut img)[at..at + BLOCK].copy_from_slice(&elsewhere);
     let damaged = vec![found(s[1], Damaged)];
+    let lost = found(s[1], Gap);
+    let refused = Scanned {
+        fatal: Some(lost),
+        ..ended(vec![(s[0], 3)], s[1], vec![lost])
+    };
     row(
         "a block valid elsewhere",
         img,
-        first(),
+        refused,
         Some(ended(vec![(s[0], 3)], s[1], damaged)),
     );
 
@@ -958,6 +963,8 @@ enum Planted {
     Stale,
     /// A whole block of the next batch, written for another file.
     Foreign,
+    /// A whole block of the next batch, written for the block after it.
+    Misplaced,
 }
 
 /// Returns a segment of `len` bytes holding batches of one commit record, sequence 1 to
@@ -973,6 +980,14 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
     let mut b = match planted {
         Planted::Torn | Planted::Stale => frame(lsn, 1, 1, &[0; 16], &records(1), TAIL_BLOCK),
         Planted::Foreign => frame(lsn, batches + 1, 1, &[7; 16], &records(1), TAIL_BLOCK),
+        Planted::Misplaced => frame(
+            Lsn(lsn.0 + block),
+            batches + 1,
+            1,
+            &[0; 16],
+            &records(1),
+            TAIL_BLOCK,
+        ),
     };
     if let Planted::Torn = planted {
         b[TAIL_BLOCK - 1] ^= 1;
@@ -983,17 +998,21 @@ fn tailed(len: usize, batches: u64, planted: Planted, at: u64) -> Vec<u8> {
 
 /// Returns what a scan in `mode` of a log of `batches` one-block batches followed by blank blocks
 /// up to `planted` at block `at` finds, from the log format: a torn block is damage only to
-/// verify, a stale or foreign block is reported to both, and a foreign one stops recovery.
+/// verify, a stale or foreign block is reported to both, a foreign one stops recovery, and a
+/// misplaced one stops recovery at a gap at the end of the log and is damage to verify.
 fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned {
     let block = TAIL_BLOCK as u64;
     let lsn = Lsn(at * block);
     let finding = match (planted, mode) {
         (Planted::Torn, Mode::Recovery) => None,
-        (Planted::Torn, Mode::Verify) => Some(found(lsn, LogProblem::Damaged)),
+        (Planted::Torn | Planted::Misplaced, Mode::Verify) => Some(found(lsn, LogProblem::Damaged)),
         (Planted::Stale, _) => Some(found(lsn, LogProblem::Stale)),
         (Planted::Foreign, _) => Some(found(lsn, LogProblem::Foreign)),
+        (Planted::Misplaced, Mode::Recovery) => Some(found(Lsn(batches * block), LogProblem::Gap)),
     };
-    let fatal = finding.filter(|f| mode == Mode::Recovery && f.problem == LogProblem::Foreign);
+    let fatal = finding.filter(|f| {
+        mode == Mode::Recovery && matches!(f.problem, LogProblem::Foreign | LogProblem::Gap)
+    });
     Scanned {
         batches: (0..batches).map(|i| (Lsn(i * block), 1)).collect(),
         resumed: Vec::new(),
@@ -1020,6 +1039,13 @@ fn tail_scanned<S: super::block::LogSource>(img: &mut LogImage<S>, mode: Mode) -
 
 const TAIL_BLOCK: usize = 512;
 
+const PLANTED: [Planted; 4] = [
+    Planted::Torn,
+    Planted::Stale,
+    Planted::Foreign,
+    Planted::Misplaced,
+];
+
 /// Space: each kind of block a scan reports, after a blank run of every length from one block to
 /// past a chunk's end, at a chunk's first, middle and last block and at the segment's last, read
 /// from memory and from segment files, scanned for recovery and verify; and the tail clear of
@@ -1035,11 +1061,10 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
     let segment = 3 * CHUNK as u64;
     let last = segment / block - 1;
     let ats = [chunk, chunk + chunk / 2, 2 * chunk - 1, last];
-    let kinds = [Planted::Torn, Planted::Stale, Planted::Foreign];
     let mut cases = Vec::new();
     for at in ats {
         for run in 1..=(chunk + 2).min(at - 1) {
-            for planted in kinds {
+            for planted in PLANTED {
                 cases.push((planted, at, at - run));
             }
         }
@@ -1117,7 +1142,10 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
         drv.close(file);
     });
 
-    assert_eq!(cases.len(), 3 * (chunk - 1 + 3 * (chunk + 2)) as usize);
+    assert_eq!(
+        cases.len(),
+        PLANTED.len() * (chunk - 1 + 3 * (chunk + 2)) as usize
+    );
     assert_eq!(4 * cases.len(), got.len());
     assert_eq!(want, got);
     assert_eq!(cases.len(), cleared);

@@ -153,13 +153,12 @@ impl OsRuntime {
         self.backend.files.crash()
     }
 
-    /// Returns the path of each write the faults lost or landed at another offset, in admission
-    /// order.
+    /// Returns the path, offset and length of each write the faults lost, in admission order.
     ///
     /// Panics:
     /// - The runtime was not made by [`OsRuntime::with_faults`].
-    pub fn dropped_writes(&self) -> Vec<String> {
-        self.backend.files.dropped_writes()
+    pub fn lost_writes(&self) -> Vec<(String, u64, u64)> {
+        self.backend.files.injector().lost_writes()
     }
 
     /// Inject `faults` from now on, keeping what earlier faults left.

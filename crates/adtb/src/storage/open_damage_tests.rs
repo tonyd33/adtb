@@ -1174,7 +1174,8 @@ fn first_segment(files: &mut Files) -> &mut Vec<u8> {
 /// Refuse a log recovery cannot read from its checkpoint or its redo LSN as foreign at the block
 /// another file's log wrote that it holds there or at a segment's start, and as damaged at that
 /// LSN when it holds none: their log as long as ours, longer, shorter, or ending a segment before
-/// our checkpoint; a torn block at the checkpoint or redo LSN; their block at the redo LSN.
+/// our checkpoint; a torn block at the redo LSN; their block at the redo LSN. Refuse a torn block
+/// at the checkpoint at a gap where the log stops, at that block.
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed() {
@@ -1249,7 +1250,10 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         (
             "a torn block at the checkpoint",
             torn(ours.clone(), block_of(at)),
-            damaged(at),
+            LogFinding {
+                lsn: block_of(at),
+                problem: LogProblem::Gap,
+            },
         ),
         (
             "a torn block at the redo LSN",
@@ -1284,7 +1288,7 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
     }
 }
 
-/// Returns the detail of the open's refusal of a log for `finding`, foreign or damaged.
+/// Returns the detail of the open's refusal of a log for `finding`, foreign, damaged or a gap.
 fn expected(finding: crate::storage::LogFinding) -> String {
     let at = finding.lsn.0;
     match finding.problem {
@@ -1292,6 +1296,7 @@ fn expected(finding: crate::storage::LogFinding) -> String {
             format!("the log block at LSN {at} was written by another file's log")
         }
         crate::storage::LogProblem::Damaged => format!("the log block at LSN {at} is damaged"),
+        crate::storage::LogProblem::Gap => format!("the log continues past a gap at LSN {at}"),
         other => panic!("no refusal of a log is stated for {other:?}"),
     }
 }

@@ -2110,6 +2110,21 @@ page's log position with the retained log; a lost write whose log has
 left the retained log, on a page not read by recovery, is not
 detected.
 
+A write to the log that the device loses or misdirects is detected, and
+the open refuses naming the log position where commits were lost,
+except in three cases that one file holds no evidence of:
+
+- a write of the last batches the log forced that the device reports
+  durable and then loses whole, when no later batch is forced and no
+  page reaches the file carrying a position they hold;
+- such a write misdirected into another file;
+- such a write misdirected within the log onto bytes a later write the
+  crash tore overwrites.
+
+In these cases the open succeeds without the commits those batches
+held. Durability of an acknowledged commit assumes the device keeps a
+write it reports durable.
+
 ### 11.1 Verification
 
 `verify` checks the whole database; `verify r` checks the constructor

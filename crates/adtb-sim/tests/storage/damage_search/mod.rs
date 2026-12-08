@@ -145,24 +145,6 @@ const KNOWN: &[Known] = &[
     },
     Known {
         vacuum: false,
-        fault: Fault::LostEarlier,
-        kind: Kind::Directory,
-        owner: Some(world::Rel::Tags),
-        consumer: Consumer::Verify,
-        what: "verify names an intact page",
-        ticket: BLANK_OPEN,
-        seed: 3,
-        at: 646,
-        then: Some((
-            Point {
-                at: 651,
-                injection: Injection::Torn,
-            },
-            Kind::Engine,
-        )),
-    },
-    Known {
-        vacuum: false,
         fault: Fault::Recycled,
         kind: Kind::Engine,
         owner: None,

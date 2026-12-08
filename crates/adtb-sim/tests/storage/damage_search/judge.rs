@@ -372,6 +372,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let mut unarmed = BTreeSet::new();
     let end = case.ran.cut.unwrap_or(usize::MAX);
     let follows = followed(case);
+    let left = ledger::evidence(&case.ran.files);
     for hit in &case.hits {
         let written = match hit.fault {
             Fault::UnreadableLasting => incarnation_met(case, hit.written),
@@ -411,6 +412,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                 && alive
                 && !unlogged_before_gap(case, &w, found);
             let must_not_name = case.ran.damaged != Some(w.pid)
+                && !left.as_ref().is_some_and(|e| recorded(e, &w))
                 && match hit.fault {
                     Fault::Torn | Fault::UnreadableOnce => true,
                     Fault::LostEarlier => !stale,
@@ -508,6 +510,16 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         open_only,
         baseline,
     }
+}
+
+/// Returns whether `e` holds damage of the page `w` wrote that verify reports, of the copy `w`
+/// wrote: no free or image of the page follows `w` in the retained log, and the damage list names
+/// the page or a record of it follows `w` there.
+fn recorded(e: &Evidence, w: &WriteOut) -> bool {
+    let listed = e.list.as_ref().is_some_and(|l| l.contains(&w.pid));
+    let ended = e.ended.iter().any(|&(p, at, _)| p == w.pid && at > w.lsn);
+    let record = e.records.iter().any(|&(p, at, _)| p == w.pid && at > w.lsn);
+    !ended && (listed || record)
 }
 
 /// Returns the mark of every page that lost a write, whatever its state at the end: a detection

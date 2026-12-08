@@ -100,7 +100,9 @@ performs these steps in order, and returns only when all succeed:
    file is encrypted. A missing key fails with `KeyRequired`, a wrong
    one with `WrongKey`.
 3. Recover: the file then reflects every commit acknowledged before
-   the last close or crash.
+   the last close or crash, but for the device faults
+   [catalog.md](catalog.md#11-integrity-and-maintenance) names as
+   undetectable; a detected loss of the log fails the open with `Corrupt`.
 4. Compare the shipped log with the file's log migration by migration.
    One must be a prefix of the other; otherwise open fails with
    `Diverged` naming the first version where they differ. Open never
