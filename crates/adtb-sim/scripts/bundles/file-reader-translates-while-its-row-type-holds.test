@@ -1,0 +1,30 @@
+# A pinned write reading a file is not translated through later operators: it registers across
+# a migration that leaves its row type alone, and a migration changing that type is refused.
+seed 107
+log
+  module shop
+  add module shop
+  add type Named = { name: Text }
+  add relation loaded : Named key name
+  add type Other = { x: Text }
+  module shop
+  add field Other.y: Text fill ""
+bundle load-1.0 pins 1 edition "2026-10"
+  import shop
+  txn load () -> I64 =
+    transact
+      insert loaded from (from r in read_csv("names.csv", Named) select r)
+      return 1
+reopen
+
+call load-1.0 1 error BadInput { source: "names.csv", line: 0, detail: "names.csv: No such file or directory (os error 2)" }
+
+bundle load-1.0 pins 1 edition "2026-10"
+  import shop
+  txn load () -> I64 =
+    transact
+      insert loaded from (from r in read_csv("names.csv", Named) select r)
+      return 1
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "add field Named.n: I64 fill 0", detail: "bundle load-1.0 pins 1: `load` has no translation: it reads a file of `Named` whole, and its field `n` differs" } } }
+  module shop
+  add field Named.n: I64 fill 0

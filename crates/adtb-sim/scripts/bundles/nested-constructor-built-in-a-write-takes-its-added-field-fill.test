@@ -1,0 +1,76 @@
+# A constructor nested in the value a pinned write stores takes a field its type gained after
+# the pin from the fill of the operator that added it, at every write form.
+seed 104
+log
+  module shop
+  add module shop
+  add type Addr = { city: Text }
+  add type Item = { sku: Text, at: Addr }
+  add relation items : Item key sku
+  module shop
+  add field Addr.zip: Text fill match
+    | Addr a -> a.city ++ "-z"
+bundle shop-1.0 pins 1 edition "2026-10"
+  import shop
+  txn put (s: Text) -> Text =
+    transact
+      insert items { sku: s, at: Addr { city: "p" } }
+      return s
+  txn copy (s: Text) -> Text =
+    transact
+      insert items from (from i in items where i.sku == "a" select Item { sku: s, at: Addr { city: "c" } })
+      return s
+  txn move (s: Text) -> Text =
+    transact
+      update i in items where i.sku == s set Item { i with at: Addr { city: "m" } }
+      return s
+  txn reput (s: Text) -> Text =
+    transact
+      insert items { sku: s, at: Addr { city: "u" } }
+        unless conflict on key
+        else update old set new
+      return s
+  txn bound (s: Text) -> Text =
+    transact
+      let a = Addr { city: "l" }
+      insert items { sku: s, at: a }
+      return s
+reopen
+
+call shop-1.0 1 committed
+  "a"
+----
+"a"
+
+call shop-1.0 2 committed
+  "b"
+----
+"b"
+
+call shop-1.0 3 committed
+  "b"
+----
+"b"
+
+call shop-1.0 4 committed
+  "a"
+----
+"a"
+
+call shop-1.0 4 committed
+  "c"
+----
+"c"
+
+call shop-1.0 5 committed
+  "d"
+----
+"d"
+
+query rowsort
+  from i in items select i.sku ++ ":" ++ i.at.city ++ ":" ++ i.at.zip
+----
+"a:u:u-z"
+"b:m:m-z"
+"c:u:u-z"
+"d:l:l-z"

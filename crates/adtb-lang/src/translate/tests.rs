@@ -700,25 +700,6 @@ fn a_write_into_a_deprecated_constructor_is_refused_naming_the_deprecation() {
 }
 
 #[test]
-fn a_write_of_a_constructor_that_gained_a_field_translates_and_a_nested_one_is_refused() {
-    let insert = "txn t (e: Text) -> Text =
-  transact
-    insert identities.EmailPass { user: users.key(1), email: e }
-    return e";
-    translated(&[V1, ADD_VERIFIED], 1, insert).expect("the insert takes the fill");
-    let nested = "txn t (n: Text) -> Text =
-  transact
-    insert users { name: n, tier: Paid }
-    return n";
-    let (op, reason) = refused_across(&[V1, ADD_SEATS], 1, nested);
-    assert_eq!("add field Tier.Paid.seats: I32 fill 1", op);
-    assert_eq!(
-        "it builds `Tier.Paid` without field `seats`, outside a write",
-        reason
-    );
-}
-
-#[test]
 fn a_parameter_reaching_a_type_under_two_narrowings_checks_both() {
     let body = "query q (p: { a: Identity.Google, b: Identity.EmailPass }) -> Set Text =
   from i in identities.EmailPass select i.email";
@@ -778,29 +759,6 @@ fn a_removed_constructor_is_blamed_on_its_removal_not_a_set_listing_it() {
     assert_eq!(
         "it writes `Identity.Google`, which the current version lacks",
         reason
-    );
-}
-
-#[test]
-fn a_read_of_the_past_or_of_a_file_is_refused_naming_no_operator() {
-    let at = "query q (t: Instant) -> Set Text = at instant t { from u in users select u.name }";
-    assert_eq!(
-        Err(Untranslatable {
-            operator: None,
-            reason: "it reads the past in an `at` block".into(),
-        }),
-        translated(&[V1, ADD_SEATS], 1, at).map(|_| ())
-    );
-    let file = r#"txn q () -> I64 =
-  transact
-    insert users from read_csv("users.csv", User)
-    return 0"#;
-    assert_eq!(
-        Err(Untranslatable {
-            operator: None,
-            reason: "it reads a file".into(),
-        }),
-        translated(&[V1, ADD_SEATS], 1, file).map(|_| ())
     );
 }
 

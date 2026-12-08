@@ -908,7 +908,8 @@ struct Given {
     fields: BTreeMap<String, Tm>,
 }
 
-/// Returns `kind`'s terms that stay the value of a write's row: a branch, a body, an element.
+/// Returns `kind`'s terms that stay the value of a write's row or a part of it: a branch, a body,
+/// an element, a field.
 #[deny(
     clippy::wildcard_enum_match_arm,
     clippy::match_wildcard_for_single_variants
@@ -923,13 +924,16 @@ fn carries(kind: &Kind) -> Vec<bool> {
         }
         Kind::Let(..) | Kind::LetBang(..) | Kind::For(..) | Kind::Block(..) => out[1] = true,
         Kind::Case { .. } => out.iter_mut().skip(1).for_each(|b| *b = true),
-        Kind::Singleton(_) | Kind::Union(..) => out.iter_mut().for_each(|b| *b = true),
+        Kind::Singleton(_)
+        | Kind::Union(..)
+        | Kind::Record(..)
+        | Kind::Ctor { .. }
+        | Kind::Restrict(..)
+        | Kind::Fix(..) => out.iter_mut().for_each(|b| *b = true),
         Kind::Var(..)
         | Kind::Const(..)
         | Kind::Prim(..)
-        | Kind::Record(..)
         | Kind::Field(..)
-        | Kind::Ctor { .. }
         | Kind::Lam(..)
         | Kind::App(..)
         | Kind::Call { .. }
@@ -952,8 +956,6 @@ fn carries(kind: &Kind) -> Vec<bool> {
         | Kind::Only(..)
         | Kind::At { .. }
         | Kind::Present { .. }
-        | Kind::Restrict(..)
-        | Kind::Fix(..)
         | Kind::Reject(..)
         | Kind::Unreachable
         | Kind::Skip

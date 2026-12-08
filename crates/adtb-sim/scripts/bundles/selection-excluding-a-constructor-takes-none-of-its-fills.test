@@ -1,0 +1,35 @@
+# A pinned insert of rows a constructor selection keeps fills only the constructors it keeps: an
+# excluded constructor's field whose fill no longer translates refuses nothing.
+seed 108
+log
+  module m
+  add module m
+  add type P = X | Y
+  add type H { id: I64 } = A { n: I64 } | B { n: I64 }
+  add relation hs : H key id
+  add relation olds : H key id
+  module m
+  add field H.B.t: Tag P fill X
+  module m
+  deprecate P.X
+  module m
+  remove constructor P.X
+bundle web-1.0 pins 1 edition "2026-10"
+  import m
+  txn copy () -> I64 =
+    transact
+      insert hs from ((from o in olds select o).A)
+      return 1
+reopen
+
+run
+  insert olds from [A { id: 1, n: 10 }, B { id: 2, n: 20, t: Y }]
+
+call web-1.0 1 committed
+----
+1
+
+query rowsort
+  from h in hs select h.id
+----
+1

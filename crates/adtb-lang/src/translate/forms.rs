@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use crate::kernel::{Kind, Search, Terms, Tm, Var};
+use crate::types::RelId;
 
 /// Returns whether `t` reads a row a conflict probe returned, `probed` the variables bound to one.
 pub(super) fn reads_probed(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> bool {
@@ -172,13 +173,13 @@ pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option
     }
 }
 
-/// Returns whether `set` holds only rows read from one relation: the relation, a constructor
-/// relation of it, a comprehension over one that yields its bound row, or a `top` of one.
-pub(super) fn rows_of(terms: &Terms, set: Tm) -> bool {
+/// Returns the relation `set` holds only rows read from: the relation, a constructor relation of
+/// it, a comprehension over one that yields its bound row, or a `top` of one.
+pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
     match terms.kind(set) {
-        Kind::Rel(..) | Kind::Transition(..) => true,
+        Kind::Rel(r, _) | Kind::Transition(_, r, _) => Some(*r),
         Kind::Restrict(x, _) => rows_of(terms, *x),
-        Kind::For(v, source, body) => rows_of(terms, *source) && yields(terms, *body, *v),
+        Kind::For(v, source, body) => rows_of(terms, *source).filter(|_| yields(terms, *body, *v)),
         Kind::Top { source, .. } => rows_of(terms, *source),
         Kind::Var(..)
         | Kind::Const(..)
@@ -223,7 +224,7 @@ pub(super) fn rows_of(terms: &Terms, set: Tm) -> bool {
         | Kind::Fail(..)
         | Kind::LetBang(..)
         | Kind::Block(..)
-        | Kind::Transact(..) => false,
+        | Kind::Transact(..) => None,
     }
 }
 

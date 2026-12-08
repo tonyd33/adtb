@@ -1,0 +1,30 @@
+# A pinned insert whose rows a fixpoint builds takes a generated default for a field added after
+# the pin, and the fixpoint still reaches its end.
+seed 106
+log
+  module m
+  add module m
+  add type Ev = { id: I64, made: Instant }
+  add relation evs : Ev key id
+  module m
+  add field Ev.at: Instant fill match
+    | Ev e -> e.made
+  module m
+  add default evs.at = generate clock
+bundle web-1.0 pins 1 edition "2026-10"
+  import m
+  txn chain (t: Instant) -> I64 =
+    transact
+      insert evs from (fix s = [Ev { id: 1, made: t }] in s)
+      return 1
+reopen
+
+call web-1.0 1 committed
+  from e in (match Instant.parse("2999-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select e
+----
+1
+
+query
+  from e in evs select { id: e.id, generated: e.at < e.made }
+----
+{ id: 1, generated: true }

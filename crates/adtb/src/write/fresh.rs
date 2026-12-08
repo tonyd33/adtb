@@ -10,8 +10,9 @@ use crate::exec::Val;
 pub(super) type Occurrences = BTreeMap<u32, (Generator, RelId)>;
 
 /// Returns `t` with each path to a `Fresh` given its own placeholder, numbered, over the
-/// variables bound around it, so that its value is one per evaluation. Adds the
-/// placeholders' numbers to `out`. `outer` holds the variables bound around `t`.
+/// variables bound around it but a fixpoint's own, so that its value is one per evaluation and
+/// one across a fixpoint's rounds. Adds the placeholders' numbers to `out`. `outer` holds the
+/// variables bound around `t`.
 pub(super) fn rewrite(
     schema: &Schema,
     terms: &mut Terms,
@@ -19,9 +20,14 @@ pub(super) fn rewrite(
     outer: &[Var],
     out: &mut Occurrences,
 ) -> Tm {
-    let mut fresh = HashMap::new();
-    let mut scope = outer.to_vec();
-    walk(schema, terms, t, &mut scope, &mut fresh, out)
+    walk(
+        schema,
+        terms,
+        t,
+        &mut outer.to_vec(),
+        &mut HashMap::new(),
+        out,
+    )
 }
 
 fn holds_fresh(terms: &Terms, t: Tm, memo: &mut HashMap<Tm, bool>) -> bool {
@@ -91,7 +97,9 @@ fn walk(
     let mut new = Vec::with_capacity(cs.len());
     for (c, b) in cs.iter().zip(kind.bound()) {
         let n = scope.len();
-        scope.extend(b);
+        if !kind.is_fix() {
+            scope.extend(b);
+        }
         new.push(walk(schema, terms, *c, scope, memo, out));
         scope.truncate(n);
     }

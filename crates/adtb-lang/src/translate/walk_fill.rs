@@ -28,7 +28,7 @@ impl Walk<'_, '_> {
         let Ty::Data { def, .. } = src_ty else {
             let mut given = Vec::with_capacity(fields.len());
             for (n, f) in fields {
-                given.push((n.clone(), self.tm(out, *f, None)?));
+                given.push((n.clone(), self.tm(out, *f, site)?));
             }
             return Ok(self.b(out).ctor(ctor, given, ty));
         };
@@ -44,14 +44,14 @@ impl Walk<'_, '_> {
         let mut given = BTreeMap::new();
         for (n, f) in fields {
             if let Some(image) = self.map.field(*def, Some(ctor), n) {
-                given.insert(image, self.tm(out, *f, None)?);
+                given.insert(image, self.tm(out, *f, site)?);
             }
         }
         for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
             if given.contains_key(&n) {
                 continue;
             }
-            let value = match site.filter(|s| self.map.to.relation(s.rel).elem_def == *to) {
+            let value = match site {
                 Some(s) => {
                     let lacked = Lacked {
                         def: *to,
@@ -108,24 +108,17 @@ impl Walk<'_, '_> {
         let (def, k, name, fty) = (lacked.def, lacked.k, lacked.name, lacked.ty);
         let old_ty = out.var_info(old).ty.clone();
         let set = Map::ctor_set(self.map.to, &old_ty).unwrap_or_default();
-        if !set.contains(&k) {
+        if !matches!(old_ty, Ty::Data { def: d, .. } if d == def) || !set.contains(&k) {
             return Ok(fallback);
         }
         let row = self.b(out).var(old);
         if set == [k] {
             return Ok(self.b(out).field(row, name));
         }
-        let Ty::Data { args, .. } = &old_ty else {
-            return Ok(fallback);
-        };
         let mut arms = Vec::with_capacity(set.len());
         for c in set {
-            let arm_ty = Ty::Data {
-                def,
-                args: args.clone(),
-                ctors: self.map.to.normalize_ctors(def, vec![c]),
-            };
-            let y = out.var(&format!("{}_{c}", out.var_info(old).name), arm_ty.clone());
+            let arm_ty = super::restricted(self.map.to, &old_ty, c);
+            let y = out.var(&format!("{}_{c}", out.var_info(old).name), arm_ty);
             let body = if c == k {
                 let mut b = self.b(out);
                 let y_tm = b.var(y);
@@ -150,7 +143,7 @@ impl Walk<'_, '_> {
     ) -> R<Tm> {
         let (def, k, name) = (lacked.def, lacked.k, lacked.name);
         let r = self.map.to.relation(rel);
-        let td = self.map.to.ty(r.elem_def);
+        let td = self.map.to.ty(def);
         let filled = td.field(td.ctor_at(k), name);
         let default = r.defaults.iter().position(|d| Some(d.field) == filled);
         if let Some(i) = default {

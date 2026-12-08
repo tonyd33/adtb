@@ -832,6 +832,11 @@ impl Terms {
 }
 
 impl Kind {
+    /// Returns whether this is a fixpoint, whose variables take a new value each round.
+    pub fn is_fix(&self) -> bool {
+        matches!(self, Kind::Fix(..))
+    }
+
     /// Returns whether this is a write term, `fail` included.
     pub fn is_write(&self) -> bool {
         self.written().is_some() || matches!(self, Kind::Fail(_))

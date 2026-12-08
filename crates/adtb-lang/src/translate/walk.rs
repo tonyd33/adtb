@@ -5,7 +5,7 @@ use crate::evolve::Resolved;
 use crate::ids::{CatFunctionId, CatIndexId, CatRelId};
 use crate::kernel::{Agg, Build, Conflict, Kind, Prim, Terms, Tm, Var};
 use crate::schema::Schema;
-use crate::schema::ty::subtype;
+use crate::schema::ty::{key_field_ty, subtype};
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};
@@ -22,6 +22,9 @@ mod keys;
 pub(super) struct Site {
     rel: RelId,
     old: Option<Var>,
+    /// The innermost selection of the pin the stored value is under, whose constructors are the
+    /// only ones stored.
+    only: Option<Tm>,
 }
 
 /// A field a write's value lacks: field `name` of type `ty` of constructor `k` of `def`, at the
@@ -42,8 +45,8 @@ pub(super) struct Walk<'p, 'a> {
     memo: HashMap<(Tm, Option<Site>), Tm>,
     /// The rows a fill reads, each a constructor value under construction.
     rows: HashMap<Var, Rc<Given>>,
-    /// The `let`-bound variables an insert stores as a row, with the relation of the insert the
-    /// `let` builds its value for.
+    /// The `let`- or `fix`-bound variables an insert stores as a row, with the relation of the
+    /// insert their value is built for.
     stored: HashMap<Var, RelId>,
     /// The variables bound to a row a conflict probe returned, whose constructor is any the probe
     /// can reach, and what those rows bind.
@@ -77,8 +80,8 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
     }
 
-    /// Note each `let`-bound variable whose value an insert or upsert of the arena stores as a
-    /// row.
+    /// Note each `let`- or `fix`-bound variable whose value an insert or upsert of the arena
+    /// stores as a row.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -88,8 +91,9 @@ impl<'p, 'a> Walk<'p, 'a> {
         let bound: HashSet<Var> = self
             .src
             .iter()
-            .filter_map(|n| match n.kind {
-                Kind::Let(v, ..) => Some(v),
+            .flat_map(|n| match &n.kind {
+                Kind::Let(v, ..) => vec![*v],
+                Kind::Fix(binds, _) => binds.iter().map(|&(v, _)| v).collect(),
                 Kind::Var(..)
                 | Kind::Const(..)
                 | Kind::Prim(..)
@@ -119,7 +123,6 @@ impl<'p, 'a> Walk<'p, 'a> {
                 | Kind::Agg { .. }
                 | Kind::Group { .. }
                 | Kind::Top { .. }
-                | Kind::Fix(..)
                 | Kind::Fresh(..)
                 | Kind::Placeholder { .. }
                 | Kind::Only(..)
@@ -137,7 +140,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 | Kind::Fail(..)
                 | Kind::LetBang(..)
                 | Kind::Block(..)
-                | Kind::Transact(..) => None,
+                | Kind::Transact(..) => Vec::new(),
             })
             .collect();
         for n in self.src.iter() {
@@ -335,8 +338,8 @@ impl<'p, 'a> Walk<'p, 'a> {
     }
 
     /// Returns whether `t`, at write site `site`, stores a value it does not build: no
-    /// constructor, no branch carrying the site on, and no `let`-bound variable whose value is
-    /// built for `site`.
+    /// constructor, no branch carrying the site on, no `let`- or `fix`-bound variable whose value
+    /// is built for `site`, and no selection of one of these.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -350,8 +353,9 @@ impl<'p, 'a> Walk<'p, 'a> {
                     && self
                         .stored
                         .get(v)
-                        .is_none_or(|&rel| Site { rel, old: None } != site)
+                        .is_none_or(|&rel| (rel, None) != (site.rel, site.old))
             }
+            Kind::Restrict(x, _) => self.stored_whole(*x, site),
             Kind::Const(..)
             | Kind::Prim(..)
             | Kind::Record(..)
@@ -369,7 +373,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Try(..)
             | Kind::Rel(..)
             | Kind::Transition(..)
-            | Kind::Restrict(..)
             | Kind::Singleton(..)
             | Kind::Union(..)
             | Kind::For(..)
@@ -425,19 +428,31 @@ impl<'p, 'a> Walk<'p, 'a> {
             Kind::Case { scrutinee, arms } => {
                 return self.case(out, t, scrutinee, &arms, site);
             }
-            Kind::At { .. } => {
-                return Err(refused(None, "it reads the past in an `at` block"));
-            }
             Kind::Prim(Prim::ReadFile { .. }, _) => {
-                return Err(refused(None, "it reads a file"));
+                self.map
+                    .shown(elem(&src_ty))
+                    .map_err(|l| self.p.lost(&l, "reads a file of"))?;
+                self.generic(out, &kind, site)?
             }
             Kind::Insert(rel, rows) => {
                 self.written(rel, self.src.ty(rows), None)?;
                 let to = self.relation(rel)?;
-                let rows = self.tm(out, rows, Some(Site { rel: to, old: None }))?;
+                let rows = self.tm(
+                    out,
+                    rows,
+                    Some(Site {
+                        rel: to,
+                        old: None,
+                        only: None,
+                    }),
+                )?;
                 Kind::Insert(to, rows)
             }
             Kind::Replace(rel, rows, f) => return self.replace(out, rel, rows, f),
+            Kind::Restrict(..) => {
+                let only = site.map(|s| Site { only: Some(t), ..s });
+                self.generic(out, &kind, only)?
+            }
             Kind::Upsert {
                 rel,
                 rows,
@@ -449,7 +464,15 @@ impl<'p, 'a> Walk<'p, 'a> {
             } => {
                 self.written(rel, self.src.ty(rows), None)?;
                 let to = self.relation(rel)?;
-                let rows = self.tm(out, rows, Some(Site { rel: to, old: None }))?;
+                let rows = self.tm(
+                    out,
+                    rows,
+                    Some(Site {
+                        rel: to,
+                        old: None,
+                        only: None,
+                    }),
+                )?;
                 let on = match on {
                     Conflict::Key => {
                         self.same_key(rel)?;
@@ -487,7 +510,6 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Try(..)
             | Kind::Rel(..)
             | Kind::Transition(..)
-            | Kind::Restrict(..)
             | Kind::EmptySet
             | Kind::Singleton(..)
             | Kind::Union(..)
@@ -501,6 +523,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Fresh(..)
             | Kind::Placeholder { .. }
             | Kind::Only(..)
+            | Kind::At { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
@@ -567,7 +590,11 @@ impl<'p, 'a> Walk<'p, 'a> {
     fn generic(&mut self, out: &mut Terms, kind: &Kind, site: Option<Site>) -> R<Kind> {
         let carried = carries(kind);
         let bound = if let Kind::Let(v, ..) = kind {
-            self.stored.get(v).map(|&rel| Site { rel, old: None })
+            self.stored.get(v).map(|&rel| Site {
+                rel,
+                old: None,
+                only: None,
+            })
         } else {
             None
         };
@@ -923,13 +950,18 @@ impl<'p, 'a> Walk<'p, 'a> {
     }
 
     /// Refuse `set` when two of its elements may be one value at the pin: its elements do not
-    /// carry whole, and are no rows read from one relation, whose keys keep them apart.
+    /// carry whole or, for rows read from one relation, their keys do not.
     fn distinct(&self, set: Tm) -> R<()> {
-        if forms::rows_of(self.src, set) {
-            return Ok(());
-        }
+        let ty = match forms::rows_of(self.src, set) {
+            Some(rel) => Ty::Record(
+                (self.map.from.relation(rel).key.iter())
+                    .map(|f| (f.clone(), key_field_ty(self.map.from, rel, f)))
+                    .collect(),
+            ),
+            None => elem(self.src.ty(set)).clone(),
+        };
         self.map
-            .whole(elem(self.src.ty(set)), true, false)
+            .whole(&ty, true, false)
             .map_err(|l| self.p.lost(&l, "counts the values of"))
     }
 
@@ -1131,6 +1163,12 @@ impl<'p, 'a> Walk<'p, 'a> {
                 arms.push((k, y, self.b(out).unreachable(to_ty.clone())));
                 continue;
             };
+            if let Some(Kind::Restrict(_, kept)) = site.only.map(|r| self.src.kind(r))
+                && !kept.contains(&c)
+            {
+                arms.push((k, y, x));
+                continue;
+            }
             let y_tm = self.b(out).var(y);
             let mut given = BTreeMap::new();
             for (f, _) in Map::fields(self.map.from, *def, args, c) {
@@ -1266,6 +1304,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                     Some(Site {
                         rel: to,
                         old: Some(x2),
+                        only: None,
                     }),
                 )?;
                 let fty = Ty::Fn(

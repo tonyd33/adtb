@@ -1,0 +1,38 @@
+# Rows of one relation stay distinct at the pin only while their key does: a count over them is
+# refused across a field added to the type of a key field, and runs across one added elsewhere.
+seed 105
+log
+  module shop
+  add module shop
+  add type Code = { a: I64 }
+  add type Note = { body: Text }
+  add type Item = { code: Code, note: Note }
+  add relation items : Item key code
+bundle keyed-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(i for i in items)
+reopen
+
+bundle keyed-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(i for i in items)
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add field Code.b: I64 fill 0", detail: "bundle keyed-1.0 pins 1: `n` has no translation: it counts the values of `Code` whole, and its field `b` differs" } } }
+  module shop
+  add field Code.b: I64 fill 0
+
+bundle keyed-1.0 pins 1 edition "2026-10"
+  import shop
+  query n () -> I64 = count(i for i in items)
+migrate
+  module shop
+  add field Note.lang: Text fill "en"
+
+run
+  transact
+    insert items { code: { a: 1 }, note: { body: "x", lang: "en" } }
+    insert items { code: { a: 2 }, note: { body: "x", lang: "fr" } }
+    return 0
+
+call keyed-1.0 1
+----
+2
