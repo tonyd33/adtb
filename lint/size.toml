@@ -49,7 +49,7 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 7390
-"crates/adtb-sim" = 285808
+"crates/adtb-sim" = 285790
 "crates/adtb-simkit" = 5378
 "crates/adtb-store" = 76131
 "crates/adtb-sys" = 8832
