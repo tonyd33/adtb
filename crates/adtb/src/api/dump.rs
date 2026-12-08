@@ -685,6 +685,11 @@ fn settings_rows(schema: &Schema, rows: Rows, seeded: bool) -> Result<Rows, Erro
     if ctors.len() != read.len() || (seeded && codec.unheld(&read).is_some()) {
         return Err(damaged(SETTINGS));
     }
+    if let Some(setting) = super::settings::not_in_effect(&codec, &read) {
+        return Err(Error::invalid(format!(
+            "setting {setting} does not take effect in this engine yet"
+        )));
+    }
     Ok(rows)
 }
 

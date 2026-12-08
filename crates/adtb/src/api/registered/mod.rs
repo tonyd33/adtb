@@ -1244,6 +1244,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             ));
         }
         let e = &self.engine.call()?;
+        self.expire(e)?;
         let (entry, p, due) =
             reg.admitted(e, ordinal, args, self.read_only, || Ok(self.caller.clone()))?;
         let admitted = e.admit_program(

@@ -651,7 +651,9 @@ fn a_call_waiting_past_the_transaction_limit_fails_and_ends_its_transaction() {
         let (waited, committed) = outcome.lock().unwrap().take().expect("the waiter ran");
         adtb_testkit::refused_as(waited, &expired_at_five_seconds(), EXPIRED);
         adtb_testkit::refused_as(committed, &expired_at_five_seconds(), EXPIRED);
-        adtb_testkit::refused_as(holder.rollback(), &expired_at_five_seconds(), EXPIRED);
+        holder
+            .rollback()
+            .expect("the rollback of an aborted transaction succeeds");
         assert_eq!(vec![r#""ann""#], names(&db));
     });
 }

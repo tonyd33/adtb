@@ -482,6 +482,15 @@ impl Codec<SettingRow> {
         )
     }
 
+    /// Returns the name of the setting `s` is a row of.
+    pub(crate) fn name(&self, s: SettingRow) -> &str {
+        (self.ctors.iter())
+            .find(|shape| shape.ctor.id() == s.ctor())
+            .map_or("of no constructor of catalog::settings", |shape| {
+                shape.name.as_str()
+            })
+    }
+
     /// Returns the name of the first setting, in declared order, none of `rows` is a row of.
     pub(crate) fn unheld(&self, rows: &[SettingRow]) -> Option<&str> {
         let held: Vec<CatCtorId> = rows.iter().map(|s| s.ctor()).collect();

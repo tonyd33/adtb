@@ -178,11 +178,11 @@ fn versions_past_the_retention_window_leave_with_no_further_writes() {
                 .map(|(r, c)| t.pages(t.history(r, c).unwrap()).unwrap().len())
                 .sum::<usize>()
         };
-        let held = (0..19).any(|_| {
-            sleep(&rt, 100);
-            kept() > 0
-        });
-        assert!(held, "the window keeps the old versions before it passes");
+        sleep(&rt, 1900);
+        assert!(
+            kept() > 0,
+            "the window keeps the old versions until it passes"
+        );
         sleep(&rt, 5000);
         assert_eq!(
             0,

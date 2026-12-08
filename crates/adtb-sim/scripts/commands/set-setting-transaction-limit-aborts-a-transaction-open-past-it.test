@@ -1,6 +1,7 @@
-# An interactive transaction open longer than TransactionLimit is aborted: its later calls, its
-# commit and its rollback fail with TransactionExpired naming the limit, and its writes do not
-# land. One within the limit commits, and with no limit none expires.
+# An interactive transaction open longer than TransactionLimit is aborted: its later calls and its
+# commit fail with TransactionExpired naming the limit, a call before its text is read, its
+# rollback succeeds, and its writes do not land. One within the limit commits, and with no limit
+# none expires.
 use users
 
 run
@@ -32,9 +33,15 @@ commit u error TransactionExpired { limit: 10s, idle: False }
 
 begin v
 
-advance 10s
+in v run
+  insert users { id: users.key(7), name: "gil" }
 
-rollback v error TransactionExpired { limit: 10s, idle: False }
+advance 11s
+
+in v error TransactionExpired { limit: 10s, idle: False }
+  from x in nowhere select x
+
+rollback v
 
 run
   set setting TransactionLimit = { limit: None }

@@ -206,7 +206,10 @@ Open takes a slice of bundles of any editions; every generated
 `BundleDef` implements the object-safe `AnyBundleDef`.
 
 `PastLimits` names a stored body whose normal form nests deeper than
-this build's limits; a build whose limits admit it opens the file.
+this build's limits; a build whose limits admit it opens the file. It
+also names a file setting this build does not act on that the file holds
+at another value than its default
+([catalog.md](catalog.md#102-file-settings)).
 Opening charges a stored body nothing of the budget of compiling a
 text ([typing.md](typing.md)).
 

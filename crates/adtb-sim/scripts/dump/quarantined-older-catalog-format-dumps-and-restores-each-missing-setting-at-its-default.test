@@ -1,0 +1,50 @@
+# A file of catalog format 2 quarantined whole opens for `dump` alone and writes none of the rows
+# of settings it lacks. Its dump states the older catalog version, and the restore gives each
+# setting it holds no row of its default and keeps the rows it holds.
+use dump-app
+
+run
+  set setting RetryLimit = { retries: 3 }
+
+unseed IdleLimit
+
+unseed DefaultLease
+
+scribble catalog
+  format 2
+
+mark database
+
+reopen
+
+run
+  dump to "d"
+
+restore d to copy.adt
+----
+
+reopen
+
+query
+  from s in catalog::settings select s
+----
+StatementLimit { id: settings.key(194), limit: None }
+TransactionLimit { id: settings.key(195), limit: Some { value: 5s } }
+IdleLimit { id: settings.key(196), limit: None }
+StreamIdleLimit { id: settings.key(197), limit: 30s }
+RequestWindow { id: settings.key(198), keep: 1d }
+SafePointDelay { id: settings.key(199), delay: 100ms }
+ReplicaWait { id: settings.key(200), wait: 5s }
+DefaultLease { id: settings.key(201), lease: 30d }
+FeedRetention { id: settings.key(202), keep: 7d }
+StatsWindow { id: settings.key(203), length: 1min }
+StatsRetention { id: settings.key(204), keep: 30d }
+WaitSampling { id: settings.key(205), every: 1s, keep: 30d }
+ConflictLog { id: settings.key(206), rows: 10000 }
+VacuumBudget { id: settings.key(207), io: 0.1, cpu: 1.0 }
+ScrubInterval { id: settings.key(208), every: Some { value: 7d } }
+LeaseGrace { id: settings.key(346), grace: 1h }
+BlockingNoticePeriod { id: settings.key(347), period: 1d }
+ReplicaVacuumWait { id: settings.key(348), wait: 30s }
+RetryLimit { id: settings.key(451), retries: 3 }
+RetentionWindow { id: settings.key(470), length: 0s }

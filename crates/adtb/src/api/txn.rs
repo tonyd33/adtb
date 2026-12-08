@@ -225,7 +225,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
 
     /// End the transaction with the refusal of the limit it is past at the runtime's now, if it
     /// is open and past one.
-    fn expire(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
+    pub(super) fn expire(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
         let past = match self.state {
             State::Open { .. } => self.expiry.passed(e.rt.now()),
             State::Ended(_) | State::Closed => None,
@@ -270,6 +270,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         load: bool,
     ) -> Result<Vec<DynRows>, Error> {
         let e = &self.engine.call()?;
+        self.expire(e)?;
         let compiled = self.temps.as_ref().unwrap_or(&e.compiled);
         let p = Prepared::new(
             compiled,
@@ -378,20 +379,22 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     }
 
     /// Roll the transaction back. A transaction of a closed database ended uncommitted when it
-    /// closed. A transaction past its transaction or idle limit fails with `TransactionExpired`.
+    /// closed, and one past its transaction or idle limit when the engine aborted it: its
+    /// rollback succeeds.
     pub fn rollback(mut self) -> Result<(), Error> {
         let Ok(e) = self.engine.call() else {
             self.state = State::Closed;
             return Ok(());
         };
-        self.expire(&e)?;
+        if self.expire(&e).is_err() {
+            return Ok(());
+        }
         match std::mem::replace(&mut self.state, State::Closed) {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "permanent: a rollback ends the transaction with no failure"
             )]
             State::Open { tx, .. } => e.abort(self.id, *tx),
-            State::Ended(cause) if expired(&cause) => Err(cause),
             State::Ended(_) | State::Closed => Ok(()),
         }
     }

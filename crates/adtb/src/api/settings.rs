@@ -34,6 +34,18 @@ pub(super) fn deployed_state<R: Runtime>(
     ))
 }
 
+/// Returns the name of the first setting of `rows` the engine does not act on that holds another
+/// value than its default.
+pub(super) fn not_in_effect<'c>(
+    codec: &'c Codec<SettingRow>,
+    rows: &[SettingRow],
+) -> Option<&'c str> {
+    let defaults = SettingRow::defaults();
+    rows.iter()
+        .find(|&r| Settings::default().set(r) == Effect::NotYet && !defaults.contains(r))
+        .map(|r| codec.name(*r))
+}
+
 /// The file settings the engine acts on, each in microseconds or a count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings {
@@ -121,6 +133,11 @@ impl Settings {
     ) -> Result<Settings, OpenError> {
         let codec = Codec::<SettingRow>::new(catalog.schema());
         let rows = catalog.committed(pager, txns, &codec).map_err(corrupt)?;
+        if let Some(setting) = not_in_effect(&codec, &rows) {
+            return Err(OpenError::PastLimits {
+                object: format!("setting {setting} at another value than its default"),
+            });
+        }
         if !catalog.seeded(pager).map_err(corrupt)? {
             let all: Vec<SettingRow> = SettingRow::defaults().into_iter().chain(rows).collect();
             return Ok(Settings::of(&all));

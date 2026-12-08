@@ -532,6 +532,8 @@ pub(crate) struct Database<R: Runtime> {
     charged: grant::Charged,
     /// How many times a call asked a background vacuum to give up the vacuum lock.
     vacuum_yields: AtomicU64,
+    /// How many times a holder that does not yield took the vacuum lock.
+    vacuum_takes: AtomicU64,
     /// The relations an offline rebuild holds writes to, with the rebuild's thread.
     offline: Lock<BTreeMap<RelId, ThreadId>>,
     /// The holder's thread each thread waiting for the vacuum lock or a rebuild's gate waits on.
@@ -660,6 +662,7 @@ impl<R: Runtime> Database<R> {
             rebuild_waits: AtomicU64::new(0),
             charged: grant::Charged::default(),
             vacuum_yields: AtomicU64::new(0),
+            vacuum_takes: AtomicU64::new(0),
             offline: Lock::default(),
             waiting: Lock::default(),
             rebuilds_stopped: AtomicBool::new(false),

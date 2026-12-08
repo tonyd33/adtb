@@ -428,27 +428,6 @@ impl<R: Runtime> Engine<R> {
         })
     }
 
-    pub(super) fn envelope(&self) -> Result<Envelope, Error> {
-        Ok(self.envelope_of(self.hash.get()?))
-    }
-
-    /// Returns the envelope of the version the database is at, whose hash is `hash`.
-    pub(super) fn envelope_of(&self, hash: crate::catalog::Hash) -> Envelope {
-        let version = self
-            .catalog
-            .source()
-            .log()
-            .last()
-            .map_or(0, adtb_lang::evolve::Logged::number);
-        Envelope {
-            release: env!("CARGO_PKG_VERSION").to_owned(),
-            edition: super::bundle::EDITION.to_owned(),
-            schema_version: version,
-            schema_hash: hash.iter().map(|b| format!("{b:02x}")).collect(),
-            catalog_version: CATALOG_VERSION,
-        }
-    }
-
     fn restore_from(
         &self,
         from: &str,
@@ -470,6 +449,32 @@ impl<R: Runtime> Engine<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
+    /// Returns the envelope of the version the database is at, stating [`UNSEEDED_CATALOG`] for a
+    /// file that is not [`crate::catalog::Catalog::seeded`].
+    pub(super) fn envelope(&self) -> Result<Envelope, Error> {
+        let seeded =
+            (self.catalog.seeded(&self.pager)).map_err(|e| self.catalog_error(TxnId(0), e))?;
+        let catalog_version = if seeded {
+            CATALOG_VERSION
+        } else {
+            UNSEEDED_CATALOG
+        };
+        let hash = self.hash.get()?;
+        let version = self
+            .catalog
+            .source()
+            .log()
+            .last()
+            .map_or(0, adtb_lang::evolve::Logged::number);
+        Ok(Envelope {
+            release: env!("CARGO_PKG_VERSION").to_owned(),
+            edition: super::bundle::EDITION.to_owned(),
+            schema_version: version,
+            schema_hash: hash.iter().map(|b| format!("{b:02x}")).collect(),
+            catalog_version,
+        })
+    }
+
     fn backup_to(&self, path: &str, p: &Prepared, bounds: &Bounds) -> Result<DynRows, Error> {
         if let Some(refusal) = self.refusal() {
             return Err(refusal);

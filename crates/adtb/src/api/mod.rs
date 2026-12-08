@@ -1076,10 +1076,10 @@ impl<R: Runtime> Engine<R> {
         let writable = !pager.opens_unwritten();
         catalog.set_query_memory(query_memory(options));
         diverged(&catalog, log)?;
+        let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
         if writable {
             catalog.seed_settings(&pager, &txns).map_err(corrupt)?;
         }
-        let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
         let opened = micros(pager.wall());
         let regs = &commanded(&options.registrations, &stored, opened, &settings)?;
         let hashes = opened_hashes(&catalog, regs)?;

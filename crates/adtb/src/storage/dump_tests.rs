@@ -1676,6 +1676,31 @@ fn a_dump_missing_a_setting_row_restores_it_at_its_default_only_at_the_older_cat
     }
 }
 
+/// A dump of catalog version 1 whose `settings` holds `ConflictLog`, a setting the engine does not
+/// act on, at another value than its default is refused naming the setting, writing nothing.
+#[test]
+fn a_dump_holding_a_setting_not_in_effect_at_another_value_is_refused_naming_it() {
+    let fixture = dumped_fixture();
+    let held = |text: &str| {
+        let from = "ConflictLog { id: settings.key(206), rows: 10000 }";
+        assert!(text.contains(from), "the dump holds the default row");
+        text.replace(from, "ConflictLog { id: settings.key(206), rows: 5 }")
+    };
+    let files = reissued(
+        &fixture.files,
+        |e| e.catalog_version = 1,
+        |n, t| {
+            if n == "settings" {
+                held(t)
+            } else {
+                t.to_owned()
+            }
+        },
+    );
+    let detail = "setting ConflictLog does not take effect in this engine yet".to_owned();
+    assert_eq!(Answer::Invalid(detail), answered(&files).0);
+}
+
 /// Plant in a dump parts the schema has no relation for and a part of another constructor's rows.
 #[test]
 fn a_planted_part_is_refused_naming_it() {

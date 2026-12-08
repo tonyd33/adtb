@@ -36,7 +36,8 @@ const VACUUM_BACKSTOP: Duration = Duration::from_secs(60);
 /// How long the mend pass waits between looks for a transaction's end or the vacuum lock.
 const MEND_POLL: Duration = Duration::from_millis(5);
 
-/// How long the vacuum worker waits after another call took the vacuum lock from it.
+/// How long the vacuum worker waits after finding the vacuum lock held, and between its looks
+/// whether the call it gave the lock up to has taken it.
 const VACUUM_YIELD: Duration = Duration::from_millis(100);
 
 /// What the worker is told.
@@ -278,8 +279,10 @@ impl<R: Runtime> Background<R> {
                         last = Some(rel);
                         continue;
                     }
-                    Ok(None) | Err(write::Error::Exec(exec::Error::Cancelled)) => {
-                        self.rt.now() + VACUUM_YIELD
+                    Ok(None) => self.rt.now() + VACUUM_YIELD,
+                    Err(write::Error::Exec(exec::Error::Cancelled)) => {
+                        self.vacuum_yield(&mut io);
+                        continue;
                     }
                     Err(_) => {
                         skipped.insert(rel);
@@ -297,6 +300,21 @@ impl<R: Runtime> Background<R> {
     fn vacuum(&self, rel: RelId) -> Result<Option<write::Vacuumed>, write::Error> {
         let _pass = self.verifier.db.mapping();
         self.verifier.db.vacuum_background(rel)
+    }
+
+    /// Sleep after giving up the vacuum lock until a holder other than the background vacuum has
+    /// taken it since, looking every `VACUUM_YIELD`, or `VACUUM_BACKSTOP`
+    /// has passed, or a stop.
+    fn vacuum_yield(&self, io: &mut R::Io) {
+        let db = &self.verifier.db;
+        let taken = db.vacuum_takes();
+        let end = self.rt.now() + VACUUM_BACKSTOP;
+        while db.vacuum_takes() == taken && self.rt.now() < end {
+            if self.control.lock(&self.rt).stop {
+                return;
+            }
+            self.vacuum_wait(io, end.min(self.rt.now() + VACUUM_YIELD));
+        }
     }
 
     /// Sleep until `until`, an unpark by a commit, a change of the settings or a stop.

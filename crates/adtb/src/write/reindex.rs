@@ -444,12 +444,18 @@ impl<R: Runtime> Database<R> {
     }
 
     fn try_hold(&self, holder: Holder) -> Result<VacuumHold<'_, R>, ThreadId> {
+        let keeps = matches!(holder, Holder::Keeps { .. });
         match self.session.txns.take_vacuum(holder) {
-            Ok(vacuuming) => Ok(VacuumHold {
-                db: self,
-                vacuuming,
-                _rank: ranks::VACUUM.hold(),
-            }),
+            Ok(vacuuming) => {
+                if keeps {
+                    self.vacuum_takes.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(VacuumHold {
+                    db: self,
+                    vacuuming,
+                    _rank: ranks::VACUUM.hold(),
+                })
+            }
             Err(Busy::Kept(thread)) => Err(thread),
             Err(Busy::Asked(thread)) => {
                 self.vacuum_yields.fetch_add(1, Ordering::Relaxed);
@@ -512,6 +518,11 @@ impl<R: Runtime> Database<R> {
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn rebuild_waits(&self) -> u64 {
         self.rebuild_waits.load(Ordering::Relaxed)
+    }
+
+    /// Returns how many times a holder that does not yield took the vacuum lock.
+    pub(crate) fn vacuum_takes(&self) -> u64 {
+        self.vacuum_takes.load(Ordering::Relaxed)
     }
 
     /// Returns how many times a call asked a background vacuum to give up the vacuum lock.
