@@ -498,6 +498,10 @@ impl State {
                 })
                 .map(drop)
                 .map_err(|e| failed("the row is not restamped", &e)),
+            Head::Unseed(name) => t
+                .plant(Plant::Unseed(name.clone()))
+                .map(drop)
+                .map_err(|e| failed("the setting's row is not deleted", &e)),
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
                 self.opened.names.name_page(pid, page.to_string());

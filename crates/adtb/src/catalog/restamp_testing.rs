@@ -6,7 +6,7 @@ use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
 use crate::storage::Pager;
 
-use super::codec::{Codec, MigrationRow};
+use super::codec::{Codec, MigrationRow, SettingRow};
 use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, layout, read};
 
 impl Catalog {
@@ -27,6 +27,37 @@ impl Catalog {
                 let landed = change.commit()?;
                 self.end_landed(pager, txns, landed, &[]);
                 Ok(())
+            }
+            Err(e) => Err(change.abandon(e)),
+        }
+    }
+
+    /// Delete the row of setting `name` from `catalog::settings`, as one committed transaction.
+    /// Returns whether it held one.
+    pub(crate) fn unseed<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        txns: &Transactions<R>,
+        name: &str,
+    ) -> Result<bool, Error> {
+        let schema = self.schema();
+        let r = Codec::<SettingRow>::new(schema).relation();
+        let ctors = schema.ty(schema.relation(r).elem_def).ctors();
+        let change = Change::begin(pager, txns, Scope::Every)?;
+        let m = change.writes();
+        let deleted = self.rows(&Snapshot::of(m), r).and_then(|rows| {
+            let found = rows
+                .into_iter()
+                .find(|(c, _)| ctors[*c as usize].name == name);
+            found.map_or(Ok(false), |(c, row)| {
+                delete_rows(m, self.heap(r, c), &[row]).map(|()| true)
+            })
+        });
+        match deleted {
+            Ok(deleted) => {
+                let landed = change.commit()?;
+                self.end_landed(pager, txns, landed, &[]);
+                Ok(deleted)
             }
             Err(e) => Err(change.abandon(e)),
         }

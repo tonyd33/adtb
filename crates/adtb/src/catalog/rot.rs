@@ -185,7 +185,8 @@ pub(crate) fn detail(e: &Error) -> String {
         Error::Quarantined(_, what) => format!("{what} is quarantined"),
         Error::Exec(e) => exec::detail(e.error()),
         Error::FormatTooOld(format) => format!(
-            "the file is of catalog format {format}; this engine opens only format {}",
+            "the file is of catalog format {format}; this engine opens only formats {} and {}",
+            super::root::UNSEEDED,
             super::root::FORMAT
         ),
     }

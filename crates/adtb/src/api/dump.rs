@@ -22,7 +22,7 @@ use crate::runtime::Runtime;
 use crate::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
 
-use super::backup::{CATALOG_VERSION, RestorePoint, refused};
+use super::backup::{CATALOG_VERSION, RestorePoint, UNSEEDED_CATALOG, refused};
 use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;
 use super::entered::Enters;
@@ -570,7 +570,9 @@ pub(super) fn restore_dump<R: Runtime>(
     let (security, ids) = security.transpose()?.unwrap_or_default();
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
     let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
-    let deployed = settings_rows(&schema, section(SETTINGS, &[engine_rel::SETTINGS])?)?.into_iter();
+    let seeded = e.catalog_version > UNSEEDED_CATALOG;
+    let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
+    let deployed = settings_rows(&schema, settings, seeded)?.into_iter();
     let deployed = deployed
         .chain(section(AUDIT, &[engine_rel::AUDIT])?)
         .chain(bundled)
@@ -673,12 +675,14 @@ pub(super) fn restore_dump<R: Runtime>(
 
 /// Returns `rows`, the `settings` entry's.
 ///
-/// Fail with `DumpDamaged` naming `settings` unless they hold one row of every setting.
-fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
+/// Fail with `DumpDamaged` naming `settings` when they hold two rows of one setting, or, when
+/// `seeded`, no row of a setting.
+fn settings_rows(schema: &Schema, rows: Rows, seeded: bool) -> Result<Rows, Error> {
     let codec = Codec::<SettingRow>::new(schema);
     let read = decoded(schema, &codec, &rows).map_err(|_| damaged(SETTINGS))?;
+    let ctors: BTreeSet<_> = read.iter().map(|(s, _)| s.ctor()).collect();
     let read: Vec<SettingRow> = read.into_iter().map(|(s, _)| s).collect();
-    if read.len() != SettingRow::CTORS.len() || codec.unheld(&read).is_some() {
+    if ctors.len() != read.len() || (seeded && codec.unheld(&read).is_some()) {
         return Err(damaged(SETTINGS));
     }
     Ok(rows)
@@ -769,6 +773,19 @@ fn fill<R: Runtime>(
     }
     let mut deployed = on(&parsed.schema, schema, parsed.deployed);
     deployed.insert(grants, kept);
+    let settings = Codec::<SettingRow>::new(schema);
+    let ctor = |v: &Val| settings.decode_val(schema, v).map(SettingRow::ctor);
+    let stated = deployed.entry(settings.relation()).or_default();
+    let held: BTreeSet<_> = stated
+        .iter()
+        .map(ctor)
+        .collect::<Result<_, _>>()
+        .map_err(|_| damaged(SETTINGS))?;
+    for row in read(settings.relation())? {
+        if !held.contains(&ctor(&row).map_err(|_| damaged(SETTINGS))?) {
+            stated.insert(row);
+        }
+    }
     let resumed: BTreeMap<RelId, i64> = generators
         .iter()
         .filter_map(|&(id, next)| Some((schema.ids().relation_of(id)?, next)))

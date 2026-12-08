@@ -90,4 +90,5 @@ scripts/probes/forms/submit-call-bare.test:2: `submit t call shop` is not a dire
 scripts/probes/forms/submit-stop.test:2: `submit t end` is not a directive
 scripts/probes/forms/supply-bare.test:2: `supply t` is not a directive
 scripts/probes/forms/tear-bare.test:3: `tear` is not a directive
+scripts/probes/forms/unseed-two-names.test:3: `unseed Retry Limit` is not a directive
 scripts/probes/forms/use-bare.test:3: `use` is not a directive

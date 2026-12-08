@@ -777,7 +777,7 @@ impl Catalog {
             if found.0 != PageKind::Catalog as u16 {
                 return Err(Rot::RootPage { pid, found }.into());
             }
-            if found.1 != root::FORMAT {
+            if found.1 != root::FORMAT && found.1 != root::UNSEEDED {
                 return Err(Error::FormatTooOld(found.1));
             }
             Root::read(&page)

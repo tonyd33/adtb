@@ -22,7 +22,10 @@ use super::{
 };
 
 /// The catalog version of this engine's edition.
-pub(super) const CATALOG_VERSION: u64 = 1;
+pub(super) const CATALOG_VERSION: u64 = 2;
+
+/// The newest catalog version whose dump may hold no row of a setting at its default.
+pub(super) const UNSEEDED_CATALOG: u64 = 1;
 
 /// Where a backup lives: a file system path.
 #[derive(Clone, Debug, PartialEq, Eq)]

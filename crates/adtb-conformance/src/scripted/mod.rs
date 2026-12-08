@@ -142,6 +142,8 @@
 //! - `restamp migration V HASH`: the hash the row of version V of `catalog::migrations` holds
 //!   replaced by HASH, 64 hex digits, or the row deleted when HASH is `none`, as one committed
 //!   catalog transaction.
+//! - `unseed SETTING`: the row of setting SETTING of `catalog::settings` deleted, as one committed
+//!   catalog transaction.
 //! - `damage PAGE`: every later read of the page in this open refused as failing its checksum,
 //!   and the damage recorded.
 //! - `flip PAGE`: a byte of the page's body inverted on the device once this process closes the
@@ -383,6 +385,7 @@ enum Head {
         version: u64,
         hash: Option<[u8; 32]>,
     },
+    Unseed(String),
     Fault {
         fault: fault::Fault,
         page: fault::Page,

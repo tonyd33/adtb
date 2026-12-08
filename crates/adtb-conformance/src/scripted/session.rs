@@ -786,6 +786,7 @@ impl Script {
             }
             Head::Mark(_)
             | Head::Restamp { .. }
+            | Head::Unseed(_)
             | Head::Fault { .. }
             | Head::Edit { .. }
             | Head::Crash(_)

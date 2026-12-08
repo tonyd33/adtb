@@ -110,9 +110,10 @@ impl Settings {
         out
     }
 
-    /// Returns the settings the rows of `catalog::settings` the latest commit holds state.
+    /// Returns the settings the rows of `catalog::settings` the latest commit holds state, each
+    /// setting with no row at its default in a file that is not [`Catalog::seeded`].
     ///
-    /// Fail as corrupt when it holds no row of a setting.
+    /// Fail as corrupt when a seeded file holds no row of a setting.
     pub(super) fn stored<R: Runtime>(
         catalog: &Catalog,
         pager: &Pager<R>,
@@ -120,6 +121,10 @@ impl Settings {
     ) -> Result<Settings, OpenError> {
         let codec = Codec::<SettingRow>::new(catalog.schema());
         let rows = catalog.committed(pager, txns, &codec).map_err(corrupt)?;
+        if !catalog.seeded(pager).map_err(corrupt)? {
+            let all: Vec<SettingRow> = SettingRow::defaults().into_iter().chain(rows).collect();
+            return Ok(Settings::of(&all));
+        }
         if let Some(setting) = codec.unheld(&rows) {
             return Err(corrupt(Corruption::NoSetting(setting.to_owned())));
         }

@@ -1047,9 +1047,10 @@ fn restored_as(files: &Files, log: &[String]) -> Restore {
 /// Returns whether the dump's contract fixes how a restore answers `edit` at line `i` of text part
 /// `part`: a `data/` text is for review and never read; a garbled line, any edit of a part's first
 /// line, a dropped row of `ids`, a rekeyed row of
-/// `ids` whose key the log determines, and a changed field of a row whose key it does not damage
-/// the part; rows of `ids` swapped within one relation restore, and a key the log does not
-/// determine is data the dump states, so its row restores holding the new key.
+/// `ids` whose key the log determines, a changed field of a row whose key it does not, and a
+/// dropped or copied row of `settings`, which holds one row of every setting, damage the part;
+/// rows of `ids` swapped within one relation restore, and a key the log does not determine is data
+/// the dump states, so its row restores holding the new key.
 fn stated(part: &str, lines: &[&str], i: usize, edit: LineEdit) -> bool {
     let row = |at: usize| at > 0 && at < lines.len() && !lines[at].starts_with("data ");
     match (part, edit) {
@@ -1057,7 +1058,8 @@ fn stated(part: &str, lines: &[&str], i: usize, edit: LineEdit) -> bool {
         (_, LineEdit::Garble) => true,
         _ if i == 0 => true,
         ("ids", LineEdit::SwapNext) => row(i) && row(i + 1),
-        ("ids", LineEdit::Drop | LineEdit::Rekey) => row(i),
+        ("ids", LineEdit::Drop | LineEdit::Rekey)
+        | ("settings", LineEdit::Drop | LineEdit::Copy) => row(i),
         ("ids", LineEdit::Revalue | LineEdit::Copy) => row(i) && !log_determines(lines, i),
         _ => false,
     }
@@ -1333,12 +1335,6 @@ const KNOWN_FAILURES: &[&str] = &[
     "dumped: Copy of catalog::grants id: grants.key(1) of security",
     "dumped: Drop of catalog::peer_mappings listener: \"local\", ordinal: 1 of security",
     "dumped: Revalue of catalog::peer_mappings listener: \"local\", ordinal: 1 of security",
-    "dumped: Drop of catalog::settings id: settings.key(346) of settings",
-    "dumped: Rekey of catalog::settings id: settings.key(346) of settings",
-    "dumped: Copy of catalog::settings id: settings.key(346) of settings",
-    "dumped: Drop of catalog::settings id: settings.key(451) of settings",
-    "dumped: Rekey of catalog::settings id: settings.key(451) of settings",
-    "dumped: Copy of catalog::settings id: settings.key(451) of settings",
 ];
 
 /// A dump the text edit searches edit, named in each label, with the log it restores under.
@@ -1585,11 +1581,13 @@ fn a_text_edit_of_ids_is_refused_naming_it_or_restores_as_stated() {
 
 /// Edit each text part of a dump other than `ids` and its `data/` texts, the log and `generators`
 /// among them, as [`edit_text_parts`] does. By default at least each kind of `DEFAULT_CELLS` the
-/// parts state is edited, and under the profile `deep` also those of [`FIRSTS`].
+/// parts state is edited, a dropped and a copied row of `settings` among them, and under the profile
+/// `deep` also those of [`FIRSTS`].
 #[test]
 fn a_text_edit_of_a_part_other_than_ids_and_data_is_refused_naming_it_or_restores_the_same() {
     let reached = edit_text_parts(&dumped_fixture(), Parts::Others);
-    assert_cells("dumped", &reached, &["Drop first", "Garble row"], FIRSTS);
+    let default = ["Copy row", "Drop first", "Drop row", "Garble row"];
+    assert_cells("dumped", &reached, &default, FIRSTS);
 }
 
 /// Edit each `data/` text of a dump, which is for review and never read, as [`edit_text_parts`]
@@ -1631,6 +1629,51 @@ fn every_known_failure_is_of_a_searched_part() {
         unsearched.is_empty(),
         "known failures no search edits: {unsearched:#?}"
     );
+}
+
+/// Drop the row of `IdleLimit`, at its default, from the `settings` of a dump. Of catalog version
+/// 1, before a file held a row of every setting, it restores as the unedited dump; of version 2 it
+/// is refused naming `settings`.
+#[test]
+fn a_dump_missing_a_setting_row_restores_it_at_its_default_only_at_the_older_catalog_version() {
+    let fixture = dumped_fixture();
+    let Restore::Answers(unedited) = restored_as(&fixture.files, &fixture.log) else {
+        panic!("the unedited dump does not restore");
+    };
+    let dropped = |text: &str| {
+        let kept: String = (text.split_inclusive('\n'))
+            .filter(|l| !l.starts_with("IdleLimit { "))
+            .collect();
+        assert_eq!(
+            text.lines().count() - 1,
+            kept.lines().count(),
+            "one row dropped"
+        );
+        kept
+    };
+    let cases = [
+        (1, Answer::Restored),
+        (2, Answer::Damaged("settings".to_owned())),
+    ];
+    for (version, want) in cases {
+        let files = reissued(
+            &fixture.files,
+            |e| e.catalog_version = version,
+            |n, t| {
+                if n == "settings" {
+                    dropped(t)
+                } else {
+                    t.to_owned()
+                }
+            },
+        );
+        let got = match restored_as(&files, &fixture.log) {
+            Restore::Answers(a) if a == unedited => Answer::Restored,
+            Restore::Refused(answer, _) => answer,
+            other => panic!("catalog version {version}: {other:?}"),
+        };
+        assert_eq!(want, got, "catalog version {version}");
+    }
 }
 
 /// Plant in a dump parts the schema has no relation for and a part of another constructor's rows.

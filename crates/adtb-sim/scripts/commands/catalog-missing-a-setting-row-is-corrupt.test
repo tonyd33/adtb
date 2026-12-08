@@ -1,0 +1,7 @@
+# A file of the current catalog format holding no row of a setting does not open: it names the
+# setting.
+use users
+
+unseed IdleLimit
+
+reopen refused Corrupt { detail: "catalog::settings holds no row of setting IdleLimit" }

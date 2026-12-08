@@ -3,7 +3,11 @@ use crate::runtime::Runtime;
 use crate::storage::{HEADER_LEN, Lsn, PageError, Pager, Pid};
 
 /// The format of the catalog's root page.
-pub(super) const FORMAT: u16 = 2;
+pub(super) const FORMAT: u16 = 3;
+
+/// The format of a root page whose catalog may hold no row of a setting at its default. Its
+/// layout is [`FORMAT`]'s.
+pub(super) const UNSEEDED: u16 = 2;
 
 /// The stored `changing` of a root page whose catalog is naming its page of generated counters;
 /// no transaction has this id.

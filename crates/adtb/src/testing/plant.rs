@@ -75,6 +75,9 @@ pub enum Plant {
         version: u64,
         hash: Option<[u8; 32]>,
     },
+    /// Delete the row of the setting of this name from `catalog::settings`, as one committed
+    /// catalog transaction. Fails as [`Failed::Unchanged`] when it holds none.
+    Unseed(String),
 }
 
 /// What a plant answers.
@@ -179,6 +182,15 @@ impl<R: Runtime> Testing<'_, R> {
             }
             Plant::Restamp { version, hash } => {
                 return self.restamp(version, hash).map(|()| Planted::Done);
+            }
+            Plant::Unseed(name) => {
+                let (w, pager) = (self.db.tested_db(), self.db.tested_pager());
+                let catalog = self.db.tested_catalog();
+                return match catalog.unseed(pager, w.txns(), &name) {
+                    Ok(true) => Ok(Planted::Done),
+                    Ok(false) => Err(Failed::Unchanged),
+                    Err(e) => Err(Failed::Write(e.into())),
+                };
             }
         }
         Ok(Planted::Done)
