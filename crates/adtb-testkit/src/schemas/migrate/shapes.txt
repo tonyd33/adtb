@@ -80,6 +80,14 @@ nest constructor {t}.(B | C) into N { inner: {k} }
 unnest constructor {t}.N
 drop type {k}
 
+shape NestUnnestUnique Unnest commits A x | B x | C y; unique x 1
+add type {k} = B { x: I64 } | C { y: I64 }
+add type {t} { id: Key {r}, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+add relation {r} : {t} key id generate sequence
+add unique (x) in {r}.B
+nest constructor {t}.(B | C) into N { inner: {k} }
+unnest constructor {t}.N
+
 shape RevertAfterProductRename Unnest commits A z | B x | C y
 add type {k} = B { x: I64 } | C { y: I64 }
 add type {t} { id: Key {r}, n: I64 } = A { z: I64 } | N { inner: {k} }

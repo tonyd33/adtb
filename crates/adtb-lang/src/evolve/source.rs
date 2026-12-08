@@ -121,29 +121,7 @@ impl Source {
     ///
     /// Call `settled` after the last of them.
     pub fn expecting(&mut self, module: &str, ops: &[Operator]) {
-        let types: BTreeSet<&str> = ops
-            .iter()
-            .filter_map(|op| match &op.kind {
-                OperatorKind::AddType(t) => Some(t.name.text.as_str()),
-                _ => None,
-            })
-            .collect();
-        self.ahead = Listed::all(ops)
-            .filter_map(|op| match &op.kind {
-                OperatorKind::AddRelation(r) => Some(Expected::new(
-                    module.to_string(),
-                    r.name.name.text.clone(),
-                    matches!(
-                        &r.ty.kind,
-                        ast::TypeKind::Named { name, .. }
-                            if name.module.as_ref().is_none_or(|m| m.text == module)
-                                && types.contains(name.name.text.as_str())
-                    ),
-                    Adder::Operator(op.at()?),
-                )),
-                _ => None,
-            })
-            .collect();
+        self.ahead = expected::adds(module, ops, Adder::Operator);
     }
 
     /// End the migration `expecting` prepared the source for, keeping the name of each relation

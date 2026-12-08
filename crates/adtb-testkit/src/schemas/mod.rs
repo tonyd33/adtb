@@ -31,10 +31,6 @@ const SET: &str = "Pair";
 /// the remove leaves the check narrowed.
 const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
 
-/// Whether a migration drops the second sum of a shape after unnesting its constructors. A revert
-/// of the migration is refused: the inverse of its nest finds no type of the dropped sum's name.
-const SEARCH_DROP_UNNESTED_TYPE: bool = false;
-
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.
 pub const BOUND: &str = "wv";

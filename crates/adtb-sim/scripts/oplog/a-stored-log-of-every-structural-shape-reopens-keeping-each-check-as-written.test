@@ -14,7 +14,7 @@
 # 19 EveryCtorCheck as Merge, 20 EveryCtorCheck as Nest, 21 EveryCtorCheck as Unnest,
 # 22 SplitFixedNested as Split, 23 WiderSelection as Merge, 24 WiderSelection as Merge,
 # 25 WiderSelection as Merge, 26 WiderSelection as Merge, 27 WiderSelection as Nest,
-# 28 FieldIntoWaiting as AddField, 29 DefaultsShared as AddDefault.
+# 28 FieldIntoWaiting as AddField, 29 DefaultsShared as AddDefault, 30 NestUnnestUnique as Unnest.
 seed 1
 
 migrate stored
@@ -65,11 +65,13 @@ migrate stored
   add unique (x) in r6.B
   nest constructor T6.(B | C) into N { inner: K6 }
   unnest constructor T6.N
+  drop type K6
   module app
   add type K7 = B { x: I64 } | C { y: I64 }
   add type T7 { id: Key r7, n: I64 } = A { z: I64 } | N { inner: K7 }
   add relation r7 : T7 key id generate sequence
   unnest constructor T7.N
+  drop type K7
   module app
   rename field T7.B.x to w
   module app
@@ -78,6 +80,7 @@ migrate stored
   add relation r8 : T8 key id generate sequence
   add check c8 on r8.N (n >= (-2))
   unnest constructor T8.N
+  drop type K8
   module app
   add type K9 = A | B
   add type T9 { id: Key r9, n: I64 } = A { x: I64, z: I64 } | B { x: I64 } | C { y: I64 }
@@ -227,6 +230,7 @@ migrate stored
   add relation r21 : T21 key id generate sequence
   add check c21 on r21.(A | N) (n >= (-2))
   unnest constructor T21.N
+  drop type K21
   module app
   revert 0033
   module app
@@ -284,6 +288,13 @@ migrate stored
   add relation r29 : T29 key id generate sequence
   add default r29.A.x = 1
   add default r29.B.x = 1
+  module app
+  add type K30 = B { x: I64 } | C { y: I64 }
+  add type T30 { id: Key r30, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation r30 : T30 key id generate sequence
+  add unique (x) in r30.B
+  nest constructor T30.(B | C) into N { inner: K30 }
+  unnest constructor T30.N
 
 query rowsort
   from c in catalog::constraints where c.module == "app" and c.dropped == None select c.text
@@ -334,3 +345,8 @@ query rowsort
 "Option (Key r26)"
 "Option (Key r27.(N | C))"
 "Option (Key r28)"
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.name == "K30" and t.dropped == None select t.name
+----
+"K30"

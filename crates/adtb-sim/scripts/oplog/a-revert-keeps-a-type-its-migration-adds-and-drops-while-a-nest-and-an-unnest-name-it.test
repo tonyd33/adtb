@@ -1,0 +1,43 @@
+# A migration adds a sum, nests constructors into a constructor holding it, unnests that
+# constructor and drops the sum. The nest and the unnest name the sum, so its revert builds the
+# inverses of its add and its drop: it leaves no object of the migration, and a revert of that
+# revert adds the type and relation back without the sum.
+seed 1
+
+migrate
+  module m
+  add module m
+
+migrate
+  module m
+  add type K = B { x: I64 } | C { y: I64 }
+  add type T { id: Key ts, n: I64 } = A { x: I64 } | B { x: I64 } | C { y: I64 }
+  add relation ts : T key id generate sequence
+  nest constructor T.(B | C) into N { inner: K }
+  unnest constructor T.N
+  drop type K
+
+migrate
+  module m
+  revert 0002
+
+query rowsort
+  from t in catalog::types where t.module == "m" and t.dropped == None select t.name
+----
+
+query rowsort
+  from r in catalog::relations where r.module == "m" and r.dropped == None select r.name
+----
+
+migrate
+  module m
+  revert 0003
+
+query rowsort
+  from c in catalog::constructors, t in catalog::types
+    where c.sum == t.id and t.module == "m" and c.dropped == None and t.dropped == None
+    select { t: t.name, c: c.name }
+----
+{ c: "A", t: "T" }
+{ c: "B", t: "T" }
+{ c: "C", t: "T" }

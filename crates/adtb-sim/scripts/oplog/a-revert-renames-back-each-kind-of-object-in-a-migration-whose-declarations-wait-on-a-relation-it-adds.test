@@ -1,0 +1,93 @@
+# A migration renames a relation, a type, a constructor or a field between a declaration naming a
+# relation a later operator adds and that operator. Its revert drops the relation first, renames
+# the object back while a declaration still names the dropped relation, and leaves no object of
+# the migration. A revert of the revert of the relation rename adds its relations back renamed.
+seed 1
+
+migrate
+  module app
+  add module app
+
+migrate
+  module app
+  add type X = { id: I64, l: Key later }
+  add relation xs : X key id
+  rename relation xs to ys
+  add type L = { id: Key later }
+  add relation later : L key id generate sequence
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.dropped == None select t.name
+----
+
+query rowsort
+  from r in catalog::relations where r.module == "app" and r.dropped == None select r.name
+----
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from r in catalog::relations where r.module == "app" and r.dropped == None select r.name
+----
+"later"
+"ys"
+
+migrate
+  module app
+  add type T { id: Key ts } = A { u: I64 } | B { v: I64 }
+  rename type T to T2
+  add relation ts : T2 key id generate sequence
+
+migrate
+  module app
+  revert 0005
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.dropped == None select t.name
+----
+"L"
+"X"
+
+migrate
+  module app
+  add type U { id: Key us } = A { u: I64 } | B { v: I64 }
+  rename constructor U.A to A2
+  add relation us : U key id generate sequence
+
+migrate
+  module app
+  revert 0007
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.dropped == None select t.name
+----
+"L"
+"X"
+
+migrate
+  module app
+  add type V { id: Key vs } = A { u: I64 } | B { v: I64 }
+  rename field V.A.u to u2
+  add relation vs : V key id generate sequence
+
+migrate
+  module app
+  revert 0009
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.dropped == None select t.name
+----
+"L"
+"X"
+
+query rowsort
+  from r in catalog::relations where r.module == "app" and r.dropped == None select r.name
+----
+"later"
+"ys"

@@ -265,7 +265,7 @@ fn replayed(logged: &Logged, span: Span) -> Res<Replayed> {
     Ok(Replayed::new(
         (states, models),
         ops,
-        Some(names.map_err(Failed::Refused)),
+        names.map_err(Failed::Refused),
     ))
 }
 
@@ -316,22 +316,8 @@ impl Model {
             Err(Failed::Refused(ds)) => return refused(&ds),
         };
         let number = number.expect("a reverted migration is in the log");
-        let restoring: Vec<AheadM> = linked
-            .iter()
-            .map(|e| {
-                let (module, name, typed, by) = e.parts();
-                AheadM {
-                    module: module.to_string(),
-                    name: name.to_string(),
-                    typed,
-                    by,
-                    added: Added::Not,
-                    kind: AheadKind::Relation,
-                }
-            })
-            .collect();
         let ahead = self.ahead.clone();
-        self.ahead.extend(restoring);
+        self.ahead.extend(linked.iter().map(AheadM::of));
         let mut undone = Undone::default();
         let applied = self.undo_all(run, steps, &gone, &mut undone);
         self.ahead = ahead;

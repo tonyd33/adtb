@@ -302,8 +302,10 @@ impl Source {
     }
 }
 
-/// Returns the relation variables the steps of `steps` add back, each added by its position.
-fn linked(steps: &[Undoing]) -> Vec<Expected> {
+/// Returns the relation variables the steps of `steps` add back, each added by its position, and
+/// each other one `logged` adds, which a declaration of `logged` may name after the inverse of its
+/// `add relation` dropped it, added by no inverse.
+fn linked(steps: &[Undoing], logged: &Logged) -> Vec<Expected> {
     let mut out = Vec::new();
     for (s, (step, _)) in steps.iter().enumerate() {
         for (j, inv) in step.iter().enumerate() {
@@ -321,6 +323,17 @@ fn linked(steps: &[Undoing]) -> Vec<Expected> {
                     Adder::Inverse(s, j),
                 ));
             }
+        }
+    }
+    // No inverse holds the position one past its step's last.
+    let past = |k: usize| Adder::Inverse(k, steps[k].0.len());
+    for e in expected::adds(logged.module(), logged.operators(), past) {
+        let (module, name, ..) = e.parts();
+        if !out
+            .iter()
+            .any(|o| o.parts().0 == module && o.parts().1 == name)
+        {
+            out.push(e);
         }
     }
     out
@@ -434,7 +447,7 @@ pub(in crate::evolve::model) struct Replayed {
     states: Vec<Source>,
     models: Vec<Model>,
     ops: Vec<Input>,
-    spelling: Option<Replaying<Names>>,
+    spelling: Replaying<Names>,
 }
 
 impl Replayed {
@@ -443,7 +456,7 @@ impl Replayed {
     pub(in crate::evolve::model) fn new(
         (states, models): (Vec<Source>, Vec<Model>),
         ops: Vec<Input>,
-        spelling: Option<Replaying<Names>>,
+        spelling: Replaying<Names>,
     ) -> Replayed {
         Replayed {
             states,
@@ -455,15 +468,17 @@ impl Replayed {
 }
 
 /// The objects a migration passing through `states` both adds and drops, when every operator
-/// adding, removing or rekeying such an object adds, removes or rekeys only such objects, with
-/// whether each operator does.
+/// adding, removing or rekeying such an object adds, removes or rekeys only such objects and no
+/// other operator names one, with whether each operator does.
 struct Transient {
     objects: BTreeSet<Obj>,
     cancelled: Vec<bool>,
 }
 
 impl Transient {
-    fn of(states: &[Source]) -> Transient {
+    /// Returns the transient objects of the migration passing through `states`, its operator at
+    /// `i` naming the objects `named[i]` holds.
+    fn of(states: &[Source], named: &[BTreeSet<Obj>]) -> Transient {
         let ends = [states.first(), states.last()];
         let lasting: BTreeSet<Obj> = ends
             .into_iter()
@@ -497,10 +512,9 @@ impl Transient {
         let cancelled =
             |t: &BTreeSet<Obj>, objects: &BTreeSet<Obj>| !t.is_empty() && t.is_subset(objects);
         loop {
-            let kept: BTreeSet<Obj> = touched
-                .iter()
-                .filter(|t| !cancelled(t, &objects))
-                .flatten()
+            let kept: BTreeSet<Obj> = (touched.iter().zip(named))
+                .filter(|(t, _)| !cancelled(t, &objects))
+                .flat_map(|(t, n)| t.iter().chain(n))
                 .copied()
                 .collect();
             let before = objects.len();
@@ -601,12 +615,18 @@ impl Cx<'_> {
         } = replay(&logged)?;
         let mut steps = Vec::new();
         let mut start = &states[0];
-        let cell = std::cell::OnceCell::new();
-        if let Some(names) = spelling {
-            cell.set(names).ok();
-        }
+        let named: Vec<BTreeSet<Obj>> = match &spelling {
+            Ok(names) => (logged.operators().iter())
+                .map(|op| {
+                    let ids = names.ids_within(op.span.range());
+                    ids.flat_map(|(_, ids, _)| ids).copied().collect()
+                })
+                .collect(),
+            Err(f) => return Err(f.clone().map_refused(unresolved)),
+        };
+        let cell = std::cell::OnceCell::from(spelling);
         let fills = Fills::new(fills);
-        let transient = Transient::of(&states);
+        let transient = Transient::of(&states, &named);
         for (i, op) in logged.operators().iter().enumerate() {
             let (before, state) = (&states[i], &states[i + 1]);
             if i > 0 && before.built().is_ok() {
@@ -638,7 +658,7 @@ impl Cx<'_> {
             self.untaken(migration, &fills)?;
         }
         Ok(Inverted {
-            linked: linked(&steps),
+            linked: linked(&steps, &logged),
             steps,
             late: late(self.src.after(pos)),
             filled: fills.taken.into_inner(),

@@ -628,7 +628,7 @@ impl Catalog {
         let changes = changes(&self.source, self.schema(), stepped)?;
         let operators: Vec<String> = stepped
             .ops()
-            .map(|(op, _)| operator_text(text, &op))
+            .map(|(op, _)| operator_text(text, op))
             .collect();
         let refused_by = |at: usize, why: Vec<String>| Error::RefusedBy {
             operator: operators.get(at).cloned().unwrap_or_default(),

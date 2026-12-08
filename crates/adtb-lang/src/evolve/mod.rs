@@ -53,7 +53,7 @@ mod memo_tests;
 pub use crate::privilege::{Capability, Privilege};
 pub use crate::schema::{Adder, Stage};
 pub use call_ids::Ids;
-pub use expected::{Expected, Listed};
+pub use expected::Expected;
 pub use grant::{
     Ascending, CallSignatures, DeployedGrant, DeploymentGrant, DeploymentRevoke, GrantFields,
     GrantRow, GrantSel, GrantTarget, Granted, LogGrant, NoCalls, OWNER_ROLE, RowTarget, Stated,

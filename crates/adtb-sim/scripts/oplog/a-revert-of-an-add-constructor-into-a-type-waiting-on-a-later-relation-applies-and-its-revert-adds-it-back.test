@@ -1,0 +1,49 @@
+# A migration adds a type naming a relation a later operator adds, adds a constructor into the
+# type, then adds the relation. Its revert drops the relation before the constructor and the
+# type, leaves no object of the migration, and a revert of that revert adds each back in place.
+seed 1
+
+migrate
+  module app
+  add module app
+
+migrate
+  module app
+  add type T { id: Key ts } = A { u: I64 } | B { v: I64 }
+  add constructor T.C { w: Option I64 } after A
+  add relation ts : T key id generate sequence
+
+migrate
+  module app
+  revert 0002
+
+query rowsort
+  from t in catalog::types where t.module == "app" and t.dropped == None select t.name
+----
+
+query rowsort
+  from r in catalog::relations where r.module == "app" and r.dropped == None select r.name
+----
+
+migrate
+  module app
+  revert 0003
+
+query rowsort
+  from c in catalog::constructors, t in catalog::types
+    where c.sum == t.id and t.module == "app" and c.dropped == None and t.dropped == None
+    select { t: t.name, c: c.name, p: c.position }
+----
+{ c: "A", p: 1, t: "T" }
+{ c: "B", p: 3, t: "T" }
+{ c: "C", p: 2, t: "T" }
+
+run
+  insert ts.A { u: 1 }
+
+reopen
+
+query rowsort
+  from t in ts select match t | A a -> a.u | C c -> 1 | B b -> b.v
+----
+1

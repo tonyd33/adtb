@@ -19,13 +19,17 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
   span to its id. Where the lookup misses it calls `Model::unheld` before refusing, so a name a
   held declaration takes refuses with the declarations' first failure.
 - A revert builds its inverses in `model/inverse/`. `Transient::of` decides from the states,
-  before any inverse is built, which steps touch only objects the migration both adds and drops;
-  those steps are cancelled and their inverses never built, since an inverse can refuse while
-  built, as one demanding a fill does. A kept step holds each object it sets beside its own by
-  id: a structural inverse its checks and its arm clauses by the function or constraint they
-  serve, a re-added constructor its set memberships and constraint arms. `Inverse::shed` removes
-  those of such objects, and the step keeps the rest. Hold each such object by id beside the
-  operator text, never only inside it: `Inverse::shed` does not read the text.
+  before any inverse is built, which steps touch only objects the migration both adds and drops
+  and no kept step's text names; those steps are cancelled and their inverses never built, since
+  an inverse can refuse while built, as one demanding a fill does. A kept step holds each object
+  it sets beside its own by id: a structural inverse its checks and its arm clauses by the
+  function or constraint they serve, a re-added constructor its set memberships and constraint
+  arms. `Inverse::shed` removes those of such objects, and the step keeps the rest. Hold each such
+  object by id beside the operator text, never only inside it: `Inverse::shed` does not read the
+  text.
+- A revert takes each relation variable its migration adds as one a later operator adds once its
+  inverse dropped it (`linked`), so a declaration of the migration naming it builds until its own
+  inverse drops it.
 - The revert law: a revert right after an exact migration restores its schema and rows, and a
   revert of that revert applies it again.
 - An inverse holds after any later migration too: it restores what its migration dropped by id

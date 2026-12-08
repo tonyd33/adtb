@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::{LogGrant, Source, State};
-use crate::ast::{self, MigrationFile, OperatorKind};
+use crate::ast::{self, MigrationFile};
 use crate::ids::{FIRST_LOG_ID, Space};
 use crate::schema::{Adder, AheadKind, ObjectKey};
 
@@ -153,6 +153,21 @@ struct AheadM {
     by: Adder,
     added: Added,
     kind: AheadKind,
+}
+
+impl AheadM {
+    /// Returns `e`, its adding operator not applied yet.
+    fn of(e: &super::Expected) -> AheadM {
+        let (module, name, typed, by) = e.parts();
+        AheadM {
+            module: module.to_string(),
+            name: name.to_string(),
+            typed,
+            by,
+            added: Added::Not,
+            kind: AheadKind::Relation,
+        }
+    }
 }
 
 /// Whether the operator adding an [`AheadM`] has applied.
@@ -346,36 +361,8 @@ impl Model {
     /// Hold each relation variable an `add relation` of `m` adds as one its operator has not
     /// added yet.
     fn expecting(&mut self, m: &MigrationFile) {
-        let module = m.module.text.as_str();
-        let types: BTreeSet<&str> = m
-            .operators
-            .iter()
-            .filter_map(|op| match &op.kind {
-                OperatorKind::AddType(t) => Some(t.name.text.as_str()),
-                _ => None,
-            })
-            .collect();
-        self.ahead = m
-            .operators
-            .iter()
-            .enumerate()
-            .filter_map(|(k, op)| match &op.kind {
-                OperatorKind::AddRelation(r) => Some(AheadM {
-                    module: module.to_string(),
-                    name: r.name.name.text.clone(),
-                    typed: matches!(
-                        &r.ty.kind,
-                        ast::TypeKind::Named { name, .. }
-                            if name.module.as_ref().is_none_or(|m| m.text == module)
-                                && types.contains(name.name.text.as_str())
-                    ),
-                    by: Adder::Operator(k),
-                    added: Added::Not,
-                    kind: AheadKind::Relation,
-                }),
-                _ => None,
-            })
-            .collect();
+        let adds = super::expected::adds(&m.module.text, &m.operators, Adder::Operator);
+        self.ahead = adds.iter().map(AheadM::of).collect();
     }
 
     /// Set whether the operator `by` has added its relation variable.

@@ -312,7 +312,7 @@ impl Catalog {
                     Ok(()) => {}
                     Err(Error::Refused(w)) => {
                         return Err(Error::RefusedBy {
-                            operator: blamed.unwrap_or_else(|| operator_text(text, &op)),
+                            operator: blamed.unwrap_or_else(|| operator_text(text, op)),
                             why: [why, w].concat(),
                         });
                     }
@@ -321,7 +321,7 @@ impl Catalog {
                 before = schema;
             }
             if blamed.is_none() && why.len() > held {
-                blamed = Some(operator_text(text, &op));
+                blamed = Some(operator_text(text, op));
             }
         }
         let indexing = Indexing::new(self, &next, &readers)?;

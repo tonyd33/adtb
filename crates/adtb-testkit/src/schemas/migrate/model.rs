@@ -493,11 +493,7 @@ impl Model {
                 let unused = |m: &Model| -> Vec<usize> {
                     let types = &m.s.extra.types;
                     (0..types.len())
-                        .filter(|k| {
-                            !m.type_used(&types[*k].0)
-                                && (super::super::SEARCH_DROP_UNNESTED_TYPE
-                                    || !m.unnested.contains(&types[*k].0))
-                        })
+                        .filter(|k| !m.type_used(&types[*k].0))
                         .collect()
                 };
                 if unused(self).is_empty() {

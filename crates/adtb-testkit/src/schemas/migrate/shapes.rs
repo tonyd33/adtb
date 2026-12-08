@@ -11,9 +11,7 @@
 //! and J, and any other `I64`, then after `; ` a `check`, a
 //! `unique` or a `default` of value 1 over a field of constructors by index. Texts write `{t}` for the relation's type,
 //! `{r}` for the relation, `{k}` for the second sum, `{c}` for a check, `{g}` for a function,
-//! `{v}` for the migration's version and `{w}` for the version two after it. An operator
-//! `drop type {k}` is drawn, in the shape or after it in its migration, only while
-//! `SEARCH_DROP_UNNESTED_TYPE` holds.
+//! `{v}` for the migration's version and `{w}` for the version two after it.
 
 use std::fmt::Debug;
 use std::sync::OnceLock;
@@ -104,7 +102,7 @@ fn shapes() -> &'static [Drawn] {
                     .last_mut()
                     .expect("an operator an indented line continues");
                 *t = format!("{t}\n{line}");
-            } else if super::super::SEARCH_DROP_UNNESTED_TYPE || line != "drop type {k}" {
+            } else {
                 d.ops.push(line.to_owned());
             }
         }
@@ -204,11 +202,6 @@ impl Model {
             .unwrap_or_default();
         if !sum.is_empty() && !ops.iter().any(|o| o.text == format!("drop type {k}")) {
             self.s.extra.types.push((head, sum.clone()));
-            if !super::super::SEARCH_DROP_UNNESTED_TYPE
-                && ops.iter().any(|o| o.kind == Kind::Unnest)
-            {
-                self.unnested.push(k.clone());
-            }
         }
         if kept.is_empty() {
             return;

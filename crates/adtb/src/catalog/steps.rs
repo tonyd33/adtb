@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::ast::{MigrationFile, Operator};
-use adtb_lang::evolve::{self, Listed, OpSteps, RowMap, Step};
+use adtb_lang::evolve::{self, OpSteps, RowMap, Step};
 use adtb_lang::ids::{CatCtorId, CatIndexId};
 use adtb_lang::schema::Schema;
 use adtb_lang::translate::operator_text;
@@ -37,12 +37,12 @@ pub(super) fn built(step: &Step, op: &Operator, text: &str) -> Result<Option<Sch
 /// Each operator of a migration in order with its steps, each step with the schema [`built`]
 /// returns for it, a step it folds left out.
 pub(super) struct Stepped<'a> {
-    ops: Vec<(Listed<'a>, Vec<(&'a Step, Schema)>)>,
+    ops: Vec<(&'a Operator, Vec<(&'a Step, Schema)>)>,
 }
 
 impl<'a> Stepped<'a> {
     /// Returns each operator in order with its steps.
-    pub(super) fn ops(&self) -> impl Iterator<Item = (Listed<'a>, &[(&'a Step, Schema)])> + '_ {
+    pub(super) fn ops(&self) -> impl Iterator<Item = (&'a Operator, &[(&'a Step, Schema)])> + '_ {
         self.ops.iter().map(|(op, steps)| (*op, steps.as_slice()))
     }
 }
@@ -191,7 +191,9 @@ pub(super) fn stepped<'a>(
         }
         .into());
     }
-    let ops = Listed::all(&file.operators)
+    let ops = file
+        .operators
+        .iter()
         .zip(steps)
         .map(|(op, steps)| {
             let steps = steps
@@ -199,7 +201,7 @@ pub(super) fn stepped<'a>(
                 .map_err(|ds| Error::Refused(ds.iter().map(|d| d.message.clone()).collect()))?;
             let mut out = Vec::new();
             for step in steps {
-                if let Some(schema) = built(step, &op, text)? {
+                if let Some(schema) = built(step, op, text)? {
                     out.push((step, schema));
                 }
             }

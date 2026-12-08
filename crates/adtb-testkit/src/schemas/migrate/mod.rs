@@ -790,9 +790,6 @@ struct Model {
     /// The way to draw the shape `want` names, by its position among those `shapes.txt` states
     /// for it and the kind drawn; any when `None`.
     way: Option<usize>,
-    /// The added sums whose constructors an unnest of this migration made relation-level, which
-    /// it drops only while `SEARCH_DROP_UNNESTED_TYPE` holds.
-    unnested: Vec<String>,
 }
 
 /// What a scope of constructors becomes when constructors are replaced: each old constructor's
@@ -992,7 +989,6 @@ impl Case {
             unbuilt: false,
             want,
             way,
-            unnested: Vec::new(),
         };
         let mut ops = m.draw(&mut rng, kind, broke)?;
         let alone = match want {
