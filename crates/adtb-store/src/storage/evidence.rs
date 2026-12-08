@@ -8,6 +8,7 @@ use std::marker::PhantomData;
 
 use super::arming::{Arming, Unarmed};
 use super::block::{LogFinding, LogImage, LogProblem, LogSource, Mode, scan};
+use super::damage_log::ListMove;
 use super::damage_log::Recorded;
 use super::error::Damage;
 use super::log::Log;
@@ -501,6 +502,8 @@ pub(super) struct Evidence {
     named: Pid,
     /// The list page, while a checkpoint may write it.
     list: Option<Pid>,
+    /// The move of the records to a new list page, and the page it replaced until freed.
+    moving: ListMove,
     /// What replay met from the redo LSN it started from, in log order, each at its LSN.
     replayed: Vec<(Pid, Met, Lsn)>,
     /// Whether the records differ from what the list page holds.
@@ -540,6 +543,7 @@ impl Evidence {
             logging: false,
             named,
             list: None,
+            moving: ListMove::default(),
             replayed: Vec::new(),
             unfolded: false,
             unfolded_from: None,
@@ -888,6 +892,50 @@ impl Evidence {
     /// Stop folding into the list page.
     pub(super) fn drop_list(&mut self) {
         self.list = None;
+    }
+
+    /// Fold into no page while `to`, reserved, is formatted to replace the list page `from`.
+    /// Returns whether `from` served and no other move is under way.
+    pub(super) fn begin_move(&mut self, from: Pid, to: Pid) -> bool {
+        if self.list != Some(from) || !self.moving.begin(from, to) {
+            return false;
+        }
+        self.list = None;
+        true
+    }
+
+    /// End the move begun: name and serve its new page, every record to fold into it, when
+    /// `formatted`, and fold into no page when not.
+    pub(super) fn end_move(&mut self, formatted: bool) {
+        if let Some(to) = self.moving.end(formatted) {
+            self.named = to;
+            self.list = Some(to);
+            self.unfolded = true;
+        }
+    }
+
+    /// Start the free of `old`. Returns whether it is the replaced page, the move over and no
+    /// other free of it running.
+    pub(super) fn claim_replaced(&mut self, old: Pid) -> bool {
+        self.moving.claim(old)
+    }
+
+    /// End the free of the replaced page, dropping it when it `freed`.
+    pub(super) fn replaced_freed(&mut self, freed: bool) {
+        self.moving.freed(freed);
+    }
+
+    /// Returns the list page a move replaced once the move has ended, until a free of it starts.
+    pub(super) fn replaced(&self) -> Option<Pid> {
+        self.moving.settled()
+    }
+
+    /// Returns the list page the header names, a page formatted to replace it and the page a
+    /// move replaced until its free commits.
+    pub(super) fn list_pages(&self) -> Vec<Pid> {
+        std::iter::once(self.named)
+            .chain(self.moving.pages())
+            .collect()
     }
 
     /// Take `base`, the list page's records, `None` when the page does not serve, then what replay

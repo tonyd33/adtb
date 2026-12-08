@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::runtime::{Done, IoError, Op, OpKind, Runtime};
+use crate::steps::{Checkpoint, Step};
+use crate::storage::Bitmapped;
 use crate::storage::order::ordered_for_test;
 use crate::storage::{
     self, Damage, Finding, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
@@ -465,66 +467,56 @@ fn a_crash_between_a_recycles_checkpoint_and_its_removals_or_during_them_loses_n
 }
 
 #[test]
-fn a_damage_record_the_list_cannot_fold_keeps_its_segment_and_reaches_every_later_open() {
+fn a_list_page_the_device_cannot_read_moves_and_the_log_is_recycled_past_its_records() {
     let (mut sim, pages) = created(16, false);
     let (loaded, damaged) = pages.split_at(15);
     let damaged = damaged[0];
-    let (before, after, at, list) = session(&mut sim, false, |pager, rt| {
+    let (old, new, at, (first, end)) = session(&mut sim, false, |pager, rt| {
         storage::recycle_at_open(pager, None);
-        let before = listed(rt, false);
-        pager.damage(pager.damage_list_page(), Damage::Unreadable);
-        paced(pager, rt, loaded, 3 * SEGMENT);
+        let old = pager.damage_list_page();
+        pager.damage(old, Damage::Unreadable);
         let at = Probe::of(pager).appended().0;
         pager.damage(damaged, Damage::Checksum);
-        let list = pager.damage_list_page();
-        assert_eq!(Some(list), pager.to_fold(), "the record is to fold");
+        assert_eq!(Some(old), pager.to_fold(), "the record is to fold");
         pager.checkpoint();
-        assert_eq!(None, pager.to_fold(), "the fold is refused");
+        let new = pager.damage_list_page();
+        assert_eq!(None, pager.to_fold(), "the fold took the record");
+        assert_eq!(
+            Bitmapped::Free,
+            pager.bitmapped(old),
+            "the checkpoint frees the list page it replaced"
+        );
         paced(pager, rt, loaded, 6 * EVERY);
-        (before, listed(rt, false), at, pager.damage_list_page())
+        let kept = (listed(rt, false)[0], Probe::of(pager).appended().0);
+        (old, new, at, kept)
     });
+    assert_ne!(old, new, "the checkpoint moves the list");
     assert!(
-        after[0] > before[0],
-        "the checkpointer recycled: {before:?} {after:?}"
+        first > segment_of(at),
+        "the log is recycled past the record's segment: first {first:#x}, record at {at:#x}"
     );
-    assert_eq!(
-        segment_of(at),
-        after[0],
-        "the log starts at the record's segment: {after:?}, record at {at}"
+    let bound = 4 * INTERVAL + 2 * SEGMENT;
+    assert!(
+        end - first <= bound,
+        "the log kept, {}, is within the checkpointer's four intervals and two segments, {bound}",
+        end - first
     );
     let mut out = None;
     harness::finished(&mut sim, |rt| {
-        let reads = Match::kind(OpKind::Read).offset(PAGER.range(list).start as u64);
+        let reads = Match::kind(OpKind::Read).offset(PAGER.range(old).start as u64);
         rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
         let (pager, _) = Pager::open(rt, &options(false)).unwrap();
-        let held = (Probe::of(&pager).marks(), pager.unarmed());
-        load(&pager, loaded, 3 * EVERY);
-        pager.checkpoint();
         out = Some((
-            held,
+            pager.damage_list_page(),
+            pager.unarmed(),
             Probe::of(&pager).records().pages().get(&damaged).copied(),
         ));
         pager.close();
     });
-    let unread = PageError {
-        pid: list,
-        damage: Damage::Unreadable,
-    };
-    let held = (BTreeSet::new(), Some(Unarmed::Page(unread)));
-    let recorded = Some(Damage::Checksum);
     assert_eq!(
-        Some((held, recorded)),
+        Some((new, None, Some(Damage::Checksum))),
         out,
-        "the next open, which cannot read the list, marks nothing, is unarmed by the list and \
-         replays the record"
-    );
-    let recorded = session(&mut sim, false, |pager, _| {
-        Probe::of(pager).records().pages().get(&damaged).copied()
-    });
-    assert_eq!(
-        Some(Damage::Checksum),
-        recorded,
-        "the open after it: the open that could not read the list kept the bound"
+        "the next open reads the record from the new list page, never reading the old one"
     );
 }
 
@@ -536,7 +528,7 @@ fn a_free_the_list_cannot_fold_clears_its_page_for_every_later_open() {
         let list = pager.damage_list_page();
         pager.damage(freed, Damage::Checksum);
         pager.checkpoint();
-        pager.damage(list, Damage::Unreadable);
+        pager.damage(list, Damage::Checksum);
         pager.free(freed).unwrap();
         assert_eq!(Some(list), pager.to_fold(), "the free is to fold");
         pager.checkpoint();
@@ -591,4 +583,103 @@ fn verify_and_scrub_pass_a_page_whose_record_this_open_was_recycled_within_it() 
     assert_eq!(Vec::<Finding>::new(), verified);
     assert_eq!(Vec::<Finding>::new(), scrubbed);
     assert_eq!(BTreeMap::new(), damaged);
+}
+
+/// The allocated pages at each boundary a step hook met.
+type Seen = Arc<Mutex<Vec<(Step, Vec<Pid>)>>>;
+
+#[test]
+fn a_list_move_keeps_both_list_pages_out_of_the_allocated_pages_until_the_old_one_is_freed() {
+    let (mut sim, pages) = created(16, false);
+    let (old, new, seen, after) = session(&mut sim, false, |pager, _| {
+        let old = pager.damage_list_page();
+        pager.damage(old, Damage::Unreadable);
+        pager.damage(pages[0], Damage::Checksum);
+        let seen: Seen = Arc::default();
+        let (weak, at) = (pager.downgrade(), seen.clone());
+        pager.steps().set(Arc::new(move |step| {
+            if let Some(pager) = Pager::upgrade(&weak) {
+                at.lock().unwrap().push((step, pager.allocated().unwrap()));
+            }
+        }));
+        pager.checkpoint();
+        pager.steps().set(Arc::new(|_| {}));
+        let seen = std::mem::take(&mut *seen.lock().unwrap());
+        (
+            old,
+            pager.damage_list_page(),
+            seen,
+            pager.allocated().unwrap(),
+        )
+    });
+    assert_ne!(old, new, "the checkpoint moves the list");
+    let steps: Vec<Step> = seen.iter().map(|(s, _)| *s).collect();
+    let checkpoint = [Checkpoint::Folded, Checkpoint::Forced].map(Step::Checkpoint);
+    assert_eq!(checkpoint.to_vec(), steps, "the checkpoint's boundaries");
+    let wanted: Vec<Pid> = pages.clone();
+    for (step, allocated) in seen {
+        assert_eq!(
+            wanted, allocated,
+            "at {step:?}, the old list page {old:?} and new {new:?}"
+        );
+    }
+    assert_eq!(wanted, after, "once the old list page is freed");
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_list_move_keeps_the_record_and_leaks_at_most_one_list_page() {
+    let (sim, pages) = created(16, false);
+    let files = sim.files();
+    let damaged = pages[15];
+    let moved: Arc<Mutex<(Pid, Pid)>> = Arc::default();
+    let wanted: BTreeSet<Pid> = pages.iter().copied().collect();
+    let mut reached = [0; 3];
+    each_crash_image(
+        &files,
+        6,
+        24,
+        1,
+        Box::new(|rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options(false)).unwrap();
+            let old = pager.damage_list_page();
+            pager.damage(old, Damage::Unreadable);
+            pager.damage(damaged, Damage::Checksum);
+            rt.arm(Match::kinds([]));
+            let start = rt.recorded();
+            pager.checkpoint();
+            let end = rt.recorded();
+            *moved.lock().unwrap() = (old, pager.damage_list_page());
+            pager.close();
+            (start..=end + 1).collect()
+        }),
+        &mut |at, image| {
+            let (old, new) = *moved.lock().unwrap();
+            let mut sim = Sim::with_files(6, Config::default(), image);
+            let (named, record, allocated) = session(&mut sim, false, |pager, _| {
+                let record = Probe::of(pager).records().pages().get(&damaged).copied();
+                (pager.damage_list_page(), record, pager.allocated().unwrap())
+            });
+            let leaked: BTreeSet<Pid> = allocated
+                .into_iter()
+                .filter(|p| !wanted.contains(p))
+                .collect();
+            assert_eq!(Some(Damage::Checksum), record, "crash after event {at}");
+            let other = if named == old { new } else { old };
+            assert!(
+                [old, new].contains(&named) && leaked.iter().all(|&p| p == other),
+                "crash after event {at}: names {named:?} of {old:?} and {new:?}, leaks {leaked:?}"
+            );
+            let step = match (named == new, leaked.is_empty()) {
+                (false, _) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+            };
+            reached[step] += 1;
+        },
+    );
+    assert!(
+        reached.iter().all(|&n| n >= 1),
+        "crashes before the header names the new page, before the old one's free, and after it: \
+         {reached:?}"
+    );
 }

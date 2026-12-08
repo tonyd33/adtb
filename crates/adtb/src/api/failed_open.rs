@@ -53,11 +53,16 @@ pub(super) fn host_error(e: IoError) -> std::io::Error {
 
 /// Returns the damage an open that failed may still answer `verify` over: a page that failed
 /// verification on a database quarantined whole. Returns `None` while any page is unreadable,
-/// but one whose damage holds the database for the open alone.
+/// but one whose damage holds the database for the open alone and the one the open is unarmed by,
+/// whose failure every call but `verify` and `dump` names.
 pub(super) fn open_damage<R: Runtime>(pager: &Pager<R>) -> Option<storage::PageError> {
     if !pager.database_marked() {
         return None;
     }
+    let unarmed_by = match pager.unarmed() {
+        Some(storage::Unarmed::Page(e)) => Some(e.pid),
+        _ => None,
+    };
     let open_only = |pid: storage::Pid, damage: storage::Damage| {
         pager.held_unwalked(pid).is_some_and(|holder| {
             policy::mark(policy::Fault::Page(damage), holder, Phase::Opening).open_only()
@@ -66,7 +71,7 @@ pub(super) fn open_damage<R: Runtime>(pager: &Pager<R>) -> Option<storage::PageE
     let damaged: Vec<_> = pager
         .damaged()
         .into_iter()
-        .filter(|&(pid, damage)| !open_only(pid, damage))
+        .filter(|&(pid, damage)| !open_only(pid, damage) && Some(pid) != unarmed_by)
         .collect();
     if damaged
         .iter()

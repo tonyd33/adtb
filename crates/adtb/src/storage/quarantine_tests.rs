@@ -980,7 +980,12 @@ fn a_checkpoint_meeting_an_unreadable_list_page_leaves_the_database_writable_and
         t.plant(Plant::RefuseKeptStore).unwrap();
         assert_eq!(Some(list), db.tested_pager().to_fold(), "a record to fold");
         t.checkpoint();
-        assert_eq!(None, db.tested_pager().to_fold(), "the fold is refused");
+        assert_eq!(
+            None,
+            db.tested_pager().to_fold(),
+            "the fold took the record"
+        );
+        assert_ne!(list, t.root(Object::DamageList).unwrap(), "the list moved");
         api::results(&db, r#"insert users { id: users.key(99), name: "x" }"#);
         assert_eq!(BTreeSet::new(), marks(&db));
         assert_eq!(None, t.probe().mapped_to(list));

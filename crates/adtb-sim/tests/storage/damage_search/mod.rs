@@ -102,7 +102,6 @@ struct Known {
     then: Option<(Point, Kind)>,
 }
 
-const BLANK_OPEN: &str = "freed-lost-write-fails-open";
 const APPLIES_UNDER_MARK: &str = "migrate-applies-under-mark";
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
 /// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
@@ -142,24 +141,6 @@ const KNOWN: &[Known] = &[
         seed: 6,
         at: 713,
         then: None,
-    },
-    Known {
-        vacuum: false,
-        fault: Fault::Recycled,
-        kind: Kind::Engine,
-        owner: None,
-        consumer: Consumer::Settle,
-        what: "the open fails",
-        ticket: BLANK_OPEN,
-        seed: 2,
-        at: 648,
-        then: Some((
-            Point {
-                at: 681,
-                injection: Injection::Unreadable { lasting: true },
-            },
-            Kind::DamageList,
-        )),
     },
 ];
 
@@ -1666,10 +1647,14 @@ enum Shows {
     TornSettle,
     /// Verify names the stale page while an LSN map page cannot be read.
     Unmapped,
+    /// Its open succeeds with no planned read failure fired.
+    Opened,
 }
 
 /// The pairs the search must still reach: a lost write of the settings heap beside a damage list
-/// page unreadable for good, which opens for verify; a lost write of a status page whose
+/// page unreadable for good, which opens for verify; a lost write of an engine page past a
+/// recycle beside a damage list page unreadable for good, whose open meets the stale page and
+/// opens; a lost write of a status page whose
 /// settle's rewrite the crash after the tear of an engine page at 716 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
@@ -1682,6 +1667,16 @@ const PINNED_PAIRS: &[PinnedPair] = &[
         },
         Kind::DamageList,
         Shows::ReadFailed,
+    ),
+    (
+        2,
+        (648, Kind::Engine),
+        Point {
+            at: 681,
+            injection: Injection::Unreadable { lasting: true },
+        },
+        Kind::DamageList,
+        Shows::Opened,
     ),
     (
         6,

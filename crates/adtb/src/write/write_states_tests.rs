@@ -558,3 +558,81 @@ fn registration_finds_stale_exactly_the_readers_that_refuse_the_enable() {
         assert_eq!(migration, registration, "seed {seed}: registration");
     }
 }
+
+/// A lost write of a leaf of the unique `web-2` holds pending: a later migration meets the stale
+/// leaf and applies, and the open that settles the drop succeeds and frees the leaf.
+#[test]
+fn a_lost_write_under_a_pending_drop_is_met_by_a_migration_and_freed_by_the_settling_open() {
+    use adtb_testkit::damage::DataFile;
+    const DATA: DataFile = DataFile::new(open::FILE, 8192);
+    let seed = 136;
+    let mut sim = Sim::new(seed, Config::default());
+    let mut leaves = Vec::new();
+    run(&mut sim, |rt| {
+        let db = opened(&rt, &[AUTH, UNIQUE_NAME]);
+        write(&db, AUTH_ROWS);
+        let t = db.testing();
+        let unique = t.index("auth::users", "unique (name)").expect("the unique");
+        leaves = t.pages(unique).unwrap();
+        t.flush();
+        db.close().expect("the database closes");
+    });
+    let before = sim.files();
+    run(&mut sim, |rt| {
+        let db = opened(&rt, &[AUTH, UNIQUE_NAME]);
+        write(&db, r#"insert users { name: "cy" }"#);
+        db.testing().flush();
+        db.close().expect("the database closes");
+    });
+    let mut files = sim.files();
+    let leaf = *leaves.last().unwrap();
+    let old = DATA.page(&before, leaf).to_vec();
+    assert_ne!(old, DATA.page(&files, leaf), "the insert changed the leaf");
+    DATA.page_mut(&mut files, leaf).copy_from_slice(&old);
+    let mut sim = Sim::with_files(seed, Config::default(), files);
+    let held = run(&mut sim, |rt| {
+        let (pager, mut catalog, txns) = catalog_at(&rt);
+        let reads = vec![UNIQUE.whole(catalog.schema())];
+        catalog
+            .register(reader_of("web-2", 2, reads))
+            .expect("the reader registers");
+        let dropped = catalog.migrate(&pager, &txns, DROP_UNIQUE_NAME).map(drop);
+        let added = catalog.migrate(&pager, &txns, LABELS).map(drop);
+        let met = pager.damaged().get(&leaf).copied();
+        let pending = catalog.pending_drops().len();
+        pager.close();
+        (
+            dropped.map_err(|e| e.to_string()),
+            added.map_err(|e| e.to_string()),
+            met,
+            pending,
+        )
+    });
+    let (dropped, added, met, pending) = held;
+    assert_eq!((Ok(()), Ok(()), 1), (dropped, added, pending));
+    assert!(
+        matches!(met, Some(Damage::Stale { .. })),
+        "the migration's walk met the stale leaf: {met:?}"
+    );
+    let opened = run(&mut sim, |rt| {
+        let log = Log::new([AUTH, UNIQUE_NAME, DROP_UNIQUE_NAME, LABELS]);
+        let db = open::open(&rt, open::FILE, &log, &options(4)).map_err(|e| format!("{e:?}"))?;
+        let found = api::printed(db.verify(None).unwrap());
+        let marks = db.testing().probe().marks();
+        let rows = query(&db, "from u in users select u.name");
+        db.close().expect("the database closes");
+        Ok::<_, String>((found, marks, rows))
+    });
+    let names = ["\"ann\"", "\"bob\"", "\"cy\""].map(String::from).to_vec();
+    assert_eq!(Ok((Vec::new(), BTreeSet::new(), names)), opened);
+    let after = run(&mut sim, |rt| {
+        let (pager, catalog, _) = catalog_at(&rt);
+        let got = (
+            catalog.pending_drops().len(),
+            pager.allocated().unwrap().contains(&leaf),
+        );
+        pager.close();
+        got
+    });
+    assert_eq!((0, false), after, "the drop settled and the leaf is free");
+}

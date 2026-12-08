@@ -7,7 +7,9 @@
 //! taken under it. A cycle takes what a write-out and a checkpoint
 //! take: a page's shared latch, then the segments lock and the log lock to make the log durable to
 //! its LSN, then the meta lock; then the force lock and the meta lock; then the damage list's
-//! exclusive latch, the log lock and the meta lock; then the header lock alone. A recycling
+//! exclusive latch, the log lock and the meta lock; then the header lock alone. A cycle that
+//! cannot read the list page takes what an allocation takes before the list's latch, and what a
+//! free takes after the header lock. A recycling
 //! cycle takes the recycle lock first and holds it through the fold, the checkpoint and the
 //! removal, which take what a change of a map page and a checkpoint take.
 
@@ -109,14 +111,15 @@ impl<R: Runtime> Pager<R> {
         pin: bool,
         step: impl Fn(Checkpoint),
     ) -> (Lsn, Lsn, u64, Option<LogPin<'_, R>>) {
-        let (mut list, (at, redo, groups, folded, pinned)) = loop {
+        let (mut list, replaced, (at, redo, groups, folded, pinned)) = loop {
             let list = self.list_to_fold();
             let mut append = self.append();
             if list.is_none() && append.folds() {
                 continue;
             }
+            let replaced = append.evidence().replaced();
             let ck = append.checkpoint(list.is_some(), pin);
-            break (list, ck);
+            break (list, replaced, ck);
         };
         // The fold is logged after the checkpoint record: every record before it is in the fold,
         // and recovery from it reads every record after.
@@ -133,6 +136,12 @@ impl<R: Runtime> Pager<R> {
         }
         self.write_header(Some((at, groups)));
         self.log().checkpointed(at, redo);
+        // The record follows the move that replaced `old`, so the header names its new page.
+        if let Some(old) = replaced
+            && !self.withholds()
+        {
+            self.free_replaced(old);
+        }
         (at, redo, groups, pinned)
     }
 

@@ -31,6 +31,59 @@ const KIND_SHIFT: u32 = 56;
 const LOG_STALE: u8 = 16;
 const FULL: u32 = 1;
 
+/// The move of the records to a new list page: the page formatted for them, and the page it
+/// replaces, kept until a free of it commits.
+#[derive(Debug, Default)]
+pub(super) struct ListMove {
+    to: Option<Pid>,
+    replaced: Option<Pid>,
+    freeing: bool,
+}
+
+impl ListMove {
+    /// Begin a move from `from` to `to`. Returns whether no move or replaced page was held.
+    pub(super) fn begin(&mut self, from: Pid, to: Pid) -> bool {
+        if self.to.is_some() || self.replaced.is_some() {
+            return false;
+        }
+        (self.to, self.replaced) = (Some(to), Some(from));
+        true
+    }
+
+    /// End the move. Returns its new page when `formatted`; drop the move whole when not.
+    pub(super) fn end(&mut self, formatted: bool) -> Option<Pid> {
+        let to = self.to.take();
+        if !formatted {
+            self.replaced = None;
+        }
+        to.filter(|_| formatted)
+    }
+
+    pub(super) fn pages(&self) -> impl Iterator<Item = Pid> + '_ {
+        self.to.into_iter().chain(self.replaced)
+    }
+
+    /// Returns the replaced page once the move has ended and while no free of it runs.
+    pub(super) fn settled(&self) -> Option<Pid> {
+        self.replaced.filter(|_| self.to.is_none() && !self.freeing)
+    }
+
+    /// Start the free of `old`. Returns whether it is the settled replaced page.
+    pub(super) fn claim(&mut self, old: Pid) -> bool {
+        let settled = self.settled() == Some(old);
+        self.freeing |= settled;
+        settled
+    }
+
+    /// End the free started, dropping the replaced page when it `freed`.
+    pub(super) fn freed(&mut self, freed: bool) {
+        self.freeing = false;
+        if freed {
+            self.replaced = None;
+        }
+    }
+}
+
 /// The damage recorded and not cleared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Recorded {
@@ -437,16 +490,49 @@ impl<R: Runtime> Pager<R> {
         self.evidence().to_fold()
     }
 
-    /// Returns the latch on the list page when [`Pager::to_fold`] names it.
+    /// Returns the latch on the list page when [`Pager::to_fold`] names it. A list page the
+    /// device cannot read is replaced by a new empty one, which the next fold writes every record
+    /// to, unless the file is quarantined whole. A list page refused for its damage, or one no
+    /// new page replaces, takes no fold from then on.
     pub(super) fn list_to_fold(&self) -> Option<PageExclusive<'_, R>> {
         let pid = self.to_fold()?;
         match self.exclusive(pid) {
             Ok(g) => Some(g),
+            Err(e) if e.pid == pid && e.damage == Damage::Unreadable && !self.withholds() => {
+                self.move_damage_list(pid);
+                None
+            }
             Err(_) => {
                 self.refuse_list();
                 None
             }
         }
+    }
+
+    /// Format a new list page to take the records of `from`, reserving it under the move begun
+    /// before its allocation commits.
+    fn move_damage_list(&self, from: Pid) {
+        let mut new = self.reserve();
+        let Ok(to) = new.page(FORMAT, PageKind::DamageList, 0) else {
+            return self.refuse_list();
+        };
+        if !self.evidence().begin_move(from, to) {
+            return;
+        }
+        let formatted = self.update_with(new, &[to], |p| encode(p[0], &Recorded::default()));
+        self.evidence().end_move(formatted.is_ok());
+    }
+
+    /// Free `old`, the list page a move replaced, unless another free of it runs or ended. A
+    /// failed free leaves it to the next checkpoint.
+    ///
+    /// Precondition: a header naming the page that replaced `old` is durable.
+    pub(super) fn free_replaced(&self, old: Pid) {
+        if !self.evidence().claim_replaced(old) {
+            return;
+        }
+        let freed = self.free(old).is_ok();
+        self.evidence().replaced_freed(freed);
     }
 
     /// Write `r` to the list page under `g`, logging nothing when it holds `r` already.

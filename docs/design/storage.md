@@ -858,8 +858,17 @@ page that fails its checksum or is no list page quarantines the
 database (§8). One the device cannot read at the open marks nothing and
 leaves the open unarmed (§8), and the open's records then live in memory
 only. A
-checkpoint that cannot latch the list page folds nothing into it from
-then on, and marks nothing. A record no fold has taken holds the redo LSN
+checkpoint that cannot latch the list page because the device cannot
+read it allocates a new list page, unless the file is quarantined whole,
+folds every record into it after the checkpoint record, names it in the
+file header the checkpoint writes, and then frees the old page, again at
+each later checkpoint while the free fails. Until the free commits, the
+allocated pages a sweep or `verify` reads leave out both. A crash before
+that header write leaves the new page, and one after it before the free
+leaves the old page, allocated and named by nothing, which `verify`
+reports `Leaked`. One that
+cannot latch it for its damage, or cannot allocate the new page, folds
+nothing into it from then on, and marks nothing. A record no fold has taken holds the redo LSN
 of every later checkpoint at or below it, so no recycle removes it and
 the next open replays it. The records live in memory, one per page. On a file
 quarantined whole a checkpoint folds only the records the log holds
@@ -1093,7 +1102,8 @@ Opening a file under that mark, postconditions:
   `StalePage` and `Structure` by page number and a `Structure` finding that
   says only those were checked. It cannot report `Order`, `Orphan`, `Missing`
   or `Violation`, and refuses `verify r`.
-- A failed open that found no damaged page, or an unreadable one, still fails.
+- A failed open that found no damaged page, or an unreadable one other than
+  the page it is unarmed by, still fails.
   So do a file header with neither copy valid, a file that is no adtb file, a
   retained log recovery refuses, and a row that fails to decode on a page
   that verifies.

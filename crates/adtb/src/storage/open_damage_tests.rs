@@ -1400,3 +1400,72 @@ fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
         assert_eq!((std::io::ErrorKind::Other, want.to_owned()), failed);
     });
 }
+
+/// Space: every read of the damage list page or of a page LSN map page failing, each beside a flip
+/// of the catalog's root, the catalog's rows and the status page. Verify names the flipped page
+/// and the unreadable one.
+#[test]
+fn an_unarmed_open_meeting_a_flipped_page_no_relation_holds_opens_and_verify_names_it() {
+    let seed = 63;
+    let options = OpenOptions {
+        testing: crate::testing::Knobs::default().with_segment_size(PAGE as u64),
+        ..open::options(2)
+    };
+    let mut sim = Sim::new(seed, Config::default());
+    let mut pages = Vec::new();
+    finished(&mut sim, |rt| {
+        let db = open::open(&rt, FILE, &app(), &options).unwrap();
+        for i in 1..=200 {
+            api::results(&db, &format!(r#"insert users {{ name: "u{i}" }}"#));
+        }
+        let t = db.testing();
+        t.flush();
+        t.checkpoint();
+        assert!(t.recycle_log() > 0, "the recycle removes a segment");
+        pages = [catalog_root, roles_page, status_page]
+            .map(|pick| pick(&db))
+            .to_vec();
+        pages.push(t.root(Object::DamageList).unwrap());
+        db.close().unwrap();
+    });
+    let files = sim.files();
+    let mut maps = page_kinds(&files[FILE]).into_iter();
+    let map = maps.find(|(_, (kind, _))| *kind == crate::storage::PageKind::LsnMap as u16);
+    let unarming = [pages.pop().unwrap(), map.expect("a page LSN map page").0];
+    for (unread, page) in unarming
+        .into_iter()
+        .flat_map(|u| pages.iter().map(move |p| (u, *p)))
+    {
+        let mut files = files.clone();
+        DATA.flip(&mut files, page, 300 - HEADER_LEN);
+        let mut sim = Sim::with_files(seed, Config::default(), files);
+        finished(&mut sim, |rt| {
+            let reads = Match::kind(OpKind::Read).path(FILE);
+            let reads = reads.covers(DATA.range(unread).start as u64);
+            rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
+            let db = open::open(&rt, FILE, &app(), &open::options(2))
+                .unwrap_or_else(|e| panic!("{unread:?} unread, {page:?} flipped: {e:?}"));
+            let detail = format!("page {} is unreadable", unread.0);
+            let storage = Error::Fatal {
+                reason: FatalReason::Storage { detail },
+            };
+            let call = db.query_text(SELECT, &[], &CallOptions::default());
+            assert_eq!(
+                Some(storage),
+                call.err(),
+                "{unread:?} unread, {page:?} flipped"
+            );
+            let found = api::printed(db.verify(None).unwrap());
+            assert_findings(&found, Some(page));
+            let unkept = format!(
+                "the database: page {} is unreadable, so the findings of this run are not kept",
+                unread.0
+            );
+            assert!(
+                structure_places(&found).contains(&unkept.as_str()),
+                "{unread:?} unread, {page:?} flipped: {found:?}"
+            );
+            db.close().unwrap();
+        });
+    }
+}
