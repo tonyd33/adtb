@@ -731,11 +731,6 @@ impl<R: Runtime> Database<R> {
         &self.catalog
     }
 
-    /// Returns the normal program of the schema the database runs.
-    pub(crate) fn normal(&self) -> &NormalProgram {
-        &self.normal
-    }
-
     /// Returns the files file scans read and exports write.
     pub(crate) fn files(&self) -> &Disk {
         &self.files

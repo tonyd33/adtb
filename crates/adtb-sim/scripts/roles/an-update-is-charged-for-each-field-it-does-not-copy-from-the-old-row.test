@@ -1,0 +1,63 @@
+# An update is charged update of each non-key field of its new row that does not read the same
+# field of the old row, through the row, a match of it, `with` or a function
+# returning it, and of every non-key field of a row it takes from elsewhere.
+seed 821
+use charging
+migrate
+  module app
+  grant read left to keeper
+  grant call fn copy to keeper
+  grant call fn fetch to keeper
+  grant call fn all to keeper
+as keeper run
+  update x in left set x
+as keeper run
+  update x in left set copy(x)
+as keeper run
+  update x in left set copy(copy(x))
+as keeper run
+  update x in (fix rows = left union rows in rows) set x
+as keeper run
+  update x in left set Row { x with public: x.public }
+as keeper run
+  update x in left set match x | Row r -> Row { r with public: x.public }
+as keeper error Denied { detail: "role `keeper` updates left.Row (public) and lacks update" }
+  update x in left set Row { x with public: "q" }
+migrate
+  module app
+  grant update left (public) to keeper
+as keeper run
+  update x in left set Row { x with public: "q" }
+as keeper run
+  update x in left set Row { x with secret: x.secret, public: "r" }
+as keeper run
+  (update x in left where x.id == 0 set Row { x with public: "p" }, update x in left where x.id == 1 set Row { x with public: "p" }, update x in left where x.id == 2 set Row { x with public: "p" }, update x in left where x.id == 3 set Row { x with public: "p" }, update x in left where x.id == 4 set Row { x with public: "p" }, update x in left where x.id == 5 set Row { x with public: "p" }, update x in left where x.id == 6 set Row { x with public: "p" }, update x in left where x.id == 7 set Row { x with public: "p" }, update x in left where x.id == 8 set Row { x with public: "p" }, update x in left where x.id == 9 set Row { x with public: "p" }, update x in left where x.id == 10 set Row { x with public: "p" }, update x in left where x.id == 11 set Row { x with public: "p" }, update x in left where x.id == 12 set Row { x with public: "p" }, update x in left where x.id == 13 set Row { x with public: "p" }, update x in left where x.id == 14 set Row { x with public: "p" }, update x in left where x.id == 15 set Row { x with public: "p" }, update x in left where x.id == 16 set Row { x with public: "p" }, update x in left where x.id == 17 set Row { x with public: "p" }, update x in left where x.id == 18 set Row { x with public: "p" }, update x in left where x.id == 19 set Row { x with public: "p" }, update x in left where x.id == 20 set Row { x with public: "p" }, update x in left where x.id == 21 set Row { x with public: "p" }, update x in left where x.id == 22 set Row { x with public: "p" }, update x in left where x.id == 23 set Row { x with public: "p" }, update x in left where x.id == 24 set Row { x with public: "p" }, update x in left where x.id == 25 set Row { x with public: "p" }, update x in left where x.id == 26 set Row { x with public: "p" }, update x in left where x.id == 27 set Row { x with public: "p" }, update x in left where x.id == 28 set Row { x with public: "p" }, update x in left where x.id == 29 set Row { x with public: "p" })
+as keeper run
+  transact
+    let rows = from y in left where y.id + 1 > 0 select y
+    update x in rows set Row { x with public: "p" }
+# A field taken from another row, a function's result or a fixpoint over other rows is charged.
+as keeper error Denied { detail: "role `keeper` updates left.Row (secret) and lacks update" }
+  update x in all() set fetch(key x)
+as keeper error Denied { detail: "role `keeper` updates left.Row (secret) and lacks update" }
+  update x in left set Row { x with secret: x.public }
+as keeper error Denied { detail: "role `keeper` updates left.Row (secret) and lacks update" }
+  transact
+    let rows = from y in left where y.id + 1 > 0 select y
+    update x in rows set Row { x with secret: match max(y.secret for y in rows) | Some m -> m.value | None -> x.secret }
+as keeper error Denied { detail: "role `keeper` updates left.Row (secret) and lacks update" }
+  transact
+    let rows = from y in left where y.id + 1 > 0 select y
+    update x in rows set Row { x with secret: match max(y.secret for y in (fix r = rows union r in r)) | Some m -> m.value | None -> x.secret }
+migrate
+  module app
+  grant insert left to keeper
+as keeper error Denied { detail: "role `keeper` updates left.Row (secret) and lacks update" }
+  insert left { id: 1, public: "p", secret: "s" } unless conflict on key else update old set Row { old with secret: match max(y.secret for y in left) | Some m -> m.value | None -> old.secret }
+as keeper run
+  insert left { id: 1, public: "p", secret: "s" } unless conflict on key else update old set Row { old with public: new.public }
+migrate
+  module app
+  grant update left (secret) to keeper
+as keeper run
+  update x in all() set fetch(key x)

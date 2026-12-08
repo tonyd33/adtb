@@ -88,7 +88,6 @@ pub fn allowance(tokens: usize) -> usize {
 pub enum Pass {
     Check,
     Normalise,
-    Analysis,
     Reads,
     Delta,
 }
@@ -102,7 +101,6 @@ impl std::fmt::Display for Spent {
         let pass = match self.0 {
             Pass::Check => "checking it",
             Pass::Normalise => "normalising it",
-            Pass::Analysis => "analysing what it writes",
             Pass::Reads => "judging what it reads",
             Pass::Delta => "building the incremental checks of its constraints",
         };

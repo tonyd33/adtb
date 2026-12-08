@@ -13,7 +13,7 @@ use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spent;
-use adtb_lang::norm::{self, NormalProgram, NormalQuery};
+use adtb_lang::norm::{self, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
@@ -321,10 +321,9 @@ pub(super) struct Lacking<'a> {
     held: Vec<Held>,
 }
 
-/// What every callable over one schema and program shares.
+/// What every callable over one schema shares.
 struct Held {
     compiled: Compiled,
-    normal: NormalProgram,
     roles: BTreeMap<String, EffectiveGrants>,
 }
 
@@ -349,8 +348,6 @@ impl<'a> Lacking<'a> {
                     compiled: &c.compiled,
                     terms: &e.terms,
                     body: e.body,
-                    params: &e.params,
-                    unit: e.unit,
                     reads: permission::reads(c.schema(), &e.reads),
                 },
             ),
@@ -366,8 +363,8 @@ impl<'a> Lacking<'a> {
     ) -> Result<Vec<String>, Error> {
         let mut out = Vec::new();
         for (e, run) in runs.filter(|(e, _)| e.kind != Callable::Fn) {
-            let at = self.held_at(&run)?;
-            let needs = requirements(&run, &self.held[at].normal)?;
+            let at = self.held_at(&run);
+            let needs = requirements(&run)?;
             let (log, deployed) = (self.log, self.deployed);
             let held = self.held[at]
                 .roles
@@ -392,30 +389,24 @@ impl<'a> Lacking<'a> {
         Ok(out)
     }
 
-    /// Returns where `self.held` holds the schema and program of `run`.
-    fn held_at(&mut self, run: &Run<'_>) -> Result<usize, Error> {
+    /// Returns where `self.held` holds the schema of `run`.
+    fn held_at(&mut self, run: &Run<'_>) -> usize {
         if let Some(at) = self.held.iter().position(|h| h.compiled.same(run.compiled)) {
-            return Ok(at);
+            return at;
         }
-        let normal = norm::program(run.compiled)
-            .map_err(|e| Error::not_normal(e, Broken::RegistrationNotNormal))?;
         self.held.push(Held {
             compiled: run.compiled.clone(),
-            normal,
             roles: BTreeMap::new(),
         });
-        Ok(self.held.len() - 1)
+        self.held.len() - 1
     }
 }
 
-/// What a callable runs: its normal term over its parameters and the schema and program it runs
-/// over.
+/// What a callable runs: its normal term and the schema it runs over.
 struct Run<'a> {
     compiled: &'a Compiled,
     terms: &'a Terms,
     body: Tm,
-    params: &'a [Option<Var>],
-    unit: Option<Var>,
     /// The requirements of what it reads.
     reads: ReadNeeds,
 }
@@ -430,30 +421,19 @@ impl Served {
             compiled: &self.compiled,
             terms: &self.terms,
             body: self.body,
-            params: &self.params,
-            unit: self.unit,
             reads: self.reads.clone(),
         }
     }
 }
 
-fn requirements(run: &Run<'_>, program: &NormalProgram) -> Result<Requirements, Error> {
-    let params: Vec<Var> = run
-        .params
-        .iter()
-        .flatten()
-        .copied()
-        .chain(run.unit)
-        .collect();
+fn requirements(run: &Run<'_>) -> Result<Requirements, Error> {
     permission::needs(
         run.compiled.committed(),
-        program,
         run.terms,
         [run.body],
-        &params,
         [run.reads.clone()],
     )
-    .map_err(|e| Error::unanalysed(e, Broken::NoRequirements))
+    .map_err(|e| Error::internal(Broken::NoRequirements(e)))
 }
 
 /// Refuse a bundle of `checked`, recorded in `stored` with an owner other than the schema

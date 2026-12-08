@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use adtb_lang::check::Command;
 use adtb_lang::evolve::{DeployedGrant, Granted, Privilege, RowTarget};
 use adtb_lang::ids::{CatFieldId, CatFunctionId, EngineRel, Stored, engine_field, engine_rel};
-use adtb_lang::norm::NormalProgram;
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Nameable, Requirement, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Schema;
@@ -147,16 +146,11 @@ impl Holds {
         out
     }
 
-    /// Returns what text `p` reads, writes and dumps, over the engine's program `normal`, beyond
-    /// what the role holds.
+    /// Returns what text `p` reads, writes and dumps beyond what the role holds.
     ///
-    /// Fail when the reads or writes of `p` cannot be analysed.
-    pub(super) fn lacked_by(
-        &self,
-        p: &Prepared,
-        normal: &NormalProgram,
-    ) -> Result<Vec<Requirement>, permission::Error> {
-        let needs = p.needs(normal)?;
+    /// Fail when the writes of `p` cannot be analysed.
+    pub(super) fn lacked_by(&self, p: &Prepared) -> Result<Vec<Requirement>, permission::Error> {
+        let needs = p.needs()?;
         let mut lacking = self.lacking(p.schema(), &needs);
         if p.commands()
             .iter()
@@ -284,7 +278,7 @@ fn granted_calls<R: Runtime>(e: &Engine<R>, name: &str, grants: &[Grant]) -> BTr
 }
 
 pub(super) fn unanalysed(e: permission::Error) -> Error {
-    Error::unanalysed(e, Broken::AdhocNoRequirements)
+    Error::internal(Broken::AdhocNoRequirements(e))
 }
 
 /// Returns what a role holding exactly `grants`, no capability and no `call fn`, lacks of what ad
@@ -299,7 +293,7 @@ pub(in super::super) fn granted_lacking<R: Runtime>(
     let items = Prepared::parsed(text)?;
     let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)?;
     let holds = Holds::held(e, grants, |_| false, BTreeSet::new());
-    holds.lacked_by(&p, e.db.normal()).map_err(unanalysed)
+    holds.lacked_by(&p).map_err(unanalysed)
 }
 
 /// Returns whether `deployed` gives `role` the `monitor` capability.

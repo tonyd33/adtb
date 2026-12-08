@@ -133,7 +133,6 @@
 "crates/adtb-lang/src/norm/limit.rs" = 2
 "crates/adtb-lang/src/norm/mod.rs" = 11
 "crates/adtb-lang/src/norm/totality.rs" = 5
-"crates/adtb-lang/src/permission/eval.rs" = 2
 "crates/adtb-lang/src/reads/mod.rs" = 11
 "crates/adtb-lang/src/reads/origin.rs" = 3
 "crates/adtb-lang/src/translate/forms.rs" = 6
@@ -317,7 +316,6 @@
 "crates/adtb-lang/src/parse/mod.rs" = 3
 "crates/adtb-lang/src/permission/coverage.rs" = 4
 "crates/adtb-lang/src/permission/mod.rs" = 2
-"crates/adtb-lang/src/permission/value.rs" = 11
 "crates/adtb-lang/src/resolve.rs" = 1
 "crates/adtb-lang/src/schema/mod.rs" = 94
 "crates/adtb-lang/src/signature.rs" = 10
@@ -531,7 +529,6 @@
 "crates/adtb-lang/src/norm/normal.rs" = 1
 "crates/adtb-lang/src/parse/adhoc.rs" = 3
 "crates/adtb-lang/src/parse/op.rs" = 1
-"crates/adtb-lang/src/permission/eval.rs" = 1
 "crates/adtb-lang/src/reads/mod.rs" = 3
 "crates/adtb-lang/src/reads/origin.rs" = 1
 "crates/adtb-lang/src/resolve.rs" = 3

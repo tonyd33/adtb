@@ -672,7 +672,6 @@ mod tests {
                 },
                 text: [0; 32],
                 items: Vec::new(),
-                tokens: parsed.tokens(),
                 params: Vec::new(),
                 assertion: None,
             }),

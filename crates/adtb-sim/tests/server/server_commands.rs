@@ -16,15 +16,12 @@ use adtb::{
     TxnCallOptions, TxnOptions, Value,
 };
 use adtb_lang::evolve::Source;
-use adtb_lang::limit::{BASE_SPEND, SPEND_PER_TOKEN};
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::api::{query, results, task};
 use adtb_simkit::open::options;
 use adtb_testkit::process::{once, run};
-
-use super::server_adhoc::{PASSES, answer_of, reads_schema};
 
 const SCHEMA: &str = "module example\nadd module example\nadd type Item = { id: Key items, value: I64 }\nadd relation items : Item key id\n";
 
@@ -614,45 +611,6 @@ fn a_grant_kept_while_queued_runs_the_task() {
         release(&rt, &q);
         finish(&rt, &task).expect("the grant still holds");
         assert_eq!(0, audit_denied(&q.db, "dba"));
-    });
-}
-
-/// Contract: a text rechecked past its spend as it leaves the queue is refused with the refusal
-/// and audit rows of the same text submitted past its spend by the same role, but Invalid naming
-/// the analysis to a role reading the schema.
-#[test]
-fn a_queued_text_past_its_spend_is_refused_with_its_submits_audit_rows() {
-    let mut sim = Sim::new(165, Config::default());
-    run(&mut sim, |rt| {
-        let q = held(&rt);
-        let _per_token = SPEND_PER_TOKEN.hold(0);
-        let roles = ["dba", "frozen"];
-        for role in roles {
-            adhoc_and(&q.db, role, Capability::Maintain);
-        }
-        reads_schema(&q.db, "frozen");
-        let text = "from n in [1, 2] select n";
-        let rows = || roles.map(|r| (audit_calls(&q.db, r), audit_denied(&q.db, r)));
-        let tasks = roles.map(|r| queued_text(&q, r, text));
-        let held = BASE_SPEND.hold(0);
-        let submitted = roles.map(|r| {
-            let session = q.db.role_authority().session(r).expect("session");
-            format!(
-                "{:?}",
-                session
-                    .submit_text(text, &[], TaskOptions::default())
-                    .map(drop)
-            )
-        });
-        drop(held);
-        let once = rows();
-        assert!(!once.contains(&(0, 0)), "{once:?}");
-        let held = BASE_SPEND.hold(0);
-        release(&rt, &q);
-        let rechecked = tasks.map(|t| format!("{:?}", finish(&rt, &t)));
-        drop(held);
-        assert_eq!(once.map(|(c, d)| (2 * c, 2 * d)), rows());
-        assert_eq!([submitted[0].clone(), answer_of(PASSES[3])], rechecked);
     });
 }
 

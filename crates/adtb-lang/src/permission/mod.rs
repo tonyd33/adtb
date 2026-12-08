@@ -2,26 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{CatCtorId, CatFieldId, CatRelId, held_id};
 use crate::kernel::{Terms, Tm, Var};
-use crate::norm::NormalProgram;
 use crate::reads::ReadSet;
 use crate::schema::{Committed, FieldRef, Schema};
 use crate::types::*;
 
-mod aggregate;
 mod coverage;
-mod eval;
 mod grants;
 mod names;
-mod shape;
-mod value;
-mod write;
+mod written;
 
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use coverage::{EffectiveGrant, EffectiveGrants, Mode, Right};
 pub use names::Nameable;
-use value::{Env, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Target {
@@ -207,27 +201,15 @@ fn admitted(schema: &Schema, rel: RelId, admits: Option<&[u32]>) -> Vec<u32> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    Normalization(crate::norm::Error),
     InvalidKernel(&'static str),
-    /// The analysis of one root nests deeper than any may, or its text spent past its allowance.
-    TooLarge(Option<crate::limit::Spent>),
-}
-
-impl From<crate::limit::Spent> for Error {
-    fn from(s: crate::limit::Spent) -> Error {
-        Error::TooLarge(Some(s))
-    }
 }
 
 /// Returns each of `reads`, the requirements of what some checked terms read, joined with those
-/// of what each of `roots`, their normal terms of `terms` over `params`, writes, with the
-/// functions of `program`, the normal program of `schema`.
+/// of what each of `roots`, their normal terms of `terms` over `schema`, writes.
 pub fn needs(
     schema: &Committed,
-    program: &NormalProgram,
     terms: &Terms,
     roots: impl IntoIterator<Item = Tm>,
-    params: &[Var],
     reads: impl IntoIterator<Item = ReadNeeds>,
 ) -> Result<Requirements, Error> {
     let mut out = Requirements::default();
@@ -235,83 +217,7 @@ pub fn needs(
         out.union(read.0);
     }
     for root in roots {
-        out.union(writes(schema, program, terms, root, params)?);
+        out.union(written::writes(schema, terms, root)?);
     }
     Ok(out)
-}
-
-/// Returns the requirements of what `root`, a normal term of `terms` over `params`, writes and
-/// whether it reads files, with the functions of `program`, the normal program of `schema`.
-pub fn writes(
-    schema: &Committed,
-    program: &NormalProgram,
-    terms: &Terms,
-    root: Tm,
-    params: &[Var],
-) -> Result<Requirements, Error> {
-    let mut analyzer = Analyzer {
-        schema,
-        arenas: [terms, program.terms()],
-        aggregates: program.aggregates(),
-        requirements: Requirements::default(),
-        next_id: 0,
-        depth: 0,
-    };
-    let mut env = Env::new();
-    for &var in params {
-        env.insert(var, analyzer.unknown(&terms.var_info(var).ty));
-    }
-    analyzer.eval(Arena::Main, root, &env)?;
-    Ok(analyzer.requirements)
-}
-
-/// The most nested evaluations of one root, within any thread's default stack.
-const MAX_EVAL_DEPTH: u32 = 64;
-
-#[derive(Clone, Copy, Debug)]
-enum Arena {
-    Main,
-    Program,
-}
-
-struct Analyzer<'a> {
-    schema: &'a Committed,
-    arenas: [&'a Terms; 2],
-    aggregates: &'a [Option<crate::norm::NormalAggregate>],
-    requirements: Requirements,
-    next_id: u64,
-    depth: u32,
-}
-
-impl Analyzer<'_> {
-    fn terms(&self, arena: Arena) -> &Terms {
-        self.arenas[match arena {
-            Arena::Main => 0,
-            Arena::Program => 1,
-        }]
-    }
-
-    fn fresh(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
-    }
-
-    fn bind_eval(
-        &mut self,
-        arena: Arena,
-        var: Var,
-        value: Value,
-        body: Tm,
-        env: &Env,
-    ) -> Result<Value, Error> {
-        let mut inner = cloned(env)?;
-        inner.insert(var, value);
-        self.eval(arena, body, &inner)
-    }
-}
-
-/// Returns a copy of `env`, charging each binding copied.
-fn cloned(env: &Env) -> Result<Env, Error> {
-    crate::limit::charge(crate::limit::Pass::Analysis, env.len())?;
-    Ok(env.clone())
 }

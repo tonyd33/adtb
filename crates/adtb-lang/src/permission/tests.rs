@@ -1,9 +1,6 @@
 use super::*;
-use crate::ast::{BundleItem, ExampleItem};
-use crate::check::{
-    Adhoc, AsCommitted, Checker, Compiled, check_adhoc, check_query, check_schema, check_txn,
-};
-use crate::parse::{Options, parse_adhoc, parse_example, parse_schema, parse_type};
+use crate::check::{Adhoc, AsCommitted, Checker, Compiled, check_adhoc, check_schema};
+use crate::parse::{Options, parse_adhoc, parse_schema, parse_type};
 use crate::resolve::Visible;
 use crate::schema::Committed;
 use crate::span::FileId;
@@ -41,20 +38,12 @@ pub(crate) fn first_needs(
     adhoc: &Adhoc,
 ) -> Result<Requirements, Error> {
     let schema = adhoc.schema(c.committed());
-    let normal = crate::norm::adhoc(c, adhoc).map_err(Error::Normalization)?;
-    let params: Vec<Var> = normal.params().values().copied().collect();
+    let normal = crate::norm::adhoc(c, adhoc).expect("the text normalises");
     let text = c.of_adhoc(adhoc);
-    let program = crate::norm::program(&text).map_err(Error::Normalization)?;
     let src = adhoc.sources()[0];
-    let read = super::reads(schema, &crate::reads::of(&text, src)?);
-    needs(
-        schema,
-        &program,
-        normal.terms(),
-        [normal.items()[0]],
-        &params,
-        [read],
-    )
+    let read = crate::reads::of(&text, src).expect("the read set is within its limit");
+    let read = super::reads(schema, &read);
+    needs(schema, normal.terms(), [normal.items()[0]], [read])
 }
 
 fn requirements(s: &Committed, params: &[(&str, &str)], text: &str) -> Requirements {
@@ -128,112 +117,6 @@ fn assert_writes(got: &Requirements, want: BTreeSet<Requirement>) {
         )
     });
     assert_eq!(written.cloned().collect::<BTreeSet<_>>(), want);
-}
-
-#[test]
-fn unchanged_fields_carry_without_update() {
-    let s = schema("");
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "public"),
-    ));
-    let text = "update x in left set Row { x with public: \"changed\" }";
-    assert_writes(&requirements(&s, &[], text), want);
-}
-
-#[test]
-fn identity_arms_require_only_true_retag_edges() {
-    let s = schema("");
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::Retag {
-        relation: target(&s, "flow", "Draft").relation,
-        from: target(&s, "flow", "Draft").constructor,
-        to: target(&s, "flow", "Sent").constructor,
-    });
-    let text = "update x in flow set match x | Draft d -> Sent { public: \"sent\" } | Sent s -> s | Void v -> v";
-    assert_writes(&requirements(&s, &[], text), want);
-}
-
-#[test]
-fn delete_and_insert_remain_separate_rights() {
-    let s = schema("");
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::Delete(target(&s, "left", "Row")));
-    assert_writes(&requirements(&s, &[], "delete x in left"), want);
-    let got = requirements(
-        &s,
-        &[],
-        "insert left { id: 1, public: \"p\", secret: \"s\" }",
-    );
-    assert_writes(
-        &got,
-        BTreeSet::from([Requirement::Insert(target(&s, "left", "Row"))]),
-    );
-}
-
-#[test]
-fn old_aliases_prove_identity_but_fresh_function_results_do_not() {
-    let s =
-        schema("fn copy (r: Row) -> Row = r\nfn fetch (k: Key left) -> Row = match k | Row r -> r");
-    for text in [
-        "update x in left set copy(x)",
-        "update x in left set copy(copy(x))",
-    ] {
-        assert_writes(&requirements(&s, &[], text), BTreeSet::new());
-    }
-    let text = "update x in all() set fetch(key x)";
-    let got = requirements(&s, &[], text);
-    let mut want = BTreeSet::new();
-    for name in ["public", "secret"] {
-        want.insert(Requirement::UpdateField(
-            target(&s, "left", "Row"),
-            field(&s, "left", "Row", name),
-        ));
-    }
-    assert_writes(&got, want);
-}
-
-#[test]
-fn file_capability_is_separate_from_relation_grant_option() {
-    let s = schema("");
-    let got = requirements(
-        &s,
-        &[],
-        r#"from x in read_csv("input.csv", Row) select x.public"#,
-    );
-    assert_writes(&got, BTreeSet::from([Requirement::ReadFiles]));
-    let mut grants = EffectiveGrants::default();
-    assert_eq!(
-        got.missing(&grants, Mode::Registration),
-        vec![Requirement::ReadFiles]
-    );
-    grants.read_files = true;
-    assert!(got.missing(&grants, Mode::Registration).is_empty());
-}
-
-#[test]
-fn upsert_implicit_lookup_writes_by_insert_only() {
-    let s = schema("");
-    let text =
-        r#"insert left { id: 1, public: "p", secret: "s" } unless conflict on key else skip"#;
-    assert_writes(
-        &requirements(&s, &[], text),
-        BTreeSet::from([Requirement::Insert(target(&s, "left", "Row"))]),
-    );
-}
-
-#[test]
-fn rejects_requires_its_destination_insert() {
-    let s = schema("");
-    let text =
-        r#"insert left from (from x in read_csv("input.csv", Row) select x) rejects into rejects"#;
-    let mut want = BTreeSet::from([
-        Requirement::ReadFiles,
-        Requirement::Insert(target(&s, "left", "Row")),
-    ]);
-    want.insert(Requirement::Insert(target(&s, "rejects", "RejectedRow")));
-    assert_writes(&requirements(&s, &[], text), want);
 }
 
 #[test]
@@ -324,28 +207,6 @@ fn renames_preserve_stable_requirement_identities() {
         "from x in renamed select x.hidden",
     );
     assert_eq!(before, after);
-}
-
-#[test]
-fn fix_identity_updates_keep_their_actual_old_copy_evidence() {
-    let s = schema("");
-    let text = "update x in (fix rows = left union rows in rows) set x";
-    assert_writes(&requirements(&s, &[], text), BTreeSet::new());
-}
-
-#[test]
-fn retag_edges_do_not_form_a_source_destination_cross_product() {
-    let s = schema("");
-    let text = r#"update x in flow set match x | Draft d -> Sent { public: "s" } | Sent s -> Void {} | Void v -> v"#;
-    let mut want = BTreeSet::new();
-    for (from, to) in [("Draft", "Sent"), ("Sent", "Void")] {
-        want.insert(Requirement::Retag {
-            relation: target(&s, "flow", from).relation,
-            from: target(&s, "flow", from).constructor,
-            to: target(&s, "flow", to).constructor,
-        });
-    }
-    assert_writes(&requirements(&s, &[], text), want);
 }
 
 #[test]
@@ -484,172 +345,4 @@ fn partial_constructor_grants_report_every_missing_constructor_field() {
             .into_iter()
             .collect::<Vec<_>>()
     );
-}
-
-fn registered(s: &Committed, text: &str) -> Requirements {
-    let program = check_schema(s).expect("schema checks");
-    let module = s.module_named("app").expect("module app");
-    let items = parse_example(text, Options::default())
-        .ok()
-        .expect("declaration parses");
-    match items.into_iter().next() {
-        Some(ExampleItem::BundleItem(BundleItem::Query(q))) => {
-            let q = check_query(&program, module, &q).unwrap_or_else(|e| panic!("{text}: {e:?}"));
-            let normal = crate::norm::query(&program, &q).expect("the query normalises");
-            checked(&program, q.source(), &normal)
-        }
-        Some(ExampleItem::BundleItem(BundleItem::Txn(t))) => {
-            let t = check_txn(&program, module, &t).unwrap_or_else(|e| panic!("{text}: {e:?}"));
-            let normal = crate::norm::txn(&program, &t).expect("the transaction normalises");
-            checked(&program, t.source(), &normal)
-        }
-        _ => panic!("{text}\nis not a query or transaction"),
-    }
-}
-
-/// Returns what `src`, checked against `program` with normal form `normal`, reads and writes.
-fn checked(
-    program: &Compiled<&Committed>,
-    src: crate::check::Source<'_>,
-    normal: &crate::norm::NormalQuery,
-) -> Requirements {
-    let read = crate::reads::of(program, src).expect("the read set is within its limit");
-    let normal_program = crate::norm::program(program).expect("the program normalises");
-    needs(
-        program.committed(),
-        &normal_program,
-        normal.terms(),
-        [normal.body()],
-        normal.params(),
-        [super::reads(program.committed(), &read)],
-    )
-    .expect("requirements analyze")
-}
-
-#[test]
-fn registered_transactions_update_only_the_fields_they_set() {
-    let s = schema("");
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "public"),
-    ));
-    let text = r#"txn t (k: I64) -> I64 =
-  transact
-    update x in left where x.id == k set Row { x with public: "p" }
-    return k"#;
-    assert_writes(&registered(&s, text), want.clone());
-    let text = r#"txn t (k: I64) -> Set Text =
-  transact
-    let rows = update x in left where x.id == k set Row { x with public: "p" }
-    return from x in rows select x.secret"#;
-    assert_writes(&registered(&s, text), want);
-}
-
-#[test]
-fn upsert_old_matches_charge_only_their_own_retag_edges() {
-    let s = schema("");
-    let text = r#"insert flow.Draft { id: 1, secret: "s", public: "p" } unless conflict on key else match old | Draft d -> update d set Sent { d with public: "q" } | Sent s -> fail "sent" | Void v -> skip"#;
-    let draft = target(&s, "flow", "Draft");
-    let want = BTreeSet::from([
-        Requirement::Insert(draft),
-        Requirement::Retag {
-            relation: draft.relation,
-            from: draft.constructor,
-            to: target(&s, "flow", "Sent").constructor,
-        },
-    ]);
-    assert_writes(&requirements(&s, &[], text), want);
-}
-
-const PARTIAL_ALIAS: &str = "transact
-  let rows = from y in left where y.id + 1 > 0 select y
-  update x in rows set ";
-
-#[test]
-fn an_update_through_an_alias_charges_a_field_taken_from_another_row() {
-    let s = schema("");
-    let text = format!(
-        "{PARTIAL_ALIAS}Row {{ x with secret: match max(y.secret for y in rows) | Some m -> m.value | None -> x.secret }}"
-    );
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "secret"),
-    ));
-    assert_writes(&requirements(&s, &[], &text), want);
-}
-
-#[test]
-fn an_update_charges_a_field_taken_from_another_row_through_a_fix() {
-    let s = schema("");
-    let text = format!(
-        "{PARTIAL_ALIAS}Row {{ x with secret: match max(y.secret for y in (fix r = rows union r in r)) | Some m -> m.value | None -> x.secret }}"
-    );
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "secret"),
-    ));
-    assert_writes(&requirements(&s, &[], &text), want);
-}
-
-#[test]
-fn an_upsert_update_of_old_charges_a_field_taken_from_another_row() {
-    let s = schema("");
-    let text = r#"insert left { id: 1, public: "p", secret: "s" } unless conflict on key else update old set Row { old with secret: match max(y.secret for y in left) | Some m -> m.value | None -> old.secret }"#;
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::Insert(target(&s, "left", "Row")));
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "secret"),
-    ));
-    assert_writes(&requirements(&s, &[], text), want);
-}
-
-#[test]
-fn an_update_through_an_alias_carries_its_own_row_unchanged() {
-    let s = schema("");
-    let text = format!(r#"{PARTIAL_ALIAS}Row {{ x with public: "p" }}"#);
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "public"),
-    ));
-    assert_writes(&requirements(&s, &[], &text), want);
-}
-
-#[test]
-fn a_long_sequence_of_updates_that_may_match_nothing_analyzes() {
-    let s = schema("");
-    let updates: Vec<String> = (0..30)
-        .map(|i| format!("update x in left where x.id == {i} set Row {{ x with public: \"p\" }}"))
-        .collect();
-    let text = format!("({})", updates.join(", "));
-    let got = requirements(&s, &[], &text);
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::UpdateField(
-        target(&s, "left", "Row"),
-        field(&s, "left", "Row", "public"),
-    ));
-    assert_writes(&got, want);
-}
-
-#[test]
-fn rejects_requires_insert_on_its_one_constructor() {
-    let s = schema("");
-    let text = "insert right from (from x in left select x) rejects into rejects";
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::Insert(target(&s, "right", "Row")));
-    want.insert(Requirement::Insert(target(&s, "rejects", "RejectedRow")));
-    assert_writes(&requirements(&s, &[], text), want);
-}
-
-#[test]
-fn insert_without_rejects_requires_no_destination_insert() {
-    let s = schema("");
-    let text = "insert right from (from x in left select x)";
-    let mut want = BTreeSet::new();
-    want.insert(Requirement::Insert(target(&s, "right", "Row")));
-    assert_writes(&requirements(&s, &[], text), want);
 }

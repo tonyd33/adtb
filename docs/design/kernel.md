@@ -154,8 +154,8 @@ normal forms a consumer receives.
 
 The relation permission requirements of a checked term are
 `permission::reads` of the read set `reads::of` gives the term as
-checked (§1.2), joined by `permission::needs` with `permission::writes`
-of each of its normal roots. Commands require their own admission
+checked (§1.2), joined by `permission::needs` with the charge of what
+each of its normal roots writes. Commands require their own admission
 policy. A consumer holding normal forms keeps the read set of each
 checked term it admits and passes its requirements to
 `permission::needs`; only `reads::of` analyses what a term reads.
@@ -178,19 +178,25 @@ Postconditions:
   relation's key fields, and each field it charges to the rows of a
   constructor of a relation. The key is covered by any `read` of the
   constructor.
-- `permission::writes` evaluates a normal form for what it writes and
-  whether it reads files, and fails `TooLarge` past `MAX_STEPS`.
-  Unchanged-field transport in an update adds no update requirement for
-  the carried field. A field is unchanged only when it is carried from
-  the row the update binds; the same field of another row is a change.
-  An identity arm adds no write requirement. Same-constructor updates
-  name changed fields; retags name the actual source and destination
-  constructor pairs. Insert and delete requirements remain separate
-  from retag requirements. Upserts include proposed inserts and the
-  writes of their conflict branches; a use of an upsert's binding
-  holds only the rows of the branch paths that do not fail. Reject
-  destinations add insert requirements. Engine referential actions are
-  excluded.
+- `permission::needs` charges each write of a normal root by the rows it
+  can produce: the constructor of each constructor term the rows end in,
+  past sets, branches, sequencing, bindings and restrictions, and the
+  constructors of the type of every other term they end in. An insert,
+  an upsert's proposed rows and a delete charge insert or delete of each
+  such constructor; a reject destination charges insert of every
+  constructor of the destination. An update charges, for each
+  constructor the old rows can produce, a retag to each other
+  constructor its replacement can produce, a match of the old row
+  taking only the arm of that constructor, and an update of each
+  non-key field of a replacement of the same constructor that does not
+  read the same field of the old row through the update's variable, a
+  match of it or a `let` of it; a replacement ending in the old row
+  adds nothing, and one ending in any other term of the same
+  constructor charges every non-key field. A field rebuilt through a
+  constructor and matched back is charged: the charge may refuse a write
+  that changes no listed field, never admit one that does. A normal
+  root reading a file charges `read_files`. Engine referential actions
+  are excluded. The charge spends nothing of a text's allowance.
 - `Pinned::query` takes a normal form at a pinned version and the read
   set of its checked term, and returns with the translation the
   requirements at the later version of what the translation reads. It

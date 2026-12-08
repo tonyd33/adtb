@@ -1374,32 +1374,6 @@ fn a_text_past_the_normaliser_s_limit_answers_invalid() {
 }
 
 #[test]
-fn a_text_past_the_permission_check_s_limit_answers_invalid_with_its_row() {
-    let step = vec!["x"; 60].join(" + ");
-    let schema = format!(
-        "{SCHEMA}define aggregate deep (x: I64) -> I64 = state {{ n: I64 }} init {{ n: 0 }} \
-         step (s, x) -> {{ n: s.n + {step} }} merge (a, b) -> {{ n: a.n + b.n }} finish s -> s.n\n"
-    );
-    let mut sim = Sim::new(676, Config::default());
-    run(&mut sim, |rt| {
-        let db = open_at(&rt, &options(2), &[&schema]);
-        let authority = db.role_authority();
-        authority.create_role("reader").expect("role");
-        authority
-            .grant_capability("reader", Capability::Adhoc, false)
-            .expect("adhoc");
-        reads_schema(&db, "reader");
-        let mut text = String::from("deep(y for y in [1])");
-        for _ in 0..30 {
-            text = format!("[{text}]");
-        }
-        let got = format!("{:?}", send(&rt, &db, "reader", &text).map(drop));
-        assert_eq!(answer_of(PAST_LIMITS), got);
-        assert_eq!(1, call_rows(&db, "reader"));
-    });
-}
-
-#[test]
 fn a_doubling_concatenation_is_held_to_the_memory_grant() {
     let literal = "x".repeat(64 << 10);
     let mut text = format!("transact let a0 = \"{literal}\"\n");
@@ -1666,17 +1640,15 @@ fn a_set_of_literals_filling_the_text_byte_bound_compiles_within_its_spend() {
 }
 
 /// The order the passes of compiling an ad hoc text charge its spend in, each with its refusal.
-pub(crate) const PASSES: [&str; 4] = [
+pub(crate) const PASSES: [&str; 3] = [
     SPENT_CHECKING,
     SPENT_NORMALISING,
     "the text spends past this build's limits judging what it reads",
-    "the text spends past this build's limits analysing what it writes",
 ];
 
 /// Contract: one spend bounds compiling a text, and a text past it is refused naming the first
 /// pass that ran out to a role reading the schema; a role that does not read it is denied
-/// instead, and the owner, whose writes are not analysed, is refused by every pass but that
-/// analysis. Searches the allowances of one text that every pass charges.
+/// instead, and the owner is refused as a role reading the schema is. Searches the allowances of one text that every pass charges.
 #[test]
 fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_reader() {
     let text = "from d in docs.Draft where (fix x = [d.owner] union (from y in x select y) in x) != [] \
@@ -1717,8 +1689,7 @@ fn a_text_is_refused_naming_each_pass_its_allowance_runs_out_in_and_denied_to_a_
             "the refusals as the allowance grows"
         );
         for (k, (base, _)) in named.iter().enumerate() {
-            let owner = if k < 3 { &want[k] } else { &want[PASSES.len()] };
-            assert_eq!(*owner, at(*base, "owner"), "the owner at {base}");
+            assert_eq!(want[k], at(*base, "owner"), "the owner at {base}");
             let reader = if k < PASSES.len() {
                 fixed_denial("reader")
             } else {

@@ -394,16 +394,12 @@ fn analysed(w: &World, text: &str) -> Option<(Adhoc, Requirements)> {
     }
     let normal = adtb_lang::norm::adhoc(w.f.compiled(), &adhoc).ok()?;
     let text = w.f.compiled().of_text(&adhoc);
-    let program = adtb_lang::norm::program(&text).ok()?;
     let src = adhoc.sources()[0];
     let read = permission::reads(text.committed(), &adtb_lang::reads::of(&text, src).ok()?);
-    let params: Vec<_> = normal.params().values().copied().collect();
     let reqs = permission::needs(
         text.committed(),
-        &program,
         normal.terms(),
         normal.items().iter().copied(),
-        &params,
         [read],
     )
     .ok()?;

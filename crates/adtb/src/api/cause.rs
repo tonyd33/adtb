@@ -29,7 +29,6 @@ pub(super) enum Broken {
     /// A registered call's translation to a later version breaks the kernel's invariants.
     TranslationNotNormal(norm::Error),
     CallNotOneItem,
-    RegistrationNotNormal(norm::Error),
     /// A term of a checked registered call breaks the kernel's invariants.
     CallIllTyped(Invalid),
     /// The checker refuses a text for a guarantee of its own or of the normaliser that does
@@ -79,12 +78,6 @@ impl fmt::Display for Broken {
             }
             Broken::CallNotOneItem => {
                 f.write_str("a checked registered call has no normal form: a call is one item")
-            }
-            Broken::RegistrationNotNormal(e) => {
-                write!(
-                    f,
-                    "a checked registration's program does not normalise: {e:?}"
-                )
             }
             Broken::CallIllTyped(e) => write!(
                 f,
@@ -282,33 +275,6 @@ impl Error {
             norm::Cause::Stuck(_) | norm::Cause::Invalid(..) => Error::internal(broken(e)),
         }
     }
-
-    /// Returns what a body whose requirements fail with `e` answers, as [`Error::not_normal`].
-    pub(super) fn unanalysed(
-        e: permission::Error,
-        broken: impl FnOnce(permission::Error) -> Broken,
-    ) -> Error {
-        match e {
-            permission::Error::TooLarge(s) => Error::invalid(norm::Cause::TooLarge(s).to_string()),
-            permission::Error::Normalization(n) => {
-                Error::not_normal(n, |n| broken(permission::Error::Normalization(n)))
-            }
-            permission::Error::InvalidKernel(_) => Error::internal(broken(e)),
-        }
-    }
-}
-
-/// Returns whether the permission analysis fails with `e` because its text expands past this
-/// build's limits.
-pub(super) fn past_limits(e: &permission::Error) -> bool {
-    matches!(
-        e,
-        permission::Error::TooLarge(_)
-            | permission::Error::Normalization(norm::Error {
-                cause: norm::Cause::TooLarge(_),
-                ..
-            })
-    )
 }
 
 /// Returns the failure of an open given migrations while it could not arm the read-in gate.

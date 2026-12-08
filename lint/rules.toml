@@ -621,6 +621,7 @@ include = ["crates/**/*.rs"]
 exclude = [
   "crates/adtb-lang/src/kernel.rs",
   "crates/adtb-lang/src/kernel_build.rs",
+  "crates/adtb-lang/src/kernel_ends.rs",
   "crates/adtb-lang/src/kernel_prim.rs",
   "crates/adtb-lang/src/kernel_tests.rs",
   "crates/adtb-lang/src/kernel_valid.rs",

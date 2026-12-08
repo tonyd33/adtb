@@ -1,0 +1,30 @@
+# A registered transaction is charged update of only the fields it sets, through a binding of
+# the update's rows too: its registration names each one its owner lacks.
+seed 825
+use charging
+migrate
+  module app
+  grant read left to keeper with grant option
+as keeper register upd-1.0 pins 2 edition "2026-10" error Denied { detail: "set_public updates left.Row (public); keeper lacks update with grant option\nsecrets updates left.Row (public); keeper lacks update with grant option" }
+  import app
+  txn set_public (k: I64) -> I64 =
+    transact
+      update x in left where x.id == k set Row { x with public: "p" }
+      return k
+  txn secrets (k: I64) -> Set Text =
+    transact
+      let rows = update x in left where x.id == k set Row { x with public: "p" }
+      return from x in rows select x.secret
+migrate
+  module app
+  grant update left (public) to keeper with grant option
+as keeper register upd-1.0 pins 3 edition "2026-10"
+  import app
+  txn set_public (k: I64) -> I64 =
+    transact
+      update x in left where x.id == k set Row { x with public: "p" }
+      return k
+  txn secrets (k: I64) -> Set Text =
+    transact
+      let rows = update x in left where x.id == k set Row { x with public: "p" }
+      return from x in rows select x.secret

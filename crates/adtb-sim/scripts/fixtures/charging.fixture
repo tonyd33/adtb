@@ -1,0 +1,38 @@
+# Rows, flows and steps of module app, functions `copy`, `fetch` and `all`, and role keeper
+# holding adhoc and every read of the catalog, so a refusal names what the role lacks.
+migrate
+  module app
+  add module app
+  add type Row = { id: I64, public: Text, secret: Text }
+  add relation left : Row key id
+  add relation right : Row key id
+  add type Flow { id: I64, secret: Text } = Draft { public: Text } | Sent { public: Text } | Void
+  add relation flow : Flow key id
+  add type Step { id: I64 } = Start | Next { after: Tag Step }
+  add relation steps : Step key id
+  add relation rejects : RejectedRow key (load, line)
+  define fn copy (r: Row) -> Row = r
+  define fn fetch (k: Key left) -> Row = match k | Row r -> r
+  define fn all () -> Set Row = left
+role keeper
+grant
+  grant adhoc to keeper
+  grant read catalog::types to keeper
+  grant read catalog::constructors to keeper
+  grant read catalog::ctor_states to keeper
+  grant read catalog::value_states to keeper
+  grant read catalog::fields to keeper
+  grant read catalog::relations to keeper
+  grant read catalog::named_sets to keeper
+  grant read catalog::set_members to keeper
+  grant read catalog::indexes to keeper
+  grant read catalog::index_ctors to keeper
+  grant read catalog::constraints to keeper
+  grant read catalog::functions to keeper
+  grant read catalog::defaults to keeper
+  grant read catalog::computed to keeper
+  grant read catalog::grants to keeper
+run
+  insert left { id: 1, public: "p", secret: "s" }
+  insert flow.Draft { id: 1, secret: "s", public: "p" }
+  insert flow.Sent { id: 2, secret: "s", public: "p" }

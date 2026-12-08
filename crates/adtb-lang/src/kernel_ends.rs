@@ -1,0 +1,312 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Kind, Search, Terms, Tm, Var};
+use crate::types::RelId;
+
+/// A write a term makes itself, by what it charges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    /// The rows of `rows` inserted, an insert's or an upsert's proposed rows.
+    Insert {
+        rel: RelId,
+        rows: Tm,
+    },
+    Delete {
+        rel: RelId,
+        rows: Tm,
+    },
+    /// Each row of `rows` replaced by the value of the function `by` on it.
+    Replace {
+        rel: RelId,
+        rows: Tm,
+        by: Tm,
+    },
+    /// A row inserted into `into` for each record its insert rejects.
+    Rejects {
+        into: RelId,
+    },
+}
+
+impl Write {
+    /// Returns the relation this write writes.
+    pub fn rel(self) -> RelId {
+        match self {
+            Write::Insert { rel, .. } | Write::Delete { rel, .. } | Write::Replace { rel, .. } => {
+                rel
+            }
+            Write::Rejects { into } => into,
+        }
+    }
+}
+
+impl Kind {
+    /// Returns the write this term makes itself; `None` for a term that makes none or only joins
+    /// the writes of its subterms.
+    pub fn write(&self) -> Option<Write> {
+        Some(match self {
+            Kind::Insert(rel, rows) | Kind::Upsert { rel, rows, .. } => Write::Insert {
+                rel: *rel,
+                rows: *rows,
+            },
+            Kind::Delete(rel, rows) => Write::Delete {
+                rel: *rel,
+                rows: *rows,
+            },
+            Kind::Replace(rel, rows, by) => Write::Replace {
+                rel: *rel,
+                rows: *rows,
+                by: *by,
+            },
+            Kind::Rejects { into, .. } => Write::Rejects { into: *into },
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => return None,
+        })
+    }
+}
+
+type EndTest<'a> = dyn Fn(&Terms, Tm, &mut BTreeSet<Var>) -> bool + 'a;
+
+/// The constructors of a relation's type a restriction keeps; `None` keeps every one.
+pub type Kept = Option<BTreeSet<u32>>;
+
+impl Terms {
+    /// Returns the write `t` makes itself; `None` for a term that makes none or only joins the
+    /// writes of its subterms.
+    pub fn write(&self, t: Tm) -> Option<Write> {
+        self.kind(t).write()
+    }
+
+    /// Returns the variable and body of the function term `t`; `None` for any other term.
+    pub fn lambda(&self, t: Tm) -> Option<(Var, Tm)> {
+        match self.kind(t) {
+            Kind::Lam(x, body) => Some((*x, *body)),
+            _ => None,
+        }
+    }
+
+    /// Returns the constructor and fields of the constructor term `t`; `None` for any other term.
+    pub fn built(&self, t: Tm) -> Option<(u32, &[(String, Tm)])> {
+        match self.kind(t) {
+            Kind::Ctor { ctor, fields } => Some((*ctor, fields)),
+            _ => None,
+        }
+    }
+
+    /// Returns, for each variable that a `let`, a `for`, a `fix` or an upsert's `new` under
+    /// `root` binds, the terms it is bound to a value or to an element of.
+    pub fn values_bound(&self, root: Tm) -> BTreeMap<Var, Vec<Tm>> {
+        let mut out: BTreeMap<Var, Vec<Tm>> = BTreeMap::new();
+        self.search(root, |t| {
+            let kind = self.kind(t);
+            let binds = match kind {
+                Kind::Let(x, v, _) | Kind::For(x, v, _) => vec![(*x, *v)],
+                Kind::Upsert { new, rows, .. } => vec![(*new, *rows)],
+                Kind::Fix(binds, _) => binds.clone(),
+                _ => Vec::new(),
+            };
+            for (x, v) in binds {
+                out.entry(x).or_default().push(v);
+            }
+            Search::Into(kind.children())
+        });
+        out
+    }
+
+    /// Returns each term the rows of `t` can end in, past sets, branches, sequencing, the
+    /// bindings of `bound` and restrictions, with the constructors the restrictions over it
+    /// keep. A failure, an unreachable position and an empty set end in none.
+    pub fn row_ends(&self, t: Tm, bound: &BTreeMap<Var, Vec<Tm>>) -> Vec<(Tm, Kept)> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<(Tm, Kept)> = vec![(t, None)];
+        while let Some((t, kept)) = stack.pop() {
+            if !seen.insert((t, kept.clone())) {
+                continue;
+            }
+            match self.kind(t) {
+                Kind::Singleton(x)
+                | Kind::Only(x)
+                | Kind::For(_, _, x)
+                | Kind::Let(_, _, x)
+                | Kind::LetBang(_, _, x)
+                | Kind::Block(_, x)
+                | Kind::Fix(_, x)
+                | Kind::Top { source: x, .. }
+                | Kind::Present { source: x, .. }
+                | Kind::At { body: x, .. }
+                | Kind::Transact(x, _) => stack.push((*x, kept)),
+                Kind::Union(a, b) | Kind::If(_, a, b) => {
+                    stack.extend([(*a, kept.clone()), (*b, kept)]);
+                }
+                Kind::Case { arms, .. } => {
+                    stack.extend(arms.iter().map(|&(_, _, b)| (b, kept.clone())));
+                }
+                Kind::Restrict(x, cs) => {
+                    let cs = cs.iter().copied();
+                    let cs = cs.filter(|c| kept.as_ref().is_none_or(|k| k.contains(c)));
+                    stack.push((*x, Some(cs.collect())));
+                }
+                Kind::Var(v) if bound.contains_key(v) => {
+                    stack.extend(bound[v].iter().map(|&b| (b, kept.clone())));
+                }
+                Kind::EmptySet | Kind::Unreachable | Kind::Fail(_) | Kind::Reject(_) => {}
+                _ => out.push((t, kept)),
+            }
+        }
+        out
+    }
+
+    /// Returns each term the replacement `body` of an old row of constructor `from` can end in,
+    /// past branches, matches of the old row, which take only the arm of `from`, and the row ends
+    /// of the terms `bound` binds a variable to, each with the constructors the restrictions over
+    /// it keep, leaving out ends that are the old row and failures. Add to `old`, the variables
+    /// bound to the old row, each binding of a value that is one of them.
+    pub fn replacement_ends(
+        &self,
+        body: Tm,
+        from: u32,
+        bound: &BTreeMap<Var, Vec<Tm>>,
+        old: &mut BTreeSet<Var>,
+    ) -> Vec<(Tm, Kept)> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![body];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                Kind::Var(v) if old.contains(v) => {}
+                Kind::Var(v) if bound.contains_key(v) => {
+                    let ends = bound[v].iter().flat_map(|&b| self.row_ends(b, bound));
+                    let of_old = |e: Tm| matches!(self.kind(e), Kind::Var(x) if old.contains(x));
+                    let ends: Vec<_> = ends.filter(|&(e, _)| !of_old(e)).collect();
+                    out.extend(ends);
+                }
+                Kind::If(_, a, b) => stack.extend([*a, *b]),
+                Kind::Let(x, v, b) => {
+                    if self.is_row_of(*v, old) {
+                        old.insert(*x);
+                    }
+                    stack.push(*b);
+                }
+                Kind::Case { scrutinee, arms } => {
+                    let of_old = self.is_row_of(*scrutinee, old);
+                    for &(_, x, b) in arms.iter().filter(|&&(c, ..)| !of_old || c == from) {
+                        if of_old {
+                            old.insert(x);
+                        }
+                        stack.push(b);
+                    }
+                }
+                Kind::Unreachable | Kind::Fail(_) | Kind::Reject(_) => {}
+                _ => out.push((t, None)),
+            }
+        }
+        out
+    }
+
+    /// Returns whether `rows` names only `row`.
+    fn targets(&self, rows: Tm, row: Var) -> bool {
+        matches!(self.kind(rows), Kind::Singleton(x) if matches!(self.kind(*x), Kind::Var(v) if *v == row))
+    }
+
+    /// Returns whether every completion of the write `t` replaces `row`, a value matched from
+    /// `row` standing for it.
+    #[must_use]
+    pub fn replaces(&self, t: Tm, row: Var) -> bool {
+        self.replaces_any(t, &mut BTreeSet::from([row]))
+    }
+
+    fn replaces_any(&self, t: Tm, rows: &mut BTreeSet<Var>) -> bool {
+        self.every_end(t, rows, &|terms, end, rows| match terms.kind(end) {
+            Kind::Replace(_, target, _) => rows.iter().any(|&r| terms.targets(*target, r)),
+            Kind::Fail(_) => true,
+            Kind::Par(ws) => ws.iter().any(|&w| terms.replaces_any(w, rows)),
+            _ => false,
+        })
+    }
+
+    /// Returns whether every place `t` can finish is one of `rows`; add to `rows` each binding of
+    /// a value that is one of them.
+    pub fn is_row_of(&self, t: Tm, rows: &mut BTreeSet<Var>) -> bool {
+        self.every_end(
+            t,
+            rows,
+            &|terms, end, rows| matches!(terms.kind(end), Kind::Var(v) if rows.contains(v)),
+        )
+    }
+
+    /// Returns whether every place `t` can finish reads field `field` of one of `rows`; add to
+    /// `rows` each binding of a value that is one of them.
+    pub fn copies_field(&self, t: Tm, field: &str, rows: &mut BTreeSet<Var>) -> bool {
+        self.every_end(t, rows, &|terms, end, rows| {
+            matches!(terms.kind(end), Kind::Field(row, f) if f == field && terms.is_row_of(*row, rows))
+        })
+    }
+
+    /// Returns whether `end` holds at every place `t` can finish, past its lets and branches.
+    /// Add to `rows` each binding of a value that is one of `rows`.
+    fn every_end(&self, t: Tm, rows: &mut BTreeSet<Var>, end: &EndTest<'_>) -> bool {
+        let row = &|terms: &Terms, t: Tm, rows: &mut BTreeSet<Var>| matches!(terms.kind(t), Kind::Var(v) if rows.contains(v));
+        match self.kind(t) {
+            Kind::Unreachable => true,
+            Kind::Let(x, v, w) => {
+                if self.every_end(*v, rows, row) {
+                    rows.insert(*x);
+                }
+                self.every_end(*w, rows, end)
+            }
+            Kind::If(_, a, b) => self.every_end(*a, rows, end) && self.every_end(*b, rows, end),
+            Kind::Case { scrutinee, arms } => {
+                if self.every_end(*scrutinee, rows, row) {
+                    rows.extend(arms.iter().map(|&(_, x, _)| x));
+                }
+                arms.iter().all(|&(_, _, b)| self.every_end(b, rows, end))
+            }
+            _ => end(self, t, rows),
+        }
+    }
+}

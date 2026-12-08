@@ -1,0 +1,21 @@
+# An upsert whose conflict branch replaces the old row by the proposed one is charged a retag from
+# each other constructor of the old row to each constructor the proposed rows can produce, and an
+# update of the fields of the same constructor, not of every constructor of the relation.
+seed 826
+use charging
+migrate
+  module app
+  grant read flow, insert flow.Sent to keeper
+  grant retag flow.Draft -> flow.Sent, retag flow.Void -> flow.Sent to keeper
+as keeper error Denied { detail: "role `keeper` updates flow.Sent (secret) and lacks update" }
+  insert flow from (from d in flow.Draft select Sent { d with public: "moved" }) unless conflict on key else update old set new
+migrate
+  module app
+  grant update flow.Sent (secret, public) to keeper
+as keeper run
+  insert flow from (from d in flow.Draft select Sent { d with public: "moved" }) unless conflict on key else update old set new
+query rowsort
+  from f in flow select f
+----
+Sent { id: 1, secret: "s", public: "moved" }
+Sent { id: 2, secret: "s", public: "p" }

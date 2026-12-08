@@ -42,7 +42,7 @@ fn adhoc(db: &Database<OsRuntime>, text: &str) -> (usize, Option<String>) {
 }
 
 /// A witness: its name, its text at `n` compiled, the most it allocates at `2n` over what it
-/// allocates at `n` if bounded, and the pass its refusal names at the shipped allowance, if any
+/// allocates at `n` if bounded, and its refusal at the shipped allowance, if any
 /// size up to [`MOST`] has one.
 type Witness<'f> = (
     &'static str,
@@ -74,7 +74,7 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
             }),
             // Each constructor is checked against a sum holding the others.
             Some(4.5),
-            Some("checking it"),
+            Some("the text spends past this build's limits checking it"),
         ),
         (
             "a list of n sums",
@@ -101,9 +101,9 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
                     &format!("transact let a0 = [1]\n{}return a{n}", lets.concat()),
                 )
             }),
-            // Each fixpoint's seed is the whole of the one before, so only the spend bounds it.
+            // Each fixpoint's seed is the whole of the one before, so only a limit bounds it.
             None,
-            Some("analysing what it writes"),
+            Some("the text expands past this build's limits"),
         ),
     ];
     let mut failed = Vec::new();
@@ -141,7 +141,7 @@ fn every_wide_witness_is_compiled_or_refused_within_a_multiple_of_its_spend() {
                 "{w}: {compiled} sizes compiled, too few to compare"
             ));
         }
-        let want = refusal.map(|p| format!("the text spends past this build's limits {p}"));
+        let want = refusal.map(str::to_owned);
         if refused != want {
             failed.push(format!("{w}: refused with {refused:?}, not {want:?}"));
         }

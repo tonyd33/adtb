@@ -1,0 +1,17 @@
+# A field whose new value is the old field passed through a constructor and matched back is
+# charged its update, though the value it computes is the old one: only a read of the same field
+# of the old row, a match of it or a `with` leaves a field unchanged.
+seed 824
+use charging
+migrate
+  module app
+  grant read left to keeper
+as keeper run
+  update x in left set Row { x with public: x.public }
+as keeper error Denied { detail: "role `keeper` updates left.Row (public) and lacks update" }
+  update x in left set Row { x with public: match (if x.id > 0 then Some { value: x.public } else None) | Some s -> s.value | None -> x.public }
+migrate
+  module app
+  grant update left (public) to keeper
+as keeper run
+  update x in left set Row { x with public: match (if x.id > 0 then Some { value: x.public } else None) | Some s -> s.value | None -> x.public }

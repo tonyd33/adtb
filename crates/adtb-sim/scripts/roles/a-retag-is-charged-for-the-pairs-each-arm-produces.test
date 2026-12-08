@@ -1,0 +1,24 @@
+# An update is charged retag of each pair of a constructor of the old row and one its arm for that
+# constructor produces, not every pair of the old and new constructors; an arm returning its
+# binder needs no grant, and insert and delete do not stand in for retag.
+seed 822
+use charging
+migrate
+  module app
+  grant read flow, insert flow.Sent, delete flow.Draft to keeper
+as keeper error Denied { detail: "role `keeper` retags flow.Draft to flow.Sent and lacks retag" }
+  update x in flow.Draft set Sent { x with public: "s" }
+as keeper error Denied { detail: "role `keeper` retags flow.Draft to flow.Sent and lacks retag" }
+  update x in flow set match x | Draft d -> Sent { d with public: "s" } | Sent s -> s | Void v -> v
+migrate
+  module app
+  grant retag flow.Draft -> flow.Sent to keeper
+as keeper run
+  update x in flow set match x | Draft d -> Sent { d with public: "s" } | Sent s -> s | Void v -> v
+as keeper error Denied { detail: "role `keeper` retags flow.Sent to flow.Void and lacks retag" }
+  update x in flow set match x | Draft d -> Sent { d with public: "s" } | Sent s -> Void {} | Void v -> v
+migrate
+  module app
+  grant retag flow.Sent -> flow.Void to keeper
+as keeper run
+  update x in flow set match x | Draft d -> Sent { d with public: "s" } | Sent s -> Void {} | Void v -> v

@@ -6,7 +6,6 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::limit::{self, Spend};
-use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
@@ -66,7 +65,7 @@ impl Iterator for DynRows {
 pub(super) struct Normal {
     items: Vec<Tm>,
     kind: RootKind,
-    reads: Option<Result<Vec<ReadNeeds>, permission::Error>>,
+    reads: Option<Vec<ReadNeeds>>,
 }
 
 impl Normal {
@@ -116,7 +115,6 @@ pub(super) enum TextError {
 pub(super) struct New<T> {
     parsed: Result<T, Vec<Diag>>,
     spend: Spend,
-    tokens: Tokens,
 }
 
 impl<T> New<T> {
@@ -141,40 +139,23 @@ pub(super) fn parse_new<'w, T>(
         ));
     }
     let parsed = parse(text, Options::default());
-    let tokens = Tokens(parsed.tokens() + with.map(limit::tokens).sum::<usize>());
+    let tokens = parsed.tokens() + with.map(limit::tokens).sum::<usize>();
     Ok(New {
         parsed: parsed.ok(),
-        spend: tokens.spend(),
-        tokens,
+        spend: Spend::of_tokens(tokens),
     })
-}
-
-/// The tokens of new text, which its spend is allowed for.
-#[derive(Clone, Copy)]
-pub(super) struct Tokens(usize);
-
-impl Tokens {
-    /// Returns the spend of the text, charged by what this thread compiles until it drops.
-    pub(super) fn spend(self) -> Spend {
-        Spend::of_tokens(self.0)
-    }
 }
 
 /// Ad hoc text and the items parsed from it, and the spend of compiling it.
 pub(super) struct Parsed<'a> {
     text: &'a str,
     items: Vec<AdhocItem>,
-    tokens: Tokens,
     _spend: Spend,
 }
 
 impl Parsed<'_> {
     pub(super) fn items(&self) -> &[AdhocItem] {
         &self.items
-    }
-
-    pub(super) fn tokens(&self) -> Tokens {
-        self.tokens
     }
 }
 
@@ -206,16 +187,12 @@ impl Prepared {
 
     /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
     pub(super) fn parsed(text: &str) -> Result<Parsed<'_>, Error> {
-        let New {
-            parsed,
-            spend,
-            tokens,
-        } = parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
+        let New { parsed, spend } =
+            parse_new(text, std::iter::empty(), parse_adhoc).map_err(Error::invalid)?;
         let items = parsed.map_err(|ds| Error::invalid(messages(&ds)))?;
         Ok(Parsed {
             text,
             items,
-            tokens,
             _spend: spend,
         })
     }
@@ -333,7 +310,7 @@ impl Prepared {
             items: Normal {
                 items,
                 kind: adhoc.kind(),
-                reads: Some(Ok(reads)),
+                reads: Some(reads),
             },
             commands,
             params: bound,
@@ -365,32 +342,23 @@ impl Prepared {
     }
 
     /// Returns the requirements of what the items of ad hoc text and the terms of its commands
-    /// read and write, with the functions of `normal`, the engine's normal program.
+    /// read and write.
     ///
-    /// Fail when the read set of a term or the analysis of what it writes passes its limit, and
-    /// with `InvalidKernel` for a call of a registered callable, whose requirements its
-    /// registration judges.
-    pub(super) fn needs(&self, normal: &NormalProgram) -> Result<Requirements, permission::Error> {
+    /// Fail with `InvalidKernel` for a call of a registered callable, whose requirements its
+    /// registration judges, and for a write whose normal form breaks what the charge of writes
+    /// reads of it.
+    pub(super) fn needs(&self) -> Result<Requirements, permission::Error> {
         let Some(reads) = &self.items.reads else {
             return Err(permission::Error::InvalidKernel(
                 "a call of a registered callable carries no requirements",
             ));
         };
-        let reads = reads.as_ref().map_err(Clone::clone)?;
-        let params: Vec<_> = self.params.iter().map(|(v, _)| *v).collect();
         let roots = self
             .items()
             .iter()
             .copied()
             .chain(self.commands.iter().flat_map(|c| c.command.terms()));
-        permission::needs(
-            self.schema(),
-            normal,
-            &self.terms,
-            roots,
-            &params,
-            reads.iter().cloned(),
-        )
+        permission::needs(self.schema(), &self.terms, roots, reads.iter().cloned())
     }
 
     pub(super) fn roots(&self) -> Items<'_> {

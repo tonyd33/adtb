@@ -1,0 +1,32 @@
+# An insert into a whole relation is charged insert of each constructor its rows can produce, not
+# of every constructor of the relation; `rejects into` adds insert of its destination; an upsert
+# that skips a conflict is charged its insert alone.
+seed 820
+use charging
+migrate
+  module app
+  grant read flow.Draft, insert flow.Draft to keeper
+as keeper run
+  insert flow from (from d in flow.Draft where d.id > 9 select Draft { d with public: "x" })
+as keeper run
+  insert flow from (from d in flow.Draft where d.id > 9 select d)
+as keeper run
+  insert flow from (from d in flow.Draft where d.id > 9 select if d.public == "a" then Draft { d with public: "b" } else Draft { d with public: "c" })
+as keeper error Denied { detail: "role `keeper` inserts flow.Sent and lacks insert" }
+  insert flow from (from d in flow.Draft where d.id > 9 select Sent { d with public: "x" })
+as keeper run
+  insert flow.Draft { id: 1, secret: "s", public: "p" } unless conflict on key else skip
+as keeper error Denied { detail: "role `keeper` inserts flow.Sent and lacks insert" }
+  insert flow.Sent { id: 1, secret: "s", public: "p" } unless conflict on key else skip
+migrate
+  module app
+  grant read left, insert right to keeper
+as keeper run
+  insert right from (from x in left select x)
+as keeper error Denied { detail: "role `keeper` inserts rejects.RejectedRow and lacks insert" }
+  insert right from (from x in left select x) rejects into rejects
+migrate
+  module app
+  grant insert rejects to keeper
+as keeper run
+  insert right from (from x in left where x.id > 9 select x) rejects into rejects

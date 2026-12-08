@@ -13,10 +13,9 @@ use crate::runtime::Runtime;
 
 use super::super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::super::bundle::bundle_name;
-use super::super::cause::past_limits;
 use super::super::command::{Need, free_params, need};
 use super::super::registered::{Callee, Registered};
-use super::super::text::{Issuer, Prepared, TextError, Tokens, declared};
+use super::super::text::{Issuer, Prepared, TextError, declared};
 use super::super::{Entered, Error, OWNER_ROLE, RejectReason};
 use super::adhoc::{Holds, refused_text, unanalysed};
 use super::binding::{RoleBinding, Target, holds_call, owns};
@@ -157,7 +156,6 @@ impl<R: Runtime> RoleSession<R> {
             session: self.clone(),
             text: hash,
             items: parsed.items().to_vec(),
-            tokens: parsed.tokens(),
             params: names,
             assertion,
         });
@@ -417,10 +415,7 @@ impl<R: Runtime> RoleAuthority<R> {
                 .audit_denied(&session.name, caller, &origin, None)
                 .map_or_else(|audit| audit, |()| refusal),
         };
-        let lacking = holds.lacked_by(p, e.db.normal()).map_err(|err| {
-            if !holds.schema && past_limits(&err) {
-                return deny(refused_text(&session.name));
-            }
+        let lacking = holds.lacked_by(p).map_err(|err| {
             let err = unanalysed(err);
             let Some(args) = args else {
                 return err;
@@ -512,7 +507,6 @@ pub(super) enum Readmission<R: Runtime> {
         session: RoleSession<R>,
         text: [u8; 32],
         items: Vec<AdhocItem>,
-        tokens: Tokens,
         params: Vec<String>,
         assertion: Option<Val>,
     },
@@ -538,7 +532,6 @@ impl<R: Runtime> Readmission<R> {
                 session,
                 text,
                 items,
-                tokens,
                 params,
                 assertion,
             } => {
@@ -547,7 +540,6 @@ impl<R: Runtime> Readmission<R> {
                 let issuer = authority.admit_items(session, e, items, params, &caller, text)?;
                 issuer
                     .map(|issuer| {
-                        let _spend = tokens.spend();
                         let p = admitted.prepared();
                         authority.admit_prepared(session, e, p, &caller, &issuer, None)
                     })

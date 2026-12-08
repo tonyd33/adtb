@@ -1,0 +1,20 @@
+# The charge of a text reading or writing rows of a type that holds its own tag is computed like
+# any other: each refusal names what the role lacks, and granting it admits the text.
+seed 823
+use charging
+as keeper error Denied { detail: "role `keeper` reads steps.Next and lacks read" }
+  from s in steps.Next select s.after
+migrate
+  module app
+  grant read steps to keeper
+as keeper error Denied { detail: "role `keeper` inserts steps.Next and lacks insert" }
+  insert steps.Next { id: 1, after: Next }
+migrate
+  module app
+  grant insert steps.Next to keeper
+as keeper run
+  insert steps.Next { id: 1, after: Next }
+as keeper query
+  from s in steps.Next select s.after
+----
+Next

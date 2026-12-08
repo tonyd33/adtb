@@ -10,6 +10,8 @@ use crate::types::*;
 
 #[path = "kernel_build.rs"]
 mod build;
+#[path = "kernel_ends.rs"]
+mod ends;
 #[path = "kernel_prim.rs"]
 pub(crate) mod prim_ty;
 #[cfg(test)]
@@ -19,6 +21,7 @@ mod tests;
 mod valid;
 
 pub use build::Build;
+pub use ends::{Kept, Write};
 
 pub use valid::{
     Body, Invalid, Valid, ValidTerms, assert_valid, validate, validate_node, validate_normal,
@@ -412,8 +415,6 @@ struct Renaming {
     copies: HashMap<Tm, Tm>,
 }
 
-type EndTest = dyn Fn(&Terms, Tm, &mut BTreeSet<Var>) -> bool;
-
 /// The free variables of terms of one arena, kept across calls.
 #[derive(Debug, Default)]
 pub struct Frees(HashMap<Tm, Rc<BTreeSet<Var>>>);
@@ -515,50 +516,6 @@ impl Terms {
     fn own_var(&self, var: usize) -> usize {
         var.checked_sub(self.offset.1)
             .expect("only the variables an arena adds itself change")
-    }
-
-    /// Returns whether `rows` names only `row`.
-    fn targets(&self, rows: Tm, row: Var) -> bool {
-        matches!(self.kind(rows), Kind::Singleton(x) if matches!(self.kind(*x), Kind::Var(v) if *v == row))
-    }
-
-    /// Returns whether every completion of the write `t` replaces `row`, a value matched from
-    /// `row` standing for it.
-    #[must_use]
-    pub fn replaces(&self, t: Tm, row: Var) -> bool {
-        self.replaces_any(t, &mut BTreeSet::from([row]))
-    }
-
-    fn replaces_any(&self, t: Tm, rows: &mut BTreeSet<Var>) -> bool {
-        self.every_end(t, rows, &|terms, end, rows| match terms.kind(end) {
-            Kind::Replace(_, target, _) => rows.iter().any(|&r| terms.targets(*target, r)),
-            Kind::Fail(_) => true,
-            Kind::Par(ws) => ws.iter().any(|&w| terms.replaces_any(w, rows)),
-            _ => false,
-        })
-    }
-
-    /// Returns whether `end` holds at every place `t` can finish, past its lets and branches.
-    /// Add to `rows` each binding of a value that is one of `rows`.
-    fn every_end(&self, t: Tm, rows: &mut BTreeSet<Var>, end: &EndTest) -> bool {
-        let row = &|terms: &Terms, t: Tm, rows: &mut BTreeSet<Var>| matches!(terms.kind(t), Kind::Var(v) if rows.contains(v));
-        match self.kind(t) {
-            Kind::Unreachable => true,
-            Kind::Let(x, v, w) => {
-                if self.every_end(*v, rows, row) {
-                    rows.insert(*x);
-                }
-                self.every_end(*w, rows, end)
-            }
-            Kind::If(_, a, b) => self.every_end(*a, rows, end) && self.every_end(*b, rows, end),
-            Kind::Case { scrutinee, arms } => {
-                if self.every_end(*scrutinee, rows, row) {
-                    rows.extend(arms.iter().map(|&(_, x, _)| x));
-                }
-                arms.iter().all(|&(_, _, b)| self.every_end(b, rows, end))
-            }
-            _ => end(self, t, rows),
-        }
     }
 
     /// Returns whether the field access `t` copies its row's field through `with`.
@@ -844,57 +801,7 @@ impl Kind {
 
     /// Returns the relation this write term writes, `None` for `fail` and every other term.
     pub fn written(&self) -> Option<RelId> {
-        match self {
-            Kind::Insert(rel, _)
-            | Kind::Delete(rel, _)
-            | Kind::Replace(rel, _, _)
-            | Kind::Upsert { rel, .. }
-            | Kind::Rejects { into: rel, .. } => Some(*rel),
-            Kind::Var(_)
-            | Kind::Const(_)
-            | Kind::Prim(..)
-            | Kind::Record(_)
-            | Kind::Field(..)
-            | Kind::Ctor { .. }
-            | Kind::Case { .. }
-            | Kind::If(..)
-            | Kind::Let(..)
-            | Kind::Lam(..)
-            | Kind::App(..)
-            | Kind::Call { .. }
-            | Kind::Caller
-            | Kind::Key(_)
-            | Kind::KeyOf(..)
-            | Kind::Deref { .. }
-            | Kind::Tag(_)
-            | Kind::Try(_)
-            | Kind::Rel(..)
-            | Kind::Transition(..)
-            | Kind::Restrict(..)
-            | Kind::EmptySet
-            | Kind::Singleton(_)
-            | Kind::Union(..)
-            | Kind::For(..)
-            | Kind::IsEmpty(_)
-            | Kind::Exists(_)
-            | Kind::Agg { .. }
-            | Kind::Group { .. }
-            | Kind::Top { .. }
-            | Kind::Fix(..)
-            | Kind::Fresh(..)
-            | Kind::Placeholder { .. }
-            | Kind::Only(_)
-            | Kind::At { .. }
-            | Kind::Present { .. }
-            | Kind::Reject(_)
-            | Kind::Unreachable
-            | Kind::Skip
-            | Kind::Par(_)
-            | Kind::Fail(_)
-            | Kind::LetBang(..)
-            | Kind::Block(..)
-            | Kind::Transact(..) => None,
-        }
+        self.write().map(Write::rel)
     }
 
     /// Returns the kind with the version it states read at `site`, `None` when it states none.

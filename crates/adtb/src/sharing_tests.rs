@@ -94,7 +94,6 @@ enum Witness {
 }
 
 const NORMALISING: &str = "the text spends past this build's limits normalising it";
-const ANALYSING: &str = "the text spends past this build's limits analysing what it writes";
 const DELTAS: &str =
     "the text spends past this build's limits building the incremental checks of its constraints";
 
@@ -113,7 +112,7 @@ const WITNESSES: [(Witness, &str); 8] = [
             Chain::Branch,
             "from r in raws select count(y for y in u{n}(r.n))",
         ),
-        ANALYSING,
+        NORMALISING,
     ),
     (
         Witness::Adhoc(Chain::Union, "from r in raws, y in s{n}(r.n) select y"),
@@ -124,7 +123,7 @@ const WITNESSES: [(Witness, &str); 8] = [
             Chain::Map,
             "fix r = [1] union g{n}(r) in count(x for x in r)",
         ),
-        ANALYSING,
+        NORMALISING,
     ),
     (
         Witness::Constraint(Chain::Read, "from r in raws, k in h{n}(r.n) select r"),
@@ -200,11 +199,7 @@ fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
         Err(s) => return Some(s.to_string()),
     };
     let reads = [permission::reads(f.schema(), &read)];
-    match permission::needs(f.schema(), &f.normal, normal.terms(), [*root], &[], reads) {
-        Ok(_) => {}
-        Err(permission::Error::TooLarge(Some(s))) => return Some(s.to_string()),
-        Err(e) => panic!("{e:?}"),
-    }
+    permission::needs(f.schema(), normal.terms(), [*root], reads).expect("its writes are charged");
     let planned = plan::plan(
         f.schema(),
         &f.normal,
