@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
-
-use crate::elab::{AsSchema, Compiled};
-use crate::kernel::{Kind, Terms, Tm};
+use crate::capability::Root;
+use crate::elab::{AsSchema, Compiled, Judge};
+use crate::kernel::{Terms, Tm};
 use crate::schema::Schema;
 use crate::types::RelId;
 
@@ -24,92 +23,31 @@ pub fn writable_relation(schema: &Schema, target: RelId) -> Result<(), Diag> {
     }
 }
 
+/// Refuse `t` of `terms` when it or a function it calls, directly or through what it calls,
+/// writes an engine-defined relation, dead terms included, the refusal at `span`.
 pub(super) fn program(
     c: &Compiled<impl AsSchema>,
+    judge: &Judge,
     terms: &Terms,
-    roots: impl IntoIterator<Item = Tm>,
+    t: Tm,
     span: Span,
 ) -> Result<(), Diag> {
     let (schema, program) = (c.schema(), c.program());
-    let mut pending: Vec<_> = roots.into_iter().map(|root| (false, root)).collect();
-    let mut visited = BTreeSet::new();
-    while let Some((function, term)) = pending.pop() {
-        if !visited.insert((function, term)) {
-            continue;
-        }
-        let arena = if function { program.terms() } else { terms };
-        let kind = arena.kind(term);
-        if let Some(target) = written(kind) {
-            writable_relation(schema, target).map_err(|mut diag| {
-                diag.span = span;
-                diag
-            })?;
-        }
-        if let Kind::Call { func, .. } = kind
-            && let Some(body) = program.functions()[func.0 as usize]
+    let mut bodies = vec![(terms, t)];
+    for r in judge.closure(terms, &[t]).1 {
+        if let Root::Function(f) = r
+            && let Some(body) = program.functions()[f.0 as usize]
         {
-            pending.push((true, body));
+            bodies.push((program.terms(), body));
         }
-        pending.extend(
-            arena
-                .children(term)
-                .into_iter()
-                .map(|child| (function, child)),
-        );
+    }
+    for (arena, body) in bodies {
+        let mut refused = Ok(());
+        arena.any(body, |k| {
+            refused = k.written().map_or(Ok(()), |r| writable_relation(schema, r));
+            refused.is_err()
+        });
+        refused.map_err(|diag| Diag { span, ..diag })?;
     }
     Ok(())
-}
-
-fn written(kind: &Kind) -> Option<RelId> {
-    match kind {
-        Kind::Insert(rel, _)
-        | Kind::Delete(rel, _)
-        | Kind::Replace(rel, _, _)
-        | Kind::Upsert { rel, .. }
-        | Kind::Rejects { into: rel, .. } => Some(*rel),
-        Kind::Var(_)
-        | Kind::Const(_)
-        | Kind::Prim(..)
-        | Kind::Record(_)
-        | Kind::Field(..)
-        | Kind::Ctor { .. }
-        | Kind::Case { .. }
-        | Kind::If(..)
-        | Kind::Let(..)
-        | Kind::Lam(..)
-        | Kind::App(..)
-        | Kind::Call { .. }
-        | Kind::Caller
-        | Kind::Key(_)
-        | Kind::KeyOf(..)
-        | Kind::Deref { .. }
-        | Kind::Tag(_)
-        | Kind::Try(_)
-        | Kind::Rel(..)
-        | Kind::Transition(..)
-        | Kind::Restrict(..)
-        | Kind::EmptySet
-        | Kind::Singleton(_)
-        | Kind::Union(..)
-        | Kind::For(..)
-        | Kind::IsEmpty(_)
-        | Kind::Exists(_)
-        | Kind::Agg { .. }
-        | Kind::Group { .. }
-        | Kind::Top { .. }
-        | Kind::Fix(..)
-        | Kind::Fresh(..)
-        | Kind::Placeholder { .. }
-        | Kind::Only(_)
-        | Kind::At { .. }
-        | Kind::Present { .. }
-        | Kind::Reject(_)
-        | Kind::Unreachable
-        | Kind::Skip
-        | Kind::Par(_)
-        | Kind::Fail(_)
-        | Kind::LetBang(..)
-        | Kind::Block(..)
-        | Kind::Transact(..) => None,
-    }
 }

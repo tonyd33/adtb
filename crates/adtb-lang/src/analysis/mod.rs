@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::capability::{self, Reach, RootKind};
+use crate::capability::{self, RootKind};
 use crate::elab::{Adhoc, AsSchema, Compiled, Judge};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, Root};
@@ -22,7 +22,6 @@ pub use crate::norm::fix::{bounded, stratified};
 pub use crate::norm::totality::{Totality, literal_count};
 pub use aggregate::ranges_over_bindings;
 pub use system::writable_relation;
-pub use volatile::{reads_volatile, write_depends_on_volatile};
 
 /// Apply every acceptance rule stated over the normal form to the terms reachable from `roots`.
 ///
@@ -151,22 +150,18 @@ pub(crate) fn adhoc_normal(
         .commands()
         .iter()
         .flat_map(|c| c.command.terms().into_iter().map(|t| (t, c.span)));
-    let denied: Vec<_> = items
-        .chain(commands)
-        .filter_map(|(term, span)| system::program(c, a.terms(), [term], span).err())
+    let sites: Vec<(Tm, Span)> = items.chain(commands).collect();
+    let judge = Judge::new(c);
+    let denied: Vec<_> = sites
+        .iter()
+        .filter_map(|&(t, span)| system::program(c, &judge, a.terms(), t, span).err())
         .collect();
     if !denied.is_empty() {
         return Err(denied);
     }
-    let judge = Judge::new(c);
-    let items = a.items().iter().zip(spans).map(|(t, span)| (*t, *span));
-    let commands = a
-        .commands()
+    let refused: Vec<Diag> = sites
         .iter()
-        .flat_map(|c| c.command.terms().into_iter().map(|t| (t, c.span)));
-    let refused: Vec<Diag> = items
-        .chain(commands)
-        .filter_map(|(t, span)| {
+        .filter_map(|&(t, span)| {
             let r = judged(schema, &judge, a.kind(), a.terms(), t);
             r.err().map(|m| Diag::new(span, m))
         })
@@ -228,8 +223,7 @@ fn judged(
     t: Tm,
 ) -> Result<(), String> {
     judge.judge(root, terms, t).map_err(|r| r.to_string())?;
-    let volatile = &mut |x| judge.reaches(terms, x).contains(&Reach::Volatile);
-    if write_depends_on_volatile(schema, terms, t, volatile) {
+    if volatile::write_depends_on_volatile(schema, judge, terms, t) {
         return Err(VOLATILE_WRITE.to_string());
     }
     Ok(())
@@ -244,8 +238,9 @@ pub(crate) fn query_diag(
     span: Span,
 ) -> Result<(), Diag> {
     let schema = c.schema();
-    system::program(c, terms, [term], span)?;
-    judged(schema, &Judge::new(c), RootKind::Query, terms, term).map_err(|m| Diag::new(span, m))?;
+    let judge = Judge::new(c);
+    system::program(c, &judge, terms, term, span)?;
+    judged(schema, &judge, RootKind::Query, terms, term).map_err(|m| Diag::new(span, m))?;
     let n = norm::registered(c, terms, term, RootKind::Query).map_err(|e| diag(schema, span, e))?;
     accept(n.terms(), &[n.body()]).map_err(|m| Diag::new(span, m))?;
     crate::kernel::assert_valid(schema, terms, &[(term, Vec::new())]);

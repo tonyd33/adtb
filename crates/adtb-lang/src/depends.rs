@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::FnBody;
-use crate::check::{AsSchema, Compiled, Program};
-use crate::kernel::{Agg, Kind, Terms, Tm, alpha_equal_under};
+use crate::check::{AsSchema, Compiled, Judge, Program};
+use crate::kernel::{Agg, Kind, Tm, alpha_equal_under};
 use crate::norm::Root;
 use crate::schema::Schema;
 use crate::types::{DenialIdx, FnId, RelId, RelRef, Ty, TypeId};
@@ -12,53 +12,6 @@ use crate::types::{DenialIdx, FnId, RelId, RelRef, Ty, TypeId};
 #[cfg(test)]
 #[path = "depends_tests.rs"]
 mod tests;
-
-/// Returns, for each body of `p`, every function and aggregate it calls, directly or through
-/// the bodies of what it calls, each as its own root.
-pub fn reached(p: &Program) -> BTreeMap<Root, BTreeSet<Root>> {
-    let mut direct: BTreeMap<Root, BTreeSet<Root>> = BTreeMap::new();
-    for (root, t, _) in p.bodies() {
-        direct.entry(root).or_default().extend(calls(p.terms(), t));
-    }
-    direct
-        .keys()
-        .map(|&root| {
-            let mut seen = BTreeSet::new();
-            let mut todo: Vec<Root> = direct[&root].iter().copied().collect();
-            while let Some(r) = todo.pop() {
-                if seen.insert(r) {
-                    todo.extend(direct.get(&r).into_iter().flatten().copied());
-                }
-            }
-            (root, seen)
-        })
-        .collect()
-}
-
-/// Returns the function or aggregate each call under `t` names.
-fn calls(terms: &Terms, t: Tm) -> BTreeSet<Root> {
-    let mut out = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut todo = vec![t];
-    while let Some(t) = todo.pop() {
-        if !seen.insert(t) {
-            continue;
-        }
-        match terms.kind(t) {
-            Kind::Call { func, .. } => {
-                out.insert(Root::Function(*func));
-            }
-            Kind::Agg {
-                op: Agg::User(i), ..
-            } => {
-                out.insert(Root::Aggregate(*i as usize));
-            }
-            _ => {}
-        }
-        todo.extend(terms.children(t));
-    }
-    out
-}
 
 /// Returns each body of `new`, the program of schema `b`, whose meaning may differ from that of
 /// the same catalog object in `old`, the program of schema `a`: one with no counterpart in `old`,
@@ -69,18 +22,12 @@ fn calls(terms: &Terms, t: Tm) -> BTreeSet<Root> {
 /// position taken to the position of the same object in `b`.
 pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> BTreeSet<Root> {
     let (a, b) = (old.schema(), new.schema());
+    let judge = Judge::new(new);
     let (old, new) = (old.program(), new.program());
     let at = Positions::new(a, b);
     let kind = |k: &Kind| at.kind(k);
     let ty = |t: &Ty| at.ty(t);
-    let mut before: BTreeMap<Root, Vec<Tm>> = BTreeMap::new();
-    for (root, t, _) in old.bodies() {
-        before.entry(root).or_default().push(t);
-    }
-    let mut after: BTreeMap<Root, Vec<Tm>> = BTreeMap::new();
-    for (root, t, _) in new.bodies() {
-        after.entry(root).or_default().push(t);
-    }
+    let (before, after) = (by_root(old), by_root(new));
     let mut differs: BTreeSet<Root> = after
         .iter()
         .filter(|&(&root, ts)| {
@@ -121,17 +68,21 @@ pub fn changed(old: &Compiled<impl AsSchema>, new: &Compiled<impl AsSchema>) -> 
             differs.insert(Root::Function(f));
         }
     }
-    let reached = reached(new);
     after
-        .keys()
-        .copied()
-        .filter(|root| {
-            differs.contains(root)
-                || reached
-                    .get(root)
-                    .is_some_and(|rs| !rs.is_disjoint(&differs))
+        .iter()
+        .filter(|&(root, ts)| {
+            differs.contains(root) || !judge.closure(new.terms(), ts).1.is_disjoint(&differs)
         })
+        .map(|(&root, _)| root)
         .collect()
+}
+
+fn by_root(p: &Program) -> BTreeMap<Root, Vec<Tm>> {
+    let mut out: BTreeMap<Root, Vec<Tm>> = BTreeMap::new();
+    for (root, t, _) in p.bodies() {
+        out.entry(root).or_default().push(t);
+    }
+    out
 }
 
 /// The position in one schema of each function, aggregate, relation and type of another with the

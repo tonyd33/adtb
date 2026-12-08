@@ -121,15 +121,14 @@
 "crates/adtb-exec/src/plan/tests/mod.rs" = 1
 "crates/adtb-lang/src/analysis/aggregate.rs" = 7
 "crates/adtb-lang/src/analysis/mod.rs" = 1
-"crates/adtb-lang/src/analysis/system.rs" = 1
 "crates/adtb-lang/src/analysis/totality_tests.rs" = 1
-"crates/adtb-lang/src/analysis/volatile.rs" = 5
+"crates/adtb-lang/src/analysis/volatile.rs" = 3
 "crates/adtb-lang/src/capability.rs" = 1
 "crates/adtb-lang/src/elab/mod.rs" = 3
 "crates/adtb-lang/src/elab/pat.rs" = 4
 "crates/adtb-lang/src/elab/query.rs" = 5
 "crates/adtb-lang/src/elab/rel.rs" = 3
-"crates/adtb-lang/src/depends.rs" = 2
+"crates/adtb-lang/src/depends.rs" = 1
 "crates/adtb-lang/src/norm/fix.rs" = 9
 "crates/adtb-lang/src/norm/limit.rs" = 2
 "crates/adtb-lang/src/norm/mod.rs" = 11

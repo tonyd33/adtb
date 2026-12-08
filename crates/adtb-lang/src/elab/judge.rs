@@ -4,12 +4,12 @@ use super::*;
 use crate::ast::FnBody;
 use crate::capability::{Reach, Refusal, Root, admit, scan};
 
-/// The reaches of every function and aggregate of a checked program, each through everything it
-/// calls, cycles included.
+/// The reaches of every function and aggregate of a checked program, and what each calls, each
+/// through everything it calls, cycles included.
 #[derive(Debug)]
 pub(crate) struct Judge<'a> {
     schema: &'a Schema,
-    closed: HashMap<Root, BTreeSet<Reach>>,
+    closed: HashMap<Root, (BTreeSet<Reach>, BTreeSet<Root>)>,
 }
 
 impl<'a> Judge<'a> {
@@ -38,54 +38,49 @@ impl<'a> Judge<'a> {
             let terms: Vec<Tm> = body.terms().into_iter().map(|(t, _)| t).collect();
             scans.insert(callee, scan(schema, program.terms(), &terms));
         }
-        let mut closed: HashMap<_, _> = scans.iter().map(|(c, s)| (*c, s.0.clone())).collect();
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (c, s) in &scans {
-                let mut r = closed[c].clone();
-                for d in &s.1 {
-                    r.extend(closed.get(d).into_iter().flatten().copied());
+        let closed = scans
+            .iter()
+            .map(|(&root, (_, calls))| {
+                let (mut reaches, mut seen) = (BTreeSet::new(), BTreeSet::new());
+                let mut todo: Vec<Root> = calls.iter().copied().collect();
+                while let Some(r) = todo.pop() {
+                    if seen.insert(r)
+                        && let Some((rs, cs)) = scans.get(&r)
+                    {
+                        reaches.extend(rs);
+                        todo.extend(cs);
+                    }
                 }
-                if r.len() != closed[c].len() {
-                    closed.insert(*c, r);
-                    changed = true;
-                }
-            }
-        }
+                reaches.extend(&scans[&root].0);
+                (root, (reaches, seen))
+            })
+            .collect();
         Judge { schema, closed }
     }
 
     /// Refuse `t` of `terms`, a body of kind `root`, when it reaches what the entry of `root`
     /// forbids, through every function and aggregate it calls, dead terms included.
     pub(crate) fn judge(&self, root: RootKind, terms: &Terms, t: Tm) -> Result<(), Refusal> {
-        admit(root, &self.reaches(terms, t))
+        admit(root, &self.closure(terms, &[t]).0)
     }
 
-    /// Returns whether function `f` reaches nothing nondeterministic through everything it calls.
-    pub(crate) fn deterministic_function(&self, f: FnId) -> bool {
-        self.deterministic(Root::Function(f))
-    }
-
-    /// Returns whether the aggregate at position `i` reaches nothing nondeterministic through
+    /// Returns whether function or aggregate `c` reaches nothing nondeterministic through
     /// everything it calls.
-    pub(crate) fn deterministic_aggregate(&self, i: usize) -> bool {
-        self.deterministic(Root::Aggregate(i))
-    }
-
-    fn deterministic(&self, c: Root) -> bool {
+    pub(crate) fn deterministic(&self, c: Root) -> bool {
         !self
             .closed
             .get(&c)
-            .is_some_and(|r| r.contains(&Reach::Nondeterministic))
+            .is_some_and(|r| r.0.contains(&Reach::Nondeterministic))
     }
 
-    /// Returns everything `t` of `terms` reaches.
-    pub(crate) fn reaches(&self, terms: &Terms, t: Tm) -> BTreeSet<Reach> {
-        let (mut reaches, calls) = scan(self.schema, terms, &[t]);
-        for c in calls {
-            reaches.extend(self.closed.get(&c).into_iter().flatten().copied());
+    /// Returns everything the terms `ts` of `terms` reach, and every function and aggregate they
+    /// call, directly or through what they call.
+    pub(crate) fn closure(&self, terms: &Terms, ts: &[Tm]) -> (BTreeSet<Reach>, BTreeSet<Root>) {
+        let (mut reaches, mut calls) = scan(self.schema, terms, ts);
+        for (rs, cs) in calls.clone().iter().filter_map(|c| self.closed.get(c)) {
+            reaches.extend(rs);
+            calls.extend(cs);
         }
-        reaches
+        (reaches, calls)
     }
 }

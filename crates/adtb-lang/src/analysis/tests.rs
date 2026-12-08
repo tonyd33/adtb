@@ -222,12 +222,13 @@ fn terms_any_visits_a_shared_term_once() {
 #[test]
 fn a_write_under_shared_branches_is_checked_for_volatile_reads_once() {
     let s = schema("");
+    let c = check_schema(&s).expect("the schema checks");
+    let judge = Judge::new(&c);
     let (mut terms, test, row) = shared_arena();
     let rows = terms.add_ill_typed(Kind::Var(row), Ty::Unit);
     let insert = terms.add_ill_typed(Kind::Insert(RelId(0), rows), Ty::Change);
     let t = terms.doubled(test, insert, SHARED_DEPTH);
-    let volatile = &mut |x| reads_volatile(&s, &terms, x);
-    assert!(!write_depends_on_volatile(&s, &terms, t, volatile));
+    assert!(!volatile::write_depends_on_volatile(&s, &judge, &terms, t));
 }
 
 #[test]

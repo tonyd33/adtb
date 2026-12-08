@@ -834,15 +834,62 @@ impl Terms {
 impl Kind {
     /// Returns whether this is a write term, `fail` included.
     pub fn is_write(&self) -> bool {
-        matches!(
-            self,
-            Kind::Insert(..)
-                | Kind::Delete(..)
-                | Kind::Replace(..)
-                | Kind::Upsert { .. }
-                | Kind::Rejects { .. }
-                | Kind::Fail(_)
-        )
+        self.written().is_some() || matches!(self, Kind::Fail(_))
+    }
+
+    /// Returns the relation this write term writes, `None` for `fail` and every other term.
+    pub fn written(&self) -> Option<RelId> {
+        match self {
+            Kind::Insert(rel, _)
+            | Kind::Delete(rel, _)
+            | Kind::Replace(rel, _, _)
+            | Kind::Upsert { rel, .. }
+            | Kind::Rejects { into: rel, .. } => Some(*rel),
+            Kind::Var(_)
+            | Kind::Const(_)
+            | Kind::Prim(..)
+            | Kind::Record(_)
+            | Kind::Field(..)
+            | Kind::Ctor { .. }
+            | Kind::Case { .. }
+            | Kind::If(..)
+            | Kind::Let(..)
+            | Kind::Lam(..)
+            | Kind::App(..)
+            | Kind::Call { .. }
+            | Kind::Caller
+            | Kind::Key(_)
+            | Kind::KeyOf(..)
+            | Kind::Deref { .. }
+            | Kind::Tag(_)
+            | Kind::Try(_)
+            | Kind::Rel(..)
+            | Kind::Transition(..)
+            | Kind::Restrict(..)
+            | Kind::EmptySet
+            | Kind::Singleton(_)
+            | Kind::Union(..)
+            | Kind::For(..)
+            | Kind::IsEmpty(_)
+            | Kind::Exists(_)
+            | Kind::Agg { .. }
+            | Kind::Group { .. }
+            | Kind::Top { .. }
+            | Kind::Fix(..)
+            | Kind::Fresh(..)
+            | Kind::Placeholder { .. }
+            | Kind::Only(_)
+            | Kind::At { .. }
+            | Kind::Present { .. }
+            | Kind::Reject(_)
+            | Kind::Unreachable
+            | Kind::Skip
+            | Kind::Par(_)
+            | Kind::Fail(_)
+            | Kind::LetBang(..)
+            | Kind::Block(..)
+            | Kind::Transact(..) => None,
+        }
     }
 
     /// Returns the kind with the version it states read at `site`, `None` when it states none.

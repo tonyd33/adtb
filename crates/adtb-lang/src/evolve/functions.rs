@@ -1,4 +1,5 @@
 use super::*;
+use crate::capability::Root;
 
 impl Source {
     /// Returns every function and aggregate of the user modules, in declaration order.
@@ -59,7 +60,7 @@ impl Source {
                             schema.ids().function_id(fid),
                             &fd.name,
                             fd.result.span,
-                            judge.deterministic_function(fid),
+                            judge.deterministic(Root::Function(fid)),
                             code,
                         )
                     }
@@ -74,7 +75,7 @@ impl Source {
                             id,
                             &a.name,
                             a.result.span,
-                            judge.deterministic_aggregate(i as usize),
+                            judge.deterministic(Root::Aggregate(i as usize)),
                             Code::Aggregate { body, canonical },
                         )
                     }

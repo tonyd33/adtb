@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{changed, reached};
+use super::changed;
 use crate::check::Compiled;
 use crate::evolve::Source;
 use crate::norm::Root;
@@ -93,39 +93,6 @@ fn every_kind() -> Source {
 }
 
 #[test]
-fn every_kind_of_body_reaches_the_functions_it_calls() {
-    let source = every_kind();
-    let program_compiled = checked(&source);
-    let (schema, program) = (program_compiled.schema(), program_compiled.program());
-    let f = Root::Function(function(schema, "f"));
-    let reached = reached(program);
-    let mut kinds = BTreeSet::new();
-    for (root, _, _) in program.bodies() {
-        if root == f || !of_app(schema, root) {
-            continue;
-        }
-        assert!(
-            reached[&root].contains(&f),
-            "{root:?} reaches {:?}",
-            reached[&root]
-        );
-        kinds.extend(kind(root));
-    }
-    let all = BTreeSet::from([
-        "function",
-        "constraint",
-        "check",
-        "domain",
-        "default",
-        "computed",
-        "index field",
-        "view index field",
-        "aggregate",
-    ]);
-    assert_eq!(all, kinds);
-}
-
-#[test]
 fn a_redefinition_changes_every_body_that_reaches_it_and_only_when_its_body_changes() {
     let before = every_kind();
     let old_compiled = checked(&before);
@@ -148,6 +115,24 @@ fn a_redefinition_changes_every_body_that_reaches_it_and_only_when_its_body_chan
         .filter(|&r| of_app(b, r))
         .collect();
     assert_eq!(every, changed(&old_compiled, &new_compiled));
+    let f = Root::Function(function(b, "f"));
+    let kinds: BTreeSet<_> = every
+        .into_iter()
+        .filter(|&r| r != f)
+        .filter_map(kind)
+        .collect();
+    let all = BTreeSet::from([
+        "function",
+        "constraint",
+        "check",
+        "domain",
+        "default",
+        "computed",
+        "index field",
+        "view index field",
+        "aggregate",
+    ]);
+    assert_eq!(all, kinds);
 }
 
 #[test]

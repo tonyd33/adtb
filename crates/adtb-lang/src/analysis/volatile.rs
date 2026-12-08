@@ -1,14 +1,9 @@
 use std::collections::BTreeSet;
 
+use crate::capability::Reach;
+use crate::elab::Judge;
 use crate::kernel::{Kind, Search, Terms, Tm, Var};
 use crate::schema::Schema;
-
-/// Returns whether `t` reads a volatile relation.
-pub fn reads_volatile(schema: &Schema, terms: &Terms, t: Tm) -> bool {
-    terms.any(t, |k| {
-        matches!(k, Kind::Rel(r, _) | Kind::Transition(_, r, _) if schema.relation(*r).volatile)
-    })
-}
 
 fn mentions(terms: &Terms, t: Tm, vars: &BTreeSet<Var>) -> bool {
     terms.any(t, |k| matches!(k, Kind::Var(v) if vars.contains(v)))
@@ -16,35 +11,31 @@ fn mentions(terms: &Terms, t: Tm, vars: &BTreeSet<Var>) -> bool {
 
 /// Returns whether a write in `t` depends on a volatile read: its target is a volatile relation, its
 /// target, predicate or values read one, or a condition, a source it ranges over or a `let` whose
-/// value reaches it does. `volatile` decides whether a term reads one.
-pub fn write_depends_on_volatile(
+/// value reaches it does.
+pub(super) fn write_depends_on_volatile(
     schema: &Schema,
+    judge: &Judge,
     terms: &Terms,
     t: Tm,
-    volatile: &mut dyn FnMut(Tm) -> bool,
 ) -> bool {
     let mut tainted = BTreeSet::new();
-    terms.search(t, |t| visit(schema, terms, t, &mut tainted, volatile))
+    terms.search(t, |t| visit(schema, judge, terms, t, &mut tainted))
 }
 
 /// Visit `t` before the terms under it, tainting the variables a volatile read reaches.
 fn visit(
     schema: &Schema,
+    judge: &Judge,
     terms: &Terms,
     t: Tm,
     tainted: &mut BTreeSet<Var>,
-    volatile: &mut dyn FnMut(Tm) -> bool,
 ) -> Search {
-    let mut dirty = |x: Tm, tainted: &BTreeSet<Var>| volatile(x) || mentions(terms, x, tainted);
+    let dirty = |x: Tm, tainted: &BTreeSet<Var>| {
+        judge.closure(terms, &[x]).0.contains(&Reach::Volatile) || mentions(terms, x, tainted)
+    };
     let kind = terms.kind(t);
     if kind.is_write() {
-        let target = match kind {
-            Kind::Insert(r, _) | Kind::Delete(r, _) | Kind::Replace(r, ..) => Some(*r),
-            Kind::Upsert { rel, .. } => Some(*rel),
-            Kind::Rejects { into, .. } => Some(*into),
-            _ => None,
-        };
-        let volatile = target.is_some_and(|r| schema.relation(r).volatile);
+        let volatile = kind.written().is_some_and(|r| schema.relation(r).volatile);
         return if volatile || dirty(t, tainted) {
             Search::Found
         } else {
