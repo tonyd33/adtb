@@ -106,20 +106,12 @@ impl ObjectKey {
         ObjectKey { nth, ..self }
     }
 
-    pub(super) fn ordinal(&self) -> usize {
-        self.nth
-    }
-
     pub fn kind(&self) -> KeyKind {
         self.kind
     }
 
     pub fn owner(&self) -> &Owner {
         &self.owner
-    }
-
-    pub(super) fn parts(&self) -> &[Part] {
-        &self.parts
     }
 
     /// Returns the name of a named object, `None` for a clause object.

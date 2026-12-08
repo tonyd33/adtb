@@ -7,13 +7,15 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::check::Compiled;
-use crate::evolve::{Clause, Code, Failed, Logged, Resolved, ResolvedOp, RowFn, RowMap, Source};
-use crate::ids::{CatCtorId, CatFieldId, CatRelId, CatTypeId};
+use crate::evolve::{
+    Code, Does, Failed, Logged, Reached, Resolved, ResolvedOp, RowFn, RowMap, Source,
+};
+use crate::ids::{CatCtorId, CatFieldId, CatFunctionId, CatRelId, CatTypeId, Space};
 use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::ReadNeeds;
 use crate::reads::ReadSet;
-use crate::schema::{Adder, CtorRef, FieldRef, Schema, Stage};
+use crate::schema::{Adder, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
 use crate::types::*;
 
@@ -89,8 +91,8 @@ struct Op {
     from: Origin,
     /// The logged operator's text, a revert's for each operator it applies.
     text: String,
-    op: Resolved,
-    clauses: Vec<Clause>,
+    touches: Vec<Touch>,
+    reverts: bool,
 }
 
 /// The fill of an operator that adds a field.
@@ -138,6 +140,17 @@ type Fresh = BTreeSet<(RelId, u32)>;
 /// the constructor at the later version, with the field.
 type Projected = BTreeSet<(TypeId, u32, FieldRef)>;
 
+/// What an operator does to an object, and the object.
+type Touch = (Does, Reached);
+
+fn shared(d: Does, id: u64) -> Touch {
+    (d, Reached::Object(Space::Shared, id))
+}
+
+fn field(d: Does, id: u64) -> Touch {
+    (d, Reached::Object(Space::Field, id))
+}
+
 fn refused(operator: Option<String>, reason: impl Into<String>) -> Failed<Untranslatable> {
     Failed::Refused(Untranslatable {
         operator,
@@ -173,8 +186,8 @@ impl<'a> Pinned<'a> {
                 ops.push(Op {
                     from: Origin::Logged(i, k),
                     text: text.clone(),
-                    op: r.op,
-                    clauses: r.clauses,
+                    touches: r.objects(),
+                    reverts,
                 });
                 if reverts {
                     ops.extend(reverted(logged, k, &text)?);
@@ -370,7 +383,7 @@ impl<'a> Pinned<'a> {
             Loss::Type(def) => {
                 let id = from.ids().type_id(*def).map(CatTypeId::raw);
                 refused(
-                    self.blame(|o| matches!(o.op, Resolved::DropType { sum } if Some(sum) == id)),
+                    self.blame(id.map(|id| shared(Does::Drops, id))),
                     format!(
                         "it {what} `{}`, which the current version lacks",
                         from.ty(*def).name
@@ -395,7 +408,7 @@ impl<'a> Pinned<'a> {
                 format!("it {what} `{ty}` whole, and its field `{field}` differs"),
             ),
             Loss::Order(def) => refused(
-                self.blame_order(*def),
+                self.blame(self.reorders(*def)),
                 format!(
                     "it {what} `{}` ordered, and its order differs",
                     from.ty(*def).name
@@ -408,9 +421,8 @@ impl<'a> Pinned<'a> {
                     .iter()
                     .filter_map(|f| map::field_id(from, r.elem_def, 0, f))
                     .collect();
-                let renames = |o: &Op| matches!(&o.op, Resolved::RenameField { field, .. } if key.contains(field));
                 refused(
-                    self.blame(renames),
+                    self.blame(key.iter().map(|&f| field(Does::Renames, f))),
                     format!("it {what} `Key {}` ordered, and its order differs", r.name),
                 )
             }
@@ -423,7 +435,10 @@ impl<'a> Pinned<'a> {
                 format!("it reaches `{name}`, which the fill's migration adds after the fill"),
             ),
             Loss::Renamed { part, name, id } => refused(
-                id.and_then(|id| self.blame_rename(*part, id)),
+                self.blame(id.map(|id| match part {
+                    Part::Field => field(Does::Renames, id),
+                    Part::Type | Part::Ctor | Part::Relation => shared(Does::Renames, id),
+                })),
                 format!("it {what} `{name}`, which the current version names otherwise"),
             ),
         }
@@ -432,9 +447,7 @@ impl<'a> Pinned<'a> {
     fn gone_relation(&self, rel: RelId) -> Failed<Untranslatable> {
         let id = self.map.from.ids().relation_id(rel).map(CatRelId::raw);
         refused(
-            self.blame(
-                |o| matches!(o.op, Resolved::DropRelation { relation } if Some(relation) == id),
-            ),
+            self.blame(id.map(|id| shared(Does::Drops, id))),
             format!(
                 "it reaches `{}`, which the current version lacks",
                 self.map.from.relation(rel).name
@@ -442,65 +455,14 @@ impl<'a> Pinned<'a> {
         )
     }
 
-    /// Returns the text of the first operator `p` holds of, else of a revert since the pin.
-    fn blame(&self, p: impl Fn(&Op) -> bool) -> Option<String> {
-        self.ops
-            .iter()
-            .find(|o| p(o))
-            .or_else(|| {
-                self.ops
-                    .iter()
-                    .find(|o| matches!(o.op, Resolved::Revert { .. }))
-            })
+    /// Returns the text of the first operator since the pin that does one of `of`, else of the
+    /// first revert since the pin.
+    fn blame(&self, of: impl IntoIterator<Item = Touch>) -> Option<String> {
+        let of: Vec<Touch> = of.into_iter().collect();
+        (self.ops.iter())
+            .find(|o| o.touches.iter().any(|t| of.contains(t)))
+            .or_else(|| self.ops.iter().find(|o| o.reverts))
             .map(|o| o.text.clone())
-    }
-
-    /// Returns the text of the first operator that adds a constructor to `def`, or that adds,
-    /// drops or moves a field of `def`.
-    fn blame_order(&self, def: TypeId) -> Option<String> {
-        let from = self.map.from;
-        let id = from.ids().type_id(def).map(CatTypeId::raw);
-        let to = self.map.def(def);
-        let of = |field: u64| {
-            let field = CatFieldId::from_raw(field);
-            from.ids().field_of(field).is_some_and(|f| f.def() == def)
-                || self
-                    .map
-                    .to
-                    .ids()
-                    .field_of(field)
-                    .is_some_and(|f| Some(f.def()) == to)
-        };
-        self.blame(|o| match &o.op {
-            Resolved::AddConstructor { sum, .. } => Some(*sum) == id,
-            Resolved::AddField { field, .. }
-            | Resolved::DropField { field }
-            | Resolved::MoveField { field, .. } => of(*field),
-            _ => false,
-        })
-    }
-
-    /// Returns the text of the first operator that redefines or drops function or aggregate
-    /// `id`.
-    fn blame_function(&self, id: Option<u64>) -> Option<String> {
-        let id = id?;
-        self.blame(|o| match &o.op {
-            Resolved::RedefineFn { function, .. }
-            | Resolved::DropFn { function }
-            | Resolved::DropAggregate { function }
-            | Resolved::DefineAggregate { function, .. } => *function == id,
-            _ => false,
-        })
-    }
-
-    fn blame_rename(&self, part: Part, id: u64) -> Option<String> {
-        self.blame(|o| match (part, &o.op) {
-            (Part::Type, Resolved::RenameType { sum: x, .. })
-            | (Part::Ctor, Resolved::RenameConstructor { ctor: x, .. })
-            | (Part::Field, Resolved::RenameField { field: x, .. })
-            | (Part::Relation, Resolved::RenameRelation { relation: x, .. }) => *x == id,
-            _ => false,
-        })
     }
 
     /// Returns the catalog id constructor `c` of `def` has at the earlier version.
@@ -514,30 +476,44 @@ impl<'a> Pinned<'a> {
     /// constructor `c` of `def`.
     fn blame_ctor(&self, def: TypeId, c: u32) -> Option<String> {
         let id = self.ctor_id(def, c);
-        self.blame(|o| match &o.op {
-            Resolved::RemoveConstructor { ctor }
-            | Resolved::Split { ctor, .. }
-            | Resolved::Unnest { ctor } => Some(*ctor) == id,
-            Resolved::Merge { .. } | Resolved::Nest { .. } => o
-                .clauses
-                .iter()
-                .any(|c| matches!(c, Clause::Member { ctor } if Some(*ctor) == id)),
-            _ => false,
-        })
+        self.blame(
+            id.into_iter()
+                .flat_map(|x| [shared(Does::Drops, x), shared(Does::Restructures, x)]),
+        )
     }
 
+    /// Returns the text of the first operator that defines, redefines or drops function or
+    /// aggregate `id`.
+    fn blame_code(&self, id: Option<CatFunctionId>) -> Option<String> {
+        self.blame(id.map(|id| (Does::Recodes, Reached::Object(Space::Function, id.raw()))))
+    }
+
+    /// Returns the text of the first operator that adds field `id` when `added`, else drops it,
+    /// or that moves or alters it.
     fn blame_field(&self, id: Option<u64>, added: bool) -> Option<String> {
-        self.blame(|o| {
-            let named = match &o.op {
-                Resolved::AddField { field, .. } if added => Some(*field),
-                Resolved::DropField { field } if !added => Some(*field),
-                Resolved::MoveField { field, .. } | Resolved::AlterField { field, .. } => {
-                    Some(*field)
-                }
-                _ => None,
-            };
-            named.is_some() && named == id
-        })
+        self.blame(id.into_iter().flat_map(|f| {
+            let gone = if added { Does::Adds } else { Does::Drops };
+            [gone, Does::Moves, Does::Alters].map(|d| field(d, f))
+        }))
+    }
+
+    /// Returns what an operator does that changes the order of `def`: it adds a constructor to
+    /// `def`, or adds, drops or moves a field of `def` at either version.
+    fn reorders(&self, def: TypeId) -> Vec<Touch> {
+        let to = self.map.def(def);
+        let from = self
+            .map
+            .from
+            .ids()
+            .field_ids()
+            .filter(|(f, _)| f.def() == def);
+        let later = self.map.to.ids().field_ids();
+        let fields = from
+            .chain(later.filter(|(f, _)| Some(f.def()) == to))
+            .flat_map(|(_, f)| [Does::Adds, Does::Drops, Does::Moves].map(|d| field(d, f.raw())));
+        let id = self.map.from.ids().type_id(def);
+        let extends = id.map(|t| shared(Does::Extends, t.raw()));
+        extends.into_iter().chain(fields).collect()
     }
 
     /// Refuse a callable that meets an operator this translation does not cross: a split,
@@ -556,82 +532,36 @@ impl<'a> Pinned<'a> {
         }
         defs.extend(rels.iter().map(|&r| from.relation(r).elem_def));
         let ids = &self.map.from.ids();
-        let ctor_def = |id: u64| ids.ctor_of(CatCtorId::from_raw(id)).map(CtorRef::def);
-        let field_def = |id: u64| {
-            from.ids()
-                .field_of(CatFieldId::from_raw(id))
-                .map(FieldRef::def)
-        };
-        for o in self.ops.iter() {
-            let members = o.clauses.iter().filter_map(|c| match c {
-                Clause::Member { ctor } => ctor_def(*ctor),
-                _ => None,
-            });
+        let crosses = |(does, reached): &Touch| {
+            let id = |space: Space| match reached {
+                Reached::Object(s, id) if *s == space => Some(*id),
+                Reached::Object(..) | Reached::Module(_) => None,
+            };
             #[deny(
                 clippy::wildcard_enum_match_arm,
                 clippy::match_wildcard_for_single_variants
             )]
-            let hit = match &o.op {
-                Resolved::Split { ctor, .. } | Resolved::Unnest { ctor } => {
-                    ctor_def(*ctor).is_some_and(|d| defs.contains(&d))
-                }
-                Resolved::Merge { .. } | Resolved::Nest { .. } => {
-                    members.into_iter().any(|d| defs.contains(&d))
-                }
-                Resolved::MoveField { field, .. } | Resolved::AlterField { field, .. } => {
-                    field_def(*field).is_some_and(|d| defs.contains(&d))
-                }
-                Resolved::Rekey { relation, .. } => ids
-                    .relation_of(CatRelId::from_raw(*relation))
+            match does {
+                Does::Restructures => id(Space::Shared)
+                    .and_then(|c| ids.ctor_of(CatCtorId::from_raw(c)))
+                    .is_some_and(|c| defs.contains(&c.def())),
+                Does::Moves | Does::Alters => id(Space::Field)
+                    .and_then(|f| ids.field_of(CatFieldId::from_raw(f)))
+                    .is_some_and(|f| defs.contains(&f.def())),
+                Does::Rekeys => id(Space::Shared)
+                    .and_then(|r| ids.relation_of(CatRelId::from_raw(r)))
                     .is_some_and(|r| rels.contains(&r)),
-                Resolved::AddModule { .. }
-                | Resolved::AddType { .. }
-                | Resolved::AddRelation { .. }
-                | Resolved::AddSet { .. }
-                | Resolved::AddUnique { .. }
-                | Resolved::AddIndex { .. }
-                | Resolved::DefineFn { .. }
-                | Resolved::DefineAggregate { .. }
-                | Resolved::AddConstraint { .. }
-                | Resolved::AddCheck { .. }
-                | Resolved::DropModule { .. }
-                | Resolved::DropType { .. }
-                | Resolved::DropRelation { .. }
-                | Resolved::DropSet { .. }
-                | Resolved::AddConstructor { .. }
-                | Resolved::RemoveConstructor { .. }
-                | Resolved::Enable { .. }
-                | Resolved::Disable { .. }
-                | Resolved::Deprecate { .. }
-                | Resolved::RenameConstructor { .. }
-                | Resolved::RenameType { .. }
-                | Resolved::RenameRelation { .. }
-                | Resolved::RenameSet { .. }
-                | Resolved::RenameField { .. }
-                | Resolved::AddField { .. }
-                | Resolved::DropField { .. }
-                | Resolved::DropUnique { .. }
-                | Resolved::DropIndex { .. }
-                | Resolved::RedefineFn { .. }
-                | Resolved::DropFn { .. }
-                | Resolved::DropAggregate { .. }
-                | Resolved::DropConstraint { .. }
-                | Resolved::DropCheck { .. }
-                | Resolved::Revert { .. }
-                | Resolved::AddDefault { .. }
-                | Resolved::DropDefault { .. }
-                | Resolved::Store { .. }
-                | Resolved::Unstore { .. }
-                | Resolved::AddComputed { .. }
-                | Resolved::RedefineComputed { .. }
-                | Resolved::DropComputed { .. }
-                | Resolved::Grant { .. }
-                | Resolved::Revoke { .. }
-                | Resolved::Install { .. }
-                | Resolved::Uninstall { .. }
-                | Resolved::AdoptTzdb { .. }
-                | Resolved::Script { .. } => false,
-            };
+                Does::Names
+                | Does::Adds
+                | Does::Drops
+                | Does::Renames
+                | Does::Stops
+                | Does::Recodes
+                | Does::Extends => false,
+            }
+        };
+        for o in self.ops.iter() {
+            let hit = o.touches.iter().any(crosses);
             if hit {
                 return Err(refused(
                     Some(o.text.clone()),
@@ -661,12 +591,7 @@ impl<'a> Pinned<'a> {
         let now = self.map.to.stage(to_rel, k);
         if was == Stage::Enabled && now != Stage::Enabled {
             let id = self.ctor_id(def, c);
-            let op = self.blame(|o| match &o.op {
-                Resolved::Disable { target } | Resolved::Deprecate { target } => {
-                    matches!(target, crate::evolve::Target::InRelation { ctor, .. } if Some(*ctor) == id)
-                }
-                _ => false,
-            });
+            let op = self.blame(id.map(|id| shared(Does::Stops, id)));
             let state = now.name();
             return Err(refused(
                 op,
@@ -704,7 +629,7 @@ impl<'a> Pinned<'a> {
         let Some(o) = self
             .ops
             .iter()
-            .find(|o| matches!(o.op, Resolved::AddField { field, .. } if field == id))
+            .find(|o| o.touches.contains(&field(Does::Adds, id)))
         else {
             return Ok(None);
         };
@@ -740,14 +665,16 @@ impl<'a> Pinned<'a> {
                 else {
                     return Later::Unlinked(name);
                 };
-                let added = self.ops.iter().find_map(|o| match (&o.from, &o.op) {
-                    (Origin::Logged(i, j), Resolved::AddRelation { relation, .. })
-                        if (*i, *j) == (*m, k) =>
-                    {
-                        Some(CatRelId::from_raw(*relation))
-                    }
-                    _ => None,
-                });
+                let added = self
+                    .ops
+                    .iter()
+                    .find_map(|o| match (&o.from, o.touches.first()) {
+                        (
+                            Origin::Logged(i, j),
+                            Some((Does::Adds, Reached::Object(Space::Shared, relation))),
+                        ) if (*i, *j) == (*m, k) => Some(CatRelId::from_raw(*relation)),
+                        _ => None,
+                    });
                 let Some(added) = added else {
                     return Later::Unlinked(name);
                 };
@@ -819,8 +746,8 @@ fn reverted(logged: &Logged, k: usize, text: &str) -> R<Vec<Op>> {
             out.push(Op {
                 from: Origin::Reverted(fill),
                 text: text.to_string(),
-                op: r.op,
-                clauses: r.clauses,
+                touches: r.objects(),
+                reverts: matches!(r.op, Resolved::Revert { .. }),
             });
         }
     }

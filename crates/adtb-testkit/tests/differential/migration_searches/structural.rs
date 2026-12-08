@@ -56,7 +56,7 @@ fn replayed(source: &Source, text: &str) -> Result<(), String> {
             .find(" (")
             .ok_or(format!("`{add}` writes no predicate"))?;
         let (head, predicate) = (format!("check {name} on "), &rest[at..]);
-        let kept = next.decls.iter().find(|d| d.text.starts_with(&head));
+        let kept = next.decls().iter().find(|d| d.text.starts_with(&head));
         match kept {
             Some(d) if d.text.ends_with(predicate) => judged += 1,
             Some(d) => return Err(format!("replays `{add}` as `{}`", d.text)),

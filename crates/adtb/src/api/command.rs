@@ -371,7 +371,7 @@ impl<R: Runtime> Engine<R> {
         let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
         let mut out = format!("-- version {} hash {hash}\n", self.source.version());
         let mut module = None;
-        for d in &self.source.decls {
+        for d in self.source.decls() {
             if module != Some(&d.module) {
                 out.push_str(&format!("module {}\n", d.module));
                 module = Some(&d.module);

@@ -270,7 +270,7 @@ fn declared(s: &Source) -> Result<Declared, String> {
     let mut out = Declared::new();
     for (file, span, name, id) in sites {
         let i = file.0 as usize;
-        if i >= s.decls.len() {
+        if i >= s.decls().len() {
             continue;
         }
         let text = file_text(s, i);
@@ -322,11 +322,12 @@ fn misrewritten(
             )];
         }
     };
-    if before.decls.len() != after.decls.len() {
+    let (decls_before, decls_after) = (before.decls(), after.decls());
+    if decls_before.len() != decls_after.len() {
         return vec![format!(
             "{} declarations before the rename, {} after",
-            before.decls.len(),
-            after.decls.len()
+            decls_before.len(),
+            decls_after.len()
         )];
     }
     let mut count = |what| *reached.entry(what).or_default() += 1;
@@ -334,15 +335,15 @@ fn misrewritten(
         s.split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|w| w == t.from)
     };
-    for i in 0..before.decls.len() {
+    for (i, decl) in decls_before.iter().enumerate() {
         let (tb, ta) = (file_text(before, i), file_text(after, i));
         let (kb, ka) = (tokens(&tb), tokens(&ta));
         let at = format!(
             "[{}] {}",
-            before.decls[i].module,
+            decl.module,
             tb.lines().next().unwrap_or_default()
         );
-        if kb.len() != ka.len() || before.decls[i].module != after.decls[i].module {
+        if kb.len() != ka.len() || decl.module != decls_after[i].module {
             out.push(format!(
                 "{at}: {} tokens before the rename, {} after:\n{tb}\n{ta}",
                 kb.len(),
@@ -406,7 +407,7 @@ fn misrewritten(
                                 "{at}: `{sb}` resolves to nothing and nothing before it binds it: `{near}`"
                             ));
                         }
-                    } else if sb == t.from && before.decls[i].module == TWIN {
+                    } else if sb == t.from && decl.module == TWIN {
                         count("an object of the name in another module kept");
                     } else if sb == t.from {
                         count("another object of the name kept");
@@ -493,7 +494,7 @@ fn captures(s: &Source, op: &str) -> Vec<String> {
         .and_then(|r| r.strip_suffix(&format!(" to {b}")))
     {
         return s
-            .decls
+            .decls()
             .iter()
             .filter(|d| {
                 d.text
@@ -510,7 +511,7 @@ fn captures(s: &Source, op: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
-    s.decls
+    s.decls()
         .iter()
         .filter(|d| d.text.contains(&format!("| {b} -> {b} == {old})")))
         .filter_map(|d| d.text.strip_prefix("check ")?.split_whitespace().next())

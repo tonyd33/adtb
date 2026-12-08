@@ -221,12 +221,10 @@ mod tests {
     const TEXT: &str = "module app\nadd type Pair = { a: I64 }\n";
 
     fn unbuilt(maps: Vec<RowMap>) -> Step {
-        let mut after = Source::new(vec![SourceDecl {
+        let after = Source::default().with_decls(vec![SourceDecl {
             module: "app".to_string(),
-            text: "type Pair = { a: I64 }\n".to_string(),
-        }])
-        .expect("the source builds");
-        after.decls[0].text = "type Pair = { a: Missing }\n".to_string();
+            text: "type Pair = { a: Missing }\n".to_string(),
+        }]);
         Step::new(after, maps, None, std::collections::BTreeMap::new())
     }
 

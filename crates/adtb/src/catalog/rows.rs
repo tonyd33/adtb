@@ -942,7 +942,7 @@ impl Builder<'_> {
                 (CONSTRAINT_NAME, Value::Text(name)),
                 (
                     CONSTRAINT_TEXT,
-                    Value::Text(self.source.decls[file.0 as usize].text.clone()),
+                    Value::Text(self.source.decl(file).text.clone()),
                 ),
                 (CONSTRAINT_DROPPED, self.none()),
             ];

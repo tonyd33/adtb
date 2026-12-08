@@ -10,14 +10,102 @@ use crate::ast::{self, MigrationFile};
 use crate::canon::{self, Names, Unnamed, canonical_term};
 use crate::check;
 use crate::evolve::memo::{BuildInputs, Owner};
-use crate::evolve::{ELEMENT_REFS, SourceDecl, each_type, walk_type};
+use crate::evolve::{ELEMENT_REFS, Placed, SourceDecl, each_type, walk_type};
 use crate::ids::CatalogIds;
+use crate::ids::Slot;
 use crate::lex::{Tok, lex};
 use crate::resolve::{Visible, lookup_type, lookup_value};
-use crate::schema::{Adder, Ahead, AheadKind, AheadState, PRELUDE, Schema, objects, placing};
+use crate::schema::{
+    Adder, Ahead, AheadKind, AheadState, Object, PRELUDE, Schema, keyed, objects, placing,
+};
 use crate::span::Diag;
 use crate::span::{FileDiag, FileId, Span};
 use crate::types::ModuleId;
+
+impl Placed {
+    fn new(objs: &[Object], ids: impl IntoIterator<Item = Option<u64>>) -> Placed {
+        Placed(Ok(objs.iter().map(|o| o.slot().clone()).zip(ids).collect()))
+    }
+
+    /// Returns the ids of a schema declared directly, built from `files`: each object of its user
+    /// modules the next id of its space `next` gives, in creation order.
+    pub(in crate::evolve) fn first(
+        schema: &Schema,
+        files: &[(FileId, ast::SchemaFile)],
+        next: &mut BTreeMap<Space, u64>,
+    ) -> Placed {
+        let objs = objects(schema, files, None);
+        let ids = placing(&objs, &|_| None, &BTreeMap::new(), next);
+        Placed::new(&objs, ids.into_iter().map(Some))
+    }
+
+    /// Returns the ids of `schema`, its own but for the objects of its user modules, which take
+    /// the ids of `placed`.
+    fn ids(schema: &Schema, placed: &[(Slot, Option<u64>)]) -> CatalogIds {
+        let mut out = schema.ids().clone();
+        for (slot, _) in placed {
+            out.forget(slot);
+        }
+        for (slot, id) in placed {
+            if let Some(id) = id {
+                out.set(slot, *id);
+            }
+        }
+        out
+    }
+
+    /// Returns the ids for `schema`, built from `files`.
+    ///
+    /// Fail naming the first object where the objects of `schema` differ from those of the
+    /// build that gave the ids, or with why that build failed.
+    pub(in crate::evolve) fn of(
+        &self,
+        schema: &Schema,
+        files: &[(FileId, ast::SchemaFile)],
+    ) -> Result<CatalogIds, String> {
+        let placed = self
+            .0
+            .as_ref()
+            .map_err(|why| format!("the model's build of the declarations failed: {why}"))?;
+        let now: Vec<Slot> = objects(schema, files, None)
+            .iter()
+            .map(|o| o.slot().clone())
+            .collect();
+        let held = placed.iter().map(|(s, _)| Some(s));
+        let built = now.iter().map(Some);
+        let at = held
+            .chain(std::iter::repeat(None))
+            .zip(built.chain(std::iter::repeat(None)))
+            .take(now.len().max(placed.len()))
+            .find(|(a, b)| a != b);
+        match at {
+            None => Ok(Placed::ids(schema, placed)),
+            Some((held, built)) => Err(format!(
+                "the source holds catalog ids for object {held:?} where its build declares {built:?}"
+            )),
+        }
+    }
+
+    /// Returns the key and the id of each object of `schema`, built from `files` with these ids.
+    pub(in crate::evolve) fn keys(
+        &self,
+        schema: &Schema,
+        files: &[(FileId, ast::SchemaFile)],
+    ) -> Result<BTreeMap<ObjectKey, u64>, String> {
+        let ids = self.of(schema, files)?;
+        let objs = objects(schema, files, Some(ELEMENT_REFS));
+        let keys = keyed(&objs, &|s| ids.slot_id(s));
+        Ok(keys
+            .ok_or("an object of the declarations has no catalog id")?
+            .into_iter()
+            .collect())
+    }
+
+    /// Returns the ids of a build of the model that failed with `why`.
+    pub(in crate::evolve) fn unbuilt(why: String) -> Placed {
+        Placed(Err(why))
+    }
+}
 
 /// The migration being applied.
 pub(super) struct Run<'a> {
@@ -309,8 +397,17 @@ impl Built {
     }
 
     /// Returns every object the built declarations declare, in creation order.
-    pub(super) fn objects(&self) -> Vec<crate::schema::Object> {
+    pub(super) fn objects(&self) -> Vec<Object> {
         objects(&self.schema, &self.files, Some(ELEMENT_REFS))
+    }
+
+    /// Returns the catalog ids the build gave its objects.
+    pub(super) fn placed(&self) -> Placed {
+        let objs = objects(&self.schema, &self.files, None);
+        Placed::new(
+            &objs,
+            objs.iter().map(|o| self.schema.ids().slot_id(o.slot())),
+        )
     }
 
     /// Returns the text of file `file`, its module header included.
@@ -536,19 +633,17 @@ impl Model {
         &self,
         schema: &Schema,
         files: &[(FileId, ast::SchemaFile)],
-        placed: &BTreeMap<crate::ids::Slot, u64>,
+        placed: &BTreeMap<Slot, u64>,
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
-        let mut out = schema.ids().clone();
         let objs = objects(schema, files, Some(ELEMENT_REFS));
         let ids = placing(&objs, &|s| placed.get(s).copied(), &self.held_ids, next);
-        for o in &objs {
-            out.forget(o.slot());
-        }
-        for (o, id) in objs.iter().zip(ids) {
-            out.set(o.slot(), id);
-        }
-        out
+        let placed: Vec<(Slot, Option<u64>)> = objs
+            .iter()
+            .map(|o| o.slot().clone())
+            .zip(ids.into_iter().map(Some))
+            .collect();
+        Placed::ids(schema, &placed)
     }
 
     /// Returns the inputs of the build of the declarations and `more` after them, the relation

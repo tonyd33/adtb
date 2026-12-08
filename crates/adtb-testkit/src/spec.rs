@@ -224,8 +224,7 @@ fn source_of(entries: &[Entry]) -> Result<Source, Vec<String>> {
         })
         .collect();
     Source::new(decls.clone()).map_err(|ds| {
-        let mut src = Source::default();
-        src.decls = decls;
+        let src = Source::default().with_decls(decls);
         ds.iter()
             .map(|d| render_in(&src, entries, None, d))
             .collect()
@@ -235,15 +234,15 @@ fn source_of(entries: &[Entry]) -> Result<Source, Vec<String>> {
 /// Render a diagnostic in a file of `src`: at the spec line of its entry when the declaration is the entry's
 /// text unchanged, else at block `b` naming the declaration.
 fn render_in(src: &Source, entries: &[Entry], b: Option<&Block>, d: &FileDiag) -> String {
-    if d.file.0 as usize >= src.decls.len() {
-        return d.diag.message.clone();
-    }
     let i = d.file.0 as usize;
+    let Some(decl) = src.decls().get(i) else {
+        return d.diag.message.clone();
+    };
     let text = src.file_text(d.file);
     let at = (d.diag.span.start as usize).min(text.len());
     let line_in = text[..at].matches('\n').count();
     match entries.get(i) {
-        Some(e) if e.text == src.decls[i].text && e.module == src.decls[i].module => {
+        Some(e) if e.text == decl.text && e.module == decl.module => {
             format!(
                 "{}:{}: {}",
                 e.file,
@@ -252,7 +251,7 @@ fn render_in(src: &Source, entries: &[Entry], b: Option<&Block>, d: &FileDiag) -
             )
         }
         _ => {
-            let first = src.decls[i].text.lines().next().unwrap_or_default();
+            let first = decl.text.lines().next().unwrap_or_default();
             match b {
                 Some(b) => format!("{}:{}: in `{first}`: {}", b.file, b.line, d.diag.message),
                 None => format!("in `{first}`: {}", d.diag.message),

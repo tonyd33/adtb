@@ -60,7 +60,7 @@ pub(super) fn migrate<'p, R: Runtime>(
     for text in log.migrations.iter().skip(stored) {
         let version = catalog.source().version() + 1;
         let refused = move |reason| OpenError::MigrationRefused { version, reason };
-        let decls = catalog.source().decls.iter().map(|d| d.text.as_str());
+        let decls = catalog.source().decls().iter().map(|d| d.text.as_str());
         let _spend = replay
             .is_none()
             .then(|| parse_new(text, decls, parse_migration))

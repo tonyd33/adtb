@@ -66,6 +66,7 @@ pub use recorded::{Migrated, Recorded};
 pub use resolved::{
     ArmTarget, Clause, Code, Function, IndexKind, Place, Resolved, ResolvedOp, Target,
 };
+pub(crate) use resolved::{Does, Reached};
 pub use rowmap::{Merged, OpSteps, RowFn, RowMap, Step};
 
 /// Returns the operator a fault the end of a migration finds is blamed on: the last operator after
@@ -119,7 +120,7 @@ impl std::fmt::Display for Uncommitted {
 /// Declaration `i` is file `FileId(i)` of [`Source::files`].
 #[derive(Clone, Debug, Default)]
 pub struct Source {
-    pub decls: Vec<SourceDecl>,
+    decls: Vec<SourceDecl>,
     /// Every user module, those that hold nothing included.
     pub modules: BTreeSet<String>,
     /// The modules `install` created.
@@ -139,6 +140,8 @@ pub struct Source {
     log: Vec<Logged>,
     /// The catalog id of each object of the user modules, by its key.
     ids: BTreeMap<ObjectKey, u64>,
+    /// The catalog ids the model's build of the declarations gave.
+    placed: Placed,
     /// The next id of each space.
     next: BTreeMap<crate::ids::Space, u64>,
     /// The relation variables, by module and name, that the operators of the migration being
@@ -154,6 +157,16 @@ impl Source {
         self.version
     }
 
+    /// Returns the declarations, declaration `i` file `FileId(i)` of [`Source::files`].
+    pub fn decls(&self) -> &[SourceDecl] {
+        &self.decls
+    }
+
+    /// Returns declaration `file`, which file `file` of [`Source::files`] holds.
+    pub fn decl(&self, file: FileId) -> &SourceDecl {
+        &self.decls[file.0 as usize]
+    }
+
     /// Returns the log, each migration with the source before it.
     pub fn log(&self) -> &[Logged] {
         &self.log
@@ -162,6 +175,20 @@ impl Source {
     /// Returns the catalog id of each object of the user modules, by its key.
     pub fn ids(&self) -> &BTreeMap<ObjectKey, u64> {
         &self.ids
+    }
+}
+
+/// The catalog id a build of the model gave each object of its user modules, by its slot, in
+/// creation order, or why the build failed.
+#[derive(Clone, Debug)]
+struct Placed(Result<Arc<[PlacedId]>, String>);
+
+/// An object of a build, by its slot, with the catalog id the build gave it.
+type PlacedId = (crate::ids::Slot, Option<u64>);
+
+impl Default for Placed {
+    fn default() -> Placed {
+        Placed(Ok(Arc::new([])))
     }
 }
 

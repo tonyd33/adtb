@@ -100,7 +100,7 @@
 "crates/adtb-lang/src/evolve/grant_text.rs" = 5
 "crates/adtb-lang/src/evolve/model/decl.rs" = 4
 "crates/adtb-lang/src/permission/grants.rs" = 3
-"crates/adtb-lang/src/translate/mod.rs" = 5
+"crates/adtb-lang/src/translate/mod.rs" = 4
 "crates/adtb-store/src/key/entry.rs" = 1
 "crates/adtb/src/api/dump.rs" = 1
 "crates/adtb/src/api/server/adhoc.rs" = 1
@@ -307,7 +307,7 @@
 "crates/adtb-lang/src/collation.rs" = 7
 "crates/adtb-lang/src/evolve/grant.rs" = 20
 "crates/adtb-lang/src/evolve/keep.rs" = 1
-"crates/adtb-lang/src/evolve/mod.rs" = 15
+"crates/adtb-lang/src/evolve/mod.rs" = 14
 "crates/adtb-lang/src/evolve/resolved.rs" = 8
 "crates/adtb-lang/src/evolve/rowmap.rs" = 5
 "crates/adtb-lang/src/kernel.rs" = 12

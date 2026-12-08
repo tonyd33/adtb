@@ -739,7 +739,7 @@ fn sorted_scopes(line: &str) -> String {
 /// implicit, constructor sets and named sets' members in name order, the lines of a declaration
 /// other than a type's sorted.
 pub(super) fn decls(s: &Source) -> BTreeSet<(String, String)> {
-    s.decls
+    s.decls()
         .iter()
         .map(|d| {
             let mut lines: Vec<String> = d

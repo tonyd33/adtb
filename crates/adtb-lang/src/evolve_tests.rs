@@ -362,11 +362,10 @@ fn extensions_install_and_uninstall() {
         "module auth\nuninstall geo",
         "`geo` is not an installed extension",
     );
-    let mut used = s;
-    used.decls.push(SourceDecl {
-        module: "auth".into(),
-        text: "fn near (x: F64) -> F64 = geo::scale(x)".into(),
-    });
+    let used = applies(
+        &s,
+        "module auth\ndefine fn near (x: F64) -> F64 = geo::scale(x)",
+    );
     refuses(
         &used,
         "module auth\nuninstall geo",

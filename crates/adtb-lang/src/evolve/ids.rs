@@ -1,82 +1,8 @@
 use super::*;
-use crate::ids::{CatalogIds, FIRST_LOG_ID, Space};
-use crate::schema::{KeyKind, Object, ObjectKey, Owner, assign, is_named, named_ids, objects};
+use crate::ids::Space;
+use crate::schema::{KeyKind, ObjectKey, Owner};
 
 impl Source {
-    /// The built schema and every object of its user modules.
-    fn objects(&self) -> Option<(Arc<Schema>, Vec<Object>)> {
-        let schema = self.built().ok()?;
-        let files = self.files().ok()?;
-        let out = objects(&schema, &files, Some(ELEMENT_REFS));
-        Some((schema, out))
-    }
-
-    /// Give each object its id: a named object the id the source holds for its key, else the next
-    /// of its space; then, when the source builds, each unique, index and default likewise.
-    /// Retire the ids and write states of objects that are gone; ids are never reused.
-    pub(super) fn settle_ids(&mut self) {
-        self.name_ids();
-        self.reconcile_clause_ids();
-        let held = holding_shared(&self.ids);
-        self.states.retain(|(r, c), _| {
-            held.contains(&r.raw()) && (held.contains(&c.raw()) || c.raw() < FIRST_LOG_ID)
-        });
-        self.value_states.retain(|c, _| held.contains(&c.raw()));
-    }
-
-    /// Give each named object of the parsed declarations, whether or not they build, the id the
-    /// source holds for its key, else the next of its space; forget the ids of named objects
-    /// that are gone.
-    fn name_ids(&mut self) {
-        let Ok(files) = self.files() else {
-            return;
-        };
-        let given = named_ids(&files, &self.ids, &mut self.next, &mut BTreeSet::new());
-        self.ids.retain(|k, _| !is_named(k.kind()));
-        self.ids.extend(given);
-    }
-
-    /// Give each unique, index and default of the built source the id the source holds for its
-    /// key, else the next of its space; forget the ids of those that are gone. Leave them as they
-    /// are while the source does not build.
-    fn reconcile_clause_ids(&mut self) {
-        let Some((_, objs)) = self.objects() else {
-            return;
-        };
-        let mut next = self.next.clone();
-        let given = assign(&objs, &self.ids, &mut next);
-        self.ids.retain(|k, _| is_named(k.kind()));
-        self.ids
-            .extend(given.into_iter().filter(|(k, _)| !is_named(k.kind())));
-        for space in [Space::Index, Space::Default] {
-            if let Some(&n) = next.get(&space) {
-                self.next.insert(space, n);
-            }
-        }
-    }
-
-    /// Returns the catalog ids of `schema`, which the source built with ids in declaration
-    /// order: for each object of its user modules, the id [`Source::settle_ids`] gives it.
-    pub(super) fn assigned_ids(&self, schema: &Schema) -> CatalogIds {
-        let mut out = schema.ids().clone();
-        if let Ok(files) = self.files() {
-            let objs = objects(schema, &files, Some(ELEMENT_REFS));
-            let mut next = self.next.clone();
-            let mut known = self.ids.clone();
-            let named = named_ids(&files, &self.ids, &mut next, &mut BTreeSet::new());
-            known.retain(|k, _| !is_named(k.kind()));
-            known.extend(named);
-            let ids = assign(&objs, &known, &mut next);
-            for o in &objs {
-                out.forget(o.slot());
-            }
-            for (o, (_, id)) in objs.iter().zip(ids) {
-                out.set(o.slot(), id);
-            }
-        }
-        out
-    }
-
     /// Returns the module and name of the relation variable of id `id`.
     pub(super) fn relation_named(&self, id: CatRelId) -> Option<(String, String)> {
         self.ids
@@ -156,12 +82,4 @@ pub(super) fn ctor_key_id(
 ) -> Option<u64> {
     let ty = field_owner(ids, m, t, None)?;
     ids.get(&ObjectKey::named(KeyKind::Ctor, ty, c)).copied()
-}
-
-/// Returns the ids of the types, constructors and relation variables of `ids`.
-fn holding_shared(ids: &BTreeMap<ObjectKey, u64>) -> BTreeSet<u64> {
-    ids.iter()
-        .filter(|(k, _)| k.kind().space() == Space::Shared)
-        .map(|(_, &id)| id)
-        .collect()
 }

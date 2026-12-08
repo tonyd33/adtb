@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::evolve::Resolved;
-use crate::ids::{CatFunctionId, CatIndexId, CatRelId};
+use crate::ids::CatRelId;
 use crate::kernel::{Agg, Build, Conflict, Kind, Prim, Terms, Tm, Var};
 use crate::schema::Schema;
 use crate::schema::ty::{key_field_ty, subtype};
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};
+use crate::evolve::{Does, Reached};
+use crate::ids::Space;
 use crate::permission::ReadNeeds;
 
 #[path = "walk_fill.rs"]
@@ -659,13 +660,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             } => Kind::Call {
                 func: self.p.function(func).ok_or_else(|| {
                     refused(
-                        self.p.blame_function(
-                            self.map
-                                .from
-                                .ids()
-                                .function_id(func)
-                                .map(CatFunctionId::raw),
-                        ),
+                        self.p.blame_code(self.map.from.ids().function_id(func)),
                         format!(
                             "it calls `{}`, whose code changed since the pin",
                             self.map.from.function(func).name
@@ -687,13 +682,8 @@ impl<'p, 'a> Walk<'p, 'a> {
             } => Kind::Agg {
                 op: Agg::User(self.p.aggregate(a).ok_or_else(|| {
                     refused(
-                        self.p.blame_function(
-                            self.map
-                                .from
-                                .ids()
-                                .aggregate_id(a as usize)
-                                .map(CatFunctionId::raw),
-                        ),
+                        self.p
+                            .blame_code(self.map.from.ids().aggregate_id(a as usize)),
                         "it folds by an aggregate whose code changed since the pin",
                     )
                 })?),
@@ -774,9 +764,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
         let id = self.map.from.ids().relation_id(rel).map(CatRelId::raw);
         Err(refused(
-            self.p.blame(
-                |o| matches!(o.op, Resolved::Rekey { relation, .. } if Some(relation) == id),
-            ),
+            self.p.blame(id.map(|id| super::shared(Does::Rekeys, id))),
             format!(
                 "it writes by the key of `{}`, which the current version replaces",
                 self.map.from.relation(rel).name
@@ -790,14 +778,14 @@ impl<'p, 'a> Walk<'p, 'a> {
         let from = self.map.from.ids().index_id(rel, i as usize);
         from.and_then(|id| self.map.to.ids().index_of(id).filter(|&(r, _)| r == to))
             .map(|(_, j)| j as u32)
-        .ok_or_else(|| {
-            refused(
-                self.p.blame(
-                    |o| matches!(o.op, Resolved::DropUnique { index } if Some(index) == from.map(CatIndexId::raw)),
-                ),
-                "its conflict target is dropped",
-            )
-        })
+            .ok_or_else(|| {
+                refused(
+                    self.p.blame(
+                        from.map(|id| (Does::Drops, Reached::Object(Space::Index, id.raw()))),
+                    ),
+                    "its conflict target is dropped",
+                )
+            })
     }
 
     /// Refuse a comparison, grouping, ordering or union of values that do not carry whole, a

@@ -10,7 +10,6 @@ use crate::types::*;
 
 use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
-use super::reach::Correspondence;
 use crate::ids::{
     CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Slot, Space, TYPES,
 };
@@ -63,7 +62,7 @@ impl Object {
         &self.slot
     }
 
-    /// Returns the round of [`assign`] that gives the object its id: after every object its key
+    /// Returns the round of [`placing`] that gives the object its id: after every object its key
     /// names. No key names an object of the last round.
     fn round(&self) -> u8 {
         match self.space() {
@@ -172,80 +171,6 @@ pub fn keyed(objs: &[Object], id: &dyn Fn(&Slot) -> Option<u64>) -> Option<Vec<(
         *n += 1;
     }
     Some(out)
-}
-
-/// Returns the key and the id of each of `objs`: a named object takes the id `known` holds for
-/// its key; a unique, index or default takes the id `known` holds for its key, else for a key
-/// whose elements correspond to it, else the next id `next` gives its space.
-///
-/// Preconditions: `objs` are in creation order; `known` holds the key of every named object of
-/// `objs`; no two keys of `known` hold one id.
-/// Postconditions: the keys are distinct, objects agreeing on kind, owner and parts told apart by
-/// how many of them come before; no two objects of a space take one id; each space's new ids
-/// follow the order of `objs`.
-pub fn assign(
-    objs: &[Object],
-    known: &BTreeMap<ObjectKey, u64>,
-    next: &mut BTreeMap<Space, u64>,
-) -> Vec<(ObjectKey, u64)> {
-    let mut ids: BTreeMap<Slot, u64> = BTreeMap::new();
-    let mut seen: BTreeMap<ObjectKey, usize> = BTreeMap::new();
-    let mut out: Vec<Option<(ObjectKey, u64)>> = vec![None; objs.len()];
-    let mut taken: BTreeSet<(Space, u64)> = BTreeSet::new();
-    let mut fresh = |space: Space| {
-        let n = next.entry(space).or_insert(FIRST_LOG_ID);
-        *n += 1;
-        *n - 1
-    };
-    for round in 0..3 {
-        let mut pending = Vec::new();
-        for (at, o) in objs.iter().enumerate().filter(|(_, o)| o.round() == round) {
-            let key = o.key(&|s| {
-                *ids.get(s)
-                    .expect("an object a key names takes its id in an earlier round or before it")
-            });
-            let n = seen.entry(key.clone()).or_default();
-            let key = key.nth(*n);
-            *n += 1;
-            let id = match known.get(&key) {
-                Some(&id) if round < 2 => id,
-                None if round < 2 => panic!("no id for named object {key:?}"),
-                Some(&id) if taken.insert((o.space(), id)) => id,
-                _ => {
-                    pending.push((at, key));
-                    continue;
-                }
-            };
-            ids.insert(o.slot.clone(), id);
-            out[at] = Some((key, id));
-        }
-        if pending.is_empty() {
-            continue;
-        }
-        let matched = Correspondence::new(known, &ids);
-        for (at, key) in pending {
-            let o = &objs[at];
-            let reached = key
-                .parts()
-                .iter()
-                .any(|p| matches!(p, Part::Element(Some(_))));
-            let found = known.iter().find(|(k, id)| {
-                reached && !taken.contains(&(o.space(), **id)) && matched.same(k, &key)
-            });
-            let id = match found {
-                Some((_, &id)) => {
-                    taken.insert((o.space(), id));
-                    id
-                }
-                None => fresh(o.space()),
-            };
-            ids.insert(o.slot.clone(), id);
-            out[at] = Some((key, id));
-        }
-    }
-    out.into_iter()
-        .map(|k| k.expect("every object takes an id in one round"))
-        .collect()
 }
 
 /// The resolvers of the schema objects each element of a unique or index of a relation, then of a

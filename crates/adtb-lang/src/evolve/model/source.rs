@@ -1,5 +1,5 @@
 use super::*;
-use crate::evolve::expected;
+use crate::evolve::{Placed, expected};
 use crate::schema::{KeyKind, Owner, keyed};
 
 impl Model {
@@ -10,6 +10,10 @@ impl Model {
         self.seeded(Source {
             decls: self.printed().expect("the declarations print"),
             ids: self.ids().unwrap_or_else(|_| self.named_keys()),
+            placed: match self.built(&[], &self.ahead_inputs()) {
+                Ok((b, _)) => b.placed(),
+                Err(ds) => Placed::unbuilt(ds[0].diag.message.clone()),
+            },
             modules: self.modules.clone(),
             installed: self.installed.clone(),
             packages: self.packages.clone(),

@@ -236,16 +236,21 @@ fn replayed(body: &str) -> Result<Replayed, String> {
             .accept(&m, &text)
             .map_err(|f| format!("{text}\nrefused: {f:?}"))?;
     }
-    let mut decls: Vec<String> = source.decls.into_iter().map(|d| d.text).collect();
+    Ok(accepted(
+        source.decls().iter().map(|d| d.text.clone()).collect(),
+    ))
+}
+
+fn accepted(mut decls: Vec<String>) -> Replayed {
     decls.sort();
-    Ok(Replayed::Accepted(decls))
+    Replayed::Accepted(decls)
 }
 
 /// Returns `r` with each declaration as its tokens joined by single spaces, sorted.
 fn token_form(r: Replayed) -> Replayed {
     match r {
-        Replayed::Accepted(decls) => {
-            let mut out: Vec<String> = decls
+        Replayed::Accepted(decls) => accepted(
+            decls
                 .iter()
                 .map(|d| {
                     let (tokens, _) = adtb_lang::lex::lex(d);
@@ -256,10 +261,8 @@ fn token_form(r: Replayed) -> Replayed {
                         .collect::<Vec<_>>()
                         .join(" ")
                 })
-                .collect();
-            out.sort();
-            Replayed::Accepted(out)
-        }
+                .collect(),
+        ),
         refused => refused,
     }
 }
@@ -277,8 +280,7 @@ fn written(body: &str) -> Replayed {
             .expect("a replayed module file parses");
         decls.extend(file.decls.iter().map(|d| text[d.span().range()].to_owned()));
     }
-    decls.sort();
-    Replayed::Accepted(decls)
+    accepted(decls)
 }
 
 /// Returns `body` with the declarations of each module file in the order `order` gives for

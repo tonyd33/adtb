@@ -9,7 +9,9 @@ impl Source {
             decls,
             ..Source::default()
         };
-        src.settle_ids();
+        let (built, files) = (src.built()?, src.files()?);
+        src.placed = Placed::first(&built, &files, &mut src.next);
+        src.ids = src.placed.keys(&built, &files).map_err(unplaced)?;
         let schema = src.schema()?;
         let enabled = State {
             stage: Stage::Enabled,
@@ -38,6 +40,25 @@ impl Source {
         Ok(src)
     }
 
+    /// Returns the source with declarations `decls` and its other parts, each object of `decls`
+    /// taking the next catalog id of its space; none while `decls` do not build.
+    pub fn with_decls(&self, decls: Vec<SourceDecl>) -> Source {
+        let mut out = Source {
+            decls,
+            ids: BTreeMap::new(),
+            placed: Placed::default(),
+            ..self.clone()
+        };
+        if let (Ok(built), Ok(files)) = (out.built(), out.files()) {
+            let placed = Placed::first(&built, &files, &mut out.next);
+            match placed.keys(&built, &files) {
+                Ok(ids) => (out.placed, out.ids) = (placed, ids),
+                Err(why) => out.placed = Placed::unbuilt(why),
+            }
+        }
+        out
+    }
+
     /// Returns the module files of the declarations, file `i` holding declaration `i`.
     pub fn files(&self) -> Result<Vec<(FileId, ast::SchemaFile)>, Vec<FileDiag>> {
         self.parsed.files(&self.decls)
@@ -45,14 +66,15 @@ impl Source {
 
     /// The text of file `file` of [`Source::files`], module header included.
     pub fn file_text(&self, file: FileId) -> String {
-        let d = &self.decls[file.0 as usize];
+        let d = self.decl(file);
         format!("{}{}", header(&d.module), d.text)
     }
 
     /// Build the schema, with the catalog ids and write states the source holds.
     pub fn schema(&self) -> Result<Schema, Vec<FileDiag>> {
-        let built = self.built()?;
-        Ok(built.relabelled(&|s| self.assigned_ids(s), &self.write_states()))
+        let (built, files) = (self.built()?, self.files()?);
+        let ids = self.placed.of(&built, &files).map_err(unplaced)?;
+        Ok(built.relabelled(&|_| ids.clone(), &self.write_states()))
     }
 
     fn write_states(&self) -> schema::States {
@@ -265,6 +287,14 @@ impl Source {
         refusal.result = Some(Box::new(next));
         Err(Failed::Refused(refusal))
     }
+}
+
+/// Returns the internal failure `why` of a source's catalog ids.
+fn unplaced(why: String) -> Vec<FileDiag> {
+    vec![FileDiag {
+        file: FileId::EMPTY_MODULE,
+        diag: Diag::internal(Span::default(), why),
+    }]
 }
 
 /// Returns the constructors of `t` that hold write states: none of a newtype.

@@ -175,7 +175,7 @@ impl Walk {
         }
         let (a, f) = (&self.source, folded);
         let parts = [
-            ("declarations", a.decls == f.decls),
+            ("declarations", a.decls() == f.decls()),
             (
                 "modules",
                 (&a.modules, &a.installed) == (&f.modules, &f.installed),
