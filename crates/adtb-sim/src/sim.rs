@@ -1184,6 +1184,7 @@ impl Runtime for SimRuntime {
         SimIo {
             rt: self.clone(),
             ring: st.rings.len() - 1,
+            unrun: VecDeque::new(),
         }
     }
 }
@@ -1193,12 +1194,37 @@ impl Runtime for SimRuntime {
 pub struct SimIo {
     rt: SimRuntime,
     ring: usize,
+    /// The failed completions of ops submitted once the process stopped running or on a
+    /// panicking thread, none of which ran.
+    unrun: VecDeque<Completion>,
+}
+
+impl SimIo {
+    /// Complete `op` failed without running it. Returns its ticket.
+    fn unrun(&mut self, op: Op) -> Ticket {
+        let n = {
+            let mut st = lock(&self.rt.shared.state);
+            st.next_ticket += 1;
+            st.next_ticket - 1
+        };
+        let ticket = ticket(n);
+        let buf = match op {
+            Op::Read { buf, .. } | Op::Write { buf, .. } => Some(buf),
+            _ => None,
+        };
+        self.unrun.push_back(Completion {
+            ticket,
+            buf,
+            result: Err(IoError::Failed),
+        });
+        ticket
+    }
 }
 
 impl Io for SimIo {
     fn submit(&mut self, op: Op) -> Ticket {
         let Some(st) = self.rt.enter() else {
-            return Ticket::NONE;
+            return self.unrun(op);
         };
         let path = st.path_of(&op);
         let unit = st.config.faults.atomic_unit;
@@ -1242,7 +1268,7 @@ impl Io for SimIo {
             injected.fits(buf.len(), unit);
         }
         let Some(mut st) = self.rt.enter() else {
-            return Ticket::NONE;
+            return self.unrun(op);
         };
         let ticket = st.next_ticket;
         st.next_ticket += 1;
@@ -1297,6 +1323,9 @@ impl Io for SimIo {
     }
 
     fn poll(&mut self) -> Option<Completion> {
+        if let Some(c) = self.unrun.pop_front() {
+            return Some(c);
+        }
         let st = self.rt.enter()?;
         let mut st = self.rt.reschedule(st);
         st.rings[self.ring].pop_front()

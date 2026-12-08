@@ -211,8 +211,10 @@ op.kind() -> OpKind   // the op's variant without its arguments: Open, CreateNew
 ```
 
 A `Ticket` is made only by a backend, for an op submitted to it, with
-`Ticket::new(n)`; `Ticket::NONE` is the ticket a simulated process that
-has stopped answers. `clippy.toml` refuses `Ticket::new` at every other
+`Ticket::new(n)`; `Ticket::NONE` names an op the driver refuses
+without submitting it. A simulated process that has stopped, or a
+panicking thread of one, completes each op submitted to it failed
+without running it. `clippy.toml` refuses `Ticket::new` at every other
 site, and each backend calls it under an `expect`.
 
 Paths are relative to the database directory, separated by `/`; the

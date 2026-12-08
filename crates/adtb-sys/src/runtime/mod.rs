@@ -122,7 +122,7 @@ pub struct FileId(pub u32);
 pub struct Ticket(u64);
 
 impl Ticket {
-    /// The ticket of an op submitted to a simulated process that has stopped running.
+    /// The ticket of an op refused before it was submitted.
     pub const NONE: Ticket = Ticket(u64::MAX);
 
     /// Returns the ticket numbered `n`. Only a backend calls it, for an op submitted to it.

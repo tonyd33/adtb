@@ -2,11 +2,13 @@
 
 use adtb_testkit::scratch::Scratch;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use adtb::runtime::{AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, Ticket};
+use adtb::runtime::{
+    AlignedBuf, Completion, Done, FileId, Io, IoError, Op, Runtime, Threads, Ticket,
+};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_sys::os::{Backend, Faults, OsRuntime};
 
@@ -751,4 +753,27 @@ fn writes_submitted_before_a_drop_have_landed_when_it_returns_on_the_uring() {
     if let Some(backend) = adtb_testkit::backends::uring(4) {
         writes_submitted_before_a_drop_have_landed_when_it_returns("uring-drop-drains", backend);
     }
+}
+
+/// Record how an op submitted as it drops completes.
+struct ListOnDrop<'a>(SimRuntime, &'a Mutex<Option<Result<Done, IoError>>>);
+
+impl Drop for ListOnDrop<'_> {
+    fn drop(&mut self) {
+        let listed = done(&self.0, &mut self.0.io(), Op::List { dir: String::new() });
+        *self.1.lock().unwrap() = Some(listed);
+    }
+}
+
+/// An op submitted on a thread unwinding from a crash of its simulated process completes, failed.
+#[test]
+fn an_op_submitted_as_a_crash_unwinds_completes_failed() {
+    let got = Mutex::new(None);
+    Sim::new(0, Config::default()).run(|rt| {
+        let _unwound = ListOnDrop(rt.clone(), &got);
+        rt.crash_after(Duration::ZERO);
+        rt.yield_now();
+        unreachable!("the crash comes first");
+    });
+    assert_eq!(Some(Err(IoError::Failed)), got.into_inner().unwrap());
 }
