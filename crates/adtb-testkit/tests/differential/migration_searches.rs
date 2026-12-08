@@ -35,6 +35,8 @@ mod coverage;
 mod grants;
 #[path = "migration_searches/renames.rs"]
 mod renames;
+#[path = "migration_searches/reverts.rs"]
+mod reverts;
 #[path = "migration_searches/structural.rs"]
 mod structural;
 

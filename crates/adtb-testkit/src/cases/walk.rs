@@ -19,35 +19,16 @@ pub struct Step {
     pub migration: String,
     /// The operators of the migration, in order.
     pub operators: Vec<Operator>,
-    /// What a revert of the migration, applied right after it, does.
-    pub inverse: Inverse,
+    /// A revert of the migration, applied right after it, stating a fill for each value a lossy
+    /// operator discards; `None` when it is refused, since an operator of the migration
+    /// discards data and has no inverse.
+    pub revert: Option<String>,
     /// The database once the migration applies, as a case of the schema it leaves, with queries
     /// over that schema.
     pub migrated: Case,
     pub writes: Vec<String>,
     /// The database after the writes, with the queries of `migrated`.
     pub written: Case,
-}
-
-/// What a revert of a step's migration does when it follows the migration.
-#[derive(Clone, Debug)]
-pub enum Inverse {
-    /// The revert applies and leaves `reverted`: the database before the migration, but for the
-    /// values a lossy operator discards, which hold the fills the revert states. Its queries are
-    /// those of the case before the migration.
-    Restores { revert: String, reverted: Case },
-    /// The revert is refused, since an operator of the migration discards data and has no
-    /// inverse.
-    Refused { revert: String },
-}
-
-impl Inverse {
-    /// Returns the revert migration.
-    pub fn revert(&self) -> &str {
-        match self {
-            Inverse::Restores { revert, .. } | Inverse::Refused { revert } => revert,
-        }
-    }
 }
 
 /// A schema operator a walk draws.
@@ -150,10 +131,8 @@ pub fn walk_of(seed: u64, steps: usize, queries: usize, skip: &[Operator]) -> Wa
     let mut world = World::draw(&mut rng);
     world.load(&mut rng);
     let start = cased(&mut rng, &world, queries);
-    let mut before = start.clone();
     let mut out = Vec::new();
     for k in 0..steps {
-        let pre = world.clone();
         let mut ops = Vec::new();
         let mut touched = Vec::new();
         for _ in 0..=rng.below(2) {
@@ -161,7 +140,7 @@ pub fn walk_of(seed: u64, steps: usize, queries: usize, skip: &[Operator]) -> Wa
             touched.push(t);
             ops.push(op);
         }
-        let inverse = inverse(pre, &before, &ops, k + 2);
+        let revert = inverse(&ops, k + 2);
         let migrated = cased(&mut rng, &world, queries);
         let n = 1 + rng.below(4);
         let writes = world.write(&mut rng, n);
@@ -174,11 +153,10 @@ pub fn walk_of(seed: u64, steps: usize, queries: usize, skip: &[Operator]) -> Wa
             migration.push_str(line);
             migration.push('\n');
         }
-        before = written.clone();
         out.push(Step {
             migration,
             operators: ops.iter().map(|op| op.operator).collect(),
-            inverse,
+            revert,
             migrated,
             writes,
             written,
@@ -214,53 +192,24 @@ impl Op {
 /// The data an operator discards.
 enum Loss {
     None,
-    /// The values of `field` in the rows of each listed constructor of relation `rel`, which
-    /// the inverse restores as the listed value, stated by the revert's `fill`.
-    Filled {
-        fill: String,
-        rel: usize,
-        field: String,
-        values: Vec<(usize, Val)>,
-    },
+    /// Values the inverse restores as the revert's `fill` clause states, the clause's line.
+    Filled(String),
     /// Data the operator's inverse cannot restore, so a revert of it is refused.
     Unrestored,
 }
 
-/// Returns what a revert numbered after migration `number` does, the world `pre` and the case
-/// `before` holding the database before that migration's operators `ops`.
-fn inverse(mut pre: World, before: &Case, ops: &[Op], number: usize) -> Inverse {
+/// Returns the revert numbered after migration `number` of operators `ops`, or `None` when it
+/// is refused.
+fn inverse(ops: &[Op], number: usize) -> Option<String> {
     let mut revert = format!("module app\nrevert {number:04}\n");
-    let mut refused = false;
     for op in ops {
         match &op.loss {
             Loss::None => {}
-            Loss::Unrestored => refused = true,
-            Loss::Filled {
-                fill,
-                rel,
-                field,
-                values,
-            } => {
-                revert.push_str(&format!("  fill {fill}\n"));
-                for row in pre.rows.iter_mut().filter(|row| row.rel == *rel) {
-                    let Some((_, v)) = values.iter().find(|(c, _)| *c == row.ctor) else {
-                        continue;
-                    };
-                    for (_, held) in row.fields.iter_mut().filter(|(f, _)| f == field) {
-                        held.clone_from(v);
-                    }
-                }
-            }
+            Loss::Unrestored => return None,
+            Loss::Filled(fill) => revert.push_str(fill),
         }
     }
-    if refused {
-        return Inverse::Refused { revert };
-    }
-    let load = pre.inserts();
-    Inverse::Restores {
-        revert,
-        reverted: Case::drawn(Arc::new(pre), load, before.queries.clone()),
-    }
+    Some(revert)
 }
 
 /// The operators a walk draws from, [`Operator::AddRelation`] the fallback when none applies.
@@ -593,10 +542,6 @@ fn drop_field(rng: &mut Rng, w: &mut World, r: usize) -> Option<Op> {
     let (c, f) = free(rng, &w.rels[r])?;
     let at = path(&w.rels[r], c, &f.name);
     let fill = w.val(rng, &f.ty, &[]);
-    let ctors: Vec<usize> = match c {
-        Some(c) => vec![c],
-        None => (0..w.rels[r].ctors.len()).collect(),
-    };
     for row in w.rows.iter_mut().filter(|row| within(row, r, c)) {
         row.fields.retain(|(g, _)| *g != f.name);
     }
@@ -604,12 +549,7 @@ fn drop_field(rng: &mut Rng, w: &mut World, r: usize) -> Option<Op> {
     Some(Op {
         operator: Operator::DropField,
         lines: vec![format!("drop field {at}")],
-        loss: Loss::Filled {
-            fill: format!("{at} = {fill}"),
-            rel: r,
-            field: f.name,
-            values: ctors.into_iter().map(|c| (c, fill.clone())).collect(),
-        },
+        loss: Loss::Filled(format!("  fill {at} = {fill}\n")),
     })
 }
 
@@ -1123,8 +1063,8 @@ fn move_down(rng: &mut Rng, w: &mut World, r: usize, many: bool) -> Option<Op> {
         rel.ty,
         names.join(" | ")
     );
-    let (fill, vals) = fill_match(rng, w, rel, &lost, &f.ty);
-    let fill = format!("{} = {fill}", path(rel, Some(to[0]), &f.name));
+    let (fill, _) = fill_match(rng, w, rel, &lost, &f.ty);
+    let fill = format!("  fill {} = {fill}\n", path(rel, Some(to[0]), &f.name));
     for row in w.rows.iter_mut().filter(|row| row.rel == r) {
         if lost.contains(&row.ctor) {
             row.fields.retain(|(g, _)| *g != f.name);
@@ -1142,12 +1082,7 @@ fn move_down(rng: &mut Rng, w: &mut World, r: usize, many: bool) -> Option<Op> {
             Operator::MoveFieldDown
         },
         lines: vec![line],
-        loss: Loss::Filled {
-            fill,
-            rel: r,
-            field: f.name,
-            values: lost.into_iter().zip(vals).collect(),
-        },
+        loss: Loss::Filled(fill),
     })
 }
 

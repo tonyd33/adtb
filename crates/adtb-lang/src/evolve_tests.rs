@@ -334,21 +334,6 @@ fn install_adds_the_declarations_its_package_holds() {
 }
 
 #[test]
-fn revert_of_an_install_removes_the_package_declarations() {
-    let s = applies(
-        &with_geo(),
-        "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
-    );
-    let t = applies(&s, "module auth\nrevert 0001");
-    assert!(!t.modules.contains("geo"));
-    assert!(t.find("fn", "geo", "scale").is_none());
-    let u = applies(&s, "module auth\nuninstall geo");
-    let u = applies(&u, "module auth\nrevert 0002");
-    assert!(u.installed.contains("geo"));
-    assert!(u.find("fn", "geo", "scale").is_some());
-}
-
-#[test]
 fn extensions_install_and_uninstall() {
     let s = applies(
         &with_geo(),

@@ -144,10 +144,9 @@ impl Inverting<'_> {
         self.qualified(&p.ty, p.field.span.end as usize)
     }
 
-    /// Returns field `f` of the model before the operator as a path qualified by its module,
-    /// each part held by its id.
-    fn field_path(&self, f: u64) -> R<Term> {
-        let m = self.before_m;
+    /// Returns field `f` of model `m`, the one before or after the operator, as a path qualified
+    /// by its module, each part held by its id.
+    fn field_path(&self, m: &Model, f: u64) -> R<Term> {
         let missing = || vec![Diag::new(self.op.span, "the log does not hold the field")];
         let field = m.fields.get(&f).ok_or_else(missing)?;
         let t = m.field_type(f).ok_or_else(missing)?;
@@ -529,13 +528,13 @@ impl Cx<'_> {
                     .field_of(part.0, part.1, &name.text)
                     .ok_or_else(|| vec![Diag::new(self.span, "the log does not hold the field")])?;
                 let mut text = Term::from("drop field ");
-                text.append(at.added_field_path(f)?);
+                text.append(at.field_path(at.after_m, f)?);
                 apply(text, of)
             }
             Op::DropField(f) => self.dropped_field_inverse(at, *f),
             Op::AlterField { field, .. } => {
                 let mut text = Term::from("alter field ");
-                text.append(at.field_path(*field)?);
+                text.append(at.field_path(at.before_m, *field)?);
                 text.push(" on delete ");
                 match &at.before_m.fields[field].action {
                     Some(a) => text.append(a.clone()),
@@ -675,7 +674,7 @@ impl Cx<'_> {
         };
         let field = &at.before_m.fields[&f];
         let mut text = Term::from("add field ");
-        text.append(at.field_path(f)?);
+        text.append(at.field_path(at.before_m, f)?);
         text.push(": ");
         text.append(field.ty.clone());
         if let Some(a) = &field.action {
@@ -767,25 +766,6 @@ impl Cx<'_> {
 }
 
 impl Inverting<'_> {
-    /// Returns field `f` of the model after the operator, which the operator adds, as a path
-    /// qualified by its module, each part held by its id.
-    fn added_field_path(&self, f: u64) -> R<Term> {
-        let m = self.after_m;
-        let missing = || vec![Diag::new(self.op.span, "the log does not hold the field")];
-        let field = m.fields.get(&f).ok_or_else(missing)?;
-        let t = m.field_type(f).ok_or_else(missing)?;
-        let mut out = self.type_term(t)?;
-        if let Some(c) = m.ctors.get(&field.owner)
-            && !matches!(m.types[&t].body, TypeBody::Record { .. })
-        {
-            out.push(".");
-            out.push_name(&c.name, Space::Shared, Some(field.owner));
-        }
-        out.push(".");
-        out.push_name(&field.name, Space::Field, Some(f));
-        Ok(out)
-    }
-
     /// Returns the fields of relation variable `r` whose default model `m` holds and model `other`
     /// does not hold under the same id, in the order `m` prints them.
     fn defaults_changed(&self, m: &Model, other: &Model, r: u64) -> Vec<u64> {

@@ -34,7 +34,11 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
   revert of that revert applies it again.
 - An inverse holds after any later migration too: it restores what its migration dropped by id
   from the model before it, never by a name re-read now, and refuses a later change it cannot
-  undo with a stated reason. Test a revert of an earlier migration after later ones.
+  undo with a stated reason. Test a revert of an earlier migration after later ones as a case of
+  `crates/adtb-lang/tests/reverts/cases.txt`; the revert law right after a migration is searched
+  over the generated migrations, with no engine by
+  `crates/adtb-testkit/tests/differential/migration_searches/reverts.rs` and with one by the
+  migration search.
 - A value held on a `Logged` derives only from that `Logged`'s own fields: every source whose
   log holds the migration shares it. It assumes no `limit::Limit` a `testing` build holds changes
   while it lives.

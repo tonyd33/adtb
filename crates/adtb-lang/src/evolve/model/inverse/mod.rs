@@ -241,10 +241,12 @@ fn grants_back(before: &Source, after: &Source, of: &str) -> (Option<Inverse>, O
 }
 
 impl Source {
-    /// Returns the number of each migration after the one at `pos` of the log that names an object
-    /// the one at `pos` created, by operand, through an object an operand names inside, in a text
-    /// it copies into the schema, or by its module, with the least such object as the source
-    /// before it names it.
+    /// Returns the number of each migration after the one at `pos` of the log that is applied and
+    /// names an object the one at `pos` created, by operand, through an object an operand names
+    /// inside, in a text it copies into the schema, or by its module, with the least such object
+    /// as the source before it names it. A migration is applied unless a later applied `revert`
+    /// undid it. A `revert k` of a migration after `pos` names neither what `k` named nor what
+    /// `k` created.
     ///
     /// Fail with the diagnostics of a later migration that does not resolve.
     pub(in crate::evolve) fn dependants(&self, pos: usize) -> R<Vec<(u64, String)>> {
@@ -254,18 +256,40 @@ impl Source {
         }
         let every: Vec<&Source> = self.log.iter().map(Logged::before).chain([self]).collect();
         let all = Keys::of(&every);
+        let mut undone = vec![false; self.log.len()];
+        for i in (pos + 1..self.log.len()).rev() {
+            if !undone[i] {
+                for k in self.reverted_by(i) {
+                    undone[k] = true;
+                }
+            }
+        }
         let mut out = Vec::new();
         for (i, later) in self.log.iter().enumerate().skip(pos + 1) {
+            if undone[i] {
+                continue;
+            }
             let keys = Spelling {
                 near: Keys::of(&[later.before(), self.after(i), self.after(pos)]),
                 all: &all,
             };
-            let named = keys.with_owners(self.named_by(later.number())?);
+            let named = keys.with_owners(self.named_by(later.number(), pos)?);
             if let Some(o) = named.intersection(&made).next() {
                 out.push((later.number(), keys.shown(o)));
             }
         }
         Ok(out)
+    }
+
+    /// Returns the position of each migration the `revert` operators of the one at `i` of the log
+    /// name.
+    fn reverted_by(&self, i: usize) -> Vec<usize> {
+        (self.log[i].operators().iter())
+            .filter_map(|o| match &o.kind {
+                OperatorKind::Revert { migration, .. } => self.logged_at(migration),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns the catalog objects and modules the source after the migration at `pos` of the log

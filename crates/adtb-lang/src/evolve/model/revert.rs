@@ -147,11 +147,16 @@ impl Source {
     }
 
     /// Returns every object the operators of migration `number` name: as an operand, in a clause,
-    /// or in a text they copy into the schema. A `revert k` names what migration `k` named and
-    /// created.
+    /// or in a text they copy into the schema. A `revert k` of a migration `k` at a position of
+    /// the log up to `upto` names what migration `k` named and created; one of a later migration
+    /// names nothing.
     ///
     /// Fail as [`Source::resolved`] does.
-    pub(in crate::evolve) fn named_by(&self, number: u64) -> Replaying<BTreeSet<Reached>> {
+    pub(in crate::evolve) fn named_by(
+        &self,
+        number: u64,
+        upto: usize,
+    ) -> Replaying<BTreeSet<Reached>> {
         let (ops, names) = self.resolving(number)?;
         let mut out: BTreeSet<Reached> = ops
             .iter()
@@ -160,8 +165,11 @@ impl Source {
             .collect();
         for op in &ops {
             if let Resolved::Revert { migration } = op.op {
-                out.extend(self.named_by(migration)?);
-                out.extend(self.created(self.at(migration)?));
+                let k = self.at(migration)?;
+                if k <= upto {
+                    out.extend(self.named_by(migration, upto)?);
+                    out.extend(self.created(k));
+                }
             }
         }
         Ok(out)

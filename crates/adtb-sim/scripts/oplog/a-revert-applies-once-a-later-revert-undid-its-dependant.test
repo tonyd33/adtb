@@ -1,0 +1,23 @@
+# A revert applies once a later revert undid each migration that depends on it.
+schema
+  module auth
+  type U = { id: Key us, name: Text }
+  relation us : U key id generate sequence
+  type T { id: Key ts } = A { x: Text } | B { y: Text }
+  relation ts : T key id generate sequence
+
+migrate
+  module auth
+  add constructor T.C { z: Text }
+
+migrate
+  module auth
+  enable ts.C
+
+migrate
+  module auth
+  revert 0003
+
+migrate
+  module auth
+  revert 0002

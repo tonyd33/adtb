@@ -1,4 +1,4 @@
-# A revert is refused while a later revert undoes what it created, naming the first such revert.
+# A revert is refused while a revert of a revert applies a dependant again, naming the dependant.
 schema
   module auth
   type U = { id: Key us, name: Text }
@@ -12,7 +12,7 @@ migrate
 
 migrate
   module auth
-  revert 0002
+  enable ts.C
 
 migrate
   module auth
@@ -20,7 +20,7 @@ migrate
 
 migrate
   module auth
-  enable ts.C
+  revert 0004
 
 migrate refused MigrationRefused { version: 6, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "`revert 0002` is refused while migration 0003 depends on it: it names constructor `auth::T.C`" } } }
   module auth

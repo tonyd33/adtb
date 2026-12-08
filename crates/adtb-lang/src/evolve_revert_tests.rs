@@ -398,46 +398,6 @@ fn restored(s: &Source) -> impl PartialEq + std::fmt::Debug {
     (flat_decls(s), stages(&relations), stages(&values))
 }
 
-#[test]
-fn each_later_revert_undoing_what_a_migration_created_is_its_dependant() {
-    let mut s = source(BASE);
-    for t in [
-        "add constructor T.C { z: Text }",
-        "revert 0001",
-        "revert 0002",
-        "enable ts.C",
-    ] {
-        s = applies(&s, &headed(t));
-    }
-    let c = "constructor `auth::T.C`".to_string();
-    assert_eq!(Ok(vec![(2, c.clone()), (3, c)]), s.dependants(0));
-}
-
-#[test]
-fn a_revert_of_a_chain_of_reverts_restores_the_source_before_its_migration() {
-    let mut ran = 0;
-    for c in CASES {
-        let module = if c.first.starts_with("module m") {
-            "m"
-        } else {
-            "auth"
-        };
-        let mut s = vec![source(BASE)];
-        for t in [
-            headed(c.first),
-            format!("module {module}\nrevert 0001"),
-            format!("module {module}\nrevert 0002"),
-            format!("module {module}\nrevert 0003"),
-        ] {
-            let next = applies(s.last().unwrap(), &t);
-            s.push(next);
-        }
-        assert_eq!(restored(&s[0]), restored(&s[4]), "{}", c.what);
-        ran += 1;
-    }
-    assert_eq!(CASES.len(), ran);
-}
-
 /// Returns, for each step of operator `text` applied to `s`, the relations a later step adds
 /// that the schema after it holds, each with whether a selection of its constructors resolves
 /// late.

@@ -13,7 +13,6 @@
 # is a maintainer's act on main. `cargo xtask size --counts` prints this file for the tree.
 
 [over]
-"crates/adtb-lang/src/evolve_law_tests.rs" = 10139
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14777
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10301
 "crates/adtb-sim/tests/server/bundles.rs" = 14092

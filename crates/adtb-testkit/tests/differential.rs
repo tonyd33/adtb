@@ -21,7 +21,7 @@ use adtb_lang::translate::Refused;
 use adtb_reference::Limit as ReferenceLimit;
 use adtb_reference::{Abort, Rejection, Value};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
-use adtb_testkit::cases::{Case, Forms, Inverse, Operator, Query, Walk, case, walk, walk_of};
+use adtb_testkit::cases::{Case, Forms, Operator, Query, Walk, case, walk, walk_of};
 use adtb_testkit::corpus::{self, Script};
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::fuzz::{self, Kind};
@@ -1247,67 +1247,6 @@ fn walked(seed: u64, w: &Walk) -> Option<String> {
     .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
 }
 
-/// Returns the first disagreement of `db` at the version `log` leaves with the reference
-/// holding `case`.
-fn checked(sim: &mut Sim, seed: u64, log: &[String], case: &Case, at: &str) -> Option<String> {
-    process(sim, |rt| {
-        let db = open(rt, log);
-        let found = walk_check(seed, &db, case, at);
-        close(db);
-        found
-    })
-}
-
-/// Returns the first law of its operators that migration `k` of walk `w` breaks, from the
-/// database the walk holds before it: its revert, which restores the database before it or is
-/// refused, then the revert of that revert, which applies the migration again.
-fn step_laws(seed: u64, w: &Walk, k: usize) -> Option<String> {
-    let log = w.log();
-    let step = &w.steps[k];
-    let mut sim = Sim::new(seed, Config::default());
-    process(&mut sim, |rt| {
-        let db = open(rt, &log[..1]);
-        write(&db, &w.start.load);
-        close(db);
-    });
-    for (j, before) in w.steps[..k].iter().enumerate() {
-        process(&mut sim, |rt| {
-            let db = open(rt, &log[..j + 2]);
-            write(&db, &before.writes);
-            close(db);
-        });
-    }
-    let mut at = log[..k + 2].to_vec();
-    at.push(step.inverse.revert().to_owned());
-    let reverted = match &step.inverse {
-        Inverse::Refused { .. } => {
-            return process(&mut sim, |rt| match try_open(rt, &at) {
-                Err(OpenError::MigrationRefused { version, .. }) if version == at.len() as u64 => {
-                    None
-                }
-                Err(e) => Some(format!("its revert fails, not refused: {e:?}")),
-                Ok(db) => {
-                    close(db);
-                    Some("its revert applies, though it discards data with no inverse".into())
-                }
-            });
-        }
-        Inverse::Restores { reverted, .. } => reverted,
-    };
-    let found = checked(&mut sim, seed, &at, reverted, "its revert");
-    if found.is_some() {
-        return found;
-    }
-    at.push(format!("module app\nrevert {:04}\n", at.len()));
-    checked(
-        &mut sim,
-        seed,
-        &at,
-        &step.migrated,
-        "the revert of its revert",
-    )
-}
-
 /// A bundle of the pinned-query law, pinned at the version before a migration.
 struct Pinned {
     name: String,
@@ -1660,7 +1599,7 @@ fn pinned_law(seed: u64, w: &Walk, k: usize) -> Option<String> {
         .filter(|l| l.query.is_some() && expected.iter().any(|(n, _)| *n == l.name))
         .count();
     translated(&step.operators, compared);
-    let Inverse::Restores { revert, .. } = &step.inverse else {
+    let Some(revert) = &step.revert else {
         return None;
     };
     let mut at = log[..k + 2].to_vec();
@@ -1752,14 +1691,12 @@ fn rewritten(db: &Database<SimRuntime>, rewrites: &[&Pinned], names: &[String]) 
     })
 }
 
-/// Returns the first law of a schema operator that walk `w` breaks, by migration.
+/// Returns the first migration of walk `w` that breaks the pinned-query law.
 fn laws(seed: u64, w: &Walk) -> Option<String> {
     w.steps.iter().enumerate().find_map(|(k, step)| {
-        panic::catch_unwind(AssertUnwindSafe(|| {
-            step_laws(seed, w, k).or_else(|| pinned_law(seed, w, k))
-        }))
-        .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
-        .map(|m| format!("migration {} of {:?}: {m}", k + 2, step.operators))
+        panic::catch_unwind(AssertUnwindSafe(|| pinned_law(seed, w, k)))
+            .unwrap_or_else(|p| Some(format!("panics: {}", panic_message(&*p))))
+            .map(|m| format!("migration {} of {:?}: {m}", k + 2, step.operators))
     })
 }
 

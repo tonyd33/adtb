@@ -1211,14 +1211,19 @@ later migration renamed apart, or while a dependant of `n` is applied.
 A later migration depends on `n` when one of its operators names an
 object id that `n` created: reverting `0011` at version 19 of §4.3 is
 refused, since `0012` and `0019` enable and deprecate the `Apple` it
-added.
+added. A migration is applied when the log holds it and no later
+revert undid it, or a revert of that revert applied it again. After
+`0001` `add constructor T.C`, `0002` `enable ts.C` and `0003` `revert
+0002`, `revert 0001` applies: `0002` is undone. A chain of revert of
+revert counts each step, so after `0004` `revert 0003` as well,
+`revert 0001` is refused naming `0002`.
 
 A revert whose inverse holds an operator that does not apply, to the
 schema or to the rows before it, is refused naming that operator as
 the inverse spells it and its own refusal; nothing of the revert
 applies.
 
-Rulings: evolution/smo, evolution/revert, evolution/merge-tag/discriminator, evolution/hoist/default, spec/evolution/enable-inverse/prior-state, spec/evolution/revert-identity/by-id, spec/evolution/product-position/first-source, spec/evolution/revert-fill/per-field, spec/evolution/field-action/field-type-and-alter
+Rulings: evolution/smo, evolution/revert, evolution/merge-tag/discriminator, evolution/hoist/default, spec/evolution/enable-inverse/prior-state, spec/evolution/revert-identity/by-id, spec/evolution/revert-gate/undone-releases, spec/evolution/product-position/first-source, spec/evolution/revert-fill/per-field, spec/evolution/field-action/field-type-and-alter
 
 ## 6. Constraints and grants under evolution
 

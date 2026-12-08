@@ -1,0 +1,27 @@
+# A revert of a dropped field and of a field moved down gives every row back, each field the
+# migration removed from a row holding the value its fill gives that row.
+schema
+  module auth
+  type T { id: Key ts, n: Text } = A { x: Text, q: I64 } | B { y: Text }
+  relation ts : T key id generate sequence
+
+run
+  insert ts.A { n: "na", x: "a", q: 7 }
+  insert ts.B { n: "nb", y: "b" }
+
+migrate
+  module auth
+  drop field T.A.q
+  move field T.n to T.(A)
+
+migrate
+  module auth
+  revert 0002
+    fill T.A.q = 0
+    fill T.A.n = match | B b -> "filled"
+
+query rowsort
+  from t in ts select t
+----
+A { id: ts.key(1), n: "na", x: "a", q: 0 }
+B { id: ts.key(2), n: "filled", y: "b" }

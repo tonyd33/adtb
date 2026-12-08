@@ -8,7 +8,7 @@ use adtb_lang::evolve::{Failed as Judged, Source};
 use adtb_testkit::schemas::{self, Kind, Migration, Op, Reach};
 use adtb_testkit::{corpus, profile};
 
-use super::super::migrations::{decls, diff, reasons, schema_shape};
+use super::super::migrations::{diff, reasons, schema_shape};
 use super::super::seeds_of;
 
 /// How many seeds a shape and kind may draw for each time its floor asks it.
@@ -72,7 +72,7 @@ fn replayed(source: &Source, text: &str) -> Result<(), String> {
 /// Returns the source migration `text` leaves over `source`, recorded as the engine records new
 /// text, or the messages it is refused for. Fail when it applies but its names do not resolve,
 /// as it records it or as its log entry gives them.
-fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
+pub(super) fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, String> {
     let file = super::parsed(text)?;
     match source.record(&file, text, true) {
         Ok((next, _, r)) => {
@@ -89,8 +89,7 @@ fn applied(source: &Source, text: &str) -> Result<Result<Source, Vec<String>>, S
 /// Returns whether migration `m`, drawn over `source`, was named, or why it, or a migration
 /// following it in its shape, is not judged as predicted.
 fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
-    let mut held = vec![source.clone()];
-    match (m.broken(), applied(source, &m.text())?) {
+    let mut now = match (m.broken(), applied(source, &m.text())?) {
         (Some(b), Err(why)) => {
             let why: Vec<&str> = why.iter().map(String::as_str).collect();
             let op = &m.ops()[b];
@@ -118,12 +117,11 @@ fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
             if want != got {
                 return Err(format!("leaves other declarations:\n{}", diff(&want, &got)));
             }
-            held.push(next);
+            next
         }
-    }
+    };
     for (text, refused) in m.ops().iter().flat_map(Op::then) {
-        let now = held.last().expect("the source the shape was drawn over");
-        match (applied(now, &text)?, refused) {
+        match (applied(&now, &text)?, refused) {
             (Err(why), true) => {
                 let depends = reasons::DEPENDS.map(String::from);
                 if !why.iter().any(|w| reasons::reverted(w, &depends)) {
@@ -131,20 +129,7 @@ fn judged(source: &Source, m: &Migration) -> Result<bool, String> {
                 }
                 return Ok(true);
             }
-            (Ok(next), false) => {
-                if let Some(v) = text.strip_prefix("module app\nrevert ") {
-                    let v: u64 = v.trim().parse().map_err(|e| format!("`{text}`: {e}"))?;
-                    let lines =
-                        |s: &Source| decls(s).into_iter().map(|(m, t)| format!("[{m}] {t}"));
-                    let was = held.iter().find(|s| s.version() == v - 1);
-                    let was: Vec<String> = was.into_iter().flat_map(lines).collect();
-                    let now: Vec<String> = lines(&next).collect();
-                    if was != now {
-                        return Err(format!("`{text}` does not restore:\n{}", diff(&was, &now)));
-                    }
-                }
-                held.push(next);
-            }
+            (Ok(next), false) => now = next,
             (Err(why), false) => return Err(format!("`{text}` is refused: {why:?}")),
             (Ok(_), true) => return Err(format!("`{text}` commits")),
         }

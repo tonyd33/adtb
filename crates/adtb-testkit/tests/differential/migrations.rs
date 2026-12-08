@@ -14,7 +14,6 @@ use adtb::testing::{Holder, Object};
 use adtb::{Database, Error, OpenError, RejectReason};
 use adtb_lang::ast::{BinOp, Expr, ExprKind, FnBody, Lit, UnOp};
 use adtb_lang::evolve::Source;
-use adtb_lang::ids::Space;
 use adtb_lang::parse::{Options, parse_migration};
 use adtb_lang::sampled;
 use adtb_lang::schema::{DefaultValue, ObjectKey, OnDelete, Schema, Stage, TypeDefKind};
@@ -738,7 +737,7 @@ fn sorted_scopes(line: &str) -> String {
 /// Returns the declarations of `s` by module, white space collapsed, `on delete restrict` left
 /// implicit, constructor sets and named sets' members in name order, the lines of a declaration
 /// other than a type's sorted.
-pub(super) fn decls(s: &Source) -> BTreeSet<(String, String)> {
+fn decls(s: &Source) -> BTreeSet<(String, String)> {
     s.decls()
         .iter()
         .map(|d| {
@@ -766,38 +765,61 @@ pub(super) fn decls(s: &Source) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Returns what of `was` the source `now`, after a migration and its revert, does not restore:
-/// its declarations, modules and grants, and the id of each object the migration, which left
+/// Returns the declarations of `s`, its modules, the shape of its schema with each write state,
+/// and its grants, a line each, every object by its name and the fields or pairs a grant lists
+/// sorted.
+fn lines(s: &Source) -> Vec<String> {
+    let schema = s.schema().expect("the source builds");
+    let mut out: Vec<String> = decls(s).iter().map(|d| format!("{d:?}")).collect();
+    out.push(format!("{:?}", (&s.modules, &s.installed)));
+    out.extend(schema_shape(&schema));
+    for t in &schema.types {
+        for (c, ctor) in (0..).zip(t.ctors()) {
+            out.push(format!(
+                "{:?}",
+                (&t.name, &ctor.name, schema.value_stage(t.id(), c))
+            ));
+        }
+    }
+    out.extend(s.grants.iter().map(|g| {
+        let on = g.privilege.target_text(&schema).map(|t| {
+            let (head, list) = t.rsplit_once(" (").unwrap_or((&t, ""));
+            let mut items: Vec<&str> = list.trim_end_matches(')').split(", ").collect();
+            items.sort_unstable();
+            format!("{head} {items:?}")
+        });
+        format!(
+            "{:?}",
+            (
+                &g.role,
+                g.privilege.privilege(),
+                on,
+                g.grant_option,
+                g.dormant
+            )
+        )
+    }));
+    out.sort();
+    out
+}
+
+/// Returns how `now`, the source after a revert, differs from `was`, the source before the
+/// migration it reverts: in [`lines`], and in the id of each object the migration, which left
 /// `mid`, kept.
-fn unrestored(was: &Source, mid: &Source, now: &Source) -> Vec<String> {
+pub(super) fn unrestored(was: &Source, mid: &Source, now: &Source) -> Vec<String> {
     let mut out = Vec::new();
-    let (dw, dn) = (decls(was), decls(now));
-    for (m, t) in dw.difference(&dn) {
-        out.push(format!("-[{m}] {t}"));
+    let (lw, ln) = (lines(was), lines(now));
+    if lw != ln {
+        out.push(diff(&lw, &ln));
     }
-    for (m, t) in dn.difference(&dw) {
-        out.push(format!("+[{m}] {t}"));
-    }
-    if (&was.modules, &was.installed) != (&now.modules, &now.installed) {
-        out.push(format!("modules {:?} -> {:?}", was.modules, now.modules));
-    }
-    let held: BTreeSet<(Space, u64)> = mid
-        .ids()
-        .iter()
-        .map(|(k, id)| (k.kind().space(), *id))
-        .collect();
-    let kept = |k: &ObjectKey, id: u64| held.contains(&(k.kind().space(), id));
     for (k, id) in was.ids() {
+        let kept = |(m, i): (&ObjectKey, &u64)| i == id && m.kind().space() == k.kind().space();
         if let Some(n) = now.ids().get(k)
             && n != id
-            && kept(k, *id)
+            && mid.ids().iter().any(kept)
         {
             out.push(format!("id of {k:?}: {id} -> {n}"));
         }
-    }
-    let all_kept = was.ids().iter().all(|(k, id)| kept(k, *id));
-    if all_kept && was.grants != now.grants {
-        out.push(format!("grants {:?} -> {:?}", was.grants, now.grants));
     }
     out
 }
