@@ -74,13 +74,12 @@ pub fn finish_splits<R: Runtime, H>(
     true
 }
 
-/// Lower every head of `store` counting more versions of `heaps` than point at it, and settle
-/// every directory of `store` and `heaps` with an entry promising less than its child holds,
-/// from one complete check of them. An incomplete check mends nothing and adds its first finding
-/// to `mended`.
+/// Lower every head of the large-value store of `heap` counting more versions than point at it,
+/// and settle every directory of the store and `heap` with an entry promising less than its child
+/// holds, from one complete check of them. An incomplete check mends nothing and adds its first
+/// finding to `mended`.
 ///
 /// Preconditions:
-/// - `heaps` are every heap whose versions point into `store`.
 /// - No vacuum runs, and every other change to a version or a count is made by a transaction.
 /// - Every transaction running when the log's next position was `since` has ended.
 /// - `settled` returns once every transaction running when it is called has ended, or returns
@@ -90,13 +89,13 @@ pub fn finish_splits<R: Runtime, H>(
 /// `since`, and never below the versions that point at it.
 pub fn mend_store<R: Runtime>(
     pager: &Pager<R>,
-    store: LargeStore,
-    heaps: &[&Heap],
+    heap: &Heap,
     since: Lsn,
     settled: impl FnOnce() -> bool,
     mended: &mut Mended,
 ) {
-    let report = verify_store(pager, store, heaps);
+    let store = heap.large();
+    let report = verify_store(pager, heap);
     if !report.complete {
         let first = report
             .findings
@@ -140,13 +139,13 @@ pub fn mend_store<R: Runtime>(
     unsettled.sort_unstable();
     unsettled.dedup();
     for owner in unsettled {
-        let settled = match heaps.iter().find(|h| h.id().0 == owner) {
-            Some(h) => h.settle_directory(pager),
-            None if store.id() == owner => store.settle_directory(pager),
-            None => {
-                mended.stop(format!("no heap or store of the check has id {owner}"));
-                continue;
-            }
+        let settled = if heap.id().0 == owner {
+            heap.settle_directory(pager)
+        } else if store.id() == owner {
+            store.settle_directory(pager)
+        } else {
+            mended.stop(format!("no heap or store of the check has id {owner}"));
+            continue;
         };
         match settled {
             Ok(()) => mended.directories += 1,

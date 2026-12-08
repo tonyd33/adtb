@@ -25,16 +25,17 @@ const FLIPPED: usize = 300;
 /// A page named by the structure that holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Page {
-    /// The first data page of the heap of a constructor.
-    Heap { relation: String, ctor: String },
+    /// The first data page of the heap of a constructor, by relation and constructor name, as
+    /// each variant of two names.
+    Heap(String, String),
     /// The root of the directory of the heap of a constructor.
-    Directory { relation: String, ctor: String },
+    Directory(String, String),
     /// The first page of the store of the large values of the heap of a constructor.
-    Large { relation: String, ctor: String },
+    Large(String, String),
     /// The first data page of the history heap of a constructor.
-    History { relation: String, ctor: String },
+    History(String, String),
     /// The first page of the store of the large values of the history heap of a constructor.
-    HistoryLarge { relation: String, ctor: String },
+    HistoryLarge(String, String),
     /// The root of the history key index of a relation.
     HistoryIndex { relation: String },
     /// The root of an index, by its clause as the schema writes it.
@@ -50,30 +51,15 @@ pub(super) enum Page {
 impl Page {
     pub(super) fn parse(text: &str) -> Option<Page> {
         Some(match text.split_once(' ').unwrap_or((text, "")) {
-            ("heap", rest) => {
-                let (relation, ctor) = heap_words(rest)?;
-                Page::Heap { relation, ctor }
-            }
-            ("directory", rest) => {
-                let (relation, ctor) = heap_words(rest)?;
-                Page::Directory { relation, ctor }
-            }
-            ("large", rest) => {
-                let (relation, ctor) = heap_words(rest)?;
-                Page::Large { relation, ctor }
-            }
+            ("heap", rest) => heap_words(rest, Page::Heap)?,
+            ("directory", rest) => heap_words(rest, Page::Directory)?,
+            ("large", rest) => heap_words(rest, Page::Large)?,
             ("history", rest) => match rest.split_once(' ')? {
                 ("index", relation) if !relation.contains(' ') => Page::HistoryIndex {
                     relation: relation.to_owned(),
                 },
-                ("large", rest) => {
-                    let (relation, ctor) = heap_words(rest)?;
-                    Page::HistoryLarge { relation, ctor }
-                }
-                _ => {
-                    let (relation, ctor) = heap_words(rest)?;
-                    Page::History { relation, ctor }
-                }
+                ("large", rest) => heap_words(rest, Page::HistoryLarge)?,
+                _ => heap_words(rest, Page::History)?,
             },
             ("index", rest) => {
                 let (relation, clause) = rest.split_once(' ')?;
@@ -96,19 +82,19 @@ impl Page {
 
     fn found(&self, t: Testing<'_, SimRuntime>) -> Result<Pid, String> {
         let (object, root) = match self {
-            Page::Heap { relation, ctor } => {
+            Page::Heap(relation, ctor) => {
                 (t.heap(relation, ctor).ok_or("no such constructor")?, false)
             }
-            Page::Directory { relation, ctor } => {
+            Page::Directory(relation, ctor) => {
                 (t.heap(relation, ctor).ok_or("no such constructor")?, true)
             }
-            Page::Large { relation, ctor } => {
+            Page::Large(relation, ctor) => {
                 (t.large(relation, ctor).ok_or("no such constructor")?, false)
             }
-            Page::History { relation, ctor } => {
+            Page::History(relation, ctor) => {
                 (t.history(relation, ctor).ok_or("no history heap")?, false)
             }
-            Page::HistoryLarge { relation, ctor } => (
+            Page::HistoryLarge(relation, ctor) => (
                 t.history_large(relation, ctor).ok_or("no history heap")?,
                 false,
             ),
@@ -137,20 +123,20 @@ impl Page {
     }
 }
 
-/// Returns the relation and constructor `rest` names, two words.
-fn heap_words(rest: &str) -> Option<(String, String)> {
+/// Returns `named` of the relation and constructor `rest` names, two words.
+fn heap_words<T>(rest: &str, named: impl FnOnce(String, String) -> T) -> Option<T> {
     let (relation, ctor) = rest.split_once(' ')?;
-    (!ctor.contains(' ')).then(|| (relation.to_owned(), ctor.to_owned()))
+    (!ctor.contains(' ')).then(|| named(relation.to_owned(), ctor.to_owned()))
 }
 
 impl fmt::Display for Page {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Page::Heap { relation, ctor } => write!(f, "heap {relation} {ctor}"),
-            Page::Directory { relation, ctor } => write!(f, "directory {relation} {ctor}"),
-            Page::Large { relation, ctor } => write!(f, "large {relation} {ctor}"),
-            Page::History { relation, ctor } => write!(f, "history {relation} {ctor}"),
-            Page::HistoryLarge { relation, ctor } => write!(f, "history large {relation} {ctor}"),
+            Page::Heap(relation, ctor) => write!(f, "heap {relation} {ctor}"),
+            Page::Directory(relation, ctor) => write!(f, "directory {relation} {ctor}"),
+            Page::Large(relation, ctor) => write!(f, "large {relation} {ctor}"),
+            Page::History(relation, ctor) => write!(f, "history {relation} {ctor}"),
+            Page::HistoryLarge(relation, ctor) => write!(f, "history large {relation} {ctor}"),
             Page::HistoryIndex { relation } => write!(f, "history index {relation}"),
             Page::Index { relation, clause } => write!(f, "index {relation} {clause}"),
             Page::Catalog => f.write_str("catalog"),
@@ -188,7 +174,7 @@ pub(super) enum Edit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Marked {
     Database,
-    Heap { relation: String, ctor: String },
+    Heap(String, String),
     Index { relation: String, clause: String },
 }
 
@@ -215,6 +201,9 @@ pub(super) enum Probed {
         ctor: String,
         pages: bool,
     },
+    /// The number of chunks the large-value store of the heap of a constructor holds, by relation
+    /// and constructor name.
+    Large(String, String),
     /// The device's files whose path begins with the text.
     Files(String),
     /// The structures the catalog names for the relations of the engine's modules when true, else
@@ -259,23 +248,18 @@ pub(super) fn mark(rest: &str) -> Option<Head> {
 pub(super) fn restamp(rest: &str) -> Option<Head> {
     let (version, hex) = rest.strip_prefix("migration ")?.split_once(' ')?;
     let version = version.parse().ok()?;
-    if hex == "none" {
-        return Some(Head::Restamp {
-            version,
-            hash: None,
-        });
-    }
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut hash = [0; 32];
-    for (b, pair) in hash.iter_mut().zip(hex.as_bytes().chunks(2)) {
-        *b = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(Head::Restamp {
-        version,
-        hash: Some(hash),
-    })
+    let hash = match hex {
+        "none" => None,
+        _ if hex.len() == 64 => {
+            let mut hash = [0; 32];
+            for (b, pair) in hash.iter_mut().zip(hex.as_bytes().chunks(2)) {
+                *b = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+            }
+            Some(hash)
+        }
+        _ => return None,
+    };
+    Some(Head::Plant(Plant::Restamp { version, hash }))
 }
 
 pub(super) fn fault(fault: Fault, rest: &str) -> Option<Head> {
@@ -307,13 +291,13 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
                     Some(rest) => (rest, true),
                     None => (rest, false),
                 };
-                let (relation, ctor) = heap_words(rest)?;
-                Probed::Heap {
+                heap_words(rest, |relation, ctor| Probed::Heap {
                     relation,
                     ctor,
                     pages,
-                }
+                })?
             }
+            ("large", rest) => heap_words(rest, Probed::Large)?,
             ("files", prefix) => Probed::Files(prefix.to_owned()),
             ("catalog", "") => Probed::Catalog(false),
             ("catalog", "engine") => Probed::Catalog(true),
@@ -336,7 +320,7 @@ pub(super) fn probe(rest: &str) -> Option<Head> {
 fn marked(rest: &str) -> Option<Marked> {
     Some(match Page::parse(rest) {
         _ if rest == "database" => Marked::Database,
-        Some(Page::Heap { relation, ctor }) => Marked::Heap { relation, ctor },
+        Some(Page::Heap(relation, ctor)) => Marked::Heap(relation, ctor),
         Some(Page::Index { relation, clause }) => Marked::Index { relation, clause },
         _ => return None,
     })
@@ -491,17 +475,10 @@ impl State {
                     .map(drop)
                     .map_err(|e| failed("the mark is not set", &e))
             }
-            Head::Restamp { version, hash } => t
-                .plant(Plant::Restamp {
-                    version: *version,
-                    hash: *hash,
-                })
+            Head::Plant(plant) => t
+                .plant(plant.clone())
                 .map(drop)
-                .map_err(|e| failed("the row is not restamped", &e)),
-            Head::Unseed(name) => t
-                .plant(Plant::Unseed(name.clone()))
-                .map(drop)
-                .map_err(|e| failed("the setting's row is not deleted", &e)),
+                .map_err(|e| failed("the plant is not set", &e)),
             Head::Fault { fault, page } => {
                 let pid = page.pid(t).map_err(|e| Differs::at(step, e))?;
                 self.opened.names.name_page(pid, page.to_string());
@@ -676,6 +653,7 @@ impl State {
                 ctor,
                 pages,
             } => pages::laid(t, relation, ctor, *pages),
+            Probed::Large(relation, ctor) => vec![t.chunks(relation, ctor)],
             Probed::Names(n) => logged_names(&t.source(), *n),
         })
     }
@@ -844,7 +822,7 @@ fn probe_rows(step: &Step, got: Vec<String>) -> Result<(), Differs> {
 fn mark_of(t: Testing<'_, SimRuntime>, marked: &Marked) -> Result<Quarantine, String> {
     let object = match marked {
         Marked::Database => return Ok(Quarantine::Database),
-        Marked::Heap { relation, ctor } => t.heap(relation, ctor),
+        Marked::Heap(relation, ctor) => t.heap(relation, ctor),
         Marked::Index { relation, clause } => t.index(relation, clause),
     };
     let object = object.ok_or("no such object")?;

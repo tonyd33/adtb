@@ -1,6 +1,6 @@
 //! A directory page, or a page a directory names, that is not of its kind or its space's owner is
 //! damage. Every call meeting it answers `Quarantined` in bounded time and marks the holder, a
-//! read that meets no such page answers exactly, other relations of a heap's damage read exactly,
+//! read that meets no such page answers exactly, other relations read exactly,
 //! and the file reopens.
 
 use adtb::testing::{PageKind, Pid, Plant, Quarantine, page, page::FIRST_EDITABLE};
@@ -24,6 +24,9 @@ add type Other = { id: Key others, name: Text }
 add relation others : Other key id generate sequence
 ";
 const OTHERS: &str = "from o in others select o.name";
+/// The name a refusal gives the holder of every target: users' constructor relation, whose heap
+/// owns its large-value store.
+const HOLDER: &str = "app::users.User";
 const KIND: usize = 14;
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -99,24 +102,6 @@ impl Target {
                 (t.root(large).unwrap(), t.root(others).unwrap())
             }
             Target::UsersPage => (first(users), first(others)),
-        }
-    }
-
-    /// Returns the name a refusal gives the holder of the target.
-    fn holder(self) -> &'static str {
-        match self {
-            Target::UsersHeap | Target::UsersPage => "app::users.User",
-            Target::LargeStore => "the database",
-        }
-    }
-
-    /// Assert the others relation answers as the holder's mark leaves it.
-    fn assert_others(self, db: &Database<SimRuntime>, what: &str) {
-        match self {
-            Target::UsersHeap | Target::UsersPage => {
-                assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{what}");
-            }
-            Target::LargeStore => assert_eq!(self.holder(), quarantined(text(db, OTHERS), what)),
         }
     }
 }
@@ -210,7 +195,8 @@ fn a_large_insert_after_its_directory_page_is_freed_refuses_in_bounded_time() {
         let root = Target::LargeStore.pages(db).0;
         db.testing().plant(Plant::Free(root)).unwrap();
         let got = text(db, &Op::LargeInsert.text());
-        assert_eq!("the database", quarantined(got, &what));
+        assert_eq!(HOLDER, quarantined(got, &what));
+        assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{what}");
     });
 }
 
@@ -236,8 +222,8 @@ fn every_call_over_a_foreign_page_in_a_directory_answers_in_bounded_time() {
                             assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{w}");
                         }
                         None => {
-                            assert_eq!(target.holder(), quarantined(got, &w));
-                            target.assert_others(db, &w);
+                            assert_eq!(HOLDER, quarantined(got, &w));
+                            assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{w}");
                         }
                     }
                 });
@@ -251,8 +237,8 @@ fn every_call_over_a_foreign_page_in_a_directory_answers_in_bounded_time() {
                 }
                 run_on(&after, move |db| {
                     let got = text(db, &Op::Scan.text());
-                    assert_eq!(target.holder(), quarantined(got, &what));
-                    target.assert_others(db, &what);
+                    assert_eq!(HOLDER, quarantined(got, &what));
+                    assert_eq!(vec![r#""o""#], text(db, OTHERS).unwrap(), "{what}");
                 });
                 reopened += 1;
             }

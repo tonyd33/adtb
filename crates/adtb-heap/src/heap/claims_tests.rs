@@ -24,9 +24,8 @@ fn rejected_changes(cross_page: bool) {
     assert_eq!(
         sim.run(|rt| {
             let pager = Pager::create(rt, &options()).unwrap();
-            let large = LargeStore::create(&pager, 40).unwrap();
-            let heap = Heap::create(&pager, 41, fields(), large).unwrap();
-            let other = Heap::create(&pager, 42, fields(), large).unwrap();
+            let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
+            let other = Heap::create(&pager, 42, 43, fields()).unwrap();
             let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
             if cross_page {
                 while heap.pages(&pager).unwrap().len() == 1 {
@@ -64,7 +63,7 @@ fn rejected_changes(cross_page: bool) {
             saved = Some((
                 heap.root(),
                 other.root(),
-                large.root(),
+                (heap.large().root(), other.large().root()),
                 old,
                 next.tid,
                 unchanged,
@@ -78,8 +77,9 @@ fn rejected_changes(cross_page: bool) {
     assert_eq!(
         sim.run(|rt| {
             let (pager, _) = Pager::open(rt, &options()).unwrap();
-            let large = LargeStore::open(40, large_root);
+            let large = LargeStore::open(40, large_root.0);
             let heap = Heap::open(&pager, 41, root, fields(), large).unwrap();
+            let large = LargeStore::open(43, large_root.1);
             let other = Heap::open(&pager, 42, other_root, fields(), large).unwrap();
             assert_eq!(heap.headers(&pager).unwrap(), unchanged);
             assert_eq!(
@@ -129,9 +129,8 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
     let mut out = None;
     in_sim(|rt| {
         let pager = Pager::create(rt, &options()).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
-        let heap = Heap::create(&pager, 41, fields(), large).unwrap();
-        let other = Heap::create(&pager, 42, fields(), large).unwrap();
+        let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
+        let other = Heap::create(&pager, 42, 43, fields()).unwrap();
         let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
         let theirs = other.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
         assert_eq!(
@@ -196,9 +195,8 @@ fn a_checked_update_or_retag_of_a_version_whose_page_another_heap_now_owns_is_ch
 fn headers_and_out_of_line_values_skip_a_page_another_heap_owns_that_the_directory_names() {
     in_sim(|rt| {
         let pager = Pager::create(rt, &options()).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
-        let heap = Heap::create(&pager, 41, fields(), large).unwrap();
-        let other = Heap::create(&pager, 42, fields(), large).unwrap();
+        let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
+        let other = Heap::create(&pager, 42, 43, fields()).unwrap();
         let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
         let theirs = other.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
         let pid = Pid(old.page());
@@ -228,8 +226,7 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
         for (what, read) in reads {
             in_sim(|rt| {
                 let pager = Pager::create(rt, &options()).unwrap();
-                let large = LargeStore::create(&pager, 40).unwrap();
-                let heap = Heap::create(&pager, 41, fields(), large).unwrap();
+                let heap = Heap::create(&pager, 41, 40, fields()).unwrap();
                 let old = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
                 let pid = Pid(old.page());
                 pager
@@ -258,8 +255,8 @@ fn a_page_whose_format_byte_names_no_format_of_the_heap_is_refused_as_damage() {
 fn a_store_page_found_refused_leaves_a_page_no_longer_of_the_store_alone() {
     in_sim(|rt| {
         let pager = Pager::create(rt, &options()).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
-        let other = Heap::create(&pager, 42, fields(), large).unwrap();
+        let other = Heap::create(&pager, 42, 40, fields()).unwrap();
+        let large = other.large();
         large
             .write(&pager, (Xid(1), HeapNo(42)), &[1; 100])
             .unwrap();

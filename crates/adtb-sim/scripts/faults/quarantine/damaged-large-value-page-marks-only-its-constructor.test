@@ -1,0 +1,50 @@
+# A damaged page of the store of large values of one constructor's heap marks that constructor
+# relation alone: a call reading it fails whole, a write to its sum is refused, every other
+# constructor stays readable, large values of its own included, and every other relation stays
+# readable and writable, across a restart too.
+use long
+use quarantine
+
+run
+  insert identities.Apple { id: identities.key(900), user: users.key(1), sub: long::x20000() ++ long::x20000() }
+  insert identities.EmailPass { id: identities.key(901), user: users.key(1), email: long::x20000() ++ long::x20000() }
+  insert users { id: users.key(7), name: long::x20000() ++ long::x20000() }
+
+damage large app::identities Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i
+
+probe marks
+----
+app::identities.Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  insert identities.Google { id: identities.key(902), user: users.key(2), gid: "g" }
+
+query rowsort
+  from i in identities.EmailPass where i.id == identities.key(901) select bytes_len(i.email)
+----
+40000
+
+run
+  insert users { id: users.key(8), name: long::x20000() ++ long::x20000() }
+
+query rowsort
+  from u in users where u.id == users.key(8) select bytes_len(u.name)
+----
+40000
+
+reopen
+
+probe marks
+----
+app::identities.Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities.Apple select i.id
+
+query rowsort
+  from u in users where u.id == users.key(7) select bytes_len(u.name)
+----
+40000

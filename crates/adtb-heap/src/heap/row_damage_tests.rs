@@ -534,8 +534,7 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).unwrap();
         let txns = Transactions::create(rt, &pager).unwrap();
-        let large = LargeStore::create(&pager, 9).unwrap();
-        let heap = Heap::create(&pager, 10, case.row.clone(), large).unwrap();
+        let heap = Heap::create(&pager, 10, 9, case.row.clone()).unwrap();
         let begun = txns.begin(&pager).unwrap();
         let beside = heap.insert(&pager, begun.xid(), &case.value).unwrap();
         let tid = heap.insert(&pager, begun.xid(), &case.value).unwrap();
@@ -723,8 +722,7 @@ fn a_chain_walk_whose_refusal_finds_the_page_mended_reads_the_chain_again_whole(
     let mut sim = Sim::new(1, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FRAMES)).unwrap();
-        let large = LargeStore::create(&pager, 9).unwrap();
-        let heap = Heap::create(&pager, 10, vec![split()], large).unwrap();
+        let heap = Heap::create(&pager, 10, 9, vec![split()]).unwrap();
         let first = heap
             .insert(
                 &pager,

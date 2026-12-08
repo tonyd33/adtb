@@ -53,11 +53,11 @@ const EXPIRED: u32 = 15;
 const SHAPES: [(u32, &[Scalar]); 16] = {
     use Scalar::{Bytes, I64, Text};
     [
-        (HEAP_ROOT, &[I64, I64, I64, I64]),
+        (HEAP_ROOT, &[I64, I64, I64, I64, I64, I64]),
         (INDEX_ROOT, &[I64, I64]),
         (ORDER_KEY, &[I64, Bytes]),
         (MIGRATION, &[I64, Text]),
-        (HISTORY_HEAP, &[I64, I64, I64, I64]),
+        (HISTORY_HEAP, &[I64, I64, I64, I64, I64, I64]),
         (HISTORY_INDEX, &[I64, I64, I64]),
         (HELD_CONSTRAINT, &[I64, Text, Text, Text, I64]),
         (HELD_CHECK, &[I64, Text, Text, Text, I64]),
@@ -101,6 +101,8 @@ pub(super) enum RootsRow {
         ctor: CatCtorId,
         heap: u32,
         at: Pid,
+        /// The heap's large-value store, by heap id and root.
+        large: (u32, Pid),
     },
     IndexRoot {
         index: CatIndexId,
@@ -119,6 +121,8 @@ pub(super) enum RootsRow {
         ctor: CatCtorId,
         heap: u32,
         at: Pid,
+        /// The heap's large-value store, by heap id and root.
+        large: (u32, Pid),
     },
     HistoryIndex {
         rel: CatRelId,
@@ -169,6 +173,19 @@ fn pid(v: &Value) -> Result<Pid, Rot> {
     Ok(Pid(id(v)?))
 }
 
+/// Returns the fields of a row naming heap `heap` of constructor `ctor` of relation `rel` and its
+/// large-value store `large`, each by id and root.
+fn heap_fields(rel: CatRelId, ctor: CatCtorId, heap: (u32, Pid), large: (u32, Pid)) -> Vec<Value> {
+    vec![
+        int(rel.raw()),
+        int(ctor.raw()),
+        int(u64::from(heap.0)),
+        int(heap.1.0),
+        int(u64::from(large.0)),
+        int(large.1.0),
+    ]
+}
+
 impl RootsRow {
     /// Returns the row of the roots heap holding this one.
     pub(super) fn encode(&self) -> Vec<Value> {
@@ -206,15 +223,8 @@ impl RootsRow {
                 ctor,
                 heap,
                 at,
-            } => (
-                HEAP_ROOT,
-                vec![
-                    int(rel.raw()),
-                    int(ctor.raw()),
-                    int(u64::from(*heap)),
-                    int(at.0),
-                ],
-            ),
+                large,
+            } => (HEAP_ROOT, heap_fields(*rel, *ctor, (*heap, *at), *large)),
             RootsRow::IndexRoot { index, at } => (INDEX_ROOT, vec![int(index.raw()), int(at.0)]),
             RootsRow::OrderKey { ctor, key } => (
                 ORDER_KEY,
@@ -228,15 +238,8 @@ impl RootsRow {
                 ctor,
                 heap,
                 at,
-            } => (
-                HISTORY_HEAP,
-                vec![
-                    int(rel.raw()),
-                    int(ctor.raw()),
-                    int(u64::from(*heap)),
-                    int(at.0),
-                ],
-            ),
+                large,
+            } => (HISTORY_HEAP, heap_fields(*rel, *ctor, (*heap, *at), *large)),
             RootsRow::HistoryIndex { rel, owner, at } => (
                 HISTORY_INDEX,
                 vec![int(rel.raw()), int(u64::from(*owner)), int(at.0)],
@@ -334,11 +337,12 @@ impl RootsRow {
         };
         let ctor = *ctor;
         Ok(match (ctor, fields.as_slice()) {
-            (HEAP_ROOT, [rel, c, heap, at]) => RootsRow::HeapRoot {
+            (HEAP_ROOT, [rel, c, heap, at, large, large_at]) => RootsRow::HeapRoot {
                 rel: stored(rel)?,
                 ctor: stored(c)?,
                 heap: heap_id(heap)?,
                 at: pid(at)?,
+                large: (heap_id(large)?, pid(large_at)?),
             },
             (INDEX_ROOT, [index, at]) => RootsRow::IndexRoot {
                 index: stored(index)?,
@@ -352,11 +356,12 @@ impl RootsRow {
                 version: id(version)?,
                 text: text.clone(),
             },
-            (HISTORY_HEAP, [rel, c, heap, at]) => RootsRow::HistoryHeap {
+            (HISTORY_HEAP, [rel, c, heap, at, large, large_at]) => RootsRow::HistoryHeap {
                 rel: stored(rel)?,
                 ctor: stored(c)?,
                 heap: heap_id(heap)?,
                 at: pid(at)?,
+                large: (heap_id(large)?, pid(large_at)?),
             },
             (HISTORY_INDEX, [rel, owner, at]) => RootsRow::HistoryIndex {
                 rel: stored(rel)?,

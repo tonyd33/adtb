@@ -1,0 +1,145 @@
+//! Search the scrub's reads of a page it cannot read and crashes during its pass.
+
+use super::*;
+
+/// Fail unless nothing is marked and every read of `objects` is exact.
+fn all_exact<R: Runtime>(db: &Database<R>, objects: &[RotObject]) -> Result<(), String> {
+    if !marks(db).is_empty() {
+        return Err(format!("marks {:?}", marks(db)));
+    }
+    for o in objects {
+        let read = rot_read(db, &o.reads[0].text)?;
+        if read != Ok(o.reads[0].want.clone()) {
+            return Err(format!("{} reads {read:.300?}", o.name));
+        }
+    }
+    Ok(())
+}
+
+/// Fail unless nothing is marked and the only finding, if `unread`, names page `at` unreadable.
+fn unread_filed<R: Runtime>(db: &Database<R>, at: usize, unread: bool) -> Result<(), String> {
+    let rows = rot_read(db, FINDINGS)?.map_err(|what| format!("findings refused {what}"))?;
+    let named = format!("where: \"page {at} is unreadable\"");
+    if !marks(db).is_empty()
+        || rows.len() != usize::from(unread)
+        || !rows.iter().all(|r| r.contains(&named))
+    {
+        return Err(format!("marks {:?}, findings {rows:?}", marks(db)));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_page_the_scrub_cannot_read_is_filed_unreadable_and_marks_nothing() {
+    hook_rot_panics();
+    let (pristine, _, objects) = scrub_fixture();
+    let mut defects = Vec::new();
+    #[rustfmt::skip]
+    let plans: [(&[bool], bool); 4] = [(&[true], false), (&[true, true], false), (&[true, true, true], false), (&[false, true, true], true)];
+    for o in sampled(&objects, 0) {
+        let at = pages_of(&pristine[FILE], &o)[0];
+        for (plan, rotten) in plans {
+            let image = if rotten {
+                rotted_image(&pristine, at, Rot::Flip)
+            } else {
+                pristine.clone()
+            };
+            let (all, label) = (objects.clone(), format!("page {at} {plan:?}"));
+            let unread = plan.len() == 3;
+            let answer = rot_bounded(ROT_CASE_LIMIT, move || {
+                scrubbed(image, at, plan, |db, _| {
+                    unread_filed(db, at, unread)?;
+                    if rotten { Ok(()) } else { all_exact(db, &all) }
+                })
+            });
+            let check: Vec<bool> = answer.as_ref().map_or(Vec::new(), |p| {
+                p.as_ref()
+                    .map_or(Vec::new(), |p| p.touched.iter().map(|t| t.1).collect())
+            });
+            match answer {
+                Ok(Some(pass))
+                    if pass.left == 0
+                        && check.starts_with(plan)
+                        && one_check(&pass.touched, plan.len()) => {}
+                Ok(Some(pass)) => defects.push(format!("{label}: struck {:?}", pass.touched)),
+                Ok(None) => defects.push(format!("{label}: open refused")),
+                Err(defect) => defects.push(format!("{label}: {defect:.600}")),
+            }
+        }
+    }
+    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
+}
+
+/// Returns whether the first `reads` reads of the page, and the read after a failure, ran within one
+/// second, as one check of the page and its rechecks do.
+fn one_check(touched: &[(Instant, bool)], reads: usize) -> bool {
+    let reads = if reads < 3 { reads + 1 } else { reads };
+    let span = touched
+        .get(reads - 1)
+        .map(|t| t.0.as_nanos() - touched[0].0.as_nanos());
+    span.is_some_and(|ns| ns < 1_000_000_000)
+}
+
+#[test]
+fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
+    hook_rot_panics();
+    let (pristine, _, objects) = scrub_fixture();
+    let (mut defects, mut kept, deep) = (Vec::new(), [0; 2], profile::every_case());
+    let mut unmarked_whole = 0;
+    #[rustfmt::skip]
+    let orphan = RotObject {
+        is_heap: true, large: false, owner: ORPHAN_OWNER, mark: Quarantine::Database,
+        name: "the database".to_owned(), reads: Vec::new(),
+    };
+    for (kind, o) in [orphan].into_iter().chain(sampled(&objects, 0)).enumerate() {
+        let rot = ROTS[kind % ROTS.len()];
+        let at = pages_of(&pristine[FILE], &o)[0];
+        let image = rotted_image(&pristine, at, rot);
+        let judge = |db: &_, early: &_| filed_as_read(db, early, at, rot, &o, &objects);
+        let baseline = scrubbed(image.clone(), at, &[], judge);
+        let baseline = baseline.and_then(|p| p.ok_or_else(|| "open refused".to_owned()));
+        if let Ok(p) = &baseline
+            && p.early.is_empty()
+            && o.mark == Quarantine::Database
+        {
+            unmarked_whole += 1;
+        }
+        if o.reads.is_empty() {
+            // The open maps a page no walk reaches to no mark, so no crash keeps the scrub's mark.
+            continue;
+        }
+        let first = match baseline.map(|p| p.touched.first().map(|t| t.0)) {
+            Ok(Some(first)) => first.as_nanos(),
+            Ok(_) => panic!("page {at}: the scrub never read it"),
+            Err(defect) => {
+                defects.push(format!("page {at} {rot:?} no crash: {defect:.600}"));
+                continue;
+            }
+        };
+        let take = if deep { CRASH_AFTER_MS.len() } else { 2 };
+        for (k, ms) in CRASH_AFTER_MS.into_iter().take(take).enumerate() {
+            let crash = Instant::from_nanos(first) + Duration::from_millis(ms);
+            let (o, all) = (o.clone(), objects.clone());
+            let answer = crashed(image.clone(), crash).and_then(|image| {
+                rot_bounded(ROT_CASE_LIMIT, move || {
+                    scrubbed(image, at, &[], |db, early| {
+                        filed_as_read(db, early, at, rot, &o, &all)
+                    })
+                })
+            });
+            match answer {
+                Ok(Some(pass)) => kept[usize::from(pass.early.is_empty())] += 1,
+                Ok(None) => defects.push(format!("page {at} {rot:?} crash {k}: open refused")),
+                Err(defect) => defects.push(format!("page {at} {rot:?} crash {k}: {defect:.600}")),
+            }
+        }
+    }
+    println!("crashes with the mark kept, and before it: {kept:?}");
+    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
+    assert_reached("a crash with the mark kept", kept[0], 1);
+    assert_eq!(
+        0, kept[1],
+        "the next open marks from the record the scrub forced"
+    );
+    assert_reached("a file mark filed with no mark at open", unmarked_whole, 1);
+}

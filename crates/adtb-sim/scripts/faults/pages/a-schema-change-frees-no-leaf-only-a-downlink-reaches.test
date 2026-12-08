@@ -18,19 +18,19 @@ migrate
 probe catalog
 ----
 change Schema
-next heap 19
-app::counts.Count heap 1
+next heap 33
+app::counts.Count heap 2
 app::counts key id over Count
-app::docs.Draft heap 4
-app::docs.Final heap 5
+app::docs.Draft heap 8
+app::docs.Final heap 10
 app::docs key id over Draft | Final
-app::labels.Label heap 16
+app::labels.Label heap 28
 app::labels key id over Label
 app::notes.Note heap 0
 app::notes index (tag) over Note
 app::notes key id over Note
-app::shapes.Circle heap 2
-app::shapes.Square heap 3
+app::shapes.Circle heap 4
+app::shapes.Square heap 6
 app::shapes key name over Circle | Square
 app::Doc order Draft < Final
 app::Shape order Circle < Square

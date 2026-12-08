@@ -115,7 +115,7 @@ const KNOWN: &[Known] = &[
         what: "the backup's copy: refused the database with no Database mark",
         ticket: COPY_OF_FREE,
         seed: 1,
-        at: 663,
+        at: 856,
         then: None,
     },
     Known {
@@ -127,7 +127,7 @@ const KNOWN: &[Known] = &[
         what: "the backup's copy: refused the database with no Database mark",
         ticket: COPY_OF_FREE,
         seed: 1,
-        at: 663,
+        at: 856,
         then: None,
     },
 ];
@@ -156,13 +156,6 @@ const UNREACHED: &[(Fault, Kind, Option<Consumer>, &str)] = &[
         None,
         "truncation frees only a status page wholly below its bound, and one page holds the \
          status of 32 thousand ids while a sequence assigns some thousands",
-    ),
-    (
-        Fault::LostEarlier,
-        Kind::Engine,
-        None,
-        "no sequence without a vacuum beside its writes frees a page of a relation of an engine \
-         module",
     ),
     (
         Fault::LostEarlier,
@@ -1095,22 +1088,22 @@ const PINNED: &[Pinned] = {
     use Held::{Bitmap, CatalogRoot, CommitLog, CommitTimes, Counters, LsnMap, MarksPage, Relation};
     use Phase::{Opening, Running};
     &[
-        (LostCurrent, Kind::Heap, 5, 682, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Index, 5, 662, (Damaged, Relation, Opening)),
-        (LostCurrent, Kind::Engine, 5, 648, (Damaged, CatalogRoot, Opening)),
-        (LostCurrent, Kind::Engine, 5, 657, (Damaged, Counters, Opening)),
-        (LostCurrent, Kind::Engine, 5, 650, (Damaged, CommitTimes, Opening)),
-        (LostCurrent, Kind::CommitLog, 1001, 681, (Damaged, CommitLog, Opening)),
-        (LostCurrent, Kind::CommitLog, 5, 699, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 701, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 701, (Unarmed, LsnMap, Opening)),
-        (LostCurrent, Kind::Bitmap, 5, 688, (Damaged, Bitmap, Opening)),
-        (LostCurrent, Kind::Marks, 5, 696, (Damaged, MarksPage, Opening)),
-        (LostCurrent, Kind::Heap, 1001, 682, (Damaged, Relation, Running)),
-        (Recycled, Kind::Heap, 1001, 666, (Damaged, Relation, Running)),
-        (Flipped, Kind::Heap, 3, 662, (Damaged, Relation, Opening)),
-        (Flipped, Kind::CommitLog, 5, 651, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 701, (Unread, LsnMap, Opening)),
+        (LostCurrent, Kind::Heap, 5, 884, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Index, 5, 855, (Damaged, Relation, Opening)),
+        (LostCurrent, Kind::Engine, 5, 841, (Damaged, CatalogRoot, Opening)),
+        (LostCurrent, Kind::Engine, 5, 849, (Damaged, Counters, Opening)),
+        (LostCurrent, Kind::Engine, 5, 842, (Damaged, CommitTimes, Opening)),
+        (LostCurrent, Kind::CommitLog, 1001, 874, (Damaged, CommitLog, Opening)),
+        (LostCurrent, Kind::CommitLog, 5, 892, (Settled, CommitLog, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 894, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 894, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::Bitmap, 5, 881, (Damaged, Bitmap, Opening)),
+        (LostCurrent, Kind::Marks, 5, 889, (Damaged, MarksPage, Opening)),
+        (LostCurrent, Kind::Heap, 1001, 875, (Damaged, Relation, Running)),
+        (Recycled, Kind::Heap, 1001, 859, (Damaged, Relation, Running)),
+        (Flipped, Kind::Heap, 3, 855, (Damaged, Relation, Opening)),
+        (Flipped, Kind::CommitLog, 5, 843, (Damaged, CommitLog, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 894, (Unread, LsnMap, Opening)),
     ]
 };
 
@@ -1605,14 +1598,14 @@ enum Shows {
 /// page unreadable for good, which opens for verify; a lost write of an engine page past a
 /// recycle beside a damage list page unreadable for good, whose open meets the stale page and
 /// opens; a lost write of a status page whose
-/// settle's rewrite the crash after the tear of an engine page at 716 tears; and a lost write of a
+/// settle's rewrite the crash after the tear of an engine page at 950 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
         2,
-        (652, Kind::Engine),
+        (845, Kind::Engine),
         Point {
-            at: 681,
+            at: 874,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1620,9 +1613,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         2,
-        (648, Kind::Engine),
+        (841, Kind::Engine),
         Point {
-            at: 681,
+            at: 874,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::DamageList,
@@ -1630,9 +1623,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         6,
-        (713, Kind::CommitLog),
+        (946, Kind::CommitLog),
         Point {
-            at: 716,
+            at: 950,
             injection: Injection::Torn,
         },
         Kind::Engine,
@@ -1640,9 +1633,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         3,
-        (759, Kind::CommitLog),
+        (954, Kind::CommitLog),
         Point {
-            at: 760,
+            at: 955,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::LsnMap,

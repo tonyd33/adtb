@@ -11,20 +11,20 @@ use crate::storage::{PageError, Pager, Pid};
 
 use super::admit::{RootsAdmitted, admit_roots};
 use super::roots::{self, RootsRow};
-use super::{Abandoning, Error, Migrating, ROOTS, delete_rows};
+use super::{Abandoning, Error, LARGE, Migrating, ROOTS, delete_rows};
 
 /// The roots heap of a catalog.
 #[derive(Clone)]
 pub(super) struct Roots(Arc<Heap>);
 
 impl Roots {
-    /// Create an empty roots heap in `pager`.
-    pub(super) fn create<R: Runtime>(pager: &Pager<R>, large: LargeStore) -> Result<Roots, Error> {
+    /// Create an empty roots heap in `pager`, its large-value store of heap id `LARGE`.
+    pub(super) fn create<R: Runtime>(pager: &Pager<R>) -> Result<Roots, Error> {
         Ok(Roots(Arc::new(Heap::create(
             pager,
             ROOTS,
+            LARGE,
             roots::row_type(),
-            large,
         )?)))
     }
 
@@ -46,6 +46,15 @@ impl Roots {
     /// Returns the id and root page the catalog root names it by.
     pub(super) fn named(&self) -> (u32, Pid) {
         (self.0.id().0, self.0.root())
+    }
+
+    /// Returns the id and root page the catalog root names its large-value store by.
+    pub(super) fn large(&self) -> (u32, Pid) {
+        (self.store().id(), self.store().root())
+    }
+
+    pub(super) fn store(&self) -> LargeStore {
+        self.0.large()
     }
 
     pub(super) fn id(&self) -> u32 {

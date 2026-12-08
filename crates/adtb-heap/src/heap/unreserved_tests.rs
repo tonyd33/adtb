@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::process;
 
-use super::{Error as HeapError, FieldType, Heap, LargeStore};
+use super::{Error as HeapError, FieldType, Heap};
 use crate::key::{Scalar, Value};
 use crate::mvcc::{StatusError, Transactions, Xid};
 use crate::storage::{Damage, Options, PageError, Pager, Pid, Shape, Walk};
@@ -31,8 +31,7 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
     process::once(5, |rt| {
         let pager = Pager::create(rt.clone(), &options()).unwrap();
         let txns = Transactions::create(rt, &pager).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
-        let heap = Heap::create(&pager, 41, vec![FieldType::Scalar(Scalar::I64)], large).unwrap();
+        let heap = Heap::create(&pager, 41, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
         let begun = txns.begin(&pager).unwrap();
         let x = begun.xid();
         let dead = heap.insert(&pager, x, &[Value::I64(0)]).unwrap();
@@ -63,8 +62,7 @@ fn an_update_pruning_a_full_page_refuses_it_at_an_unreserved_deleter() {
 fn a_status_lookup_of_a_version_whose_header_changed_before_the_latch_reads_again() {
     process::once(7, |rt| {
         let pager = Pager::create(rt, &options()).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
-        let heap = Heap::create(&pager, 41, vec![FieldType::Scalar(Scalar::I64)], large).unwrap();
+        let heap = Heap::create(&pager, 41, 40, vec![FieldType::Scalar(Scalar::I64)]).unwrap();
         let tid = heap.insert(&pager, Xid(1), &[Value::I64(1)]).unwrap();
         heap.insert(&pager, Xid(1), &[Value::I64(2)]).unwrap();
         let mut versions = Vec::new();
@@ -94,12 +92,12 @@ fn a_sweep_meeting_a_chunk_of_an_unreserved_writer_refuses_its_page() {
     process::once(6, |rt| {
         let pager = Pager::create(rt.clone(), &options()).unwrap();
         let txns = Transactions::create(rt, &pager).unwrap();
-        let large = LargeStore::create(&pager, 40).unwrap();
         let fields = vec![
             FieldType::Scalar(Scalar::I64),
             FieldType::Scalar(Scalar::Bytes),
         ];
-        let heap = Heap::create(&pager, 41, fields, large).unwrap();
+        let heap = Heap::create(&pager, 41, 40, fields).unwrap();
+        let large = heap.large();
         let row = [Value::I64(1), Value::Bytes(vec![7; 20_000])];
         heap.insert(&pager, PAST, &row).unwrap();
         let head = heap.out_of_line(&pager).unwrap().unwrap()[0].first;

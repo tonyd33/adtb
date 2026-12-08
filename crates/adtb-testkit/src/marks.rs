@@ -9,7 +9,6 @@ pub enum Held {
     Relation,
     /// A heap or index of a relation of an engine module.
     EngineRelation,
-    LargeStore,
     CatalogRoot,
     /// The heap of the catalog's rows, which also holds the kept rows.
     CatalogRows,
@@ -31,10 +30,9 @@ pub enum Held {
 }
 
 impl Held {
-    pub const ALL: [Held; 16] = crate::every![Held;
+    pub const ALL: [Held; 15] = crate::every![Held;
         Held::Relation,
         Held::EngineRelation,
-        Held::LargeStore,
         Held::CatalogRoot,
         Held::CatalogRows,
         Held::Counters,
@@ -110,7 +108,6 @@ pub const ROWS: [Row; 14] = [
         Class::Damaged,
         &[
             Held::EngineRelation,
-            Held::LargeStore,
             Held::CatalogRoot,
             Held::Counters,
             Held::CommitLog,
@@ -154,7 +151,6 @@ pub const ROWS: [Row; 14] = [
         &[
             Held::Relation,
             Held::EngineRelation,
-            Held::LargeStore,
             Held::CatalogRoot,
             Held::CatalogRows,
             Held::Counters,

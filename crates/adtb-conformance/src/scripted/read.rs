@@ -86,7 +86,8 @@ const DIRECTIVES: [(&str, Reader); 47] = [
     ("restamp", fault::restamp),
     ("unseed", |rest| {
         let name = rest.trim();
-        (!name.is_empty() && !name.contains(' ')).then(|| Head::Unseed(name.to_owned()))
+        (!name.is_empty() && !name.contains(' '))
+            .then(|| Head::Plant(adtb::testing::Plant::Unseed(name.to_owned())))
     }),
     ("damage", |rest| fault::fault(Fault::Damage, rest)),
     ("flip", |rest| fault::fault(Fault::Flip, rest)),

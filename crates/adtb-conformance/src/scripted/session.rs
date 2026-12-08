@@ -785,8 +785,7 @@ impl Script {
                 role::sent_step(step, txn::texted(db, txns, step)?)
             }
             Head::Mark(_)
-            | Head::Restamp { .. }
-            | Head::Unseed(_)
+            | Head::Plant(_)
             | Head::Fault { .. }
             | Head::Edit { .. }
             | Head::Crash(_)

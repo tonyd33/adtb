@@ -43,8 +43,8 @@ query
 probe catalog
 ----
 change None
-next heap 6
-app::notes.Note heap 3
+next heap 10
+app::notes.Note heap 5
 app::notes key id over Note
 
 probe holding verify

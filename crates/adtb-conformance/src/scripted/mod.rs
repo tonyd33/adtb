@@ -201,6 +201,8 @@
 //!   `Redirect P.S`, or `Normal FLAGS, xI[ to xD][, next P.S]` with the version's flags joined
 //!   by `|` or `NONE`, its inserter and deleter, and its successor, `elsewhere` off the heap's
 //!   pages. A transaction id `xN` is ranked among the ids the probe names, in id order.
+//! - `probe large RELATION CTOR`: one row, `N chunks`, the chunks the large-value store of the
+//!   heap of CTOR holds on pages that pass their own check.
 //! - `probe catalog [engine]`: the rows are the structures the catalog names for the relations of
 //!   every module the engine does not declare, or with `engine` of those it does, by name:
 //!   `change C`, the change in progress the catalog's root records, `None`, `Schema`,
@@ -381,11 +383,7 @@ enum Head {
     Fatal(String),
     Retry(String),
     Mark(fault::Marked),
-    Restamp {
-        version: u64,
-        hash: Option<[u8; 32]>,
-    },
-    Unseed(String),
+    Plant(adtb::testing::Plant),
     Fault {
         fault: fault::Fault,
         page: fault::Page,

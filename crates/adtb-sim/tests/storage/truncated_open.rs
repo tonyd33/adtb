@@ -458,7 +458,7 @@ fn a_zeroed_large_value_page_refuses_the_select() {
         });
         got.unwrap()
     };
-    assert_refused_rows(&got, "the database", "large");
+    assert_refused_rows(&got, "app::users.User", "large");
 }
 
 #[test]
@@ -740,7 +740,7 @@ fn a_large_value_write_over_a_zeroed_page_of_the_store_is_refused() {
         });
         got.unwrap()
     };
-    assert_refused(&got, "the database", "large insert");
+    assert_refused(&got, "app::users.User", "large insert");
 }
 
 const LOG_PRESENT: &str = "the log directory holds a log that no file here wrote";

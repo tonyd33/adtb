@@ -705,7 +705,7 @@ fn verify_of_indexes_that_are_changing_finds_and_marks_nothing() {
 }
 
 #[test]
-fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_maps_to_the_database()
+fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_maps_to_its_constructor()
  {
     let mut sim = Sim::new(64, Config::default());
     process::run(&mut sim, |rt| {
@@ -742,8 +742,9 @@ fn a_large_value_page_fails_as_storage_unmarked_while_its_store_walk_stops_then_
             assert_eq!(BTreeSet::new(), marks(&db), "attempt {attempt}");
         }
         flip();
-        assert_eq!("the database", failed_on(&db, ROWS));
-        assert_eq!(BTreeSet::from([Quarantine::Database]), marks(&db));
+        assert_eq!("app::identities.Apple", failed_on(&db, ROWS));
+        let apple = mark_named(&db, "app::identities", "Apple");
+        assert_eq!(BTreeSet::from([apple]), marks(&db));
     });
 }
 

@@ -138,9 +138,8 @@ impl Catalog {
                 return Err(e);
             }
         };
-        let gone = self.heaps_gone_in(&c);
         *self = c;
-        self.end_landed(pager, txns, landed, &gone);
+        self.end_landed(pager, txns, landed);
         Ok(dormant)
     }
 
@@ -535,7 +534,6 @@ impl Catalog {
             compiled: b.next.compiled.clone(),
             texts: b.next.texts.clone(),
             root: self.root,
-            large: self.large,
             roots: self.roots.clone(),
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
@@ -570,7 +568,7 @@ impl Catalog {
                 next.heaps.insert((r, c), self.heaps[kept].clone());
                 continue;
             }
-            let heap = m.create_heap(row_type(next.schema(), r, c), self.large)?;
+            let heap = m.create_heap(row_type(next.schema(), r, c))?;
             named.push(heap_root(rid, cid, &heap));
             next.heaps.insert((r, c), heap);
         }

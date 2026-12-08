@@ -51,9 +51,8 @@ fn put_u16(pager: &Pager<OsRuntime>, pid: Pid, at: usize, value: u16) {
 /// Returns a heap whose map has a root at level 1 over two leaves, and its directory's root then
 /// its map's pages.
 fn heap_over_two_leaves(pager: &Pager<OsRuntime>, id: u32) -> (Heap, Vec<Pid>) {
-    let large = LargeStore::create(pager, id + 100).unwrap();
     let row = vec![FieldType::Scalar(Scalar::I64)];
-    let heap = Heap::create_with_fanout(pager, id, row, large, 2).unwrap();
+    let heap = Heap::create_with_fanout(pager, (id, id + 100), row, 2).unwrap();
     let map = Space::open(id, heap.root()).vm(&mut Stage::new(), pager);
     let reach = vm::reach(pager.page_size(), 0);
     Vm::open(map.unwrap().unwrap(), id, heap.root())
@@ -380,10 +379,7 @@ fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     assert!(matches!(heap.held_pages(&pager).as_deref(), Ok([])));
     assert_eq!(Ok(Vec::new()), heap.owned_pages(&pager));
     assert_eq!(Ok(Vec::new()), large.owned_pages(&pager));
-    assert_eq!(
-        Vec::<Finding>::new(),
-        verify_store(&pager, large, &[&heap]).findings
-    );
+    assert_eq!(Vec::<Finding>::new(), verify_store(&pager, &heap).findings);
     let insert = heap.insert(&pager, Xid(1), &[Value::I64(1)]);
     assert_eq!(Err(Error::NoDirectory), insert.map(drop));
     let s = Space::open(9, Pid(0));
@@ -426,7 +422,7 @@ fn a_map_pointer_out_of_shape_stops_a_holder_walk_and_another_heaps_damage_marks
     assert_eq!(Some(BTreeSet::from([heap(8)])), holders);
     assert_eq!(
         vec![shaped(a.root(), Shape::Owner)],
-        verify_store(&pager, a.large(), &[&a]).findings,
+        verify_store(&pager, &a).findings,
         "a map root of another heap"
     );
     pager.close();
@@ -467,7 +463,7 @@ fn a_map_root_naming_itself_in_child_slot_0_stops_each_walk_within_a_bound() {
     let (p, h) = (pager.clone(), heaps[1].0.clone());
     assert_eq!(
         vec![shaped(heaps[1].1, Shape::Frame)],
-        on_thread(&rt, move || verify_store(&p, h.large(), &[&h]).findings)
+        on_thread(&rt, move || verify_store(&p, &h).findings)
     );
     let (p, h) = (pager.clone(), heaps[2].0.clone());
     let visible = on_thread(&rt, move || h.all_visible(&p, Pid(5)));

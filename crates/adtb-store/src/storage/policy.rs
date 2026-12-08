@@ -14,8 +14,6 @@ pub enum Holder {
         object: Quarantine,
         engine_module: bool,
     },
-    /// The large-value store every heap shares.
-    LargeStore,
     /// The heap of the catalog's rows, which also holds the kept rows.
     CatalogRows,
     CatalogRoot,
@@ -147,7 +145,6 @@ pub fn mark(fault: Fault, holder: Holder, phase: Phase) -> Mark {
             engine_module: true,
             ..
         }
-        | Holder::LargeStore
         | Holder::CatalogRoot
         | Holder::CommitLog
         | Holder::Counters

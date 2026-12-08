@@ -11,4 +11,4 @@ scribble large app::notes Note
 probe holding verify
 ----
 Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "heap app::notes Note is out of shape: its format byte names no format" }
-Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "large app::notes Note of the large-value store: names row format 0" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "large app::notes Note of app::notes.Note: names row format 0" }

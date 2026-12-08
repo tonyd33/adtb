@@ -601,8 +601,8 @@ the writing transaction `T`:
 Postconditions:
 
 - A retag is never heap-only.
-- Each out-of-line value the new row shares with the old version keeps
-  its pointer ([§12.5](#125-large-values)).
+- Each out-of-line value of the new row is written to the store of the
+  new heap ([§12.5](#125-large-values)).
 - Snapshots older than `T` find the old version through the old entry;
   newer snapshots find the new one.
 - A uniqueness probe that finds the old entry skips it because its
@@ -990,8 +990,8 @@ and with the commit log:
   and their moved and hot-updated flags.
 - It removes from the heap's directory every page it leaves empty, and
   frees the page.
-- It frees every out-of-line value of the sum's large-value store that
-  no version of the sum points at any more (§12.5), and removes the
+- It frees every out-of-line value of each heap's large-value store that
+  no version of the heap points at any more (§12.5), and removes the
   store's empty pages. It reads only the store pages written or
   released since the sweep that last settled them.
 
@@ -1024,8 +1024,7 @@ counts aborted, so a version found dead stays dead from the scan that collects i
 prune that frees it, whatever snapshots are taken meanwhile. That
 bound is `Transactions::horizon_fixed`.
 
-Precondition: no other vacuum runs of the sum, or of a sum sharing its
-large-value store.
+Precondition: no other vacuum runs of the sum.
 
 Vacuum's progress, triggers and budget are exposed as described in
 [../spec/catalog.md §11.5](../spec/catalog.md#115-vacuum).
@@ -1100,8 +1099,8 @@ from history heaps.
 
 The catalog keeps a history heap for every constructor relation and a
 history key index, keyed and constructed as the relation's key index,
-for every relation, over one large-value store of their own, and the
-record of the window; it names them in its root page and roots heap
+for every relation, each history heap with its own large-value store,
+and the record of the window; it names them in its root page and roots heap
 and lists them in its inventory. A migration that rewrites a relation
 gives it new history structures, so no history of the relation from
 before the migration stays readable. The retention window's length is
@@ -1379,17 +1378,19 @@ Rulings: layout/heap-format/copy, project/nongoals/columnar-store
 
 ### 12.5 Large values
 
-A value too large for a page goes out of line to a large-value store
-belonging to the sum, shared by all its constructor heaps; the row
-holds a fixed-size pointer to it. A retag (§6) moves the row
-between heaps and keeps its pointers, so no out-of-line value is
-copied. Vacuum of the sum frees chunks no live or retained version
-references.
+A value too large for a page goes out of line to the large-value store
+of its heap; the row holds a fixed-size pointer to it. Each heap,
+current or history, has a store of its own, made with it, and only its
+versions point into it, so every page of a store belongs to one heap and
+to the constructor relation of that heap. A retag (§6) writes each
+out-of-line value of the new row to the store of the heap it moves to.
+Vacuum of the sum frees, in each heap's store, the chunks no live or
+retained version of that heap references.
 
 While a version exceeds a quarter of a page, its largest inline
-variable-width field goes out of line. A field of an update's or a
-retag's new row equal to a value the old version points at keeps that
-pointer, whatever its size. A row still longer than the largest
+variable-width field goes out of line. A field of an update's new row
+equal to a value the old version points at keeps that pointer,
+whatever its size. A row still longer than the largest
 version a page holds is refused.
 
 The pointer is 16 bytes: `u64` length, `u64` TID of the first chunk.
@@ -1426,7 +1427,7 @@ head of count 0 on a touched page, or a count too high: the latter
 `verify` reports and the mend pass lowers
 ([verify.md](verify.md#3-the-mend-pass)).
 
-Rulings: layout/large/toast, layout/large/retag/per-sum
+Rulings: layout/large/toast, layout/large/retag/copy
 
 ### 12.6 Vacuum phases
 
@@ -1455,7 +1456,7 @@ watermark, frees the collected slots and every dead heap-only version
 no remaining version or redirect names, and sets the page's bit when
 every version left is visible to every snapshot. A page left empty
 leaves the directory, freed in the same update. After the last round a
-fourth phase sweeps the large-value store (§12.5).
+fourth phase sweeps each heap's large-value store (§12.5).
 
 Progress is a row per heap of a running vacuum (`vacuum::Progress`):
 the phase, the fraction of the heap's pages scanned, and the dead

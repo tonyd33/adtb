@@ -17,7 +17,7 @@ use super::row::{FieldType, Layout, POINTER_LEN, Pointer, Stored, value_limit};
 use super::stage::Stage;
 use super::version::{Flags, HEADER_LEN, Header};
 use super::vm::Vm;
-use super::write::{HeapWrite, Rank, Took, release_each};
+use super::write::{HeapWrite, Rank, Took};
 use super::{Error, Refused, Superseded, Undo, Undoable, WriteTarget};
 use super::{chain, prune};
 
@@ -212,33 +212,37 @@ pub(super) fn tid(pid: Pid, slot: usize) -> Tid {
 }
 
 impl Heap {
-    /// Create an empty heap with id `id` whose rows have fields `row`, out-of-line values in
-    /// `large`.
+    /// Create an empty heap with id `id` whose rows have fields `row`, and the empty store of its
+    /// out-of-line values, with id `store`.
     pub fn create<R: Runtime>(
         pager: &Pager<R>,
         id: u32,
+        store: u32,
         row: Vec<FieldType>,
-        large: LargeStore,
     ) -> Result<Heap, Error> {
-        Heap::create_with_fanout(pager, id, row, large, fanout(pager.page_size()))
+        Heap::create_with_fanout(pager, (id, store), row, fanout(pager.page_size()))
     }
 
-    /// Create an empty heap whose directory pages hold `fanout` entries each.
+    /// Create an empty heap and its store, of ids `ids`, whose directory pages hold `fanout`
+    /// entries each.
     pub fn create_with_fanout<R: Runtime>(
         pager: &Pager<R>,
-        id: u32,
+        (id, store): (u32, u32),
         row: Vec<FieldType>,
-        large: LargeStore,
         fanout: u16,
     ) -> Result<Heap, Error> {
         let layout = Layout::new(row);
         let arrangement = arrangement_of(&layout, pager.page_size())?;
+        let large = LargeStore::create(pager, store)?;
         let vm = Vm::create(pager, id)?;
         let space = Space::create(pager, id, fanout, Some(vm))?;
         Ok(Heap::assemble(pager, id, space, large, layout, arrangement))
     }
 
-    /// Open the heap `id` whose directory root is `root`, whose rows have fields `row`.
+    /// Open the heap `id` whose directory root is `root`, whose rows have fields `row`, and whose
+    /// out-of-line values are in `large`.
+    ///
+    /// Precondition: `large` is the store [`Heap::create`] made for this heap.
     pub fn open<R: Runtime>(
         pager: &Pager<R>,
         id: u32,

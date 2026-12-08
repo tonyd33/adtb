@@ -136,11 +136,11 @@ impl Heap {
     /// retag back.
     ///
     /// The new version has the retagged-in flag; the old one gets `xid` as its deleter, the moved
-    /// flag and `next` naming the new one. Out-of-line values `row` shares with the old version
-    /// keep their pointers.
+    /// flag and `next` naming the new one. Each out-of-line value of `row` is written to `to`'s
+    /// store.
     ///
     /// Panics:
-    /// - `to` is this heap or belongs to another sum.
+    /// - `to` is this heap.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub fn retag_pruning<R: Runtime>(
         &self,
@@ -166,21 +166,13 @@ impl Heap {
         mut judge: Option<&mut Judge<'_>>,
     ) -> Result<Undoable<(Tid, Superseded)>, Error> {
         assert_ne!(self.id, to.id, "a retag moves a row to another heap");
-        assert_eq!(self.large, to.large, "a retag stays within one sum");
         let at = target.tid;
-        let pointers = loop {
-            let raw = self.raw(pager, at)?;
-            let Some(old) = raw else {
-                target.check(self.id(), None)?;
-                panic!("{at:?} holds no version of heap {}", self.id);
-            };
-            target.check(self.id(), Some(Header::read(&old)))?;
-            match self.pointers(&old) {
-                Ok(pointers) => break pointers,
-                Err(_) => self.refuse_row(pager, Pid(at.page()), ())?,
-            }
+        let Some(old) = self.raw(pager, at)? else {
+            target.check(self.id(), None)?;
+            panic!("{at:?} holds no version of heap {}", self.id);
         };
-        let (body, held) = to.body(pager, xid, row, &pointers)?;
+        target.check(self.id(), Some(Header::read(&old)))?;
+        let (body, held) = to.body(pager, xid, row, &[])?;
         let version = version_bytes(Header::new(xid), &body);
         let o = Pid(at.page());
         loop {

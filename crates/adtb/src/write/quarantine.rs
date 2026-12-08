@@ -8,7 +8,7 @@ use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::schema::OnDelete;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
-use crate::catalog::{Name, index_holder};
+use crate::catalog::index_holder;
 use crate::exec::Class;
 use crate::mvcc::Serializer;
 use crate::plan::{Catalog, IndexId};
@@ -94,7 +94,7 @@ impl Error {
 }
 
 /// Returns `objects` named by `name`, each mark that holds only in memory named with why.
-pub(super) fn named(
+pub(crate) fn named(
     objects: &BTreeMap<Quarantine, Option<MarkFailure>>,
     name: impl Fn(Quarantine) -> String,
 ) -> String {
@@ -136,11 +136,7 @@ fn element(ty: &Ty) -> Option<&Ty> {
 impl<R: Runtime> Database<R> {
     /// Returns the name a client sees of `object`.
     pub(crate) fn quarantined_name(&self, object: Quarantine) -> String {
-        match self.structures.mark_name(object) {
-            Name::Database => "the database".to_owned(),
-            Name::Of(name) => name,
-            Name::Outside(owner) => format!("{owner}, of no relation"),
-        }
+        self.structures.client_name(object)
     }
 
     /// Map at `at` the damage recorded and not yet mapped, setting each mark under the

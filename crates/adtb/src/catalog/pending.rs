@@ -309,7 +309,7 @@ impl Catalog {
         let landed = change.commit()?;
         self.readers = readers;
         self.indexes.remove_all(&freed);
-        self.end_landed(pager, txns, landed, &[]);
+        self.end_landed(pager, txns, landed);
         Ok(())
     }
 }

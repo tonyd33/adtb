@@ -57,7 +57,6 @@ fn holders(held: Held) -> Vec<Holder> {
     match held {
         Held::Relation => vec![H0, I0],
         Held::EngineRelation => vec![H1, I1],
-        Held::LargeStore => vec![Holder::LargeStore],
         Held::CatalogRoot => vec![Holder::CatalogRoot],
         Held::CatalogRows => vec![Holder::CatalogRows],
         Held::Counters => vec![Holder::Counters],
@@ -84,7 +83,6 @@ fn held(holder: Holder) -> Held {
             engine_module: true,
             ..
         } => Held::EngineRelation,
-        Holder::LargeStore => Held::LargeStore,
         Holder::CatalogRows => Held::CatalogRows,
         Holder::CatalogRoot => Held::CatalogRoot,
         Holder::CommitLog => Held::CommitLog,

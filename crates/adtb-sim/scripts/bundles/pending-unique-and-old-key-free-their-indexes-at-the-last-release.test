@@ -37,11 +37,11 @@ reopen
 probe catalog
 ----
 change None
-next heap 12
-auth::labels.Label heap 9
+next heap 20
+auth::labels.Label heap 15
 auth::labels key (name, lang) over Label
 auth::labels key name over Label
-auth::users.User heap 6
+auth::users.User heap 10
 auth::users key id over User
 auth::users unique (name) over User
 
@@ -50,10 +50,10 @@ reopen
 probe catalog
 ----
 change None
-next heap 12
-auth::labels.Label heap 9
+next heap 20
+auth::labels.Label heap 15
 auth::labels key (name, lang) over Label
-auth::users.User heap 6
+auth::users.User heap 10
 auth::users key id over User
 
 probe holding verify

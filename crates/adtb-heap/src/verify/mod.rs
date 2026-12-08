@@ -447,10 +447,12 @@ impl<'p, R: Runtime> Walk<'p, R> {
         }
     }
 
-    fn large(&mut self, large: LargeStore, heaps: &[&Heap]) {
+    /// Check the large-value store of `heap`.
+    fn large(&mut self, heap: &Heap) {
+        let large = heap.large();
         let owner = Owner::LargeStore(large.id());
         if self.depth.contents {
-            self.counts(large, heaps, owner);
+            self.counts(heap, owner);
         }
         self.listed(large.check(self.pager), |what| {
             Problem::Structure(owner, what)
@@ -463,27 +465,25 @@ impl<'p, R: Runtime> Walk<'p, R> {
         self.owned(owner, large.owned_pages(self.pager));
     }
 
-    /// Check the count of each value of `large` against the versions of `heaps` pointing at it.
-    fn counts(&mut self, large: LargeStore, heaps: &[&Heap], owner: Owner) {
-        let mut versions = Some(BTreeMap::<Tid, u32>::new());
-        for heap in heaps {
-            match heap.out_of_line(self.pager) {
-                Ok(Some(pointers)) => {
-                    if let Some(v) = versions.as_mut() {
-                        for p in pointers {
-                            *v.entry(p.first).or_default() += 1;
-                        }
-                    }
+    /// Check the count of each value of the store of `heap` against the versions of `heap`
+    /// pointing at it.
+    fn counts(&mut self, heap: &Heap, owner: Owner) {
+        let versions = match heap.out_of_line(self.pager) {
+            Ok(Some(pointers)) => {
+                let mut v = BTreeMap::<Tid, u32>::new();
+                for p in pointers {
+                    *v.entry(p.first).or_default() += 1;
                 }
-                Ok(None) => versions = None,
-                Err(e) => {
-                    self.damaged(e);
-                    versions = None;
-                }
+                Some(v)
             }
-        }
+            Ok(None) => None,
+            Err(e) => {
+                self.damaged(e);
+                None
+            }
+        };
         let counted = match &versions {
-            Some(v) => Some(large.check_chunks(self.pager, v)),
+            Some(v) => Some(heap.large().check_chunks(self.pager, v)),
             None => None,
         };
         match counted.transpose() {
@@ -608,26 +608,13 @@ pub(crate) fn entries<R: Runtime>(
     Ok(problems)
 }
 
-/// Returns each large-value store the heaps of `inventory` name, with those heaps.
-pub fn stores<'a, R: Runtime>(inventory: &Inventory<'a, R>) -> Vec<(LargeStore, Vec<&'a Heap>)> {
-    let mut stores: Vec<(LargeStore, Vec<&Heap>)> = Vec::new();
-    for (_, heap) in inventory.sums.iter().flat_map(|s| &s.heaps) {
-        match stores.iter_mut().find(|(s, _)| *s == heap.large()) {
-            Some((_, hs)) => hs.push(heap),
-            None => stores.push((heap.large(), vec![heap])),
-        }
-    }
-    stores
-}
-
-/// Check `store` and `heaps` alone: each heap's pages, rows and directory, and the store's
-/// chunks, directory and counts against the versions of `heaps`. Reports no page leaked.
-pub fn verify_store<R: Runtime>(pager: &Pager<R>, store: LargeStore, heaps: &[&Heap]) -> Report {
+/// Check `heap` and its large-value store alone: the heap's pages, rows and directory, and the
+/// store's chunks, directory and counts against the versions of the heap. Reports no page
+/// leaked.
+pub fn verify_store<R: Runtime>(pager: &Pager<R>, heap: &Heap) -> Report {
     let mut walk = Walk::new(pager, Depth::FILE);
-    for heap in heaps {
-        walk.heap(heap);
-    }
-    walk.large(store, heaps);
+    walk.heap(heap);
+    walk.large(heap);
     walk.report(Vec::new(), Vec::new())
 }
 
@@ -670,10 +657,10 @@ pub fn verify_with<R: Runtime>(
             }
         }
     }
-    for (store, heaps) in stores(inventory) {
-        walk.large(store, &heaps);
+    for (_, heap) in inventory.sums.iter().flat_map(|s| &s.heaps) {
+        walk.large(heap);
         if let Some(txns) = checked {
-            walk.chunk_writers(store, txns);
+            walk.chunk_writers(heap.large(), txns);
         }
     }
     for &tree in &inventory.trees {

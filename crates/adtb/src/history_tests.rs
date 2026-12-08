@@ -45,7 +45,7 @@ fn opts() -> Options {
 const LONG: Duration = Duration::from_secs(3600);
 /// The seeds of the vacuum crash search; the default profile runs the first, whose crashes leave
 /// a copy without its entry.
-const VACUUM_CRASH_SEEDS: [u64; 3] = [7, 14, 11];
+const VACUUM_CRASH_SEEDS: [u64; 3] = [6, 8, 7];
 
 /// Each key's value.
 type State = BTreeMap<i64, i64>;
@@ -110,10 +110,8 @@ impl Db {
     fn create_of(rt: SimRuntime, window: Duration, fields: Vec<FieldType>) -> (Db, Roots) {
         let pager = Pager::create(rt.clone(), &opts()).expect("create");
         let txns = Transactions::create(rt, &pager).expect("commit log");
-        let large = LargeStore::create(&pager, LARGE).expect("large store");
-        let past_large = LargeStore::create(&pager, PAST_LARGE).expect("large store");
-        let heap = Heap::create(&pager, HEAP, fields.clone(), large).expect("heap");
-        let past_heap = Heap::create(&pager, PAST_HEAP, fields, past_large).expect("heap");
+        let heap = Heap::create(&pager, HEAP, LARGE, fields.clone()).expect("heap");
+        let past_heap = Heap::create(&pager, PAST_HEAP, PAST_LARGE, fields).expect("heap");
         let index = Index::create(&pager, INDEX, key_schema(), ctors()).expect("index");
         let past_index =
             Index::create(&pager, PAST_INDEX, key_schema(), ctors()).expect("history index");
@@ -121,8 +119,8 @@ impl Db {
         txns.keep_history(&pager, past, window).expect("history");
         let roots = Roots {
             clog: txns.commit_log().root(),
-            large: large.root(),
-            past_large: past_large.root(),
+            large: heap.large().root(),
+            past_large: past_heap.large().root(),
             heap: heap.root(),
             past_heap: past_heap.root(),
             index: index.tree().root(),

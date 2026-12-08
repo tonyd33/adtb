@@ -1,10 +1,7 @@
 //! The one write transaction of the catalog: its id, its snapshot hold, the structures it makes,
 //! its mark on the catalog root, and its commit or abandon.
 
-use std::sync::Arc;
-
 use crate::faults;
-use crate::heap::Heap;
 use crate::mvcc::{Begun, Committed, Scope, Transactions};
 use crate::runtime::Runtime;
 use crate::storage::{Lsn, Pager, Pid, Release};
@@ -59,7 +56,6 @@ impl<'a, R: Runtime> Change<'a, R> {
             txns,
             x: begun.xid(),
             hold,
-            made: Default::default(),
             top: Default::default(),
         };
         Ok(Change {
@@ -181,10 +177,9 @@ impl<'a, R: Runtime> Change<'a, R> {
     /// `catalog` past every heap id it took, free every page no structure of `catalog` reaches,
     /// and end its mark. Returns `e`, or the failure of the abort record in its place.
     ///
-    /// Postcondition: the mark stays on the root page when the raise or the free fails, or the
-    /// free leaves a version not counted off, and the next open frees what is left.
+    /// Postcondition: the mark stays on the root page when the raise or the free fails, and the
+    /// next open frees what is left.
     pub(super) fn fail(self, catalog: &mut Catalog, e: Error) -> Error {
-        let made = self.m.made.take();
         let top = self.m.top.get();
         let Change { begun, m, mark } = self;
         let (pager, txns) = (m.pager, m.txns);
@@ -203,8 +198,11 @@ impl<'a, R: Runtime> Change<'a, R> {
             Mark::Began(began) => Some(began),
             Mark::Joined => None,
         };
-        let freed = catalog.free_leaked(pager, txns, &made);
-        if freed.is_ok_and(|f| f.counted && f.released)
+        let freed = match faults::injected(faults::Step::FreeLeaked) {
+            Some(e) => Err(Error::from(e)),
+            None => catalog.free_leaked(pager, txns),
+        };
+        if freed.is_ok_and(|f| f.released)
             && let Ok(lsn) = root::end_freed(pager, catalog.root, ended)
         {
             pager.wait_durable(lsn);
@@ -316,18 +314,16 @@ impl Catalog {
         Ok(pid)
     }
 
-    /// Free every page a schema change `landed` left unreached, counting the versions of the
-    /// heaps it took out of the catalog, `gone`, off their large values, and remove the mark of
-    /// each heap and index no structure holds; then end its mark and wait until the end is
-    /// durable. Leave the mark on the root for the next open when the free fails or leaves a
-    /// version not counted off, or a mark stays. Returns the LSN the log is durable past.
+    /// Free every page a schema change `landed` left unreached and remove the mark of each heap
+    /// and index no structure holds; then end its mark and wait until the end is durable. Leave
+    /// the mark on the root for the next open when the free fails or a mark stays. Returns the
+    /// LSN the log is durable past.
     #[track_caller]
     pub(super) fn end_landed<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
         landed: Landed<'_>,
-        gone: &[Arc<Heap>],
     ) -> Lsn {
         let Landed { committed, mark } = landed;
         let ended = match mark {
@@ -335,10 +331,8 @@ impl Catalog {
             Mark::Began(began) => Some(began),
             Mark::Joined => None,
         };
-        let freed = committed.then(faults::Step::FreeLeaked, || {
-            self.free_leaked(pager, txns, gone)
-        });
-        if !freed.is_some_and(|f| f.counted && f.released) {
+        let freed = committed.then(faults::Step::FreeLeaked, || self.free_leaked(pager, txns));
+        if !freed.is_some_and(|f| f.released) {
             return committed.done();
         }
         let ended = committed.then(faults::Step::EndChange, || {

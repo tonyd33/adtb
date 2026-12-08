@@ -88,7 +88,7 @@ pub(crate) use finish::either;
 pub(crate) use input::Local;
 pub(crate) use items::Items;
 pub(crate) use past::position;
-pub(crate) use quarantine::{By, Mapped, Mapping};
+pub(crate) use quarantine::{By, Mapped, Mapping, named};
 pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
 pub(crate) use rot::Rot;
 pub(crate) use stream::{Produced, Production};

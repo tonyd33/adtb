@@ -890,7 +890,7 @@ fn a_row_that_does_not_decode_on_a_good_page_fails_open_unmarked() {
         let x = begun.xid();
         let negative = crate::key::Value::Sum {
             ctor: 0,
-            fields: vec![crate::key::Value::I64(-1); 4],
+            fields: vec![crate::key::Value::I64(-1); 6],
         };
         catalog
             .structures()

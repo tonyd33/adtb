@@ -21,7 +21,7 @@ run
 probe catalog
 ----
 change None
-next heap 3
+next heap 5
 app::items.Item heap 0
 app::items index (app::f ( n )) over Item
 app::items key id over Item
@@ -36,7 +36,7 @@ migrate
 probe catalog
 ----
 change None
-next heap 3
+next heap 5
 app::items.Item heap 0
 app::items index (app::f ( n )) over Item
 app::items key id over Item
@@ -55,8 +55,8 @@ migrate
 probe catalog
 ----
 change None
-next heap 9
-app::items.Item heap 6
+next heap 15
+app::items.Item heap 10
 app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item

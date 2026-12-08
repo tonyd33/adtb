@@ -299,7 +299,7 @@ fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
 /// a database quarantined whole, unless the next open answers it too.
 fn migrated(fail: Option<(Site, usize)>) -> Ran {
     let what = format!("migration {fail:?}");
-    static MADE: OnceLock<(Files, (BTreeSet<Quarantine>, usize))> = OnceLock::new();
+    static MADE: OnceLock<(Files, (BTreeSet<Quarantine>, Stores))> = OnceLock::new();
     let (mut sim, (marks, held)) = prepared(
         &MADE,
         || created_at(&[NOTES]),
@@ -724,8 +724,6 @@ struct Case {
     failed: &'static str,
     /// Steps the search must reach and fail.
     steps: &'static [Step],
-    /// Whether a failed read of a leaked page must leave a head overcounted for the open to lower.
-    lowers: bool,
 }
 
 const CREATE: Case = Case {
@@ -741,7 +739,6 @@ const CREATE: Case = Case {
         Step::Settle,
         Step::Opening,
     ],
-    lowers: false,
 };
 
 const MIGRATION: Case = Case {
@@ -757,10 +754,8 @@ const MIGRATION: Case = Case {
         Step::ReadLeaked,
         Step::EndChange,
         Step::Settle,
-        Step::Release,
         Step::Opening,
     ],
-    lowers: true,
 };
 
 const ABORTED: Case = Case {
@@ -774,11 +769,10 @@ const ABORTED: Case = Case {
         Step::Retain,
         Step::Reflect,
         Step::Write,
+        Step::FreeLeaked,
         Step::ReadLeaked,
         Step::Settle,
-        Step::Release,
     ],
-    lowers: true,
 };
 
 const MENDED: Case = Case {
@@ -786,8 +780,7 @@ const MENDED: Case = Case {
     run: mended,
     refused: None,
     failed: "page 0 is unreadable",
-    steps: &[Step::ReadLeaked, Step::Settle],
-    lowers: false,
+    steps: &[Step::ReadLeaked],
 };
 
 const DEPLOY: Case = Case {
@@ -796,7 +789,6 @@ const DEPLOY: Case = Case {
     refused: None,
     failed: "page 0 is unreadable",
     steps: &[Step::Reflect, Step::Write, Step::Settle],
-    lowers: false,
 };
 
 const PENDING_DROP: Case = Case {
@@ -811,7 +803,6 @@ const PENDING_DROP: Case = Case {
         Step::EndChange,
         Step::Settle,
     ],
-    lowers: false,
 };
 
 const INSERT: Case = Case {
@@ -820,7 +811,6 @@ const INSERT: Case = Case {
     refused: None,
     failed: "fatal: storage failure: page 0 is unreadable",
     steps: &[Step::Retain, Step::Reflect, Step::Write, Step::Settle],
-    lowers: false,
 };
 
 const VACUUM: Case = Case {
@@ -829,7 +819,6 @@ const VACUUM: Case = Case {
     refused: None,
     failed: "fatal: storage failure: page 0 is unreadable",
     steps: &[Step::Settle, Step::Release],
-    lowers: false,
 };
 
 const UPDATE: Case = Case {
@@ -844,7 +833,6 @@ const UPDATE: Case = Case {
         Step::Write,
         Step::Settle,
     ],
-    lowers: false,
 };
 
 const WIDE_INSERT: Case = Case {
@@ -853,7 +841,6 @@ const WIDE_INSERT: Case = Case {
     refused: None,
     failed: "fatal: storage failure: page 0 is unreadable",
     steps: &[Step::Retain, Step::Reflect, Step::Write, Step::Settle],
-    lowers: false,
 };
 
 const CASES: [&Case; 10] = [
@@ -925,9 +912,9 @@ fn listed(step: Step) -> usize {
 }
 
 /// Fail `case` at each run of a step [`searched`] keeps. Fail unless the caller is told success
-/// exactly when the change is durable, unless the search fails every step of the case, unless a
-/// failed cleanup of a refused change keeps its mark exactly when the case is refused, and unless
-/// a failed read of a leaked page leaves a head for the open to lower when the case lowers.
+/// exactly when the change is durable, unless the search fails every step of the case, and unless
+/// a failed cleanup keeps the change's mark, telling its refusal, exactly when the case is
+/// refused.
 #[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn fails_each_step(case: &Case) {
     let name = case.name;
@@ -936,7 +923,6 @@ fn fails_each_step(case: &Case) {
         unsettled: 0,
     };
     let mut steps: BTreeSet<Step> = BTreeSet::new();
-    let mut lowered = 0;
     let mut kept_refused = 0;
     let mut wrong = Vec::new();
     let clean = (case.run)(None);
@@ -976,15 +962,12 @@ fn fails_each_step(case: &Case) {
         if site.step() == Step::Opening {
             assert!(durable, "{what}");
         }
-        let (unmended, left) = got.unmended;
+        let (_, left) = got.unmended;
         kept_refused += usize::from(refusal_kept(case, &got, &what));
         let skipped = usize::from(!left && site.step() == Step::Release);
         assert_eq!(skipped, got.found.overcounted, "{what}");
         if site.step() != Step::Settle {
             assert_eq!(0, got.found.unsettled, "{what}");
-        }
-        if site.step() == Step::ReadLeaked && unmended > 0 {
-            lowered += 1;
         }
         steps.insert(site.step());
     }
@@ -993,10 +976,6 @@ fn fails_each_step(case: &Case) {
         case.refused.is_some(),
         kept_refused > 0,
         "{name}: a failed cleanup of a refused change kept its mark {kept_refused} times"
-    );
-    assert!(
-        !case.lowers || lowered > 0,
-        "{name}: no failed read of a leaked page left a head overcounted"
     );
     let unreached: BTreeSet<Step> = case.steps.iter().copied().collect();
     let unreached: Vec<&Step> = unreached.difference(&steps).collect();
@@ -1009,7 +988,6 @@ fn the_case_tables_list_every_step() {
     assert_eq!((0..Step::EVERY.len()).collect::<Vec<_>>(), every);
     let steps: BTreeSet<Step> = CASES.iter().flat_map(|c| c.steps.iter().copied()).collect();
     assert_eq!(BTreeSet::from(Step::EVERY), steps);
-    assert!(CASES.iter().any(|c| c.lowers), "no change lowers a head");
 }
 
 #[test]
@@ -1081,31 +1059,40 @@ const UNRANKED: (&str, &[&str]) = (
     &["constraint app::unranked is violated by \"t0\", \"t1\", \"t2\", \"t3\""],
 );
 
-/// Sweep the store of the closed file. Returns the pages it holds after.
-fn swept(rt: &SimRuntime) -> usize {
+/// The pages of each large-value store, by the name of its constructor relation.
+type Stores = BTreeMap<String, usize>;
+
+/// Sweep the large-value store of each constructor relation of the closed file. Returns the pages
+/// each holds after.
+fn swept(rt: &SimRuntime) -> Stores {
     let (pager, catalog, txns) = catalog_at(rt);
-    catalog
-        .large
-        .sweep(
-            &crate::vacuum::Vacuuming::unheld(&pager, &txns),
-            |x| txns.resolved(&pager, x),
-            &mut || true,
-        )
-        .expect("the sweep runs");
-    let pages = catalog.large.pages(&pager).expect("the store reads").len();
+    let mut out = BTreeMap::new();
+    for (&(r, c), heap) in &catalog.heaps {
+        let store = heap.large();
+        store
+            .sweep(
+                &crate::vacuum::Vacuuming::unheld(&pager, &txns),
+                |x| txns.resolved(&pager, x),
+                &mut || true,
+            )
+            .expect("the sweep runs");
+        let pages = store.pages(&pager).expect("the store reads").len();
+        out.insert(super::structures::ctor_named(catalog.schema(), r, c), pages);
+    }
     pager.close();
-    pages
+    out
 }
 
 /// A change that frees a heap: its name, the migrations before it, the writes that fill them,
-/// its migrations, the refusal the last ends in, and whether the store keeps a value of each row.
+/// its migrations, the refusal the last ends in, and the constructor relations whose stores keep
+/// the values they held.
 struct Freeing {
     name: &'static str,
     before: &'static [&'static str],
     writes: fn() -> Vec<String>,
     changes: &'static [&'static str],
     refused: Option<(&'static str, &'static [&'static str])>,
-    kept: bool,
+    kept: &'static [&'static str],
 }
 
 fn notes() -> Vec<String> {
@@ -1133,7 +1120,7 @@ const FREEINGS: &[Freeing] = &[
         writes: notes,
         changes: &[RANKED],
         refused: None,
-        kept: true,
+        kept: &["app::notes.Note"],
     },
     Freeing {
         name: "aborted rewrite",
@@ -1141,7 +1128,7 @@ const FREEINGS: &[Freeing] = &[
         writes: notes,
         changes: &[VIOLATED],
         refused: Some(UNRANKED),
-        kept: true,
+        kept: &["app::notes.Note"],
     },
     Freeing {
         name: "dropped relation",
@@ -1149,7 +1136,7 @@ const FREEINGS: &[Freeing] = &[
         writes: deleted,
         changes: &[DROPPED],
         refused: None,
-        kept: false,
+        kept: &[],
     },
     Freeing {
         name: "removed constructor",
@@ -1157,12 +1144,12 @@ const FREEINGS: &[Freeing] = &[
         writes: retagged,
         changes: &[DEPRECATED, REMOVED],
         refused: None,
-        kept: true,
+        kept: &["app::docs.Plain"],
     },
 ];
 
 #[test]
-fn a_change_freeing_a_heap_counts_its_versions_off_every_value_they_point_at() {
+fn a_change_freeing_a_heap_frees_its_large_values_and_keeps_every_other_store() {
     let mut found = Vec::new();
     let mut expected = Vec::new();
     for f in FREEINGS {
@@ -1176,7 +1163,10 @@ fn a_change_freeing_a_heap_counts_its_versions_off_every_value_they_point_at() {
             db.close().expect("the database closes");
         });
         let held = run(&mut sim, |rt| swept(&rt));
-        assert!(held > 0, "{what}: the rows hold large values");
+        assert!(
+            held.values().sum::<usize>() > 0,
+            "{what}: the rows hold large values"
+        );
         run(&mut sim, |rt| {
             let (pager, mut catalog, txns) = catalog_at(&rt);
             let (last, earlier) = f.changes.split_last().expect("a change migrates");
@@ -1198,8 +1188,11 @@ fn a_change_freeing_a_heap_counts_its_versions_off_every_value_they_point_at() {
         });
         let over = run(&mut sim, |rt| findings(&rt, what).overcounted);
         let left = run(&mut sim, |rt| swept(&rt));
+        let kept = |(name, _): &(&String, &usize)| f.kept.contains(&name.as_str());
+        let kept = (held.iter().filter(kept)).map(|(n, p)| (n.clone(), *p));
+        let left: Stores = left.into_iter().filter(|(_, p)| *p > 0).collect();
         found.push((what, over, left));
-        expected.push((what, 0, if f.kept { held } else { 0 }));
+        expected.push((what, 0, kept.collect()));
     }
     assert_eq!(expected, found);
 }
@@ -1235,9 +1228,8 @@ struct Wide {
 fn wide(rt: &SimRuntime) -> Wide {
     let mut s = Storage::create(rt, &test_world::options(64));
     s.commit_log(rt);
-    let large = s.large();
-    s.heap(row_type(EMAIL), large, 2);
-    s.heap(row_type(EMAIL), large, 2);
+    s.heap(row_type(EMAIL), 2);
+    s.heap(row_type(EMAIL), 2);
     let (pager, txns, heaps, _) = s.split();
     let txns = txns.expect("the commit log just made");
     let [heap, other] = <[Heap; 2]>::try_from(heaps).expect("the two heaps just made");
@@ -1268,12 +1260,9 @@ fn wide(rt: &SimRuntime) -> Wide {
 
 impl Wide {
     /// Returns the overcounted heads and unsettled directory entries verify finds, failing on any
-    /// other finding. With `dropped`, the first heap is left out and its pages are not findings.
-    fn findings(&self, dropped: bool, what: &str) -> Findings {
-        let mut heaps = vec![(CtorId(1), &self.other)];
-        if !dropped {
-            heaps.push((CtorId(0), &self.heap));
-        }
+    /// other finding.
+    fn findings(&self, what: &str) -> Findings {
+        let heaps = vec![(CtorId(1), &self.other), (CtorId(0), &self.heap)];
         let inventory = Inventory {
             transactions: Some(&self.txns),
             sums: vec![Sum {
@@ -1287,15 +1276,7 @@ impl Wide {
             report.complete && report.pager.is_empty(),
             "{what}: {report:?}"
         );
-        let owner = |pid| self.pager.read(pid).expect("a leaked page reads").owner();
-        let kept: Vec<Finding> = report
-            .findings
-            .into_iter()
-            .filter(|f| {
-                !(dropped && f.problem == Problem::Leaked && owner(f.pid) == self.heap.id().0)
-            })
-            .collect();
-        counted(&kept, what)
+        counted(&report.findings, what)
     }
 
     /// Returns the rows of the versions of `heap` no transaction deleted, by key.
@@ -1581,24 +1562,12 @@ fn sweep(w: &Wide, fail: Option<(Site, usize)>, _: &str) -> (Vec<Run>, bool) {
     (runs, swept.is_ok())
 }
 
-fn release_page(w: &Wide, fail: Option<(Site, usize)>, _: &str) -> (Vec<Run>, bool) {
-    let pages = w.heap.pages(&w.pager).expect("the heap reads");
-    arm(fail);
-    let mut counted = true;
-    for pid in pages {
-        counted &= w.heap.release_page(&w.pager, pid);
-    }
-    (armed::reached(), counted)
-}
-
 /// A heap entry the search fails at each run of a step after an update.
 struct HeapCase {
     name: &'static str,
     run: HeapEntry,
     /// The steps after an update the entry reaches.
     steps: &'static [Step],
-    /// The entry counts the first heap's versions off as a drop does, leaving it out of verify.
-    dropped: bool,
     /// A failed settle leaves an entry unsettled.
     unsettles: bool,
 }
@@ -1608,70 +1577,54 @@ const HEAP_CASES: &[HeapCase] = &[
         name: "insert",
         run: insert,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "insert all",
         run: insert_all,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "hot update",
         run: hot_update,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "cold update",
         run: cold_update,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "retag",
         run: retag,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "delete",
         run: delete,
         steps: &[Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "copy",
         run: copy,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: false,
     },
     HeapCase {
         name: "prune",
         run: prune,
         steps: &[Step::Release, Step::Settle],
-        dropped: false,
         unsettles: true,
     },
     HeapCase {
         name: "sweep",
         run: sweep,
         steps: &[Step::Settle],
-        dropped: false,
-        unsettles: false,
-    },
-    HeapCase {
-        name: "release page",
-        run: release_page,
-        steps: &[Step::Release, Step::Settle],
-        dropped: true,
         unsettles: false,
     },
 ];
@@ -1690,7 +1643,7 @@ fn heap_ran(case: &HeapCase, fail: Option<(Site, usize)>, what: &str) -> HeapRan
     run(&mut sim, |rt| {
         let w = wide(&rt);
         let (runs, ok) = (case.run)(&w, fail, what);
-        let found = w.findings(case.dropped, what);
+        let found = w.findings(what);
         HeapRan { runs, ok, found }
     })
 }

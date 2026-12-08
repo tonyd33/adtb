@@ -236,7 +236,7 @@ fn tid(pid: Pid, slot: usize) -> Tid {
     Tid::new(pid.0, slot as u16).expect("48-bit page id")
 }
 
-/// The large-value store of a sum, shared by its constructor heaps.
+/// The large-value store of one heap, which [`Heap::create`] makes with it.
 ///
 /// Its pages are slotted heap pages owned by the store's id. Each tuple is a chunk of one value:
 /// the TID of the next chunk, zero for the last, the writer, the count and role, then bytes.
@@ -246,6 +246,7 @@ fn tid(pid: Pid, slot: usize) -> Tid {
 /// - A value's first chunk is a head whose count is the number of versions pointing at it;
 ///   every later chunk is a tail named by exactly one chunk's `next`.
 /// - Every page holding a head of count 0 is touched in the store's directory.
+/// - Only versions of its heap point at its values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LargeStore {
     space: Space,
@@ -253,7 +254,7 @@ pub struct LargeStore {
 
 impl LargeStore {
     /// Create an empty store; `id` comes from the heap id space.
-    pub fn create<R: Runtime>(pager: &Pager<R>, id: u32) -> Result<LargeStore, PageError> {
+    pub(super) fn create<R: Runtime>(pager: &Pager<R>, id: u32) -> Result<LargeStore, PageError> {
         let fanout = fanout(pager.page_size());
         Ok(LargeStore {
             space: Space::create(pager, id, fanout, None)?,

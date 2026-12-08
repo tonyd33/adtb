@@ -449,16 +449,8 @@ impl<R: Runtime> Engine<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Returns the envelope of the version the database is at, stating [`UNSEEDED_CATALOG`] for a
-    /// file that is not [`crate::catalog::Catalog::seeded`].
+    /// Returns the envelope of the version the database is at.
     pub(super) fn envelope(&self) -> Result<Envelope, Error> {
-        let seeded =
-            (self.catalog.seeded(&self.pager)).map_err(|e| self.catalog_error(TxnId(0), e))?;
-        let catalog_version = if seeded {
-            CATALOG_VERSION
-        } else {
-            UNSEEDED_CATALOG
-        };
         let hash = self.hash.get()?;
         let version = self
             .catalog
@@ -471,7 +463,7 @@ impl<R: Runtime> Entered<'_, R> {
             edition: super::bundle::EDITION.to_owned(),
             schema_version: version,
             schema_hash: hash.iter().map(|b| format!("{b:02x}")).collect(),
-            catalog_version,
+            catalog_version: CATALOG_VERSION,
         })
     }
 

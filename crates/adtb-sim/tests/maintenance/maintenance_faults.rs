@@ -2,7 +2,7 @@
 //! migration run after acknowledged commits, and rot each page of the closed file. Every expected
 //! row comes from a table written here.
 
-use adtb::testing::{Knobs, PageKind, Pid, Quarantine, page, page::HEADER_LEN};
+use adtb::testing::{Knobs, PageKind, Pid, Plant, Quarantine, page, page::HEADER_LEN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
@@ -28,6 +28,9 @@ use adtb_testkit::damage::DataFile;
 use adtb_testkit::process;
 use adtb_testkit::profile::{self, assert_reached};
 use adtb_testkit::search::{self, Files};
+
+#[path = "scrub_faults.rs"]
+mod scrub;
 
 const FILE: &str = "maintenance.adt";
 const SEED: u64 = 97;
@@ -967,10 +970,11 @@ struct Crossing {
 #[derive(Clone)]
 struct RotObject {
     is_heap: bool,
+    /// Whether this is the large-value store of its heap, which shares the heap's name and mark.
+    large: bool,
     owner: u32,
     mark: Quarantine,
     name: String,
-    of_rows: bool,
     reads: Vec<Crossing>,
 }
 
@@ -1016,15 +1020,14 @@ fn scan_objects<R: Runtime>(db: &Database<R>) -> Vec<RotObject> {
             plan,
             key,
         }];
-        let of_rows = rel == "rows";
         let (owner, mark) = (t.owner(heap).unwrap(), t.own_mark(heap).unwrap());
         #[rustfmt::skip]
-        objects.push(RotObject { is_heap: true, owner, mark, name, of_rows, reads: reads.clone() });
+        objects.push(RotObject { is_heap: true, large: false, owner, mark, name: name.clone(), reads: reads.clone() });
         if ctor == "Big" {
             let large = t.large(&format!("app::{rel}"), ctor).unwrap();
-            let (owner, name) = (t.owner(large).unwrap(), "the database".to_owned());
+            let owner = t.owner(large).unwrap();
             #[rustfmt::skip]
-            objects.push(RotObject { is_heap: true, owner, mark: Quarantine::Database, name, of_rows, reads });
+            objects.push(RotObject { is_heap: true, large: true, owner, mark, name, reads });
         }
     }
     objects
@@ -1132,8 +1135,7 @@ fn index_objects<R: Runtime>(db: &Database<R>) -> Vec<RotObject> {
         let (owner, mark) = (t.owner(index).unwrap(), t.own_mark(index).unwrap());
         #[rustfmt::skip]
         objects.push(RotObject {
-            is_heap: false, owner, mark, name: format!("app::{rel} {clause}"),
-            of_rows: rel == "rows", reads,
+            is_heap: false, large: false, owner, mark, name: format!("app::{rel} {clause}"), reads,
         });
     }
     objects
@@ -1413,12 +1415,17 @@ fn rot_bounded<T: Send + 'static>(
     }
 }
 
-/// Returns why the answer of a run with `rot` on data page `at` fails to name the damage.
-fn unnamed_damage(at: usize, rot: Rot, seen: &Seen) -> Option<String> {
-    let name = match rot {
+/// Returns the text a finding of `rot` on data page `at` holds.
+fn rot_named(at: usize, rot: Rot) -> String {
+    match rot {
         Rot::Flip => format!("where: \"page {at} fails its checksum\""),
         Rot::Zeroed | Rot::Torn => format!("where: \"page {at} "),
-    };
+    }
+}
+
+/// Returns why the answer of a run with `rot` on data page `at` fails to name the damage.
+fn unnamed_damage(at: usize, rot: Rot, seen: &Seen) -> Option<String> {
+    let name = rot_named(at, rot);
     let named = seen.findings.iter().any(|f| f.contains(&name));
     (seen.opened && !named).then(|| format!("verify names no damage: {:?}", seen.findings))
 }
@@ -1686,7 +1693,7 @@ fn a_read_crossing_a_rotted_page_gives_the_written_rows_or_refuses_naming_it() {
                 for (n, crossing) in reads.into_iter().take(take).enumerate() {
                     let label = format!("page {at} {} {rot:?} {:.60}", object.name, crossing.text);
                     let (image, owned) = (image.clone(), object.clone());
-                    let commit_after = n == 0 && !object.of_rows;
+                    let commit_after = n == 0 && !object.name.starts_with("app::rows");
                     let answer = rot_bounded(ROT_CASE_LIMIT, move || {
                         rot_cross(
                             image,
@@ -1730,7 +1737,7 @@ fn a_commit_through_a_rotted_page_of_its_target_loses_no_row() {
     let file = &pristine[FILE];
     let (mut defects, mut table) = (Vec::new(), BTreeMap::<(String, Rot), Tally>::new());
     for (kind, rot) in ROTS.into_iter().enumerate() {
-        for object in objects.iter().filter(|o| o.of_rows) {
+        for object in objects.iter().filter(|o| o.name.starts_with("app::rows")) {
             let own = pages_of(file, object);
             let sample = if profile::every_case() {
                 own
@@ -1841,7 +1848,7 @@ fn foreign_image(pristine: &Files, at: usize, foreign: Foreign, donors: (usize, 
 
 /// Returns the reads that cross the first page of heap object `name`, each with its kind: a
 /// scan, a lookup through an index, or a large value.
-fn first_page_reads(name: &str) -> Vec<(&'static str, Crossing)> {
+fn first_page_reads(object: &RotObject) -> Vec<(&'static str, Crossing)> {
     let reads = rot_reads(false);
     let doc = |i: i64| vec![format!("docs.key({i})")];
     let lookup = |text: String, want: Vec<String>, plan: &str| Crossing {
@@ -1858,7 +1865,11 @@ fn first_page_reads(name: &str) -> Vec<(&'static str, Crossing)> {
         big_body(40)
     )];
     #[rustfmt::skip]
-    let out = match name {
+    let out = match object.name.as_str() {
+        _ if object.large => vec![
+            ("large", scan(6, "Scan docs.Big")),
+            ("large", lookup(big.into(), big_want, "Probe docs (id)")),
+        ],
         "app::rows.Row" => vec![
             ("scan", scan(0, "Scan rows.Row")),
             ("lookup", lookup(BY_ID.replace("{}", "11"), row_with_id(11), "Probe rows (id)")),
@@ -1878,10 +1889,7 @@ fn first_page_reads(name: &str) -> Vec<(&'static str, Crossing)> {
             ("scan", scan(6, "Scan docs.Big")),
             ("lookup", lookup(by_doc(40), doc(40), "Probe docs (id)")),
         ],
-        _ => vec![
-            ("large", scan(6, "Scan docs.Big")),
-            ("large", lookup(big.into(), big_want, "Probe docs (id)")),
-        ],
+        other => panic!("{other} has no reads of its first page"),
     };
     out
 }
@@ -1907,16 +1915,14 @@ fn a_valid_page_of_another_owner_or_lacking_the_slot_refuses_naming_its_holder()
         let directory = file.chunks(PAGE).position(|p| {
             page::kind(p) == PageKind::FreeSpaceMap as u16 && page::owner(p) == object.owner
         });
-        let directory = Pid(directory.expect("the heap's directory root") as u64);
-        let blamed = match object.mark {
-            Quarantine::Database => Pid(at as u64),
-            _ => directory,
+        let blamed = Pid(directory.expect("the heap's directory root") as u64);
+        let other = |o: &&RotObject| {
+            o.is_heap && o.owner != object.owner && o.name.starts_with("app::rows")
         };
-        let other = |o: &&RotObject| o.is_heap && o.owner != object.owner && o.of_rows;
         let donor = objects.iter().find(other).map(first).unwrap_or(leaf);
         for (f, foreign) in FOREIGN.into_iter().enumerate() {
             let image = foreign_image(&pristine, at, foreign, (donor, leaf));
-            let mut reads = first_page_reads(&object.name);
+            let mut reads = first_page_reads(object);
             reads.retain(|(kind, _)| foreign != Foreign::Emptied || *kind != "scan");
             if !profile::every_case() {
                 reads = vec![reads.swap_remove((o + f) % reads.len())];
@@ -2038,6 +2044,30 @@ fn a_write_by_key_through_a_valid_page_of_another_owner_or_lacking_the_slot_refu
     assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
 }
 
+/// Returns `pristine` with page `at` of the data file under `rot`.
+fn rotted_image(pristine: &Files, at: usize, rot: Rot) -> Files {
+    let mut image = pristine.clone();
+    let pid = Pid(at as u64);
+    match rot {
+        Rot::Flip => DATA.flip(&mut image, pid, (at * 2_654_435_761) % (PAGE - HEADER_LEN)),
+        Rot::Zeroed => DATA.zero(&mut image, pid),
+        Rot::Torn => {
+            let page = DATA.page_mut(&mut image, pid);
+            if page[PAGE / 2..].iter().any(|&b| b != 0) {
+                page[PAGE / 2..].fill(0);
+            } else {
+                page[..PAGE / 2].fill(0);
+            }
+        }
+    }
+    assert_ne!(
+        DATA.page(pristine, pid),
+        DATA.page(&image, pid),
+        "page {at} {rot:?}: nothing was damaged"
+    );
+    image
+}
+
 const SCRUB_SETTINGS: &str = "set setting ScrubInterval = { every: Some { value: 10min } }
 set setting VacuumBudget = { io: 1.0, cpu: 1.0 }";
 const FINDINGS: &str = "from f in sys::verify_findings select f";
@@ -2060,7 +2090,11 @@ fn sampled(objects: &[RotObject], from: usize) -> Vec<RotObject> {
     kept.cloned().collect()
 }
 
-/// Returns the rot fixture with a scrub every ten minutes at the full budget.
+/// The owner of the heap page no structure holds that the scrub fixture plants.
+const ORPHAN_OWNER: u32 = 999_999;
+
+/// Returns the rot fixture with a scrub every ten minutes at the full budget and a heap page of
+/// owner [`ORPHAN_OWNER`] that no structure holds.
 fn scrub_fixture() -> (Files, Owners, Vec<RotObject>) {
     let (files, owners, objects) = rot_fixture();
     let mut sim = Sim::with_files(SEED, Config::default(), files);
@@ -2068,6 +2102,12 @@ fn scrub_fixture() -> (Files, Owners, Vec<RotObject>) {
         let db = Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX))
             .expect("the fixture opens");
         query(&db, SCRUB_SETTINGS).expect("the settings");
+        db.testing()
+            .plant(Plant::Orphan {
+                kind: PageKind::HeapSlotted,
+                owner: ORPHAN_OWNER,
+            })
+            .expect("the orphan page");
         db.close().expect("the fixture closes");
     });
     (sim.files(), owners, objects)
@@ -2226,9 +2266,12 @@ fn scrubbed<T>(
     Ok(got)
 }
 
-/// Returns the relation the first read of `object` names.
+/// Returns the relation the first read of `object` names, empty for an object no read crosses.
 fn relation_of(object: &RotObject) -> &str {
-    let named = object.reads[0].text.split_whitespace().nth(3);
+    let Some(read) = object.reads.first() else {
+        return "";
+    };
+    let named = read.text.split_whitespace().nth(3);
     named
         .and_then(|n| n.split('.').next())
         .expect("from x in r")
@@ -2254,10 +2297,7 @@ fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at:
     if marks(db) != BTreeSet::from([object.mark]) {
         return Err(format!("marks {:?}", marks(db)));
     }
-    let named = match rot {
-        Rot::Flip => format!("where: \"page {at} fails its checksum\""),
-        Rot::Zeroed | Rot::Torn => format!("where: \"page {at} "),
-    };
+    let named = rot_named(at, rot);
     match rot_read(db, FINDINGS)? {
         Ok(rows) if rows.len() == 1 && rows[0].contains(&named) => {}
         Err(what) if whole && what == object.name && db.testing().held_findings() == usize::from(early.is_empty()) => {}
@@ -2295,30 +2335,6 @@ struct Scrubbed {
     open_marked: usize,
     by_scrub: usize,
     unfound: usize,
-}
-
-/// Returns `pristine` with page `at` of the data file under `rot`.
-fn rotted_image(pristine: &Files, at: usize, rot: Rot) -> Files {
-    let mut image = pristine.clone();
-    let pid = Pid(at as u64);
-    match rot {
-        Rot::Flip => DATA.flip(&mut image, pid, (at * 2_654_435_761) % (PAGE - HEADER_LEN)),
-        Rot::Zeroed => DATA.zero(&mut image, pid),
-        Rot::Torn => {
-            let page = DATA.page_mut(&mut image, pid);
-            if page[PAGE / 2..].iter().any(|&b| b != 0) {
-                page[PAGE / 2..].fill(0);
-            } else {
-                page[..PAGE / 2].fill(0);
-            }
-        }
-    }
-    assert_ne!(
-        DATA.page(pristine, pid),
-        DATA.page(&image, pid),
-        "page {at} {rot:?}: nothing was damaged"
-    );
-    image
 }
 
 #[test]
@@ -2398,84 +2414,6 @@ fn the_scrub_files_rot_on_a_page_no_call_reads_as_a_read_would() {
     }
 }
 
-/// Fail unless nothing is marked and every read of `objects` is exact.
-fn all_exact<R: Runtime>(db: &Database<R>, objects: &[RotObject]) -> Result<(), String> {
-    if !marks(db).is_empty() {
-        return Err(format!("marks {:?}", marks(db)));
-    }
-    for o in objects {
-        let read = rot_read(db, &o.reads[0].text)?;
-        if read != Ok(o.reads[0].want.clone()) {
-            return Err(format!("{} reads {read:.300?}", o.name));
-        }
-    }
-    Ok(())
-}
-
-/// Fail unless nothing is marked and the only finding, if `unread`, names page `at` unreadable.
-fn unread_filed<R: Runtime>(db: &Database<R>, at: usize, unread: bool) -> Result<(), String> {
-    let rows = rot_read(db, FINDINGS)?.map_err(|what| format!("findings refused {what}"))?;
-    let named = format!("where: \"page {at} is unreadable\"");
-    if !marks(db).is_empty()
-        || rows.len() != usize::from(unread)
-        || !rows.iter().all(|r| r.contains(&named))
-    {
-        return Err(format!("marks {:?}, findings {rows:?}", marks(db)));
-    }
-    Ok(())
-}
-
-#[test]
-fn a_page_the_scrub_cannot_read_is_filed_unreadable_and_marks_nothing() {
-    hook_rot_panics();
-    let (pristine, _, objects) = scrub_fixture();
-    let mut defects = Vec::new();
-    #[rustfmt::skip]
-    let plans: [(&[bool], bool); 4] = [(&[true], false), (&[true, true], false), (&[true, true, true], false), (&[false, true, true], true)];
-    for o in sampled(&objects, 0) {
-        let at = pages_of(&pristine[FILE], &o)[0];
-        for (plan, rotten) in plans {
-            let image = if rotten {
-                rotted_image(&pristine, at, Rot::Flip)
-            } else {
-                pristine.clone()
-            };
-            let (all, label) = (objects.clone(), format!("page {at} {plan:?}"));
-            let unread = plan.len() == 3;
-            let answer = rot_bounded(ROT_CASE_LIMIT, move || {
-                scrubbed(image, at, plan, |db, _| {
-                    unread_filed(db, at, unread)?;
-                    if rotten { Ok(()) } else { all_exact(db, &all) }
-                })
-            });
-            let check: Vec<bool> = answer.as_ref().map_or(Vec::new(), |p| {
-                p.as_ref()
-                    .map_or(Vec::new(), |p| p.touched.iter().map(|t| t.1).collect())
-            });
-            match answer {
-                Ok(Some(pass))
-                    if pass.left == 0
-                        && check.starts_with(plan)
-                        && one_check(&pass.touched, plan.len()) => {}
-                Ok(Some(pass)) => defects.push(format!("{label}: struck {:?}", pass.touched)),
-                Ok(None) => defects.push(format!("{label}: open refused")),
-                Err(defect) => defects.push(format!("{label}: {defect:.600}")),
-            }
-        }
-    }
-    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
-}
-
-/// Returns whether the first `reads` reads of the page, and the read after a failure, ran within one
-/// second, as one check of the page and its rechecks do.
-fn one_check(touched: &[(Instant, bool)], reads: usize) -> bool {
-    let reads = if reads < 3 { reads + 1 } else { reads };
-    let span = touched
-        .get(reads - 1)
-        .map(|t| t.0.as_nanos() - touched[0].0.as_nanos());
-    span.is_some_and(|ns| ns < 1_000_000_000)
-}
-
 /// Run `image` as `scrubbed` does until a crash at `crash`. Returns the files.
 fn crashed(image: Files, crash: Instant) -> Result<Files, String> {
     let mut sim = Sim::with_files(SEED, Config::default(), image);
@@ -2492,59 +2430,4 @@ fn crashed(image: Files, crash: Instant) -> Result<Files, String> {
         Outcome::Crashed => Ok(sim.files()),
         other => Err(format!("the run ended {other:?}")),
     }
-}
-
-#[test]
-fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
-    hook_rot_panics();
-    let (pristine, _, objects) = scrub_fixture();
-    let (mut defects, mut kept, deep) = (Vec::new(), [0; 2], profile::every_case());
-    let mut unmarked_whole = 0;
-    for (kind, o) in sampled(&objects, 0).into_iter().enumerate() {
-        let rot = ROTS[kind % ROTS.len()];
-        let at = pages_of(&pristine[FILE], &o)[0];
-        let image = rotted_image(&pristine, at, rot);
-        let judge = |db: &_, early: &_| filed_as_read(db, early, at, rot, &o, &objects);
-        let baseline = scrubbed(image.clone(), at, &[], judge);
-        let baseline = baseline.and_then(|p| p.ok_or_else(|| "open refused".to_owned()));
-        if let Ok(p) = &baseline
-            && p.early.is_empty()
-            && o.mark == Quarantine::Database
-        {
-            unmarked_whole += 1;
-        }
-        let first = match baseline.map(|p| p.touched.first().map(|t| t.0)) {
-            Ok(Some(first)) => first.as_nanos(),
-            Ok(_) => panic!("page {at}: the scrub never read it"),
-            Err(defect) => {
-                defects.push(format!("page {at} {rot:?} no crash: {defect:.600}"));
-                continue;
-            }
-        };
-        let take = if deep { CRASH_AFTER_MS.len() } else { 2 };
-        for (k, ms) in CRASH_AFTER_MS.into_iter().take(take).enumerate() {
-            let crash = Instant::from_nanos(first) + Duration::from_millis(ms);
-            let (o, all) = (o.clone(), objects.clone());
-            let answer = crashed(image.clone(), crash).and_then(|image| {
-                rot_bounded(ROT_CASE_LIMIT, move || {
-                    scrubbed(image, at, &[], |db, early| {
-                        filed_as_read(db, early, at, rot, &o, &all)
-                    })
-                })
-            });
-            match answer {
-                Ok(Some(pass)) => kept[usize::from(pass.early.is_empty())] += 1,
-                Ok(None) => defects.push(format!("page {at} {rot:?} crash {k}: open refused")),
-                Err(defect) => defects.push(format!("page {at} {rot:?} crash {k}: {defect:.600}")),
-            }
-        }
-    }
-    println!("crashes with the mark kept, and before it: {kept:?}");
-    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
-    assert_reached("a crash with the mark kept", kept[0], 1);
-    assert_eq!(
-        0, kept[1],
-        "the next open marks from the record the scrub forced"
-    );
-    assert_reached("a file mark filed with no mark at open", unmarked_whole, 1);
 }

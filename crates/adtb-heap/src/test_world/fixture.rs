@@ -35,7 +35,6 @@ struct IndexAt {
 pub struct Layout {
     options: Options,
     commit_log: Option<Pid>,
-    larges: Vec<LargeStore>,
     heaps: Vec<HeapAt>,
     indexes: Vec<IndexAt>,
     trees: Vec<BTree>,
@@ -55,7 +54,6 @@ pub enum Refused {
 pub struct Storage<R: Runtime> {
     pager: Pager<R>,
     txns: Option<Transactions<R>>,
-    larges: Vec<LargeStore>,
     heaps: Vec<Heap>,
     indexes: Vec<Index>,
     trees: Vec<BTree>,
@@ -77,14 +75,12 @@ impl<R: Runtime> Storage<R> {
         Storage {
             pager,
             txns: None,
-            larges: Vec::new(),
             heaps: Vec::new(),
             indexes: Vec::new(),
             trees: Vec::new(),
             layout: Layout {
                 options: options.clone(),
                 commit_log: None,
-                larges: Vec::new(),
                 heaps: Vec::new(),
                 indexes: Vec::new(),
                 trees: Vec::new(),
@@ -123,7 +119,6 @@ impl<R: Runtime> Storage<R> {
         Ok(Storage {
             pager,
             txns,
-            larges: layout.larges.clone(),
             heaps,
             indexes,
             trees: layout.trees.clone(),
@@ -150,25 +145,18 @@ impl<R: Runtime> Storage<R> {
         self.txns.insert(txns)
     }
 
-    /// Create a store of large values.
-    pub fn large(&mut self) -> LargeStore {
+    /// Create a heap of rows `row` and its store of large values, its directory nodes `fanout`
+    /// wide.
+    pub fn heap(&mut self, row: Vec<FieldType>, fanout: u16) -> &Heap {
         let owner = self.owner();
-        let large = LargeStore::create(&self.pager, owner).expect("a large store");
-        self.larges.push(large);
-        self.layout.larges.push(large);
-        large
-    }
-
-    /// Create a heap of rows `row`, its large values in `large`, its directory nodes `fanout` wide.
-    pub fn heap(&mut self, row: Vec<FieldType>, large: LargeStore, fanout: u16) -> &Heap {
-        let owner = self.owner();
-        let heap = Heap::create_with_fanout(&self.pager, owner, row.clone(), large, fanout)
+        let store = self.owner();
+        let heap = Heap::create_with_fanout(&self.pager, (owner, store), row.clone(), fanout)
             .expect("a heap");
         self.layout.heaps.push(HeapAt {
             owner,
             root: heap.root(),
             row,
-            large,
+            large: heap.large(),
         });
         self.heaps.push(heap);
         self.heaps.last().expect("the heap just made")
@@ -292,7 +280,7 @@ mod tests {
     /// of its heaps.
     fn owners(s: &Storage<adtb_sim::SimRuntime>) -> [Vec<u32>; 5] {
         [
-            s.larges.iter().map(LargeStore::id).collect(),
+            s.heaps.iter().map(|h| h.large().id()).collect(),
             s.heaps.iter().map(|h| h.id().0).collect(),
             s.indexes.iter().map(|i| i.tree().owner()).collect(),
             s.trees.iter().map(BTree::owner).collect(),
@@ -307,9 +295,8 @@ mod tests {
         finished(&mut sim, |rt| {
             let mut s = Storage::create(&rt, &options(16));
             s.commit_log(&rt);
-            let large = s.large();
-            s.heap(row_type(0), large, 4);
-            s.heap(row_type(2), large, 4);
+            s.heap(row_type(0), 4);
+            s.heap(row_type(2), 4);
             let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)]);
             s.index(schema, BTreeSet::from([CtorId(0), CtorId(1)]));
             s.tree();
@@ -317,7 +304,7 @@ mod tests {
             made = Some((s.layout(), owners(&s)));
         });
         let (layout, made) = made.expect("the world is made");
-        assert_eq!([vec![1], vec![2, 3], vec![4], vec![5]], made[..4]);
+        assert_eq!([vec![2, 4], vec![1, 3], vec![5], vec![6]], made[..4]);
         finished(&mut sim, |rt| {
             let s = Storage::reopen(&rt, &layout).expect("the world reopens");
             assert!(s.txns.is_some(), "the commit log reopens");

@@ -1,0 +1,47 @@
+# A retag writes the row's out-of-line value to the store of the heap it moves to. A snapshot taken
+# before the retag still reads the old row's value from the store it left; once the snapshot ends,
+# vacuum frees that copy, and the source store holds nothing while the moved row reads whole.
+use pages
+
+run
+  insert docs.Draft { id: 1, text: long::x1000() ++ long::x1000() ++ long::x1000() }
+
+probe large app::docs Draft
+----
+1 chunks
+
+begin read only r
+
+in r query
+  from d in docs.Draft select bytes_len(d.text)
+----
+3000
+
+run
+  update d in docs.Draft where d.id == 1 set Final { d with text: d.text }
+
+probe large app::docs Final
+----
+1 chunks
+
+in r query
+  from d in docs.Draft select d.text == long::x1000() ++ long::x1000() ++ long::x1000()
+----
+True
+
+commit r
+
+run
+  vacuum docs
+
+probe large app::docs Draft
+----
+0 chunks
+
+query
+  from d in docs.Final select d.text == long::x1000() ++ long::x1000() ++ long::x1000()
+----
+True
+
+probe holding verify
+----

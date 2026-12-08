@@ -199,14 +199,13 @@ fn planted() -> Files {
             let structures = catalog.structures();
             let inventory = structures.inventory(Some(txns));
             let mut unsettled = false;
-            for (store, heaps) in verify::stores(&inventory) {
-                for heap in heaps {
-                    let pointers = heap.out_of_line(pager).expect("the heap reads");
-                    for p in pointers.expect("the heap is sound") {
-                        store
-                            .plant_count(pager, p.first, 1 + PLANTED)
-                            .expect("the head recounts");
-                    }
+            for (_, heap) in inventory.sums.iter().flat_map(|s| &s.heaps) {
+                let store = heap.large();
+                let pointers = heap.out_of_line(pager).expect("the heap reads");
+                for p in pointers.expect("the heap is sound") {
+                    store
+                        .plant_count(pager, p.first, 1 + PLANTED)
+                        .expect("the head recounts");
                 }
                 unsettled |= store.unsettle(pager).expect("the store reads");
             }

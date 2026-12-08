@@ -56,11 +56,11 @@ impl Target {
 #[derive(Clone, Copy, Debug)]
 enum Replacement {
     Kind(PageKind),
-    /// The first page of the large-value store, a heap page of another owner.
+    /// The first page of Apple's large-value store, a heap page of another owner.
     Large,
 }
 
-/// The fixture's files, the first page of each target's heap and of the large-value store, and
+/// The fixture's files, the first page of each target's heap and of Apple's large-value store, and
 /// the versions of each target's heap.
 struct Fixture {
     files: Files,
@@ -103,9 +103,9 @@ impl Fixture {
                     "{t:?}"
                 );
                 pages.insert(t.ctor, pid);
-                let large = testing.large("app::identities", t.ctor).unwrap();
-                pages.insert("large", testing.pages(large).unwrap()[0]);
             }
+            let large = testing.large("app::identities", "Apple").unwrap();
+            pages.insert("large", testing.pages(large).unwrap()[0]);
             db.close().unwrap();
             (pages, versions)
         });

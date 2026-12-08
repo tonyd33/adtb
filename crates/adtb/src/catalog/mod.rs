@@ -42,10 +42,10 @@ mod transaction;
 mod validate;
 pub(crate) mod values;
 
+pub(crate) use structures::Structures;
 pub(crate) use structures::index_holder;
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use structures::relation_holder;
-pub(crate) use structures::{Name, Structures};
 
 #[cfg(test)]
 mod admit_tests;
@@ -70,7 +70,7 @@ mod oplog_tests;
 #[cfg(test)]
 mod tests;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock, OnceLock};
 
@@ -139,7 +139,7 @@ use transaction::Change;
 /// The name of the schema owner's role, the grantor of every log grant.
 pub(crate) use adtb_lang::evolve::OWNER_ROLE;
 
-/// The heap id of the large-value store every heap shares. Heap ids and the owners of the trees
+/// The heap id of the large-value store of the roots heap. Heap ids and the owners of the trees
 /// the catalog makes count up from here, above every index id and below every held key index's.
 const LARGE: u32 = 1 << 30;
 /// The heap id of the heap that names every other heap's and index's root.
@@ -254,7 +254,6 @@ pub(crate) struct Catalog {
     compiled: Compiled,
     texts: ElementTexts,
     root: Pid,
-    large: LargeStore,
     roots: Roots,
     heaps: BTreeMap<(RelId, u32), Arc<Heap>>,
     indexes: Indexes,
@@ -416,8 +415,9 @@ fn update_root<R: Runtime>(
 /// What the rows of the roots heap visible at a snapshot name.
 #[derive(Default)]
 struct Named {
-    /// The heap id and root of each constructor relation, by relation id and constructor id.
-    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid)>,
+    /// The heap id and root of each constructor relation and its large-value store, by relation
+    /// id and constructor id.
+    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid, LargeStore)>,
     indexes: BTreeMap<CatIndexId, Pid>,
     keys: OrderKeys,
     /// The text of each migration, by version.
@@ -438,8 +438,10 @@ impl Named {
                 ctor,
                 heap,
                 at,
+                large,
             } => {
-                self.heaps.insert((rel, ctor), (heap, at));
+                let large = LargeStore::open(large.0, large.1);
+                self.heaps.insert((rel, ctor), (heap, at, large));
             }
             RootsRow::IndexRoot { index, at } => {
                 self.indexes.insert(index, at);
@@ -458,7 +460,8 @@ impl Named {
                 ctor,
                 heap,
                 at,
-            } => self.history.heap((rel, ctor), (heap, at)),
+                large,
+            } => (self.history).heap((rel, ctor), (heap, at, LargeStore::open(large.0, large.1))),
             RootsRow::HistoryIndex { rel, owner, at } => self.history.index(rel, (owner, at)),
             RootsRow::Held {
                 dropped,
@@ -633,9 +636,8 @@ impl Catalog {
         txns: &Transactions<R>,
         pid: Pid,
     ) -> Result<Catalog, Error> {
-        let large = LargeStore::create(pager, LARGE)?;
-        let roots = Roots::create(pager, large)?;
-        let kept = Kept::create(pager, FIRST_HEAP, FIRST_HEAP + 1)?;
+        let roots = Roots::create(pager)?;
+        let kept = Kept::create(pager, FIRST_HEAP)?;
         let named = roots.named();
         let next = Checked::engine()?;
         let empty = Catalog {
@@ -644,12 +646,11 @@ impl Catalog {
             compiled: next.compiled.clone(),
             texts: next.texts.clone(),
             root: pid,
-            large,
             roots,
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
             keys: OrderKeys::new(),
-            next_heap: FIRST_HEAP + 2,
+            next_heap: FIRST_HEAP + 1,
             sequences: Pid(0),
             query_memory: DEFAULT_QUERY_MEMORY,
             readers: Readers::default(),
@@ -695,7 +696,7 @@ impl Catalog {
         change
             .commit_changing(pid, |p| {
                 let mut root = Root::read(p);
-                root.large = (large.id(), large.root());
+                root.large = catalog.roots.large();
                 root.roots = named;
                 root.next_heap = catalog.next_heap;
                 catalog.kept.name(&mut root);
@@ -736,7 +737,8 @@ impl Catalog {
         if changing != Changing::None {
             let freed = catalog.free_unreached(pager, &txns);
             let lowered = freed.and_then(|f| {
-                let stores = [catalog.large, catalog.kept.large()];
+                let heaps = catalog.every_heap().map(|h| h.large());
+                let stores: Vec<_> = heaps.chain([catalog.roots.store()]).collect();
                 verify::lower_overcounted(pager, &stores, &f.report)?;
                 Ok(f.released)
             });
@@ -777,7 +779,7 @@ impl Catalog {
             if found.0 != PageKind::Catalog as u16 {
                 return Err(Rot::RootPage { pid, found }.into());
             }
-            if found.1 != root::FORMAT && found.1 != root::UNSEEDED {
+            if found.1 != root::FORMAT {
                 return Err(Error::FormatTooOld(found.1));
             }
             Root::read(&page)
@@ -809,7 +811,7 @@ impl Catalog {
         for (r, c) in ctor_relations(schema) {
             let rid = rel_id(schema, r);
             let cid = ctor_id(schema, r, c);
-            let Some(&(id, at)) = named.heaps.get(&(rid, cid)) else {
+            let Some(&(id, at, large)) = named.heaps.get(&(rid, cid)) else {
                 let name = &schema.relation(r).name;
                 return Err(Error::Missing(format!("heap of {name} constructor {cid}")));
             };
@@ -844,6 +846,13 @@ impl Catalog {
             &heaps,
             &key_indexes(schema, &stored),
         )?;
+        let every = || heaps.values().chain(kept.heaps());
+        let mut ids: BTreeSet<u32> = every().map(|h| h.id().0).chain([ROOTS]).collect();
+        for store in every().map(|h| h.large().id()).chain([roots.store().id()]) {
+            if !ids.insert(store) {
+                return Err(Rot::SharedStore(store).into());
+            }
+        }
         let hash = read::stored_hashes(
             pager,
             &txns,
@@ -857,7 +866,6 @@ impl Catalog {
             compiled,
             texts,
             root: pid,
-            large,
             roots,
             heaps,
             indexes: stored,
@@ -887,7 +895,6 @@ impl Catalog {
             hash: VersionHash::empty(),
             compiled: committed(compiled)?,
             root: pager.catalog_root(),
-            large,
             roots: Roots::open(pager, (ROOTS, Pid(0)), large)?,
             heaps: BTreeMap::new(),
             indexes: Indexes::default(),
@@ -909,43 +916,36 @@ impl Catalog {
     }
 
     /// Free every page the catalog's structures do not reach, as a walk of the pages each
-    /// structure owns finds them, first counting each version on a page of a heap of `gone` off
-    /// the large values it points at. A page whose versions it could not count off is freed with its heads left overcounted,
-    /// and so is a page it cannot read while `gone` is not empty: [`Freed::counted`] is then
-    /// false. Then remove the mark on each heap and index no structure holds; [`Freed::released`]
-    /// is false when that fails.
+    /// structure owns finds them. Then remove the mark on each heap and index no structure holds;
+    /// [`Freed::released`] is false when that fails.
     ///
     /// Errors:
     /// - The damage found, freeing nothing, if a damaged page keeps it from finding
     ///   every structure's pages.
     ///
-    /// Precondition: no structure reaches a heap of `gone`, no transaction reads one, and no
-    /// call counted its versions off before.
+    /// Precondition: no transaction reads a heap or store no structure reaches.
     fn free_leaked<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        gone: &[Arc<Heap>],
     ) -> Result<Freed, Error> {
-        self.free_walked(pager, txns, gone, Walked::Owned)
+        self.free_walked(pager, txns, Walked::Owned)
     }
 
-    /// Free every page the catalog's structures do not reach as [`Catalog::free_leaked`] does,
-    /// with no heap gone, by a walk that also finds each large-value head counting more versions
-    /// than point at it.
+    /// Free every page the catalog's structures do not reach as [`Catalog::free_leaked`] does, by
+    /// a walk that also finds each large-value head counting more versions than point at it.
     fn free_unreached<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
     ) -> Result<Freed, Error> {
-        self.free_walked(pager, txns, &[], Walked::Counted)
+        self.free_walked(pager, txns, Walked::Counted)
     }
 
     fn free_walked<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        gone: &[Arc<Heap>],
         walked: Walked,
     ) -> Result<Freed, Error> {
         let depth = match walked {
@@ -957,34 +957,20 @@ impl Catalog {
         if !report.complete {
             return Err(unfinished(&report));
         }
-        let gone: BTreeMap<u32, &Heap> = gone.iter().map(|h| (h.id().0, h.as_ref())).collect();
-        let mut counted = true;
         for p in report.leaked() {
-            let read =
-                faults::injected(faults::Step::ReadLeaked).map_or_else(|| pager.read(p), Err);
-            match read.map(|page| page.owner()) {
-                Ok(owner) => {
-                    if let Some(heap) = gone.get(&owner) {
-                        counted &= heap.release_page(pager, p);
-                    }
-                }
-                Err(e) => {
-                    counted &= gone.is_empty();
-                    if e.damage != storage::Damage::Unreadable {
-                        pager.scrap(p)?;
-                        continue;
-                    }
-                }
+            let read = faults::injected(faults::Step::ReadLeaked)
+                .map_or_else(|| pager.read(p).map(drop), Err);
+            if let Err(e) = read
+                && e.damage != storage::Damage::Unreadable
+            {
+                pager.scrap(p)?;
+                continue;
             }
             pager.free(p)?;
         }
         let objects = structures.objects();
         let released = pager.release_gone(|o| !objects.contains(&o)).is_ok();
-        Ok(Freed {
-            report,
-            counted,
-            released,
-        })
+        Ok(Freed { report, released })
     }
 
     /// Returns every heap of this catalog, current and history.
@@ -1009,15 +995,6 @@ impl Catalog {
         dropped
             .filter(|o| !held.contains(o))
             .chain(rebuilt)
-            .collect()
-    }
-
-    /// Returns each heap of this catalog, current or history, that `next` does not hold.
-    fn heaps_gone_in(&self, next: &Catalog) -> Vec<Arc<Heap>> {
-        let held: BTreeSet<u32> = next.every_heap().map(|h| h.id().0).collect();
-        self.every_heap()
-            .filter(|h| !held.contains(&h.id().0))
-            .cloned()
             .collect()
     }
 
@@ -1282,8 +1259,6 @@ struct Migrating<'a, R: Runtime> {
     txns: &'a Transactions<R>,
     x: Xid,
     hold: Hold,
-    /// Every heap the transaction created.
-    made: RefCell<Vec<Arc<Heap>>>,
     /// The next structure id the transaction gives: one past the highest it took.
     top: Cell<u32>,
 }
@@ -1301,8 +1276,6 @@ enum Walked {
 struct Freed {
     /// The report the leaked pages were found by.
     report: Report,
-    /// Whether every version on a page of a heap it was given was counted off.
-    counted: bool,
     /// Whether every mark it was to remove was removed.
     released: bool,
 }
@@ -1327,19 +1300,17 @@ impl<R: Runtime> Migrating<'_, R> {
         )
     }
 
-    /// Create an empty heap with id `id` whose rows have fields `row`, out-of-line values in
-    /// `large`, and add it to `made`.
     /// Give no structure id below `from`.
     fn ids_from(&self, from: u32) {
         self.top.set(self.top.get().max(from));
     }
 
-    /// Create an empty heap of a structure id no structure has had.
-    fn create_heap(&self, row: Vec<FieldType>, large: LargeStore) -> Result<Arc<Heap>, Error> {
+    /// Create an empty heap whose rows have fields `row`, and its large-value store, each of a
+    /// structure id no structure has had.
+    fn create_heap(&self, row: Vec<FieldType>) -> Result<Arc<Heap>, Error> {
         let id = self.took()?;
-        let heap = Arc::new(Heap::create(self.pager, id, row, large)?);
-        self.made.borrow_mut().push(heap.clone());
-        Ok(heap)
+        let store = self.took()?;
+        Ok(Arc::new(Heap::create(self.pager, id, store, row)?))
     }
 
     /// Create an empty tree owned by a structure id no structure has had.
@@ -1385,5 +1356,6 @@ fn heap_root(rid: CatRelId, cid: CatCtorId, heap: &Heap) -> RootsRow {
         ctor: cid,
         heap: heap.id().0,
         at: heap.root(),
+        large: (heap.large().id(), heap.large().root()),
     }
 }

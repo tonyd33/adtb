@@ -1233,9 +1233,9 @@ transaction when the call failed on a page, an index finding refused it
 or the transactions layer failed; a call a mark refused before it read
 anything leaves the transaction open. A page maps as follows:
 
-- a page of a constructor's heap, current or history, marks that heap; a
-  page of an index marks that index, and a page of a history key index
-  marks its key index;
+- a page of a constructor's heap, current or history, or of that heap's
+  large-value store, marks that heap; a page of an index marks that
+  index, and a page of a history key index marks its key index;
 - a mark comes only from a page that fails its checksum or log position,
   or that a caller holding its exclusive latch refused as out of shape,
   which maps as a checksum failure does. A walk takes no latch, so a shape
@@ -1248,14 +1248,14 @@ anything leaves the transaction open. A page maps as follows:
   as a storage failure naming the page; its record stays unmapped, and the
   next open or end of a call or pass maps it again. A commit does not, and the
   page still refuses every read, so no commit writes through it;
-- a page of a relation of an engine module and a page of the large-value
-  store every heap shares mark the database;
+- a page of a relation of an engine module marks the database;
 - a page of the commit times tree, which records when each transaction kept
   in history committed, marks the database;
 - an allocated page a complete walk of every heap and index does not
   reach marks nothing at open and the database once the database runs;
 - a page of the heap of the catalog's rows, which also holds the kept
-  rows, marks the database at open and nothing once the database runs.
+  rows, or of its large-value store, marks the database at open and
+  nothing once the database runs.
   Once it runs, a walk of that heap stopped by damage leaves the mapping
   incomplete;
 - a page the allocation bitmap calls free, read before and after the walk,

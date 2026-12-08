@@ -171,12 +171,13 @@ it, and say below which of them record damage or set marks.
   and history key index of the database's relations.
 - `holder` answers the `Holder` of the object's pages, the structure
   storage.md §8 maps a damaged page by: a relation's heap or index, with
-  whether its relation is of an engine module, the large-value store, or
-  the engine structure it is.
+  whether its relation is of an engine module, or the engine structure it
+  is. A large-value store answers its heap's.
 - `own_mark` answers the mark that names a heap or an index alone, as a
   `Mark` plant sets it and admission of a call checks it; a history heap
-  or index answers its relation's heap's or key index's. A large-value
-  store or an engine structure answers `Failed::Shared`.
+  or index answers its relation's heap's or key index's, and a
+  large-value store its heap's. An engine structure answers
+  `Failed::Shared`.
 - `owner`, `root`, `pages`, `owned`, `reachable`, `ctors`, `key_schema`,
   `commit_log`, `entries`, `all_entries`, `versions`, `read`, `headers`,
   `status`, `layout`, `is_free` and `allocated` answer what the

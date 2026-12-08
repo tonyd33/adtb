@@ -51,8 +51,8 @@ the database
 probe catalog
 ----
 change None
-next heap 6
+next heap 10
 app::users.User heap 0
 app::users key id over User
-more::ts.T heap 3
+more::ts.T heap 5
 more::ts key id over T

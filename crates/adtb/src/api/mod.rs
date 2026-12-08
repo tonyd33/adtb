@@ -52,7 +52,7 @@ use adtb_sys::panics::Inside;
 use cause::{Broken, corrupt};
 use entered::{Enters, Handle};
 use failed_open::{failed_create, finish_create, open_damage};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -74,7 +74,7 @@ use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
 use crate::storage::policy::Phase;
-use crate::storage::{self, LATCHES_PER_THREAD, MapPoint, Opening, Pager};
+use crate::storage::{self, LATCHES_PER_THREAD, MapPoint, MarkFailure, Opening, Pager, Quarantine};
 use crate::write::{self, Setup};
 
 use entered::Entered;
@@ -764,19 +764,21 @@ fn unsupported(what: &str) -> Error {
 /// and mark what holds it, then mark what the commit log's damage refusing the database whole
 /// marks. A page of the catalog or commit log marks the database. A page nothing maps marks
 /// nothing. A failure to write a mark is left to the next open, which maps the same records.
+/// Returns each object whose mark holds only in memory, with why.
 fn mark_open_damage<R: Runtime>(
     pager: &Pager<R>,
     opening: &Opening,
     catalog: &Catalog,
     txns: &Transactions<R>,
-) {
+) -> BTreeMap<Quarantine, MarkFailure> {
     let structures = catalog.structures();
-    pager.map_at(
+    let failed = pager.map_at(
         &MapPoint::open(opening),
         |pid| structures.holders(pager, txns, pid, Phase::Opening),
         opening,
     );
     pager.map_open_cause(opening);
+    failed
 }
 
 /// Map the damage recorded after `opening` failed: by the catalog's structures, else by what
@@ -1071,15 +1073,12 @@ impl<R: Runtime> Engine<R> {
         if let (Some(why), Some(_)) = (pager.unarmed(), *unapplied) {
             return Err(cause::unarmed(why));
         }
-        mark_open_damage(&pager, opening, &catalog, &txns);
+        drop(mark_open_damage(&pager, opening, &catalog, &txns));
         let clog_damaged = pager.whole_cause().is_some();
         let writable = !pager.opens_unwritten();
         catalog.set_query_memory(query_memory(options));
         diverged(&catalog, log)?;
         let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
-        if writable {
-            catalog.seed_settings(&pager, &txns).map_err(corrupt)?;
-        }
         let opened = micros(pager.wall());
         let regs = &commanded(&options.registrations, &stored, opened, &settings)?;
         let hashes = opened_hashes(&catalog, regs)?;
@@ -1107,10 +1106,11 @@ impl<R: Runtime> Engine<R> {
             catalog.counters(&pager).map_err(corrupt)?;
             catalog.record_grants(&pager, &txns).map_err(corrupt)?;
             let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
-            let migrated = migrate::migrate(&mut catalog, (&pager, &txns), log, &live, replay);
+            let migrated =
+                migrate::migrate(&mut catalog, (&pager, &txns, opening), log, &live, replay);
             *unapplied = migrate::unapplied(&catalog, log);
             let migrated = migrated?;
-            mark_open_damage(&pager, opening, &catalog, &txns);
+            drop(mark_open_damage(&pager, opening, &catalog, &txns));
             migrated
         } else {
             migrate::Migrated::unwritten(&pager)

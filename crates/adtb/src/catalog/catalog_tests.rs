@@ -680,7 +680,7 @@ fn a_marked_header_naming_no_catalog_fails_and_frees_nothing() {
     let mut sim = Sim::new(33, Config::default());
     finished(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FRAMES)).expect("create");
-        crate::heap::LargeStore::create(&pager, 1).expect("a stray page");
+        crate::heap::Heap::create(&pager, 1, 2, Vec::new()).expect("stray pages");
         pager.flush_log();
     });
     let (opened, changing, _, before, after) =
@@ -933,5 +933,24 @@ fn every_structure_id_a_rewrite_takes_is_new_and_below_next_heap_and_owns_its_pa
             assert!(report.is_clean() && report.complete, "{text}: {report:#?}");
             seen.extend(now);
         }
+    });
+}
+
+/// A page of the catalog rows' large-value store is held by the catalog's rows when the open maps
+/// damage from the root page alone, as when the catalog fails to load.
+#[test]
+fn an_unopened_catalog_maps_a_page_of_its_rows_store_to_the_catalogs_rows() {
+    let mut sim = Sim::new(31, Config::default());
+    finished(&mut sim, |rt: SimRuntime| {
+        let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
+        let (catalog, _txns) = Catalog::create(rt, &pager).expect("the catalog");
+        let rows = catalog.structures().rows().expect("the catalog's rows");
+        let page = rows.large().root();
+        let held = crate::catalog::Structures::unopened(&pager).holders(&pager, page);
+        assert_eq!(
+            Some(BTreeSet::from([storage::policy::Holder::CatalogRows])),
+            held
+        );
+        pager.close();
     });
 }

@@ -25,7 +25,7 @@ impl Catalog {
         match self.restamp_in(change.writes(), version, hash) {
             Ok(()) => {
                 let landed = change.commit()?;
-                self.end_landed(pager, txns, landed, &[]);
+                self.end_landed(pager, txns, landed);
                 Ok(())
             }
             Err(e) => Err(change.abandon(e)),
@@ -56,7 +56,7 @@ impl Catalog {
         match deleted {
             Ok(deleted) => {
                 let landed = change.commit()?;
-                self.end_landed(pager, txns, landed, &[]);
+                self.end_landed(pager, txns, landed);
                 Ok(deleted)
             }
             Err(e) => Err(change.abandon(e)),

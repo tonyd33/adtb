@@ -869,7 +869,7 @@ fn unprovable() -> Unprovable {
     let before = sim.files();
     process::run(&mut sim, |rt| {
         let db = open(rt);
-        for i in 0..200 {
+        for i in 0..400 {
             api::results(&db, &format!(r#"insert users {{ name: "{i}" }}"#));
         }
         db.close().unwrap();

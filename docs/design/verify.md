@@ -23,8 +23,7 @@ Inventory {
 }
 ```
 
-A sum's large-value store is the one its heaps name; a store shared by
-several sums is checked once.
+Each heap's large-value store is checked with that heap.
 
 Preconditions:
 
@@ -133,11 +132,11 @@ close waits for at most one page's finish or one store:
    holds; under it a descent from the root by the page's low key must
    reach that page still at its level and still lacking its downlink, or
    the page is passed over. A tree whose walk fails is left as it is.
-2. Holding vacuum off, for each large-value store and the heaps whose
-   versions point into it, `mend_store(pager, store, heaps, since,
-   settled)` checks them alone as `verify` does, lowers every head it
-   found `Overcounted` to the versions pointing at it, and settles every
-   directory it found `Unsettled`. It frees no `Leaked` page.
+2. Holding vacuum off, for each heap, `mend_store(pager, heap, since,
+   settled)` checks the heap and its large-value store alone as `verify`
+   does, lowers every head it found `Overcounted` to the versions of the
+   heap pointing at it, and settles every directory it found
+   `Unsettled`. It frees no `Leaked` page.
 
 Preconditions of `mend_store`:
 
@@ -204,7 +203,7 @@ format of its structure. Of the pager's own findings, a damaged page becomes the
 `Damaged` does, and the others become `Structure`.
 
 `verify r` filters page findings to the pages of `r`'s heaps, their
-large-value store and `r`'s indexes, and reports no log finding.
+large-value stores and `r`'s indexes, and reports no log finding.
 
 A running `verify` has a row in `sys::jobs`, removed when it ends, by a
 panic included. A failure to keep the findings fails no run: the run

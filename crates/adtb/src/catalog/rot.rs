@@ -65,6 +65,8 @@ pub enum Rot {
     Unborn(u32),
     /// No roots row names the heap of this id.
     Nameless(u32),
+    /// A large-value store whose id is another heap's or store's.
+    SharedStore(u32),
     /// An entry of the index of this id names no version.
     Orphaned(u32),
     /// Two rows hold this keyed fact.
@@ -126,6 +128,7 @@ impl Rot {
             | Rot::KeptRow(_)
             | Rot::Unborn(_)
             | Rot::Nameless(_)
+            | Rot::SharedStore(_)
             | Rot::Orphaned(_)
             | Rot::Twice(_)
             | Rot::KeptFormat(_)
@@ -185,8 +188,7 @@ pub(crate) fn detail(e: &Error) -> String {
         Error::Quarantined(_, what) => format!("{what} is quarantined"),
         Error::Exec(e) => exec::detail(e.error()),
         Error::FormatTooOld(format) => format!(
-            "the file is of catalog format {format}; this engine opens only formats {} and {}",
-            super::root::UNSEEDED,
+            "the file is of catalog format {format}; this engine opens only format {}",
             super::root::FORMAT
         ),
     }
@@ -243,6 +245,12 @@ impl fmt::Display for Rot {
             Rot::KeptRow(fields) => write!(f, "a kept row holds {}", listed(fields)),
             Rot::Twice(what) => write!(f, "two rows hold {what}"),
             Rot::Nameless(heap) => write!(f, "no roots row names heap {heap}"),
+            Rot::SharedStore(store) => {
+                write!(
+                    f,
+                    "large-value store {store} shares its id with another heap or store"
+                )
+            }
             Rot::Unborn(heap) => write!(
                 f,
                 "heap {heap} is named by a transaction that applied no migration"

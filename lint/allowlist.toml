@@ -64,7 +64,7 @@
 "crates/adtb-heap/src/heap/fixed.rs" = 1
 "crates/adtb-heap/src/heap/handle/mod.rs" = 7
 "crates/adtb-heap/src/heap/handle/observe.rs" = 1
-"crates/adtb-heap/src/heap/handle/successor.rs" = 4
+"crates/adtb-heap/src/heap/handle/successor.rs" = 3
 "crates/adtb-heap/src/heap/large.rs" = 12
 "crates/adtb-heap/src/heap/page.rs" = 4
 "crates/adtb-heap/src/heap/prune.rs" = 3
@@ -386,7 +386,7 @@
 "crates/adtb/src/catalog/history.rs" = 6
 "crates/adtb/src/catalog/kept.rs" = 4
 "crates/adtb/src/catalog/readers.rs" = 8
-"crates/adtb/src/catalog/root.rs" = 7
+"crates/adtb/src/catalog/root.rs" = 6
 "crates/adtb/src/catalog/rows.rs" = 6
 "crates/adtb/src/delta/mod.rs" = 14
 "crates/adtb/src/test_world/grants.rs" = 6

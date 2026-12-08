@@ -1,6 +1,6 @@
 //! The structures that keep the versions the retention window keeps: a history heap for each
-//! constructor relation and a history key index for each relation, over a large-value store of
-//! their own, and the record of the window.
+//! constructor relation, each with its own large-value store, and a history key index for each
+//! relation, and the record of the window.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -54,7 +54,6 @@ type Migrations = (BTreeMap<u64, (Xid, (Pid, Slots))>, BTreeMap<u32, u64>);
 /// that index's key schema, constructors and page owner.
 #[derive(Clone, Debug)]
 pub(super) struct Kept {
-    large: LargeStore,
     record: BTree,
     heaps: BTreeMap<(RelId, u32), (Arc<Heap>, u32)>,
     indexes: BTreeMap<RelId, (Index, u32)>,
@@ -63,13 +62,14 @@ pub(super) struct Kept {
 /// What the rows of the roots heap name of the history structures.
 #[derive(Debug, Default)]
 pub(super) struct Names {
-    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid)>,
+    heaps: BTreeMap<(CatRelId, CatCtorId), (u32, Pid, LargeStore)>,
     indexes: BTreeMap<CatRelId, (u32, Pid)>,
 }
 
 impl Names {
-    /// Name history heap `at` of constructor relation `rc`.
-    pub(super) fn heap(&mut self, rc: (CatRelId, CatCtorId), at: (u32, Pid)) {
+    /// Name history heap `at` of constructor relation `rc`, by heap id, root and large-value
+    /// store.
+    pub(super) fn heap(&mut self, rc: (CatRelId, CatCtorId), at: (u32, Pid, LargeStore)) {
         self.heaps.insert(rc, at);
     }
 
@@ -93,22 +93,15 @@ impl Kept {
     /// Returns the history structures of a catalog that cannot be read: none, over no page.
     pub(super) fn unread() -> Kept {
         Kept {
-            large: LargeStore::open(0, Pid(0)),
             record: BTree::open(Pid(0), 0),
             heaps: BTreeMap::new(),
             indexes: BTreeMap::new(),
         }
     }
 
-    /// Allocate an empty large-value store with heap id `large` and an empty record whose pages
-    /// carry `owner`, keeping history for no relation yet.
-    pub(super) fn create<R: Runtime>(
-        pager: &Pager<R>,
-        large: u32,
-        owner: u32,
-    ) -> Result<Kept, Error> {
+    /// Allocate an empty record whose pages carry `owner`, keeping history for no relation yet.
+    pub(super) fn create<R: Runtime>(pager: &Pager<R>, owner: u32) -> Result<Kept, Error> {
         Ok(Kept {
-            large: LargeStore::create(pager, large)?,
             record: Past::create(pager, owner)?.tree(),
             heaps: BTreeMap::new(),
             indexes: BTreeMap::new(),
@@ -127,15 +120,14 @@ impl Kept {
         heaps: &BTreeMap<(RelId, u32), Arc<Heap>>,
         keys: &BTreeMap<RelId, &Index>,
     ) -> Result<Kept, Error> {
-        let large = LargeStore::open(root.history_large.0, root.history_large.1);
         let mut out = Kept {
-            large,
             record: BTree::open(root.record.1, root.record.0),
             heaps: BTreeMap::new(),
             indexes: BTreeMap::new(),
         };
         for &(r, c) in heaps.keys() {
-            let Some(&(id, at)) = names.heaps.get(&(rel_id(schema, r), ctor_id(schema, r, c)))
+            let Some(&(id, at, large)) =
+                names.heaps.get(&(rel_id(schema, r), ctor_id(schema, r, c)))
             else {
                 let name = &schema.relation(r).name;
                 return Err(Error::Missing(format!(
@@ -157,9 +149,8 @@ impl Kept {
         Ok(out)
     }
 
-    /// Name the large-value store and the record in `root`.
+    /// Name the record in `root`.
     pub(super) fn name(&self, root: &mut Root) {
-        root.history_large = (self.large.id(), self.large.root());
         root.record = (self.record.owner(), self.record.root());
     }
 
@@ -175,7 +166,6 @@ impl Kept {
         gone: &mut Vec<RootsRow>,
     ) -> Result<Kept, Error> {
         let mut out = Kept {
-            large: self.large,
             record: self.record,
             heaps: BTreeMap::new(),
             indexes: BTreeMap::new(),
@@ -188,7 +178,7 @@ impl Kept {
                     .insert((r, c), (self.heap_of(b.old, rid, cid), of));
                 continue;
             }
-            let heap = b.m.create_heap(current.row_type(), self.large)?;
+            let heap = b.m.create_heap(current.row_type())?;
             named.push(heap_row(rid, cid, &heap));
             out.heaps.insert((r, c), (heap, of));
         }
@@ -217,11 +207,6 @@ impl Kept {
             }
         }
         Ok(out)
-    }
-
-    /// Returns the large-value store of every history heap.
-    pub(super) fn large(&self) -> LargeStore {
-        self.large
     }
 
     /// Returns every history heap.
@@ -287,6 +272,7 @@ fn heap_row(rid: CatRelId, cid: CatCtorId, heap: &Heap) -> RootsRow {
         ctor: cid,
         heap: heap.id().0,
         at: heap.root(),
+        large: (heap.large().id(), heap.large().root()),
     }
 }
 

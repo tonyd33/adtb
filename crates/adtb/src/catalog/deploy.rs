@@ -9,12 +9,11 @@ use adtb_lang::types::RelId;
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::{self, FIRST_EDITABLE, HEADER_LEN, PageKind, Pager, Position};
+use crate::storage::{Pager, Position};
 
 use super::change::Data;
 use super::codec::{Codec, Decode, GrantKind, RoleGrant, SettingRow};
 use super::ids::{EngineRel, ctor_id, rel_id};
-use super::root::{FORMAT, UNSEEDED};
 use super::{Broken, Catalog, Change, Error, Fact, Snapshot, Writer, delete_rows};
 
 /// The relations of deployment state, the only relations a deploy writes.
@@ -48,53 +47,6 @@ pub(super) fn default_settings(schema: &Schema) -> Data {
 }
 
 impl Catalog {
-    /// Returns whether the file holds a row of every setting: false for a file of the root format
-    /// that predates the seeding of the defaults.
-    pub(crate) fn seeded<R: Runtime>(&self, pager: &Pager<R>) -> Result<bool, Error> {
-        Ok(storage::format(&pager.read(self.root)?) != UNSEEDED)
-    }
-
-    /// Insert the default row of each setting `catalog::settings` holds no row of as one
-    /// transaction, then raise the root page to [`FORMAT`]. Writes nothing in a file that is
-    /// [`Catalog::seeded`].
-    pub(crate) fn seed_settings<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        txns: &Transactions<R>,
-    ) -> Result<(), Error> {
-        if self.seeded(pager)? {
-            return Ok(());
-        }
-        let codec = Codec::<SettingRow>::new(self.schema());
-        let held: Vec<_> = (self.committed(pager, txns, &codec)?.into_iter())
-            .map(SettingRow::ctor)
-            .collect();
-        let inserted: Vec<_> = SettingRow::defaults()
-            .into_iter()
-            .filter(|s| !held.contains(&s.ctor()))
-            .map(|s| codec.row(s))
-            .collect();
-        if !inserted.is_empty() {
-            let relation = codec.relation();
-            let deleted = Vec::new();
-            self.rewrite(
-                pager,
-                txns,
-                &[Rewrite {
-                    relation,
-                    deleted,
-                    inserted,
-                }],
-                &[],
-            )?;
-        }
-        pager.update(&[self.root], |p| {
-            let edit = storage::header_edit(FORMAT, PageKind::Catalog, 0, storage::flags(p[0]));
-            p[0][FIRST_EDITABLE..HEADER_LEN].copy_from_slice(&edit);
-        })?;
-        Ok(())
-    }
-
     /// Returns the rows of `r` the latest commit holds.
     pub(super) fn committed_rows<R: Runtime>(
         &self,
@@ -205,7 +157,7 @@ impl Catalog {
         if let Err(e) = done {
             return Err(change.abandon(e));
         }
-        let lsn = self.end_landed(pager, txns, change.commit()?, &[]);
+        let lsn = self.end_landed(pager, txns, change.commit()?);
         Ok(pager.position(lsn))
     }
 }

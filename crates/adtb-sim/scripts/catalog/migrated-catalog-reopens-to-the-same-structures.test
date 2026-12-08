@@ -5,10 +5,10 @@ use catalog-running
 probe catalog
 ----
 change None
-next heap 10
-auth::identities.EmailPass heap 1
-auth::identities.Google heap 2
-auth::identities.Apple heap 3
+next heap 18
+auth::identities.EmailPass heap 2
+auth::identities.Google heap 4
+auth::identities.Apple heap 6
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass
@@ -23,10 +23,10 @@ reopen
 probe catalog
 ----
 change None
-next heap 10
-auth::identities.EmailPass heap 1
-auth::identities.Google heap 2
-auth::identities.Apple heap 3
+next heap 18
+auth::identities.EmailPass heap 2
+auth::identities.Google heap 4
+auth::identities.Apple heap 6
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass

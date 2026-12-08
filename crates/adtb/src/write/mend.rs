@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::btree::BTree;
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::verify::{Mended, finish_splits, mend_store, stores};
+use crate::verify::{Mended, finish_splits, mend_store};
 
 use super::Database;
 
@@ -66,13 +66,13 @@ impl<R: Runtime> Database<R> {
             mended.stop(STOPPED.into());
             return mended;
         };
-        for (store, heaps) in stores(&inventory) {
+        for (_, heap) in inventory.sums.iter().flat_map(|s| &s.heaps) {
             if !go() {
                 mended.stop(STOPPED.into());
                 return mended;
             }
             let settled = || self.ended_below(self.txns().next(), go, pause);
-            mend_store(&self.pager, store, &heaps, since, settled, &mut mended);
+            mend_store(&self.pager, heap, since, settled, &mut mended);
         }
         mended
     }

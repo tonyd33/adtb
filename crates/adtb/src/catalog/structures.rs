@@ -52,21 +52,20 @@ impl Listed {
 }
 
 /// Every structure of a database file: the catalog's root, rows and counters, every heap and
-/// index, current or history, the large-value stores they name and the commit times tree. The
+/// index, current or history, the large-value store of each heap and the commit times tree. The
 /// commit log and the retired pages are read from the pager and transactions when asked.
 #[derive(Clone, Debug)]
 pub(crate) struct Structures {
     root: Pid,
     counters: Option<Pid>,
     rows: Option<Arc<Heap>>,
-    history_large: LargeStore,
     sums: Vec<Listed>,
     trees: Vec<(Holder, BTree, &'static str)>,
 }
 
 /// What a client reads a structure of the file as.
 #[derive(Debug)]
-pub(crate) enum Name {
+enum Name {
     Database,
     Of(String),
     /// A structure no relation and no part of the catalog holds, which has no name.
@@ -93,7 +92,6 @@ impl Catalog {
             root: self.root,
             counters: self.sequences(),
             rows: None,
-            history_large: self.kept.large(),
             sums: Vec::new(),
             trees: Vec::new(),
         };
@@ -181,24 +179,32 @@ impl Structures {
                         .find(|(_, t, _)| t.owner() == id)
                         .and_then(|(.., n)| of(n))
                 }),
-            Owner::LargeStore(id) if self.history_large.id() == id => {
-                of("the history large-value store")
+            Owner::LargeStore(id) if rows.is_some_and(|r| r.large().id() == id) => {
+                of("the catalog's rows")
             }
-            Owner::LargeStore(id) => (rows.iter().map(|r| r.large()))
-                .chain(heaps().map(|(_, _, h, _)| h.large()))
-                .find(|l| l.id() == id)
-                .and_then(|_| of("the large-value store")),
+            Owner::LargeStore(id) => {
+                (heaps().find(|(_, _, h, _)| h.large().id() == id)).map(|(.., n)| n.clone())
+            }
         }
     }
 
     /// Returns what a client reads the object `mark` marks as.
-    pub(crate) fn mark_name(&self, mark: Quarantine) -> Name {
+    fn mark_name(&self, mark: Quarantine) -> Name {
         let owner = match mark {
             Quarantine::Database => return Name::Database,
             Quarantine::Heap(id) => Owner::Heap(HeapNo(id)),
             Quarantine::Index(owner) => Owner::Tree(owner),
         };
         self.name(owner).map_or(Name::Outside(owner), Name::Of)
+    }
+
+    /// Returns the name a client sees of the object `mark` marks.
+    pub(crate) fn client_name(&self, mark: Quarantine) -> String {
+        match self.mark_name(mark) {
+            Name::Database => "the database".to_owned(),
+            Name::Of(name) => name,
+            Name::Outside(owner) => format!("{owner}, of no relation"),
+        }
     }
 
     /// Returns the refusal of a read or change of the catalog meeting `mark`.
@@ -224,7 +230,6 @@ impl Structures {
         pid: Pid,
         phase: Phase,
     ) -> Option<BTreeSet<Holder>> {
-        let large = self.large();
         pager.holders_meeting(pid, phase, |h| {
             let clog = txns.commit_log().pages();
             h.walk(Holder::CatalogRoot, || Ok(vec![self.root]));
@@ -232,14 +237,13 @@ impl Structures {
             h.walk(Holder::Counters, || Ok(self.counters.into_iter().collect()));
             if let Some(rows) = &self.rows {
                 h.walk(Holder::CatalogRows, || rows.held_pages(pager));
+                h.walk(Holder::CatalogRows, || rows.large().held_pages(pager));
             }
             for sum in &self.sums {
                 for (_, holder, heap, _) in &sum.heaps {
                     h.walk(*holder, || heap.held_pages(pager));
+                    h.walk(*holder, || heap.large().held_pages(pager));
                 }
-            }
-            for store in &large {
-                h.walk(Holder::LargeStore, || store.held_pages(pager));
             }
             for sum in &self.sums {
                 for (holder, index, _) in &sum.indexes {
@@ -250,17 +254,6 @@ impl Structures {
                 h.walk(*holder, || tree.walk(pager));
             }
         })
-    }
-
-    /// Returns the large-value store of every heap of a relation, current or history, once each.
-    fn large(&self) -> Vec<LargeStore> {
-        let mut out = Vec::new();
-        for (_, _, heap, _) in self.sums.iter().flat_map(|s| &s.heaps) {
-            if !out.contains(&heap.large()) {
-                out.push(heap.large());
-            }
-        }
-        out
     }
 
     /// Returns every structure for `verify`, with `transactions` when given.
@@ -301,7 +294,7 @@ pub(crate) struct Unopened {
 impl Unopened {
     /// Returns what holds the damaged page `pid` during an open, `None` when the mapping is
     /// incomplete and found no holder, as [`Pager::holders_walked`] does from the walks of the
-    /// catalog's root, its rows heap and the commit log.
+    /// catalog's root, its rows heap and that heap's large-value store, and the commit log.
     pub(crate) fn holders<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -313,6 +306,10 @@ impl Unopened {
             h.walk(Holder::CatalogRows, || {
                 let rows = named?.0.as_ref().ok_or(Stopped::Shape)?;
                 rows.held_pages(pager)
+            });
+            h.walk(Holder::CatalogRows, || {
+                let rows = named?.0.as_ref().ok_or(Stopped::Shape)?;
+                rows.large().held_pages(pager)
             });
             h.walk(Holder::CommitLog, || {
                 let clog = CommitLog::load(pager, named?.1)?;

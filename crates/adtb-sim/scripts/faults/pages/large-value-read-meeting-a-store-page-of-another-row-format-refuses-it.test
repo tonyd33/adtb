@@ -1,11 +1,11 @@
 # A read of a large value meeting a store page whose format byte names another row format refuses
-# the page as out of format, and the database is quarantined.
+# the page as out of format and quarantines that constructor relation.
 use pages
 
 scribble large app::notes Note
   format 2
 
-fatal Quarantined { what: "the database" }
+fatal Quarantined { what: "app::notes.Note" }
   from n in notes where n.id == 2 select n.text
 
 probe damage

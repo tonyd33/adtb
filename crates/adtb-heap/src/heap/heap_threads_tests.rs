@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::heap::{FieldType, Heap, HeapNo, LargeStore, walk};
+use crate::heap::{FieldType, Heap, HeapNo, walk};
 use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Fate, StatusError, Transactions, Writers, Xid};
 use crate::runtime::{Clock, Threads};
@@ -48,8 +48,7 @@ struct Db {
 /// page has room for a heap-only update of each row left. Returns the TIDs of the rows left.
 fn build(rt: SimRuntime, pool_frames: usize) -> (Db, Vec<(i64, Tid)>) {
     let pager = Pager::create(rt, &options(pool_frames)).expect("create");
-    let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
-    let heap = Heap::create_with_fanout(&pager, HEAP_ID, row_type(), large, FANOUT).unwrap();
+    let heap = Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
     let mut kept = Vec::new();
     for key in 0..ROWS {
         let tid = heap.insert(&pager, Xid(1), &row(key, 0)).expect("insert");
@@ -161,7 +160,7 @@ fn heap_only_updates_from_many_threads_leave_the_directory_root_unlatched() {
             assert_eq!(pages, db.heap.pages(&db.pager).unwrap(), "seed {seed}");
             assert_eq!(
                 Vec::<Finding>::new(),
-                verify_store(&db.pager, db.heap.large(), &[&db.heap]).findings,
+                verify_store(&db.pager, &db.heap).findings,
                 "seed {seed}"
             );
             for (key, tid) in kept {
@@ -204,14 +203,13 @@ fn fill_low_ids(pager: &Pager<SimRuntime>) -> Vec<Pid> {
 /// the span.
 fn heap_across_the_span(
     pager: &Pager<SimRuntime>,
-    large: LargeStore,
     id: u32,
     filler: &mut Vec<Pid>,
 ) -> (Heap, Vec<Tid>, Pid) {
     for _ in 0..8 {
         pager.free(filler.remove(0)).unwrap();
     }
-    let heap = Heap::create(pager, id, row_type(), large).unwrap();
+    let heap = Heap::create(pager, id, id + 1000, row_type()).unwrap();
     let mut low = Vec::new();
     let high = loop {
         let t = heap
@@ -250,13 +248,11 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
             },
         )
         .expect("create");
-        let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
         let mut filler = fill_low_ids(&pager);
         let mut overlapped = 0;
         let rounds = profile::deep(12);
         for round in 0..rounds {
-            let (heap, low, high) =
-                heap_across_the_span(&pager, large, 50 + round as u32, &mut filler);
+            let (heap, low, high) = heap_across_the_span(&pager, 50 + round as u32, &mut filler);
             let heap = Arc::new(heap);
             let growing = Arc::new(AtomicBool::new(false));
             let during = Arc::new(AtomicUsize::new(0));
@@ -284,7 +280,7 @@ fn clearing_bits_while_the_visibility_map_root_grows_keeps_the_map_whole() {
             overlapped += usize::from(during.load(Ordering::Relaxed) > 0);
             assert_eq!(
                 Vec::<Finding>::new(),
-                verify_store(&pager, heap.large(), &[&heap]).findings,
+                verify_store(&pager, &heap).findings,
                 "round {round}"
             );
             assert_eq!(vec![high], heap_marked(&pager, &heap), "round {round}");
@@ -325,9 +321,8 @@ fn a_walk_beside_pruning_reaches_the_newest_version_of_its_row_and_no_other_row(
         );
         finished(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(64)).expect("create");
-            let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
             let heap =
-                Heap::create_with_fanout(&pager, HEAP_ID, row_type(), large, FANOUT).unwrap();
+                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
             let head = heap.insert(&pager, Xid(2), &row(0, 0)).expect("insert");
             let db = Arc::new(Db { pager, heap });
             let stop = Arc::new(AtomicBool::new(false));
@@ -411,9 +406,9 @@ fn large_values_written_beside_a_sweep_freeing_store_pages_stay_whole() {
         );
         finished(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(256)).expect("create");
-            let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
             let heap =
-                Heap::create_with_fanout(&pager, HEAP_ID, row_type(), large, FANOUT).unwrap();
+                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), FANOUT).unwrap();
+            let large = heap.large();
             let txns = Transactions::create(rt.clone(), &pager).unwrap();
             let db = Arc::new(Db { pager, heap });
             let stop = Arc::new(AtomicBool::new(false));
@@ -513,8 +508,8 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
         );
         let rounds = adtb_testkit::process::run(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(64)).expect("create");
-            let large = LargeStore::create(&pager, LARGE_ID).expect("large store");
-            let heap = Heap::create_with_fanout(&pager, HEAP_ID, row_type(), large, 2).unwrap();
+            let heap =
+                Heap::create_with_fanout(&pager, (HEAP_ID, LARGE_ID), row_type(), 2).unwrap();
             let mut on: Vec<(Pid, Vec<Tid>)> = Vec::new();
             for key in 0.. {
                 if on.len() > 2 * VACATE_PAIRS {
@@ -594,7 +589,7 @@ fn emptying_a_page_beside_a_settle_of_its_neighbours_entry_finishes() {
                 );
                 assert_eq!(
                     Vec::<Finding>::new(),
-                    verify_store(&db.pager, db.heap.large(), &[&db.heap]).findings,
+                    verify_store(&db.pager, &db.heap).findings,
                     "seed {seed}"
                 );
             }

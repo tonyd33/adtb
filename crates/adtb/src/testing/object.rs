@@ -127,7 +127,10 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let mut out = Vec::new();
         for id in w.heap_ids() {
             out.extend([Object::Heap(id), Object::Large(id)]);
-            out.extend(w.history_heap_of(id).map(|_| Object::History(id)));
+            let history = w
+                .history_heap_of(id)
+                .map(|_| [Object::History(id), Object::HistoryLarge(id)]);
+            out.extend(history.into_iter().flatten());
         }
         for id in w.index_ids() {
             out.push(Object::Index(id));
@@ -141,9 +144,12 @@ impl<'a, R: Runtime> Testing<'a, R> {
         let w = self.db.tested_db();
         let absent = Failed::Absent(object);
         match object {
-            Object::Heap(id) | Object::History(id) => w.heap_holder(id).ok_or(absent),
-            Object::Large(_) | Object::HistoryLarge(_) => {
-                self.heap_object(object).map(|_| Holder::LargeStore)
+            Object::Heap(id)
+            | Object::History(id)
+            | Object::Large(id)
+            | Object::HistoryLarge(id) => {
+                self.heap_object(object)?;
+                w.heap_holder(id).ok_or(absent)
             }
             Object::Index(id) | Object::HistoryIndex(id) => w.index_holder(id).ok_or(absent),
             Object::CommitTimes => Ok(Holder::CommitTimes),
@@ -158,13 +164,17 @@ impl<'a, R: Runtime> Testing<'a, R> {
 
     /// Returns the mark that names the heap or index `object` alone, as
     /// [`Plant::Mark`](super::Plant::Mark) sets it and admission of a call checks it. A history
-    /// heap or index answers the mark of its relation's heap or key index. Fails with
-    /// [`Failed::Shared`] for a large-value store or an engine structure, which no mark names
-    /// apart from the database.
+    /// heap or index answers the mark of its relation's heap or key index, and a large-value store
+    /// the mark of the heap it belongs to. Fails with [`Failed::Shared`] for an engine structure,
+    /// which no mark names apart from the database.
     pub fn own_mark(self, object: Object) -> Result<Quarantine, Failed> {
         let absent = Failed::Absent(object);
         match object {
-            Object::Heap(id) | Object::History(id) => {
+            Object::Heap(id)
+            | Object::History(id)
+            | Object::Large(id)
+            | Object::HistoryLarge(id) => {
+                self.heap_object(object)?;
                 let heap = self.db.tested_db().heap_of(id).ok_or(absent)?;
                 Ok(Quarantine::Heap(heap.id().0))
             }
@@ -243,6 +253,19 @@ impl<'a, R: Runtime> Testing<'a, R> {
             }
             _ => return Err(Failed::Unlisted(object)),
         })
+    }
+
+    /// Returns `N chunks`, the chunks the large-value store of the heap of constructor `ctor` of
+    /// `relation` holds on pages that pass their own check, or why it is not read.
+    pub fn chunks(self, relation: &str, ctor: &str) -> String {
+        let pager = self.db.tested_pager();
+        let Some(large) = self.large(relation, ctor) else {
+            return "no such constructor".to_owned();
+        };
+        match (self.heap_object(large)).and_then(|h| Ok(h.large().writers(pager)?.len())) {
+            Ok(n) => format!("{n} chunks"),
+            Err(e) => format!("{e:?}"),
+        }
     }
 
     /// Returns the pages of tree `object` a walk from its root reaches, and whether the walk

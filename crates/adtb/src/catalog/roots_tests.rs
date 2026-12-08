@@ -17,7 +17,7 @@ use super::super::ids::{CatConstraintId, CatFieldId, CatIndexId, CatRelId};
 use super::super::kept::{KeptField, KeptRow};
 use super::super::readers::Kind;
 use super::super::roots;
-use super::super::{Abandoning, Catalog, Error, ROOTS};
+use super::super::{Abandoning, Catalog, Error, LARGE, ROOTS};
 use super::{RootsRow, Rot};
 
 /// Insert `row`, unadmitted, into the roots heap `roots` as transaction `x`.
@@ -55,7 +55,7 @@ fn damaged() -> Vec<(Value, Rot)> {
     let held_key = [held(1), vec![int(5), int(6), key_bytes]].concat();
     vec![
         (
-            sum(0, vec![int(1), int(0), int(3), int(-7)]),
+            sum(0, vec![int(1), int(0), int(3), int(7), int(4), int(-7)]),
             Rot::NegativeId(-7),
         ),
         (sum(1, vec![int(5), int(-7)]), Rot::NegativeId(-7)),
@@ -65,7 +65,10 @@ fn damaged() -> Vec<(Value, Rot)> {
         ),
         (sum(3, vec![int(-2), text("")]), Rot::NegativeId(-2)),
         (
-            sum(4, vec![int(1), int(0), int(1 << 40), int(7)]),
+            sum(
+                4,
+                vec![int(1), int(0), int(2), int(7), int(1 << 40), int(8)],
+            ),
             Rot::HeapIdWide(1 << 40),
         ),
         (sum(5, vec![int(1), int(-4), int(7)]), Rot::NegativeId(-4)),
@@ -206,6 +209,7 @@ fn samples() -> Vec<RootsRow> {
             ctor: Stored::<CatCtorId>::new(12).id(),
             heap: u32::MAX,
             at: Pid(13),
+            large: (u32::MAX - 1, Pid(31)),
         },
         RootsRow::IndexRoot {
             index: Stored::new(1 << 40).id(),
@@ -224,6 +228,7 @@ fn samples() -> Vec<RootsRow> {
             ctor: Stored::<CatCtorId>::new(18).id(),
             heap: 19,
             at: Pid(20),
+            large: (32, Pid(33)),
         },
         RootsRow::HistoryIndex {
             rel: Stored::<CatRelId>::new(21).id(),
@@ -315,6 +320,7 @@ fn born_after(seed: u64) -> (BTreeSet<u64>, Option<Error>) {
             ctor: Stored::<CatCtorId>::new(1 << 20).id(),
             heap: 4242,
             at: Pid(7),
+            large: (4243, Pid(8)),
         };
         insert_row(
             &pager,
@@ -371,6 +377,86 @@ fn every_heap_is_born_at_the_create_or_a_migration_and_one_named_by_neither_is_d
     let (versions, refused) = born_after(11);
     assert_eq!(BTreeSet::from([0, 1]), versions);
     assert_eq!(Some(Error::Corrupt(Rot::Unborn(4242))), refused);
+}
+
+/// Returns a simulation over a catalog whose roots row of one heap names as its large-value store
+/// the id `pick` takes of that heap's id, another heap's, that heap's store's and the roots
+/// heap's store's, and that id.
+fn naming_store(seed: u64, pick: usize) -> (Sim, u32) {
+    let mut sim = Sim::new(seed, Config::default());
+    let mut store = 0;
+    finished(&mut sim, |rt: SimRuntime| {
+        let pager = Pager::create(rt.clone(), &options(64)).expect("create");
+        let (catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
+        let roots = catalog.roots.heap();
+        let mut named = Vec::new();
+        roots
+            .scan(&pager, |v| {
+                if let Ok(row @ RootsRow::HeapRoot { .. }) = RootsRow::decode(&v.row) {
+                    named.push((v, row));
+                }
+            })
+            .expect("the roots scan");
+        let [
+            (
+                v,
+                RootsRow::HeapRoot {
+                    rel,
+                    ctor,
+                    heap,
+                    at,
+                    large,
+                },
+            ),
+            (
+                _,
+                RootsRow::HeapRoot {
+                    heap: other,
+                    large: (other_store, _),
+                    ..
+                },
+            ),
+            ..,
+        ] = named.as_slice()
+        else {
+            panic!("the catalog names two heaps");
+        };
+        store = [*heap, *other, *other_store, LARGE][pick];
+        let (rel, ctor, heap, at, large) = (*rel, *ctor, *heap, *at, (store, large.1));
+        let shared = RootsRow::HeapRoot {
+            rel,
+            ctor,
+            heap,
+            at,
+            large,
+        };
+        let begun = txns.begin(&pager).expect("a transaction");
+        let target = crate::heap::WriteTarget::checked(v.tid, v.header);
+        (roots
+            .delete(&pager, target, begun.xid())
+            .kept(&Abandoning(())))
+        .expect("the row is deleted")
+        .unchecked(&Abandoning(()));
+        insert_row(&pager, &txns, roots, begun.xid(), &shared.encode()).expect("the row");
+        txns.commit(&pager, begun).expect("the commit").done();
+        pager.close();
+    });
+    (sim, store)
+}
+
+/// A catalog whose roots row of one heap names, as its large-value store, the id of that heap, of
+/// another heap or store, or of the roots heap's store is damage the open refuses naming the id.
+#[test]
+fn a_store_sharing_its_id_with_another_heap_or_store_is_damage() {
+    for pick in 0..4 {
+        let (mut sim, store) = naming_store(20, pick);
+        finished(&mut sim, |rt: SimRuntime| {
+            let (pager, _) = Pager::open(rt.clone(), &options(64)).expect("reopen");
+            let refused = Catalog::open(rt, &pager).err();
+            assert_eq!(Some(Error::Corrupt(Rot::SharedStore(store))), refused);
+            pager.close();
+        });
+    }
 }
 
 #[test]
@@ -506,11 +592,24 @@ fn every_roots_row_encodes_as_the_file_format_holds_it() {
         ]
     };
     let want = vec![
-        sum(0, vec![int(11), int(12), int(4_294_967_295), int(13)]),
+        sum(
+            0,
+            vec![
+                int(11),
+                int(12),
+                int(4_294_967_295),
+                int(13),
+                int(4_294_967_294),
+                int(31),
+            ],
+        ),
         sum(1, vec![int(1 << 40), int(14)]),
         sum(2, vec![int(15), Value::Bytes(vec![0x80, 0x02])]),
         sum(3, vec![int(16), text("migration 16")]),
-        sum(4, vec![int(17), int(18), int(19), int(20)]),
+        sum(
+            4,
+            vec![int(17), int(18), int(19), int(20), int(32), int(33)],
+        ),
         sum(5, vec![int(21), int(22), int(23)]),
         sum(6, held(vec![int(24)])),
         sum(7, held(vec![int(25)])),

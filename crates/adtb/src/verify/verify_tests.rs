@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::btree::{BTree, Index};
-use crate::heap::{FieldType, Heap, LargeStore};
+use crate::heap::{FieldType, Heap};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Transactions, Writers};
 use crate::runtime::Threads;
@@ -34,7 +34,6 @@ impl Db {
     fn create(rt: SimRuntime) -> Db {
         let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
         let txns = Transactions::create(rt, &pager).unwrap();
-        let large = LargeStore::create(&pager, 9).unwrap();
         let slotted = vec![
             FieldType::Scalar(Scalar::I64),
             FieldType::Scalar(Scalar::Bytes),
@@ -44,8 +43,8 @@ impl Db {
             FieldType::Scalar(Scalar::I32),
         ];
         let heaps = vec![
-            Heap::create_with_fanout(&pager, 10, slotted, large, 3).unwrap(),
-            Heap::create_with_fanout(&pager, 11, fixed, large, 3).unwrap(),
+            Heap::create_with_fanout(&pager, (10, 9), slotted, 3).unwrap(),
+            Heap::create_with_fanout(&pager, (11, 12), fixed, 3).unwrap(),
         ];
         let schema = KeySchema::new(vec![(KeyType::Scalar(Scalar::I64), Dir::Asc)]);
         let index =

@@ -174,29 +174,6 @@ impl Heap {
         }))
     }
 
-    /// Count each version on page `pid` off the head of every large value it points at, each in
-    /// an update of its own. Returns whether it counted off every version: `false` when a heap
-    /// page of this heap fails its check, names another row format or holds a row that does not
-    /// decode, changing no count, or when a release fails.
-    ///
-    /// Precondition: no structure reaches the heap and no transaction reads it, and no version
-    /// on the page was counted off before.
-    pub fn release_page<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> bool {
-        let held = match pager.read(pid) {
-            Ok(guard) => match self.page(&guard) {
-                Ok(None) => return true,
-                Ok(Some(page)) => page
-                    .check()
-                    .is_empty()
-                    .then(|| self.held_on(page).ok())
-                    .flatten(),
-                Err(OutOfFormat) => None,
-            },
-            Err(_) => None,
-        };
-        held.is_some_and(|held| release_each(pager, &self.large, &held).is_ok())
-    }
-
     /// Returns the pointer of every out-of-line value a version on `page` holds, or why the row of
     /// one does not decode.
     pub(super) fn held_on(&self, page: HeapPage<'_>) -> Result<Vec<Pointer>, Undecoded> {

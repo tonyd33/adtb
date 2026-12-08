@@ -14,7 +14,7 @@ run
 probe catalog
 ----
 change None
-next heap 3
+next heap 5
 app::notes.Note heap 0
 app::notes index (title) over Note
 app::notes key id over Note
@@ -32,6 +32,6 @@ migrate
 probe catalog
 ----
 change None
-next heap 9
-app::notes.Note heap 6
+next heap 15
+app::notes.Note heap 10
 app::notes key id over Note

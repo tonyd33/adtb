@@ -59,9 +59,8 @@ struct Db {
 impl Db {
     fn create(rt: &SimRuntime, fanout: u16) -> (Db, Layout) {
         let mut s = Storage::create(rt, &options(FRAMES));
-        let large = s.large();
         for h in 0..3 {
-            s.heap(row_type(h), large, fanout);
+            s.heap(row_type(h), fanout);
         }
         s.pager().flush_log();
         let layout = s.layout();
@@ -208,8 +207,9 @@ fn check_links(db: &mut Db) -> Vec<String> {
 }
 
 fn verify(db: &Db) -> Vec<Finding> {
-    let heaps: Vec<&Heap> = db.heaps.iter().collect();
-    verify_store(&db.pager, db.heaps[0].large(), &heaps).findings
+    (db.heaps.iter())
+        .flat_map(|h| verify_store(&db.pager, h).findings)
+        .collect()
 }
 
 fn rows(live: &Live) -> Rows {
@@ -326,7 +326,7 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
 }
 
 #[test]
-fn large_values_go_out_of_line_and_a_retag_keeps_their_pointers() {
+fn large_values_go_out_of_line_an_update_keeps_their_pointers_and_a_retag_copies_them() {
     let mut sim = Sim::new(4, Config::default());
     finished(&mut sim, |rt| {
         let (mut db, _) = Db::create(&rt, 64);
@@ -355,6 +355,11 @@ fn large_values_go_out_of_line_and_a_retag_keeps_their_pointers() {
             .retag(pager, t, Xid(2), google, &row("b", &big))
             .unwrap();
         assert_eq!(stored, large.pages(pager).unwrap().len());
+        let copied = google.large().pages(pager).unwrap().len();
+        assert_eq!(
+            stored, copied,
+            "the retag copies the value to its new heap's store"
+        );
         assert_eq!(
             row("b", &big),
             google.read(pager, moved).unwrap().unwrap().row
@@ -362,13 +367,13 @@ fn large_values_go_out_of_line_and_a_retag_keeps_their_pointers() {
         let u = google
             .update(pager, moved, Xid(3), &row("c", &big), &[0])
             .unwrap();
-        assert_eq!(stored, large.pages(pager).unwrap().len());
+        assert_eq!(copied, google.large().pages(pager).unwrap().len());
         let mut other = big.clone();
         other[49_999] ^= 1;
         let v = google
             .update(pager, u.tid, Xid(4), &row("c", &other), &[0])
             .unwrap();
-        assert!(large.pages(pager).unwrap().len() > stored);
+        assert!(google.large().pages(pager).unwrap().len() > copied);
         assert_eq!(
             row("c", &other),
             google.read(pager, v.tid).unwrap().unwrap().row

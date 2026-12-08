@@ -78,9 +78,8 @@ impl Db {
     fn create(rt: &SimRuntime) -> (Db, Layout) {
         let mut s = Storage::create(rt, &options(FRAMES));
         s.commit_log(rt);
-        let large = s.large();
         for h in 0..3 {
-            s.heap(row_type(h), large, 4);
+            s.heap(row_type(h), 4);
         }
         s.index(schema(), ctors());
         s.pager().flush_log();

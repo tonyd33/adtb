@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use crate::btree::Index;
-use crate::heap::{Heap, LargeStore};
+use crate::heap::Heap;
 use crate::history::{self, History};
 use crate::key::CtorId;
 use crate::mvcc::{Horizon, Rule, Transactions, Xid};
@@ -19,8 +19,7 @@ pub use crate::history::Error;
 
 /// The heaps of some constructors of one sum, and the indexes over them.
 ///
-/// Invariants: the heaps share one large-value store. An index entry of a constructor of its
-/// index outside `heaps` is kept.
+/// Invariants: an index entry of a constructor of its index outside `heaps` is kept.
 #[derive(Debug)]
 pub struct Sum<'a> {
     /// Each constructor's heap.
@@ -164,8 +163,8 @@ impl Progress {
 ///
 /// Heap pages are scanned in directory order, skipping all-visible ones. Each time the dead set
 /// passes `budget` bytes, and once at the end, every index of the sum is cleaned of the set's
-/// TIDs in one pass and then the set's pages are pruned, each under its exclusive latch. The
-/// large-value store is then swept of the values left unreferenced. `progress` shows each heap's
+/// TIDs in one pass and then the set's pages are pruned, each under its exclusive latch. Each
+/// heap's large-value store is then swept of the values left unreferenced. `progress` shows each heap's
 /// phase, and `Done` once the closing prune of its pages ends. `pace` is called before each heap
 /// page scanned, moved to history or pruned, and after each index leaf, store chunk and store
 /// page, holding no latch, each a step of the step hook. Once it returns false the vacuum fails
@@ -173,9 +172,6 @@ impl Progress {
 /// set fails the vacuum with the refusal of the leaf holding it, once that index's pass ends.
 ///
 /// Versions the retention window keeps stay where they are.
-///
-/// Panics:
-/// - The heaps do not share one large-value store.
 pub fn vacuum<R: Runtime>(
     held: &Vacuuming<'_, R>,
     sum: &Sum,
@@ -287,7 +283,6 @@ fn run<R: Runtime>(
 ) -> Result<Report, Error> {
     let (held, progress) = (pass.held, pass.progress);
     let (pager, txns) = (held.pager(), held.txns());
-    let large = shared_store(sum);
     let mut report = Report {
         scanned: 0,
         skipped: 0,
@@ -334,8 +329,13 @@ fn run<R: Runtime>(
     }
     pass.last = true;
     clean(sum, &mut dead, &mut marks, &mut report, pass)?;
-    let resolved = |x| txns.resolved(pager, x);
-    report.chunks = finished(large.sweep(held, resolved, &mut pass.paced(Vacuum::Sweep))?)?;
+    for (_, heap) in &sum.heaps {
+        let resolved = |x| txns.resolved(pager, x);
+        let swept = heap
+            .large()
+            .sweep(held, resolved, &mut pass.paced(Vacuum::Sweep))?;
+        report.chunks += finished(swept)?;
+    }
     Ok(report)
 }
 
@@ -386,15 +386,6 @@ impl<'a> Watermarks<'a> {
             .entry(heap)
             .or_insert_with(|| txns.horizon_fixed(heap, cutoff, rule))
     }
-}
-
-fn shared_store(sum: &Sum) -> LargeStore {
-    let large = sum.heaps[0].1.large();
-    assert!(
-        sum.heaps.iter().all(|(_, h)| h.large() == large),
-        "the heaps of a sum share one large-value store"
-    );
-    large
 }
 
 /// Copy the versions of `dead` the retention window keeps to their history heaps, when the rule

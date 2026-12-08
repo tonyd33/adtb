@@ -7,10 +7,10 @@ reopen
 probe catalog
 ----
 change None
-next heap 10
-auth::identities.EmailPass heap 1
-auth::identities.Google heap 2
-auth::identities.Apple heap 3
+next heap 18
+auth::identities.EmailPass heap 2
+auth::identities.Google heap 4
+auth::identities.Apple heap 6
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass
@@ -28,16 +28,16 @@ migrate
 probe catalog
 ----
 change None
-next heap 13
-auth::identities.EmailPass heap 1
-auth::identities.Google heap 2
-auth::identities.Apple heap 3
+next heap 23
+auth::identities.EmailPass heap 2
+auth::identities.Google heap 4
+auth::identities.Apple heap 6
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass
 auth::identities unique (gid) in Google over Google
 auth::identities unique (sub) in Apple over Apple
-auth::tags.Label heap 10
+auth::tags.Label heap 18
 auth::tags key id over Label
 auth::users.User heap 0
 auth::users key id over User

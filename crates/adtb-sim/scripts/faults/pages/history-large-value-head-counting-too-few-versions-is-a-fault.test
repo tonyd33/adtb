@@ -1,5 +1,5 @@
 # A history large value's head counting fewer versions than point at it is a fault of the
-# history store, on a writable open and on one of a database marked whole.
+# history heap's store, on a writable open and on one of a database marked whole.
 use pages
 
 run
@@ -16,8 +16,8 @@ scribble history large app::notes Note
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.016816Z, where: "history large app::notes Note of the history large-value store: head 0 counts 0 versions, 1 point at it" }
-Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.016816Z, where: "history large app::notes Note of the history large-value store: head 0 of no version is not to be swept" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.016816Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.016816Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
 
 mark database
 
@@ -25,6 +25,6 @@ reopen
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(3), run: RunId(2), at: 2026-01-01T00:00:00.707787Z, where: "history large app::notes Note of the history large-value store: head 0 counts 0 versions, 1 point at it" }
-Structure { id: verify_findings.key(4), run: RunId(2), at: 2026-01-01T00:00:00.707787Z, where: "history large app::notes Note of the history large-value store: head 0 of no version is not to be swept" }
-Structure { id: verify_findings.key(5), run: RunId(2), at: 2026-01-01T00:00:00.707787Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: 2026-01-01T00:00:00.801812Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 counts 0 versions, 1 point at it" }
+Structure { id: verify_findings.key(4), run: RunId(2), at: 2026-01-01T00:00:00.801812Z, where: "history large app::notes Note of the history of app::notes.Note: head 0 of no version is not to be swept" }
+Structure { id: verify_findings.key(5), run: RunId(2), at: 2026-01-01T00:00:00.801812Z, where: "the database: quarantined whole, so the findings of this run are not kept" }

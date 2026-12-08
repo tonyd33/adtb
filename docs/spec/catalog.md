@@ -2395,6 +2395,9 @@ appended to the schema log by an upgrade or by an open. In process,
 `Database::finalize_upgrade()` does the same
 ([embedding.md](embedding.md)).
 
+A file a build before the first release wrote is refused at open naming
+its format; a dump that build wrote restores.
+
 Replicas upgrade to a new release before the primary: a primary writes
 a new format only after every replica reports the new release
 ([replication.md](replication.md#3-schema-leases-and-upgrades-at-replicas)).

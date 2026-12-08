@@ -54,20 +54,6 @@ fn with_pager<T>(sim: &mut Sim, body: impl FnOnce(&Pager<SimRuntime>) -> T) -> T
     out.unwrap()
 }
 
-fn with_named_pager<T>(sim: &mut Sim, body: impl FnOnce(&Pager<SimRuntime>) -> T) -> T {
-    let mut out = None;
-    finished(sim, |rt| {
-        let options = Options {
-            page_size: API_PAGE as u32,
-            threads: 2,
-            ..Options::new(FILE)
-        };
-        let (p, _) = Pager::open(rt, &options).unwrap();
-        out = Some(body(&p));
-    });
-    out.unwrap()
-}
-
 #[test]
 fn marks_survive_a_restart_until_released() {
     let mut sim = Sim::new(2, Config::default());
@@ -199,7 +185,6 @@ add constraint no_apple_tags =
 const FILE: &str = "quarantine.adt";
 const API_PAGE: usize = 8192;
 const DATA: DataFile = DataFile::new(FILE, API_PAGE);
-const SIDES: &str = "from i in identities.(EmailPass | Google) select i.id";
 const ALL: &str = "from i in identities select i.id";
 
 fn reads() -> Registration {
@@ -248,25 +233,6 @@ fn heap_page(db: &Database<SimRuntime>, relation: &str, ctor: &str) -> Pid {
     t.pages(t.heap(relation, ctor).unwrap()).unwrap()[0]
 }
 
-/// Returns a simulator over a seeded file with page `pick` picks flipped on disk.
-fn flipped(seed_no: u64, pick: impl FnOnce(&Database<SimRuntime>) -> Pid) -> Sim {
-    let mut sim = Sim::new(seed_no, Config::default());
-    let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        seed(&db);
-        let page = pick(&db);
-        db.close().unwrap();
-        page
-    });
-    let mut files = sim.files();
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    Sim::with_files(seed_no, Config::default(), files)
-}
-
-fn apple(db: &Database<SimRuntime>) -> Pid {
-    heap_page(db, "app::identities", "Apple")
-}
-
 fn quarantined(e: &Error) -> &str {
     match e {
         Error::Fatal {
@@ -284,12 +250,6 @@ fn marks<R: Runtime>(db: &Database<R>) -> BTreeSet<Quarantine> {
     db.testing().probe().marks()
 }
 
-fn apple_mark(db: &Database<SimRuntime>) -> Quarantine {
-    let t = db.testing();
-    t.own_mark(t.heap("app::identities", "Apple").unwrap())
-        .unwrap()
-}
-
 #[test]
 fn a_page_vacuum_frees_during_the_walk_marks_nothing() {
     let mut sim = Sim::new(52, Config::default());
@@ -303,77 +263,6 @@ fn a_page_vacuum_frees_during_the_walk_marks_nothing() {
         }));
         assert_eq!(Some(BTreeSet::new()), held);
     });
-}
-
-#[test]
-fn a_failed_open_marks_the_heap_of_the_damage_it_met() {
-    let mut sim = flipped(57, apple);
-    let later = "module app\nadd constraint nope =\n  from a in identities.Apple\n  where a.sub == \"zz\"\n  select a\n";
-    let detail = process::run(&mut sim, |rt| {
-        let opts = OpenOptions {
-            registrations: vec![reads()],
-            ..open::options(2)
-        };
-        let got = Database::open_in(rt, FILE, &Log::new([APP, later]), &opts).map(drop);
-        let Err(crate::OpenError::Corrupt { detail }) = got else {
-            panic!("the open is no refusal of a corrupt file: {got:?}");
-        };
-        detail
-    });
-    let mut durable = BTreeSet::new();
-    with_named_pager(&mut sim, |p| durable = Probe::of(p).marks());
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        let met = format!("page {} fails its checksum", apple(&db).0);
-        assert_eq!(met, detail);
-        assert_eq!(BTreeSet::from([apple_mark(&db)]), durable);
-        assert_eq!(durable, marks(&db));
-        assert_eq!("app::identities.Apple", failed_on(&db, ALL));
-        api::query(&db, SIDES);
-    });
-}
-
-#[test]
-fn a_migration_failing_on_a_damaged_page_of_the_large_value_store_marks_the_database_and_is_refused()
- {
-    let later = "module app\nadd constraint nope =\n  from u in users\n  where u.name == \"zz\"\n  select u\n";
-    let mut sim = Sim::new(58, Config::default());
-    let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        let long = "x".repeat(40_000);
-        api::results(
-            &db,
-            &format!(r#"insert users {{ id: users.key(1), name: "{long}" }}"#),
-        );
-        let t = db.testing();
-        let large = t.large("app::users", "User").unwrap();
-        let page = *t.owned(large).unwrap().last().unwrap();
-        db.close().unwrap();
-        page
-    });
-    let mut files = sim.files();
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(58, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let got = Database::open_in(rt.clone(), FILE, &Log::new([APP, later]), &open::options(2));
-        let Err(crate::OpenError::MigrationRefused { version, reason }) = got else {
-            panic!("expected migration 2 refused, found {:?}", got.map(drop));
-        };
-        let database = Error::Fatal {
-            reason: FatalReason::Quarantined {
-                what: "the database".into(),
-            },
-        };
-        assert_eq!((2, database), (version, reason));
-        let got = Database::open_in(rt, FILE, &Log::new([APP]), &open::options(2));
-        let db = got.expect("a file quarantined whole opens for verify");
-        assert_eq!(
-            "the database",
-            failed_on(&db, "from u in users select u.id")
-        );
-    });
-    let database = BTreeSet::from([Quarantine::Database]);
-    with_named_pager(&mut sim, |p| assert_eq!(database, Probe::of(p).marks()));
 }
 
 const BOUNDED: &str = "from i in identities where i.id == identities.key(11) select i.user";

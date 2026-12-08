@@ -20,7 +20,6 @@ pub(super) fn holding(holder: Holder) -> Holding {
             engine_module: true,
             ..
         } => (Held::EngineRelation, None),
-        Holder::LargeStore => (Held::LargeStore, None),
         Holder::CatalogRows => (Held::CatalogRows, None),
         Holder::CatalogRoot => (Held::CatalogRoot, None),
         Holder::CommitLog => (Held::CommitLog, None),

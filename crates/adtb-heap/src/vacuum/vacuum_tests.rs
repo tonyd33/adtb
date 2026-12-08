@@ -113,9 +113,8 @@ impl Db {
     fn world(rt: &SimRuntime, fanout: u16) -> Storage<SimRuntime> {
         let mut s = Storage::create(rt, &options(FRAMES));
         s.commit_log(rt);
-        let large = s.large();
         for h in 0..3 {
-            s.heap(row_type(h), large, fanout);
+            s.heap(row_type(h), fanout);
         }
         let [s0, s1] = schemas();
         let [c0, c1] = index_ctors();
@@ -994,9 +993,8 @@ fn a_walk_ends_at_a_retagged_in_version_of_another_sums_heap() {
     let mut sim = Sim::new(38, Config::default());
     finished(&mut sim, |rt| {
         let mut s = Db::world(&rt, 4);
-        let large = s.large();
-        s.heap(row_type(EMAIL), large, 4);
-        s.heap(row_type(EMAIL), large, 4);
+        s.heap(row_type(EMAIL), 4);
+        s.heap(row_type(EMAIL), 4);
         let mut db = Db::of(s);
         let others = db.heaps.split_off(3);
         let (other, other_in) = (&others[0], &others[1]);

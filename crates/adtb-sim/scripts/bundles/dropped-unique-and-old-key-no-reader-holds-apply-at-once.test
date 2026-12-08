@@ -25,10 +25,10 @@ migrate
 probe catalog
 ----
 change None
-next heap 15
-auth::labels.Label heap 10
+next heap 25
+auth::labels.Label heap 17
 auth::labels key (name, lang) over Label
-auth::users.User heap 9
+auth::users.User heap 15
 auth::users key id over User
 
 run

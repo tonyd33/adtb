@@ -1,5 +1,6 @@
-# A migration whose open meets damage in the rows it rewrites is refused with the quarantine; the
-# file opens with its own log, the database quarantined.
+# A migration whose open meets a damaged large value or heap page of the rows it reads is refused
+# with the quarantine of that constructor relation alone; the file opens with its own log, the
+# other constructor relations read, and the migration is refused so again.
 use long
 
 migrate
@@ -7,13 +8,20 @@ migrate
   add module app
   add type User = { id: Key users, name: Text }
   add relation users : User key id generate sequence
+  add type Shape { name: Text } = Circle { r: I64 } | Square { side: I64 }
+  add relation shapes : Shape key name
 
 run
   insert users { name: long::x20000() ++ long::x1000() }
 
+run
+  transact
+    insert shapes.Circle { name: "c", r: 2 }
+    insert shapes.Square { name: "s", side: 3 }
+
 flip large app::users User
 
-migrate refused MigrationRefused { version: 3, reason: Fatal { reason: Quarantined { what: "the database" } } }
+migrate refused MigrationRefused { version: 3, reason: Fatal { reason: Quarantined { what: "app::users.User" } } }
   module app
   add field User.age: I64 fill 0
 
@@ -21,14 +29,48 @@ reopen
 
 probe marks
 ----
-the database
+app::users.User
 
 probe catalog
 ----
 change Schema
-next heap 3
+next heap 14
+app::shapes.Circle heap 2
+app::shapes.Square heap 4
+app::shapes key name over Circle | Square
 app::users.User heap 0
 app::users key id over User
+app::Shape order Circle < Square
 
-fatal Quarantined { what: "the database" }
+fatal Quarantined { what: "app::users.User" }
   from u in users select u.name
+
+query
+  from s in shapes select s.name
+----
+"c"
+"s"
+
+migrate refused MigrationRefused { version: 3, reason: Fatal { reason: Quarantined { what: "app::users.User" } } }
+  module app
+  add field User.age: I64 fill 0
+
+reopen
+
+flip heap app::shapes Square
+
+migrate refused MigrationRefused { version: 3, reason: Fatal { reason: Quarantined { what: "app::shapes.Square" } } }
+  module app
+  add constraint nope = from s in shapes.Square where s.side > 10 select s
+
+reopen
+
+probe marks
+----
+app::shapes.Square
+app::users.User
+
+query
+  from c in shapes.Circle select c.name
+----
+"c"
