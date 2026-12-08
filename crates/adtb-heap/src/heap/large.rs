@@ -127,14 +127,7 @@ pub(super) struct Misnamed;
 
 /// The header of one chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub struct Chunk {
+pub(crate) struct Chunk {
     pub next: Option<Tid>,
     /// The transaction that wrote the chunk.
     pub writer: Xid,
@@ -510,8 +503,8 @@ impl LargeStore {
     }
 
     /// Returns the TID and header of every chunk of the value `pointer` names, first to last.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn chunks<R: Runtime>(
+    #[cfg(test)]
+    pub(crate) fn chunks<R: Runtime>(
         &self,
         pager: &Pager<R>,
         pointer: Pointer,

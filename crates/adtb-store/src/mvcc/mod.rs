@@ -1,8 +1,5 @@
 //! Run transactions: snapshots, the commit log, write conflicts and serializable checks.
 
-#[cfg(any(test, feature = "testing"))]
-pub mod clog;
-#[cfg(not(any(test, feature = "testing")))]
 mod clog;
 mod conflict;
 mod fate;
@@ -18,6 +15,8 @@ mod writers;
 
 use crate::storage::PageError;
 
+#[cfg(test)]
+mod clog_tests;
 #[cfg(test)]
 mod tests;
 

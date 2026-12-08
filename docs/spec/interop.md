@@ -927,7 +927,7 @@ A backup is unproven until a test restore rebuilds the database in
 a scratch directory and runs the full verification of
 [catalog.md](catalog.md#111-verification) on it. `backup` does not run one;
 `adtb backup --verify` and `adtb verify` on a backup directory do, and record
-the result in a proof file beside the manifest, naming the manifest's hash.
+the result in a proof file, `proof`, beside the manifest, naming the manifest's hash.
 A verification that needs a host function the tool lacks leaves the backup
 unproven and names the function. A backup copies encrypted
 pages as they are stored ([security.md](security.md#95-backups-and-dumps)).

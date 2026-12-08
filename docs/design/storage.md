@@ -115,6 +115,8 @@ offset  size  field
 A seed here, and for page checksums, is fed to the CRC-32C first as
 eight little-endian bytes.
 
+The integer fields of the header, and of a log block's header (§5.3), are little-endian.
+
 Rulings: layout/files/single-file, buffer/cache/vm-reserve/global-pid, layout/alloc/bitmap, layout/header/version
 
 ## 2. Pages

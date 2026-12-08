@@ -8,14 +8,7 @@ use super::{Fs, Io, inside};
 const PROOF_LINE: &str = "adtb proof";
 
 /// The file recording a test restore's result.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub const PROOF: &str = "proof";
+pub(crate) const PROOF: &str = "proof";
 /// The stem of the private directory a test restore rebuilds the database in.
 const SCRATCH: &str = "scratch";
 

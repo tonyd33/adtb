@@ -483,7 +483,7 @@ fn every_damaged_or_resealed_backup_is_refused_naming_what_failed_and_writes_not
         files
     };
     let damaged = |part: &str| RejectReason::BackupDamaged { part: part.into() };
-    let manifest = || damaged(storage::MANIFEST);
+    let manifest = || damaged("manifest");
     let mut cases = vec![
         (
             format!("a flipped byte of {pages}"),
@@ -498,8 +498,7 @@ fn every_damaged_or_resealed_backup_is_refused_naming_what_failed_and_writes_not
         (
             "a flipped byte of the manifest".into(),
             edited(&|f| {
-                f.get_mut(&format!("{TARGET}/{}", storage::MANIFEST))
-                    .unwrap()[30] ^= 1;
+                f.get_mut(&format!("{TARGET}/manifest")).unwrap()[30] ^= 1;
             }),
             manifest(),
         ),
@@ -1068,7 +1067,7 @@ fn early_returns_close_their_files() {
 #[test]
 fn history_truncates_at_capacity() {
     let files = resealed(backed_up(1), |body| {
-        let lines: String = (1..=storage::HISTORY_CAPACITY as u64)
+        let lines: String = (1..=127_u64)
             .map(|k| format!("epoch_ended {k} {}\n", k * 1000))
             .collect();
         let end = body.lines().find(|l| l.starts_with("end ")).unwrap();
@@ -1990,7 +1989,8 @@ fn a_backup_refuses_a_block_of_another_file_in_the_log() {
         let file = common::open(&rt, &mut io, name, false).unwrap().0;
         common::write(&rt, &mut io, file, last as u64, &foreign).unwrap();
         let text = format!("backup to {TARGET:?}");
-        let at = super::parse_segment(name).expect("a segment name") + last as u64;
+        let at = u64::from_str_radix(&name[name.len() - 16..], 16).expect("a segment name")
+            + last as u64;
         let detail = format!("`log block at {at}`: the device refused the operation");
         adtb_testkit::refused_as(
             db.query_text(&text, &[], &CallOptions::default()),
@@ -2056,7 +2056,7 @@ fn two_restores_to_one_path() {
 /// Assert `files` holds `base`, with a whole proof or none, and a retry proves it and it restores.
 fn assert_prove_state(base: &Files, files: &Files, seed: u64, label: &str) {
     let finals = final_files(files);
-    let proof = format!("{TARGET}/{}", storage::PROOF);
+    let proof = format!("{TARGET}/proof");
     let mut without = finals;
     let had_proof = without.remove(&proof).is_some();
     assert!(
@@ -2133,7 +2133,7 @@ fn a_prove_crashed_anywhere() {
         assert_eq!(Ok(Proof::Proven), prove_archive(rt));
         rt.disarm();
     };
-    let proof = format!("{TARGET}/{}", storage::PROOF);
+    let proof = format!("{TARGET}/proof");
     let mut retried = BTreeSet::new();
     let mut with_aside = 0;
     search::each_crash(
@@ -2191,7 +2191,7 @@ fn two_proves_of_one_backup() {
     search::each_start(&base, 98, STARTS, &workload, &mut |at, files| {
         assert!(!files.keys().any(|p| is_aside(p)), "op {at}");
         let mut finals = final_files(&files);
-        finals.remove(&format!("{TARGET}/{}", storage::PROOF));
+        finals.remove(&format!("{TARGET}/proof"));
         assert!(
             finals == final_files(&base),
             "op {at}: a change outside the proof"

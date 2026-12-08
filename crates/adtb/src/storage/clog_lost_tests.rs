@@ -671,17 +671,10 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
         db.close().unwrap();
     });
     let lost = reverted(sim.files(), &before, page, DB);
-    let mut intact = Sim::with_files(3, Config::default(), lost.clone());
-    let straddling = process::run(&mut intact, |rt| {
-        let options = storage::Options {
-            page_size: DB_PAGE as u32,
-            ..storage::Options::new(harness::NAME)
-        };
-        let (pager, _) = Pager::open(rt, &options).unwrap();
-        let (_pin, mut img) = pager.load_log_tested().unwrap();
-        img.batch_start(Lsn(segment))
-            .expect("a batch holds the segment's first block")
-    });
+    let block = u32::from_le_bytes(DB.page(&lost, 0_u64)[44..48].try_into().unwrap());
+    let first = &lost[&format!("{}/{segment:016x}", harness::options(FRAMES).log_dir())];
+    let index = u32::from_le_bytes(first[20..24].try_into().unwrap());
+    let straddling = Lsn(segment - u64::from(index * block));
     let mut sim = Sim::with_files(3, Config::default(), without_segment(lost, segment));
     process::run(&mut sim, |rt| {
         let db = open(&rt);

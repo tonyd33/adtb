@@ -32,14 +32,7 @@ pub(super) const KIND: &str = "backup";
 pub(super) const FIRST_LINE: &str = "adtb manifest";
 
 /// The file a backup is complete once it holds in full.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub const MANIFEST: &str = "manifest";
+pub(crate) const MANIFEST: &str = "manifest";
 /// The smallest block a log writes.
 const MIN_LOG_BLOCK: u64 = 512;
 /// What joins a final name and the random tail of its private name.
@@ -1383,14 +1376,7 @@ pub(super) mod proof;
 impl<S: LogSource> LogImage<S> {
     /// Returns the first batch beginning in the first segment. A batch may have started in the
     /// segment before it, which the image lacks.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn first_batch(&mut self) -> Option<Lsn> {
+    pub(crate) fn first_batch(&mut self) -> Option<Lsn> {
         let base = self.first()?;
         if let Slot::Bytes(b) = self.slot(base)
             && let BlockState::Valid(h, _) = read_block(base, &b)

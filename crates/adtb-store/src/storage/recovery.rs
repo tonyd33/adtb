@@ -42,14 +42,7 @@ pub struct Recovery {
 
 impl Recovery {
     /// Returns whether the log ends at a close that owed the file nothing.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn closed(&self) -> bool {
+    pub(crate) fn closed(&self) -> bool {
         self.closed
     }
 }

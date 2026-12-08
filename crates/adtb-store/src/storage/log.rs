@@ -73,14 +73,7 @@ pub(super) fn segment_name(base: u64) -> String {
     format!("{base:016x}")
 }
 
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub fn parse_segment(path: &str) -> Option<u64> {
+pub(crate) fn parse_segment(path: &str) -> Option<u64> {
     let name = path.rsplit_once('/').map_or(path, |(_, n)| n);
     (name.len() == 16)
         .then(|| u64::from_str_radix(name, 16).ok())
@@ -501,14 +494,7 @@ impl Segments {
 pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// The reader of a log's blocks from its segment files, holding one chunk of one segment at a time.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub struct FileSource<R: Runtime> {
+pub(crate) struct FileSource<R: Runtime> {
     drv: Driver<R>,
     files: BTreeMap<u64, FileId>,
     segment: u64,
@@ -593,14 +579,7 @@ struct Pinned(Lsn);
 
 /// A hold on the log from an LSN: no recycle removes the segment holding the start of its batch,
 /// or any later one, while it lives.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub struct LogPin<'p, R: Runtime> {
+pub(crate) struct LogPin<'p, R: Runtime> {
     pager: &'p Pager<R>,
     /// Taken only by the drop.
     pinned: Option<Pinned>,
@@ -751,12 +730,6 @@ impl<R: Runtime> Pager<R> {
     /// Bound what [`Pager::recycle_log`] removes by what `hook` says the archive holds.
     pub fn set_archive(&self, hook: ArchiveHook) {
         *self.archive_hook().lock(self.rt()) = Some(hook);
-    }
-
-    /// Returns the log as [`Pager::load_log`] does.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn load_log_tested(&self) -> Result<PinnedLog<'_, R>, (String, IoError)> {
-        self.load_log()
     }
 
     /// Returns the log as its segments hold it now, pinned from its first segment while the pin

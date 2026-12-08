@@ -33,14 +33,7 @@ const LOG_STALE: u64 = 1;
 /// The bit of the log findings' count set when more were found than a header holds.
 const LOG_DAMAGE_FULL: u64 = 1 << 63;
 /// The ended epochs a header holds; a restore past it forgets the oldest.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub const HISTORY_CAPACITY: usize = (BITMAP_GROUPS - HISTORY - 4) / HISTORY_ENTRY;
+pub(crate) const HISTORY_CAPACITY: usize = (BITMAP_GROUPS - HISTORY - 4) / HISTORY_ENTRY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHeader {
@@ -260,14 +253,10 @@ pub(super) fn other_layout(copy: u64, bytes: &[u8]) -> Option<u32> {
 }
 
 /// Returns the copy to use, and its index: the valid copy with the higher sequence number.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
-pub fn choose(first: Option<FileHeader>, second: Option<FileHeader>) -> Option<(u64, FileHeader)> {
+pub(crate) fn choose(
+    first: Option<FileHeader>,
+    second: Option<FileHeader>,
+) -> Option<(u64, FileHeader)> {
     match (first, second) {
         (Some(a), Some(b)) if b.seq > a.seq => Some((1, b)),
         (Some(a), _) => Some((0, a)),

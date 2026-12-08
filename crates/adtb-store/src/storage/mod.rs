@@ -55,7 +55,7 @@ pub use archive::Status as ArchiveStatus;
 pub use archive::{Archiver, recycle_at_open};
 pub use arming::Unarmed;
 #[cfg(any(test, feature = "testing"))]
-pub use backup::proof::PROOF;
+pub use backup::Part;
 pub use backup::proof::{
     Proved, make_scratch, read_proof, remove_scratch, scratch_file, withdraw_proof, write_proof,
 };
@@ -63,8 +63,6 @@ pub use backup::{
     BackupError, BackupRun, Envelope, Manifest, check_backup, manifest_hash, read_manifest,
     restore_file,
 };
-#[cfg(any(test, feature = "testing"))]
-pub use backup::{MANIFEST, Part};
 pub use block::{LogFinding, LogProblem, Resolutions, Unsettled};
 #[cfg(any(test, feature = "testing"))]
 pub use crc::Crc32c;
@@ -81,8 +79,6 @@ pub use dump_crypt::Passphrase;
 pub use error::{Damage, OpenError, Shape, Undecoded, io_text};
 #[cfg(any(test, feature = "testing"))]
 pub use evidence::Judged;
-#[cfg(any(test, feature = "testing"))]
-pub use header::HISTORY_CAPACITY;
 #[cfg(any(test, feature = "testing"))]
 pub use order::ordered_for_test;
 pub use order::{Opening, Ordered, Orders};
@@ -104,13 +100,7 @@ pub use record::{Malformed, Reader};
 pub use verify::Verification;
 pub use verify::{Finding, RetainedLog};
 #[cfg(any(test, feature = "testing"))]
-pub use {
-    block::{InMemory, LogImage, batch_at},
-    header::{FileHeader, choose},
-    log::parse_segment,
-    quarantine::decode,
-    record::Record,
-};
+pub use {quarantine::decode, record::Record};
 
 /// How a paced walk ended, with the number of things it did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

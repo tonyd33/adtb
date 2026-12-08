@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::{IoError, OpKind};
 use crate::storage::ordered_for_test;
-use crate::storage::{Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine};
+use crate::storage::{
+    Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
+};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, TxnOptions};
@@ -1120,59 +1122,40 @@ fn checkpointed_then_crashed(files: Files) -> Files {
     sim.files()
 }
 
-/// The log position a file's header names and what its log holds there.
-struct Checkpointed {
-    block: u64,
-    segment: u64,
-    at: Lsn,
-    redo: Lsn,
-}
-
-impl Checkpointed {
-    /// Returns the first LSN of the block holding `lsn`.
-    fn block_of(&self, lsn: Lsn) -> Lsn {
-        Lsn(lsn.0 - lsn.0 % self.block)
-    }
-}
-
-/// Returns the log block size, segment size, checkpoint and redo LSN of `FILE` in `files`.
-fn checkpoint_of(files: &Files) -> Checkpointed {
-    use crate::storage::{FileHeader, InMemory, LogImage, Record, batch_at, choose};
+/// Returns the log block size, segment size, checkpoint LSN and redo LSN of `FILE` in `files`,
+/// read where the newer header copy that verifies and the log's block layout put them.
+fn checkpoint_of(files: &Files) -> (u64, u64, Lsn, Lsn) {
+    let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
     let file = &files[FILE];
-    let (_, h) = choose(
-        FileHeader::decode(0, &file[..PAGE]),
-        FileHeader::decode(1, &file[PAGE..2 * PAGE]),
-    )
-    .expect("a header copy verifies");
-    let segments = files
-        .iter()
-        .filter_map(|(p, b)| {
-            let base = u64::from_str_radix(p.strip_prefix(&format!("{FILE}-log/"))?, 16).ok()?;
-            Some((base, Some(b.clone())))
-        })
-        .collect();
-    let block = h.log_block as usize;
-    let mut img =
-        LogImage::<InMemory>::in_memory(block, h.segment_size, h.page_size as usize, segments);
-    img.file_id = h.file_id;
-    let start = img
-        .batch_start(h.checkpoint)
-        .expect("the checkpoint's batch");
-    let redo = batch_at(&mut img, start)
-        .expect("the checkpoint's batch")
-        .records(block)
-        .expect("its records")
+    let h = [0_u64, 1]
         .into_iter()
-        .find_map(|(lsn, r)| match r {
-            Record::Checkpoint { redo, .. } if lsn == h.checkpoint => Some(redo),
-            _ => None,
+        .filter_map(|copy| {
+            let mut h = file[copy as usize * PAGE..][..4096].to_vec();
+            let sum = h.splice(8..12, [0; 4]).collect::<Vec<_>>();
+            let crc = Crc32c::new()
+                .update(&copy.to_le_bytes())
+                .update(&h)
+                .finish();
+            (crc.to_le_bytes()[..] == sum).then_some(h)
         })
-        .expect("the checkpoint record");
-    Checkpointed {
-        block: block as u64,
-        segment: h.segment_size,
-        at: h.checkpoint,
-        redo,
+        .max_by_key(|h| u64_at(h, 16))
+        .expect("a header copy verifies");
+    let block = u64::from(u32::from_le_bytes(h[44..48].try_into().unwrap()));
+    let segment = u64_at(&h, 48);
+    let at = Lsn(u64_at(&h, 64));
+    let log = &files[&format!("{FILE}-log/{:016x}", at.0 - at.0 % segment)];
+    let mut record = Vec::new();
+    let mut from = (at.0 % segment) as usize;
+    loop {
+        let end = from - from % block as usize + block as usize;
+        record.extend_from_slice(&log[from..end]);
+        from = end + 56;
+        if let Ok((decoded, _)) = Record::decode(&record, PAGE) {
+            let Record::Checkpoint { redo, .. } = decoded else {
+                panic!("{decoded:?} at the checkpoint LSN");
+            };
+            return (block, segment, at, redo);
+        }
     }
 }
 
@@ -1197,28 +1180,26 @@ fn first_segment(files: &mut Files) -> &mut Vec<u8> {
 fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed() {
     use crate::storage::{LogFinding, LogProblem};
     let ours = with_users(7, 8);
-    let closed = checkpoint_of(&ours);
-    assert_eq!(
-        closed.at, closed.redo,
-        "a closed file checkpoints at its redo LSN"
-    );
+    let (block, _, at, redo) = checkpoint_of(&ours);
+    assert_eq!(at, redo, "a closed file checkpoints at its redo LSN");
+    let block_of = |lsn: Lsn| Lsn(lsn.0 - lsn.0 % block);
     let crashed = checkpointed_then_crashed(ours.clone());
-    let live = checkpoint_of(&crashed);
+    let (_, _, live_at, live_redo) = checkpoint_of(&crashed);
     assert!(
-        live.block_of(live.redo) < live.block_of(live.at),
+        block_of(live_redo) < block_of(live_at),
         "the crashed file's redo LSN lies before its checkpoint's block"
     );
     let big = past_a_segment();
-    let past = checkpoint_of(&big);
+    let (_, segment, past_at, _) = checkpoint_of(&big);
     assert!(
-        past.at.0 >= past.segment,
+        past_at.0 >= segment,
         "the big file checkpoints past its first segment"
     );
     let theirs_long = with_users(8, 40);
     let theirs_empty = with_users(8, 0);
     let written = |files: &Files| {
-        let from = closed.block_of(closed.at).0 as usize;
-        segment_zero(files)[from..from + closed.block as usize]
+        let from = block_of(at).0 as usize;
+        segment_zero(files)[from..from + block as usize]
             .iter()
             .any(|&b| b != 0)
     };
@@ -1238,8 +1219,8 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         first_segment(&mut files)[lsn.0 as usize + 100] ^= 0xff;
         files
     };
-    let spliced = |mut files: Files, block: Lsn| {
-        let from = block.0 as usize..(block.0 + closed.block) as usize;
+    let spliced = |mut files: Files, start: Lsn| {
+        let from = start.0 as usize..(start.0 + block) as usize;
         let theirs = segment_zero(&theirs_long)[from.clone()].to_vec();
         first_segment(&mut files)[from].copy_from_slice(&theirs);
         files
@@ -1248,12 +1229,12 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         (
             "their log as long",
             with_log_of(&ours, with_users(8, 8)),
-            foreign(closed.block_of(closed.at)),
+            foreign(block_of(at)),
         ),
         (
             "their longer log",
             with_log_of(&ours, theirs_long.clone()),
-            foreign(closed.block_of(closed.at)),
+            foreign(block_of(at)),
         ),
         (
             "their shorter log",
@@ -1267,18 +1248,18 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
         ),
         (
             "a torn block at the checkpoint",
-            torn(ours.clone(), closed.block_of(closed.at)),
-            damaged(closed.at),
+            torn(ours.clone(), block_of(at)),
+            damaged(at),
         ),
         (
             "a torn block at the redo LSN",
-            torn(crashed.clone(), live.block_of(live.redo)),
-            damaged(live.redo),
+            torn(crashed.clone(), block_of(live_redo)),
+            damaged(live_redo),
         ),
         (
             "their block at the redo LSN",
-            spliced(crashed, live.block_of(live.redo)),
-            foreign(live.block_of(live.redo)),
+            spliced(crashed, block_of(live_redo)),
+            foreign(block_of(live_redo)),
         ),
     ];
     for (name, files, finding) in cases {
