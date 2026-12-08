@@ -199,8 +199,9 @@ and section 3 mends them. `Leaked` is a finding: only a migration, a rebuild of 
 file's creation allocates a page apart from what names it, and open
 frees what a crash of one leaves. Every other problem becomes a `Structure` finding, written by
 `Finding::text` with each owner named by the catalog's name of what it stores, except `Damaged`,
-which becomes `Checksum` or `StalePage`. Of the pager's own findings, a damaged page becomes
-`Checksum` or `StalePage` as `Damaged` does, and the others become `Structure`.
+which becomes `Checksum` or `StalePage`, or `Structure` for a page whose format byte names no
+format of its structure. Of the pager's own findings, a damaged page becomes the finding
+`Damaged` does, and the others become `Structure`.
 
 `verify r` filters page findings to the pages of `r`'s heaps, their
 large-value store and `r`'s indexes, and reports no log finding.

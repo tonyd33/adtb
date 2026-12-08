@@ -17,7 +17,7 @@ pub struct Invalid {
 }
 
 impl Invalid {
-    pub(super) fn new(at: Tm, reason: String) -> Invalid {
+    pub(crate) fn new(at: Tm, reason: String) -> Invalid {
         Invalid { at, reason }
     }
 

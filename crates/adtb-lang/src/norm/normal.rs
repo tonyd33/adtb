@@ -410,9 +410,10 @@ fn unbroken(schema: &Schema, root: Root, arenas: &[&Terms]) -> Result<(), Error>
     Ok(())
 }
 
-/// Fail, charged to `root`, on the first term reachable from `roots` that breaks a typing
-/// invariant, reads a variable nothing binds, is not in normal form, or sits where its kind may
-/// not in a body of `root`.
+/// Fail, charged to `root`, on a function's body whose type is not within the function's declared
+/// result, or on the first term reachable from `roots` that breaks a typing invariant, reads a
+/// variable nothing binds, is not in normal form, or sits where its kind may not in a body of
+/// `root`.
 fn normal(
     schema: &Schema,
     terms: &Terms,
@@ -445,6 +446,15 @@ fn normal(
         | Root::Command(_) => Body::Plain,
     };
     let tops: Vec<Tm> = roots.iter().map(|(t, _)| *t).collect();
+    if let Root::Function(f) = root
+        && !crate::schema::ty::subtype(schema, terms.ty(tops[0]), &schema.function(f).result)
+    {
+        let e = Invalid::new(
+            tops[0],
+            "its type is not within its function's result".into(),
+        );
+        return Err(Error::invalid(schema, root, terms, e));
+    }
     kernel::validate_bounded(schema, terms, roots, root.bounds(schema))
         .and_then(|()| kernel::validate_normal(schema, terms, roots))
         .and_then(|()| kernel::validate_placed(terms, &tops, at))

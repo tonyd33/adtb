@@ -17,7 +17,7 @@ use crate::plan::IndexId;
 use crate::runtime::Runtime;
 #[cfg(any(test, feature = "testing"))]
 use crate::storage::policy::Holder;
-use crate::storage::{self, Damage, LogProblem, PageError, Pid};
+use crate::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 use crate::verify::{Finding, Owner, Problem};
 
 use super::schema::{Indexed, Rel};
@@ -92,6 +92,7 @@ impl Found {
     pub(crate) fn of_page(e: PageError) -> Found {
         let at = e.to_string();
         match e.damage {
+            Damage::Shape(Shape::Format) | Damage::LogUnproven { .. } => Found::Structure { at },
             Damage::Checksum | Damage::Shape(_) => Found::Checksum {
                 at,
                 page: Some(e.pid),
@@ -99,7 +100,6 @@ impl Found {
             Damage::Unreadable => Found::Checksum { at, page: None },
             Damage::Stale { .. } => Found::StalePage { at, page: e.pid },
             Damage::Settled { .. } => Found::Settled { at, page: e.pid },
-            Damage::LogUnproven { .. } => Found::Structure { at },
         }
     }
 

@@ -1,13 +1,14 @@
-# The key check of an insert meeting a heap page whose format byte names another row format
-# refuses the page as out of format rather than deciding from it, and the relation is quarantined.
+# The key check of an insert into one constructor meeting an entry of another constructor whose
+# heap page's format byte names another row format refuses that page as out of format rather than
+# deciding from it, and the other constructor's relation is quarantined.
 use pages
 
-scribble heap app::notes Note
+scribble heap app::shapes Circle
   format 2
 
-fatal Quarantined { what: "app::notes.Note" }
-  insert notes { id: 1, tag: 1, text: "b" }
+fatal Quarantined { what: "app::shapes.Circle" }
+  insert shapes.Square { name: "c", side: 1 }
 
 probe damage
 ----
-heap app::notes Note: Shape(Format)
+heap app::shapes Circle: Shape(Format)
