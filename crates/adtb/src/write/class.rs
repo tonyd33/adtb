@@ -63,6 +63,7 @@ impl Error {
                 | X::Cancelled
                 | X::Overloaded
                 | X::DeadlineExceeded
+                | X::TransactionExpired(_)
                 | X::MissingFunction(_)
                 | X::OtherVersion(_)
                 | X::Internal(_)

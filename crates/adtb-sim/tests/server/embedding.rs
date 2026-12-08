@@ -586,3 +586,72 @@ fn the_open_time_settings_show_read_only_in_sys_process_options() {
         );
     });
 }
+
+fn expired_at_five_seconds() -> Error {
+    Error::Rejected {
+        reason: RejectReason::TransactionExpired {
+            limit: Duration::from_secs(5),
+            idle: false,
+        },
+    }
+}
+
+const EXPIRED: &str = "the transaction ran for over 5s";
+
+#[test]
+fn a_transact_block_open_past_the_transaction_limit_fails_once_and_writes_nothing() {
+    once(16, |rt| {
+        let db = open::opened(&rt, open::FILE, &log(), &with_app());
+        let mut runs = 0;
+        let got = db.transact(&TxnOptions::default(), 3, |t| {
+            runs += 1;
+            t.query_text(
+                r#"insert customers { name: "ann" }"#,
+                &[],
+                &TxnCallOptions::default(),
+            )?;
+            sleep(&rt, Duration::from_secs(5));
+            t.query_text(
+                r#"insert customers { name: "bo" }"#,
+                &[],
+                &TxnCallOptions::default(),
+            )
+        });
+        adtb_testkit::refused_as(got.map(drop), &expired_at_five_seconds(), EXPIRED);
+        assert_eq!(1, runs, "the engine does not rerun an expired block");
+        assert!(names(&db).is_empty());
+    });
+}
+
+#[test]
+fn a_call_waiting_past_the_transaction_limit_fails_and_ends_its_transaction() {
+    once(17, |rt| {
+        let db = open::opened(&rt, open::FILE, &log(), &with_app());
+        db.query_text(
+            r#"insert customers { name: "ann" }"#,
+            &[],
+            &CallOptions::default(),
+        )
+        .expect("the insert");
+        let rename = r#"update c in customers set { c with name: "bo" }"#;
+        let mut holder = db.begin(&TxnOptions::default()).expect("begin");
+        holder
+            .query_text(rename, &[], &TxnCallOptions::default())
+            .expect("the holder's write");
+        let outcome = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let waiter = {
+            let (db, outcome) = (db.clone(), outcome.clone());
+            rt.spawn("waiter", move || {
+                let mut t = db.begin(&TxnOptions::default()).expect("begin");
+                let waited = t.query_text(rename, &[], &TxnCallOptions::default());
+                *outcome.lock().unwrap() = Some((waited.map(drop), t.commit(None).map(drop)));
+            })
+        };
+        rt.join(waiter);
+        let (waited, committed) = outcome.lock().unwrap().take().expect("the waiter ran");
+        adtb_testkit::refused_as(waited, &expired_at_five_seconds(), EXPIRED);
+        adtb_testkit::refused_as(committed, &expired_at_five_seconds(), EXPIRED);
+        adtb_testkit::refused_as(holder.rollback(), &expired_at_five_seconds(), EXPIRED);
+        assert_eq!(vec![r#""ann""#], names(&db));
+    });
+}

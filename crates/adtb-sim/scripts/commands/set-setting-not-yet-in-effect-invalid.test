@@ -1,0 +1,59 @@
+# A setting no part of the engine reads yet is refused, naming it, and keeps its default.
+use users
+
+error Invalid { detail: "setting StreamIdleLimit does not take effect in this engine yet" }
+  set setting StreamIdleLimit = { limit: 1s }
+
+error Invalid { detail: "setting RequestWindow does not take effect in this engine yet" }
+  set setting RequestWindow = { keep: 1s }
+
+error Invalid { detail: "setting SafePointDelay does not take effect in this engine yet" }
+  set setting SafePointDelay = { delay: 1s }
+
+error Invalid { detail: "setting ReplicaWait does not take effect in this engine yet" }
+  set setting ReplicaWait = { wait: 1s }
+
+error Invalid { detail: "setting FeedRetention does not take effect in this engine yet" }
+  set setting FeedRetention = { keep: 1s }
+
+error Invalid { detail: "setting StatsWindow does not take effect in this engine yet" }
+  set setting StatsWindow = { length: 1s }
+
+error Invalid { detail: "setting StatsRetention does not take effect in this engine yet" }
+  set setting StatsRetention = { keep: 1s }
+
+error Invalid { detail: "setting WaitSampling does not take effect in this engine yet" }
+  set setting WaitSampling = { every: 1s, keep: 1s }
+
+error Invalid { detail: "setting ConflictLog does not take effect in this engine yet" }
+  set setting ConflictLog = { rows: 1 }
+
+error Invalid { detail: "setting BlockingNoticePeriod does not take effect in this engine yet" }
+  set setting BlockingNoticePeriod = { period: 1s }
+
+error Invalid { detail: "setting ReplicaVacuumWait does not take effect in this engine yet" }
+  set setting ReplicaVacuumWait = { wait: 1s }
+
+query
+  from s in catalog::settings select s
+----
+StatementLimit { id: settings.key(194), limit: None }
+TransactionLimit { id: settings.key(195), limit: Some { value: 5s } }
+IdleLimit { id: settings.key(196), limit: None }
+StreamIdleLimit { id: settings.key(197), limit: 30s }
+RequestWindow { id: settings.key(198), keep: 1d }
+SafePointDelay { id: settings.key(199), delay: 100ms }
+ReplicaWait { id: settings.key(200), wait: 5s }
+DefaultLease { id: settings.key(201), lease: 30d }
+FeedRetention { id: settings.key(202), keep: 7d }
+StatsWindow { id: settings.key(203), length: 1min }
+StatsRetention { id: settings.key(204), keep: 30d }
+WaitSampling { id: settings.key(205), every: 1s, keep: 30d }
+ConflictLog { id: settings.key(206), rows: 10000 }
+VacuumBudget { id: settings.key(207), io: 0.1, cpu: 1.0 }
+ScrubInterval { id: settings.key(208), every: Some { value: 7d } }
+LeaseGrace { id: settings.key(346), grace: 1h }
+BlockingNoticePeriod { id: settings.key(347), period: 1d }
+ReplicaVacuumWait { id: settings.key(348), wait: 30s }
+RetryLimit { id: settings.key(451), retries: 5 }
+RetentionWindow { id: settings.key(470), length: 0s }

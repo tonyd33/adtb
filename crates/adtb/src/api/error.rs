@@ -500,6 +500,9 @@ impl Error {
                 },
             },
             exec::Error::DeadlineExceeded => Error::rejected(RejectReason::DeadlineExceeded),
+            exec::Error::TransactionExpired(limit) => {
+                Error::rejected(RejectReason::TransactionExpired { limit, idle: false })
+            }
             exec::Error::MissingFunction(function) => Error::Fatal {
                 reason: FatalReason::MissingFunction { function },
             },

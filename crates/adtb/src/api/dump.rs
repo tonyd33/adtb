@@ -11,8 +11,8 @@ use adtb_lang::textual::{Form, Header, print, read_document};
 use adtb_lang::types::{RelId, Ty};
 
 use crate::catalog::codec::{
-    self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, ctor_fields,
-    relation,
+    self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, SettingRow,
+    ctor_fields, relation,
 };
 use crate::catalog::{
     self, Deployed, Dormant, Fact, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
@@ -570,7 +570,7 @@ pub(super) fn restore_dump<R: Runtime>(
     let (security, ids) = security.transpose()?.unwrap_or_default();
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
     let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
-    let deployed = section(SETTINGS, &[engine_rel::SETTINGS])?.into_iter();
+    let deployed = settings_rows(&schema, section(SETTINGS, &[engine_rel::SETTINGS])?)?.into_iter();
     let deployed = deployed
         .chain(section(AUDIT, &[engine_rel::AUDIT])?)
         .chain(bundled)
@@ -669,6 +669,19 @@ pub(super) fn restore_dump<R: Runtime>(
         storage::discard_aside(rt, &[&aside, &aside_log, &creating], &made);
     }
     built.map(|dormant| (manifest, dormant))
+}
+
+/// Returns `rows`, the `settings` entry's.
+///
+/// Fail with `DumpDamaged` naming `settings` unless they hold one row of every setting.
+fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
+    let codec = Codec::<SettingRow>::new(schema);
+    let read = decoded(schema, &codec, &rows).map_err(|_| damaged(SETTINGS))?;
+    let read: Vec<SettingRow> = read.into_iter().map(|(s, _)| s).collect();
+    if read.len() != SettingRow::CTORS.len() || codec.unheld(&read).is_some() {
+        return Err(damaged(SETTINGS));
+    }
+    Ok(rows)
 }
 
 /// Returns the rows of `text`, a `security` entry, by relation of `schema`, the schema of a file

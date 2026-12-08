@@ -381,8 +381,10 @@ pub(crate) struct Bounds {
     pub limit: Option<Duration>,
     /// Set to stop the statements with `Cancelled`.
     pub cancel: Option<Arc<AtomicBool>>,
-    /// The instant of the runtime's clock at which the statements fail with `DeadlineExceeded`.
-    pub deadline: Option<Instant>,
+    /// The instant of the runtime's clock at which the statements stop, and the failure they
+    /// stop with: `DeadlineExceeded`, or `TransactionExpired` at the transaction limit of the
+    /// interactive transaction they run in.
+    pub deadline: Option<exec::Deadline>,
     /// Fail with `Blocked` at a wait for another transaction, instead of holding the thread.
     pub suspend: bool,
     /// The first item that holds its worker at a wait although `suspend` is set.
@@ -473,7 +475,8 @@ impl Stop {
     }
 
     /// Returns what stops a statement under `bounds`, its statement limit counted from `since`
-    /// and unlimited without it, failing with `Blocked` carrying `suspend` at a wait.
+    /// and unlimited without it, failing with `Blocked` carrying `suspend` at a wait. Of the
+    /// statement limit and the deadline passing at once, the statement limit stops it.
     pub(crate) fn of(bounds: &Bounds, since: Option<Instant>, suspend: Option<Rerun>) -> Stop {
         let limit = since
             .zip(bounds.limit)
@@ -481,13 +484,12 @@ impl Stop {
                 at: since + after,
                 error: exec::Error::StatementLimit(exec::Exceeded::Time { after }),
             });
-        let deadline = bounds.deadline.map(|at| exec::Deadline {
-            at,
-            error: exec::Error::DeadlineExceeded,
-        });
         Stop {
             cancel: bounds.cancel.clone().unwrap_or_default(),
-            deadline: [limit, deadline].into_iter().flatten().min_by_key(|d| d.at),
+            deadline: [limit, bounds.deadline.clone()]
+                .into_iter()
+                .flatten()
+                .min_by_key(|d| d.at),
             suspend,
             confined: bounds.confined,
         }

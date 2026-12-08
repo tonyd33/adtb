@@ -99,8 +99,9 @@
 //!   output expired idle past the limit stated, or its handle dropped.
 //! - `loose NAME`: the body, registration NAME with no bundle file, registered at the next open.
 //! - `begin [read only] [deferrable] NAME [id I] [REFUSAL]`, `commit NAME [position P]
-//!   [REFUSAL]`, `rollback NAME`: interactive transaction NAME; one open at the next open differs.
-//!   A REFUSAL of `call`, `register`, `begin`, `commit`, `submit` and `observe` is `error VALUE`,
+//!   [REFUSAL]`, `rollback NAME [REFUSAL]`: interactive transaction NAME; one open at the next
+//!   open differs.
+//!   A REFUSAL of `call`, `register`, `begin`, `commit`, `rollback`, `submit` and `observe` is `error VALUE`,
 //!   `retry VALUE` or `fatal VALUE`: the step fails with exactly `Rejected { reason: VALUE }`, `Retry { reason:
 //!   VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
 //!   for the position the commit took and `$I` for the transaction's id, each a value of its
@@ -356,7 +357,10 @@ enum Head {
         position: Option<String>,
         error: Option<String>,
     },
-    Rollback(String),
+    Rollback {
+        name: String,
+        error: Option<String>,
+    },
     Run,
     Query {
         rowsort: bool,

@@ -1,13 +1,34 @@
+# Set setting commits on its own, past a rollback of the transaction it runs in. A new file holds
+# one row of every setting, each at its default.
 use users
 
 begin t
 
 in t run
-  set setting ConflictLog = { rows: 5 }
+  set setting RetryLimit = { retries: 3 }
 
 rollback t
 
 query
-  count(s for s in catalog::settings)
+  from s in catalog::settings select s
 ----
-1
+StatementLimit { id: settings.key(194), limit: None }
+TransactionLimit { id: settings.key(195), limit: Some { value: 5s } }
+IdleLimit { id: settings.key(196), limit: None }
+StreamIdleLimit { id: settings.key(197), limit: 30s }
+RequestWindow { id: settings.key(198), keep: 1d }
+SafePointDelay { id: settings.key(199), delay: 100ms }
+ReplicaWait { id: settings.key(200), wait: 5s }
+DefaultLease { id: settings.key(201), lease: 30d }
+FeedRetention { id: settings.key(202), keep: 7d }
+StatsWindow { id: settings.key(203), length: 1min }
+StatsRetention { id: settings.key(204), keep: 30d }
+WaitSampling { id: settings.key(205), every: 1s, keep: 30d }
+ConflictLog { id: settings.key(206), rows: 10000 }
+VacuumBudget { id: settings.key(207), io: 0.1, cpu: 1.0 }
+ScrubInterval { id: settings.key(208), every: Some { value: 7d } }
+LeaseGrace { id: settings.key(346), grace: 1h }
+BlockingNoticePeriod { id: settings.key(347), period: 1d }
+ReplicaVacuumWait { id: settings.key(348), wait: 30s }
+RetryLimit { id: settings.key(451), retries: 3 }
+RetentionWindow { id: settings.key(470), length: 0s }

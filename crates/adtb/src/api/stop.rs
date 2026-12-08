@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::task::Waker;
 use std::time::{Duration, SystemTime};
 
+use crate::exec;
 use crate::runtime::Runtime;
 use crate::write::Bounds;
 
+use super::Entered;
 use super::error::{Error, RejectReason};
 
 /// A token that stops every call carrying it. Clones share one token; once cancelled it stays
@@ -99,16 +101,25 @@ impl<'a> Stops<'a> {
         Ok(())
     }
 
-    /// Returns the bounds of the call's statements on `rt`, each fixpoint bounded by
-    /// `fix_rounds`.
-    pub(super) fn bounds<R: Runtime>(&self, rt: &R, fix_rounds: Option<usize>) -> Bounds {
+    /// Returns the bounds of the call's statements in `e`, each fixpoint bounded by
+    /// `fix_rounds`, and each statement by the file setting `StatementLimit` when the stops
+    /// state no limit.
+    pub(super) fn bounds<R: Runtime>(
+        &self,
+        e: &Entered<'_, R>,
+        fix_rounds: Option<usize>,
+    ) -> Bounds {
+        let rt = &e.rt;
         let deadline = self.deadline.map(|d| {
             let left = d.duration_since(rt.wall()).unwrap_or(Duration::ZERO);
-            rt.now() + left
+            exec::Deadline {
+                at: rt.now() + left,
+                error: exec::Error::DeadlineExceeded,
+            }
         });
         Bounds {
             fix_rounds,
-            limit: self.limit,
+            limit: self.limit.or_else(|| e.settings.lock(rt).statement()),
             cancel: self.cancel.map(|t| t.0.cancelled.clone()),
             deadline,
             suspend: false,

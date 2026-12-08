@@ -66,7 +66,7 @@ const DIRECTIVES: [(&str, Reader); 46] = [
     ("loose", |rest| named(rest).map(Head::Loose)),
     ("begin", begin),
     ("commit", commit),
-    ("rollback", |rest| named(rest).map(Head::Rollback)),
+    ("rollback", rollback),
     ("run", |rest| rest.is_empty().then_some(Head::Run)),
     ("query", |rest| {
         rowsort(rest).map(|rowsort| Head::Query { rowsort })
@@ -283,6 +283,14 @@ fn commit(rest: &str) -> Option<Head> {
             Some(p) => Some(named(&p)?),
             None => None,
         },
+        error,
+    })
+}
+
+fn rollback(rest: &str) -> Option<Head> {
+    let (rest, error) = refusal(rest)?;
+    Some(Head::Rollback {
+        name: named(rest)?,
         error,
     })
 }

@@ -713,7 +713,7 @@ impl Script {
                 self.closed(step);
                 Ok(())
             }
-            Head::Begin { .. } | Head::Commit { .. } | Head::Rollback(_) => {
+            Head::Begin { .. } | Head::Commit { .. } | Head::Rollback { .. } => {
                 txn::ended(db, txns, step, &mut self.positions)
             }
             Head::Advance(d) => {
@@ -899,7 +899,8 @@ fn compared(head: &mut Head) -> Option<&mut String> {
         | Head::Fatal(v)
         | Head::Retry(v)
         | Head::Call { error: Some(v), .. }
-        | Head::Commit { error: Some(v), .. } => Some(v),
+        | Head::Commit { error: Some(v), .. }
+        | Head::Rollback { error: Some(v), .. } => Some(v),
         Head::Restore(r) => r.want_mut(),
         _ => None,
     }

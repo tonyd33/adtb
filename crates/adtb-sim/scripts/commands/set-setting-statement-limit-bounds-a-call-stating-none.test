@@ -1,0 +1,30 @@
+# A statement of a call that states no limit runs no longer than StatementLimit: a write waiting
+# past it fails with StatementLimit naming the limit and changes nothing.
+use tasks
+
+run
+  set setting StatementLimit = { limit: Some { value: 1s } }
+
+begin w
+
+in w run
+  update c in counters set { c with value: c.value + 1 }
+
+submit t call shop 3
+
+advance 2s
+
+observe t error StatementLimit { limit: Time { after: 1s } }
+----
+
+commit w
+
+query
+  count(i for i in items)
+----
+0
+
+query
+  from c in counters select c.value
+----
+1

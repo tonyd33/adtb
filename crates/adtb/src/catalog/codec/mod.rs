@@ -1071,6 +1071,91 @@ fn keyed(r: &Row<'_>, id: Field, setting: SettingRow) -> Result<SettingRow, Rot>
     }
 }
 
+const SECOND: i64 = 1_000_000;
+const HOUR: i64 = 3600 * SECOND;
+const DAY: i64 = 24 * HOUR;
+
+impl SettingRow {
+    /// Returns the row of each setting a new file holds, its default, in declared order.
+    pub(crate) fn defaults() -> [SettingRow; 20] {
+        use SettingRow as S;
+        let n = NonNegative;
+        [
+            S::StatementLimit(None),
+            S::TransactionLimit(Some(n(5 * SECOND))),
+            S::IdleLimit(None),
+            S::StreamIdleLimit(n(30 * SECOND)),
+            S::RequestWindow(n(DAY)),
+            S::SafePointDelay(n(SECOND / 10)),
+            S::ReplicaWait(n(5 * SECOND)),
+            S::DefaultLease(n(30 * DAY)),
+            S::FeedRetention(n(7 * DAY)),
+            S::StatsWindow(n(60 * SECOND)),
+            S::StatsRetention(n(30 * DAY)),
+            S::WaitSampling {
+                every: n(SECOND),
+                keep: n(30 * DAY),
+            },
+            S::ConflictLog(n(10_000)),
+            S::VacuumBudget {
+                io: F64::new(0.1),
+                cpu: F64::new(1.0),
+            },
+            S::ScrubInterval(Some(n(7 * DAY))),
+            S::LeaseGrace(n(HOUR)),
+            S::BlockingNoticePeriod(n(DAY)),
+            S::ReplicaVacuumWait(n(30 * SECOND)),
+            S::RetryLimit(n(5)),
+            S::RetentionWindow(n(0)),
+        ]
+    }
+
+    /// Returns the stored value of each field of the row but its header `id`.
+    pub(crate) fn stored(self) -> Vec<(Field, Value)> {
+        use SettingRow as S;
+        let d = |n: NonNegative| Value::Duration(n.0);
+        let o = |n: Option<NonNegative>| match n {
+            Some(n) => Value::Sum {
+                ctor: ctor::SOME,
+                fields: vec![Value::Duration(n.0)],
+            },
+            None => Value::Sum {
+                ctor: ctor::NONE,
+                fields: Vec::new(),
+            },
+        };
+        match self {
+            S::StatementLimit(l) => vec![(STATEMENT_LIMIT, o(l))],
+            S::TransactionLimit(l) => vec![(TRANSACTION_LIMIT, o(l))],
+            S::IdleLimit(l) => vec![(IDLE_LIMIT, o(l))],
+            S::StreamIdleLimit(l) => vec![(STREAM_IDLE_LIMIT, d(l))],
+            S::RequestWindow(k) => vec![(REQUEST_WINDOW, d(k))],
+            S::SafePointDelay(x) => vec![(SAFE_POINT_DELAY, d(x))],
+            S::ReplicaWait(w) => vec![(REPLICA_WAIT, d(w))],
+            S::DefaultLease(l) => vec![(DEFAULT_LEASE, d(l))],
+            S::FeedRetention(k) => vec![(FEED_RETENTION, d(k))],
+            S::StatsWindow(l) => vec![(STATS_WINDOW, d(l))],
+            S::StatsRetention(k) => vec![(STATS_RETENTION, d(k))],
+            S::WaitSampling { every, keep } => {
+                vec![(SAMPLING_EVERY, d(every)), (SAMPLING_KEEP, d(keep))]
+            }
+            S::ConflictLog(rows) => vec![(CONFLICT_LOG, Value::I64(rows.0))],
+            S::VacuumBudget { io, cpu } => vec![(IO, Value::F64(io)), (CPU, Value::F64(cpu))],
+            S::ScrubInterval(every) => vec![(SCRUB_INTERVAL, o(every))],
+            S::LeaseGrace(g) => vec![(LEASE_GRACE, d(g))],
+            S::BlockingNoticePeriod(p) => vec![(BLOCKING_NOTICE_PERIOD, d(p))],
+            S::ReplicaVacuumWait(w) => vec![(REPLICA_VACUUM_WAIT, d(w))],
+            S::RetryLimit(r) => vec![(RETRY_LIMIT, Value::I64(r.0))],
+            S::RetentionWindow(l) => vec![(RETENTION_WINDOW, d(l))],
+        }
+    }
+
+    /// Returns the fixed id of the row's constructor.
+    pub(crate) fn ctor(self) -> CatCtorId {
+        self.stored()[0].0.fields().ctor()
+    }
+}
+
 impl Relation for relation::Settings {
     type Row = SettingRow;
 }

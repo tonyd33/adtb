@@ -17,10 +17,8 @@ error HistoryUnavailable { oldest: $first }
 run
   set setting RetentionWindow = { length: 2h }
 
-query rowsort
-  from s in catalog::settings select match s
-    | RetentionWindow w -> w.length
-    | _ -> 0s
+query
+  from s in catalog::settings.RetentionWindow select s.length
 ----
 2h
 

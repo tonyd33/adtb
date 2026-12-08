@@ -389,7 +389,7 @@ fn crashes_mend(
 fn a_crash_writing_values_out_of_line_leaves_what_the_pass_mends() {
     let files = written().files();
     let found = crashes_mend(&files, 24, |_, db| {
-        for _ in 0..6 {
+        for _ in 0..12 {
             write(db, &wide_rows(1));
         }
     });

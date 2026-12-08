@@ -10,8 +10,6 @@ run
   set setting RetryLimit = { retries: 7 }
 
 query
-  from s in catalog::settings select match s
-    | RetryLimit r -> r.retries
-    | _ -> 0
+  from s in catalog::settings.RetryLimit select s.retries
 ----
 7

@@ -54,6 +54,7 @@ impl Error {
             | Error::Rejected { .. }
             | Error::Cancelled
             | Error::DeadlineExceeded
+            | Error::TransactionExpired(_)
             | Error::MissingFunction(_)
             | Error::HistoryUnavailable { .. }
             | Error::WrongVersion { .. } => Class::Reject,

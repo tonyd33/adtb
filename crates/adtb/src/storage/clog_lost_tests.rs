@@ -231,8 +231,12 @@ fn served_on_reopen(sim: &mut Sim, bo: &[Xid], marks: &BTreeSet<Quarantine>) {
 #[test]
 fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_database() {
     let (mut sim, _, _) = lost_write();
+    let quiet = crate::OpenOptions {
+        testing: Knobs::without_background_vacuum(),
+        ..open::options(2)
+    };
     process::run(&mut sim, |rt| {
-        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
+        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &quiet);
         let t = db.testing();
         let recorded = t.probe().records().pages().clone();
         let settled = recorded

@@ -8,7 +8,7 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
-use crate::catalog::codec::{Codec, SettingRow};
+use crate::catalog::codec::{Codec, NonNegative, SettingRow};
 use crate::catalog::{Catalog, engine_relation};
 use crate::exec::{F64, Val, saturated};
 use crate::mvcc::Transactions;
@@ -16,9 +16,8 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 use crate::write::{self, EngineRow};
 
+use super::cause::Corruption;
 use super::{OpenError, bundle, corrupt};
-
-const HOUR: i64 = 3_600_000_000;
 
 /// Returns the bundles and settings the file holds, none when the database is refused whole.
 pub(super) fn deployed_state<R: Runtime>(
@@ -51,53 +50,97 @@ pub(super) struct Settings {
     /// The share of time vacuum and the scrub may spend working: the least of the fractions of
     /// `VacuumBudget`.
     pub(super) budget: F64,
+    statement: Option<Duration>,
+    transaction: Option<Duration>,
+    idle: Option<Duration>,
+}
+
+/// Whether the engine acts on a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Effect {
+    Read,
+    /// No part of the engine reads the setting yet.
+    NotYet,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings {
-            lease: 30 * 24 * HOUR,
-            grace: HOUR,
-            retries: 5,
-            window: Duration::ZERO,
-            scrub: Some(Duration::from_secs(7 * 24 * 3600)),
-            budget: F64::new(0.1),
-        }
+        Settings::of(&SettingRow::defaults())
     }
 }
 
+fn micros(d: NonNegative) -> Duration {
+    Duration::from_micros(d.unsigned())
+}
+
 impl Settings {
-    /// Returns the settings the rows of `catalog::settings` the latest commit holds state, each
-    /// setting with no row at its default.
+    /// Returns how long each statement of a call that states no limit may run.
+    pub(super) fn statement(&self) -> Option<Duration> {
+        self.statement
+    }
+
+    /// Returns how long an interactive transaction may stay open.
+    pub(super) fn transaction(&self) -> Option<Duration> {
+        self.transaction
+    }
+
+    /// Returns how long an interactive transaction may stay open with no call running.
+    pub(super) fn idle(&self) -> Option<Duration> {
+        self.idle
+    }
+
+    /// Returns the settings `rows` state.
+    ///
+    /// Precondition: `rows` holds a row of every setting.
+    fn of(rows: &[SettingRow]) -> Settings {
+        let mut out = Settings {
+            lease: 0,
+            grace: 0,
+            retries: 0,
+            window: Duration::ZERO,
+            scrub: None,
+            budget: F64::new(0.0),
+            statement: None,
+            transaction: None,
+            idle: None,
+        };
+        for row in rows {
+            out.set(row);
+        }
+        out
+    }
+
+    /// Returns the settings the rows of `catalog::settings` the latest commit holds state.
+    ///
+    /// Fail as corrupt when it holds no row of a setting.
     pub(super) fn stored<R: Runtime>(
         catalog: &Catalog,
         pager: &Pager<R>,
         txns: &Transactions<R>,
     ) -> Result<Settings, OpenError> {
         let codec = Codec::<SettingRow>::new(catalog.schema());
-        let mut out = Settings::default();
-        for row in catalog.committed(pager, txns, &codec).map_err(corrupt)? {
-            out.set(&row);
+        let rows = catalog.committed(pager, txns, &codec).map_err(corrupt)?;
+        if let Some(setting) = codec.unheld(&rows) {
+            return Err(corrupt(Corruption::NoSetting(setting.to_owned())));
         }
-        Ok(out)
+        Ok(Settings::of(&rows))
     }
 
-    /// Take the setting `row` in place of the one it replaces.
-    pub(super) fn set(&mut self, row: &SettingRow) {
+    /// Take the setting `row` in place of the one it replaces. Returns whether the engine reads
+    /// it.
+    pub(super) fn set(&mut self, row: &SettingRow) -> Effect {
         use SettingRow as S;
         match *row {
             S::DefaultLease(d) => self.lease = d.get(),
             S::LeaseGrace(d) => self.grace = d.get(),
             S::RetryLimit(n) => self.retries = n.unsigned(),
-            S::RetentionWindow(d) => self.window = Duration::from_micros(d.unsigned()),
-            S::ScrubInterval(every) => {
-                self.scrub = every.map(|d| Duration::from_micros(d.unsigned()));
-            }
+            S::RetentionWindow(d) => self.window = micros(d),
+            S::ScrubInterval(every) => self.scrub = every.map(micros),
             S::VacuumBudget { io, cpu } => self.budget = F64::new(io.get().min(cpu.get())),
-            S::StatementLimit(_)
-            | S::TransactionLimit(_)
-            | S::IdleLimit(_)
-            | S::StreamIdleLimit(_)
+            S::StatementLimit(l) => self.statement = l.map(micros),
+            S::TransactionLimit(l) => self.transaction = l.map(micros),
+            S::IdleLimit(l) => self.idle = l.map(micros),
+            S::StreamIdleLimit(_)
             | S::RequestWindow(_)
             | S::SafePointDelay(_)
             | S::ReplicaWait(_)
@@ -107,8 +150,9 @@ impl Settings {
             | S::WaitSampling { .. }
             | S::ConflictLog(_)
             | S::BlockingNoticePeriod(_)
-            | S::ReplicaVacuumWait(_) => {}
+            | S::ReplicaVacuumWait(_) => return Effect::NotYet,
         }
+        Effect::Read
     }
 }
 

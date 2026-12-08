@@ -1,0 +1,33 @@
+# An interactive transaction with no call running for longer than IdleLimit is aborted: its later
+# calls and its commit fail with TransactionExpired naming the limit as idle, and its writes do
+# not land. Each call starts the idle time again.
+use users
+
+run
+  set setting TransactionLimit = { limit: None }
+  set setting IdleLimit = { limit: Some { value: 2s } }
+
+begin t
+
+advance 1s
+
+in t run
+  insert users { id: users.key(3), name: "cy" }
+
+advance 1s
+
+in t run
+  insert users { id: users.key(4), name: "di" }
+
+advance 2s
+
+in t error TransactionExpired { limit: 2s, idle: True }
+  from x in users select x.name
+
+commit t error TransactionExpired { limit: 2s, idle: True }
+
+query rowsort
+  from x in users select x.name
+----
+"ann"
+"bo"

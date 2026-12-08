@@ -81,6 +81,10 @@ pub fn detail(e: &Error) -> String {
         Error::Cancelled => "the call was cancelled".to_owned(),
         Error::Overloaded => "the queue of calls waiting for memory was full".to_owned(),
         Error::DeadlineExceeded => "the call's deadline passed".to_owned(),
+        Error::TransactionExpired(limit) => format!(
+            "the transaction ran for over its limit of {} ms",
+            limit.as_millis()
+        ),
         Error::MissingFunction(name) => format!("host function {name} has no body bound"),
         Error::OtherVersion(name) => {
             format!("host function {name} is bound at another version than declared")

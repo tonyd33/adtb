@@ -120,7 +120,7 @@ pub(super) fn ended<'a>(
             });
             (got, error)
         }
-        Head::Rollback(name) => (taken(txns, step, name)?.rollback(), &None),
+        Head::Rollback { name, error } => (taken(txns, step, name)?.rollback(), error),
         _ => unreachable!("only begin, commit and rollback end"),
     };
     let got = got.map(|()| Vec::new()).map_err(|e| refused(&e));

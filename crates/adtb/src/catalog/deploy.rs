@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use adtb_lang::ids::engine_rel;
+use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
 use crate::key::Value;
@@ -10,8 +11,9 @@ use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
 use crate::storage::{Pager, Position};
 
-use super::codec::{Codec, Decode, GrantKind, RoleGrant};
-use super::ids::{EngineRel, rel_id};
+use super::change::Data;
+use super::codec::{Codec, Decode, GrantKind, RoleGrant, SettingRow};
+use super::ids::{EngineRel, ctor_id, rel_id};
 use super::{Broken, Catalog, Change, Error, Fact, Snapshot, Writer, delete_rows};
 
 /// The relations of deployment state, the only relations a deploy writes.
@@ -29,6 +31,19 @@ pub(crate) struct Rewrite {
     pub relation: RelId,
     pub deleted: Vec<(u32, Vec<Value>)>,
     pub inserted: Vec<(u32, Vec<Value>)>,
+}
+
+/// Returns the rows of `catalog::settings` of `schema` a new file holds: each setting at its
+/// default.
+pub(super) fn default_settings(schema: &Schema) -> Data {
+    let codec = Codec::<SettingRow>::new(schema);
+    let r = codec.relation();
+    let mut ctors: BTreeMap<_, Vec<Vec<Value>>> = BTreeMap::new();
+    for s in SettingRow::defaults() {
+        let (c, row) = codec.row(s);
+        ctors.entry(ctor_id(schema, r, c)).or_default().push(row);
+    }
+    BTreeMap::from([(rel_id(schema, r), ctors)])
 }
 
 impl Catalog {

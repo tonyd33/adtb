@@ -81,6 +81,11 @@ specification describes:
 - The rest of the in-process API: feeds, notices, encryption and key
   sources, the metrics callback, `finalize_upgrade`, log shipping and
   embedded replicas.
+- File settings the engine does not read yet: `set setting` of
+  `StreamIdleLimit`, `RequestWindow`, `SafePointDelay`, `ReplicaWait`,
+  `FeedRetention`, `StatsWindow`, `StatsRetention`, `WaitSampling`,
+  `ConflictLog`, `BlockingNoticePeriod` or `ReplicaVacuumWait` is
+  refused with "setting S does not take effect in this engine yet".
 - Operations: `compact`, `export` to anything but CSV, dump, restoring a
   dump and incremental backups, which the engine refuses today with
   "does not run in this engine yet".

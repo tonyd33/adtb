@@ -471,6 +471,26 @@ impl<T: Decode> Codec<T> {
 }
 
 impl Codec<SettingRow> {
+    /// Returns the position of the constructor of `s` and its stored row, in declared order.
+    pub(crate) fn row(&self, s: SettingRow) -> (u32, Vec<Value>) {
+        let id = s.ctor();
+        let raw = i64::try_from(id.raw()).expect("a catalog id fits 63 bits");
+        let header = field(s.stored()[0].0.fields(), "id");
+        self.encode(
+            id,
+            s.stored().into_iter().chain([(header, Value::I64(raw))]),
+        )
+    }
+
+    /// Returns the name of the first setting, in declared order, none of `rows` is a row of.
+    pub(crate) fn unheld(&self, rows: &[SettingRow]) -> Option<&str> {
+        let held: Vec<CatCtorId> = rows.iter().map(|s| s.ctor()).collect();
+        self.ctors
+            .iter()
+            .find(|shape| !held.contains(&shape.ctor.id()))
+            .map(|shape| shape.name.as_str())
+    }
+
     /// Returns the row of the setting constructor at position `c`, in declared order: its header
     /// field `id` holding `id` of the constructor's catalog id, and each other field the value
     /// `own` returns for its name.

@@ -1,0 +1,58 @@
+# An interactive transaction open longer than TransactionLimit is aborted: its later calls, its
+# commit and its rollback fail with TransactionExpired naming the limit, and its writes do not
+# land. One within the limit commits, and with no limit none expires.
+use users
+
+run
+  set setting TransactionLimit = { limit: Some { value: 10s } }
+
+begin t
+
+in t run
+  insert users { id: users.key(3), name: "cy" }
+
+advance 9s
+
+in t run
+  insert users { id: users.key(4), name: "di" }
+
+commit t
+
+begin u
+
+in u run
+  insert users { id: users.key(5), name: "ed" }
+
+advance 11s
+
+in u error TransactionExpired { limit: 10s, idle: False }
+  from x in users select x.name
+
+commit u error TransactionExpired { limit: 10s, idle: False }
+
+begin v
+
+advance 10s
+
+rollback v error TransactionExpired { limit: 10s, idle: False }
+
+run
+  set setting TransactionLimit = { limit: None }
+
+begin x
+
+in x run
+  insert users { id: users.key(6), name: "fay" }
+
+advance 1d
+
+commit x
+
+query rowsort
+  from x in users select x.name
+----
+"ann"
+"bo"
+"cy"
+"di"
+"fay"

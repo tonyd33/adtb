@@ -211,17 +211,15 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: Bounds,
     ) -> Result<(Vec<DynRows>, Position), Failure> {
         let p = admitted.prepared();
-        let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline);
+        let (cancel, deadline) = (bounds.cancel.clone(), bounds.deadline.clone());
         let past_commands = |error| Failure::new(error, true, !p.commands().is_empty());
         let rows = self
             .statements(id, &tx, admitted, &mut Local::default(), bounds)
             .and_then(|rows| {
                 if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
                     Err(past_commands(Error::rejected(RejectReason::Cancelled)))
-                } else if deadline.is_some_and(|d| self.rt.now() >= d) {
-                    Err(past_commands(Error::rejected(
-                        RejectReason::DeadlineExceeded,
-                    )))
+                } else if let Some(d) = deadline.filter(|d| self.rt.now() >= d.at) {
+                    Err(past_commands(self.write_error(id, d.error.into())))
                 } else {
                     Ok(rows)
                 }
@@ -266,7 +264,7 @@ impl<R: Runtime> Entered<'_, R> {
         let stops = opts.stops();
         stops.check(&self.rt)?;
         self.reads_after(opts.after)?;
-        let bounds = self.granted(admitted, None, stops.bounds(&self.rt, opts.fix_rounds))?;
+        let bounds = self.granted(admitted, None, stops.bounds(self, opts.fix_rounds))?;
         on_ready();
         if let Some(rows) = self.verify_without_transaction(p) {
             return rows.map(|rows| Committed {

@@ -3,6 +3,7 @@ use adtb_lang::ids::Stored;
 use adtb_lang::schema::Schema;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::root::{self, Changing, Root};
 use crate::catalog::transaction::Change;
 use crate::catalog::{Catalog, Error, KeptField, KeptRow, Snapshot, declared, oplog, rows};
@@ -116,8 +117,8 @@ fn unapplied(rows: &[(u32, Vec<Value>)]) -> Vec<String> {
         .collect()
 }
 
-/// Check that the catalog of `pager` holds the rows its schema declares and the row of its
-/// latest migration, that no transaction
+/// Check that the catalog of `pager` holds the rows its schema declares, each setting at its
+/// default and the row of its latest migration, that no transaction
 /// committed twice, and that it verifies clean.
 fn check_whole(pager: &Pager<SimRuntime>, catalog: &Catalog, txns: &Transactions<SimRuntime>) {
     check_whole_but(pager, catalog, txns, None);
@@ -134,9 +135,13 @@ fn check_whole_but(
     let schema = catalog.schema();
     let got = committed(pager, catalog, txns);
     let migrations = rel(catalog, "catalog", "migrations");
-    for (r, want) in declared(catalog.compiled(), catalog.source(), &catalog.texts) {
+    let settings = Codec::<SettingRow>::new(schema);
+    for (r, mut want) in declared(catalog.compiled(), catalog.source(), &catalog.texts) {
         if r == migrations {
             continue;
+        }
+        if r == settings.relation() {
+            want = SettingRow::defaults().map(|s| settings.row(s)).to_vec();
         }
         assert_eq!(
             sorted(&want),

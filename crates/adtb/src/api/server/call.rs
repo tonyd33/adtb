@@ -449,11 +449,7 @@ impl<R: Runtime> Call<R> {
         write::Bounds {
             grant: self.grant.clone(),
             confined: true,
-            ..self
-                .opts
-                .call
-                .stops()
-                .bounds(&e.rt, self.opts.call.fix_rounds)
+            ..self.opts.call.stops().bounds(e, self.opts.call.fix_rounds)
         }
     }
 
@@ -582,11 +578,12 @@ impl<R: Runtime> Call<R> {
                 rerun: w.rerun,
                 ..self.bounds(e)
             };
+            let limit = bounds.limit;
             match e.resumable(id, &tx, &self.admitted, &mut Local::default(), bounds) {
                 Ok(rows) => return self.commit(e, w, id, tx, rows),
                 Err(Halted::Blocked { on, rerun }) => {
                     w.rerun = Some(rerun);
-                    let until = self.opts.call.limit.map(|l| (l, rerun.limit_at(l)));
+                    let until = limit.map(|l| (l, rerun.limit_at(l)));
                     if let Some((after, at)) = until
                         && at <= e.rt.now()
                     {
@@ -644,6 +641,7 @@ impl<R: Runtime> Call<R> {
                 rerun: c.rerun,
                 ..self.bounds(e)
             };
+            let limit = bounds.limit;
             let id = e.txn_id();
             let tx = e.begin_read(id, false)?;
             let (on, rerun) = match e.resumable(
@@ -680,7 +678,7 @@ impl<R: Runtime> Call<R> {
                 }
             };
             c.rerun = Some(rerun);
-            let until = self.opts.call.limit.map(|l| (l, rerun.limit_at(l)));
+            let until = limit.map(|l| (l, rerun.limit_at(l)));
             if let Some((after, at)) = until
                 && at <= e.rt.now()
             {

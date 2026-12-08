@@ -80,7 +80,7 @@ scripts/probes/forms/restore-refused-rows.test:4: `----` is not a directive
 scripts/probes/forms/retry-bare.test:3: `retry` is not a directive
 scripts/probes/forms/revoke-suffix.test:3: `revoke refused Invalid` is not a directive
 scripts/probes/forms/role-bare.test:3: `role` is not a directive
-scripts/probes/forms/rollback-error.test:3: `rollback t error Invalid { detail: "x" }` is not a directive
+scripts/probes/forms/rollback-retry-bare.test:3: `rollback t retry` is not a directive
 scripts/probes/forms/run-suffix.test:3: `run x` is not a directive
 scripts/probes/forms/schema-bodiless.test:1: `schema` takes a body
 scripts/probes/forms/schema-fixture-two.test:1: `schema use running extra` is not a directive

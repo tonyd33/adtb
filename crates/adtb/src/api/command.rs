@@ -23,6 +23,7 @@ use crate::write::{
     self, Bounds, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
 };
 
+use super::settings::{Effect, Settings};
 use super::text::{DynRows, Issuer, Prepared, rows};
 use super::{Capability, Engine, Entered, Error, unsupported};
 
@@ -663,7 +664,8 @@ impl<R: Runtime> Engine<R> {
     /// Replace the row of constructor `setting` of `catalog::settings` by one holding the
     /// fields of `value`, a term of `p`, in a transaction of its own. Returns the new row.
     ///
-    /// A lease setting first latches every bundle expired under the old values.
+    /// A lease setting first latches every bundle expired under the old values. A setting no part
+    /// of the engine reads yet is refused.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn set_setting(
         &self,
@@ -719,6 +721,12 @@ impl<R: Runtime> Engine<R> {
             }
             decoded => decoded.map_err(write::Rot::Catalog)?,
         };
+        if Settings::default().set(&decoded) == Effect::NotYet {
+            let ctor = &schema.ty(def).ctors()[setting as usize].name;
+            return Err(write::Error::Rejected(Rejection::Invalid {
+                detail: format!("setting {ctor} does not take effect in this engine yet"),
+            }));
+        }
         let writer = self.bundle_writer();
         if matches!(
             decoded,

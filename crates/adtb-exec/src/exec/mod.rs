@@ -178,6 +178,9 @@ pub enum Error {
     Overloaded,
     /// The call's deadline passed.
     DeadlineExceeded,
+    /// The interactive transaction the statement runs in passed its transaction limit, this
+    /// long after it began.
+    TransactionExpired(Duration),
     /// The evaluation reached a host function, by its name, with no body bound.
     MissingFunction(String),
     /// The evaluation reached a host function whose body is bound at another version than its

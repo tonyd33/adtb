@@ -200,7 +200,7 @@ fn native_setting_commands_and_temp_user_writes_remain_legal() {
             vec!["3"],
             api::printed(api::result(
                 &db,
-                "from s in catalog::settings select match s | RetryLimit r -> r.retries | _ -> 0"
+                "from s in catalog::settings.RetryLimit select s.retries"
             ))
         );
         let mut txn = db.begin(&TxnOptions::default()).expect("begin");

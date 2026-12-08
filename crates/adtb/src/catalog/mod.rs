@@ -596,8 +596,8 @@ fn unfinished(report: &Report) -> Error {
 
 impl Catalog {
     /// Create the system and catalog relations of a new database in `pager`, fill them with the
-    /// rows [`declared`] gives for the engine's own declarations, commit, and point the file
-    /// header at the catalog.
+    /// rows [`declared`] gives for the engine's own declarations and each setting at its default,
+    /// commit, and point the file header at the catalog.
     ///
     /// Precondition: `pager` holds a file no catalog was created in, with no page allocated.
     ///
@@ -669,7 +669,13 @@ impl Catalog {
         let built = admit::expansion(next.schema())
             .and_then(|()| Indexing::new(&empty, &next, &none))
             .and_then(|indexing| {
-                let data = admit::admit(pager, next.schema(), &every, &indexing, Data::new())?;
+                let data = admit::admit(
+                    pager,
+                    next.schema(),
+                    &every,
+                    &indexing,
+                    deploy::default_settings(next.schema()),
+                )?;
                 empty.build(
                     change.writes(),
                     &Built {

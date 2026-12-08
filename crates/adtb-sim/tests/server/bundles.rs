@@ -536,6 +536,7 @@ fn admission_interactive_stops_do_not_renew() {
         );
         let web = db.registered("web-1.0").expect("web binds");
         let renewed = || query(&db, "from b in catalog::bundles select b.renewed");
+        results(&db, "set setting TransactionLimit = { limit: None }");
         let before = renewed();
         let mut t = db.begin(&adtb::TxnOptions::default()).expect("begin");
         sleep(&rt, 4 * HOUR);
@@ -587,6 +588,7 @@ fn admission_expired_transaction_does_not_renew() {
         );
         let web = db.registered("web-1.0").expect("web binds");
         let renewed = || query(&db, "from b in catalog::bundles select b.renewed");
+        results(&db, "set setting TransactionLimit = { limit: None }");
         let before = renewed();
         let mut t = db
             .begin(&adtb::TxnOptions {

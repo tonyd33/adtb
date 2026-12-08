@@ -76,6 +76,7 @@ pub(super) fn classify(
         | exec::Error::Cancelled
         | exec::Error::Overloaded
         | exec::Error::DeadlineExceeded
+        | exec::Error::TransactionExpired(_)
         | exec::Error::HistoryUnavailable { .. }
         | exec::Error::WrongVersion { .. }) => Error::Exec(ExecFailure(e)),
     }

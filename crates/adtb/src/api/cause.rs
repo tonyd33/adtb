@@ -183,6 +183,8 @@ pub(super) enum Corruption {
     BundleRow(BadRow),
     Finding(KeptRow, catalog::Rot),
     NoSchemaOwner,
+    /// `catalog::settings` holds no row of this setting.
+    NoSetting(String),
 }
 
 impl fmt::Display for Corruption {
@@ -225,6 +227,9 @@ impl fmt::Display for Corruption {
             }
             Corruption::NoSchemaOwner => {
                 f.write_str("a nonempty roles relation has no schema owner")
+            }
+            Corruption::NoSetting(setting) => {
+                write!(f, "catalog::settings holds no row of setting {setting}")
             }
         }
     }
@@ -345,7 +350,8 @@ impl Corruption {
             | Corruption::Engine(_)
             | Corruption::BundleRow(_)
             | Corruption::Finding(..)
-            | Corruption::NoSchemaOwner => return None,
+            | Corruption::NoSchemaOwner
+            | Corruption::NoSetting(_) => return None,
         };
         match e.met()? {
             write::Met::Page(p) | write::Met::Transactions(p) => Some(p),

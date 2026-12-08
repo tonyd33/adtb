@@ -318,6 +318,15 @@ fn exec_rows() -> Vec<Row> {
             reject(RejectReason::DeadlineExceeded),
         ),
         exec_row(
+            exec::Error::TransactionExpired(Duration::from_secs(5)),
+            Class::Reject,
+            false,
+            reject(RejectReason::TransactionExpired {
+                limit: Duration::from_secs(5),
+                idle: false,
+            }),
+        ),
+        exec_row(
             exec::Error::MissingFunction("h".into()),
             Class::Reject,
             false,
@@ -625,7 +634,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 81;
+const SLOTS: usize = 82;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -666,6 +675,7 @@ fn slot(e: &write::Error) -> usize {
             exec::Error::Rejected { .. } => 25,
             exec::Error::Cancelled => 26,
             exec::Error::DeadlineExceeded => 27,
+            exec::Error::TransactionExpired(_) => 81,
             exec::Error::MissingFunction(_) => 28,
             exec::Error::OtherVersion(_) => 29,
             exec::Error::Internal(_) => 30,
