@@ -27,10 +27,6 @@ const CTORS: [&str; 4] = ["A", "B", "C", "D"];
 /// The name a relation's one named set takes when drawn.
 const SET: &str = "Pair";
 
-/// Whether a migration drops an index over constructors listing them in the reverse of the
-/// order its clause writes them.
-const SEARCH_DROP_INDEX_REVERSED_SCOPE: bool = true;
-
 /// Whether a `remove constructor` narrows a check over the constructor and another. A revert of
 /// the remove leaves the check narrowed.
 const SEARCH_REMOVE_NARROWED_CHECK: bool = false;

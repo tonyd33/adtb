@@ -181,11 +181,71 @@ pub(super) type Route =
 pub(super) enum Failed {
     /// The data refuses the operator; why.
     Refused(String),
+    /// A stored value does not convert to the type its field stores after the operator; why.
+    Unconverted(Unconverted),
     /// A guarantee of the checker or the executor does not hold; the one named.
     Internal(Box<Broken>),
     /// The map met damage, a page failure, or a call of a host function with no body bound at the
     /// version its declaration names.
     Aborted(Error),
+}
+
+/// Why a stored value does not convert to the type its field stores after an operator.
+#[derive(Debug)]
+pub(super) enum Unconverted {
+    /// It is stored as the first type, which does not convert to the second.
+    Types(FieldType, FieldType),
+    /// It holds this constructor of a sum the type after lacks.
+    Gone(CtorId),
+}
+
+impl Unconverted {
+    /// Returns why, naming each constructor by its type and name in `a`, else in `b`.
+    ///
+    /// Fail with [`Broken::ForeignCtor`] when neither holds one.
+    pub(super) fn shown(&self, a: &Schema, b: &Schema) -> Result<String, Error> {
+        let name = |id: CtorId| {
+            let id = catalog(id);
+            let named = |s: &&Schema| {
+                let c = s.ids().ctor_of(id)?;
+                let t = s.ty(c.def());
+                Some(format!("{}.{}", t.name, t.ctors()[c.index() as usize].name))
+            };
+            [a, b].iter().find_map(named).ok_or(id)
+        };
+        let shown = || -> Result<String, CatCtorId> {
+            Ok(match self {
+                Unconverted::Types(from, to) => format!(
+                    "a value stored as {} does not convert to {}",
+                    shown_type(from, &name)?,
+                    shown_type(to, &name)?
+                ),
+                Unconverted::Gone(id) => format!(
+                    "a stored value holds constructor {} of a sum that no longer has it",
+                    name(*id)?
+                ),
+            })
+        };
+        shown().map_err(|id| Error::from(Broken::ForeignCtor(id)))
+    }
+}
+
+/// Returns stored type `t` in words, each constructor of a sum as `name` names it.
+fn shown_type(
+    t: &FieldType,
+    name: &dyn Fn(CtorId) -> Result<String, CatCtorId>,
+) -> Result<String, CatCtorId> {
+    Ok(match t {
+        FieldType::Scalar(s) => s.to_string(),
+        FieldType::Record(fs) => {
+            let fs: Result<Vec<_>, _> = fs.iter().map(|f| shown_type(f, name)).collect();
+            format!("a record of ({})", fs?.join(", "))
+        }
+        FieldType::Sum(cs) => {
+            let cs: Result<Vec<_>, _> = cs.iter().map(|c| name(c.id)).collect();
+            format!("a sum of constructors {}", cs?.join(" "))
+        }
+    })
 }
 
 /// Map `data` from schema `a` to schema `b`, the schemas before and after one operator.
@@ -224,6 +284,10 @@ pub(super) fn step(a: &Schema, b: &Schema, data: &mut Data, mut moved: Moved) ->
                         Ok(rows) => rows,
                         Err(Failed::Refused(e)) => {
                             why.push(format!("{name}: {e}"));
+                            Vec::new()
+                        }
+                        Err(Failed::Unconverted(u)) => {
+                            why.push(format!("{name}: {}", u.shown(a, b)?));
                             Vec::new()
                         }
                         Err(Failed::Internal(e)) => return Err(Error::Internal(e)),
@@ -350,7 +414,7 @@ fn apply(plan: &Plan<'_>, v: &Value) -> Result<Value, Failed> {
     let unshaped = || Failed::from(Broken::Unshaped(v.clone()));
     match plan {
         Plan::Copy => Ok(v.clone()),
-        Plan::Convert(fa, fb) => convert(fa, fb, v).map_err(Failed::Refused),
+        Plan::Convert(fa, fb) => convert(fa, fb, v).map_err(Failed::Unconverted),
         Plan::Refused(why) => Err(Failed::Refused(why.clone())),
         Plan::Held(images) => {
             let (ca, vs) = match v {
@@ -491,8 +555,9 @@ fn held<'m>(types: &Types<'m>, ra: &Ty, rb: &Ty) -> Result<Option<Plan<'m>>, Fai
                         Err(e) => return Err(e),
                     },
                     None => Image::Gone(format!(
-                        "a stored value holds constructor {} of a sum that no longer has it",
-                        cid.0
+                        "a stored value holds constructor {}.{} of a sum that no longer has it",
+                        a.ty(da).name,
+                        a.ty(da).ctors()[ca].name
                     )),
                 });
             };
@@ -558,11 +623,11 @@ fn tagged<'m>(types: &Types<'m>, ta: &Ty, tb: &Ty) -> Option<Plan<'m>> {
 
 /// Returns `v`, stored as `from`, as a field of type `to` stores it: a constructor of a sum by
 /// its id.
-pub(super) fn convert(from: &FieldType, to: &FieldType, v: &Value) -> Result<Value, String> {
+pub(super) fn convert(from: &FieldType, to: &FieldType, v: &Value) -> Result<Value, Unconverted> {
     if from == to {
         return Ok(v.clone());
     }
-    let refuse = || format!("a value stored as {from} does not convert to {to}");
+    let refuse = || Unconverted::Types(from.clone(), to.clone());
     match (from, to, v) {
         (FieldType::Record(fs), FieldType::Record(ts), Value::Record(vs))
             if fs.len() == ts.len() =>
@@ -578,10 +643,7 @@ pub(super) fn convert(from: &FieldType, to: &FieldType, v: &Value) -> Result<Val
         (FieldType::Sum(fs), FieldType::Sum(ts), Value::Sum { ctor, fields }) => {
             let f = fs.get(*ctor as usize).ok_or_else(refuse)?;
             let Some(k) = ts.iter().position(|t| t.id == f.id) else {
-                return Err(format!(
-                    "a stored value holds constructor {} of a sum that no longer has it",
-                    f.id.0
-                ));
+                return Err(Unconverted::Gone(f.id));
             };
             let t = &ts[k];
             if t.fields.len() != f.fields.len() {

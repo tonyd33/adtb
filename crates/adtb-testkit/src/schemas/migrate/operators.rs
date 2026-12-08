@@ -854,7 +854,7 @@ impl Model {
         let scope = match &c.ctors {
             Some(cs) if r.sum => {
                 let mut cs = cs.clone();
-                if super::super::SEARCH_DROP_INDEX_REVERSED_SCOPE && !unique {
+                if !unique {
                     cs.reverse();
                 }
                 format!("{}.{}", r.name, r.ctor_set(&cs))

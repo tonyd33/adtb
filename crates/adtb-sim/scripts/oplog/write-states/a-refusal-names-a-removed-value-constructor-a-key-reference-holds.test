@@ -1,0 +1,26 @@
+# A refusal names a value constructor a removal drops by its type and name, held directly and
+# through a key reference.
+schema
+  module shop
+  type Provider = Local | Google
+  type Tenant = { provider: Provider, name: Text }
+  relation tenants : Tenant key provider
+  type Login = { id: Key logins, tenant: Key tenants }
+  relation logins : Login key id generate sequence
+
+migrate
+  module shop
+  add constructor Provider.Okta
+  module shop
+  enable Provider.Okta
+
+run
+  transact
+    let t = insert tenants { provider: Okta, name: "o" }
+    insert logins { tenant: key t }
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "remove constructor Provider.Okta", detail: "a field of tenants holds a value of Provider.Okta; it cannot be removed\na field of logins holds a value of Provider.Okta; it cannot be removed\ntenants: a stored value holds constructor Provider.Okta of a sum that no longer has it\nlogins: a stored value holds constructor Provider.Okta of a sum that no longer has it" } } }
+  module shop
+  deprecate Provider.Okta
+  module shop
+  remove constructor Provider.Okta

@@ -24,6 +24,6 @@ migrate
 run
   insert accounts { provider: Okta, note: "o" }
 
-migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "a field of accounts holds a value of Provider.Okta; it cannot be disabled\na field of accounts holds a value of Provider.Okta; it cannot be removed\naccounts: a stored value holds constructor 1046 of a sum that no longer has it" } } }
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "a field of accounts holds a value of Provider.Okta; it cannot be disabled\na field of accounts holds a value of Provider.Okta; it cannot be removed\naccounts: a stored value holds constructor Provider.Okta of a sum that no longer has it" } } }
   module shop
   revert 0002

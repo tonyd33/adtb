@@ -72,6 +72,7 @@ pub(super) fn moved(
         match got {
             Ok(()) => {}
             Err(Failed::Refused(e)) => why.push(e),
+            Err(Failed::Unconverted(u)) => why.push(u.shown(a, b)?),
             Err(Failed::Internal(e)) => return Err(Error::Internal(e)),
             Err(Failed::Aborted(e)) => return Err(e),
         }
@@ -313,7 +314,7 @@ impl Lift {
     fn value(&self, vals: &[Value], inner: &[Val]) -> Result<Value, Failed> {
         match self {
             Lift::Value(v) => Ok(v.clone()),
-            Lift::At(at, from, to) => convert(from, to, &vals[*at]).map_err(Failed::Refused),
+            Lift::At(at, from, to) => convert(from, to, &vals[*at]).map_err(Failed::Unconverted),
             Lift::Inner(at, to) => to_stored(to, &inner[*at]).map_err(shown),
         }
     }
@@ -371,7 +372,7 @@ fn carried(
         .iter()
         .position(|f| f.id.is_some() && f.id == id)
         .ok_or_else(|| Failed::from(Broken::NoCounterpart(to.name.clone())))?;
-    convert(&from[at].ty, &to.ty, &row[at]).map_err(Failed::Refused)
+    convert(&from[at].ty, &to.ty, &row[at]).map_err(Failed::Unconverted)
 }
 
 /// The declared type of the last field of constructor `c` of relation `r`.
@@ -416,7 +417,7 @@ impl KeyAt {
         let mut vs = self
             .0
             .iter()
-            .map(|(at, from, to)| convert(from, to, &row[*at]).map_err(Failed::Refused))
+            .map(|(at, from, to)| convert(from, to, &row[*at]).map_err(Failed::Unconverted))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(match vs.len() {
             1 => vs.remove(0),
@@ -602,7 +603,7 @@ impl Mapping<'_> {
                         .iter()
                         .position(|f| f.id == Some(from))
                         .ok_or_else(|| Failed::from(Broken::NotCopied(to.name.clone())))?;
-                    convert(&held[at].ty, &to.ty, &row[at]).map_err(Failed::Refused)
+                    convert(&held[at].ty, &to.ty, &row[at]).map_err(Failed::Unconverted)
                 });
                 self.out.fills.insert((rid, ctor_id(b, rb, cb), id), fill);
             }
