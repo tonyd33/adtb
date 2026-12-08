@@ -1,0 +1,59 @@
+# A read of the past meeting a damaged history key index fails once and marks the key index;
+# reads of the past then run without it, with the rows they gave before.
+use quarantine
+
+run
+  set setting RetentionWindow = { length: 2h }
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(2) }
+
+commit w position first
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(3) }
+
+commit w position second
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(4) }
+
+commit w
+
+run
+  vacuum identities
+
+query
+  at commit $first { from n in [identities.key(12)] select n.user }
+----
+users.key(2)
+
+query
+  at commit $second { from n in [identities.key(12)] select n.user }
+----
+users.key(3)
+
+damage history index app::identities
+
+fatal Quarantined { what: "app::identities key id" }
+  at commit $first { from n in [identities.key(12)] select n.user }
+
+probe marks
+----
+app::identities key id
+
+query
+  at commit $first { from n in [identities.key(12)] select n.user }
+----
+users.key(2)
+
+query
+  at commit $second { from n in [identities.key(12)] select n.user }
+----
+users.key(3)

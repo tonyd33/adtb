@@ -1,0 +1,15 @@
+# Verify of one relation reports only the damage of its own pages.
+use verify
+
+flip heap app::identities Google
+
+reopen
+
+command rowsort
+  verify users
+----
+
+command rowsort
+  verify identities
+----
+Checksum { id: verify_findings.key(1), run: RunId(2), at: t1, where: "heap app::identities Google fails its checksum" }

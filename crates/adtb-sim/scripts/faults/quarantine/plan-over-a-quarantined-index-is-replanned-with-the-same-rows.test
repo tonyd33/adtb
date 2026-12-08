@@ -1,0 +1,45 @@
+# A plan probing an index whose page is damaged is planned again without the index once the index
+# is marked, and the call gives the same rows.
+use quarantine
+use quarantine-reads
+
+reopen
+
+call reads 2
+  "g3"
+----
+identities.key(31)
+
+probe plan
+  explain from i in identities.Google where i.gid == "g3" select i.id
+----
+Set total
+  reads identities.EmailPass, identities.Google, identities.Apple, identities (gid)
+  Pipeline
+    One row
+    Probe identities (gid)
+      pruned EmailPass at compile, Apple at compile
+      Google ->
+        Chain
+          Emit
+
+damage index app::identities index (gid) in Google
+
+call reads 2
+  "g3"
+----
+identities.key(31)
+
+probe marks
+----
+app::identities index (gid) in Google
+
+probe plan
+  explain from i in identities.Google where i.gid == "g3" select i.id
+----
+Set total
+  reads identities.Google
+  Pipeline
+    Scan identities.Google
+    Filter
+    Emit

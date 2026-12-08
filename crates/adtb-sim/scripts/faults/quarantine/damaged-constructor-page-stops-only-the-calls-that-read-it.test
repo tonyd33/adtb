@@ -1,0 +1,87 @@
+# A constructor heap page failing its checksum stops only the calls that read that constructor,
+# marks its heap at the first, and the mark holds across a restart.
+use quarantine
+
+flip heap app::identities Apple
+
+reopen
+
+query rowsort
+  from i in identities.(EmailPass | Google) select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)
+
+probe marks
+----
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i
+
+probe marks
+----
+app::identities.Apple
+
+query rowsort
+  from i in identities.(EmailPass | Google) select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+query rowsort
+  from u in users select u.id
+----
+users.key(1)
+users.key(2)
+users.key(3)
+users.key(4)
+users.key(5)
+users.key(6)
+
+reopen
+
+probe marks
+----
+app::identities.Apple
+
+query rowsort
+  from i in identities.(EmailPass | Google) select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id

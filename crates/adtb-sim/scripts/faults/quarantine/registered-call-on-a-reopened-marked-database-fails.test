@@ -1,0 +1,16 @@
+# A registered call on a file marked whole fails naming the database at each open.
+use quarantine
+
+mark database
+
+use quarantine-reads
+
+reopen
+
+call reads 4 fatal Quarantined { what: "the database" }
+
+use quarantine-reads
+
+reopen
+
+call reads 4 fatal Quarantined { what: "the database" }

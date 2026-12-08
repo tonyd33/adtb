@@ -1,0 +1,60 @@
+# Users with Google identities indexed by user, and a constraint that every name is nonempty;
+# twenty users, user i holding Google identity key i with gid gi.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+    index (name)
+  add type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text }
+    | Google    { gid: Text }
+  add relation identities : Identity key id generate sequence
+    index (user) in Google
+    index (user)
+  add constraint named =
+    from u in users
+    where scalar_len(u.name) == 0
+    select u
+
+run
+  insert users { id: users.key(1), name: "n1" }
+  insert identities.Google { id: identities.key(1), user: users.key(1), gid: "g1" }
+  insert users { id: users.key(2), name: "n2" }
+  insert identities.Google { id: identities.key(2), user: users.key(2), gid: "g2" }
+  insert users { id: users.key(3), name: "n3" }
+  insert identities.Google { id: identities.key(3), user: users.key(3), gid: "g3" }
+  insert users { id: users.key(4), name: "n4" }
+  insert identities.Google { id: identities.key(4), user: users.key(4), gid: "g4" }
+  insert users { id: users.key(5), name: "n5" }
+  insert identities.Google { id: identities.key(5), user: users.key(5), gid: "g5" }
+  insert users { id: users.key(6), name: "n6" }
+  insert identities.Google { id: identities.key(6), user: users.key(6), gid: "g6" }
+  insert users { id: users.key(7), name: "n7" }
+  insert identities.Google { id: identities.key(7), user: users.key(7), gid: "g7" }
+  insert users { id: users.key(8), name: "n8" }
+  insert identities.Google { id: identities.key(8), user: users.key(8), gid: "g8" }
+  insert users { id: users.key(9), name: "n9" }
+  insert identities.Google { id: identities.key(9), user: users.key(9), gid: "g9" }
+  insert users { id: users.key(10), name: "n10" }
+  insert identities.Google { id: identities.key(10), user: users.key(10), gid: "g10" }
+  insert users { id: users.key(11), name: "n11" }
+  insert identities.Google { id: identities.key(11), user: users.key(11), gid: "g11" }
+  insert users { id: users.key(12), name: "n12" }
+  insert identities.Google { id: identities.key(12), user: users.key(12), gid: "g12" }
+  insert users { id: users.key(13), name: "n13" }
+  insert identities.Google { id: identities.key(13), user: users.key(13), gid: "g13" }
+  insert users { id: users.key(14), name: "n14" }
+  insert identities.Google { id: identities.key(14), user: users.key(14), gid: "g14" }
+  insert users { id: users.key(15), name: "n15" }
+  insert identities.Google { id: identities.key(15), user: users.key(15), gid: "g15" }
+  insert users { id: users.key(16), name: "n16" }
+  insert identities.Google { id: identities.key(16), user: users.key(16), gid: "g16" }
+  insert users { id: users.key(17), name: "n17" }
+  insert identities.Google { id: identities.key(17), user: users.key(17), gid: "g17" }
+  insert users { id: users.key(18), name: "n18" }
+  insert identities.Google { id: identities.key(18), user: users.key(18), gid: "g18" }
+  insert users { id: users.key(19), name: "n19" }
+  insert identities.Google { id: identities.key(19), user: users.key(19), gid: "g19" }
+  insert users { id: users.key(20), name: "n20" }
+  insert identities.Google { id: identities.key(20), user: users.key(20), gid: "g20" }

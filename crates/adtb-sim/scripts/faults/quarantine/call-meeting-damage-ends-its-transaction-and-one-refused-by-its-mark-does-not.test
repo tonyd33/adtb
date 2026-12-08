@@ -1,0 +1,60 @@
+# A call that meets damage ends its transaction: its later calls and its commit are refused. A
+# call of another transaction refused by the mark only leaves it open.
+use quarantine
+
+begin met
+
+in met query rowsort
+  from i in identities select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)
+identities.key(12)
+identities.key(22)
+identities.key(32)
+identities.key(42)
+identities.key(52)
+identities.key(62)
+
+damage heap app::identities Apple
+
+in met fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+in met fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities.(EmailPass | Google) select i.id
+
+commit met fatal Quarantined { what: "app::identities.Apple" }
+
+begin admitted
+
+in admitted fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+in admitted query rowsort
+  from i in identities.(EmailPass | Google) select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)
+
+commit admitted

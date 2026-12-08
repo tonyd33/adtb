@@ -14,10 +14,8 @@
 
 [over]
 "crates/adtb-lang/src/evolve_law_tests.rs" = 10141
-"crates/adtb-sim/tests/export/quarantine.rs" = 13063
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 14777
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10301
-"crates/adtb-sim/tests/maintenance/verify.rs" = 10262
 "crates/adtb-sim/tests/server/bundles.rs" = 14092
 "crates/adtb-store/src/storage/pager_tests.rs" = 11300
 "crates/adtb-testkit/tests/differential.rs" = 10742

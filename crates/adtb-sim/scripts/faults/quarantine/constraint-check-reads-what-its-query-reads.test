@@ -1,0 +1,16 @@
+# A write's constraint check reads what the constraint's query reads: a damaged heap the query
+# reads refuses the write, and a write no check of it reads runs.
+use quarantine
+
+flip heap app::identities Apple
+
+reopen
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i
+
+fatal Quarantined { what: "app::identities.Apple" }
+  insert tags { id: tags.key(1), owner: users.key(1) }
+
+run
+  insert notes { id: notes.key(1), about: users.key(1) }

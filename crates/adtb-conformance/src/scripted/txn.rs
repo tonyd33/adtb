@@ -10,8 +10,8 @@ use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
 use super::role::{Sent, Typed, typed};
-use super::session::{Differs, refused, rejected, settled};
-use super::{Class, Head, Step};
+use super::session::{Differs, refused, settled};
+use super::{Head, Step};
 
 /// The transactions a script holds open, by name.
 pub(super) type Txns<'a> = BTreeMap<String, AdHocTransaction<'a, SimRuntime>>;
@@ -124,15 +124,7 @@ pub(super) fn ended<'a>(
         _ => unreachable!("only begin, commit and rollback end"),
     };
     let got = got.map(|()| Vec::new()).map_err(|e| refused(&e));
-    let class = match &step.head {
-        Head::Commit { class, .. } => *class,
-        _ => Class::Rejected,
-    };
-    let want = want.as_ref().map(|reason| match class {
-        Class::Retry | Class::Fatal => format!("{class:?} {{ reason: {reason} }}"),
-        Class::Rejected => rejected(reason),
-    });
-    settled(step, want, got, "the outcome differs")
+    settled(step, want.clone(), got, "the outcome differs")
 }
 
 fn bindable(

@@ -726,14 +726,23 @@ impl Script {
                         let shown = rows
                             .iter()
                             .map(|v| print(v, &form).unwrap_or_else(|e| e.message));
-                        compare(step, error.as_deref(), Ok(shown.collect()))
+                        settled(
+                            step,
+                            error.clone(),
+                            Ok(shown.collect()),
+                            "the outcome differs",
+                        )
                     }
-                    Answer::Bound => compare(step, error.as_deref(), Ok(Vec::new())),
-                    Answer::Refused(got) => compare(step, error.as_deref(), Err(got)),
+                    Answer::Bound => {
+                        settled(step, error.clone(), Ok(Vec::new()), "the outcome differs")
+                    }
+                    Answer::Refused(got) => {
+                        settled(step, error.clone(), Err(got), "the outcome differs")
+                    }
                     Answer::Failed(got) => {
                         let want = error
-                            .as_deref()
-                            .map_or_else(|| listed(Ok(step.rows.clone())), rejected);
+                            .clone()
+                            .unwrap_or_else(|| listed(Ok(step.rows.clone())));
                         Err(Differs::at(step, "admitted, and fails at completion")
                             .values(want, got))
                     }
@@ -748,11 +757,8 @@ impl Script {
                     let session = authority.session(step.role.as_deref().unwrap_or(OWNER))?;
                     authority.register(&session, &reg)
                 });
-                compare(
-                    step,
-                    error.as_deref(),
-                    got.map(|_| Vec::new()).map_err(|e| refused(&e)),
-                )
+                let got = got.map(|_| Vec::new()).map_err(|e| refused(&e));
+                settled(step, error.clone(), got, "the outcome differs")
             }
             Head::Run | Head::Query { .. } | Head::Error(_) | Head::Failed(_)
                 if step.role.is_some() =>

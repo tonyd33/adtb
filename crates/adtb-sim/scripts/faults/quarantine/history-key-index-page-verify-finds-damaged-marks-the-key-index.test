@@ -1,0 +1,40 @@
+# A damaged page of a history key index that verify reports marks the key index of its relation.
+use quarantine
+
+run
+  set setting RetentionWindow = { length: 2h }
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(2) }
+
+commit w position first
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(3) }
+
+commit w position second
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(4) }
+
+commit w
+
+run
+  vacuum identities
+
+damage history index app::identities
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "history index app::identities fails its checksum" }
+
+probe marks
+----
+app::identities key id

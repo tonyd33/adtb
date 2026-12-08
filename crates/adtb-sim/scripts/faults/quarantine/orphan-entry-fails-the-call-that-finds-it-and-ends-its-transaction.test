@@ -1,0 +1,25 @@
+# An index entry naming a slot holding no version fails the call of a transaction that meets it,
+# marks the index, and ends the transaction: its later calls and its commit are refused alike.
+use quarantine
+
+begin t
+
+in t query
+  from i in identities.Google where i.user == users.key(3) select i.gid
+----
+"g3"
+
+scribble index app::identities index (user) in (Google | Apple)
+  entry 4 again at slot 9
+
+in t fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  from i in identities.Google where i.user == users.key(3) select i.gid
+
+probe marks
+----
+app::identities index (user) in (Google | Apple)
+
+in t fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  from i in identities.(EmailPass | Google) select i.id
+
+commit t fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }

@@ -1,0 +1,64 @@
+# With the key indexes of users and identities marked, key lookups, dereferences and reference
+# checks run from the heaps with the rows they gave before, after updates, retags and deletes.
+use quarantine
+
+run
+  update u in users where key u == users.key(2) set User { u with name: "renamed" }
+  delete n in identities where key n == identities.key(21)
+  update i in identities.Google where key i == identities.key(31) set Apple { i with sub: "moved" }
+
+mark index app::users key id
+
+mark index app::identities key id
+
+query rowsort
+  from i in identities select { i: i.id, n: i.user.name }
+----
+{ i: identities.key(10), n: "n1" }
+{ i: identities.key(11), n: "n1" }
+{ i: identities.key(12), n: "n1" }
+{ i: identities.key(20), n: "renamed" }
+{ i: identities.key(22), n: "renamed" }
+{ i: identities.key(30), n: "n3" }
+{ i: identities.key(31), n: "n3" }
+{ i: identities.key(32), n: "n3" }
+{ i: identities.key(40), n: "n4" }
+{ i: identities.key(41), n: "n4" }
+{ i: identities.key(42), n: "n4" }
+{ i: identities.key(50), n: "n5" }
+{ i: identities.key(51), n: "n5" }
+{ i: identities.key(52), n: "n5" }
+{ i: identities.key(60), n: "n6" }
+{ i: identities.key(61), n: "n6" }
+{ i: identities.key(62), n: "n6" }
+
+query
+  from i in identities where i.id == identities.key(31) select i
+----
+Apple { id: identities.key(31), user: users.key(3), sub: "moved" }
+
+query
+  from i in identities.Apple where i.id == identities.key(31) select i.sub
+----
+"moved"
+
+query
+  from i in identities.Google where i.id == identities.key(31) select i.gid
+----
+
+query
+  from u in users where u.id == users.key(2) select u.name
+----
+"renamed"
+
+query rowsort
+  from n in [users.key(2), users.key(3)] select n.name
+----
+"n3"
+"renamed"
+
+run
+  insert notes { id: notes.key(1), about: users.key(2) }
+
+error Violated { constraint: "app::notes.Note.about", report: 1 rows, redacted: 0 }
+  insert notes { id: notes.key(2), about: users.key(9999) }

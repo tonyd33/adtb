@@ -1,0 +1,18 @@
+# A key lookup and a dereference run from the heaps once the key index is marked, with the rows
+# they had before.
+use quarantine
+
+damage index app::identities key id
+
+fatal Quarantined { what: "app::identities key id" }
+  from n in identities where n.id == identities.key(11) select n.user
+
+query
+  from n in identities where n.id == identities.key(11) select n.user
+----
+users.key(1)
+
+query
+  from n in [identities.key(11)] select n.id
+----
+identities.key(11)

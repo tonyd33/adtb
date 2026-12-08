@@ -1,0 +1,13 @@
+# A verify walk of a heap stopped by a damaged page of its directory marks the heap.
+use quarantine
+
+damage directory app::identities Apple
+
+command rowsort
+  verify identities
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "directory app::identities Apple fails its checksum" }
+
+probe marks
+----
+app::identities.Apple

@@ -1,0 +1,18 @@
+# The mark a call sets on meeting a damaged page is durable when the call returns: a crash right
+# after it keeps the mark.
+use quarantine
+
+flip heap app::identities Apple
+
+reopen
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+crash after 0
+
+reopen
+
+probe marks
+----
+app::identities.Apple

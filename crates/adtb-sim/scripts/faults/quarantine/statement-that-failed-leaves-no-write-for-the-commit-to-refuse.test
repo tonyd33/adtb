@@ -1,0 +1,12 @@
+# A statement refused in a transaction leaves no write, so a mark on an index it would have
+# written refuses no commit.
+use quarantine
+
+begin t
+
+in t error KeyViolation { relation: "app::identities", key: "identities.key(11)" }
+  insert identities.Google { id: identities.key(11), user: users.key(1), gid: "r" }
+
+mark index app::identities index (user) in (Google | Apple)
+
+commit t

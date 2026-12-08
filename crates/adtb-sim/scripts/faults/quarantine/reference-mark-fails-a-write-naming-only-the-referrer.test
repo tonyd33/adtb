@@ -1,0 +1,8 @@
+# A mark on the heap a reference targets refuses a write that names only the referrer, with no
+# page damaged.
+use quarantine
+
+mark heap app::users User
+
+fatal Quarantined { what: "app::users.User" }
+  insert notes { id: notes.key(1), about: users.key(1) }

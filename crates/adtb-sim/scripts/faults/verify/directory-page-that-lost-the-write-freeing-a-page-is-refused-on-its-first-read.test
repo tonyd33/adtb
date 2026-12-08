@@ -1,0 +1,31 @@
+# A directory page whose write freeing a page the device lost is refused on its first read as
+# stale.
+use long
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users from (from i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] select User { id: users.key(i), name: long::x1597() })
+
+run
+  delete u in users where u.id != users.key(12)
+
+reopen
+
+lose directory app::users User
+
+run
+  vacuum users
+
+reopen
+
+fatal Quarantined { what: "app::users.User" }
+  from u in users select u.id
+
+probe damage
+----
+directory app::users User: Stale

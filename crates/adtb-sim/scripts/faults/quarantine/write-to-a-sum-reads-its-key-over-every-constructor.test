@@ -1,0 +1,13 @@
+# A write to one constructor of a sum checks its key over every constructor: a damaged heap of
+# another constructor refuses it.
+use quarantine
+
+flip heap app::identities Apple
+
+reopen
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+fatal Quarantined { what: "app::identities.Apple" }
+  insert identities.Google { id: identities.key(800), user: users.key(1), gid: "x" }

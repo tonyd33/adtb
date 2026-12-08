@@ -1,0 +1,16 @@
+# A commit whose write an index covers is refused once the index is marked after the write, and
+# leaves nothing.
+use quarantine
+
+begin t
+
+in t run
+  insert identities.Google { id: identities.key(901), user: users.key(1), gid: "g901" }
+
+mark index app::identities index (user) in (Google | Apple)
+
+commit t fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+
+query
+  from i in identities.Google where i.gid == "g901" select i.id
+----

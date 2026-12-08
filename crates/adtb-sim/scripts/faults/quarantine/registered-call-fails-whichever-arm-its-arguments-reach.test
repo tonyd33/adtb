@@ -1,0 +1,26 @@
+# Once a constructor is marked, a registered call reading it fails whatever its arguments reach,
+# directly or through a function, and a call reading only other constructors runs.
+use quarantine
+use quarantine-reads
+
+flip heap app::identities Apple
+
+reopen
+
+call reads 1
+  identities.key(11)
+----
+identities.key(11)
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+call reads 1 fatal Quarantined { what: "app::identities.Apple" }
+  identities.key(11)
+
+call reads 4 fatal Quarantined { what: "app::identities.Apple" }
+
+call reads 3
+  users.key(1)
+----
+"g1"

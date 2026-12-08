@@ -1,0 +1,35 @@
+# A damaged index page fails the call that meets it and marks the index; reads then run without
+# the index, and only writes the index covers are refused, across a restart.
+use quarantine
+
+flip index app::identities index (user) in (Google | Apple)
+
+reopen
+
+fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  from i in identities.Google where i.user == users.key(3) select i.gid
+
+probe marks
+----
+app::identities index (user) in (Google | Apple)
+
+query
+  from i in identities.Google where i.user == users.key(3) select i.gid
+----
+"g3"
+
+fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  insert identities.Google { id: identities.key(900), user: users.key(1), gid: "g-2" }
+
+run
+  insert identities.EmailPass { id: identities.key(901), user: users.key(1), email: "x" }
+
+reopen
+
+query
+  from i in identities.Google where i.user == users.key(3) select i.gid
+----
+"g3"
+
+fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  insert identities.Google { id: identities.key(902), user: users.key(1), gid: "g-3" }

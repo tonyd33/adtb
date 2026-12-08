@@ -1,0 +1,35 @@
+# A checksum finding of verify marks the structure holding the page, and only reads of it are
+# refused after.
+use quarantine
+
+flip heap app::identities Apple
+
+reopen
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::identities Apple fails its checksum" }
+
+probe marks
+----
+app::identities.Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+query rowsort
+  from i in identities.(EmailPass | Google) select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(20)
+identities.key(21)
+identities.key(30)
+identities.key(31)
+identities.key(40)
+identities.key(41)
+identities.key(50)
+identities.key(51)
+identities.key(60)
+identities.key(61)

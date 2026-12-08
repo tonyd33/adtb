@@ -1,0 +1,42 @@
+# An insert whose key an orphan entry of the key index holds is refused naming the key index,
+# which it marks; reads run without it.
+use quarantine
+
+begin t
+
+in t run
+  insert identities.Google { id: identities.key(800), user: users.key(1), gid: "y" }
+
+scribble index app::identities key id
+  entry 18 again at slot 9
+
+rollback t
+
+fatal Quarantined { what: "app::identities key id" }
+  insert identities.Google { id: identities.key(800), user: users.key(1), gid: "x" }
+
+probe marks
+----
+app::identities key id
+
+query rowsort
+  from i in identities select i.id
+----
+identities.key(10)
+identities.key(11)
+identities.key(12)
+identities.key(20)
+identities.key(21)
+identities.key(22)
+identities.key(30)
+identities.key(31)
+identities.key(32)
+identities.key(40)
+identities.key(41)
+identities.key(42)
+identities.key(50)
+identities.key(51)
+identities.key(52)
+identities.key(60)
+identities.key(61)
+identities.key(62)

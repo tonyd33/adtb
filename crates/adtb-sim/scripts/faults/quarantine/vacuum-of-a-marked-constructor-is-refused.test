@@ -1,0 +1,11 @@
+# Vacuum of a relation with a marked constructor is refused naming it; vacuum of another
+# relation runs.
+use quarantine
+
+mark heap app::identities Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  vacuum identities
+
+run
+  vacuum users

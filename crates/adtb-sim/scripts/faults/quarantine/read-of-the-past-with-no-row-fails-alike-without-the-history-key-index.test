@@ -1,0 +1,41 @@
+# A read of the past naming a key with no row fails alike with the history key index and,
+# once it is marked, without it.
+use quarantine
+
+run
+  set setting RetentionWindow = { length: 2h }
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(2) }
+
+commit w position first
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(3) }
+
+commit w position second
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(4) }
+
+commit w
+
+run
+  vacuum identities
+
+error Faulted { fault: NoSuchRow }
+  at commit $first { from n in [identities.key(999)] select n.user }
+
+damage history index app::identities
+
+fatal Quarantined { what: "app::identities key id" }
+  at commit $first { from n in [identities.key(12)] select n.user }
+
+error Faulted { fault: NoSuchRow }
+  at commit $first { from n in [identities.key(999)] select n.user }

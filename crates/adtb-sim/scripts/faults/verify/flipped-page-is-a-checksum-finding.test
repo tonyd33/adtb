@@ -1,0 +1,11 @@
+# A page whose bytes changed on the device since its write is a checksum finding of verify.
+use verify
+
+flip heap app::users User
+
+reopen
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::users User fails its checksum" }

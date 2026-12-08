@@ -1,0 +1,28 @@
+# With the key index and an index of identities marked, a key lookup finds a row stored out of
+# line, and a transaction's read finds the row it wrote.
+use long
+use quarantine
+
+run
+  insert identities.EmailPass { id: identities.key(900), user: users.key(1), email: long::x20000() ++ long::x20000() }
+
+mark index app::identities index (user) in (Google | Apple)
+
+mark index app::identities key id
+
+query
+  from i in identities where i.id == identities.key(900) select i.user
+----
+users.key(1)
+
+begin t
+
+in t run
+  insert notes { id: notes.key(901), about: users.key(1) }
+
+in t query
+  from n in notes where n.id == notes.key(901) select n.about
+----
+users.key(1)
+
+commit t

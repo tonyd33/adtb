@@ -1,0 +1,27 @@
+# A file marked whole refuses a log longer than its own, at the first migration it lacks, and a
+# registration naming what only that migration adds; it opens with its own log.
+use quarantine
+
+mark database
+
+loose zr
+  import app
+  query q () -> Set (Key zs) = from z in zs select z.id
+
+migrate refused MigrationRefused { version: 2, reason: Fatal { reason: Quarantined { what: "the database" } } }
+  module app
+  add type Z = { id: Key zs }
+  add relation zs : Z key id generate sequence
+
+loose zr
+  import app
+  query q () -> Set (Key zs) = from z in zs select z.id
+
+reopen refused RegistrationRefused { bundle: "zr", reason: Rejected { reason: Invalid { detail: "query `q`: no `zs` in scope" } } }
+
+reopen
+
+command rowsort
+  verify
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }

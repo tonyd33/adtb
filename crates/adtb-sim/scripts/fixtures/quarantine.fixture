@@ -1,0 +1,52 @@
+# Users with identities of three methods, notes and tags about them, and a constraint reading
+# Apple identities; six users, user i holding EmailPass key 10i, Google key 10i + 1 with gid gi
+# and Apple key 10i + 2.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  add relation identities : Identity key id generate sequence
+    index (user) in (Google | Apple)
+    index (gid) in Google
+  add type Note = { id: Key notes, about: Key users }
+  add relation notes : Note key id generate sequence
+    index (about)
+  add type Label = { id: Key tags, owner: Key users }
+  add relation tags : Label key id generate sequence
+    index (owner)
+  add constraint no_apple_tags =
+    from t in tags
+    from a in identities.Apple
+    where a.user == t.owner
+    select t
+
+run
+  insert users { id: users.key(1), name: "n1" }
+  insert identities.EmailPass { id: identities.key(10), user: users.key(1), email: "e1" }
+  insert identities.Google { id: identities.key(11), user: users.key(1), gid: "g1" }
+  insert identities.Apple { id: identities.key(12), user: users.key(1), sub: "a1" }
+  insert users { id: users.key(2), name: "n2" }
+  insert identities.EmailPass { id: identities.key(20), user: users.key(2), email: "e2" }
+  insert identities.Google { id: identities.key(21), user: users.key(2), gid: "g2" }
+  insert identities.Apple { id: identities.key(22), user: users.key(2), sub: "a2" }
+  insert users { id: users.key(3), name: "n3" }
+  insert identities.EmailPass { id: identities.key(30), user: users.key(3), email: "e3" }
+  insert identities.Google { id: identities.key(31), user: users.key(3), gid: "g3" }
+  insert identities.Apple { id: identities.key(32), user: users.key(3), sub: "a3" }
+  insert users { id: users.key(4), name: "n4" }
+  insert identities.EmailPass { id: identities.key(40), user: users.key(4), email: "e4" }
+  insert identities.Google { id: identities.key(41), user: users.key(4), gid: "g4" }
+  insert identities.Apple { id: identities.key(42), user: users.key(4), sub: "a4" }
+  insert users { id: users.key(5), name: "n5" }
+  insert identities.EmailPass { id: identities.key(50), user: users.key(5), email: "e5" }
+  insert identities.Google { id: identities.key(51), user: users.key(5), gid: "g5" }
+  insert identities.Apple { id: identities.key(52), user: users.key(5), sub: "a5" }
+  insert users { id: users.key(6), name: "n6" }
+  insert identities.EmailPass { id: identities.key(60), user: users.key(6), email: "e6" }
+  insert identities.Google { id: identities.key(61), user: users.key(6), gid: "g6" }
+  insert identities.Apple { id: identities.key(62), user: users.key(6), sub: "a6" }

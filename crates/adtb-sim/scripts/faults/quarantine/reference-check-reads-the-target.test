@@ -1,0 +1,17 @@
+# An insert of a referrer reads the row it refers to: a damaged heap of the target refuses it.
+use quarantine
+
+flip heap app::users User
+
+reopen
+
+fatal Quarantined { what: "app::users.User" }
+  from u in users select u
+
+fatal Quarantined { what: "app::users.User" }
+  insert notes { id: notes.key(1), about: users.key(1) }
+
+query
+  from t in [1] select t
+----
+1

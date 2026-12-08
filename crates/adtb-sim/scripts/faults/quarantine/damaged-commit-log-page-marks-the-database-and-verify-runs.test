@@ -1,0 +1,22 @@
+# A commit log page meeting damage in a running database marks the database: writes and reads
+# are refused, and verify runs and reports the page.
+use quarantine
+
+damage status
+
+fatal Quarantined { what: "the database" }
+  insert users { id: users.key(99), name: "x" }
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "status fails its checksum" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: t1, where: "the database: only the pages and the log were checked" }
+Structure { id: verify_findings.key(3), run: RunId(1), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }

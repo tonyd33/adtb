@@ -1,0 +1,8 @@
+# Registering a bundle on a database marked whole fails naming the database.
+use quarantine
+
+mark database
+
+register late-1 pins 1 edition "2026-10" fatal Quarantined { what: "the database" }
+  import app
+  query q () -> Set (Key users) = from u in users select u.id

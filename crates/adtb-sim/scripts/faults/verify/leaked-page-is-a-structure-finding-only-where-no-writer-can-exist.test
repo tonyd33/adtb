@@ -1,0 +1,13 @@
+# A page allocated that nothing names is no finding of a verify beside writers, and a structure
+# finding of verify holding the database.
+use verify
+
+leak heap app::users User
+
+command rowsort
+  verify
+----
+
+probe holding verify
+----
+Structure { id: verify_findings.key(1), run: RunId(2), at: t1, where: "a page leaked beside heap app::users User is allocated and nothing refers to it" }

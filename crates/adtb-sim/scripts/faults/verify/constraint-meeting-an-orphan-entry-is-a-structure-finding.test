@@ -1,0 +1,32 @@
+# A constraint whose check meets an orphan entry is a structure finding beside the orphan's, and
+# the index is marked.
+use verify
+
+log
+  module app
+  add constraint probed =
+    from u in users
+    where u.id == users.key(1000) and scalar_len(u.name) == 0
+    select u
+
+reopen
+
+begin t
+
+in t run
+  insert users { id: users.key(1000), name: "x" }
+
+scribble index app::users key id
+  entry 20 again at slot 400
+
+rollback t
+
+command rowsort
+  verify
+----
+Orphan { id: verify_findings.key(1), run: RunId(1), at: t1, index: indexes.key(1024), ctor: constructors.key(1025), where: "the page entry 20 of index app::users key id names slot 400: holds no version of the entry's key" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: t1, where: "constraint 1025: an entry of app::users key id names no version" }
+
+probe marks
+----
+app::users key id

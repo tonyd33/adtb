@@ -1,0 +1,20 @@
+# A mark on a constructor refuses each kind of call that may read it: a match over the sum, a
+# retag into it, an insert, a dereference and a nested query.
+use quarantine
+
+mark heap app::identities Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select match i | EmailPass e -> 1 | Google g -> 2 | Apple a -> 3
+
+fatal Quarantined { what: "app::identities.Apple" }
+  update i in identities.Google where key i == identities.key(11) set Apple { i with sub: "m" }
+
+fatal Quarantined { what: "app::identities.Apple" }
+  insert identities.Apple { id: identities.key(801), user: users.key(1), sub: "x" }
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in [identities.key(11)] select i.user
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from x in (from i in identities select i.id) select x

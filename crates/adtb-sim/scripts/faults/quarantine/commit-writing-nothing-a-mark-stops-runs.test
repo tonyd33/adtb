@@ -1,0 +1,16 @@
+# A commit whose writes no mark covers runs, a mark set on another heap during its transaction.
+use quarantine
+
+begin t
+
+in t run
+  insert notes { id: notes.key(901), about: users.key(1) }
+
+mark heap app::identities Apple
+
+commit t
+
+query
+  from n in notes select n.id
+----
+notes.key(901)

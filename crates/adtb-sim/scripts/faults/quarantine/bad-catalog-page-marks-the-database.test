@@ -1,0 +1,31 @@
+# A catalog page meeting damage marks the database: reads, writes and a transaction's begin are
+# refused naming it, across a restart, and verify runs.
+use quarantine
+
+damage heap catalog::roles Role
+
+fatal Quarantined { what: "the database" }
+  from r in catalog::roles select r.name
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+begin t fatal Quarantined { what: "the database" }
+
+reopen
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.id
+
+fatal Quarantined { what: "the database" }
+  insert users { id: users.key(99), name: "x" }
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap catalog::roles Role fails its checksum" }
+Structure { id: verify_findings.key(2), run: RunId(1), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }

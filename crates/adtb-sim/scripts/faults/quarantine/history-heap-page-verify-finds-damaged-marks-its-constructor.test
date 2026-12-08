@@ -1,0 +1,25 @@
+# A history heap page failing its checksum is a finding of verify that marks the heap of its
+# constructor.
+use quarantine
+
+run
+  set setting RetentionWindow = { length: 2h }
+
+run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with sub: "z" }
+
+run
+  vacuum identities
+
+flip history app::identities Apple
+
+reopen
+
+command rowsort
+  verify
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "history app::identities Apple fails its checksum" }
+
+probe marks
+----
+app::identities.Apple

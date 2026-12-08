@@ -1,0 +1,30 @@
+# A delete of a referrer reads none of its targets, while an insert, a dereference and an update
+# of a referrer read the target the mark covers.
+use quarantine
+
+run
+  insert notes { id: notes.key(5), about: users.key(1) }
+
+mark heap app::users User
+
+query rowsort
+  from i in identities.Google select i.user
+----
+users.key(1)
+users.key(2)
+users.key(3)
+users.key(4)
+users.key(5)
+users.key(6)
+
+run
+  delete n in notes where key n == notes.key(5)
+
+fatal Quarantined { what: "app::users.User" }
+  insert notes { id: notes.key(6), about: users.key(1) }
+
+fatal Quarantined { what: "app::users.User" }
+  from n in notes select n.about.name
+
+fatal Quarantined { what: "app::users.User" }
+  update n in notes where key n == notes.key(6) set Note { n with about: users.key(2) }

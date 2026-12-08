@@ -1,0 +1,28 @@
+# Verify of a relation reports a damaged page of another relation that a constraint over it read.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Identity = { id: Key identities, user: Key users, gid: Text }
+  add relation identities : Identity key id generate sequence
+    index (user)
+  add constraint joined =
+    from i in identities
+    where scalar_len(i.user.name) == 0
+    select i
+
+run
+  insert users { id: users.key(1), name: "a" }
+
+run
+  insert identities { id: identities.key(1), user: users.key(1), gid: "g" }
+
+flip heap app::identities Identity
+
+reopen
+
+command rowsort
+  verify users
+----
+Checksum { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::identities Identity fails its checksum" }

@@ -1,0 +1,16 @@
+# A page whose last write the device lost is a stale page finding of verify.
+use verify
+
+reopen
+
+lose heap app::users User
+
+run
+  update u in users where key u == users.key(1) set User { u with name: "later" }
+
+reopen
+
+command rowsort
+  verify
+----
+StalePage { id: verify_findings.key(1), run: RunId(1), at: t1, where: "heap app::users User is stale: it holds LSN 260383, not the 263736 the log expects" }

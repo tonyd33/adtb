@@ -1,0 +1,13 @@
+# A mark on an index refuses a write the index covers, with no page damaged, and reads run
+# without it.
+use quarantine
+
+mark index app::identities index (user) in (Google | Apple)
+
+fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  insert identities.Google { id: identities.key(800), user: users.key(1), gid: "x" }
+
+query
+  from i in identities.Google where i.user == users.key(3) select i.gid
+----
+"g3"

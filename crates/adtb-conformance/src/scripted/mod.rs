@@ -37,7 +37,7 @@
 //!   of `fixtures/NAME.bundle`, registered at the next open; with no HEADER the file
 //!   has none. With `refused`, the file is refused with VALUE and not registered. A script opens
 //!   the file after each bundle.
-//! - `call NAME [ORDINAL [committed] [rowsort]] [error VALUE]`: bind NAME and call ORDINAL with
+//! - `call NAME [ORDINAL [committed] [rowsort]] [REFUSAL]`: bind NAME and call ORDINAL with
 //!   the value of each body line, a query, as an argument. The rows after `----` are the
 //!   elements of a set result in printed order, or the one value of another; `rowsort` compares
 //!   them as a multiset. `committed` states that the call is of a transaction and commits, its
@@ -50,8 +50,7 @@
 //!   none` supplies none from then on.
 //! - `grant [error VALUE]`, `revoke [error VALUE]`: each line of the body, one grant or revoke
 //!   statement, given in order; only the last may be refused, with VALUE.
-//! - `register HEADER [use NAME] [error VALUE]`: the bundle file `bundle` states, registered
-//!   now.
+//! - `register HEADER [use NAME] [REFUSAL]`: the bundle file `bundle` states, registered now.
 //! - `run`, `query [rowsort]`: as in a conformance script, a `run` stating no rows.
 //! - `command [rowsort]`: the body, a command or other text, one call in process, its one result
 //!   compared with the rows as a `query`'s.
@@ -82,10 +81,11 @@
 //!   `error` takes only a refusal at the submit.
 //! - `drop role NAME [error VALUE]`: the role dropped.
 //! - `loose NAME`: the body, registration NAME with no bundle file, registered at the next open.
-//! - `begin [read only] [deferrable] NAME [id I] [error VALUE]`, `commit NAME [position P]
-//!   [error VALUE | retry VALUE | fatal VALUE]`, `rollback NAME`: interactive transaction NAME;
-//!   one open at the next open differs. A commit's `retry` or `fatal` fails with exactly `Retry {
-//!   reason: VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
+//! - `begin [read only] [deferrable] NAME [id I] [REFUSAL]`, `commit NAME [position P]
+//!   [REFUSAL]`, `rollback NAME`: interactive transaction NAME; one open at the next open differs.
+//!   A REFUSAL of `call`, `register`, `begin` and `commit` is `error VALUE`, `retry VALUE` or
+//!   `fatal VALUE`: the step fails with exactly `Rejected { reason: VALUE }`, `Retry { reason:
+//!   VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
 //!   for the position the commit took and `$I` for the transaction's id, each a value of its
 //!   prelude type in textual syntax, `Position { epoch: E, lsn: N }` and `TxnId(N)`; a second
 //!   binding of P or I differs.
@@ -274,14 +274,6 @@ enum Knob {
     LockTotal,
 }
 
-/// The failure an expected reason is of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Class {
-    Rejected,
-    Retry,
-    Fatal,
-}
-
 #[derive(Clone, Debug)]
 enum Head {
     Seed(u64),
@@ -342,8 +334,6 @@ enum Head {
     Commit {
         name: String,
         position: Option<String>,
-        /// The failure `error` is the reason of.
-        class: Class,
         error: Option<String>,
     },
     Rollback(String),

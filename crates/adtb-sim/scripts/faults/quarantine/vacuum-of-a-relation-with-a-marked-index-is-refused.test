@@ -1,0 +1,11 @@
+# Vacuum of a relation with a marked index is refused naming the index; vacuum of another
+# relation runs.
+use quarantine
+
+mark index app::identities index (user) in (Google | Apple)
+
+fatal Quarantined { what: "app::identities index (user) in (Google | Apple)" }
+  vacuum identities
+
+run
+  vacuum users

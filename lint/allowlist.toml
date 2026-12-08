@@ -419,7 +419,7 @@
 "crates/adtb-sim/tests/maintenance/vacuum_budget.rs" = 3
 "crates/adtb-sim/tests/maintenance/vacuum_exclusion.rs" = 3
 "crates/adtb-sim/tests/maintenance/vacuum_progress.rs" = 1
-"crates/adtb-sim/tests/maintenance/verify.rs" = 6
+"crates/adtb-sim/tests/maintenance/verify.rs" = 4
 "crates/adtb-sim/tests/server/api.rs" = 1
 "crates/adtb-sim/tests/server/api_real_file.rs" = 3
 "crates/adtb-sim/tests/server/bundles.rs" = 3

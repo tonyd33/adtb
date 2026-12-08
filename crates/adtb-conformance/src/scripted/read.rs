@@ -8,7 +8,7 @@ use adtb_script::{Rows, blocks};
 
 use super::checked::Checked;
 use super::fault::{self, Edit, Fault};
-use super::{Class, Head, Knob, Step, shown};
+use super::{Head, Knob, Step, shown};
 
 /// Returns the size `n` states, `Some(None)` for `default`, or `None` when it states none.
 fn size(n: &str) -> Option<Option<usize>> {
@@ -189,7 +189,8 @@ fn grant(revoke: bool, rest: &str) -> Option<Head> {
 }
 
 fn register(rest: &str) -> Option<Head> {
-    let (header, fixture, error) = bundled(rest, " error ")?;
+    let (rest, error) = refusal(rest)?;
+    let (header, fixture) = bundled(rest)?;
     Some(Head::Register {
         header,
         fixture,
@@ -213,19 +214,38 @@ fn split<'a>(rest: &'a str, sep: &str) -> (&'a str, Option<String>) {
     }
 }
 
-/// Returns the header, the fixture `use` names and the value after `sep` of a bundle's directive.
-fn bundled(rest: &str, sep: &str) -> Option<(String, Option<String>, Option<String>)> {
-    let (rest, value) = split(rest, sep);
+/// Returns `rest` before its refusal and the failure the refusal states: `error VALUE` as
+/// `Rejected { reason: VALUE }`, `retry VALUE` as `Retry` and `fatal VALUE` as `Fatal`. Returns
+/// `None` for more than one.
+fn refusal(rest: &str) -> Option<(&str, Option<String>)> {
+    let mut out = (rest, None);
+    for (word, class) in [
+        (" error ", "Rejected"),
+        (" retry ", "Retry"),
+        (" fatal ", "Fatal"),
+    ] {
+        if let Some((before, reason)) = out.0.split_once(word) {
+            if out.1.is_some() {
+                return None;
+            }
+            out = (before, Some(format!("{class} {{ reason: {reason} }}")));
+        }
+    }
+    Some(out)
+}
+
+/// Returns the header and the fixture `use` names of a bundle's directive.
+fn bundled(rest: &str) -> Option<(String, Option<String>)> {
     let (header, fixture) = match rest.strip_prefix("use ") {
         Some(name) => ("", Some(name.to_owned())),
         None => split(rest, " use "),
     };
-    (!fixture.as_ref().is_some_and(|f| f.contains(' ')))
-        .then(|| (header.to_owned(), fixture, value))
+    (!fixture.as_ref().is_some_and(|f| f.contains(' '))).then(|| (header.to_owned(), fixture))
 }
 
 fn bundle(rest: &str) -> Option<Head> {
-    let (header, fixture, refused) = bundled(rest, " refused ")?;
+    let (rest, refused) = split(rest, " refused ");
+    let (header, fixture) = bundled(rest)?;
     Some(Head::Bundle {
         header,
         fixture,
@@ -234,7 +254,7 @@ fn bundle(rest: &str) -> Option<Head> {
 }
 
 fn begin(rest: &str) -> Option<Head> {
-    let (rest, error) = split(rest, " error ");
+    let (rest, error) = refusal(rest)?;
     let (read_only, rest) = flag(rest, "read only ");
     let (deferrable, rest) = flag(rest, "deferrable ");
     let (name, id) = split(rest, " id ");
@@ -251,29 +271,20 @@ fn begin(rest: &str) -> Option<Head> {
 }
 
 fn commit(rest: &str) -> Option<Head> {
-    let (rest, error) = split(rest, " error ");
-    let (rest, retry) = split(rest, " retry ");
-    let (rest, fatal) = split(rest, " fatal ");
+    let (rest, error) = refusal(rest)?;
     let (name, position) = split(rest, " position ");
-    let (class, error) = match (error, retry, fatal) {
-        (e, None, None) => (Class::Rejected, e),
-        (None, Some(r), None) => (Class::Retry, Some(r)),
-        (None, None, Some(f)) => (Class::Fatal, Some(f)),
-        _ => return None,
-    };
     Some(Head::Commit {
         name: named(name)?,
         position: match position {
             Some(p) => Some(named(&p)?),
             None => None,
         },
-        class,
         error,
     })
 }
 
 fn call(rest: &str) -> Option<Head> {
-    let (rest, error) = split(rest, " error ");
+    let (rest, error) = refusal(rest)?;
     let mut words = rest.split(' ');
     let name = words.next().filter(|n| !n.is_empty())?;
     let ordinal = words.next().map(str::parse).transpose().ok()?;

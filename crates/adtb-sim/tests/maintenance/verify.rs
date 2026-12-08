@@ -1,12 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb::key::{CtorId, Entry, Tid, Value};
 use adtb::runtime::Threads;
 use adtb::testing::{
-    Damage, Failed, Flags, HeapError, Knobs, Object, PageError, PageKind, Pid, Plant, Quarantine,
-    page::HEADER_LEN, page::lsn, panic_text,
+    Damage, Failed, Flags, HeapError, Object, PageError, Pid, Plant, Quarantine, panic_text,
 };
 use adtb::{CallOptions, Capability, Database, Fault, Log, RejectReason};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
@@ -183,151 +181,6 @@ fn a_retag_and_a_removed_constructor_leave_no_finding() {
 }
 
 #[test]
-fn a_flipped_page_is_a_checksum_finding() {
-    let mut sim = Sim::new(42, Config::default());
-    let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        seed_app(&db);
-        let page = users_page(&db);
-        db.close().unwrap();
-        page
-    });
-    let mut files = sim.files();
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(42, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        let got = verified(&db, None);
-        assert_eq!(1, got.len(), "{got:?}");
-        assert!(got[0].starts_with("Checksum"), "{got:?}");
-    });
-}
-
-/// Returns the files of a database whose first users page lost its last write, that page and the
-/// damage its read gives.
-fn lost_users_write() -> (BTreeMap<String, Vec<u8>>, Pid, Damage) {
-    let mut sim = Sim::new(43, Config::default());
-    let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        seed_app(&db);
-        let page = users_page(&db);
-        db.close().unwrap();
-        page
-    });
-    let before = sim.files();
-    let mut sim = Sim::with_files(43, Config::default(), before.clone());
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        api::results(
-            &db,
-            r#"update u in users where key u == users.key(1) set User { u with name: "later" }"#,
-        );
-        db.close().unwrap();
-    });
-    let mut files = sim.files();
-    let old = DATA.page(&before, page).to_vec();
-    let stale = Damage::Stale {
-        expected: lsn(DATA.page(&files, page)),
-        found: lsn(&old),
-    };
-    DATA.replace(&mut files, page, &old);
-    (files, page, stale)
-}
-
-#[test]
-fn a_lost_write_is_a_stale_page_finding() {
-    let (files, _, _) = lost_users_write();
-    let mut sim = Sim::with_files(43, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        let got = verified(&db, None);
-        assert_eq!(1, got.len(), "{got:?}");
-        assert!(got[0].starts_with("StalePage"), "{got:?}");
-    });
-}
-
-#[test]
-fn a_heap_page_that_lost_a_write_is_refused_on_its_first_read_and_marks_its_heap() {
-    let (files, page, stale) = lost_users_write();
-    let mut sim = Sim::with_files(43, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        let refused = api::failure(&db, "from u in app::users select u.name");
-        let what = "app::users.User".to_owned();
-        let want = adtb::Error::Fatal {
-            reason: adtb::FatalReason::Quarantined { what },
-        };
-        assert_eq!(want, refused);
-        let t = db.testing();
-        let heap = t.own_mark(t.heap("app::users", "User").unwrap()).unwrap();
-        assert_eq!(
-            BTreeMap::from([(page, stale)]),
-            db.testing().probe().refusals()
-        );
-        assert_eq!(BTreeSet::from([heap]), db.testing().probe().marks());
-    });
-}
-
-#[test]
-fn a_directory_page_that_lost_the_write_freeing_a_page_is_refused_on_its_first_read() {
-    let quiet = adtb::OpenOptions {
-        testing: Knobs::without_background_vacuum(),
-        ..open::options(2)
-    };
-    let open = |rt| Database::open_in(rt, NAME, &Log::new([APP]), &quiet).unwrap();
-    let pages = |db: &Database<SimRuntime>| {
-        let t = db.testing();
-        t.pages(t.heap("app::users", "User").unwrap()).unwrap()
-    };
-    let mut sim = Sim::new(47, Config::default());
-    let held = process::run(&mut sim, |rt| {
-        let db = open(rt);
-        for i in 1..=12 {
-            let name = format!("{i}{}", "n".repeat(1500));
-            api::results(
-                &db,
-                &format!(r#"insert users {{ id: users.key({i}), name: "{name}" }}"#),
-            );
-        }
-        api::results(&db, "delete u in users where u.id != users.key(12)");
-        let held = pages(&db);
-        db.close().unwrap();
-        held
-    });
-    let before = sim.files();
-    let kept = process::run(&mut sim, |rt| {
-        let db = open(rt);
-        api::query(&db, "vacuum users");
-        let kept = pages(&db);
-        db.close().unwrap();
-        kept
-    });
-    let after = sim.files();
-    let freed: Vec<Pid> = held.iter().filter(|p| !kept.contains(p)).copied().collect();
-    assert!(!freed.is_empty(), "{held:?} {kept:?}");
-    let leaves: Vec<Pid> = (Pid::FIRST_DATA.0..(after[NAME].len() / PAGE_SIZE) as u64)
-        .map(Pid)
-        .filter(|&p| DATA.page(&after, p) != DATA.page(&before, p))
-        .filter(|&p| {
-            adtb::testing::page::kind(DATA.page(&after, p)) == PageKind::FreeSpaceMap as u16
-        })
-        .collect();
-    assert_eq!(1, leaves.len(), "{leaves:?}");
-    let leaf = leaves[0];
-    let mut lost = after.clone();
-    DATA.replace(&mut lost, leaf, DATA.page(&before, leaf));
-    let damage = Damage::Stale {
-        expected: lsn(DATA.page(&after, leaf)),
-        found: lsn(DATA.page(&before, leaf)),
-    };
-    process::run(&mut Sim::with_files(47, Config::default(), lost), |rt| {
-        let db = open(rt);
-        let read = db.testing().probe().page(leaf).map(drop);
-        assert_eq!(Err(PageError { pid: leaf, damage }), read);
-    });
-}
-
-#[test]
 fn a_page_past_the_log_end_is_an_unlogged_finding_of_its_relation() {
     let mut sim = Sim::new(45, Config::default());
     let page = process::run(&mut sim, |rt| {
@@ -411,35 +264,6 @@ fn an_entry_of_a_constructor_outside_its_set_is_an_orphan_finding() {
         let got = verified(&db, None);
         assert_eq!(1, got.len(), "{got:?}");
         assert!(got[0].starts_with("Orphan"), "{got:?}");
-    });
-}
-
-#[test]
-fn a_constraint_meeting_an_orphan_entry_is_a_structure_finding() {
-    let probed = "module app\nadd constraint probed =\n  from u in users\n  where u.id == users.key(1000)\n  select u\n";
-    process::once(50, |rt| {
-        let db = Database::open_in(rt, NAME, &Log::new([APP, probed]), &open::options(2))
-            .expect("the database opens");
-        seed_app(&db);
-        plant_orphan(&db, "app::users", "User");
-        let got = verified(&db, None);
-        assert_eq!(2, got.len(), "{got:?}");
-        let t = db.testing();
-        let key_index = index(&db, "app::users", "key id");
-        let Object::Index(id) = key_index else {
-            panic!("{key_index:?} is an index");
-        };
-        let orphan = format!(
-            r#"Orphan {{ id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.046573Z, index: indexes.key({}), ctor: constructors.key(1025), where: "page 557 slot 400: holds no version of the entry's key" }}"#,
-            id.0
-        );
-        assert_eq!(orphan, got[0]);
-        let met = r#"Structure { id: verify_findings.key(2), run: RunId(1), at: 2026-01-01T00:00:00.046573Z, where: "constraint 1025: an entry of app::users key id names no version" }"#;
-        assert_eq!(met, got[1]);
-        assert_eq!(
-            BTreeSet::from([t.own_mark(key_index).unwrap()]),
-            t.probe().marks()
-        );
     });
 }
 
@@ -636,18 +460,6 @@ fn a_holding_run_reports_a_stray_across_writers_once() {
         assert_eq!(1, got.len(), "{got:?}");
         assert!(got[0].starts_with("Structure"), "{got:?}");
         assert!(got[0].contains("hot-updated"), "{got:?}");
-    });
-}
-
-#[test]
-fn an_entry_naming_an_empty_slot_is_an_orphan_finding() {
-    process::once(47, |rt| {
-        let db = open_app(rt);
-        seed_app(&db);
-        plant_orphan(&db, "app::users", "User");
-        let got = verified(&db, None);
-        assert_eq!(1, got.len(), "{got:?}");
-        assert!(got[0].starts_with("Orphan"), "{got:?}");
     });
 }
 
@@ -876,30 +688,6 @@ fn a_row_beneath_the_constraint_check_is_a_violation_with_it_as_witness() {
         assert_eq!(1, got.len(), "{got:?}");
         assert!(got[0].starts_with("Violation"), "{got:?}");
         assert!(got[0].contains("users.key(99)"), "{got:?}");
-    });
-}
-
-#[test]
-fn a_leaked_page_is_a_structure_finding_only_where_no_writer_can_exist() {
-    process::once(49, |rt| {
-        let db = open_app(rt);
-        seed_app(&db);
-        db.testing()
-            .plant(Plant::Orphan {
-                kind: PageKind::HeapSlotted,
-                owner: 3,
-            })
-            .unwrap()
-            .page()
-            .unwrap();
-        assert_eq!(Vec::<String>::new(), verified(&db, None));
-        let got = api::printed(db.testing().verify_holding().unwrap());
-        assert_eq!(1, got.len(), "{got:?}");
-        assert!(got[0].starts_with("Structure"), "{got:?}");
-        assert!(
-            got[0].contains("is allocated and nothing refers to it"),
-            "{got:?}"
-        );
     });
 }
 
@@ -1361,29 +1149,6 @@ fn a_failed_store_write_returns_the_findings_and_says_they_were_not_kept() {
 }
 
 #[test]
-fn verify_r_reports_only_the_pages_and_constraints_of_r() {
-    let mut sim = Sim::new(64, Config::default());
-    let page = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        seed_app(&db);
-        let t = db.testing();
-        let heap = t.heap("app::identities", "Google").unwrap();
-        let page = t.pages(heap).unwrap()[0];
-        db.close().unwrap();
-        page
-    });
-    let mut files = sim.files();
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(64, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        assert_eq!(Vec::<String>::new(), verified(&db, Some("users")));
-        let got = verified(&db, Some("identities"));
-        assert!(got.iter().any(|r| r.starts_with("Checksum")), "{got:?}");
-    });
-}
-
-#[test]
 fn verify_r_runs_only_the_constraints_that_read_r() {
     process::once(65, |rt| {
         let db = open_app(rt);
@@ -1409,45 +1174,6 @@ fn verify_r_runs_only_the_constraints_that_read_r() {
         let got = verified(&db, Some("users"));
         assert!(got.iter().any(|r| r.starts_with("Violation")), "{got:?}");
         assert_eq!(Vec::<String>::new(), verified(&db, Some("identities")));
-    });
-}
-
-const JOINED: &str = r"module app
-add module app
-add type User = { id: Key users, name: Text }
-add relation users : User key id generate sequence
-add type Identity = { id: Key identities, user: Key users, gid: Text }
-add relation identities : Identity key id generate sequence
-  index (user)
-add constraint joined =
-  from i in identities
-  where scalar_len(i.user.name) == 0
-  select i
-";
-
-#[test]
-fn verify_r_keeps_a_damaged_page_a_constraint_of_r_read() {
-    let mut sim = Sim::new(66, Config::default());
-    let open = |rt| Database::open_in(rt, NAME, &Log::new([JOINED]), &open::options(2)).unwrap();
-    let page = process::run(&mut sim, |rt| {
-        let db = open(rt);
-        run_text(&db, r#"insert users { id: users.key(1), name: "a" }"#);
-        run_text(
-            &db,
-            r#"insert identities { id: identities.key(1), user: users.key(1), gid: "g" }"#,
-        );
-        let t = db.testing();
-        let heap = t.heap("app::identities", "Identity").unwrap();
-        let page = t.pages(heap).unwrap()[0];
-        db.close().unwrap();
-        page
-    });
-    let mut files = sim.files();
-    DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    let mut sim = Sim::with_files(66, Config::default(), files);
-    process::run(&mut sim, |rt| {
-        let got = verified(&open(rt), Some("users"));
-        assert!(got.iter().any(|r| r.starts_with("Checksum")), "{got:?}");
     });
 }
 
@@ -1499,56 +1225,6 @@ add constraint named =
         assert!(
             got.iter()
                 .any(|r| r.starts_with("Structure") && r.contains("query memory")),
-            "{got:?}"
-        );
-    });
-}
-
-#[test]
-fn findings_of_a_removed_relation_go_at_the_next_run_and_ids_stay_monotonic() {
-    let gone = "module app\ndrop relation identities\ndrop type Identity\n";
-    let plain = r"module app
-add module app
-add type User = { id: Key users, name: Text }
-add relation users : User key id generate sequence
-add type Identity = { id: Key identities, gid: Text }
-add relation identities : Identity key id generate sequence
-";
-    let mut sim = Sim::new(68, Config::default());
-    let first = process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, NAME, &Log::new([plain]), &open::options(2)).unwrap();
-        run_text(
-            &db,
-            r#"insert identities { id: identities.key(1), gid: "g" }"#,
-        );
-        plant_orphan(&db, "app::identities", "Identity");
-        run_text(
-            &db,
-            "delete i in identities where key i == identities.key(1)",
-        );
-        let got = verified(&db, Some("identities"));
-        assert_eq!(1, got.len(), "{got:?}");
-        db.close().unwrap();
-        got
-    });
-    let mut sim = Sim::with_files(68, Config::default(), sim.files());
-    process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, NAME, &Log::new([plain, gone]), &open::options(2)).unwrap();
-        assert_eq!(1, findings(&db).len(), "{first:?}");
-        assert_eq!(Vec::<String>::new(), verified(&db, None));
-        assert_eq!(Vec::<String>::new(), findings(&db));
-        db.close().unwrap();
-    });
-    let mut sim = Sim::with_files(68, Config::default(), sim.files());
-    process::run(&mut sim, |rt| {
-        let db = Database::open_in(rt, NAME, &Log::new([plain, gone]), &open::options(2)).unwrap();
-        run_text(&db, r#"insert users { id: users.key(1), name: "a" }"#);
-        plant_orphan(&db, "app::users", "User");
-        let got = verified(&db, None);
-        assert_eq!(1, got.len(), "{got:?}");
-        assert!(got[0].contains("id: verify_findings.key(2)"), "{got:?}");
-        assert!(
-            got[0].contains("run: RunId(3)") || got[0].contains("run: 3"),
             "{got:?}"
         );
     });

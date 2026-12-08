@@ -1,0 +1,23 @@
+# A heap page whose last write the device lost is refused on its first read as stale, and marks
+# its heap.
+use verify
+
+reopen
+
+lose heap app::users User
+
+run
+  update u in users where key u == users.key(1) set User { u with name: "later" }
+
+reopen
+
+fatal Quarantined { what: "app::users.User" }
+  from u in app::users select u.name
+
+probe damage
+----
+heap app::users User: Stale
+
+probe marks
+----
+app::users.User

@@ -1,0 +1,12 @@
+# Registration `reads` of the quarantine schema at the next open: `by_key` 1, `by_gid` 2,
+# `google_of` 3, `through_fn` 4.
+loose reads
+  import app
+  query by_key (k: Key identities) -> Set (Key identities) =
+    from i in identities where i.id == k select i.id
+  query by_gid (g: Text) -> Set (Key identities) =
+    from i in identities.Google where i.gid == g select i.id
+  query google_of (u: Key users) -> Set Text =
+    from i in identities.Google where i.user == u select i.gid
+  fn every_id () -> Set (Key identities) = from i in identities select i.id
+  query through_fn () -> Set (Key identities) = every_id()
