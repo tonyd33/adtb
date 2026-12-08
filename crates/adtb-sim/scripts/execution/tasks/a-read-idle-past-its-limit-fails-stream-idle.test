@@ -1,0 +1,18 @@
+# A read whose output stays idle past the limit fails with StreamIdle and the limit.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop 1
+
+supply t 1
+
+observe t batch
+
+cancel t idle 30s
+
+observe t retry StreamIdle { limit: 30s }
+----

@@ -8,7 +8,7 @@ use adtb_script::{Rows, blocks};
 
 use super::checked::Checked;
 use super::fault::{self, Edit, Fault};
-use super::{Head, Knob, Step, shown};
+use super::{Act, Head, Knob, Step, Until, shown};
 
 /// Returns the size `n` states, `Some(None)` for `default`, or `None` when it states none.
 fn size(n: &str) -> Option<Option<usize>> {
@@ -42,7 +42,7 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 42] = [
+const DIRECTIVES: [(&str, Reader); 46] = [
     ("seed", |rest| Some(Head::Seed(rest.parse().ok()?))),
     ("use", |rest| valued(rest).map(Head::Use)),
     ("option", option),
@@ -95,6 +95,10 @@ const DIRECTIVES: [(&str, Reader); 42] = [
     ("restore", fault::restore),
     ("prove", fault::prove),
     ("probe", fault::probe),
+    ("submit", |rest| task("submit", rest)),
+    ("supply", |rest| task("supply", rest)),
+    ("observe", |rest| task("observe", rest)),
+    ("cancel", |rest| task("cancel", rest)),
 ];
 
 /// Returns the first word of each directive.
@@ -305,6 +309,54 @@ fn call(rest: &str) -> Option<Head> {
     })
 }
 
+/// Returns the head of the task directive `word` with the rest of its line `rest`.
+fn task(word: &str, rest: &str) -> Option<Head> {
+    let (rest, error) = refusal(rest)?;
+    let (name, arg) = rest.split_once(' ').unwrap_or((rest, ""));
+    let act = match (word, arg, error) {
+        ("submit", arg, error) => Act::Submit {
+            call: submitted(arg)?,
+            error,
+        },
+        ("supply", "drained", None) => Act::Drained,
+        ("supply", n, None) => Act::Supply(n.parse().ok()?),
+        ("observe", "", Some(error)) => Act::Observe(Until::Failed(error)),
+        ("observe", stop, None) => Act::Observe(match stop {
+            "batch" => Until::Batch,
+            "end" => Until::End,
+            "read" => Until::Read,
+            "committed" => Until::Committed,
+            "incomplete" => Until::Incomplete,
+            _ => return None,
+        }),
+        ("cancel", "", None) => Act::Cancel,
+        ("cancel", "drop", None) => Act::Drop,
+        ("cancel", idle, None) => Act::Idle(duration(idle.strip_prefix("idle ")?)?),
+        _ => return None,
+    };
+    Some(Head::Task {
+        name: named(name)?,
+        act,
+    })
+}
+
+/// Returns the registered call `arg` names as `call NAME ORDINAL`, `Some(None)` when it is empty.
+fn submitted(arg: &str) -> Option<Option<(String, u32)>> {
+    if arg.is_empty() {
+        return Some(None);
+    }
+    match call(arg.strip_prefix("call ")?)? {
+        Head::Call {
+            name,
+            ordinal: Some(ordinal),
+            committed: false,
+            rowsort: false,
+            error: None,
+        } => Some(Some((name, ordinal))),
+        _ => None,
+    }
+}
+
 fn flag<'a>(rest: &'a str, word: &str) -> (bool, &'a str) {
     rest.strip_prefix(word)
         .map_or((false, rest), |rest| (true, rest))
@@ -409,6 +461,25 @@ impl Prefix<'_> {
 }
 
 impl Head {
+    /// Returns whether the directive may take a body or none.
+    fn free(&self) -> bool {
+        matches!(
+            self,
+            Head::Call {
+                ordinal: Some(_),
+                ..
+            } | Head::Migrate { at: Some(_), .. }
+                | Head::Task {
+                    act: Act::Submit { call: Some(_), .. },
+                    ..
+                }
+                | Head::Schema {
+                    fixture: Some(_),
+                    ..
+                }
+        )
+    }
+
     /// Returns whether expected rows follow the directive.
     fn takes_rows(&self) -> bool {
         match self {
@@ -426,6 +497,10 @@ impl Head {
                 ..
             } => true,
             Head::Restore(r) => !r.refused(),
+            Head::Task {
+                act: Act::Observe(until),
+                ..
+            } => *until != Until::Batch,
             Head::Prove { want, .. } => want.is_none(),
             _ => false,
         }
@@ -495,6 +570,10 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
                 | Head::Retry(_)
                 | Head::Grant { .. }
                 | Head::Loose(_)
+                | Head::Task {
+                    act: Act::Submit { call: None, .. },
+                    ..
+                }
                 | Head::Edit {
                     edit: Edit::Scribble,
                     ..
@@ -506,17 +585,7 @@ fn read(root: &Path, path: &Path, uses: &mut Vec<String>) -> Result<Vec<Step>, S
                 | Head::Schema { fixture: None, .. }
                 | Head::ProbeChecked(Checked::Adhoc(..))
         );
-        let free = matches!(
-            head,
-            Head::Call {
-                ordinal: Some(_),
-                ..
-            } | Head::Migrate { at: Some(_), .. }
-                | Head::Schema {
-                    fixture: Some(_),
-                    ..
-                }
-        );
+        let free = head.free();
         if !free && bodied == b.body().trim().is_empty() {
             let needs = if bodied { "a body" } else { "no body" };
             return Err(format!("{at}:{}: `{}` takes {needs}", b.line(), b.head()));

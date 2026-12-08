@@ -1,0 +1,28 @@
+# A write cancelled while it waits, before it commits, fails as cancelled and changes nothing.
+use tasks
+
+begin w
+
+in w run
+  update c in counters set { c with value: c.value + 1 }
+
+submit t call shop 3
+
+advance 1s
+
+cancel t
+
+observe t error Cancelled
+----
+
+commit w
+
+query
+  count(i for i in items)
+----
+0
+
+query
+  from c in counters select c.value
+----
+1

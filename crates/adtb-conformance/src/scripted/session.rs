@@ -33,7 +33,7 @@ use super::read;
 use super::role::{self, Handles, OWNER, called};
 use super::shown;
 use super::txn::{self, Txns};
-use super::{Head, Step, checked, plan};
+use super::{Head, Step, checked, plan, task};
 
 const FILE: &str = "app.adt";
 
@@ -381,6 +381,7 @@ struct Script {
     options: OpenOptions,
     bundles: Vec<Step>,
     handles: Handles,
+    tasks: task::Tasks,
     /// The position each `commit NAME position P` took, by P, and the id of each `begin NAME id
     /// I`, by I, in textual syntax.
     positions: BTreeMap<String, String>,
@@ -398,6 +399,7 @@ impl Script {
         self.next += 1;
         rt.disarm();
         self.handles = Handles::default();
+        self.tasks = task::Tasks::default();
         let (log, refused, stored) = match &first.head {
             Head::Migrate {
                 at,
@@ -793,6 +795,7 @@ impl Script {
                 fault::test_restore(rt, &self.options, step, (source, want))
             }
             Head::ProbeChecks(name) => plan::checks(db, step, name),
+            Head::Task { name, act } => task::acted(rt, db, &mut self.tasks, step, (name, act)),
             Head::ProbeChecked(probe) => checked::held(db)
                 .map_err(|e| Differs::at(step, e))
                 .and_then(|c| checked::compare(&c, step, probe)),
@@ -949,6 +952,7 @@ fn run_steps(root: &Path, path: &Path, steps: Vec<Step>, clock: clock::Clock) ->
         },
         bundles: Vec::new(),
         handles: Handles::default(),
+        tasks: task::Tasks::default(),
         positions: BTreeMap::new(),
         clock,
         faults: fault::State::new(FILE),

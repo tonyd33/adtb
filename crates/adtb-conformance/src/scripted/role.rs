@@ -131,6 +131,14 @@ impl Wake for Unpark {
     }
 }
 
+/// Returns a waker that unparks the current thread.
+pub(super) fn waker(rt: &SimRuntime) -> Waker {
+    Waker::from(Arc::new(Unpark {
+        rt: rt.clone(),
+        thread: rt.current(),
+    }))
+}
+
 fn asserting(db: &Database<SimRuntime>, step: &Step) -> Result<TaskOptions, Differs> {
     Ok(TaskOptions {
         call: CallOptions {
@@ -154,14 +162,22 @@ pub(super) fn typed(rows: DynRows) -> Result<Typed, Error> {
     Ok((ty, form, rows))
 }
 
-/// Returns each result of `task` and how it completed, or its failure.
-fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completion), Error> {
-    let waker = Waker::from(Arc::new(Unpark {
-        rt: rt.clone(),
-        thread: rt.current(),
-    }));
-    task.supply(usize::MAX);
-    let mut results: Results = Vec::new();
+/// Where a task's observations stopped.
+pub(super) enum Stop {
+    Batch,
+    End,
+    Done(Completion),
+}
+
+/// Take the observations of `task` into `results`, parking while none is ready, up to its end,
+/// its completion or, when `at_batch`, its next batch.
+pub(super) fn taken(
+    rt: &SimRuntime,
+    task: &Task<SimRuntime>,
+    results: &mut Results,
+    at_batch: bool,
+) -> Stop {
+    let waker = waker(rt);
     loop {
         match task.observe(&waker) {
             Observation::Pending => rt.park(),
@@ -170,10 +186,26 @@ fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completio
                 let rows = b.rows().expect("a task submitted for rows has rows");
                 let result = results.last_mut().expect("a layout precedes each batch");
                 result.2.extend(rows.iter().cloned());
+                if at_batch {
+                    return Stop::Batch;
+                }
             }
-            Observation::End => task.drained(),
-            Observation::Done(Completion::Failed(e)) => return Err(e),
-            Observation::Done(c) => return Ok((results, c)),
+            Observation::End => return Stop::End,
+            Observation::Done(c) => return Stop::Done(c),
+        }
+    }
+}
+
+/// Returns each result of `task` and how it completed, or its failure.
+fn drain(rt: &SimRuntime, task: &Task<SimRuntime>) -> Result<(Results, Completion), Error> {
+    task.supply(usize::MAX);
+    let mut results: Results = Vec::new();
+    loop {
+        match taken(rt, task, &mut results, false) {
+            Stop::End => task.drained(),
+            Stop::Done(Completion::Failed(e)) => return Err(e),
+            Stop::Done(c) => return Ok((results, c)),
+            Stop::Batch => unreachable!("a drain stops at no batch"),
         }
     }
 }

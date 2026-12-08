@@ -1,0 +1,24 @@
+# A write cancelled once it has committed keeps its commit and hands out its whole result.
+use tasks
+
+submit t call shop 3
+
+advance 1s
+
+query
+  count(i for i in items)
+----
+1
+
+cancel t
+
+supply t 1000000000
+
+observe t end
+----
+items.key(1)
+
+supply t drained
+
+observe t committed
+----

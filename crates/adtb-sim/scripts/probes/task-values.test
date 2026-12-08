@@ -1,0 +1,33 @@
+use tasks
+
+observe t end
+----
+
+submit t
+  count(i for i in items)
+
+submit t
+  count(i for i in items)
+
+supply t 1000000000
+
+observe t read
+----
+
+observe t end
+----
+1
+
+supply t drained
+
+observe t read
+----
+0
+
+submit u error Cancelled
+  count(i for i in items)
+
+cancel u drop
+
+observe u end
+----

@@ -1,0 +1,22 @@
+# A write whose output stays idle past the limit after it commits keeps its commit, marked
+# incomplete.
+use tasks
+
+submit t call shop 3
+
+advance 1s
+
+query
+  count(i for i in items)
+----
+1
+
+cancel t idle 30s
+
+observe t incomplete
+----
+
+query
+  count(i for i in items)
+----
+1

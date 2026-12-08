@@ -1,0 +1,63 @@
+# A task's batches hold each element of its call's result once, and a read completes as a read.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop 5
+
+supply t 1000000000
+
+observe t end
+----
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+
+supply t drained
+
+observe t read
+----
+
+submit c call shop 2
+
+supply c 1000000000
+
+observe c end
+----
+3000
+
+supply c drained
+
+observe c read
+----

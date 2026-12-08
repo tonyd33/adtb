@@ -1,0 +1,15 @@
+scripts/probes/task-values.test:3: no task of the name is submitted
+scripts/probes/task-values.test:9: the task is submitted already
+scripts/probes/task-values.test:14: the task stops otherwise
+  expected: read
+  actual:   end
+scripts/probes/task-values.test:17: the rows differ
+  expected: [1]
+  actual:   []
+scripts/probes/task-values.test:23: the rows differ
+  expected: [0]
+  actual:   []
+scripts/probes/task-values.test:27: the submit differs
+  expected: Rejected { reason: Cancelled }
+  actual:   []
+scripts/probes/task-values.test:32: no task of the name is submitted

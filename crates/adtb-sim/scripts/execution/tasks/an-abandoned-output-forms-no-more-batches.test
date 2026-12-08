@@ -1,0 +1,22 @@
+# Once a committed write's output is abandoned, it hands out no more batches.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t
+  insert counters { value: 1 }
+  from i in items select i.n
+
+supply t 1
+
+observe t batch
+
+cancel t idle 30s
+
+advance 1s
+
+observe t incomplete
+----

@@ -1,0 +1,46 @@
+# Ad hoc text submitted as a task reads as a read and writes as a commit.
+use tasks
+
+run
+  insert items from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4] select { n: b * 10 + a })
+
+submit r
+  from i in items where i.n < 10 select i.n
+
+supply r 1000000000
+
+observe r end
+----
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+
+supply r drained
+
+observe r read
+----
+
+submit w
+  insert items { n: 99 }
+
+supply w 1000000000
+
+observe w end
+----
+
+supply w drained
+
+observe w committed
+----
+
+query
+  count(i for i in items)
+----
+51

@@ -201,7 +201,7 @@
 "crates/adtb-sim/tests/execution/derived_index.rs" = 5
 "crates/adtb-sim/tests/execution/loads.rs" = 4
 "crates/adtb-sim/tests/execution/system_writes.rs" = 1
-"crates/adtb-sim/tests/execution/tasks.rs" = 4
+"crates/adtb-sim/tests/execution/tasks.rs" = 2
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 2
 "crates/adtb-sim/tests/maintenance/scrub.rs" = 1
 "crates/adtb-sim/tests/server/api.rs" = 5

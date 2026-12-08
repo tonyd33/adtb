@@ -1,0 +1,25 @@
+# The module shop of items and counters, one counter at 0, and the bundle shop registered:
+# 1 every item's number, 2 the count of items, 3 a write bumping the counter and inserting an
+# item, returning its key, 4 and 5 the items' numbers over 10 and over 100.
+loose shop
+  import shop
+  query all () -> Set I64 = from i in items select i.n
+  query count () -> I64 = count(i for i in items)
+  txn bump () -> Key items =
+    transact
+      update c in counters set { c with value: c.value + 1 }
+      let u = insert items { n: 0 - 1 }
+      return key u
+  query tenths () -> Set I64 = from i in items select i.n / 10
+  query hundreds () -> Set I64 = from i in items select i.n / 100
+
+migrate
+  module shop
+  add module shop
+  add type Item = { id: Key items, n: I64 }
+  add relation items : Item key id generate sequence
+  add type Counter = { id: Key counters, value: I64 }
+  add relation counters : Counter key id generate sequence
+
+run
+  insert counters { value: 0 }

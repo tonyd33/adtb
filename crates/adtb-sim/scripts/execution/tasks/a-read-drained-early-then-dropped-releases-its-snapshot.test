@@ -1,0 +1,27 @@
+# A read dropped after a drain acknowledged before the end of its batches releases its snapshot.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop 1
+
+supply t 1
+
+observe t batch
+
+run
+  delete i in items
+
+supply t drained
+
+cancel t drop
+
+advance 1s
+
+command rowsort
+  vacuum items
+----
+{ ctor: constructors.key(1025), freed: "16 pages, 0 out-of-line chunks of the relation", removed: 3000 }

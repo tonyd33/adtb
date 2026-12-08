@@ -23,6 +23,7 @@ scripts/probes/forms/call-ordinal.test:3: `call web-1.0 one` is not a directive
 scripts/probes/forms/call-rows.test:3: `call` takes its rows after `----`
 scripts/probes/forms/call-rowsort-error.test:3: `call web-1.0 1 rowsort error UnknownQuery` is not a directive
 scripts/probes/forms/call-rowsort-unbound.test:3: `call web-1.0 rowsort` is not a directive
+scripts/probes/forms/cancel-idle-unit.test:2: `cancel t idle 3` is not a directive
 scripts/probes/forms/command-bodiless.test:3: `command` takes a body
 scripts/probes/forms/command-rows.test:3: `command` takes its rows after `----`
 scripts/probes/forms/command-suffix.test:3: `command sorted` is not a directive
@@ -53,6 +54,7 @@ scripts/probes/forms/loose-two-names.test:2: `loose app web` is not a directive
 scripts/probes/forms/lose-bare.test:3: `lose` is not a directive
 scripts/probes/forms/mark-catalog.test:3: `mark catalog` is not a directive
 scripts/probes/forms/migrate-at-zero.test:3: `migrate at 0` is not a directive
+scripts/probes/forms/observe-two-stops.test:2: `observe t end error Cancelled` is not a directive
 scripts/probes/forms/option-bare.test:3: `option lock_total` is not a directive
 scripts/probes/forms/option-negative.test:3: `option morsel_rows -1` is not a directive
 scripts/probes/forms/option-size.test:3: `option workers x` is not a directive
@@ -84,5 +86,8 @@ scripts/probes/forms/schema-bodiless.test:1: `schema` takes a body
 scripts/probes/forms/schema-fixture-two.test:1: `schema use running extra` is not a directive
 scripts/probes/forms/scribble-bodiless.test:3: `scribble heap items Open` takes a body
 scripts/probes/forms/seed-word.test:3: `seed x` is not a directive
+scripts/probes/forms/submit-call-bare.test:2: `submit t call shop` is not a directive
+scripts/probes/forms/submit-stop.test:2: `submit t end` is not a directive
+scripts/probes/forms/supply-bare.test:2: `supply t` is not a directive
 scripts/probes/forms/tear-bare.test:3: `tear` is not a directive
 scripts/probes/forms/use-bare.test:3: `use` is not a directive

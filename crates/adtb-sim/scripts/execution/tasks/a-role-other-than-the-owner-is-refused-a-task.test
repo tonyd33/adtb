@@ -1,0 +1,9 @@
+# A role without grants is refused binding a bundle and submitting ad hoc text.
+use tasks
+
+role web
+
+as web call shop error Denied { detail: "role `web` may call nothing in bundle shop" }
+
+as web error Denied { detail: "role `web` lacks `adhoc`" }
+  from i in items select i.n

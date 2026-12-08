@@ -81,11 +81,27 @@
 //! - `failed VALUE`, after `as ROLE`: the body is admitted and fails at completion with VALUE;
 //!   `error` takes only a refusal at the submit.
 //! - `drop role NAME [error VALUE]`: the role dropped.
+//! - `submit TASK [call NAME ORDINAL] [REFUSAL]`: submitted through a session of `owner` and
+//!   kept as task TASK, or refused at the submit with REFUSAL: the body, ad hoc text, as one
+//!   call, or with `call`, ORDINAL of NAME bound with the value of each body line as an argument,
+//!   as `call` binds and calls it.
+//!   A second task TASK in one open differs.
+//! - `supply TASK N`, `supply TASK drained`: N bytes of result capacity given to task TASK, or
+//!   the drain of its result acknowledged.
+//! - `observe TASK STOP`, `observe TASK REFUSAL`: the task's observations taken, waiting while
+//!   none is ready, up to the first that STOP names: `batch`, a batch; `end`, the end of its
+//!   batches; `read`, `committed` or `incomplete`, its completion as a read, a commit,
+//!   or a commit whose output was abandoned before every batch was delivered; or its completion
+//!   failing with REFUSAL. A task stopping at another differs. Except at `batch`, the rows after
+//!   `----` are the elements of the batches the step took of the task's last result, as a
+//!   `call`'s rows.
+//! - `cancel TASK`, `cancel TASK idle N(s|m|h|d)`, `cancel TASK drop`: task TASK cancelled, its
+//!   output expired idle past the limit stated, or its handle dropped.
 //! - `loose NAME`: the body, registration NAME with no bundle file, registered at the next open.
 //! - `begin [read only] [deferrable] NAME [id I] [REFUSAL]`, `commit NAME [position P]
 //!   [REFUSAL]`, `rollback NAME`: interactive transaction NAME; one open at the next open differs.
-//!   A REFUSAL of `call`, `register`, `begin` and `commit` is `error VALUE`, `retry VALUE` or
-//!   `fatal VALUE`: the step fails with exactly `Rejected { reason: VALUE }`, `Retry { reason:
+//!   A REFUSAL of `call`, `register`, `begin`, `commit`, `submit` and `observe` is `error VALUE`,
+//!   `retry VALUE` or `fatal VALUE`: the step fails with exactly `Rejected { reason: VALUE }`, `Retry { reason:
 //!   VALUE }` or `Fatal { reason: VALUE }`. `$P` in a later body or compared value stands
 //!   for the position the commit took and `$I` for the transaction's id, each a value of its
 //!   prelude type in textual syntax, `Position { epoch: E, lsn: N }` and `TxnId(N)`; a second
@@ -256,6 +272,7 @@ mod plan;
 mod read;
 mod role;
 mod session;
+mod task;
 mod txn;
 
 use std::time::Duration;
@@ -378,6 +395,39 @@ enum Head {
         want: Option<String>,
     },
     Probe(fault::Probed),
+    Task {
+        name: String,
+        act: Act,
+    },
+}
+
+/// What a task step does to the task it names.
+#[derive(Clone, Debug)]
+enum Act {
+    /// `call` names the registered call submitted, by bundle and ordinal, none for ad hoc text;
+    /// `error` is the refusal of the submit in textual syntax.
+    Submit {
+        call: Option<(String, u32)>,
+        error: Option<String>,
+    },
+    Supply(usize),
+    Drained,
+    Observe(Until),
+    Cancel,
+    Idle(Duration),
+    Drop,
+}
+
+/// Where an `observe` step expects the task to stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Until {
+    Batch,
+    End,
+    Read,
+    Committed,
+    Incomplete,
+    /// The failure of its completion, in textual syntax.
+    Failed(String),
 }
 
 /// One directive, with the file and line it was read from.

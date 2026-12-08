@@ -1,0 +1,21 @@
+# An audited call's audit row is written under the call's own grant: a read runs under a budget
+# of one grant.
+option query_memory_bytes 67108864
+
+use tasks
+
+run
+  insert items from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { n: a })
+
+submit t call shop 2
+
+supply t 1000000000
+
+observe t end
+----
+10
+
+supply t drained
+
+observe t read
+----

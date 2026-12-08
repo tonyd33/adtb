@@ -1,0 +1,41 @@
+# A read's snapshot stays held after its last batch is handed out, until the drain is
+# acknowledged: vacuum removes no version the read could see until then.
+use tasks
+
+run
+  insert items from (from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] select { n: b * 10 + a })
+
+submit t call shop 4
+
+supply t 1000000000
+
+observe t end
+----
+0
+1
+2
+3
+4
+5
+6
+7
+8
+9
+
+run
+  delete i in items
+
+command rowsort
+  vacuum items
+----
+{ ctor: constructors.key(1025), freed: "0 pages, 0 out-of-line chunks of the relation", removed: 0 }
+
+supply t drained
+
+observe t read
+----
+
+command rowsort
+  vacuum items
+----
+{ ctor: constructors.key(1025), freed: "1 pages, 0 out-of-line chunks of the relation", removed: 100 }

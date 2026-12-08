@@ -224,13 +224,6 @@ impl<R: Runtime> Fixture<R> {
             .int()
             .unwrap() as usize
     }
-
-    fn vacuumed(&self) -> i64 {
-        text(&self.db, "vacuum items")[0]
-            .iter()
-            .map(|r| r.fields().unwrap()[2].int().unwrap())
-            .sum()
-    }
 }
 
 /// Unparks the thread that made it on each wake, counting them.
@@ -346,22 +339,6 @@ fn ints(vs: &[Value]) -> BTreeSet<i64> {
 
 fn read_opts() -> TaskOptions {
     TaskOptions::default()
-}
-
-#[test]
-fn a_task_returns_what_the_call_returns() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (rows, done) = drive(rt, &task);
-        assert_eq!(rows.len(), ints(&rows).len(), "each element once");
-        assert_eq!(ints(&called(&f.db, 1)), ints(&rows));
-        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
-        let task = f.submit(2, read_opts());
-        let (rows, _) = drive(rt, &task);
-        assert_eq!(vec![Value::Int(3000)], rows);
-        f.db.close().unwrap();
-    });
 }
 
 /// Returns the elements the registered call `ordinal` returns.
@@ -600,47 +577,6 @@ fn a_supply_wakes_a_waiting_producer_real() {
     a_supply_wakes_a_waiting_producer(&rt);
 }
 
-/// The read's snapshot stays held after its last batch is formed, until the drain is
-/// acknowledged: vacuum removes no version the read could see.
-#[test]
-fn the_snapshot_is_held_until_drained() {
-    sim_once(|rt| {
-        let f = open_with(rt, 100, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(usize::MAX);
-        while !matches!(next(rt, &task, &waker), Observation::End) {}
-        text(&f.db, "delete i in items");
-        assert_eq!(
-            0,
-            f.vacuumed(),
-            "the encoded but unsent result holds its snapshot"
-        );
-        task.drained();
-        assert!(matches!(
-            next(rt, &task, &waker),
-            Observation::Done(Completion::Read { .. })
-        ));
-        assert_eq!(100, f.vacuumed());
-    });
-}
-
-#[test]
-fn a_dropped_task_releases_its_snapshot() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        text(&f.db, "delete i in items");
-        assert_eq!(0, f.vacuumed());
-        drop(task);
-        sleep(rt, Duration::from_millis(5));
-        assert_eq!(3000, f.vacuumed());
-    });
-}
-
 #[test]
 fn a_transferred_batch_stays_charged_until_released() {
     sim_once(|rt| {
@@ -703,52 +639,6 @@ fn a_retried_write_publishes_only_the_committed_attempt_real() {
     a_retried_write_publishes_only_the_committed_attempt(&rt);
 }
 
-#[test]
-fn cancel_before_commit_has_no_effect() {
-    sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
-        let mut txn = f.db.begin(&TxnOptions::default()).unwrap();
-        txn.query_text(UPDATE, &[], &TxnCallOptions::default())
-            .unwrap();
-        let task = f.submit(3, read_opts());
-        sleep(rt, Duration::from_millis(10));
-        task.cancel();
-        let (_, done) = drive(rt, &task);
-        assert_eq!(
-            Completion::Failed(Error::Rejected {
-                reason: RejectReason::Cancelled
-            }),
-            done
-        );
-        txn.commit(None).unwrap();
-        assert_eq!(0, f.items());
-    });
-}
-
-#[test]
-fn cancel_after_commit_keeps_the_commit() {
-    sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
-        let task = f.submit(3, read_opts());
-        while f.items() == 0 {
-            sleep(rt, Duration::from_millis(1));
-        }
-        task.cancel();
-        let (rows, done) = drive(rt, &task);
-        assert!(
-            matches!(
-                done,
-                Completion::Committed {
-                    incomplete: false,
-                    ..
-                }
-            ),
-            "{done:?}"
-        );
-        assert_eq!(1, rows.len());
-    });
-}
-
 /// A cancel racing the commit settles once: cancelled exactly when nothing was written.
 fn cancel_racing_commit_settles_once<R: Runtime>(rt: &R) {
     let f = open_with(rt, 0, 2);
@@ -780,57 +670,6 @@ fn cancel_racing_commit_settles_once_sim() {
 fn cancel_racing_commit_settles_once_real() {
     let (_dir, rt) = real("cancel-commit");
     cancel_racing_commit_settles_once(&rt);
-}
-
-#[test]
-fn idle_before_commit_fails_stream_idle() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        let limit = Duration::from_secs(30);
-        task.expire_idle(limit);
-        let Observation::Done(done) = next(rt, &task, &waker) else {
-            panic!("the task ends")
-        };
-        assert_eq!(
-            Completion::Failed(Error::Retry {
-                reason: RetryReason::StreamIdle { limit }
-            }),
-            done
-        );
-    });
-}
-
-#[test]
-fn idle_after_commit_marks_output_incomplete() {
-    sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
-        let task = f.submit(3, read_opts());
-        while f.items() == 0 {
-            sleep(rt, Duration::from_millis(1));
-        }
-        task.expire_idle(Duration::from_secs(30));
-        let (_, waker) = wakes(rt);
-        let done = loop {
-            if let Observation::Done(c) = next(rt, &task, &waker) {
-                break c;
-            }
-        };
-        assert!(
-            matches!(
-                done,
-                Completion::Committed {
-                    incomplete: true,
-                    ..
-                }
-            ),
-            "{done:?}"
-        );
-        assert_eq!(1, f.items());
-    });
 }
 
 #[test]
@@ -891,54 +730,6 @@ fn a_drained_read_keeps_its_outcome() {
     });
 }
 
-/// A transport that acknowledges the drain before the end of the batches can still cancel.
-#[test]
-fn an_early_drained_then_cancelled_read_settles() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        task.drained();
-        task.cancel();
-        let mut done = None;
-        for _ in 0..200 {
-            match task.observe(&waker) {
-                Observation::Done(c) => {
-                    done = Some(c);
-                    break;
-                }
-                _ => sleep(rt, Duration::from_millis(1)),
-            }
-        }
-        assert_eq!(
-            Some(Completion::Failed(Error::Rejected {
-                reason: RejectReason::Cancelled
-            })),
-            done
-        );
-    });
-}
-
-/// A task dropped after a drain acknowledged before the end of the batches releases its
-/// snapshot.
-#[test]
-fn an_early_drained_then_dropped_read_releases_its_snapshot() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        text(&f.db, "delete i in items");
-        task.drained();
-        drop(task);
-        sleep(rt, Duration::from_millis(5));
-        assert_eq!(3000, f.vacuumed());
-    });
-}
-
 #[test]
 fn closing_the_database_stops_its_tasks() {
     sim_once(|rt| {
@@ -959,63 +750,6 @@ fn closing_the_database_stops_its_tasks() {
             }),
             done
         );
-    });
-}
-
-#[test]
-fn a_role_other_than_the_owner_is_refused() {
-    sim_once(|rt| {
-        let f = open_with(rt, 0, 2);
-        let authority = f.db.role_authority();
-        authority.create_role("web").unwrap();
-        let web = authority.session("web").unwrap();
-        let err = authority.bind(&web, "shop", &Pins::default()).unwrap_err();
-        assert!(
-            matches!(
-                err,
-                Error::Rejected {
-                    reason: RejectReason::Denied { .. }
-                }
-            ),
-            "{err:?}"
-        );
-        let err = web
-            .submit_text("from i in items select i.n", &[], read_opts())
-            .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                Error::Rejected {
-                    reason: RejectReason::Denied { .. }
-                }
-            ),
-            "{err:?}"
-        );
-    });
-}
-
-#[test]
-fn ad_hoc_text_runs_as_a_task() {
-    sim_once(|rt| {
-        let f = open_with(rt, 50, 2);
-        let task = f
-            .owner
-            .submit_text(
-                "from i in items where i.n < 10 select i.n",
-                &[],
-                read_opts(),
-            )
-            .unwrap();
-        let (rows, done) = drive(rt, &task);
-        assert_eq!((0..10).collect::<BTreeSet<i64>>(), ints(&rows));
-        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
-        let task = f
-            .owner
-            .submit_text("insert items { n: 99 }", &[], read_opts())
-            .unwrap();
-        let (_, done) = drive(rt, &task);
-        assert!(matches!(done, Completion::Committed { .. }), "{done:?}");
-        assert_eq!(51, f.items());
     });
 }
 
@@ -1048,19 +782,6 @@ fn a_waiting_write_fails_at_its_statement_limit() {
         );
         txn.rollback().unwrap();
         assert_eq!(0, f.items());
-    });
-}
-
-/// An audited call's audit row is written under the call's own grant: a read runs under a
-/// budget of one grant.
-#[test]
-fn an_audited_task_runs_under_one_grant() {
-    sim_once(|rt| {
-        let f = open_under(rt, 10, 2, Some(64 << 20));
-        let task = f.submit(2, read_opts());
-        let (rows, done) = drive(rt, &task);
-        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
-        assert_eq!(vec![Value::Int(10)], rows);
     });
 }
 
@@ -1305,66 +1026,6 @@ fn a_call_stating_no_priority_runs_first_in_its_class() {
         let (first, _) = drive(rt, &unstated);
         let (second, _) = drive(rt, &lowered);
         assert!(first < second, "{first:?} ran after {second:?}");
-    });
-}
-
-/// Once a committed write's output is abandoned, it forms no more batches.
-#[test]
-fn an_abandoned_output_forms_no_more_batches() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f
-            .owner
-            .submit_text(
-                "insert counters { value: 1 }\nfrom i in items select i.n",
-                &[],
-                read_opts(),
-            )
-            .unwrap();
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        task.expire_idle(Duration::from_secs(30));
-        sleep(rt, Duration::from_millis(20));
-        let Observation::Done(done) = next(rt, &task, &waker) else {
-            panic!("a batch was formed after the output was abandoned")
-        };
-        assert!(
-            matches!(
-                done,
-                Completion::Committed {
-                    incomplete: true,
-                    ..
-                }
-            ),
-            "{done:?}"
-        );
-    });
-}
-
-/// After idle expiry, a read forms no more batches and fails.
-#[test]
-fn an_expired_read_forms_no_more_batches() {
-    sim_once(|rt| {
-        let f = open_with(rt, 3000, 2);
-        let task = f.submit(1, read_opts());
-        let (_, waker) = wakes(rt);
-        task.supply(1);
-        while !matches!(next(rt, &task, &waker), Observation::Batch(_)) {}
-        let limit = Duration::from_secs(30);
-        task.expire_idle(limit);
-        task.supply(usize::MAX);
-        sleep(rt, Duration::from_millis(20));
-        let done = next(rt, &task, &waker);
-        assert!(
-            matches!(
-                done,
-                Observation::Done(Completion::Failed(Error::Retry {
-                    reason: RetryReason::StreamIdle { .. }
-                }))
-            ),
-            "{done:?}"
-        );
     });
 }
 
@@ -1821,49 +1482,4 @@ fn a_verify_task_runs_on_a_damaged_commit_log_sim() {
 fn a_verify_task_runs_on_a_damaged_commit_log_of_a_real_file() {
     let (_dir, rt) = real("verify-task-damaged");
     a_verify_task_runs_on_a_damaged_commit_log(&rt);
-}
-
-#[test]
-fn a_task_reading_a_quarantined_constructor_fails_before_running() {
-    sim_once(|rt| {
-        let log = "module app
-add module app
-add type Item { id: Key items } = A { n: I64 } | B { m: I64 }
-add relation items : Item key id generate sequence
-";
-        let db = Database::open_in(
-            rt.clone(),
-            "marks.adt",
-            &Log::new([log]),
-            &adtb_simkit::open::options(2),
-        )
-        .unwrap();
-        adtb_simkit::api::results(
-            &db,
-            "insert items.A { id: items.key(1), n: 1 }
-             insert items.B { id: items.key(2), m: 2 }",
-        );
-        let t = db.testing();
-        t.plant(Plant::Mark(
-            t.own_mark(t.heap("app::items", "B").unwrap()).unwrap(),
-        ))
-        .unwrap();
-        let session = db.role_authority().session("owner").unwrap();
-        let failed = |text: &str| {
-            let task = session.submit_text(text, &[], read_opts()).unwrap();
-            match drive(rt, &task).1 {
-                Completion::Failed(Error::Fatal {
-                    reason: adtb::FatalReason::Quarantined { what },
-                }) => assert_eq!("app::items.B", what),
-                other => panic!("{text}: {other:?}"),
-            }
-        };
-        failed("from i in items select i");
-        failed("from i in items select key i");
-        let task = session
-            .submit_text("from a in items.A select a", &[], read_opts())
-            .unwrap();
-        let (rows, done) = drive(rt, &task);
-        assert_eq!(1, rows.len(), "{done:?}");
-    });
 }

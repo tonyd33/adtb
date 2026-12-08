@@ -1,0 +1,44 @@
+# A task reading a quarantined constructor fails naming it, and one reading only another
+# constructor of the relation reads it. Each drain is acknowledged at once.
+migrate
+  module app
+  add module app
+  add type Item { id: Key items } = A { n: I64 } | B { m: I64 }
+  add relation items : Item key id generate sequence
+
+run
+  insert items.A { id: items.key(1), n: 1 }
+  insert items.B { id: items.key(2), m: 2 }
+
+mark heap app::items B
+
+submit t
+  from i in items select i
+
+supply t 1000000000
+
+supply t drained
+
+observe t fatal Quarantined { what: "app::items.B" }
+----
+
+submit k
+  from i in items select key i
+
+supply k 1000000000
+
+supply k drained
+
+observe k fatal Quarantined { what: "app::items.B" }
+----
+
+submit a
+  from a in items.A select a.n
+
+supply a 1000000000
+
+supply a drained
+
+observe a read
+----
+1
