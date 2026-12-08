@@ -40,7 +40,7 @@
 "crates/adtb" = 196743
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
-"crates/adtb-conformance" = 46181
+"crates/adtb-conformance" = 47351
 "crates/adtb-exec" = 14740
 "crates/adtb-file" = 93
 "crates/adtb-heap" = 57333
