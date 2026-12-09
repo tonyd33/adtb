@@ -29,7 +29,7 @@ plan
 plan
   explain from u in users select u.name
 ----
-{"format": 1, "root": {"kind": "Set"}}
+{"format": 1, "root": {"kind": "Scan"}}
 
 plan
   explain from u in users select u.name

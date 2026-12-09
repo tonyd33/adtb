@@ -229,6 +229,7 @@ impl<R: Runtime> Ctx<R> {
                 by,
                 aggs,
                 order,
+                ..
             } => self.group(set, *var, by, aggs, order, env)?,
             Sink::Top { keys, var, .. } => {
                 let Some(count) = count else {

@@ -1,0 +1,58 @@
+# Explain of a registered call plans its body with its arguments bound, as a call of it runs, and
+# explain analyze runs it: three users, one of them Paid.
+seed 43
+use auth
+bundle web-1.0 pins 1 edition "2026-10" use tiered
+bundle names-1.0 pins 1 edition "2026-10" use names
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+  insert users { name: "bo", tier: Paid }
+  insert users { name: "cy", tier: Free }
+
+call web-1.0 1
+  Paid
+----
+"bo"
+
+probe plan
+  explain web-1.0::tiered(Paid)
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User
+    Filter
+    Emit
+
+plan
+  explain analyze web-1.0::tiered(Paid)
+----
+{"format": 1, "root": {"actual": {"rows": 1, "loops": 1}, "children": [
+  {"kind": "Scan", "actual": {"rows": 3}},
+  {"kind": "Filter", "actual": {"rows": 1}}]}}
+
+probe plan
+  explain names-1.0::add("dee")
+----
+Transact
+  Let
+    Compute
+    Then
+      Insert users
+        Compute
+      Compute
+
+plan
+  explain analyze names-1.0::add("dee")
+----
+{"format": 1, "change": {"users.User": {"deleted": 0, "inserted": 1}}}
+
+query
+  count(u for u in users)
+----
+3
+
+error Invalid { detail: "bundle `web-9.9` is not registered" }
+  explain web-9.9::names()

@@ -13,7 +13,7 @@ use super::session::Differs;
 type Miss = (String, String, String);
 
 const TOP: [&str; 4] = ["format", "root", "change", "constraints"];
-const NODE: [&str; 4] = ["arms", "pruned", "actual", "children"];
+const NODE: [&str; 6] = ["kind", "estimate", "arms", "pruned", "actual", "children"];
 const ARM: [&str; 3] = ["ctor", "name", "child"];
 const PRUNED: [&str; 3] = ["ctor", "name", "stage"];
 const ACTUAL: [&str; 4] = ["rows", "loops", "time_us", "storage"];
@@ -36,6 +36,10 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
         .map_err(|e| at(format!("the plan document does not read: {e}")))?;
     unshaped(&got, "", &["format", "release", "root"])
         .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
+    if let Some(root) = got.get("root").filter(|r| r.get("actual").is_some()) {
+        unmeasured(root, ".root")
+            .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
+    }
     top(&want, &got).map_err(|(path, e, a)| {
         at(format!("the plan differs at `{path}`")).plan(e, a, fixed(want, &got).as_ref())
     })
@@ -209,6 +213,37 @@ fn unshaped(v: &Json, at: &str, names: &[&str]) -> Result<(), Miss> {
     each("actual", &ACTUAL)
 }
 
+/// Check that `node`, at `at` in the document of an explain that ran its statement, and every
+/// node below it through children and arms, has a member `actual`.
+fn unmeasured(node: &Json, at: &str) -> Result<(), Miss> {
+    if node.get("actual").is_none() {
+        return Err((
+            format!("{at}.actual"),
+            "a member `actual`".into(),
+            node.to_string(),
+        ));
+    }
+    let children = node
+        .get("children")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten();
+    for (i, c) in children.enumerate() {
+        unmeasured(c, &format!("{at}.children[{i}]"))?;
+    }
+    let arms = node
+        .get("arms")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten();
+    for (i, a) in arms.enumerate() {
+        if let Some(c) = a.get("child") {
+            unmeasured(c, &format!("{at}.arms[{i}].child"))?;
+        }
+    }
+    Ok(())
+}
+
 /// Check each member of `want` that `known` names against the same member of `got` with
 /// `each`, a `null` one matching a member `got` omits; any other member differs.
 fn members(
@@ -242,8 +277,8 @@ fn top(want: &Json, got: &Json) -> Result<(), Miss> {
     })
 }
 
-/// Match node `want` against `got`: its arms and pruned constructors as sets by `name`, the
-/// rows and loops of its actual, and each of its children against a node below `got`, the
+/// Match node `want` against `got`: its `kind` and `estimate` as equal, its arms and pruned
+/// constructors as sets by `name`, the rows and loops of its actual, and each of its children against a node below `got`, the
 /// first in preorder after the one the child before matched. A child no node matches differs
 /// where the candidate that matched furthest differs.
 fn node(at: &str, want: &Json, got: &Json) -> Result<(), Miss> {
@@ -266,6 +301,7 @@ fn node(at: &str, want: &Json, got: &Json) -> Result<(), Miss> {
             })
         }
         "actual" => members(at, w, g, &ACTUAL[..2], |at, _, w, g| equal(at, w, g)),
+        "kind" | "estimate" => equal(at, w, g),
         _ => {
             let below = descendants(got);
             let rank = |m: &Miss| (m.0.len(), m.2 != shown(None));

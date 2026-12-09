@@ -174,6 +174,18 @@ impl<R: Runtime> Database<R> {
         if id == engine_rel::VACUUMS.id() {
             return self.vacuum_rows();
         }
+        if id == engine_rel::CTOR_STATS.id() {
+            return self.ctor_stats();
+        }
+        if id == engine_rel::FIELD_STATS.id() {
+            return self.field_stats();
+        }
+        if id == engine_rel::FIELD_VALUES.id() {
+            return self.field_values();
+        }
+        if id == engine_rel::QUERY_STATS.id() {
+            return self.query_stats();
+        }
         if id != engine_rel::COMMIT_TIMES.id() && id != engine_rel::SAFE_SNAPSHOTS.id() {
             return Ok(self
                 .volatile

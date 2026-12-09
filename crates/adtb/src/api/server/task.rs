@@ -333,17 +333,24 @@ impl<R: Runtime> Task<R> {
                 Out::Batch(b) => Observation::Batch(b),
             };
         }
-        match &s.settled {
+        let cut_short = matches!(
+            s.settled,
             Some(
-                c @ (Completion::Failed(_)
-                | Completion::Committed {
-                    incomplete: true, ..
-                }),
-            ) if !s.granted => return Observation::Done(c.clone()),
+                Completion::Failed(_)
+                    | Completion::Committed {
+                        incomplete: true,
+                        ..
+                    }
+            )
+        );
+        match &s.settled {
+            Some(c) if cut_short && !s.granted => return Observation::Done(c.clone()),
             Some(c) if s.drained && !s.granted => return Observation::Done(c.clone()),
             _ => {}
         }
-        if s.produced && !s.drained {
+        // A task cut short settles once its call lets go of its grant, never through the end of
+        // its batches.
+        if s.produced && !s.drained && !cut_short {
             return Observation::End;
         }
         s.observer = Some(Waker::from(Arc::new(Unmarked(Some(waker.clone())))));

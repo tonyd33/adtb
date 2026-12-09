@@ -13,8 +13,9 @@ use adtb_lang::types::{RelId, Ty, TypeId};
 
 use crate::exec::types::ctors;
 use crate::exec::{self, Footprint, Held, Val, from_stored_row, to_key};
+use crate::plan::explain::Node;
 use crate::plan::{IndexId, repr};
-use crate::runtime::Runtime;
+use crate::runtime::{Instant, Runtime};
 
 use super::apply::UndoLog;
 use super::change::ChangeSet;
@@ -108,6 +109,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     load: Cell<Option<i64>>,
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
+    /// What each write and block term did over its runs, when the statement is metered.
+    meters: Option<exec::Meters<Tm>>,
 }
 
 impl<'a, R: Runtime> Stmt<'a, R> {
@@ -161,7 +164,41 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             rows_in,
             load: Cell::default(),
             plans: RefCell::default(),
+            meters: None,
         })
+    }
+
+    /// Returns the statement tallying what each of its operators does as it runs.
+    pub(super) fn metering(self) -> Self {
+        Stmt {
+            meters: Some(exec::Meters::default()),
+            ..self
+        }
+    }
+
+    pub(super) fn metered(&self) -> bool {
+        self.meters.is_some()
+    }
+
+    /// Add to the tally of write term `t` a run that started at `since` and added `rows` effects.
+    fn meter(&self, t: Tm, since: Instant, rows: usize) {
+        if let Some(m) = &self.meters {
+            m.add(
+                &self.db.rt,
+                t,
+                rows,
+                self.db.rt.now().saturating_since(since),
+            );
+        }
+    }
+
+    /// Returns `n`, the operators of write term `t`, with what `t` did when the statement is
+    /// metered.
+    pub(super) fn ran(&self, mut n: Node, t: Tm) -> Node {
+        if let Some(m) = &self.meters {
+            n.actual = Some(m.read(&self.db.rt).get(&t).actual());
+        }
+        n
     }
 
     /// Returns the grant the statement's reads and executions take their memory from.
@@ -201,6 +238,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             store: db.store(tx),
             load: Cell::default(),
             plans: RefCell::default(),
+            meters: None,
         }
     }
 
@@ -236,7 +274,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let mut effects: Effects = self.rows_in.held();
         let t = self.root;
         let result = match self.terms.kind(t) {
-            Kind::Transact(b, _) => self.block(*b, &env, &mut effects)?,
+            Kind::Transact(b, _) => {
+                let since = self.db.rt.now();
+                let v = self.block(*b, &env, &mut effects)?;
+                self.meter(t, since, effects.len());
+                v
+            }
             _ if *self.terms.ty(t) == Ty::Change => {
                 self.write(t, &env, &mut effects)?;
                 self.grant.hold(Val::record(Vec::new()))?
@@ -372,9 +415,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     Arena::Statement => self.kind,
                     Arena::Program(kind) => kind,
                 };
-                let x =
+                let mut x =
                     self.db
                         .program(self.schema, self.arena(a), (t, kind), self.caller.clone())?;
+                if self.metered() {
+                    x = x.metered();
+                }
                 let x = Arc::new(x);
                 self.plans.borrow_mut().insert(key, x.clone());
                 x
@@ -388,10 +434,18 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         v.try_map(|v| self.fill(a, v))
     }
 
-    /// Returns the plan of term `t` of the statement.
-    pub(super) fn plan_of(&self, t: Tm) -> Result<crate::plan::Plan, Error> {
-        self.db
-            .plan(self.schema, self.arena(Arena::Statement), (t, self.kind))
+    /// Returns the program the statement ran term `t` of its own arena with, else the one it
+    /// would run it with.
+    pub(super) fn program_of(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
+        let ran = (self.plans.borrow().iter())
+            .find(|((a, at, _), _)| *a == Arena::Statement && *at == t)
+            .map(|(_, p)| p.clone());
+        if let Some(p) = ran {
+            return Ok(p);
+        }
+        let terms = self.arena(Arena::Statement);
+        let x = (self.db).program(self.schema, terms, (t, self.kind), self.caller.clone())?;
+        Ok(Arc::new(if self.metered() { x.metered() } else { x }))
     }
 
     pub(super) fn schema(&self) -> &'a Committed {
@@ -482,7 +536,9 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     *k
                 }
                 Kind::LetBang(x, w, k) => {
+                    let (since, before) = (self.db.rt.now(), out.len());
                     let v = self.bind_write(*w, &env, out)?;
+                    self.meter(*w, since, out.len() - before);
                     env = bind(&env, *x, (*v).clone());
                     bound.push(v);
                     *k
@@ -500,6 +556,13 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     /// Evaluate write `t`, adding its effects to `out`.
     pub(super) fn write(&self, t: Tm, env: &Env, out: &mut Effects) -> Result<(), Error> {
+        let (since, before) = (self.db.rt.now(), out.len());
+        self.write_of(t, env, out)?;
+        self.meter(t, since, out.len() - before);
+        Ok(())
+    }
+
+    fn write_of(&self, t: Tm, env: &Env, out: &mut Effects) -> Result<(), Error> {
         match self.terms.kind(t).clone() {
             Kind::Skip => Ok(()),
             Kind::Insert(r, rows) => {

@@ -201,7 +201,10 @@ impl<R: Runtime> Stmt<'_, R> {
     /// Record the statement's write of the version `old` names against the SIREAD locks on it.
     fn superseded(&self, old: Superseded) -> Result<(), Error> {
         self.db.session.steps.at(Step::WriteChanged(old.change()));
-        old.check(&mut self.db.session.ser.lock(&self.db.rt), self.tx.sid)?;
+        old.check(
+            &mut self.db.session.ser.lock(&self.db.rt),
+            self.tx.serial()?,
+        )?;
         self.db.session.steps.at(Step::WriteChecked);
         Ok(())
     }
@@ -212,7 +215,7 @@ impl<R: Runtime> Stmt<'_, R> {
             .session
             .ser
             .lock(&self.db.rt)
-            .insert_heap(self.tx.sid, id)?;
+            .insert_heap(self.tx.serial()?, id)?;
         Ok(())
     }
 
@@ -489,7 +492,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 },
             )?;
             self.db.session.ser.lock(&self.db.rt).insert_entry(
-                self.tx.sid,
+                self.tx.serial()?,
                 stored.index.tree().root(),
                 (&encoded, ctor_id),
                 own,

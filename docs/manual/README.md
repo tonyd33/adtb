@@ -69,9 +69,16 @@ specification describes:
   "`register bundle` does not run in this engine yet" and opens a file
   with no bundles. A program registers bundles when it opens the
   database ([the Rust API](reference/rust-api.md)).
-- Explaining a registered call: the engine refuses `explain B::q(args)`
-  with "`explain` does not run in this engine yet", and for a bundle
-  pinned at an earlier version with "bundle `B` is not registered".
+- Explaining a call of a bundle pinned at an earlier version than the
+  database's: the engine refuses `explain B::q(args)` with "`explain`
+  does not run in this engine yet".
+- Pinning stored plans: the engine refuses `pin plan` and `unpin plan`
+  with "does not run in this engine yet".
+- Running stored plans: a call plans its query again instead of running
+  its row of `catalog::plans`. A query whose plan would run user-defined
+  code the planner cannot run yet stores no row, and its calls and
+  `explain` of it are refused with "a plan cannot run user-defined code
+  yet".
 - Translating a pinned bundle across a split, merge, nest, unnest,
   move field, alter field or rekey that its queries reach, across a
   change to a parameter's type, and for queries that read the past or

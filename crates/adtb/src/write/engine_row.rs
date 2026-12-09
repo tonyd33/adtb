@@ -48,6 +48,27 @@ impl<const N: usize> EngineRow<N> {
         })
     }
 
+    /// Returns the value `row` holds in field `fields[i]` of [`EngineRow::new`], `None` when it
+    /// is no row of the constructor.
+    pub(crate) fn get<'v>(&self, row: &'v Val, i: usize) -> Option<&'v Val> {
+        match row {
+            Val::Ctor(c, fs) if *c == self.ctor => fs.get(*self.places.get(i)?),
+            _ => None,
+        }
+    }
+
+    /// Returns `row` with `v` in field `fields[i]` of [`EngineRow::new`].
+    pub(crate) fn with(&self, row: &Val, i: usize, v: Val) -> Val {
+        let Val::Ctor(c, fs) = row else {
+            return row.clone();
+        };
+        let mut fs = fs.to_vec();
+        if let Some(at) = self.places.get(i).and_then(|p| fs.get_mut(*p)) {
+            *at = v;
+        }
+        Val::ctor(*c, fs)
+    }
+
     /// Returns the row holding `values[i]` in field `fields[i]` of [`EngineRow::new`].
     pub(crate) fn row(&self, values: [Val; N]) -> Val {
         let mut placed: Vec<(usize, Val)> = self.places.into_iter().zip(values).collect();

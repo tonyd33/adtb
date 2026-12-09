@@ -17,7 +17,7 @@ use adtb_lang::types::{Base, CtorSet, DenialIdx, Fields, KeyCtors, RelId, RelRef
 use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::{Rot, engine_relation};
 use crate::exec::{self, Val, saturated};
-use crate::plan::explain::{Actual, Node, json_text, object};
+use crate::plan::explain::{Node, json_text, object};
 use crate::runtime::Runtime;
 use crate::write::{
     self, Bounds, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
@@ -27,12 +27,12 @@ use super::settings::{Effect, Settings};
 use super::text::{DynRows, Issuer, Prepared, rows};
 use super::{Capability, Engine, Entered, Error, unsupported};
 
-/// The rows [`Engine::swap_row`] replaces.
+/// The rows [`Engine::swap_rows`] replaces.
 pub(super) enum Old {
     /// Every row of the constructor.
     Ctor(u32),
-    /// The one row.
-    Row(Val),
+    /// These rows.
+    Rows(BTreeSet<Val>),
 }
 
 /// What `explain analyze` adds to its result: a member of the document, also a line of the text.
@@ -46,7 +46,7 @@ struct Added {
 pub(super) fn runs(c: &Command) -> Result<(), Error> {
     match c {
         Command::Explain {
-            target: Explained::Statement(_),
+            target: Explained::Statement(_) | Explained::Registered { .. },
             ..
         }
         | Command::Vacuum(_)
@@ -65,6 +65,19 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         } => Ok(()),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
+}
+
+/// Returns the one row of an explain's result, of `document` and `text`.
+fn explained(schema: &Schema, document: &str, text: &str) -> DynRows {
+    let ty = Ty::Record(Fields::new([
+        ("document".into(), Ty::Base(Base::Text)),
+        ("text".into(), Ty::Base(Base::Text)),
+    ]));
+    rows(
+        schema,
+        ty,
+        vec![Val::record(vec![Val::text(document), Val::text(text)])],
+    )
 }
 
 /// What a role but the schema owner must hold to issue a parsed command.
@@ -402,6 +415,27 @@ impl<R: Runtime> Engine<R> {
             .ok_or_else(|| write::Broken::NoValueOutcome.into())
     }
 
+    /// Returns the call of `query` of bundle `bundle` with the values of `args`, as a call of it
+    /// runs.
+    fn call_of(
+        &self,
+        tx: &Txn,
+        p: &Prepared,
+        (bundle, query, args): (&BundleName, &str, &[Tm]),
+        local: &mut Local,
+        bounds: Bounds,
+    ) -> Result<Prepared, write::Error> {
+        let values = (args.iter())
+            .map(|a| self.value_of(tx, p, *a, local, bounds.clone()))
+            .collect::<Result<Vec<Val>, _>>()?;
+        let name = format!("{}-{}", bundle.family, bundle.version);
+        let served = self.registered.lock(&self.rt);
+        let checked = served.iter().find(|c| c.name() == name);
+        checked
+            .and_then(|c| c.call_of(query, &values, p.caller().clone()))
+            .ok_or_else(|| write::Broken::Unserved(format!("{name}::{query}")).into())
+    }
+
     /// Stop the call of key `key`. A role without `cancel` stops only calls of its own session, and
     /// its refusal does not say whether the call exists. Returns the row of the call stopped.
     fn cancel_call(
@@ -497,35 +531,18 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Run the statement of `text` and undo it. Returns `node` with what the run did, and
+    /// Run the statement of `text` and undo it. Returns its operators with what each did, and
     /// the change set and constraint outcome, each a name, a line of text and a JSON value.
     fn analyzed(
         &self,
         tx: &Txn,
         text: Text<'_>,
-        mut node: Node,
         local: &mut Local,
         bounds: Bounds,
     ) -> Result<(Node, Vec<Added>), write::Error> {
-        let start = self.rt.now();
-        let mut outcomes = self
-            .db
-            .trial(tx, text, local, bounds)
+        let (o, node): (Outcome, Node) = (self.db)
+            .analyze(tx, text, local, bounds)
             .map_err(|f| f.error)?;
-        let took = self.rt.now().saturating_since(start);
-        let o: Outcome = outcomes.pop().ok_or(write::Broken::NoTrialOutcome)?;
-        let rows = match &o.result {
-            _ if *text.terms.ty(text.items[0]) == Ty::Change => 0,
-            Val::Set(s) => s.len(),
-            Val::List(l) => l.len(),
-            _ => 1,
-        };
-        node.actual = Some(Actual {
-            rows: rows as u64,
-            loops: 1,
-            time_us: u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
-            storage: String::new(),
-        });
         let mut sizes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         let name = |r: RelId, c: u32| {
             let rel = text.schema.relation(r);
@@ -645,6 +662,9 @@ impl<R: Runtime> Engine<R> {
             ("removed".into(), Ty::Base(Base::I64)),
         ]));
         let done = self.db.vacuum(rel, waiting)?;
+        if done.gathered() {
+            self.replan()?;
+        }
         let chunks = done.report.chunks;
         let out = (done.ctors.into_iter())
             .map(|(id, heap)| {
@@ -734,7 +754,7 @@ impl<R: Runtime> Engine<R> {
         ) {
             writer.latch_expired()?;
         }
-        self.swap_row(schema, settings, Old::Ctor(setting), row.clone())?;
+        self.swap_rows(schema, settings, Old::Ctor(setting), [row.clone()].into())?;
         let window = {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
@@ -750,13 +770,29 @@ impl<R: Runtime> Engine<R> {
         Ok(rows(schema, elem, vec![row]))
     }
 
-    /// Replace the rows `old` names of `rel` by `row`, in a transaction of its own.
-    pub(super) fn swap_row(
+    /// Replace the rows `old` names of `rel` by `rows`, in a transaction of its own.
+    pub(super) fn swap_rows(
         &self,
         schema: &Committed,
         rel: RelId,
         old: Old,
-        row: Val,
+        rows: BTreeSet<Val>,
+    ) -> Result<(), write::Error> {
+        let tx = self.db.begin()?;
+        match self.swap_rows_in(&tx, schema, rel, old, rows) {
+            Ok(()) => self.db.commit(tx).map(drop),
+            Err(e) => Err(self.db.abandoned(tx, e)),
+        }
+    }
+
+    /// Replace the rows `old` names of `rel` by `rows` in `tx`.
+    pub(super) fn swap_rows_in(
+        &self,
+        tx: &Txn,
+        schema: &Committed,
+        rel: RelId,
+        old: Old,
+        rows: BTreeSet<Val>,
     ) -> Result<(), write::Error> {
         let set = Ty::Set(Box::new(Ty::Data {
             def: schema.relation(rel).elem_def,
@@ -765,12 +801,12 @@ impl<R: Runtime> Engine<R> {
         }));
         let mut terms = Terms::default();
         let x = terms.var("row·", set.clone());
-        let mut params = vec![(x, Val::set([row].into()))];
+        let mut params = vec![(x, Val::set(rows))];
         let gone = match old {
             Old::Ctor(c) => Build::new(schema, &mut terms).rel(rel, Some(CtorSet::from([c]))),
-            Old::Row(v) => {
+            Old::Rows(vs) => {
                 let y = terms.var("old·", set);
-                params.push((y, Val::set([v].into())));
+                params.push((y, Val::set(vs)));
                 Build::new(schema, &mut terms).var(y)
             }
         };
@@ -779,7 +815,6 @@ impl<R: Runtime> Engine<R> {
         let new = b.var(x);
         let ins = b.insert(rel, new);
         let both = b.par(vec![del, ins]);
-        let tx = self.db.begin()?;
         let text = Text {
             schema,
             terms: &Arc::new(terms),
@@ -790,15 +825,12 @@ impl<R: Runtime> Engine<R> {
         };
         let ran = self.db.statements(
             write::Leave::system(),
-            &tx,
+            tx,
             text,
             &mut Local::default(),
             Bounds::default(),
         );
-        match ran {
-            Ok(_) => self.db.commit(tx).map(drop),
-            Err(f) => Err(self.db.abandoned(tx, f.error)),
-        }
+        ran.map(drop).map_err(|f| f.error)
     }
 }
 
@@ -815,32 +847,54 @@ impl<R: Runtime> Entered<'_, R> {
     ) -> Result<DynRows, write::Error> {
         let schema = p.schema();
         match c {
-            Command::Explain {
-                analyze,
-                target: Explained::Statement(t),
-            } => {
-                let one = self.text_of(p, std::slice::from_ref(t));
-                let node = self.db.explain(tx, one, *t)?;
-                let (mut node, extra) = if *analyze {
-                    self.analyzed(tx, one, node, local, bounds)?
-                } else {
-                    (node, Vec::new())
+            Command::Explain { analyze, target } => {
+                let explain = |one: Text<'_>, t: Tm, local: &mut Local| {
+                    if *analyze {
+                        self.analyzed(tx, one, local, bounds.clone())
+                    } else {
+                        Ok((self.db.explain(tx, one, t)?, Vec::new()))
+                    }
+                };
+                let (mut node, extra) = match target {
+                    Explained::Statement(t) => {
+                        explain(self.text_of(p, std::slice::from_ref(t)), *t, local)?
+                    }
+                    Explained::Registered {
+                        bundle,
+                        query,
+                        args,
+                        ..
+                    } => {
+                        let name = format!("{}-{}", bundle.family, bundle.version);
+                        let shows_all = (p.issuer.as_ref().and_then(|i| i.holds.as_ref()))
+                            .is_none_or(|h| h.monitor && h.schema);
+                        if !*analyze
+                            && shows_all
+                            && let Some(s) = self.stored_plan(tx, &name, query)?
+                        {
+                            let (document, text) = s.shown();
+                            return Ok(explained(schema, document, text));
+                        }
+                        let call =
+                            self.call_of(tx, p, (bundle, query, args), local, bounds.clone())?;
+                        let roots = call.roots();
+                        let t = *roots.first().ok_or(write::Broken::Undispatched(word(c)))?;
+                        explain(self.text_of(&call, &roots), t, local)?
+                    }
+                    Explained::Pinned { .. } => {
+                        return Err(write::Broken::Undispatched(word(c)).into());
+                    }
                 };
                 if let Some(holds) = p.issuer.as_ref().and_then(|i| i.holds.as_ref()) {
                     node.hide(holds.monitor, holds.schema);
                 }
-                let ty = Ty::Record(Fields::new([
-                    ("document".into(), Ty::Base(Base::Text)),
-                    ("text".into(), Ty::Base(Base::Text)),
-                ]));
                 let mut shown = node.text();
                 for a in &extra {
                     shown.push_str(&format!("{} {}\n", a.name, a.line));
                 }
                 let members: Vec<(&str, String)> =
                     extra.iter().map(|a| (a.name, a.json.clone())).collect();
-                let row = Val::record(vec![Val::text(&node.document(&members)), Val::text(&shown)]);
-                Ok(rows(schema, ty, vec![row]))
+                Ok(explained(schema, &node.document(&members), &shown))
             }
             Command::Vacuum(rel) => self.vacuumed(schema, *rel, HoldWait::of(&bounds, at)),
             Command::Verify(rel) => {

@@ -13,6 +13,8 @@ use crate::schema::{Committed, FN_QUERY_RESULT, Temp, TempRow};
 #[derive(Clone, Debug, Default)]
 pub struct Bundles {
     queries: BTreeMap<(String, String), Queries>,
+    /// The registered queries that write, each by its bundle's family and version and its name.
+    writing: BTreeSet<(String, String, String)>,
 }
 
 /// The registered queries of one bundle, by name, with their parameters.
@@ -30,6 +32,7 @@ enum Params {
 /// The bundles of a checker that knows none.
 pub(super) static NO_BUNDLES: Bundles = Bundles {
     queries: BTreeMap::new(),
+    writing: BTreeSet::new(),
 };
 
 impl Bundles {
@@ -39,6 +42,11 @@ impl Bundles {
             .entry((family.to_string(), version.to_string()))
             .or_default()
             .insert(name.to_string(), Params::Typed(params));
+    }
+
+    /// Record that query `name` of bundle `family-version` writes.
+    pub fn writes(&mut self, family: &str, version: &str, name: &str) {
+        (self.writing).insert((family.to_string(), version.to_string(), name.to_string()));
     }
 
     /// Record that bundle `family-version`, pinned at an earlier version, registers query `name`
@@ -138,6 +146,7 @@ pub enum Explained {
         bundle: BundleName,
         query: String,
         args: Vec<Tm>,
+        writes: bool,
     },
     /// A call of a registered query of a bundle pinned at an earlier version, its arguments
     /// counted and not typed.
@@ -596,10 +605,16 @@ impl Checker<'_> {
             .zip(params)
             .map(|(e, ty)| self.check(e, ty).map(|o| o.tm))
             .collect::<R<Vec<Tm>>>()?;
+        let writes = (self.bundles.writing).contains(&(
+            bundle.family.clone(),
+            bundle.version.clone(),
+            query.text.clone(),
+        ));
         Ok(Explained::Registered {
             bundle: bundle.clone(),
             query: query.text.clone(),
             args,
+            writes,
         })
     }
 

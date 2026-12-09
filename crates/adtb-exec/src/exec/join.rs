@@ -85,29 +85,35 @@ impl<R: Runtime> Ctx<R> {
             return Ok(t.clone());
         }
         let build: &Build = &run.query.builds[i];
+        let since = self.since();
         let mut out = Distinct::new(&self.grant);
         for p in &build.pipelines {
             self.pipeline(run, p, &run.env, None, &mut out)?;
         }
-        let t = Arc::new(self.hash(build, &run.env, out)?);
+        let (t, rows) = self.hash(build, &run.env, out)?;
+        self.meter(build, since, rows);
+        let t = Arc::new(t);
         *slot = Some(t.clone());
         Ok(t)
     }
 
     /// Returns the table of `elems` keyed by `build`'s key, in memory while it holds at most
     /// a quarter of the grant and partitioned in the spill file past that.
-    fn hash(&self, build: &Build, env: &Frame, elems: Distinct) -> Result<Table, Error> {
+    /// Returns the table and the number of elements it holds.
+    fn hash(&self, build: &Build, env: &Frame, elems: Distinct) -> Result<(Table, usize), Error> {
         let parts = if build.key.is_empty() { 1 } else { PARTS };
         let cap = self.grant.limit() / 4;
         let mut rows: HashMap<Vec<Val>, Vec<Val>> = HashMap::new();
         let mut arena = self.grant.arena();
         let mut spilled: Option<Vec<Writer>> = None;
         let mut m = elems.merge(&self.spill)?;
+        let mut held = 0;
         loop {
             let chunk = m.chunk(self.options.morsel_rows)?;
             if chunk.is_empty() {
                 break;
             }
+            held += chunk.len();
             let mut f = env.widen(chunk.len());
             f.bind_all(build.var, chunk.clone());
             let mut sel = f.all();
@@ -135,17 +141,18 @@ impl<R: Runtime> Ctx<R> {
                 ws[part(&k, parts)].put(&self.spill, &[&k, &e])?;
             }
         }
-        match spilled {
-            None => Ok(Table::Mem {
+        let table = match spilled {
+            None => Table::Mem {
                 rows,
                 _arena: arena,
-            }),
-            Some(ws) => Ok(Table::Parts(
+            },
+            Some(ws) => Table::Parts(
                 ws.into_iter()
                     .map(|w| w.finish(&self.spill))
                     .collect::<Result<_, _>>()?,
-            )),
-        }
+            ),
+        };
+        Ok((table, held))
     }
 
     /// Pass each row of `sel`, once per element of `table` its key matches, on from the probe
@@ -201,6 +208,7 @@ impl<R: Runtime> Ctx<R> {
         out: &mut Distinct,
     ) -> Result<(), Error> {
         let Probed { f, sel, keys, var } = *input;
+        let (since, mut n) = (self.since(), 0);
         let mut found = Expand::new(f, var, self.options.morsel_rows);
         for &r in sel {
             let k = &keys[&r];
@@ -210,6 +218,7 @@ impl<R: Runtime> Ctx<R> {
                 Box::new(rows.get(k).into_iter().flatten())
             };
             for e in hits {
+                n += 1;
                 if let Some((g, s)) = found.push(r, e.clone()) {
                     self.chain(run, c, next, g, s, out)?;
                 }
@@ -218,6 +227,7 @@ impl<R: Runtime> Ctx<R> {
         if let Some((g, s)) = found.rest() {
             self.chain(run, c, next, g, s, out)?;
         }
+        self.meter(&c.steps[next - 1], since, n);
         Ok(())
     }
 

@@ -1,0 +1,23 @@
+# A registered query whose plan would run user-defined code the engine cannot plan yet stores no
+# row of catalog::plans, and its call and explain of it are refused with the planner's reason.
+seed 64
+use states
+log
+  module auth
+  define fn probe () -> I64 = count(a.id for a in accounts where a == a)
+  define aggregate tally (x: I64) -> I64 = state { n: I64 } init { n: 0 } step (s, x) -> { n: s.n + x + probe() } merge (a, b) -> { n: a.n + b.n } finish s -> s.n
+bundle web-1.0 pins 2 edition "2026-10"
+  import auth
+  query q () -> Option I64 = tally(1 for p in profiles)
+  query n () -> I64 = count(p for p in profiles)
+reopen
+
+query
+  from p in catalog::plans select { query: p.query.name, current: p.state == Current }
+----
+{ current: True, query: "n" }
+
+call web-1.0 1 error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
+
+error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
+  explain web-1.0::q()

@@ -709,7 +709,10 @@ pub mod engine_rel {
             MIGRATION_CLAUSES "migration_clauses"
         }
         "sys" {
+            CTOR_STATS "ctor_stats",
+            FIELD_STATS "field_stats",
             FIELD_VALUES "field_values",
+            QUERY_STATS "query_stats",
             SESSIONS "sessions",
             CALLS "calls",
             CONFLICTS "conflicts",
@@ -740,7 +743,13 @@ pub mod engine_field {
 
     engine_fields! {
         "prelude" "Position" { POSITION_EPOCH "epoch" 15, POSITION_LSN "lsn" 16 }
-        "sys" "FieldValue" { FIELD_VALUES_VALUE "value" 271 }
+        "sys" "FieldValue" {
+            FIELD_VALUES_RELATION "relation" 268,
+            FIELD_VALUES_CTOR "ctor" 269,
+            FIELD_VALUES_FIELD "field" 270,
+            FIELD_VALUES_VALUE "value" 271,
+            FIELD_VALUES_FREQUENCY "frequency" 272,
+        }
         "sys" "Conflict" { CONFLICTS_KEYS "keys" 345 }
         "sys" "Finding" { VERIFY_FINDINGS_WITNESS "witness" 386 }
         "sys" "CommitTime" { COMMIT_TIME_POSITION "position" 417, COMMIT_TIME_AT "at" 418 }
@@ -768,7 +777,46 @@ pub mod engine_field {
             PROCESS_OPTION_VALUE "value" 369,
             PROCESS_OPTION_DERIVED "derived" 370,
         }
-        "catalog" "Plan" { PLANS_TEXT "text" 201, PLANS_DOCUMENT "document" 202 }
+        "sys" "CtorStats" {
+            CTOR_STATS_RELATION "relation" 254,
+            CTOR_STATS_CTOR "ctor" 255,
+            CTOR_STATS_LIVE_ROWS "live_rows" 256,
+            CTOR_STATS_DEAD_VERSIONS "dead_versions" 257,
+            CTOR_STATS_STORAGE "storage" 258,
+            CTOR_STATS_LAST_VACUUM "last_vacuum" 259,
+            CTOR_STATS_SERIALIZATION_FAILURES "serialization_failures" 260,
+            CTOR_STATS_QUARANTINED "quarantined" 261,
+        }
+        "sys" "QueryStats" {
+            QUERY_STATS_QUERY "query" 273,
+            QUERY_STATS_FINGERPRINT "fingerprint" 274,
+            QUERY_STATS_PLAN "plan" 275,
+            QUERY_STATS_CALLS "calls" 276,
+            QUERY_STATS_ROWS "rows" 277,
+            QUERY_STATS_TOTAL "total" 278,
+            QUERY_STATS_MEAN "mean" 279,
+            QUERY_STATS_STORAGE "storage" 280,
+            QUERY_STATS_SERIALIZATION_FAILURES "serialization_failures" 281,
+            QUERY_STATS_RETRIES "retries" 282,
+        }
+        "sys" "FieldStats" {
+            FIELD_STATS_RELATION "relation" 262,
+            FIELD_STATS_CTOR "ctor" 263,
+            FIELD_STATS_FIELD "field" 264,
+            FIELD_STATS_DISTINCT "distinct" 265,
+            FIELD_STATS_SAMPLED "sampled" 266,
+            FIELD_STATS_UPDATED "updated" 267,
+        }
+        "catalog" "Plan" {
+            PLANS_ID "id" 195,
+            PLANS_QUERY "query" 196,
+            PLANS_RELEASE "release" 197,
+            PLANS_CREATED "created" 198,
+            PLANS_STATE "state" 199,
+            PLANS_MEMORY_GRANT "memory_grant" 200,
+            PLANS_TEXT "text" 201,
+            PLANS_DOCUMENT "document" 202,
+        }
         "catalog" "AuditEvent" { AUDIT_CHANGES "changes" 249 }
     }
 }
@@ -813,6 +861,12 @@ pub mod engine_ctor {
         "sys" "JobKind" { JOB_REINDEX "Reindex", JOB_VERIFY "Verify" }
         "sys" "Job" { JOB "Job" }
         "sys" "Vacuum" { VACUUM "Vacuum" }
+        "sys" "CtorStats" { CTOR_STATS "CtorStats" }
+        "sys" "FieldStats" { FIELD_STATS "FieldStats" }
+        "sys" "FieldValue" { FIELD_VALUE "FieldValue" }
+        "sys" "QueryStats" { QUERY_STATS "QueryStats" }
+        "catalog" "Plan" { PLAN "Plan" }
+        "catalog" "PlanState" { PLAN_CURRENT "Current", PLAN_SUPERSEDED "Superseded" }
         "sys" "CommitTime" { COMMIT_TIME "CommitTime" }
         "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_MARK "SafeSnapshotMark" }
         "sys" "ProcessOption" { PROCESS_OPTION "ProcessOption" }

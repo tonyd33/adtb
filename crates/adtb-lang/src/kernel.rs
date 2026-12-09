@@ -1,6 +1,7 @@
 //! Define the typed kernel: terms, primitives, aggregates and their store.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -54,8 +55,8 @@ impl PartialEq for Site {
 
 impl Eq for Site {}
 
-impl std::hash::Hash for Site {
-    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+impl Hash for Site {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// A schema version a text states: its number and its hash, `None` where an example elides it.
@@ -117,6 +118,13 @@ pub enum Const {
     Text(String),
     /// Microseconds.
     Duration(i64),
+}
+
+/// Hash a constant by its variant alone, so a term's hash is that of its shape.
+impl Hash for Const {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -220,7 +228,7 @@ pub enum Transition {
     Prior,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Kind {
     Var(Var),
     Const(Const),
@@ -688,6 +696,27 @@ impl Terms {
     /// Returns the direct subterms of `t`, in evaluation order.
     pub fn children(&self, t: Tm) -> Vec<Tm> {
         self.kind(t).children()
+    }
+
+    /// Returns the fingerprint of the term `root`: equal for two terms that differ only in the
+    /// values of their constants and the numbering of their terms and variables.
+    pub fn fingerprint(&self, root: Tm) -> [u8; 8] {
+        let mut h = std::hash::DefaultHasher::new();
+        let mut vars: HashMap<Var, u32> = HashMap::new();
+        let mut stack = vec![root];
+        while let Some(t) = stack.pop() {
+            let kind = self.kind(t);
+            let children = kind.children();
+            self.ty(t).hash(&mut h);
+            let mut number = |v: Var| {
+                let next = vars.len() as u32;
+                Var(*vars.entry(v).or_insert(next))
+            };
+            let shape = kind.with_children(&vec![Tm(0); children.len()]);
+            shape.with_vars(&mut number).hash(&mut h);
+            stack.extend(children.into_iter().rev());
+        }
+        h.finish().to_be_bytes()
     }
 
     /// Returns whether `p` holds of the kind of `t` or of any term under it, visiting each term

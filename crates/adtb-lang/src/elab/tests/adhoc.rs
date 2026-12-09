@@ -639,6 +639,7 @@ fn explain_of_a_registered_call_checks_against_its_bundle() {
         bundle,
         query,
         args,
+        ..
     } = target
     else {
         panic!("a registered call: {target:?}");

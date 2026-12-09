@@ -1,0 +1,117 @@
+# A scan is estimated at its constructor relation's live rows, and a probe's arm at those rows over
+# the distinct keys the probed constructors hold together, the probe at the sum of its arms.
+# Statistics are gathered by the first vacuum of a relation, and by a later one once commits since
+# the gather changed more than a fifth of its rows; live rows move with every commit. Before a
+# gather there is no estimate.
+use planner
+
+run
+  insert users from (from k in [1, 2, 3, 4] select { id: users.key(k), name: "u" })
+  insert posts from (from k in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      epoch in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> [])
+    select { id: posts.key(k), author: users.key(if k <= 6 then 1 else if k <= 10 then 2 else 3),
+             created_at: epoch, title: "t" })
+  insert identities.Google { user: users.key(1), gid: "g1" }
+  insert identities.Google { user: users.key(2), gid: "g2" }
+  insert identities.Google { user: users.key(3), gid: "g3" }
+  insert identities.Apple { user: users.key(1), sub: "s1" }
+
+probe plan
+  explain from u in users select u.name
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User
+    Emit
+
+run
+  vacuum users
+
+run
+  vacuum posts
+
+run
+  vacuum identities
+
+probe plan
+  explain from u in users select u.name
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User  est 4
+    Emit
+
+# 12 posts over 3 authors.
+probe plan
+  explain from p in posts where p.author == users.key(2) select p.title
+----
+Set total
+  reads posts.Post, posts (author)
+  Pipeline
+    One row
+    Probe posts (author)  est 4
+      Post ->
+        Chain  est 4
+          Emit
+
+# 3 Google rows and 1 Apple row over 3 distinct users.
+probe plan
+  explain from i in identities where i.user == users.key(1) select key i
+----
+Set total
+  reads identities.EmailPass, identities.Google, identities.Apple, identities (user)
+  Pipeline
+    One row
+    Probe identities (user)  est 1.33
+      EmailPass ->
+        Chain  est 0
+          Emit
+      Google ->
+        Chain  est 1
+          Emit
+      Apple ->
+        Chain  est 0.33
+          Emit
+
+run
+  insert posts from (from k in [13, 14],
+      epoch in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> [])
+    select { id: posts.key(k), author: users.key(4), created_at: epoch, title: "t" })
+
+run
+  vacuum posts
+
+# 2 rows changed is not past a fifth of 12: 14 live rows over the 3 authors gathered.
+probe plan
+  explain from p in posts where p.author == users.key(2) select p.title
+----
+Set total
+  reads posts.Post, posts (author)
+  Pipeline
+    One row
+    Probe posts (author)  est 4.67
+      Post ->
+        Chain  est 4.67
+          Emit
+
+run
+  insert posts from (from epoch in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> [])
+    select { id: posts.key(15), author: users.key(4), created_at: epoch, title: "t" })
+
+run
+  vacuum posts
+
+# 3 is: 15 rows gathered again over 4 authors.
+probe plan
+  explain from p in posts where p.author == users.key(2) select p.title
+----
+Set total
+  reads posts.Post, posts (author)
+  Pipeline
+    One row
+    Probe posts (author)  est 3.75
+      Post ->
+        Chain  est 3.75
+          Emit

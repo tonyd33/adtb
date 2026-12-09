@@ -549,7 +549,7 @@ impl<R: Runtime> Database<R> {
         {
             let engine = handle.enter();
             *engine.reindexing.me.lock(&engine.rt) = handle.downgrade();
-            engine.background.start();
+            engine.background.start(handle.downgrade());
             if let Some(a) = &engine.archiver {
                 a.start();
             }
@@ -919,6 +919,12 @@ impl<R: Runtime> Engine<R> {
         if opened.is_err() {
             pager.close();
         }
+        let opened = opened.and_then(|engine| {
+            if !engine.pager.opens_unwritten() {
+                engine.plan_served()?;
+            }
+            Ok(engine)
+        });
         match new {
             Some(new) => finish_create(rt, &pager, &new, opened, hold),
             None => {
@@ -1256,7 +1262,14 @@ impl<R: Runtime> Engine<R> {
         err: &Error,
         commanded: bool,
     ) -> bool {
-        err.is_serialization() && !commanded && u64::from(attempts) <= self.reruns(p, retry)
+        let reruns =
+            err.is_serialization() && !commanded && u64::from(attempts) <= self.reruns(p, retry);
+        if let Some(t) = p.tally()
+            && err.is_serialization()
+        {
+            t.conflicted(reruns);
+        }
+        reruns
     }
 
     /// Returns the principal a call runs for: `assert`, an end user or the anonymous

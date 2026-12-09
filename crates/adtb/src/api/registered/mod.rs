@@ -47,6 +47,8 @@ use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
+mod plans;
+pub(super) use plans::Owed;
 
 use check::checked;
 
@@ -242,6 +244,12 @@ impl Checked {
         &self.name
     }
 
+    /// Returns the call of query or transaction `query` with `args` for `caller`, as a call of it
+    /// runs.
+    pub(super) fn call_of(&self, query: &str, args: &[Val], caller: Val) -> Option<Prepared> {
+        Some(prepared(self, self.declared(query)?, args, caller))
+    }
+
     fn declared(&self, query: &str) -> Option<&Entry> {
         self.entries
             .iter()
@@ -308,6 +316,9 @@ impl Checked {
                 bundles.insert_pinned(&h.family, &h.version, &e.name, e.types.len());
             } else {
                 bundles.insert(&h.family, &h.version, &e.name, e.types.clone());
+                if e.writes {
+                    bundles.writes(&h.family, &h.version, &e.name);
+                }
             }
         }
     }
@@ -1220,7 +1231,13 @@ impl<R: Runtime> Registered<R> {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
         let p = prepared(checked, entry, args, caller);
-        Ok((entry, p, due))
+        let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
+        let (terms, body) = match &entry.served {
+            Some(s) => (&s.terms, s.body),
+            None => (&entry.terms, entry.body),
+        };
+        let tally = e.db.query_tally(query, terms.fingerprint(body));
+        Ok((entry, p.counting(tally), due))
     }
 }
 
@@ -1321,19 +1338,13 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> Prep
         .filter_map(|(x, (ty, v))| x.map(|x| (x, carried(ty, v))))
         .collect();
     params.extend(unit.map(|u| (u, Val::record(Vec::new()))));
-    Prepared {
-        compiled: compiled.clone(),
-        terms: terms.clone(),
-        items: Normal::call(body, checked.header.as_ref()),
-        commands: Vec::new(),
+    Prepared::called(
+        (compiled.clone(), terms.clone()),
+        Normal::call(body, checked.header.as_ref()),
         params,
-        functions: BTreeSet::new(),
         caller,
-        writes: entry.writes,
-        retry: entry.retry,
-        deferrable: false,
-        issuer: None,
-    }
+        (entry.writes, entry.retry),
+    )
 }
 
 /// Returns the one result of a call of `entry` among `rows`, the rows of its one item.

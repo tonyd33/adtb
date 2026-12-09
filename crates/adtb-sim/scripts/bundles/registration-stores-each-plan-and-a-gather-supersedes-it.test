@@ -1,0 +1,78 @@
+# Registration stores each registered query's plan in catalog::plans as its Current row, and explain
+# of a call prints that row. A gather whose statistics drift replans: the new plan is added as the
+# Current row and the earlier one is marked Superseded. A bundle an open registers is planned in
+# that registration, and a gather replans it as it does a bundle the command registers.
+seed 43
+use auth
+bundle names-1.0 pins 1 edition "2026-10" use names
+reopen
+
+query
+  from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
+----
+{ current: True, id: plans.key(1), query: "names" }
+{ current: True, id: plans.key(2), query: "add" }
+
+run
+  insert users { name: "ann", tier: Free }
+  insert users { name: "bo", tier: Paid }
+  insert users { name: "cy", tier: Free }
+
+register web-1.0 pins 1 edition "2026-10" use tiered
+
+query
+  from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
+----
+{ current: True, id: plans.key(1), query: "names" }
+{ current: True, id: plans.key(2), query: "add" }
+{ current: True, id: plans.key(3), query: "tiered" }
+
+probe plan
+  explain web-1.0::tiered(Paid)
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User
+    Filter
+    Emit
+
+run
+  vacuum users
+
+probe plan
+  explain web-1.0::tiered(Paid)
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User  est 3
+    Filter
+    Emit
+
+run
+  insert users { name: "dee", tier: Paid }
+
+run
+  vacuum users
+
+query
+  from p in catalog::plans select { id: p.id, query: p.query.name, current: p.state == Current }
+----
+{ current: False, id: plans.key(1), query: "names" }
+{ current: False, id: plans.key(3), query: "tiered" }
+{ current: False, id: plans.key(4), query: "names" }
+{ current: False, id: plans.key(5), query: "tiered" }
+{ current: True, id: plans.key(2), query: "add" }
+{ current: True, id: plans.key(6), query: "names" }
+{ current: True, id: plans.key(7), query: "tiered" }
+
+probe plan
+  explain web-1.0::tiered(Paid)
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User  est 4
+    Filter
+    Emit

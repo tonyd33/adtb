@@ -1,0 +1,97 @@
+# sys::ctor_stats holds a row of each constructor relation, its live rows the rows commits left
+# and its serialization failures those naming it. Once a vacuum gathered it, sys::field_stats holds
+# a row of each of its fields, its distinct values among the rows sampled, and sys::field_values
+# its most frequent values with the share of the rows each is in.
+use planner
+
+run
+  insert users from (from k in [1, 2, 3, 4] select { id: users.key(k), name: "u" })
+  insert identities.Google { user: users.key(1), gid: "g1" }
+  insert identities.Google { user: users.key(2), gid: "g2" }
+  insert identities.Google { user: users.key(3), gid: "g3" }
+  insert identities.Apple { user: users.key(1), sub: "s1" }
+
+query rowsort
+  from h in sys::ctor_stats, r in catalog::relations, c in catalog::constructors
+  where h.relation == key r and h.ctor == key c and r.name == "identities"
+  select { ctor: c.name, rows: h.live_rows, quarantined: h.quarantined,
+           failures: h.serialization_failures }
+----
+{ ctor: "Apple", failures: 0, quarantined: False, rows: 1 }
+{ ctor: "EmailPass", failures: 0, quarantined: False, rows: 0 }
+{ ctor: "Google", failures: 0, quarantined: False, rows: 3 }
+
+query rowsort
+  from s in sys::field_stats, r in catalog::relations, c in catalog::constructors,
+       f in catalog::fields
+  where s.relation == key r and s.ctor == key c and s.field == key f and r.name == "identities"
+  select { ctor: c.name, field: f.name, distinct: s.distinct, sampled: s.sampled }
+----
+
+run
+  vacuum identities
+
+query rowsort
+  from s in sys::field_stats, r in catalog::relations, c in catalog::constructors,
+       f in catalog::fields
+  where s.relation == key r and s.ctor == key c and s.field == key f and r.name == "identities"
+  select { ctor: c.name, field: f.name, distinct: s.distinct, sampled: s.sampled }
+----
+{ ctor: "Apple", distinct: 1.0, field: "id", sampled: 1 }
+{ ctor: "Apple", distinct: 1.0, field: "sub", sampled: 1 }
+{ ctor: "Apple", distinct: 1.0, field: "user", sampled: 1 }
+{ ctor: "EmailPass", distinct: 0.0, field: "email", sampled: 0 }
+{ ctor: "EmailPass", distinct: 0.0, field: "hash", sampled: 0 }
+{ ctor: "EmailPass", distinct: 0.0, field: "id", sampled: 0 }
+{ ctor: "EmailPass", distinct: 0.0, field: "user", sampled: 0 }
+{ ctor: "Google", distinct: 3.0, field: "gid", sampled: 3 }
+{ ctor: "Google", distinct: 3.0, field: "id", sampled: 3 }
+{ ctor: "Google", distinct: 3.0, field: "user", sampled: 3 }
+
+query rowsort
+  from v in sys::field_values, r in catalog::relations, c in catalog::constructors,
+       f in catalog::fields
+  where v.relation == key r and v.ctor == key c and v.field == key f and r.name == "identities"
+    and f.name == "user"
+  select { ctor: c.name, value: v.value, frequency: v.frequency }
+----
+{ ctor: "Apple", frequency: 1.0, value: "users.key(1)" }
+{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(1)" }
+{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(2)" }
+{ ctor: "Google", frequency: 0.3333333333333333, value: "users.key(3)" }
+
+run
+  delete i in identities.Google where i.user == users.key(3)
+
+query rowsort
+  from h in sys::ctor_stats, r in catalog::relations, c in catalog::constructors
+  where h.relation == key r and h.ctor == key c and r.name == "identities"
+  select { ctor: c.name, rows: h.live_rows, quarantined: h.quarantined,
+           failures: h.serialization_failures }
+----
+{ ctor: "Apple", failures: 0, quarantined: False, rows: 1 }
+{ ctor: "EmailPass", failures: 0, quarantined: False, rows: 0 }
+{ ctor: "Google", failures: 0, quarantined: False, rows: 2 }
+
+begin u id U
+
+begin w
+
+in w run
+  update i in identities.Apple where i.user == users.key(1) set Apple { i with sub: "s2" }
+
+commit w
+
+in u retry Serialization { txn: $U, on: "app::identities.Apple" }
+  update i in identities.Apple where i.user == users.key(1) set Apple { i with sub: "s3" }
+
+rollback u
+
+query rowsort
+  from h in sys::ctor_stats, r in catalog::relations, c in catalog::constructors
+  where h.relation == key r and h.ctor == key c and r.name == "identities"
+  select { ctor: c.name, failures: h.serialization_failures }
+----
+{ ctor: "Apple", failures: 1 }
+{ ctor: "EmailPass", failures: 0 }
+{ ctor: "Google", failures: 0 }

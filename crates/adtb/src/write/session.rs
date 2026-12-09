@@ -70,7 +70,7 @@ impl<R: Runtime> Session<R> {
         let mut ser = self.ser.lock(&self.rt);
         let hold = self.txns.take(Scope::Every)?;
         let sid = ser.begin(Access::ReadWrite(xid));
-        Ok(self.txn(Some(begun), None, sid, hold))
+        Ok(self.txn(Some(begun), None, Some(sid), hold))
     }
 
     /// Begin a read-only transaction, `deferrable` or not.
@@ -89,14 +89,21 @@ impl<R: Runtime> Session<R> {
             self.log_safe(&mut ser);
             (sid, hold)
         };
-        Ok(self.txn(None, Some(sid), sid, hold))
+        Ok(self.txn(None, Some(sid), Some(sid), hold))
+    }
+
+    /// Begin a read of the engine's own at a snapshot, unknown to the serializer: it takes no
+    /// id, records no SIREAD lock and logs nothing.
+    pub(super) fn begin_untracked(self: &Arc<Self>) -> Result<Txn, Error> {
+        let hold = self.txns.take(Scope::Every)?;
+        Ok(self.txn(None, None, None, hold))
     }
 
     fn txn(
         self: &Arc<Self>,
         begun: Option<Begun>,
         reader: Option<SerialId>,
-        sid: SerialId,
+        sid: Option<SerialId>,
         hold: Hold,
     ) -> Txn {
         let xid = begun.as_ref().map(Begun::xid);
@@ -108,7 +115,7 @@ impl<R: Runtime> Session<R> {
             written: RefCell::default(),
             held: Held {
                 begun,
-                serial: Some(sid),
+                serial: sid,
                 reader,
                 hold: Some(hold),
                 changed: RefCell::default(),
@@ -250,6 +257,13 @@ impl Txn {
             self.held.failed.set(true);
         }
         done
+    }
+
+    /// Returns the transaction's entry in the serializer.
+    ///
+    /// Fail with `Untracked` for a read the serializer does not know.
+    pub(super) fn serial(&self) -> Result<SerialId, Error> {
+        self.sid.ok_or_else(|| super::Broken::Untracked.into())
     }
 
     /// Returns what the transaction holds, taken by its end.

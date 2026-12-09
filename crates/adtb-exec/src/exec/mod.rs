@@ -3,12 +3,14 @@
 mod broken;
 mod class;
 mod code;
+mod describe;
 mod frame;
 mod host;
 mod ir;
 mod join;
 pub mod layout;
 mod memory;
+mod meter;
 mod passed;
 mod prim;
 mod reads;
@@ -16,6 +18,7 @@ mod rot;
 mod run;
 mod sched;
 mod sink;
+mod sketch;
 mod spill;
 mod store;
 mod stream;
@@ -31,10 +34,12 @@ mod textual_tests;
 pub use crate::mvcc::StopsEarly;
 pub use broken::Broken;
 pub use class::Class;
+pub use describe::Describe;
 pub use host::admit;
 pub use host::{HostBody, HostError, Hosts};
 pub use ir::{Bound, Program, compile};
 pub use memory::{Arena, Budget, Footprint, Grant, Held, Released, Requested, Shared, Ticket};
+pub use meter::{Meters, Tallies, Tally};
 pub use prim::print;
 #[cfg(any(test, feature = "testing"))]
 pub use reads::Reads;
@@ -42,6 +47,7 @@ pub use rot::{Rot, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use sched::{Admission, Task};
 pub use sched::{Admitted, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped};
+pub use sketch::{Estimates, Frequent, Sketch};
 pub use spill::{Distinct, Merge, Spill};
 pub use store::{
     Bindings, Histories, IndexedRows, Listing, Named, PastReads, ProbeBounds, Routes, RowKeys,

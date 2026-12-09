@@ -101,6 +101,8 @@ pub(super) struct Prepared {
     pub deferrable: bool,
     /// The role session the text runs for, unless it runs with every privilege.
     pub issuer: Option<Issuer>,
+    /// What the calls of a registered query or transaction did.
+    tally: Option<Arc<write::QueryTally>>,
 }
 
 /// Why ad hoc items do not run.
@@ -273,13 +275,7 @@ impl Prepared {
         let mut deferrable = false;
         for c in normal.commands() {
             command::runs(&c.command).map_err(TextError::Other)?;
-            if let Command::Explain {
-                analyze: true,
-                target: Explained::Statement(t),
-            } = &c.command
-            {
-                writes |= normal.terms().writes(*t);
-            }
+            writes |= analyzes_a_write(normal.terms(), &c.command);
         }
         for t in normal.items() {
             writes |= normal.terms().writes(*t);
@@ -320,7 +316,48 @@ impl Prepared {
             retry,
             deferrable,
             issuer: None,
+            tally: None,
         })
+    }
+
+    /// Returns the body `items` of a registered query or transaction over `compiled` and
+    /// `terms`, each variable of `params` bound, run for `caller`; `writes` and `retry` as the
+    /// fields of [`Prepared`] state them.
+    pub(super) fn called(
+        (compiled, terms): (Compiled, Arc<Terms>),
+        items: Normal,
+        params: Vec<(Var, Val)>,
+        caller: Val,
+        (writes, retry): (bool, Option<u64>),
+    ) -> Prepared {
+        Prepared {
+            compiled,
+            terms,
+            items,
+            commands: Vec::new(),
+            params,
+            functions: BTreeSet::new(),
+            caller,
+            writes,
+            retry,
+            deferrable: false,
+            issuer: None,
+            tally: None,
+        }
+    }
+
+    /// Returns this call counted in `tally`.
+    pub(super) fn counting(self, tally: Arc<write::QueryTally>) -> Prepared {
+        Prepared {
+            tally: Some(tally),
+            ..self
+        }
+    }
+
+    /// Returns what the calls of this registered query or transaction did, `None` for ad hoc
+    /// text.
+    pub(super) fn tally(&self) -> Option<&write::QueryTally> {
+        self.tally.as_deref()
     }
 
     /// Returns the functions the text names.
@@ -420,6 +457,9 @@ impl Prepared {
             }
         }
         out.extend(commands.map(|(_, rows)| rows));
+        if let Some(t) = &self.tally {
+            t.returned(out.iter().map(|r| r.rows.len()).sum());
+        }
         Ok(out)
     }
 }
@@ -490,5 +530,20 @@ pub(super) fn declared(schema: &Schema, ty: &Ty) -> bool {
         | Ty::Param(_)
         | Ty::Fn(..)
         | Ty::Change => false,
+    }
+}
+
+/// Returns whether `c` is an `explain analyze` of a write, whose run writes.
+fn analyzes_a_write(terms: &Terms, c: &Command) -> bool {
+    match c {
+        Command::Explain {
+            analyze: true,
+            target: Explained::Statement(t),
+        } => terms.writes(*t),
+        Command::Explain {
+            analyze: true,
+            target: Explained::Registered { writes, .. },
+        } => *writes,
+        _ => false,
     }
 }

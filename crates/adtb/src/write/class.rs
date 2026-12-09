@@ -121,6 +121,7 @@ impl Broken {
             | Broken::UniqueUnnamed { .. }
             | Broken::KeyNotFields(_)
             | Broken::ReadOnly
+            | Broken::Untracked
             | Broken::ScanPathNotText
             | Broken::RowsNotSet(_)
             | Broken::ResultNotSet(_)
@@ -149,6 +150,9 @@ impl Broken {
             | Broken::SettingField(_)
             | Broken::Catalog(_)
             | Broken::EngineCtor { .. }
+            | Broken::StatsUnkeyed(_)
+            | Broken::Unserved(_)
+            | Broken::PlanRow
             | Broken::PastRange { .. }
             | Broken::NoDenial(_)
             | Broken::ChecksSpent

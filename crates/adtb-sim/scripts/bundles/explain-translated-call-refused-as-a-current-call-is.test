@@ -25,5 +25,12 @@ error Invalid { detail: "`web-2.0::tiered` takes 1 argument, given 3" }
 error Invalid { detail: "`web-1.0::tiered` takes 1 argument, given 0" }
   explain web-1.0::tiered()
 
-error Invalid { detail: "`explain` does not run in this engine yet" }
+probe plan
   explain web-2.0::tiered(Pro)
+----
+Set total
+  reads users.User
+  Pipeline
+    Scan users.User
+    Filter
+    Emit

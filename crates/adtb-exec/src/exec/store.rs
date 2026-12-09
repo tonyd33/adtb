@@ -236,6 +236,12 @@ impl<R: Runtime> Store<R> {
         Store::at_snapshot(reader, None, Arc::default(), bindings)
     }
 
+    /// Returns the store of the engine's own read at `reader`'s snapshot, part of no
+    /// transaction: it reads every heap and index of `bindings` and records no SIREAD lock.
+    pub fn untracked(reader: Reader<Logged<R>>, bindings: Bindings) -> Store<R> {
+        Store::at_snapshot(reader, None, Arc::default(), bindings)
+    }
+
     /// Returns the store of a migration's validation at `reader`'s snapshot: it reads every
     /// heap and index of `bindings` and records no SIREAD lock.
     pub fn migrating(reader: Reader<Logged<R>>, bindings: Bindings) -> Store<R> {

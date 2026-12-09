@@ -20,11 +20,13 @@ mod keyed;
 mod mend;
 mod past;
 mod quarantine;
+mod query_stats;
 mod reindex;
 mod restore;
 mod rot;
 mod schema;
 mod session;
+mod stats;
 mod stream;
 mod vacuums;
 mod verify;
@@ -89,6 +91,7 @@ pub(crate) use input::Local;
 pub(crate) use items::Items;
 pub(crate) use past::position;
 pub(crate) use quarantine::{By, Mapped, Mapping, named};
+pub(crate) use query_stats::QueryTally;
 pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
 pub(crate) use rot::Rot;
 pub(crate) use stream::{Produced, Production};
@@ -206,7 +209,8 @@ pub(crate) enum Deferral {
 pub(crate) struct Txn {
     /// `None` for a read-only transaction.
     xid: Option<Xid>,
-    sid: SerialId,
+    /// `None` for an untracked read.
+    sid: Option<SerialId>,
     /// The instant of the runtime's clock at which it began.
     began: Instant,
     taken: Taken,
@@ -447,6 +451,16 @@ pub(crate) struct Vacuumed {
     /// What it did to the heap of each constructor, by constructor id.
     pub ctors: Vec<(CtorId, vacuum::Freed)>,
     pub report: vacuum::Report,
+    /// Whether it gathered the statistics of a constructor relation of the relation.
+    gathered: bool,
+}
+
+impl Vacuumed {
+    /// Returns whether the vacuum gathered the statistics of a constructor relation of the
+    /// relation.
+    pub(crate) fn gathered(&self) -> bool {
+        self.gathered
+    }
 }
 
 /// What stops one statement's executions early.
@@ -545,6 +559,7 @@ pub(crate) struct Database<R: Runtime> {
     hosts: Arc<exec::Hosts>,
     /// The rows the engine holds for each volatile relation.
     volatile: Lock<BTreeMap<RelId, BTreeSet<Val>>>,
+    stats: stats::Stats,
 }
 
 impl<R: Runtime> std::fmt::Debug for Database<R> {
@@ -669,6 +684,7 @@ impl<R: Runtime> Database<R> {
             retained: None,
             hosts: Arc::default(),
             volatile: Lock::default(),
+            stats: stats::Stats::default(),
             rt,
         })
     }
@@ -758,6 +774,18 @@ impl<R: Runtime> Database<R> {
         self.session.begin()
     }
 
+    /// Begin a read of the engine's own at a snapshot, unknown to the serializer: it takes no
+    /// transaction id, records no SIREAD lock and logs nothing. End it with
+    /// [`Database::end_untracked`].
+    pub(crate) fn begin_untracked(&self) -> Result<Txn, Error> {
+        self.session.begin_untracked()
+    }
+
+    /// End the untracked read `tx`, releasing its snapshot.
+    pub(crate) fn end_untracked(&self, tx: Txn) {
+        drop(tx.end());
+    }
+
     /// Begin a read-only transaction. A `deferrable` one waits until its snapshot is safe,
     /// taking a new snapshot each time one is found unsafe, and then never fails with a
     /// serialization failure.
@@ -790,7 +818,7 @@ impl<R: Runtime> Database<R> {
     /// and decides a new one in its place.
     pub(crate) fn defer(&self, mut tx: Txn) -> Result<Deferral, Error> {
         loop {
-            let safety = self.session.ser.lock(&self.rt).safety(tx.sid);
+            let safety = self.session.ser.lock(&self.rt).safety(tx.serial()?);
             match safety {
                 Safety::Safe => return Ok(Deferral::Safe(tx)),
                 Safety::Pending(on) => return Ok(Deferral::Wait { tx, on }),
@@ -933,6 +961,7 @@ impl<R: Runtime> Database<R> {
                 Ok(()) => {}
                 Err(Halt::Failed(error)) => {
                     local.restore_temps(before);
+                    let error = self.conflicted(error);
                     let f = self.taken_back(tx, &ran, Failed::new(item, error));
                     return Err(Stopped::Failed(f));
                 }
@@ -953,26 +982,35 @@ impl<R: Runtime> Database<R> {
         Ok(out)
     }
 
-    /// Run the items of `text` as [`statements`](Database::statements) does, then undo every
-    /// one, leaving `tx` and the temp relations of `local` as they were and every file an item
-    /// read pinned. Returns each one's outcome. A failure to undo them ends the transaction.
-    pub(crate) fn trial(
+    /// Run the one item of `text` as [`statements`](Database::statements) does, metering each of
+    /// its operators, then undo it, leaving `tx` and the temp relations of `local` as they were
+    /// and every file it read pinned. Returns its outcome and its operators, each with what it
+    /// did. A failure to undo it ends the transaction.
+    pub(crate) fn analyze(
         &self,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
         bounds: Bounds,
-    ) -> Result<Vec<Outcome>, Failed> {
-        tx.noted(self.try_items(tx, text, local, bounds))
+    ) -> Result<(Outcome, Node), Failed> {
+        let tried = self.try_items(tx, text, local, bounds);
+        let (mut out, node) = tx.noted(tried)?;
+        let item = text.items.len();
+        match (out.pop(), node, out.is_empty()) {
+            (Some(o), Some(n), true) => Ok((o, n)),
+            _ => Err(Failed::undone(item, Broken::NoTrialOutcome.into())),
+        }
     }
 
+    /// Run the items of `text`, metered, and undo them, as [`analyze`](Database::analyze) does.
+    /// Returns each one's outcome and the operators of the first with what each did.
     fn try_items(
         &self,
         tx: &Txn,
         text: Text<'_>,
         local: &mut Local,
         bounds: Bounds,
-    ) -> Result<Vec<Outcome>, Failed> {
+    ) -> Result<(Vec<Outcome>, Option<Node>), Failed> {
         self.admit(&text).map_err(|error| Failed::new(0, error))?;
         let (bounds, _peak) = self
             .granted(tx, bounds)
@@ -986,6 +1024,7 @@ impl<R: Runtime> Database<R> {
             let o = self
                 .stmt(tx, text, *t, item, (&bounds, Some(&rows)), started)
                 .and_then(|s| {
+                    let s = s.metering();
                     let o = s.run(text.params, local);
                     ran.push(s);
                     o
@@ -994,15 +1033,20 @@ impl<R: Runtime> Database<R> {
                 Ok(o) => out.push(o),
                 Err(error) => {
                     local.restore_temps(before);
+                    let error = self.conflicted(error);
                     return Err(self.taken_back(tx, &ran, Failed::new(item, error)));
                 }
             }
         }
         local.restore_temps(before);
         let item = text.items.len();
+        let explained = ran.first().map(eval::Stmt::explain);
         self.take_back(tx, &ran, false)
             .map_err(|error| Failed::undone(item, error))?;
-        Ok(out.into_iter().map(Done::outcome).collect())
+        let node = explained
+            .transpose()
+            .map_err(|error| Failed::undone(item, error))?;
+        Ok((out.into_iter().map(Done::outcome).collect(), node))
     }
 
     /// Returns the operators of term `t` of `text` as a statement of `tx` would run it.
@@ -1182,7 +1226,9 @@ impl<R: Runtime> Database<R> {
     /// Returns the SIREAD locks `tx` holds.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn locks(&self, tx: &Txn) -> Vec<crate::mvcc::Lock> {
-        self.session.ser.lock(&self.rt).held_by(tx.sid)
+        tx.sid
+            .map(|sid| self.session.ser.lock(&self.rt).held_by(sid))
+            .unwrap_or_default()
     }
 
     /// Returns how many read-only transactions keep a snapshot for their safe snapshot marker.
@@ -1249,9 +1295,13 @@ impl<R: Runtime> Database<R> {
     /// Returns the store the statements of `tx` read.
     pub(crate) fn store(&self, tx: &Txn) -> Arc<exec::Store<R>> {
         let upto = tx.taken.upto().unwrap_or_else(|| self.pager.durable());
+        let reader = self.session.txns.reader(&self.pager, tx.hold(), tx.xid);
+        let Some(sid) = tx.sid else {
+            return Arc::new(exec::Store::untracked(reader, self.bindings.clone()));
+        };
         Arc::new(exec::Store::serializable(
-            self.session.txns.reader(&self.pager, tx.hold(), tx.xid),
-            (self.session.ser.clone(), tx.sid),
+            reader,
+            (self.session.ser.clone(), sid),
             self.session.steps.clone(),
             self.bindings.clone(),
             self.pasts(self.pager.position(upto)),
@@ -1322,10 +1372,24 @@ impl<R: Runtime> VacuumHold<'_, R> {
             .collect();
         let pages = (report.scanned - report.removed) as u64;
         db.vacuumed(rel, started, horizon, &freed, pages, kept);
+        let mut began = db.rt.now();
+        let gathered = self.gather_stale(rel, &mut || {
+            let paced = db.pace(stop, &mut began, &mut io);
+            paced.map_err(|e| halted.set(Some(e))).is_ok()
+        });
+        db.pacer.charge(&db.rt, began);
+        let gathered = gathered.map_err(|e| match e {
+            Error::Exec(exec::Error::Cancelled) => halted.take().unwrap_or(e),
+            e => e,
+        })?;
         let ctors = (shown.iter())
             .map(|(id, heap)| (*id, report.heaps.get(heap).copied().unwrap_or_default()))
             .collect();
-        Ok(Vacuumed { ctors, report })
+        Ok(Vacuumed {
+            ctors,
+            report,
+            gathered,
+        })
     }
 }
 

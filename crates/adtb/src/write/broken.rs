@@ -3,6 +3,7 @@ use std::fmt;
 use adtb_lang::ids::CatCtorId;
 use adtb_lang::kernel::{Const, Invalid, Kind};
 use adtb_lang::textual::PrintError;
+use adtb_lang::types::RelId;
 
 use crate::exec::{self, Val};
 use crate::plan;
@@ -44,6 +45,8 @@ pub enum Broken {
     },
     KeyNotFields(String),
     ReadOnly,
+    /// A read the serializer does not know wrote, committed or asked for its safety.
+    Untracked,
     ScanPathNotText,
     RowsNotSet(Val),
     /// A set-typed item of a statement evaluates to another value.
@@ -85,6 +88,14 @@ pub enum Broken {
         ctor: CatCtorId,
         detail: String,
     },
+    /// A row of `catalog::plans` is not of its type, or the plan of a registered call has no
+    /// principal or no root.
+    PlanRow,
+    /// The checker took this registered query, `BUNDLE::QUERY`, as served, and no registration
+    /// serves it.
+    Unserved(String),
+    /// A constructor or field of the statistics of this relation has no catalog id.
+    StatsUnkeyed(RelId),
     /// Field `field` of a row of the engine relation `row` takes a value from the transactions
     /// layer past the range of an `I64`.
     PastRange {
@@ -239,6 +250,7 @@ impl fmt::Display for Broken {
             }
             Broken::KeyNotFields(relation) => write!(f, "the key of {relation} is fields"),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
+            Broken::Untracked => f.write_str("an untracked read runs no write and has no safety"),
             Broken::ScanPathNotText => f.write_str("a file scan's path is a Text"),
             Broken::RowsNotSet(v) => write!(f, "a write's rows are a set, found {v:?}"),
             Broken::ResultNotSet(v) => {
@@ -301,6 +313,11 @@ impl fmt::Display for Broken {
             Broken::SettingField(name) => write!(f, "a setting's value has field `{name}`"),
             Broken::Catalog(b) => write!(f, "{b}"),
             Broken::EngineCtor { ctor, detail } => write!(f, "engine constructor {ctor} {detail}"),
+            Broken::Unserved(q) => write!(f, "a registration serves `{q}`"),
+            Broken::PlanRow => f.write_str("a stored plan is a row of `catalog::plans`"),
+            Broken::StatsUnkeyed(RelId(r)) => {
+                write!(f, "each constructor and field of relation {r} has an id")
+            }
             Broken::PastRange { row, field } => {
                 write!(f, "`{field}` of a row of {row} is past the range of an I64")
             }

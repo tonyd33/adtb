@@ -326,6 +326,16 @@ impl Stored {
             + 1
     }
 
+    /// Returns the row id of call `name` of bundle `bundle`.
+    pub(super) fn call_id(&self, bundle: &str, name: &str) -> Option<i64> {
+        let b = self.bundles.get(bundle)?.id;
+        let calls = self.calls.get(&b)?;
+        calls
+            .iter()
+            .find(|(_, c)| c.name == name)
+            .map(|(id, _)| *id)
+    }
+
     /// Returns the calls stored for bundle `id`, without their row ids.
     pub(super) fn calls_of(&self, id: i64) -> Vec<&CallRow> {
         self.calls
@@ -1289,11 +1299,11 @@ impl<'a, R: Runtime> BundleWriter<'a, R> {
     /// Replace the row `old` of `catalog::bundles` by `new`, in a transaction of its own.
     fn replace_bundle(&self, e: &Entered<'_, R>, old: &Row, new: &Row) -> Result<(), Error> {
         let t = Tables::of(e.schema());
-        e.swap_row(
+        e.swap_rows(
             e.schema(),
             t.bundles,
-            super::command::Old::Row(t.bundle_value(old)),
-            t.bundle_value(new),
+            super::command::Old::Rows([t.bundle_value(old)].into()),
+            [t.bundle_value(new)].into(),
         )
         .map_err(|err| e.write_error(super::TxnId(0), err))
     }

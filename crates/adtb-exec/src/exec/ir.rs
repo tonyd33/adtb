@@ -9,6 +9,7 @@ use crate::plan::{self, Catalog, Element, HeapId, IndexId, Plan};
 
 use super::Error;
 use super::code::{Code, Compiler, Shared};
+use super::meter::{Meters, Tallies};
 use super::store::{Conv, conv};
 use super::types::{base, ctors, field, option_arg};
 
@@ -20,7 +21,7 @@ pub enum Eval {
     Expr(Expr),
     Let(u32, Box<Eval>, Box<Eval>),
     If(Expr, Box<Eval>, Box<Eval>),
-    Case(Expr, Vec<Option<(u32, Eval)>>),
+    Case(Expr, Arms<Eval>),
     Try(Box<Eval>),
     Lookup(Lookup),
     Query(Arc<Query>),
@@ -28,6 +29,25 @@ pub enum Eval {
     /// The groups, then the key whose group's rows it returns.
     GroupRows(Expr, Expr),
     At(Box<At>),
+}
+
+/// The arms of a match on the constructor of a value of type `ty`: at each constructor's
+/// position, the variable its value binds and its arm, `None` for a constructor no arm reads.
+#[derive(Debug)]
+pub struct Arms<T> {
+    ty: Ty,
+    by: Vec<Option<(u32, T)>>,
+}
+
+impl<T> Arms<T> {
+    pub fn ty(&self) -> &Ty {
+        &self.ty
+    }
+
+    /// Returns at each constructor's position the variable its value binds and its arm.
+    pub fn by(&self) -> &[Option<(u32, T)>] {
+        &self.by
+    }
 }
 
 /// A read of the past: `body` evaluated at the state `point` names.
@@ -72,7 +92,7 @@ pub enum Spine {
     Pipeline(Arc<Pipeline>),
     Union(Vec<Spine>),
     If(Expr, Box<Spine>, Box<Spine>),
-    Case(Expr, Vec<Option<(u32, Spine)>>),
+    Case(Expr, Arms<Spine>),
     Let(u32, Eval, Box<Spine>),
 }
 
@@ -119,7 +139,7 @@ pub enum End {
     Emit(Expr),
     Fork(Vec<Arc<Chain>>),
     If(Expr, Arc<Chain>, Arc<Chain>),
-    Case(Expr, Vec<Option<(u32, Arc<Chain>)>>),
+    Case(Expr, Arms<Arc<Chain>>),
     Index {
         index: IndexId,
         key: Vec<Expr>,
@@ -177,12 +197,14 @@ pub enum Sink {
         fold: Fold,
     },
     /// `order` lists, for each field of the group records in name order, which value fills it:
-    /// `None` for the key, `Some(None)` for the rows, `Some(Some(i))` for aggregate `i`.
+    /// `None` for the key, `Some(None)` for the rows, `Some(Some(i))` for aggregate `i`, which
+    /// fills the field `fields[i]`.
     Group {
         var: u32,
         by: Eval,
         aggs: Vec<GroupAgg>,
         order: Vec<Option<Option<usize>>>,
+        fields: Vec<String>,
     },
     Top {
         count: Eval,
@@ -249,9 +271,28 @@ pub struct Program {
     pub shared: Shared,
     reads: Arc<plan::Reads>,
     params: Vec<(Var, String)>,
+    /// What each operator did over the program's runs, when it is metered.
+    meters: Option<Meters>,
 }
 
 impl Program {
+    /// Returns the program tallying what each of its operators does over its runs.
+    pub fn metered(self) -> Program {
+        Program {
+            meters: Some(Meters::default()),
+            ..self
+        }
+    }
+
+    /// Returns what each operator did over the program's runs so far, when it is metered.
+    pub fn tallies(&self, rt: &impl crate::runtime::Runtime) -> Option<Tallies> {
+        self.meters.as_ref().map(|m| m.read(rt))
+    }
+
+    pub(super) fn meters(&self) -> Option<&Meters> {
+        self.meters.as_ref()
+    }
+
     /// Returns the heaps and indexes the program reads.
     pub fn reads(&self) -> &Arc<plan::Reads> {
         &self.reads
@@ -356,6 +397,7 @@ pub fn compile(
             .iter()
             .map(|v| (*v, plan.terms.var_info(*v).name.clone()))
             .collect(),
+        meters: None,
     })
 }
 
@@ -388,13 +430,14 @@ impl Lower<'_> {
         scrut: Tm,
         arms: &[(u32, Var, P)],
         mut each: impl FnMut(&mut Self, &P) -> Result<Q, Error>,
-    ) -> Result<Vec<Option<(u32, Q)>>, Error> {
-        let n = ctors(self.schema(), self.c.terms().ty(scrut)).map_or(0, |c| c.len());
-        let mut out: Vec<Option<(u32, Q)>> = (0..n).map(|_| None).collect();
+    ) -> Result<Arms<Q>, Error> {
+        let ty = self.c.terms().ty(scrut).clone();
+        let n = ctors(self.schema(), &ty).map_or(0, |c| c.len());
+        let mut by: Vec<Option<(u32, Q)>> = (0..n).map(|_| None).collect();
         for (c, v, a) in arms {
-            out[*c as usize] = Some((v.0, each(self, a)?));
+            by[*c as usize] = Some((v.0, each(self, a)?));
         }
-        Ok(out)
+        Ok(Arms { ty, by })
     }
 
     fn eval(&mut self, e: &plan::Eval) -> Result<Eval, Error> {
@@ -663,6 +706,7 @@ impl Lower<'_> {
                     names.push(("rows".into(), Some(None)));
                 }
                 let mut compiled = Vec::new();
+                let fields = aggs.iter().map(|a| a.field.clone()).collect();
                 for (i, a) in aggs.iter().enumerate() {
                     names.push((a.field.clone(), Some(Some(i))));
                     compiled.push(GroupAgg {
@@ -684,6 +728,7 @@ impl Lower<'_> {
                     by: self.eval(by)?,
                     aggs: compiled,
                     order: names.into_iter().map(|(_, o)| o).collect(),
+                    fields,
                 }
             }
             plan::Sink::Top { count, keys, var } => Sink::Top {

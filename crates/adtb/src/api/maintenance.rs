@@ -4,12 +4,14 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use adtb_lang::ids::engine_rel;
 use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::RelId;
 use adtb_sys::fatal::serving;
+use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::codec::{Codec, MigrationRow};
@@ -20,6 +22,7 @@ use crate::storage::{Pid, RetainedLog};
 use crate::verify::Mended;
 use crate::write::{self, Due, Found};
 
+use super::Engine;
 use super::settings::Settings;
 use super::verify::{Cursor, Job, Verifier};
 use super::{OpenError, corrupt, micros};
@@ -69,6 +72,10 @@ pub(super) struct Background<R: Runtime> {
     /// The wall instant a file with no cursor counts its first interval from, in microseconds.
     born: i64,
     control: Lock<Control>,
+    /// The engine whose stored plans a gather of statistics replans.
+    engine: Lock<GatedWeak<Engine<R>>>,
+    /// Set while a gather's replan has failed and the next vacuum owes it.
+    replan_owed: AtomicBool,
 }
 
 /// One pass over the file.
@@ -126,6 +133,8 @@ impl<R: Runtime> Background<R> {
             verifier,
             schema,
             born,
+            engine: Lock::new(GatedWeak::new()),
+            replan_owed: AtomicBool::new(false),
             control: Lock::new(Control {
                 every: settings.scrub,
                 budget: settings.budget,
@@ -159,8 +168,10 @@ impl<R: Runtime> Background<R> {
         self
     }
 
-    /// Start the worker, unless the settings ask for no work.
-    pub(super) fn start(self: &Arc<Self>) {
+    /// Start the worker, unless the settings ask for no work, replanning the stored plans of
+    /// `engine` after each gather of statistics.
+    pub(super) fn start(self: &Arc<Self>, engine: GatedWeak<Engine<R>>) {
+        *self.engine.lock(&self.rt) = engine;
         let mut c = self.control.lock(&self.rt);
         self.spawn_if_wanted(&mut c);
     }
@@ -296,10 +307,21 @@ impl<R: Runtime> Background<R> {
         }
     }
 
-    /// Vacuum `rel` in the background, a pass of its own.
+    /// Vacuum `rel` in the background, a pass of its own, and replan the stored plans of the
+    /// engine when the vacuum gathered statistics or an earlier replan failed. A failed replan
+    /// leaves the vacuum's outcome as it was and is owed to the next vacuum.
     fn vacuum(&self, rel: RelId) -> Result<Option<write::Vacuumed>, write::Error> {
         let _pass = self.verifier.db.mapping();
-        self.verifier.db.vacuum_background(rel)
+        let done = self.verifier.db.vacuum_background(rel)?;
+        let engine = self.engine.lock(&self.rt).upgrade();
+        let gathered = done.as_ref().is_some_and(write::Vacuumed::gathered);
+        if (gathered || self.replan_owed.load(Ordering::Acquire))
+            && let Some(e) = &engine
+        {
+            let failed = e.enter().replan().is_err();
+            self.replan_owed.store(failed, Ordering::Release);
+        }
+        Ok(done)
     }
 
     /// Sleep after giving up the vacuum lock until a holder other than the background vacuum has

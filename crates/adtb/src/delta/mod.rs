@@ -10,7 +10,8 @@ use adtb_lang::types::{CtorSet, DenialIdx, RelId, RelRef, Ty};
 
 use adtb_lang::ast::{ExprKind, QName};
 
-use crate::plan::explain::{Describe, Node, Unnamed};
+use crate::exec::{self, Describe};
+use crate::plan::explain::{Node, Unnamed};
 use crate::plan::{self, Catalog, Facts, IndexId, Plan};
 
 pub(crate) mod admission;
@@ -104,10 +105,11 @@ impl Delta {
         self.term
     }
 
-    /// Returns the check as `explain` shows it over `schema` and `catalog`, the indexes of
-    /// `from_heaps` named as served from the heaps.
+    /// Returns the check as `explain` shows it, `program` its compiled plan, over `schema` and
+    /// `catalog`, the indexes of `from_heaps` named as served from the heaps.
     pub(super) fn explain(
         &self,
+        program: &exec::Program,
         schema: &Schema,
         catalog: &Catalog,
         from_heaps: &BTreeSet<IndexId>,
@@ -122,7 +124,7 @@ impl Delta {
         });
         Ok(CheckPlan {
             trigger,
-            plan: Describe::new(schema, catalog, from_heaps.clone()).plan(&self.plan)?,
+            plan: Describe::new(schema, catalog, from_heaps.clone()).program(program, None)?,
         })
     }
 }

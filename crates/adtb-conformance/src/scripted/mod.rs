@@ -57,13 +57,14 @@
 //!   compared with the rows as a `query`'s.
 //! - `plan`: the body, one explain sent as a `command` is, its plan document compared with the
 //!   JSON object after `----`, which states `format`. Each member the object states is compared,
-//!   and only these: `format`, `change` and `constraints` as equal; a node's `arms` and `pruned`
+//!   and only these: `format`, `change` and `constraints` as equal; a node's `kind` and
+//!   `estimate` as equal, its `arms` and `pruned`
 //!   as sets, each entry naming its constructor once by `name`, an arm's `child` as a node;
 //!   `rows` and `loops` of `actual`; each of a node's `children` against any node below it in
 //!   preorder, through children and arms, the first after the one the child before matched. An
 //!   empty `children` or `actual` differs. Each node of the plan holds `kind`, `estimate` and the
-//!   array `children`, and each arm, pruned constructor and `actual` its members. A member
-//!   stated as `null` matches one the plan omits.
+//!   array `children`, and each arm, pruned constructor and `actual` its members; when the root
+//!   holds `actual`, every node does. A member stated as `null` matches one the plan omits.
 //! - `probe plan`: the body, one explain sent as a `command` is; the rows after `----` are the
 //!   lines of its `text`, in order. An explain that runs its statement differs.
 //! - `probe checks NAME`: the rows are, for each incremental check of constraint or check NAME, by

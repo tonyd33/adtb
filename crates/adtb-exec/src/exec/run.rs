@@ -12,7 +12,7 @@ use crate::batch::Batch;
 use crate::key::{Tid, Value};
 use crate::mvcc::StopsEarly;
 use crate::plan::{HeapId, IndexId};
-use crate::runtime::{FatalIo, Runtime};
+use crate::runtime::{FatalIo, Instant, Runtime};
 use crate::storage::Pid;
 
 use super::code::Catch;
@@ -128,6 +128,23 @@ impl<R: Runtime> Ctx<R> {
         &self.shared
     }
 
+    /// Returns the instant a run of an operator starts at, when the program is metered.
+    pub(super) fn since(&self) -> Option<Instant> {
+        self.program.meters().map(|_| self.rt.now())
+    }
+
+    /// Add to the tally of operator `op` a run that started at `since` and passed on `rows` rows.
+    pub(super) fn meter<T: 'static>(&self, op: &T, since: Option<Instant>, rows: usize) {
+        if let (Some(m), Some(since)) = (self.program.meters(), since) {
+            m.add(
+                &self.rt,
+                super::meter::op(op),
+                rows,
+                self.rt.now().saturating_since(since),
+            );
+        }
+    }
+
     /// Returns the value of the plan's root in `env`.
     pub(super) fn root(self: &Arc<Self>, env: &Frame) -> Result<Val, Error> {
         let program = self.program.clone();
@@ -193,7 +210,6 @@ impl<R: Runtime> Ctx<R> {
 
     /// Evaluate `e` at the rows of `sel`, removing rows that fault when `catch` is on. `par`
     /// lets a query it evaluates run on the scheduler.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     pub(super) fn eval_rows(
         self: &Arc<Self>,
         e: &Eval,
@@ -205,6 +221,21 @@ impl<R: Runtime> Ctx<R> {
         if sel.is_empty() {
             return Ok(Vec::new());
         }
+        let since = self.since();
+        let out = self.eval_sel(e, f, sel, catch, par)?;
+        self.meter(e, since, out.len());
+        Ok(out)
+    }
+
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    fn eval_sel(
+        self: &Arc<Self>,
+        e: &Eval,
+        f: &mut Frame,
+        sel: &mut Sel,
+        catch: &mut Catch,
+        par: bool,
+    ) -> Result<Vec<(u32, Val)>, Error> {
         match e {
             Eval::Expr(c) => c.eval(f, sel, catch, self.sh()),
             Eval::Let(x, a, b) => {
@@ -233,7 +264,7 @@ impl<R: Runtime> Ctx<R> {
                 let since = catch.faults.len();
                 let mut out = Vec::new();
                 for (c, rows) in by {
-                    let (var, arm) = super::arm(arms, c)?;
+                    let (var, arm) = super::arm(arms.by(), c)?;
                     let mut s: Sel = rows.iter().map(|(r, _)| *r).collect();
                     f.bind(*var, rows);
                     out.extend(self.eval_rows(arm, f, &mut s, catch, par)?);
@@ -364,7 +395,10 @@ impl<R: Runtime> Ctx<R> {
             let Some(route) = l.routes.iter().find(|r| r.ctor == n.ctor) else {
                 unreachable!("the store returns only entries of routed constructors");
             };
-            if let Some((_, v)) = self.fetch(route, &n, key)? {
+            let since = self.since();
+            let fetched = self.fetch(route, &n, key)?;
+            self.meter(route, since, usize::from(fetched.is_some()));
+            if let Some((_, v)) = fetched {
                 return Ok(v);
             }
         }
@@ -471,6 +505,19 @@ impl<R: Runtime> Ctx<R> {
     pub(super) fn spine(
         self: &Arc<Self>,
         s: &Spine,
+        env: Frame,
+        par: bool,
+        out: &mut Vec<(Arc<Pipeline>, Frame)>,
+    ) -> Result<(), Error> {
+        let (since, before) = (self.since(), out.len());
+        self.spine_of(s, env, par, out)?;
+        self.meter(s, since, out.len() - before);
+        Ok(())
+    }
+
+    fn spine_of(
+        self: &Arc<Self>,
+        s: &Spine,
         mut env: Frame,
         par: bool,
         out: &mut Vec<(Arc<Pipeline>, Frame)>,
@@ -489,7 +536,7 @@ impl<R: Runtime> Ctx<R> {
             Spine::Case(sc, arms) => {
                 let v = sc.eval_one(&mut env, self.sh())?;
                 let c = v.ctor_of()?;
-                let (var, arm) = super::arm(arms, c)?;
+                let (var, arm) = super::arm(arms.by(), c)?;
                 env.bind_one(*var, v);
                 self.spine(arm, env, par, out)?;
             }
@@ -503,6 +550,7 @@ impl<R: Runtime> Ctx<R> {
     }
 
     fn query(self: &Arc<Self>, q: &Arc<Query>, env: Frame, par: bool) -> Result<Val, Error> {
+        let since = self.since();
         let count = match &q.sink {
             Sink::Top { count, .. } => Some(self.eval_env(count, &env, par)?),
             _ => None,
@@ -511,7 +559,9 @@ impl<R: Runtime> Ctx<R> {
             && let Some(c) = &count
             && c.int()? <= 0
         {
-            return self.sink(&q.sink, Distinct::new(&self.grant), &env, count);
+            let v = self.sink(&q.sink, Distinct::new(&self.grant), &env, count)?;
+            self.meter(&**q, since, 0);
+            return Ok(v);
         }
         let mut chosen = Vec::new();
         self.spine(&q.spine, env.clone(), par, &mut chosen)?;
@@ -534,7 +584,14 @@ impl<R: Runtime> Ctx<R> {
         if let Some(o) = run.emitted.lock(&self.rt).take() {
             set.absorb(o, &self.spill)?;
         }
-        self.sink(&q.sink, set, &env, count)
+        let v = self.sink(&q.sink, set, &env, count)?;
+        let rows = match &v {
+            Val::Set(s) => s.len(),
+            Val::List(l) => l.len(),
+            _ => 1,
+        };
+        self.meter(&**q, since, rows);
+        Ok(v)
     }
 
     fn parallel(
@@ -642,11 +699,14 @@ impl<R: Runtime> Ctx<R> {
             unreachable!("a range task scans")
         };
         let mut out = run.out(&self.grant);
+        let (since, mut rows) = (self.since(), 0);
         let flow =
             self.store
                 .scan_pages(*heap, pages, self.options.morsel_rows, &self.grant, |b| {
+                    rows += b.len();
                     self.morsel(run, p, env, &b, &mut out)
                 })?;
+        self.meter(&**p, since, rows);
         let n = match flow {
             ControlFlow::Break((_, n)) => n,
             ControlFlow::Continue(()) => pages.len(),
@@ -671,26 +731,36 @@ impl<R: Runtime> Ctx<R> {
             }
             return Ok(());
         }
-        match &p.source {
+        let since = self.since();
+        let rows = match &p.source {
             Source::Unit => {
                 self.check_cancel()?;
-                self.chain(run, &p.chain, 0, env.clone(), vec![0], out)
+                self.meter(&p.source, since, 1);
+                self.chain(run, &p.chain, 0, env.clone(), vec![0], out)?;
+                1
             }
             Source::Scan { heap, .. } => {
                 let listing = match listing {
                     Some(listing) => listing,
                     None => self.store.pages(*heap)?,
                 };
+                let mut rows = 0;
                 self.store.scan(
                     *heap,
                     listing,
                     self.options.morsel_rows,
                     &self.grant,
                     &self.spill,
-                    |b| self.morsel(run, p, env, &b, out),
-                )
+                    |b| {
+                        rows += b.len();
+                        self.morsel(run, p, env, &b, out)
+                    },
+                )?;
+                rows
             }
-        }
+        };
+        self.meter(p, since, rows);
+        Ok(())
     }
 
     pub(super) fn morsel(
@@ -708,6 +778,7 @@ impl<R: Runtime> Ctx<R> {
         let Source::Scan { heap, var } = &p.source else {
             unreachable!("a morsel is of a scan")
         };
+        self.meter(&p.source, self.since(), b.len());
         let rows = self.batch_rows(*heap, b)?;
         let _held = self.grant.take(rows.iter().map(Val::size).sum())?;
         let mut f = env.widen(rows.len());
@@ -729,8 +800,25 @@ impl<R: Runtime> Ctx<R> {
         run: &Run,
         c: &Arc<Chain>,
         from: usize,
-        mut f: Frame,
-        mut sel: Sel,
+        f: Frame,
+        sel: Sel,
+        out: &mut Distinct,
+    ) -> Result<(), Error> {
+        if from > 0 {
+            return self.steps(run, c, from, (f, sel), out);
+        }
+        let (since, rows) = (self.since(), sel.len());
+        self.steps(run, c, 0, (f, sel), out)?;
+        self.meter(&**c, since, rows);
+        Ok(())
+    }
+
+    fn steps(
+        self: &Arc<Self>,
+        run: &Run,
+        c: &Arc<Chain>,
+        from: usize,
+        (mut f, mut sel): (Frame, Sel),
         out: &mut Distinct,
     ) -> Result<(), Error> {
         debug_assert!(
@@ -744,19 +832,24 @@ impl<R: Runtime> Ctx<R> {
             if sel.is_empty() {
                 return Ok(());
             }
+            let since = self.since();
             match step {
                 Step::Filter(code) => {
                     sel = holding(code.eval(&mut f, &mut sel, off, self.sh())?)?;
+                    self.meter(step, since, sel.len());
                 }
                 Step::Bind(x, e) => {
                     let vs = self.eval_rows(e, &mut f, &mut sel, off, false)?;
                     f.bind(*x, vs);
+                    self.meter(step, since, sel.len());
                 }
                 Step::Unnest(x, s) => {
                     let sets = s.eval(&mut f, &mut sel, off, self.sh())?;
                     let mut rows = Expand::new(&f, *x, self.options.morsel_rows);
+                    let mut n = 0;
                     for (r, v) in sets {
                         for e in v.as_set()? {
+                            n += 1;
                             if let Some((g, s)) = rows.push(r, e.clone()) {
                                 self.chain(run, c, i + 1, g, s, out)?;
                             }
@@ -765,6 +858,7 @@ impl<R: Runtime> Ctx<R> {
                     if let Some((g, s)) = rows.rest() {
                         self.chain(run, c, i + 1, g, s, out)?;
                     }
+                    self.meter(step, since, n);
                     return Ok(());
                 }
                 Step::Probe { build, key, var } => {
@@ -783,8 +877,25 @@ impl<R: Runtime> Ctx<R> {
         self.end(run, &c.end, f, sel, out)
     }
 
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn end(
+        self: &Arc<Self>,
+        run: &Run,
+        end: &End,
+        f: Frame,
+        sel: Sel,
+        out: &mut Distinct,
+    ) -> Result<(), Error> {
+        if sel.is_empty() {
+            return Ok(());
+        }
+        let (since, rows) = (self.since(), sel.len());
+        self.end_of(run, end, f, sel, out)?;
+        self.meter(end, since, rows);
+        Ok(())
+    }
+
+    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+    fn end_of(
         self: &Arc<Self>,
         run: &Run,
         end: &End,
@@ -792,9 +903,6 @@ impl<R: Runtime> Ctx<R> {
         mut sel: Sel,
         out: &mut Distinct,
     ) -> Result<(), Error> {
-        if sel.is_empty() {
-            return Ok(());
-        }
         let off = &mut Catch::off();
         match end {
             End::Nothing => Ok(()),
@@ -824,7 +932,7 @@ impl<R: Runtime> Ctx<R> {
                     by.entry(v.ctor_of()?).or_default().push((r, v));
                 }
                 for (c, rows) in by {
-                    let (var, arm) = super::arm(arms, c)?;
+                    let (var, arm) = super::arm(arms.by(), c)?;
                     let s: Sel = rows.iter().map(|(r, _)| *r).collect();
                     let mut g = f.clone();
                     g.bind(*var, rows);

@@ -13,10 +13,11 @@ impl<R: Runtime> Database<R> {
     /// the rule that stops a statement. On any failure, abandon `tx` as [`Database::abandon`]
     /// does: fail with the commit's failure, or with the abort record's when it fails.
     pub(crate) fn commit(&self, tx: Txn) -> Result<Position, Error> {
-        let (sid, upto) = (tx.sid, tx.taken.upto());
+        let (sid, upto) = (tx.serial()?, tx.taken.upto());
         let written = tx.written.take();
         let mut held = tx.end();
         let begun = held.begun.take();
+        let gate = self.stats.commit_gate(&self.rt);
         let committed = self.session.txns.commit_with(
             &self.pager,
             begun,
@@ -32,10 +33,16 @@ impl<R: Runtime> Database<R> {
             Ok(c) => {
                 let changed = held.changed.take();
                 drop(held);
+                self.stats.committed(&self.rt, &changed);
+                drop(gate);
                 self.session.count_dead(&changed, true);
                 Ok(self.pager.position(c.lsn()))
             }
-            Err(e) => Err(either(self.abandon_held(held, || e, |r| r))),
+            Err(e) => {
+                drop(gate);
+                let e = self.conflicted(e);
+                Err(either(self.abandon_held(held, || e, |r| r)))
+            }
         }
     }
 

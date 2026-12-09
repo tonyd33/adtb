@@ -1,0 +1,434 @@
+//! The statistics of constructor relations, as `sys::ctor_stats` and `sys::field_stats` show
+//! them and `explain` estimates from them.
+//!
+//! A constructor relation's statistics are gathered by a scan of its heap at a snapshot of its
+//! own in a vacuum of its relation: the first after the database opens, and each once commits
+//! since the last gather inserted and deleted more rows than a fifth of the rows it counted, any
+//! row when it counted none. Its live rows are the rows the last gather counted plus those commits
+//! since its snapshot inserted, less those they deleted. A gather needs the vacuum lock; a read of
+//! the statistics, or `explain`, scans nothing.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
+use std::time::UNIX_EPOCH;
+
+use adtb_lang::ids::{engine_ctor as k, engine_field as f, held_id};
+use adtb_lang::types::{RelId, Ty};
+use adtb_sys::lock::{Lock, RwLock};
+
+use crate::exec::types::ctors;
+use crate::exec::{self, Estimates, F64, Frequent, Sketch, Val, saturated};
+use crate::mvcc::{Hold, On, Scope};
+use crate::plan::HeapId;
+use crate::runtime::Runtime;
+use crate::storage::Quarantine;
+
+use super::vacuums::Changed;
+use super::{Database, EngineRow, Error, VacuumHold};
+
+/// What the database knows of one constructor relation's rows.
+#[derive(Debug, Default)]
+struct Kept {
+    gathered: Option<Gathered>,
+    /// Inserted less deleted by commits after the snapshot of the last gather.
+    net: i64,
+    /// Inserted and deleted by those commits.
+    changed: u64,
+    /// The same counts since the snapshot of the gather that runs, while one runs.
+    pending: Option<(i64, u64)>,
+    serialization_failures: u64,
+}
+
+#[derive(Debug)]
+struct Gathered {
+    rows: u64,
+    /// The pages its heap listed.
+    pages: usize,
+    /// A sketch of each field's values, by field name.
+    fields: BTreeMap<String, Sketch>,
+    /// The most frequent values of each field, by field name.
+    values: BTreeMap<String, Frequent>,
+    /// The wall clock time of its snapshot, in microseconds since the epoch.
+    at: i64,
+}
+
+impl Kept {
+    fn stale(&self) -> bool {
+        match &self.gathered {
+            None => true,
+            Some(g) => self.changed > g.rows / 5,
+        }
+    }
+
+    fn live(&self) -> u64 {
+        let rows = self.gathered.as_ref().map_or(0, |g| g.rows);
+        u64::try_from(
+            i64::try_from(rows)
+                .unwrap_or(i64::MAX)
+                .saturating_add(self.net),
+        )
+        .unwrap_or(0)
+    }
+}
+
+/// The statistics of a database's constructor relations.
+#[derive(Default)]
+pub(super) struct Stats {
+    /// Held shared by each commit from before its commit point until its changes are counted,
+    /// and exclusively while a gather takes its snapshot: a commit's changes count in the
+    /// gather's scan or after its snapshot, never in both.
+    gate: RwLock<()>,
+    heaps: Lock<BTreeMap<HeapId, Kept>>,
+    /// The wall clock time each relation's last vacuum since the open finished.
+    vacuumed: Lock<BTreeMap<RelId, i64>>,
+    queries: super::query_stats::Queries,
+}
+
+impl Stats {
+    pub(super) fn queries(&self) -> &super::query_stats::Queries {
+        &self.queries
+    }
+
+    /// Returns the guard a commit holds until its changes are counted.
+    pub(super) fn commit_gate(&self, rt: &impl Runtime) -> impl Drop + '_ {
+        self.gate.read(rt)
+    }
+
+    /// Count the rows a commit's `changed` inserted and deleted in each heap.
+    pub(super) fn committed(&self, rt: &impl Runtime, changed: &Changed) {
+        let mut heaps = self.heaps.lock(rt);
+        for (h, c) in changed {
+            let (ins, del) = (c.inserted(), c.deleted());
+            let net = i64::try_from(ins)
+                .unwrap_or(i64::MAX)
+                .saturating_sub(i64::try_from(del).unwrap_or(i64::MAX));
+            let kept = heaps.entry(*h).or_default();
+            kept.net = kept.net.saturating_add(net);
+            kept.changed = kept.changed.saturating_add(ins + del);
+            if let Some((n, ch)) = &mut kept.pending {
+                *n = n.saturating_add(net);
+                *ch = ch.saturating_add(ins + del);
+            }
+        }
+    }
+
+    /// Record a vacuum of `rel` that finished at `at`, in microseconds since the epoch.
+    pub(super) fn vacuumed(&self, rt: &impl Runtime, rel: RelId, at: i64) {
+        self.vacuumed.lock(rt).insert(rel, at);
+    }
+}
+
+/// The fields of a row of `sys::ctor_stats`, in the order [`Database::ctor_stats`] gives them.
+const CTOR_STATS: [adtb_lang::ids::CatFieldId; 8] = [
+    f::CTOR_STATS_RELATION,
+    f::CTOR_STATS_CTOR,
+    f::CTOR_STATS_LIVE_ROWS,
+    f::CTOR_STATS_DEAD_VERSIONS,
+    f::CTOR_STATS_STORAGE,
+    f::CTOR_STATS_LAST_VACUUM,
+    f::CTOR_STATS_SERIALIZATION_FAILURES,
+    f::CTOR_STATS_QUARANTINED,
+];
+
+/// The fields of a row of `sys::field_stats`, in the order [`Database::field_stats`] gives them.
+const FIELD_STATS: [adtb_lang::ids::CatFieldId; 6] = [
+    f::FIELD_STATS_RELATION,
+    f::FIELD_STATS_CTOR,
+    f::FIELD_STATS_FIELD,
+    f::FIELD_STATS_DISTINCT,
+    f::FIELD_STATS_SAMPLED,
+    f::FIELD_STATS_UPDATED,
+];
+
+/// The rows a gather counted, a sketch of each field's values and its most frequent values.
+/// The fields of a row of `sys::field_values`, in the order [`Database::field_values`] gives
+/// them.
+const FIELD_VALUES: [adtb_lang::ids::CatFieldId; 5] = [
+    f::FIELD_VALUES_RELATION,
+    f::FIELD_VALUES_CTOR,
+    f::FIELD_VALUES_FIELD,
+    f::FIELD_VALUES_VALUE,
+    f::FIELD_VALUES_FREQUENCY,
+];
+
+/// One constructor relation: its relation, its constructor's position and its heap.
+#[derive(Clone, Copy)]
+struct Of {
+    rel: RelId,
+    ctor: u32,
+    heap: HeapId,
+}
+
+impl<R: Runtime> Database<R> {
+    /// Returns `e`, counting a serialization failure against the constructor relation whose heap
+    /// it names.
+    pub(super) fn conflicted(&self, e: Error) -> Error {
+        if let Error::Exec(exec::Error::Serialization(c)) = &e
+            && let On::Heap(id) = c.on()
+            && let Some(h) = (self.bindings.heaps().iter())
+                .find(|(_, b)| b.heap.id().0 == id)
+                .map(|(h, _)| *h)
+        {
+            let mut heaps = self.stats.heaps.lock(&self.rt);
+            heaps.entry(h).or_default().serialization_failures += 1;
+        }
+        e
+    }
+
+    pub(super) fn wall_micros(&self) -> i64 {
+        (self.pager.wall().duration_since(UNIX_EPOCH)).map_or(0, |d| saturated(d.as_micros()))
+    }
+
+    fn quarantined_heap(&self, heap: HeapId) -> bool {
+        let id = self.bindings.heaps()[&heap].heap.id().0;
+        self.pager.quarantined().contains(&Quarantine::Heap(id))
+    }
+
+    /// Returns every constructor relation of the database.
+    fn constructor_relations(&self) -> Vec<Of> {
+        (self.rels.values())
+            .flat_map(|r| {
+                (r.ctors.iter().enumerate()).map(|(c, ctor)| Of {
+                    rel: r.id,
+                    ctor: u32::try_from(c).expect("a sum has fewer than 2^32 constructors"),
+                    heap: ctor.heap,
+                })
+            })
+            .collect()
+    }
+
+    /// Returns the statistics of the rows of `of` the snapshot `hold` reads, taken at `at`.
+    fn scan_stats(
+        &self,
+        (hold, at): (&Hold, i64),
+        of: Of,
+        pace: &mut dyn FnMut() -> bool,
+    ) -> Result<Gathered, Error> {
+        let rel = &self.rels[&of.rel];
+        let names: Vec<String> = ctors(&self.schema, &rel.elem)
+            .and_then(|cs| cs.into_iter().nth(of.ctor as usize))
+            .ok_or(super::Broken::StatsUnkeyed(of.rel))?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        let mut each: Vec<(Sketch, Frequent)> = names.iter().map(|_| Default::default()).collect();
+        let mut rows = 0;
+        let grant = (exec::Budget::new(usize::MAX).admit(usize::MAX))
+            .expect("a budget admits its whole limit");
+        let reader = self.session.txns.reader(&self.pager, hold, None);
+        let store = exec::Store::untracked(reader, self.bindings.clone());
+        let ctor = &rel.ctors[of.ctor as usize];
+        let listing = store.pages(ctor.heap)?;
+        for p in &listing.pages {
+            if !pace() {
+                return Err(exec::Error::Cancelled.into());
+            }
+            let morsel = self.options.morsel_rows;
+            let flow =
+                store.scan_pages(ctor.heap, std::slice::from_ref(p), morsel, &grant, |b| {
+                    for i in 0..b.len() {
+                        rows += 1;
+                        let fields = exec::from_stored_row(&ctor.convs, &b.row(i))?;
+                        for ((s, f), v) in each.iter_mut().zip(&fields) {
+                            s.add(v);
+                            f.add(v);
+                        }
+                    }
+                    Ok(ControlFlow::Continue(()))
+                })?;
+            if flow.is_break() {
+                break;
+            }
+        }
+        let (sketches, frequent): (Vec<Sketch>, Vec<Frequent>) = each.into_iter().unzip();
+        Ok(Gathered {
+            rows,
+            pages: listing.pages.len(),
+            fields: names.iter().cloned().zip(sketches).collect(),
+            values: names.into_iter().zip(frequent).collect(),
+            at,
+        })
+    }
+
+    /// Returns the estimates of the heaps `heaps` that were gathered.
+    pub(super) fn estimates(&self, heaps: &BTreeSet<HeapId>) -> Estimates {
+        let mut out = Estimates::default();
+        for of in self.constructor_relations() {
+            if !heaps.contains(&of.heap) {
+                continue;
+            }
+            let held = self.stats.heaps.lock(&self.rt);
+            if let Some(k) = held.get(&of.heap)
+                && let Some(g) = &k.gathered
+            {
+                out.insert(of.heap, k.live(), g.fields.clone());
+            }
+        }
+        out
+    }
+
+    /// Returns the rows of `sys::ctor_stats`.
+    pub(super) fn ctor_stats(&self) -> Result<BTreeSet<Val>, Error> {
+        let layout = EngineRow::new(&self.schema, k::CTOR_STATS, CTOR_STATS)?;
+        let mut out = BTreeSet::new();
+        for of in self.constructor_relations() {
+            let (rel, ctor) = self.keys(of)?;
+            let dead = self.session.dead.lock(&self.rt).of(of.heap);
+            let vacuumed = self.stats.vacuumed.lock(&self.rt).get(&of.rel).copied();
+            let held = self.stats.heaps.lock(&self.rt);
+            let kept = held.get(&of.heap);
+            let live = kept.map_or(0, Kept::live);
+            let failures = kept.map_or(0, |k| k.serialization_failures);
+            let storage = (kept.and_then(|k| k.gathered.as_ref()))
+                .map_or_else(|| "not gathered".into(), |g| format!("{} pages", g.pages));
+            out.insert(layout.row([
+                rel,
+                ctor,
+                Val::Int(saturated(live)),
+                Val::Int(saturated(dead)),
+                Val::text(&storage),
+                vacuumed.map_or_else(Val::none, |at| Val::some(Val::Instant(at))),
+                Val::Int(saturated(failures)),
+                Val::bool(self.quarantined_heap(of.heap)),
+            ]));
+        }
+        Ok(out)
+    }
+
+    /// Returns the rows of `sys::field_stats`.
+    pub(super) fn field_stats(&self) -> Result<BTreeSet<Val>, Error> {
+        let layout = EngineRow::new(&self.schema, k::FIELD_STATS, FIELD_STATS)?;
+        let mut out = BTreeSet::new();
+        for of in self.constructor_relations() {
+            let (rel, ctor) = self.keys(of)?;
+            let ids = self.field_ids(of);
+            let held = self.stats.heaps.lock(&self.rt);
+            let Some(g) = held.get(&of.heap).and_then(|k| k.gathered.as_ref()) else {
+                continue;
+            };
+            for (name, sketch) in &g.fields {
+                let id = ids.get(name).ok_or(super::Broken::StatsUnkeyed(of.rel))?;
+                out.insert(layout.row([
+                    rel.clone(),
+                    ctor.clone(),
+                    Val::Int(saturated(id.raw())),
+                    Val::F64(F64::new(sketch.distinct())),
+                    Val::Int(saturated(g.rows)),
+                    Val::Instant(g.at),
+                ]));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns the rows of `sys::field_values`: of each field of each gathered constructor
+    /// relation, its most frequent values, printed, with the share of the rows gathered each
+    /// was counted in.
+    pub(super) fn field_values(&self) -> Result<BTreeSet<Val>, Error> {
+        let layout = EngineRow::new(&self.schema, k::FIELD_VALUE, FIELD_VALUES)?;
+        let mut out = BTreeSet::new();
+        for of in self.constructor_relations() {
+            let (rel, ctor) = self.keys(of)?;
+            let ids = self.field_ids(of);
+            let types: BTreeMap<String, Ty> = ctors(&self.schema, &self.rels[&of.rel].elem)
+                .and_then(|cs| cs.into_iter().nth(of.ctor as usize))
+                .ok_or(super::Broken::StatsUnkeyed(of.rel))?
+                .into_iter()
+                .collect();
+            let held = self.stats.heaps.lock(&self.rt);
+            let Some(g) = held.get(&of.heap).and_then(|k| k.gathered.as_ref()) else {
+                continue;
+            };
+            for (name, frequent) in &g.values {
+                let id = ids.get(name).ok_or(super::Broken::StatsUnkeyed(of.rel))?;
+                let ty = types.get(name).ok_or(super::Broken::StatsUnkeyed(of.rel))?;
+                for (v, n) in frequent.counted() {
+                    out.insert(layout.row([
+                        rel.clone(),
+                        ctor.clone(),
+                        Val::Int(saturated(id.raw())),
+                        Val::text(&exec::print(&self.schema, ty, v)?),
+                        Val::F64(F64::new(n as f64 / g.rows as f64)),
+                    ]));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns the keys of `of`'s relation and constructor in the catalog.
+    fn keys(&self, of: Of) -> Result<(Val, Val), Error> {
+        let rel = held_id(self.schema.ids().relation_id(of.rel));
+        let key_index = self.rels[&of.rel].key_index;
+        let ctor = (self.bindings.indexes()[&key_index].ctors.iter())
+            .find(|(_, c)| **c == of.ctor)
+            .map(|(id, _)| id.0)
+            .ok_or(super::Broken::StatsUnkeyed(of.rel))?;
+        Ok((Val::Int(saturated(rel.raw())), Val::Int(i64::from(ctor))))
+    }
+
+    /// Returns the catalog id of each field of a row of `of`, by name.
+    fn field_ids(&self, of: Of) -> BTreeMap<String, adtb_lang::ids::CatFieldId> {
+        let def = self.schema.relation(of.rel).elem_def;
+        let td = self.schema.ty(def);
+        (self.schema.ids().type_field_ids(def))
+            .filter(|(fr, _)| fr.ctor().is_none_or(|own| own == of.ctor))
+            .map(|(fr, id)| (td.field_def(fr).name.clone(), id))
+            .collect()
+    }
+}
+
+impl<R: Runtime> VacuumHold<'_, R> {
+    /// Gather the statistics of each constructor relation of `rel` whose statistics are stale.
+    /// Call `pace` before each page it reads, and stop with `Cancelled` once it returns false.
+    /// Returns whether it gathered any.
+    pub(super) fn gather_stale(
+        &self,
+        rel: RelId,
+        pace: &mut dyn FnMut() -> bool,
+    ) -> Result<bool, Error> {
+        let ofs = self.db().constructor_relations();
+        let mut gathered = false;
+        for of in ofs.into_iter().filter(|o| o.rel == rel) {
+            gathered |= self.gather(of, pace)?;
+        }
+        Ok(gathered)
+    }
+
+    /// Gather the statistics of `of` when they are stale and its heap is not quarantined.
+    /// Returns whether it gathered them.
+    fn gather(&self, of: Of, pace: &mut dyn FnMut() -> bool) -> Result<bool, Error> {
+        let db = self.db();
+        if db.quarantined_heap(of.heap) {
+            return Ok(false);
+        }
+        if !db
+            .stats
+            .heaps
+            .lock(&db.rt)
+            .entry(of.heap)
+            .or_default()
+            .stale()
+        {
+            return Ok(false);
+        }
+        let hold = {
+            let _gate = db.stats.gate.write(&db.rt);
+            let hold = db.session.txns.take(Scope::Every)?;
+            let mut heaps = db.stats.heaps.lock(&db.rt);
+            heaps.entry(of.heap).or_default().pending = Some((0, 0));
+            hold
+        };
+        let scanned = db.scan_stats((&hold, db.wall_micros()), of, pace);
+        drop(hold);
+        let mut heaps = db.stats.heaps.lock(&db.rt);
+        let kept = heaps.entry(of.heap).or_default();
+        let pending = kept.pending.take();
+        let gathered = scanned?;
+        let (net, changed) = pending.unwrap_or_default();
+        kept.gathered = Some(gathered);
+        kept.net = net;
+        kept.changed = changed;
+        Ok(true)
+    }
+}

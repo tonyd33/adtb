@@ -198,6 +198,16 @@ pub(super) struct Change {
     pub(super) undone: u64,
 }
 
+impl Change {
+    pub(super) fn inserted(&self) -> u64 {
+        self.inserted
+    }
+
+    pub(super) fn deleted(&self) -> u64 {
+        self.deleted
+    }
+}
+
 pub(super) type Changed = BTreeMap<HeapId, Change>;
 
 /// The heaps of each relation, each with the id its watermark is held under.
@@ -229,6 +239,11 @@ impl Dead {
             let dead = if committed { c.deleted } else { c.inserted };
             *self.heaps.entry(*heap).or_default() += dead + c.undone;
         }
+    }
+
+    /// Returns the versions made dead in heap `h` and not yet freed by a vacuum since the open.
+    pub(super) fn of(&self, h: HeapId) -> u64 {
+        self.heaps.get(&h).copied().unwrap_or(0)
     }
 
     /// Mark the worker woken if it is idle. Returns the worker to unpark.
@@ -331,6 +346,8 @@ impl<R: Runtime> Database<R> {
         pages: u64,
         kept: bool,
     ) {
+        let at = self.wall_micros();
+        self.stats.vacuumed(&self.rt, rel, at);
         let mut d = self.session.dead.lock(&self.rt);
         for (heap, n) in freed {
             if let Some(count) = d.heaps.get_mut(heap) {

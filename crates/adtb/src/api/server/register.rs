@@ -5,7 +5,7 @@ use crate::catalog::Origin;
 use crate::runtime::Runtime;
 
 use super::super::bundle::{self, BundleWriter, Claim, Registrant, Stored};
-use super::super::registered::{self, Checked, Over, Registration};
+use super::super::registered::{self, Checked, Over, Owed, Registration};
 use super::super::text::DynRows;
 use super::super::{Engine, Error, OWNER_ID};
 use super::store;
@@ -41,7 +41,7 @@ impl<R: Runtime> RoleAuthority<R> {
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
-        store::run(e, true, &mut |e, tx, id, changes| {
+        let plans = store::run(e, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             self.checked(session, &t, e, tx)?;
             let by = session.id.0;
@@ -69,21 +69,33 @@ impl<R: Runtime> RoleAuthority<R> {
                     return Err(denied(lacks.join("\n")));
                 }
             }
-            claim.rows(e.schema(), &mut |relation, insert, row| {
+            let mut write = |relation, insert, row| {
                 if insert {
                     changes.insert(relation, row);
                 } else {
                     changes.delete(relation, row);
                 }
-            });
+            };
+            claim.rows(e.schema(), &mut write);
+            let deployed = e.deployed.read(&e.rt);
+            let call_id = |c: &Checked, name: &str| {
+                let claimed = claim.calls.iter().find(|(_, r)| r.name == name);
+                claimed
+                    .map(|(id, _)| *id)
+                    .or_else(|| deployed.call_id(c.name(), name))
+            };
+            let plans = e.replan_in(tx, (&[&checked], Owed::Both), &call_id, &mut write);
+            let plans = plans.map_err(|err| e.write_error(id, err))?;
             let w = tx
                 .catalog_writer()
                 .expect("a write transaction of the write path has an id");
             e.deployment
                 .insert(&e.pager, e.db.txns(), w, &claim.facts)
-                .map_err(|err| e.catalog_error(id, err))
+                .map_err(|err| e.catalog_error(id, err))?;
+            Ok(plans)
         })?;
         serve(&writer, checked, &claim);
+        e.db.current_plans(plans);
         Ok(e.bundle_rows(&claim.row))
     }
 }

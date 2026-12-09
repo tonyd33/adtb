@@ -6,8 +6,8 @@ scripts/probes/plan-values.test:24: the plan differs at `.format`
   expected: 2
   actual:   1
 scripts/probes/plan-values.test:29: the plan differs at `.root.kind`
-  expected: "Set"
-  actual:   a member no plan step compares
+  expected: "Scan"
+  actual:   "Set"
 scripts/probes/plan-values.test:34: the plan differs at `.change`
   expected: {}
   actual:   nothing

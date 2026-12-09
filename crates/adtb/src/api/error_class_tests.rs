@@ -450,6 +450,11 @@ fn term_broken_rows() -> Vec<Row> {
     let c = Class::Checker;
     vec![
         broken_row(B::ReadOnly, c, "a read-only transaction runs no write"),
+        broken_row(
+            B::Untracked,
+            c,
+            "an untracked read runs no write and has no safety",
+        ),
         broken_row(B::ScanPathNotText, c, "a file scan's path is a Text"),
         broken_row(
             B::RowsNotSet(Val::Int(1)),
@@ -578,6 +583,17 @@ fn call_broken_rows() -> Vec<Row> {
                 adtb_lang::ids::engine_ctor::ROLE
             ),
         ),
+        broken_row(B::PlanRow, c, "a stored plan is a row of `catalog::plans`"),
+        broken_row(
+            B::Unserved("web-1.0::names".into()),
+            c,
+            "a registration serves `web-1.0::names`",
+        ),
+        broken_row(
+            B::StatsUnkeyed(RelId(3)),
+            c,
+            "each constructor and field of relation 3 has an id",
+        ),
         broken_row(
             B::PastRange {
                 row: "sys::commit_times".into(),
@@ -634,7 +650,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 82;
+const SLOTS: usize = 86;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -719,6 +735,10 @@ fn slot(e: &write::Error) -> usize {
             B::Catalog(_) => 64,
             B::EngineCtor { .. } => 78,
             B::PastRange { .. } => 79,
+            B::StatsUnkeyed(_) => 82,
+            B::Unserved(_) => 83,
+            B::PlanRow => 84,
+            B::Untracked => 85,
             B::NoDenial(_) => 66,
             B::ChecksSpent => 65,
             B::Unadmitted { .. } => 67,
