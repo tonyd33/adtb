@@ -106,6 +106,12 @@ impl<'a, R: Runtime> Change<'a, R> {
         Ok(Landed { committed, mark })
     }
 
+    /// Name `version` in the change's commit record as the schema version it brings the database
+    /// to.
+    pub(super) fn migrating(&self, version: u64) {
+        self.m.txns.migrating(&self.begun, version);
+    }
+
     /// Release the snapshot and commit, changing the catalog root page `root` through `also` and
     /// removing the marks of `release` in the log batch of the commit record. Returns the commit,
     /// its mark still recorded.

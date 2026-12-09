@@ -1,0 +1,309 @@
+//! Restores to a point past a backup's end: the archive's segments of the backup's epoch extend
+//! the backup's log, and the restored log is cut after the last commit the point covers.
+
+use std::collections::BTreeMap;
+
+use crate::runtime::Runtime;
+
+use super::archive::epoch_dir;
+use super::backup::{
+    BackupError, Fs, IO_CHUNK, Io, LOG, Manifest, PARTIAL, inside, open_segments, read_failed,
+};
+use super::block::{LogImage, LogProblem, LogSource, Mode, Slot, batch_at, scan};
+use super::digest::hex;
+use super::log::{FileSource, parse_segment, segment_name};
+use super::record::Record;
+use super::{Lsn, Position};
+
+/// The state a restore yields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Point {
+    /// The latest state the backup and the archive reach.
+    Latest,
+    /// Every commit whose record is at or before the position.
+    Position(Position),
+    /// Every commit recorded at or before the instant, in nanoseconds since the Unix epoch, up to
+    /// the first recorded after it.
+    Time(u64),
+    /// Every commit before the one whose migration brought the database to the schema version.
+    Before(u64),
+}
+
+/// The log a restore writes: where it ends, and the blocks of the batch it cuts short.
+struct Cut {
+    end: Lsn,
+    batch: Option<(Lsn, Vec<u8>)>,
+}
+
+fn damaged() -> BackupError {
+    BackupError::Damaged {
+        part: LOG.to_owned(),
+    }
+}
+
+/// Copy each segment the archive at `dest` holds of the backup's epoch, from the one holding the
+/// backup's end, in order and gapless, into the restored log `log_dir`. Returns how many it
+/// copied.
+///
+/// Postconditions:
+/// - Each copied segment matched the hash its name states and every byte the backup's log holds
+///   of it, or the copy failed as damaged naming the archived file.
+/// - A segment missing while a later one is held fails as damaged naming the missing one.
+pub(super) fn extend<R: Runtime>(
+    fs: &mut Fs<R>,
+    dest: &str,
+    m: &Manifest,
+    log_dir: &str,
+) -> Io<usize> {
+    let dir = epoch_dir(dest, &m.header.file_id, m.end.epoch);
+    let mut held = BTreeMap::new();
+    for path in fs.list(&dir)? {
+        let name = path.rsplit_once('/').map_or(path.as_str(), |(_, n)| n);
+        let Some((stem, hash)) = name.split_once('-').filter(|_| !name.contains(PARTIAL)) else {
+            continue;
+        };
+        if let Some(base) = parse_segment(stem)
+            && held
+                .insert(base, (inside(&dir, name), hash.to_owned()))
+                .is_some()
+        {
+            return Err(BackupError::Damaged {
+                part: inside(&dir, stem),
+            });
+        }
+    }
+    let segment = m.header.segment_size;
+    let end = m.end.lsn.0;
+    let mut base = end - end % segment;
+    let mut copied = 0;
+    while let Some((path, hash)) = held.get(&base) {
+        let to = inside(log_dir, &segment_name(base));
+        copy_archived(fs, (path, hash), &to, segment, end.saturating_sub(base))?;
+        copied += 1;
+        base += segment;
+    }
+    if held.range(base..).next().is_some() {
+        return Err(BackupError::Damaged {
+            part: inside(&dir, &segment_name(base)),
+        });
+    }
+    Ok(copied)
+}
+
+/// Copy the archived segment `from` named by `hash` to `to`, whose first `prefix` bytes it must
+/// match.
+fn copy_archived<R: Runtime>(
+    fs: &mut Fs<R>,
+    (from, hash): (&str, &str),
+    to: &str,
+    segment: u64,
+    prefix: u64,
+) -> Io<()> {
+    let refused = || BackupError::Damaged {
+        part: from.to_owned(),
+    };
+    let (source, len) = fs.open(from, false)?;
+    fs.closing(from, source, |fs| {
+        if len != segment {
+            return Err(refused());
+        }
+        let (target, _) = fs.open(to, true)?;
+        fs.closing(to, target, |fs| {
+            let mut sum = blake3::Hasher::new();
+            let mut at = 0;
+            while at < len {
+                let n = IO_CHUNK.min(len - at);
+                let bytes = fs.read(from, source, at, n as usize)?;
+                sum.update(&bytes);
+                if at < prefix {
+                    let k = (prefix - at).min(n) as usize;
+                    let held = fs.read(to, target, at, n as usize)?;
+                    if held[..k] != bytes[..k] {
+                        return Err(refused());
+                    }
+                }
+                fs.write(to, target, at, &bytes)?;
+                at += n;
+            }
+            if hex(sum.finalize().as_bytes()) != hash {
+                return Err(refused());
+            }
+            fs.sync(to, target)
+        })
+    })
+}
+
+/// Cut the restored log in `log_dir` after the last commit `to` covers, no earlier than the
+/// backup's end. When `extended`, zero what follows the cut in its segment and remove the
+/// segments after it. Returns where the log ends.
+///
+/// Fail with [`BackupError::Unreachable`] when the log cannot show the state `to` names: a
+/// position of another epoch, before the backup's end or past the log, an instant before the
+/// backup's end or with no commit recorded after it, or a schema version no commit past the
+/// backup's end migrated to.
+pub(super) fn cut<R: Runtime>(
+    fs: &mut Fs<R>,
+    m: &Manifest,
+    log_dir: &str,
+    to: Point,
+    extended: bool,
+) -> Io<Lsn> {
+    if !extended && to == Point::Latest {
+        return Ok(m.end.lsn);
+    }
+    let mut files = BTreeMap::new();
+    let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
+        let mut img = FileSource::image(
+            fs.drv.fork(),
+            m.header.log_block as usize,
+            m.header.segment_size,
+            m.header.file_id,
+            m.header.page_size as usize,
+            files.clone(),
+        );
+        chosen(&mut img, m, to)
+    });
+    for file in files.into_values() {
+        let closed = fs.close(log_dir, file);
+        out = out.and_then(|cut| closed.map(|()| cut));
+    }
+    let cut = out?;
+    let segment = m.header.segment_size;
+    if let Some((start, blocks)) = &cut.batch {
+        write_log(fs, log_dir, segment, *start, blocks)?;
+    }
+    if extended {
+        clear_after(fs, log_dir, segment, cut.end)?;
+    }
+    Ok(cut.end)
+}
+
+fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cut> {
+    let (end, block) = (m.end.lsn, img.block);
+    let first = Lsn(m.start.lsn.0 - m.start.lsn.0 % block as u64);
+    if img.slot(first) == Slot::Unreadable {
+        return Err(read_failed(first));
+    }
+    let from = img.batch_start(m.start.lsn).ok_or_else(damaged)?;
+    let (mut last, mut later, mut early) = (None, false, false);
+    let scanned = scan(img, from, Mode::Recovery, |batch, _| {
+        for (lsn, record) in batch.records(block).into_iter().flatten() {
+            let Record::Commit {
+                wall_nanos,
+                migrated,
+                ..
+            } = record
+            else {
+                continue;
+            };
+            let covered = match to {
+                Point::Latest => true,
+                Point::Position(p) => lsn <= p.lsn,
+                Point::Time(t) => !later && wall_nanos <= t,
+                Point::Before(v) => !later && migrated != Some(v),
+            };
+            if !covered {
+                early |= lsn < end;
+                later = true;
+            } else if lsn >= end {
+                last = Some((lsn, batch.start));
+            }
+        }
+    });
+    let mut findings = scanned.findings.iter();
+    if let Some(f) = findings.find(|f| f.problem == LogProblem::Unreadable) {
+        return Err(read_failed(f.lsn));
+    }
+    if scanned.end < end {
+        return Err(damaged());
+    }
+    let newest = Position {
+        epoch: m.end.epoch,
+        lsn: scanned.end,
+    };
+    let unreachable = BackupError::Unreachable {
+        oldest: m.end,
+        newest,
+    };
+    match to {
+        Point::Latest => {
+            return Ok(Cut {
+                end: scanned.end,
+                batch: None,
+            });
+        }
+        Point::Position(p) if p.epoch != m.end.epoch || p.lsn < end || p.lsn > scanned.end => {
+            return Err(unreachable);
+        }
+        Point::Time(t) if early || !later || t < ended_at(m) => return Err(unreachable),
+        Point::Before(_) if early || !later => return Err(unreachable),
+        Point::Position(_) | Point::Time(_) | Point::Before(_) => {}
+    }
+    let Some((lsn, start)) = last else {
+        return Ok(Cut { end, batch: None });
+    };
+    let batch = batch_at(img, start).ok_or_else(damaged)?;
+    let blocks = batch
+        .cut_after(lsn, block, &img.file_id)
+        .ok_or_else(damaged)?;
+    Ok(Cut {
+        end: Lsn(start.0 + blocks.len() as u64),
+        batch: Some((start, blocks)),
+    })
+}
+
+/// Returns the instant the backup's copy ended, in nanoseconds since the Unix epoch: every commit
+/// the backup holds was recorded at or before it.
+fn ended_at(m: &Manifest) -> u64 {
+    u64::try_from(m.end_time).map_or(0, |micros| micros.saturating_mul(1000))
+}
+
+/// Write `blocks` to the log in `log_dir` from `start`, across its segments.
+fn write_log<R: Runtime>(
+    fs: &mut Fs<R>,
+    log_dir: &str,
+    segment: u64,
+    start: Lsn,
+    blocks: &[u8],
+) -> Io<()> {
+    let mut at = 0;
+    while at < blocks.len() {
+        let lsn = start.0 + at as u64;
+        let base = lsn - lsn % segment;
+        let n = ((base + segment - lsn) as usize).min(blocks.len() - at);
+        let path = inside(log_dir, &segment_name(base));
+        let (file, _) = fs.open(&path, false)?;
+        fs.closing(&path, file, |fs| {
+            fs.write(&path, file, lsn - base, &blocks[at..at + n])?;
+            fs.sync(&path, file)
+        })?;
+        at += n;
+    }
+    Ok(())
+}
+
+/// Zero the log in `log_dir` from `end` to the end of its segment, and remove every segment
+/// from `end` on.
+fn clear_after<R: Runtime>(fs: &mut Fs<R>, log_dir: &str, segment: u64, end: Lsn) -> Io<()> {
+    let base = end.0 - end.0 % segment;
+    for path in fs.list(log_dir)? {
+        if parse_segment(&path).is_some_and(|b| b >= end.0) {
+            fs.remove(&path)?;
+        }
+    }
+    if base == end.0 {
+        return Ok(());
+    }
+    let path = inside(log_dir, &segment_name(base));
+    let (file, _) = fs.open(&path, false)?;
+    fs.closing(&path, file, |fs| {
+        let zeros = vec![0; IO_CHUNK as usize];
+        let mut at = end.0 - base;
+        while at < segment {
+            let n = IO_CHUNK.min(segment - at).min(IO_CHUNK - at % IO_CHUNK);
+            fs.write(&path, file, at, &zeros[..n as usize])?;
+            at += n;
+        }
+        fs.sync(&path, file)
+    })
+}

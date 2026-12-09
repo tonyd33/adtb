@@ -72,6 +72,9 @@ struct State {
     pins: BTreeMap<u64, usize>,
     /// The length of the retention window.
     window: Duration,
+    /// The schema version the migration of each running transaction that applies one brings the
+    /// database to.
+    migrating: BTreeMap<Xid, u64>,
 }
 
 /// Why a read of the past is refused.
@@ -247,6 +250,7 @@ impl<R: Runtime> Transactions<R> {
             opened: pager.durable(),
             pins: BTreeMap::new(),
             window: Duration::ZERO,
+            migrating: BTreeMap::new(),
         };
         Transactions(Arc::new(Shared {
             waits: Waits::new(rt.clone()),
@@ -289,6 +293,15 @@ impl<R: Runtime> Transactions<R> {
     /// Returns the id the next transaction gets.
     pub fn next(&self) -> Xid {
         self.state.lock(&self.rt).next
+    }
+
+    /// Name `version` in the commit record of `begun` as the schema version its migration brings
+    /// the database to.
+    pub fn migrating(&self, begun: &Begun, version: u64) {
+        self.state
+            .lock(&self.rt)
+            .migrating
+            .insert(begun.xid, version);
     }
 
     pub fn running(&self) -> BTreeSet<Xid> {
@@ -492,11 +505,12 @@ impl<R: Runtime> Transactions<R> {
         x: Xid,
         also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
     ) -> Result<Lsn, Error> {
+        let migrated = st.migrating.get(&x).copied();
         let time = (nanos(self.rt.wall()) / 1000 * 1000).max(st.last_time);
         if let Some(past) = self.history.get() {
             past.record_commit(pager, x, time).map_err(Error::History)?;
         }
-        let committed = self.clog.read(&self.rt).commit_at(pager, x, time, also);
+        let committed = (self.clog.read(&self.rt)).commit_at(pager, x, (time, migrated), also);
         let lsn = self.checked(committed)?;
         st.last_commit = Some(lsn);
         st.last_time = time;
@@ -955,6 +969,7 @@ impl<R: Runtime> Shared<R> {
         self.pager.steps().at(crate::steps::Step::Recording);
         let recorded = contain(AssertUnwindSafe(|| record(&mut st)));
         st.running.remove(&x);
+        st.migrating.remove(&x);
         wake.x = Some(x);
         let recorded = match recorded {
             Ok(recorded) => recorded,

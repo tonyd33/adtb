@@ -16,6 +16,11 @@
 //!   level; `default` restores the engine's.
 //! - `option export_roots PATH...`: the directories a session confined to them may write in, for
 //!   each later open; none, with no PATH.
+//! - `option archive PATH`: the log archive of each later open and restore, none with no PATH.
+//! - `option segment_size N`: the bytes of each log segment of a file a later open creates.
+//! - `spoil FILE`, `remove PREFIX`, `mkdir DIR`: with no database open, a byte of the file FILE
+//!   inverted, every file whose path starts with PREFIX removed, or the directory DIR created, on
+//!   the device. A spoil or remove that meets no file differs.
 //! - `migrate [at V] [refused VALUE]`: the body's migrations, each starting at a `module` line,
 //!   appended to the log, after its first V - 1 when `at V`, and the file reopened with it;
 //!   `at V` with no body reopens the file with the first V - 1.
@@ -296,6 +301,7 @@ enum Knob {
     MorselRows,
     RangePages,
     SpillBytes,
+    SegmentSize,
     FixRounds,
     LockTuples,
     LockPages,
@@ -309,6 +315,8 @@ enum Head {
     Use(String),
     QueryMemory(Option<u64>),
     ExportRoots(Vec<String>),
+    Archive(Option<String>),
+    Files(fault::FileEdit),
     Knob(Knob, Option<usize>),
     Migrate {
         at: Option<usize>,

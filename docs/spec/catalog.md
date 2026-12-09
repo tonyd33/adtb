@@ -1234,6 +1234,7 @@ Module `sys`, types:
 | 319 | `Format` | 320 (one constructor) |
 | 366 | `CommitTime` | 367 (one constructor) |
 | 368 | `SafeSnapshotMark` | 369 (one constructor) |
+| 477 | `ArchiveState` | 478 (one constructor) |
 
 Module `sys`, relation variables:
 
@@ -1261,13 +1262,14 @@ Module `sys`, relation variables:
 | 340 | `sys::format` |
 | 370 | `sys::commit_times` |
 | 371 | `sys::safe_snapshots` |
+| 479 | `sys::archive` |
 
 
-Ids from 341 to 476 are listed in the rows of the types they belong
+Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 477 to 1023 are unassigned.
+to 309 and from 480 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1285,11 +1287,13 @@ from 471. They take ids 0 to 563:
 and 570, `Finding.Structure` its field `where` at id 571,
 `RejectReason.BackupDamaged` its field `part` at id 572, and
 `RejectReason.RestorePointUnavailable` its fields `oldest` and `newest` at
-ids 573 and 574, and `ClauseBody.Scope` its field `set` at id 575.
+ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
+`ArchiveState` its fields `destination`, `archived`, `lag` and
+`failure` at ids 576 to 579.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
-they end at 60. A field or index that a later edition or catalog
+they end at 61, the key of `sys::archive`. A field or index that a later edition or catalog
 version adds takes the next id of its space not used in any earlier
 one. The engine declares no named sets, constraints, defaults or
 computed fields. The prelude is not part of a schema: its functions
@@ -2067,6 +2071,22 @@ a server may export into, empty by default;
 sampling (§13). They are shown read-only in a volatile relation,
 with whether each value was derived or given:
 
+The log archive's state shows in a volatile relation: one row while an
+archive destination is set, none otherwise. `archived` is the position
+past the last log segment the archive holds of the file's current
+epoch, `None` until a pass of the archive has read the destination;
+`lag` is the bytes of durable log past it; `failure` says why the last
+pass stopped. A failed pass stops no commit: the log keeps every
+segment the archive does not hold, and each later pass, at most a
+second apart, copies them in order from the first the archive lacks. A full `verify` reports a failure
+as a `Structure` finding naming the destination (§11.1).
+
+```adt
+type ArchiveState = { destination: Text, archived: Option Position, lag: I64,
+                      failure: Option Text }
+relation sys::archive : ArchiveState volatile key destination
+```
+
 ```adt
 type ProcessOption = { id: Key process_options, name: Text, value: Text, derived: Bool }
 relation sys::process_options : ProcessOption volatile
@@ -2146,7 +2166,8 @@ and checks:
    `catalog::migrations` is its version's hash
    ([evolution.md §2.1](evolution.md#21-position-and-hash)) as the log
    chains it; each row whose hash differs, and each version of the log
-   with no row, is a `Structure` finding.
+   with no row, is a `Structure` finding. A log archive whose last pass
+   failed (§10.3) is a `Structure` finding too.
 
 A free page holds nothing, and neither check reads its contents as
 damage. A write the page lost before it was freed is still a lost

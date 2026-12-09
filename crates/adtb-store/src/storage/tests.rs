@@ -275,6 +275,12 @@ fn records_round_trip() {
         Record::Commit {
             xid: 8,
             wall_nanos: 99,
+            migrated: None,
+        },
+        Record::Commit {
+            xid: 10,
+            wall_nanos: 100,
+            migrated: Some(3),
         },
         Record::Abort { xid: 9 },
         Record::XidAllocation { next: 1000 },
@@ -469,7 +475,12 @@ fn diff_edits_turn_old_into_new_at_every_alignment() {
 fn records(n: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for xid in 0..n as u64 {
-        Record::Commit { xid, wall_nanos: 0 }.encode(&mut out);
+        Record::Commit {
+            xid,
+            wall_nanos: 0,
+            migrated: None,
+        }
+        .encode(&mut out);
     }
     out
 }
@@ -718,6 +729,7 @@ fn committed_segments() -> Segments {
             Record::Commit {
                 xid: n,
                 wall_nanos: 0,
+                migrated: None,
             }
             .encode(&mut data);
             b.copy_from_slice(&frame(

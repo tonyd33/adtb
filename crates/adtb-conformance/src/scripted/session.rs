@@ -368,6 +368,7 @@ fn starts_process(head: &Head) -> bool {
             | Head::Reopen { .. }
             | Head::Schema { .. }
             | Head::Probe(fault::Probed::Files(_))
+            | Head::Files(_)
     )
 }
 
@@ -464,6 +465,7 @@ impl Script {
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::Archive(_)
             | Head::Knob(..)
             | Head::Log
             | Head::Bundle { .. }
@@ -486,6 +488,10 @@ impl Script {
             Head::Probe(fault::Probed::Files(prefix)) => {
                 self.out
                     .extend(fault::probe_files(rt, &first, prefix).err());
+                return;
+            }
+            Head::Files(edit) => {
+                self.out.extend(fault::edit_files(rt, &first, edit).err());
                 return;
             }
             _ => {
@@ -684,6 +690,7 @@ impl Script {
             Head::ExportRoots(paths) => {
                 self.options.export_roots = paths.iter().map(PathBuf::from).collect();
             }
+            Head::Archive(path) => self.options.log_archive = path.as_ref().map(PathBuf::from),
             Head::Log => self.log.extend(read::migrations(&step.body)),
             Head::Bundle { .. } | Head::Loose(_) => self.bundles.push(step.clone()),
             Head::Host(names) if names.is_empty() => self.options.host_fns = HostFns::new(),
@@ -706,11 +713,13 @@ impl Script {
             | Head::Use(_)
             | Head::Migrate { .. }
             | Head::Reopen { .. }
-            | Head::Schema { .. } => {
-                unreachable!("read takes seeds and uses, and session takes opens")
+            | Head::Schema { .. }
+            | Head::Files(_) => {
+                unreachable!("read takes seeds and uses, and session takes opens and file edits")
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::Archive(_)
             | Head::Knob(..)
             | Head::Log
             | Head::Bundle { .. }
@@ -923,6 +932,10 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
         Knob::MorselRows => testing.with_morsel_rows(size),
         Knob::RangePages => testing.with_range_pages(size),
         Knob::SpillBytes => testing.with_spill_bytes(size),
+        Knob::SegmentSize => match size {
+            Some(bytes) => testing.with_segment_size(bytes as u64),
+            None => testing,
+        },
         Knob::FixRounds => {
             options.fix_rounds = size;
             testing

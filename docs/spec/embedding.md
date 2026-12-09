@@ -895,8 +895,13 @@ let db = adtb::open("app.adt", &schema::LOG, &[&queries::BUNDLE],
 pub fn restore(archive: &ArchiveTarget, path: impl AsRef<Path>, to: RestorePoint, options: OpenOptions)
     -> Result<(), adtb::Error>;
 
-pub enum RestorePoint { Latest, Position(Position), Version(u64) }
+pub enum RestorePoint { Latest, Position(Position), Instant(i64), Version(u64) }
 ```
+
+`RestorePoint::Instant` is an instant in microseconds since
+1970-01-01T00:00:00Z, and `Version(n)` the state just before migration
+`n` applied. A restore reads the archive the `OpenOptions` it is given
+name.
 
 ### 12.2 Embedded replicas
 

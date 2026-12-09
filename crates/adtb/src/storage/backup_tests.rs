@@ -635,6 +635,7 @@ fn restore_at_text(to: &str, point: RestorePoint) -> String {
     let at = match point {
         RestorePoint::Latest => String::new(),
         RestorePoint::Version(v) => format!(" before version {v}"),
+        RestorePoint::Instant(_) => unreachable!("no point of this file is an instant"),
         RestorePoint::Position(p) => {
             format!(" at position {{ epoch: {}, lsn: {} }}", p.epoch, p.lsn)
         }

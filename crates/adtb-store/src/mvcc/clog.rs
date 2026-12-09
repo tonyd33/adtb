@@ -728,13 +728,14 @@ impl CommitLog {
     }
 
     /// Commit `x` as [`CommitLog::commit`] does, its commit record recording `time`, in
-    /// nanoseconds since the Unix epoch, and the pages `also` names changed through its function
+    /// nanoseconds since the Unix epoch, with the schema version its migration brought the
+    /// database to, and the pages `also` names changed through its function
     /// in the same batch.
     pub(super) fn commit_at<R: Runtime>(
         &self,
         pager: &Pager<R>,
         x: Xid,
-        time: u64,
+        time: (u64, Option<u64>),
         (pids, f): (&[Pid], impl FnOnce(&mut [&mut [u8]])),
     ) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;

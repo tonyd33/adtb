@@ -890,9 +890,20 @@ the database serves calls, plus the log from the copy's start position
 to its end position. Restoring a backup replays that log over the copy
 and yields the database as committed at the end position.
 
-An incremental backup copies only the pages changed since a previous
-backup's start position, and is restored together with the chain of
-backups it builds on.
+An incremental backup goes into a target that holds a backup, and adds
+a link to the chain of backups there: it copies every page whose LSN
+passed the start position of the chain's last link and every page that
+link holds damaged, with the log from its own start position to its end
+position, and its manifest names the last link's manifest by its hash.
+A restore of the target applies the chain in order and yields the
+database as committed at the last link's end position. A chain missing a
+link while a later one exists, or holding a link that names another
+manifest than the one before it, is refused with `BackupDamaged` naming
+the link, `increments/N`. A restore from an archive missing a segment while
+it holds a later one is refused with `BackupDamaged` naming the missing
+segment, whatever its point. An incremental backup to a target that holds no
+backup is refused, and so is one to a backup of another file or whose
+last link's end is not on the file's history.
 
 ```sh
 $ adtb backup app.adt backups/app
@@ -946,12 +957,22 @@ the archived log up to a chosen point:
   by a commit, written `epoch/lsn` on the command line;
 - an instant, through the recorded map from commit positions to wall
   time;
-- a schema version: the state just before a given migration applied.
+- a schema version: the state just before a given migration applied,
+  every commit before the one that applied it.
+
+The archive is the directory the source's open setting named
+(`--archive DIR` on the command line). A restore reads the segments of
+the backup's epoch it holds, from the one holding the backup's end, in
+order, and answers `BackupDamaged` naming a segment whose bytes are not
+those it was archived with. A position, an instant or a
+version cuts the restored log after the last commit it covers; an
+instant covers every commit recorded at or before it, up to the first
+recorded after it.
 
 ```sh
 $ adtb restore backups/app restored.adt --before-version 12
 $ adtb restore backups/app restored.adt --to-time 2026-10-24T13:02:00Z
-$ adtb restore backups/app restored.adt --to-position 3/81234
+$ adtb restore backups/app restored.adt --to-position 3/81234 --archive archive/app
 ```
 
 A point the source cannot reach, including any point on a dump or on a

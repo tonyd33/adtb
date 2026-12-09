@@ -199,7 +199,7 @@ const COMMANDS: &[Row] = &[
         spec: "`backup to \"target\" [incremental]`",
         capability: "`maintain`, and `write_files` through a server",
         forms: &[],
-        unsupported: &["backup to \"x\" incremental"],
+        unsupported: &[],
     },
 ];
 

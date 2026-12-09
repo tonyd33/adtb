@@ -954,6 +954,12 @@ impl<R: Runtime> Entered<'_, R> {
             }
         }
         found.extend(self.mapping().end());
+        if let (VerifyScope::Database, Some(archive)) = (scope, &self.archiver)
+            && let Some(why) = archive.status().failure_text()
+        {
+            let at = format!("the log archive `{}`: {why}", archive.dest());
+            found.insert(Found::Structure { at });
+        }
         let keep = self.verifier.keeps();
         if !keep {
             let why = match self.verifier.pager.unarmed() {

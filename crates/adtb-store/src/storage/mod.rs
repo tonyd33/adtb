@@ -6,6 +6,7 @@ mod archive;
 mod arming;
 mod backup;
 mod block;
+mod chain;
 mod checkpoint;
 mod crc;
 mod create;
@@ -24,6 +25,7 @@ mod order;
 mod page;
 mod pager;
 mod pagetable;
+mod pitr;
 pub mod policy;
 mod quarantine;
 mod record;
@@ -61,9 +63,10 @@ pub use backup::proof::{
 };
 pub use backup::{
     BackupError, BackupRun, Envelope, Manifest, check_backup, manifest_hash, read_manifest,
-    restore_file,
+    restore_file, restore_to,
 };
 pub use block::{LogFinding, LogProblem, Resolutions, Unsettled};
+pub use chain::read_chain;
 #[cfg(any(test, feature = "testing"))]
 pub use crc::Crc32c;
 pub use create::creating;
@@ -91,6 +94,7 @@ pub use page::{flip_owner, seal};
 pub use pager::{
     LATCHES_PER_THREAD, Options, PageError, PageExclusive, PageOptimistic, PageShared, Pager,
 };
+pub use pitr::Point;
 pub use quarantine::StaleCopy;
 pub use quarantine::{MarkFailure, Quarantine, Release, Stopped};
 #[cfg(any(test, feature = "testing"))]

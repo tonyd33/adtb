@@ -690,3 +690,77 @@ fn an_engine_recycles_only_the_segments_its_archive_holds() {
         "without the archive the recycle removes more: {first}"
     );
 }
+
+/// Returns the one row of `sys::archive` of `db`, printed.
+fn archive_row(db: &Database<SimRuntime>) -> Vec<String> {
+    api::query(
+        db,
+        "from a in sys::archive select { d: a.destination, a: a.archived, f: a.failure }",
+    )
+}
+
+/// An archive whose directory cannot be made keeps commits going and holds the whole log;
+/// `sys::archive` and `verify` show why until a pass succeeds, and once one does the archive
+/// reaches every complete segment.
+#[test]
+fn a_failing_archive_shows_in_sys_archive_and_verify_until_a_pass_catches_up() {
+    let mut sim = rooted(30);
+    let (failing, found, lag, caught_up, lag_after) = process::run(&mut sim, |rt| {
+        let full = Match::kind(OpKind::CreateDir).prefixed(&format!("{DEST}/"));
+        rt.plan(Plan::new().rule(full, Action::Fail(IoError::Full)));
+        let options = OpenOptions {
+            log_archive: Some(DEST.into()),
+            create: Some(CreateOptions::default()),
+            testing: Knobs::default().with_segment_size(SEGMENT),
+            ..open::options(2)
+        };
+        let db = Database::open_in(rt.clone(), "db.adt", &Log::new([APP]), &options).unwrap();
+        insert(&db, 0..3 * ROWS);
+        common::sleep(&rt, &mut rt.io(), Duration::from_secs(2));
+        let failing = archive_row(&db);
+        let lag = api::query(&db, "from a in sys::archive select a.lag");
+        let found: Vec<String> = api::last(&db, "verify")
+            .into_iter()
+            .filter_map(|row| Some(row.split_once("where: ")?.1.to_owned()))
+            .collect();
+        rt.plan(Plan::new());
+        common::sleep(&rt, &mut rt.io(), Duration::from_secs(2));
+        let caught_up = archive_row(&db);
+        let lag_after = api::query(&db, "from a in sys::archive select a.lag");
+        db.close().unwrap();
+        (failing, found, lag, caught_up, lag_after)
+    });
+    let files = sim.files();
+    let id = files
+        .keys()
+        .find_map(|p| p.strip_prefix(&format!("{DEST}/"))?.split_once('/'))
+        .map(|(id, _)| id.to_owned())
+        .expect("the archive holds the file's directory once it can");
+    let why = format!("`{DEST}/{id}`: the device is full");
+    let shown = format!("{{ a: None, d: \"{DEST}\", f: Some {{ value: \"{why}\" }} }}");
+    assert_eq!(vec![shown], failing);
+    let finding = format!("\"the log archive `{DEST}`: {why}\" }}");
+    assert_eq!(vec![finding], found);
+    let lag: i64 = lag[0].parse().unwrap();
+    assert!(
+        lag >= 3 * SEGMENT as i64,
+        "the whole log is unarchived: {lag}"
+    );
+    let (epoch, end) = files
+        .keys()
+        .filter_map(|p| p.strip_prefix(&format!("{DEST}/{id}/"))?.split_once('/'))
+        .filter_map(|(epoch, name)| {
+            let base = u64::from_str_radix(name.split_once('-')?.0, 16).ok()?;
+            Some((u64::from_str_radix(epoch, 16).ok()?, base + SEGMENT))
+        })
+        .max()
+        .expect("a segment is archived once the archive can be written");
+    let archived = format!("Some {{ value: Position {{ epoch: {epoch}, lsn: {end} }} }}");
+    let shown = format!("{{ a: {archived}, d: \"{DEST}\", f: None }}");
+    assert_eq!(vec![shown], caught_up);
+    let lag_after: i64 = lag_after[0].parse().unwrap();
+    assert!(
+        (0..SEGMENT as i64).contains(&lag_after),
+        "only the incomplete segment is unarchived: {lag_after}"
+    );
+}

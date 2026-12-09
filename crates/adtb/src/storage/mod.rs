@@ -23,6 +23,8 @@ mod open_damage_tests;
 #[cfg(test)]
 mod page_past_log_end_tests;
 #[cfg(test)]
+mod pitr_tests;
+#[cfg(test)]
 mod quarantine_tests;
 #[cfg(test)]
 mod real_file_tests;

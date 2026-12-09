@@ -334,6 +334,23 @@ impl Batch {
         }
         Ok(out)
     }
+
+    /// Returns the blocks of this batch holding only its records up to the one at `last`, framed
+    /// for the file `file_id` as the log wrote them. `None` when no record starts at `last`.
+    pub(crate) fn cut_after(&self, last: Lsn, block: usize, file_id: &[u8; 16]) -> Option<Vec<u8>> {
+        let mut k = 0;
+        while k < self.data.len() {
+            let (_, n) = Record::decode(&self.data[k..], self.page_size).ok()?;
+            if data_lsn(self.start, k, block) == last {
+                let data = &self.data[..k + n];
+                return Some(frame(
+                    self.start, self.seq, self.epoch, file_id, data, block,
+                ));
+            }
+            k += n;
+        }
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

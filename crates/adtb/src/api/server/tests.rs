@@ -545,7 +545,7 @@ fn a_damaged_page_met_writing_a_registrations_facts_is_a_storage_failure() {
         let got = authority.register(&owner, &bundle).map(drop);
         let unreadable = Error::Fatal {
             reason: crate::FatalReason::Storage {
-                detail: "page 692 is unreadable".into(),
+                detail: "page 700 is unreadable".into(),
             },
         };
         assert_eq!(Err(unreadable), got);

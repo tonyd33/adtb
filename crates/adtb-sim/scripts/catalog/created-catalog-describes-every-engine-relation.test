@@ -140,6 +140,8 @@ prelude::RejectReason order Violated < KeyViolation < KeyChanged < NotOpen < Use
 prelude::Result order Ok < Err
 prelude::RetryReason order Serialization < SafePointTimeout < Overloaded < StreamIdle < FileChanged < Fenced < ReplayConflict
 prelude::Rounding order HalfEven < HalfUp < HalfDown < Up < Down < Ceiling < Floor
+sys::archive.ArchiveState heap
+sys::archive key destination over ArchiveState
 sys::calls.Call heap
 sys::calls key id over Call
 sys::collations.Collation heap

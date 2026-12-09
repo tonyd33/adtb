@@ -31,6 +31,9 @@ fn option(rest: &str) -> Option<Head> {
         ("lock_pages", n) => Head::Knob(Knob::LockPages, size(n)?),
         ("lock_ranges", n) => Head::Knob(Knob::LockRanges, size(n)?),
         ("lock_total", n) => Head::Knob(Knob::LockTotal, size(n)?),
+        ("segment_size", n) => Head::Knob(Knob::SegmentSize, Some(n.parse().ok()?)),
+        ("archive", "") => Head::Archive(None),
+        ("archive", path) if !path.contains(' ') => Head::Archive(Some(path.to_owned())),
         ("export_roots", paths) => {
             Head::ExportRoots(paths.split_whitespace().map(str::to_owned).collect())
         }
@@ -42,7 +45,14 @@ fn option(rest: &str) -> Option<Head> {
 type Reader = fn(&str) -> Option<Head>;
 
 /// The directives, each by its first word.
-const DIRECTIVES: [(&str, Reader); 48] = [
+const DIRECTIVES: [(&str, Reader); 51] = [
+    ("mkdir", |rest| fault::file_edit(rest, fault::FileEdit::Dir)),
+    ("spoil", |rest| {
+        fault::file_edit(rest, fault::FileEdit::Spoil)
+    }),
+    ("remove", |rest| {
+        fault::file_edit(rest, fault::FileEdit::Remove)
+    }),
     ("seed", |rest| Some(Head::Seed(rest.parse().ok()?))),
     ("use", |rest| valued(rest).map(Head::Use)),
     ("option", option),

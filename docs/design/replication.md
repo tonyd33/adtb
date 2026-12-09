@@ -145,7 +145,13 @@ its end position. A page read that fails verification is read again under
 the page's exclusive latch, so each page copied is a state the page held,
 and replay from that redo LSN brings it to the end position. An
 incremental backup copies only pages whose LSN exceeds the previous
-backup's start. Backups copy pages and log as stored, encrypted or not.
+backup's start, and those the previous backup copied damaged: a page it
+leaves has not changed since before the previous backup began, so the
+copy the chain holds of it is the page as it stands, and replay from the
+last link's redo LSN brings every page to its end. The links live under
+`increments/N` of the backup directory, from 1, each a backup directory
+of its own whose manifest's `parent` is the hash of the previous link's
+manifest. Backups copy pages and log as stored, encrypted or not.
 
 A backup or restore builds under a private name beside its destination
 and publishes by `Rename` last, so a final name holds the whole result or
@@ -157,10 +163,22 @@ without restoring, and is proven by a test restore: open, recover, then
 run `verify` with every structural, cross and logical check over the
 result ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)).
 
-With a continuous log archive, a restore replays a base to a log
-position, to a wall-clock time through the commit time map
-([mvcc.md §10.3](mvcc.md#103-history-heaps-and-reads-of-the-past)), or
-to just before a schema operator.
+With a continuous log archive, a restore replays a base backup and the
+archive's segments of the backup's epoch from the one holding the
+backup's end, gapless, each checked against the hash its name states and
+against the backup's copy of the bytes both hold. It cuts the log after
+the last commit record the point covers, never before the backup's end:
+at a log position, every commit record at or before it; at a wall-clock
+time, every commit record whose recorded time is at or before it, up to
+the first after it, so nothing is kept in the database for it. A cut
+inside a batch frames that batch's records up to the commit again, as
+the log wrote them. A position of another epoch, before the backup's end
+or past the log read, and a time before the instant the backup's copy
+ended or with no commit recorded after it, are unreachable. The restored file's
+epoch branches at the cut. A commit record of the transaction that
+applied a migration names the schema version it brought the database to,
+and a restore to just before version V cuts before the first such record
+naming V.
 
 Rulings: repl/backup/base-plus-log, repl/backup/incremental, repl/verify/manifest, repl/verify/restore-check, repl/pitr/log-archive, repl/pitr/op-log-point
 

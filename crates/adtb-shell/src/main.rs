@@ -78,6 +78,12 @@ enum Tool {
         #[arg(long, help = "then prove the backup by a test restore")]
         verify: bool,
         #[arg(
+            long,
+            help = "add a link to the chain of backups in TARGET, copying only the pages changed \
+                    since its last link's start"
+        )]
+        incremental: bool,
+        #[arg(
             long = "schema",
             value_name = "FILE",
             allow_hyphen_values = true,
@@ -139,6 +145,12 @@ enum Tool {
             help = "restore to before this version"
         )]
         before_version: Option<u64>,
+        #[arg(
+            long = "archive",
+            value_name = "DIR",
+            help = "the log archive a restore past the backup's end replays"
+        )]
+        archive: Option<PathBuf>,
     },
 }
 
@@ -152,8 +164,9 @@ fn main() -> ExitCode {
                 file,
                 target,
                 verify,
+                incremental,
                 log: paths,
-            } => backed_up(file, target, *verify, paths),
+            } => backed_up(file, target, (*verify, *incremental), paths),
             Tool::Dump {
                 file,
                 target,
@@ -162,7 +175,7 @@ fn main() -> ExitCode {
             } => passphrase("--encrypt-with", encrypt_with.as_deref()).and_then(|key| {
                 written(
                     file,
-                    (target, key.as_deref().map(String::as_str)),
+                    (target, key.as_deref().map(String::as_str), ""),
                     "dump",
                     paths,
                 )
@@ -174,15 +187,11 @@ fn main() -> ExitCode {
                 to_position,
                 to_time,
                 before_version,
+                archive,
             } => passphrase("--decrypt-with", decrypt_with.as_deref()).and_then(|key| {
                 let key = key.map(|mut k| adtb::Passphrase::new(std::mem::take(&mut *k)));
-                restored(
-                    (source, key.as_ref()),
-                    path,
-                    to_position.as_deref(),
-                    to_time.is_some(),
-                    *before_version,
-                )
+                let to = (to_position.as_deref(), to_time.as_deref(), *before_version);
+                restored((source, key.as_ref()), path, to, archive.clone())
             }),
         };
         return match done {
@@ -254,19 +263,25 @@ fn verified(file: &Path, paths: &[PathBuf]) -> Result<bool, String> {
 
 /// Copy the database `file` to `target`, then prove the copy when `verify`. Returns whether it is
 /// proven or unasked to be, or why it could not run.
-fn backed_up(file: &Path, target: &Path, verify: bool, paths: &[PathBuf]) -> Result<bool, String> {
-    written(file, (target, None), "backup", paths)?;
+fn backed_up(
+    file: &Path,
+    target: &Path,
+    (verify, incremental): (bool, bool),
+    paths: &[PathBuf],
+) -> Result<bool, String> {
+    let tail = if incremental { " incremental" } else { "" };
+    written(file, (target, None, tail), "backup", paths)?;
     if verify {
         return proved(target, paths);
     }
     Ok(true)
 }
 
-/// Run the command `command to "target"` on the database `file`, encrypting under `key` when
-/// given. Returns true, or why it could not run.
+/// Run the command `command to "target"` followed by `tail` on the database `file`, encrypting
+/// under `key` when given. Returns true, or why it could not run.
 fn written(
     file: &Path,
-    (target, key): (&Path, Option<&str>),
+    (target, key, tail): (&Path, Option<&str>, &str),
     command: &str,
     paths: &[PathBuf],
 ) -> Result<bool, String> {
@@ -274,7 +289,7 @@ fn written(
     let log = log(paths)?;
     let db = adtb::open(file, &log, &OpenOptions::default()).map_err(|e| failed(&e))?;
     let absolute = std::path::absolute(target).map_err(|e| failed(&e))?;
-    let mut text = format!("{command} to {:?}", absolute.display().to_string());
+    let mut text = format!("{command} to {:?}{tail}", absolute.display().to_string());
     let params: Vec<_> = key
         .map(|k| ("k", Ty::Base(Base::Text), adtb::Value::text(k)))
         .into_iter()
@@ -295,20 +310,23 @@ fn written(
 fn restored(
     (source, key): (&Path, Option<&adtb::Passphrase>),
     path: &Path,
-    position: Option<&str>,
-    timed: bool,
-    before: Option<u64>,
+    (position, time, before): (Option<&str>, Option<&str>, Option<u64>),
+    log_archive: Option<PathBuf>,
 ) -> Result<bool, String> {
     let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", source.display());
     let archive = ArchiveTarget::path(source).map_err(|e| failed(&e))?;
-    let to = match (position, before) {
-        (Some(position), _) => RestorePoint::Position(position_of(position)?),
-        (None, Some(version)) => RestorePoint::Version(version),
-        (None, None) if timed => RestorePoint::Version(0),
-        (None, None) => RestorePoint::Latest,
+    let to = match (position, time, before) {
+        (Some(position), _, _) => RestorePoint::Position(position_of(position)?),
+        (None, Some(time), _) => RestorePoint::Instant(instant_of(time)?),
+        (None, None, Some(version)) => RestorePoint::Version(version),
+        (None, None, None) => RestorePoint::Latest,
     };
-    let damaged = adtb::restore_decrypted(&archive, path, to, OpenOptions::default(), key)
-        .map_err(|e| failed(&e))?;
+    let options = OpenOptions {
+        log_archive,
+        ..OpenOptions::default()
+    };
+    let damaged =
+        adtb::restore_decrypted(&archive, path, to, options, key).map_err(|e| failed(&e))?;
     let mut out = io::stdout();
     for page in damaged {
         writeln!(out, "page {page} was copied damaged").map_err(|e| failed(&e))?;
@@ -346,6 +364,12 @@ fn passphrase(flag: &str, path: Option<&Path>) -> Result<Option<Zeroizing<String
         return Err(failed(&"the passphrase is empty"));
     }
     Ok(Some(text))
+}
+
+/// Returns the instant that the RFC 3339 `text` writes, in microseconds since the Unix epoch.
+fn instant_of(text: &str) -> Result<i64, String> {
+    let at: jiff::Timestamp = text.parse().map_err(|e| format!("--to-time {text}: {e}"))?;
+    Ok(at.as_microsecond())
 }
 
 /// Returns the position that `EPOCH/LSN` writes.

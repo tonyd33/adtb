@@ -49,8 +49,8 @@ mod write_tests;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use adtb_file::Disk;
@@ -75,7 +75,7 @@ use crate::runtime::{Instant, Runtime, ThreadId};
 use crate::sequence::{self, Sequences};
 #[cfg(any(test, feature = "testing"))]
 use crate::storage::Pid;
-use crate::storage::{Pager, Position};
+use crate::storage::{self, Pager, Position};
 use crate::vacuum;
 
 pub(crate) use adtb_lang::schema::Stage;
@@ -559,6 +559,8 @@ pub(crate) struct Database<R: Runtime> {
     hosts: Arc<exec::Hosts>,
     /// The rows the engine holds for each volatile relation.
     volatile: Lock<BTreeMap<RelId, BTreeSet<Val>>>,
+    /// The log archive `sys::archive` shows, once the engine gives it.
+    archive: OnceLock<Arc<storage::Archiver<R>>>,
     stats: stats::Stats,
 }
 
@@ -684,6 +686,7 @@ impl<R: Runtime> Database<R> {
             retained: None,
             hosts: Arc::default(),
             volatile: Lock::default(),
+            archive: OnceLock::new(),
             stats: stats::Stats::default(),
             rt,
         })
@@ -730,6 +733,11 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn with_volatile(mut self, rows: BTreeMap<RelId, BTreeSet<Val>>) -> Self {
         self.volatile = Lock::new(rows);
         self
+    }
+
+    /// Show `archive` in `sys::archive`.
+    pub(crate) fn set_archive(&self, archive: Arc<storage::Archiver<R>>) {
+        self.archive.get_or_init(|| archive);
     }
 
     /// Hold `rows` as the rows of volatile relation `rel` from now on.

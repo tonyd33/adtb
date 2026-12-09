@@ -244,6 +244,10 @@ relation sys::commit_times : CommitTime volatile key position
 type SafeSnapshotMark = { position: Position }
 relation sys::safe_snapshots : SafeSnapshotMark volatile key position
 
+type ArchiveState = { destination: Text, archived: Option Position, lag: I64,
+                      failure: Option Text }
+relation sys::archive : ArchiveState volatile key destination
+
 type Collation = { id: Key collations, name: Text }
 relation sys::collations : Collation volatile
   key id

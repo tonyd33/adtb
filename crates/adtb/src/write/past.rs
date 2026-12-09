@@ -186,6 +186,9 @@ impl<R: Runtime> Database<R> {
         if id == engine_rel::QUERY_STATS.id() {
             return self.query_stats();
         }
+        if id == engine_rel::ARCHIVE.id() {
+            return self.archive_rows();
+        }
         if id != engine_rel::COMMIT_TIMES.id() && id != engine_rel::SAFE_SNAPSHOTS.id() {
             return Ok(self
                 .volatile
@@ -241,6 +244,60 @@ impl<R: Runtime> Database<R> {
                 .map(|m| Ok(row.row([position(m.at)?])))
                 .collect()
         }
+    }
+
+    /// Returns the row of `sys::archive`: the archive's destination, the position past the last
+    /// segment it holds, the bytes of durable log past that, and why its last pass stopped. None
+    /// without an archive.
+    fn archive_rows(&self) -> Result<BTreeSet<Val>, Error> {
+        let Some(archive) = self.archive.get() else {
+            return Ok(BTreeSet::new());
+        };
+        let status = archive.status();
+        let durable = self.pager.durable();
+        let int = |n: u64, field: &'static str| {
+            i64::try_from(n).map(Val::Int).map_err(|_| {
+                let row = "sys::archive".to_owned();
+                Error::from(Broken::PastRange { row, field })
+            })
+        };
+        let archived = match status.through {
+            Some(at) => {
+                let position = EngineRow::new(
+                    &self.schema,
+                    k::POSITION,
+                    [f::POSITION_EPOCH, f::POSITION_LSN],
+                )?;
+                let at = self.pager.position(at);
+                let at = [
+                    int(at.epoch, "archived.epoch")?,
+                    int(at.lsn.0, "archived.lsn")?,
+                ];
+                Val::some(position.row(at))
+            }
+            None => Val::none(),
+        };
+        let lag = durable.0 - status.through.map_or(0, |at| at.0.min(durable.0));
+        let row = EngineRow::new(
+            &self.schema,
+            k::ARCHIVE_STATE,
+            [
+                f::ARCHIVE_DESTINATION,
+                f::ARCHIVE_ARCHIVED,
+                f::ARCHIVE_LAG,
+                f::ARCHIVE_FAILURE,
+            ],
+        )?;
+        let failure = status
+            .failure_text()
+            .map_or_else(Val::none, |t| Val::some(Val::text(&t)));
+        let row = row.row([
+            Val::text(archive.dest()),
+            archived,
+            int(lag, "lag")?,
+            failure,
+        ]);
+        Ok(BTreeSet::from([row]))
     }
 
     /// Returns the reads of the past of a statement reading commits up to `upto`, when the

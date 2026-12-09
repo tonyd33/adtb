@@ -189,6 +189,75 @@ pub(super) enum CrashAt {
     After(u64),
 }
 
+/// A change a script makes to the device's files with no database open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FileEdit {
+    /// A byte of the file at the path inverted.
+    Spoil(String),
+    /// Every file whose path starts with the prefix removed.
+    Remove(String),
+    /// The directory created.
+    Dir(String),
+}
+
+/// Returns the head of an edit of the one path `rest` names.
+pub(super) fn file_edit(rest: &str, edit: fn(String) -> FileEdit) -> Option<Head> {
+    let path = rest.trim();
+    (!path.is_empty() && !path.contains(' ')).then(|| Head::Files(edit(path.to_owned())))
+}
+
+/// Make `edit` on the device.
+pub(super) fn edit_files(rt: &SimRuntime, step: &Step, edit: &FileEdit) -> Result<(), Differs> {
+    let mut io = rt.io();
+    let mut done = |op| complete(rt, &mut io, op).map_err(|e| Differs::at(step, e));
+    match edit {
+        FileEdit::Spoil(path) => {
+            let len = rt.files().get(path).map_or(0, Vec::len);
+            if len == 0 {
+                return Err(Differs::at(step, "no file of bytes is at the path"));
+            }
+            let open = Op::Open {
+                path: path.clone(),
+                create: false,
+            };
+            let Done::Opened { file, .. } = done(open)?.0 else {
+                return Err(Differs::at(step, "the open answers no file"));
+            };
+            let read = Op::Read {
+                file,
+                offset: 0,
+                buf: AlignedBuf::zeroed(len),
+            };
+            let mut bytes = done(read)?.1.map(|b| b.to_vec()).unwrap_or_default();
+            let Some(byte) = bytes.get_mut(len / 2) else {
+                return Err(Differs::at(step, "the read returns too few bytes"));
+            };
+            *byte ^= 0xff;
+            let buf = AlignedBuf::from_slice(&bytes);
+            done(Op::Write {
+                file,
+                offset: 0,
+                buf,
+            })?;
+            done(Op::Sync { file })?;
+            done(Op::Close { file })?;
+        }
+        FileEdit::Dir(dir) => {
+            done(Op::CreateDir { dir: dir.clone() })?;
+        }
+        FileEdit::Remove(prefix) => {
+            let paths = files(rt, prefix);
+            if paths.is_empty() {
+                return Err(Differs::at(step, "no file starts with the prefix"));
+            }
+            for path in paths {
+                done(Op::Remove { path })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What a probe prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Probed {

@@ -124,6 +124,9 @@ impl Catalog {
             }
         };
         let sequences = c.sequences;
+        if let Some(m) = c.source.log().last() {
+            change.migrating(m.number());
+        }
         let release = match pager.releasing(&self.marks_gone_in(&c)) {
             Ok(release) => release,
             Err((mark, _)) => {

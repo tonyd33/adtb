@@ -22,6 +22,7 @@ use super::backup::{BackupError, Fs, IO_CHUNK, Io, PARTIAL, inside, io_error};
 use super::create::parent;
 use super::digest::hex;
 use super::driver::Failed;
+use super::error::io_text;
 use super::header::REGION;
 use super::log::{parse_segment, segment_name};
 use super::pager::Pager;
@@ -80,15 +81,9 @@ impl<R: Runtime> Archiver<R> {
 
     /// Returns an archiver of `pager`'s log into `dest`.
     pub fn new(pager: Pager<R>, dest: &str) -> Archiver<R> {
-        let (id, epoch, segment, start, branch) = pager.read_header(|h| {
+        let (file_id, epoch, segment, start, branch) = pager.read_header(|h| {
             let branch = h.history.last().copied().filter(|_| h.log_start.0 > 0);
-            (
-                hex(&h.file_id),
-                h.epoch,
-                h.segment_size,
-                h.log_start.0,
-                branch,
-            )
+            (h.file_id, h.epoch, h.segment_size, h.log_start.0, branch)
         });
         let mut text = match branch {
             Some((epoch, end)) => format!("adtb archive epoch\nparent {epoch} {}\n", end.0),
@@ -100,13 +95,18 @@ impl<R: Runtime> Archiver<R> {
             segment,
             epoch: text,
             dest: dest.to_owned(),
-            dir: inside(&inside(dest, &id), &format!("{epoch:016x}")),
+            dir: epoch_dir(dest, &file_id, epoch),
             first: start - start % segment,
             pager,
             pass: Lock::new(0),
             status: Lock::new(Status::default()),
             control: Lock::new(Control::default()),
         }
+    }
+
+    /// Returns the directory the archive is written into.
+    pub fn dest(&self) -> &str {
+        &self.dest
     }
 
     pub fn status(&self) -> Status {
@@ -351,6 +351,31 @@ fn read_segment<R: Runtime>(
         }
         Ok(Some(hash.finalize()))
     })
+}
+
+impl Status {
+    /// Returns why the last pass stopped, as text naming the file it failed on.
+    pub fn failure_text(&self) -> Option<String> {
+        Some(match self.failure.as_ref()? {
+            BackupError::Io { what, error } => format!("`{what}`: {}", io_text(*error)),
+            BackupError::Damaged { part } => format!("`{part}` differs from the log"),
+            BackupError::Occupied(name) => format!("`{name}` is taken"),
+            BackupError::Exists(name) => format!("`{name}` exists"),
+            BackupError::Absent(name) => format!("`{name}` is absent"),
+            BackupError::Stopped => "the pass was stopped".to_owned(),
+            BackupError::Quarantined => "the database is quarantined".to_owned(),
+            BackupError::Unreadable(e) => format!("page {} cannot be read", e.pid.0),
+            BackupError::UnknownFormat(n) => format!("format {n} is not one this engine reads"),
+            BackupError::OtherKind(kind) => format!("a {kind} is not an archive"),
+            BackupError::KeyMismatch { .. } => "the key does not match".to_owned(),
+            BackupError::Unreachable { .. } => "the point is not in the archive".to_owned(),
+        })
+    }
+}
+
+/// Returns the directory of the archive at `dest` that holds the log of file `file_id` in `epoch`.
+pub(super) fn epoch_dir(dest: &str, file_id: &[u8; 16], epoch: u64) -> String {
+    inside(&inside(dest, &hex(file_id)), &format!("{epoch:016x}"))
 }
 
 /// Recycle `pager`'s log after a pass of `archiver`, unless the open withholds its writes, and

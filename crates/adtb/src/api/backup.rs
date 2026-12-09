@@ -8,7 +8,7 @@ use adtb_lang::types::{Base, Fields, Ty};
 use crate::catalog::Dormant;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::storage::{self, BackupError, BackupRun, Envelope, Manifest, Passphrase, Proved};
+use crate::storage::{self, BackupError, BackupRun, Envelope, Manifest, Passphrase, Point, Proved};
 use crate::write::{self, Bounds, Local, Stop, Txn};
 
 use adtb_sys::panics::{Inside, inside};
@@ -46,6 +46,8 @@ pub enum RestorePoint {
     /// The latest the source reaches.
     Latest,
     Position(Position),
+    /// The state as committed at an instant, in microseconds since the Unix epoch.
+    Instant(i64),
     /// The state just before a schema version.
     Version(u64),
 }
@@ -99,6 +101,12 @@ pub(super) fn refused(e: BackupError) -> Error {
             Error::invalid("the backup stopped".to_owned())
         }
         BackupError::Io { what, error } => Error::storage(Failure::File { path: what, error }),
+        BackupError::Unreachable { oldest, newest } => {
+            Error::rejected(RejectReason::RestorePointUnavailable {
+                oldest: oldest.into(),
+                newest: newest.into(),
+            })
+        }
         BackupError::Unreadable(e) => Error::storage(Failure::Page(e)),
     }
 }
@@ -143,15 +151,27 @@ fn restored<R: Runtime>(
             dormant,
         });
     }
-    let (manifest, _) = storage::check_backup(rt, source).map_err(refused)?;
+    storage::check_backup(rt, source).map_err(refused)?;
     if phrase.is_some() {
         return Err(refused(BackupError::KeyMismatch { encrypted: false }));
     }
-    let end = Position::from(manifest.end);
-    if to != RestorePoint::Latest && to != RestorePoint::Position(end) {
-        return Err(unreachable_point(&manifest));
-    }
-    let manifest = restore_checked(rt, source, path, options)?;
+    let archive = options.archive_dir();
+    let point = match to {
+        RestorePoint::Latest => Point::Latest,
+        RestorePoint::Position(p) => Point::Position(storage::Position {
+            epoch: p.epoch,
+            lsn: storage::Lsn(p.lsn),
+        }),
+        RestorePoint::Instant(micros) => match u64::try_from(micros) {
+            Ok(micros) => Point::Time(micros.saturating_mul(1000).saturating_add(999)),
+            Err(_) => Point::Time(0),
+        },
+        RestorePoint::Version(v) => Point::Before(v),
+    };
+    let log_dir = log_dir_of(options, path);
+    let (manifest, _) =
+        storage::restore_to(rt, source, (path, &log_dir), (archive.as_deref(), point))
+            .map_err(refused)?;
     Ok(Restored {
         manifest: manifest.text(),
         damaged: manifest.damaged.iter().map(|pid| pid.0).collect(),
@@ -166,14 +186,6 @@ fn restore_checked<R: Runtime>(
     options: &OpenOptions,
 ) -> Result<Manifest, Error> {
     storage::restore_file(rt, source, path, &log_dir_of(options, path)).map_err(refused)
-}
-
-fn unreachable_point(manifest: &Manifest) -> Error {
-    let end = Position::from(manifest.end);
-    Error::rejected(RejectReason::RestorePointUnavailable {
-        oldest: end,
-        newest: end,
-    })
 }
 
 /// Restore the backup at `archive` as the new database file `path` of runtime `rt`. Returns the
@@ -303,7 +315,7 @@ pub fn proof_in<R: Runtime>(rt: &R, archive: &ArchiveTarget) -> Result<Proof, Er
 }
 
 fn proof<R: Runtime>(rt: &R, archive: &ArchiveTarget, _marked: &Inside) -> Result<Proof, Error> {
-    let (_, text) = storage::read_manifest(rt, &archive.0).map_err(refused)?;
+    let (_, text) = storage::read_chain(rt, &archive.0).map_err(refused)?;
     let hash = storage::manifest_hash(&text);
     let proved = storage::read_proof(rt, &archive.0, &hash).map_err(refused)?;
     Ok(proved.map_or(Proof::Unproven { function: None }, proof_of))
@@ -443,7 +455,10 @@ impl<R: Runtime> Engine<R> {
             ));
         }
         let (source, path) = (self.target(from)?, self.target(to)?);
-        let options = OpenOptions::default();
+        let options = OpenOptions {
+            log_archive: self.archiver.as_ref().map(|a| a.dest().into()),
+            ..OpenOptions::default()
+        };
         let restored = restored(&self.rt, (&source, phrase), &path, at, &options, &inside())?;
         Ok(manifest_row(p.schema(), &restored.manifest))
     }
@@ -468,7 +483,12 @@ impl<R: Runtime> Entered<'_, R> {
         })
     }
 
-    fn backup_to(&self, path: &str, p: &Prepared, bounds: &Bounds) -> Result<DynRows, Error> {
+    fn backup_to(
+        &self,
+        (path, incremental): (&str, bool),
+        p: &Prepared,
+        bounds: &Bounds,
+    ) -> Result<DynRows, Error> {
         if let Some(refusal) = self.refusal() {
             return Err(refusal);
         }
@@ -490,7 +510,13 @@ impl<R: Runtime> Entered<'_, R> {
             visit: &mut visit,
             name: &name,
         };
-        match self.pager.backup(&mut run, &|pid| self.db.holders(pid)) {
+        let holders = |pid| self.db.holders(pid);
+        let backed = if incremental {
+            self.pager.backup_incremental(&mut run, &holders)
+        } else {
+            self.pager.backup(&mut run, &holders)
+        };
+        match backed {
             Ok(manifest) => Ok(manifest_row(p.schema(), &manifest.text())),
             Err(BackupError::Stopped) => {
                 let e = write::Error::from(stopped.unwrap_or(exec::Error::Cancelled));
@@ -526,9 +552,10 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: &Bounds,
     ) -> Option<Result<DynRows, Refusal>> {
         match c {
-            Command::Backup { path, .. } => {
-                Some(self.backup_to(path, p, bounds).map_err(Refusal::own))
-            }
+            Command::Backup { path, incremental } => Some(
+                self.backup_to((path, *incremental), p, bounds)
+                    .map_err(Refusal::own),
+            ),
             Command::Dump { .. } if tx.wrote() => Some(Err(Refusal::own(Error::invalid(
                 "`dump` does not run in a transaction that has written",
             )))),
@@ -587,7 +614,7 @@ impl<R: Runtime> Entered<'_, R> {
         }
     }
 
-    /// Returns the point a `restore` names. An instant answers a version no backup reaches.
+    /// Returns the point a `restore` names.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn point_of(
         &self,
@@ -601,7 +628,15 @@ impl<R: Runtime> Entered<'_, R> {
         use adtb_lang::check::RestorePoint as Named;
         let term = match point {
             Named::BeforeVersion(version) => return Ok(RestorePoint::Version(*version)),
-            Named::AtInstant(_) => return Ok(RestorePoint::Version(0)),
+            Named::AtInstant(term) => {
+                let value = self.value_of(tx, p, *term, local, bounds.clone());
+                return match value.map_err(|e| self.met(id, e))? {
+                    Val::Instant(micros) => Ok(RestorePoint::Instant(micros)),
+                    _ => Err(Refusal::own(Error::invalid(
+                        "a restore's instant is an `Instant`".to_owned(),
+                    ))),
+                };
+            }
             Named::AtPosition(term) => term,
         };
         let text = self.text_of(p, std::slice::from_ref(term));

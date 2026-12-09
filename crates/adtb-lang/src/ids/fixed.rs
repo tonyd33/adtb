@@ -508,6 +508,7 @@ pub const TYPES: &[FixedType] = &[
     ("sys", "Format", 319, &[("Format", 320)]),
     ("sys", "CommitTime", 366, &[("CommitTime", 367)]),
     ("sys", "SafeSnapshotMark", 368, &[("SafeSnapshotMark", 369)]),
+    ("sys", "ArchiveState", 477, &[("ArchiveState", 478)]),
 ];
 
 /// The fixed ids of the engine-defined relation variables, by module and name.
@@ -566,6 +567,7 @@ pub const RELATIONS: &[(&str, &str, u64)] = &[
     ("sys", "format", 340),
     ("sys", "commit_times", 370),
     ("sys", "safe_snapshots", 371),
+    ("sys", "archive", 479),
 ];
 
 const _: () = {
@@ -721,7 +723,8 @@ pub mod engine_rel {
             VERIFY_FINDINGS "verify_findings",
             VACUUMS "vacuums",
             COMMIT_TIMES "commit_times",
-            SAFE_SNAPSHOTS "safe_snapshots"
+            SAFE_SNAPSHOTS "safe_snapshots",
+            ARCHIVE "archive"
         }
     }
 }
@@ -754,6 +757,12 @@ pub mod engine_field {
         "sys" "Finding" { VERIFY_FINDINGS_WITNESS "witness" 386 }
         "sys" "CommitTime" { COMMIT_TIME_POSITION "position" 417, COMMIT_TIME_AT "at" 418 }
         "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_POSITION "position" 419 }
+        "sys" "ArchiveState" {
+            ARCHIVE_DESTINATION "destination" 576,
+            ARCHIVE_ARCHIVED "archived" 577,
+            ARCHIVE_LAG "lag" 578,
+            ARCHIVE_FAILURE "failure" 579,
+        }
         "sys" "Vacuum" {
             VACUUM_ID "id" 347,
             VACUUM_RELATION "relation" 348,
@@ -869,6 +878,7 @@ pub mod engine_ctor {
         "catalog" "PlanState" { PLAN_CURRENT "Current", PLAN_SUPERSEDED "Superseded" }
         "sys" "CommitTime" { COMMIT_TIME "CommitTime" }
         "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_MARK "SafeSnapshotMark" }
+        "sys" "ArchiveState" { ARCHIVE_STATE "ArchiveState" }
         "sys" "ProcessOption" { PROCESS_OPTION "ProcessOption" }
         "catalog" "Role" { ROLE "Role" }
         "catalog" "TypeDef" { TYPE_SUM "SumType", TYPE_NEWTYPE "Newtype" }

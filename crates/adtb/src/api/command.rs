@@ -60,9 +60,7 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Export { .. }
         | Command::Restore { .. }
         | Command::Dump { .. }
-        | Command::Backup {
-            incremental: false, ..
-        } => Ok(()),
+        | Command::Backup { .. } => Ok(()),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
 }

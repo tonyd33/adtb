@@ -48,7 +48,7 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
     );
 }
 
-/// A file of each catalog format before the one whose heaps own their large-value stores is
+/// A file of each catalog format before the one whose catalog holds `sys::archive` is
 /// refused at open naming its format.
 #[test]
 fn a_file_of_an_older_catalog_format_is_refused_at_open_naming_its_format() {
@@ -59,7 +59,7 @@ fn a_file_of_an_older_catalog_format_is_refused_at_open_naming_its_format() {
         pool_bytes: Some(4 * 1024 * 1024),
         ..OpenOptions::default()
     };
-    for format in [1u16, 2, 3] {
+    for format in [1u16, 2, 3, 4] {
         let file = format!("f{format}.adt");
         let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
         let pager = Pager::create(rt.clone(), &options.storage(&file)).unwrap();

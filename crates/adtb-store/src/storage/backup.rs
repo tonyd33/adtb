@@ -12,6 +12,7 @@ use super::alloc::Bitmapped;
 use super::block::{
     Batch, BlockState, LogImage, LogProblem, LogSource, Mode, Slot, read_block, scan,
 };
+use super::chain::{self, Base};
 use super::create::parent;
 use super::digest::{hex, sealed, unhex, unsealed};
 use super::driver::{Driver, Failed};
@@ -21,6 +22,7 @@ use super::header::{FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::Pager;
+use super::pitr::{self, Point};
 use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
 use super::record::Record;
@@ -40,7 +42,7 @@ const MIN_LOG_BLOCK: u64 = 512;
 pub(super) const PARTIAL: &str = ".partial-";
 
 const PAGES: &str = "pages";
-const LOG: &str = "log";
+pub(super) const LOG: &str = "log";
 
 pub(super) const IO_CHUNK: u64 = 1 << 20;
 /// The page ids the first [`REGION`] bytes of a chunk of a page part hold, after their count.
@@ -119,6 +121,11 @@ pub enum BackupError {
     Io {
         what: String,
         error: IoError,
+    },
+    /// The point a restore names is outside what the backup and the archive reach.
+    Unreachable {
+        oldest: Position,
+        newest: Position,
     },
 }
 
@@ -368,7 +375,7 @@ impl<R: Runtime> Fs<R> {
         }
     }
 
-    fn close(&mut self, what: &str, file: FileId) -> Io<()> {
+    pub(super) fn close(&mut self, what: &str, file: FileId) -> Io<()> {
         self.run(what, Op::Close { file }).map(|_| ())
     }
 
@@ -737,7 +744,7 @@ impl<R: Runtime> Pager<R> {
         make_parent(&mut fs, &target, taken)?;
         let aside = fs.aside_dir(&target)?;
         let done = self
-            .build_aside(&mut fs, (run, holders), &aside)
+            .build_aside(&mut fs, (run, holders), (&aside, None))
             .and_then(|manifest| {
                 fs.publish(&aside, &target, taken)?;
                 Ok(manifest)
@@ -748,16 +755,17 @@ impl<R: Runtime> Pager<R> {
         done
     }
 
-    /// Write the whole backup in the private directory `aside` and force it.
-    fn build_aside(
+    /// Write the whole backup in the private directory `aside` and force it, as a link building
+    /// on `base` when given.
+    pub(super) fn build_aside(
         &self,
         fs: &mut Fs<R>,
         run: (&mut BackupRun<'_>, Holders),
-        aside: &str,
+        (aside, base): (&str, Option<&Base>),
     ) -> Result<Manifest, BackupError> {
         fs.make_dirs(&inside(aside, PAGES), || read_failed(Lsn(0)))?;
         fs.make_dirs(&inside(aside, LOG), || read_failed(Lsn(0)))?;
-        let manifest = self.copy_to(fs, run, aside)?;
+        let manifest = self.copy_to(fs, run, (aside, base))?;
         let path = inside(aside, MANIFEST);
         let file = fs.create(&path)?;
         fs.write_text(&path, file, &manifest.text())?;
@@ -768,12 +776,12 @@ impl<R: Runtime> Pager<R> {
         &self,
         fs: &mut Fs<R>,
         (run, holders): (&mut BackupRun<'_>, Holders),
-        aside: &str,
+        (aside, base): (&str, Option<&Base>),
     ) -> Result<Manifest, BackupError> {
         self.flush_pages(usize::MAX);
         let (pin, at, groups) = self.pinned_checkpoint();
         let redo = pin.at();
-        let (mut parts, damaged) = self.copy_pages(fs, (run, holders), aside)?;
+        let (mut parts, damaged) = self.copy_pages(fs, (run, holders), (aside, base))?;
         if self.is_quarantined(Quarantine::Database) {
             return Err(BackupError::Quarantined);
         }
@@ -789,7 +797,7 @@ impl<R: Runtime> Pager<R> {
             start: self.position(redo),
             end: self.position(end),
             end_time: wall_micros(self.rt().wall()),
-            parent: None,
+            parent: base.map(|b| b.parent().to_owned()),
             parts,
             damaged: damaged.into_iter().collect(),
             quarantined,
@@ -811,7 +819,7 @@ impl<R: Runtime> Pager<R> {
         &self,
         fs: &mut Fs<R>,
         (run, holders): (&mut BackupRun<'_>, Holders),
-        aside: &str,
+        (aside, base): (&str, Option<&Base>),
     ) -> Result<(Vec<Part>, BTreeSet<Pid>), BackupError> {
         let mut writer = PageWriter {
             fs,
@@ -826,7 +834,14 @@ impl<R: Runtime> Pager<R> {
             let pid = Pid(n);
             let copied = self
                 .page_as_stored(pid, (&mut *run, holders), &mut damaged)
-                .and_then(|page| writer.push(pid, &page));
+                .and_then(|page| {
+                    let held = !damaged.contains(&pid) && base.is_some_and(|b| b.holds(pid, &page));
+                    if held {
+                        Ok(())
+                    } else {
+                        writer.push(pid, &page)
+                    }
+                });
             if let Err(e) = copied {
                 writer.abandon().ok();
                 return Err(e);
@@ -964,7 +979,7 @@ impl<R: Runtime> Pager<R> {
     }
 }
 
-fn read_failed(at: Lsn) -> BackupError {
+pub(super) fn read_failed(at: Lsn) -> BackupError {
     BackupError::Io {
         what: format!("log block at {}", at.0),
         error: IoError::Failed,
@@ -1087,7 +1102,7 @@ pub fn read_manifest<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, Stri
     manifest_of(&mut fs, source)
 }
 
-fn manifest_of<R: Runtime>(
+pub(super) fn manifest_of<R: Runtime>(
     fs: &mut Fs<R>,
     source: &str,
 ) -> Result<(Manifest, String), BackupError> {
@@ -1098,7 +1113,7 @@ fn manifest_of<R: Runtime>(
 }
 
 /// Check every part `manifest` lists against its length and hash, in the manifest's order.
-fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &Manifest) -> Io<()> {
+pub(super) fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &Manifest) -> Io<()> {
     for part in &manifest.parts {
         let damaged = || BackupError::Damaged {
             part: part.name.clone(),
@@ -1130,16 +1145,19 @@ fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &Manifest) ->
     Ok(())
 }
 
-/// Returns the manifest of the backup at `source` once every part checks.
+/// Returns the manifest of the last link of the chain of backups at `source` and its text once
+/// every part of every link checks.
 pub fn check_backup<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, String), BackupError> {
     let mut fs = Fs::new(rt.clone());
-    let (manifest, text) = manifest_of(&mut fs, source)?;
-    check_parts(&mut fs, source, &manifest)?;
-    Ok((manifest, text))
+    let (mut links, text) = chain::checked(&mut fs, source)?;
+    let last = links.pop().expect("a chain holds its base");
+    Ok((last.manifest().clone(), text))
 }
 
-/// Build the database of the backup at `source` aside, check it, and publish it as the new file
-/// `path` and its log directory `log_dir`, the file's name last.
+/// Build the database of the backup at `source` aside, its log extended by the segments the
+/// archive `to` names holds and cut at its point, check it, and publish it as the new file `path`
+/// and its log directory `log_dir`, the file's name last. Returns the backup's manifest and the
+/// end of the restored log.
 ///
 /// Postconditions:
 /// - Until the file's name exists the database does not open, and it is whole once it does.
@@ -1152,15 +1170,15 @@ pub fn check_backup<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, Strin
 ///   is gone once the log's rename replaced it.
 /// - A failed rename of the file whose log name cannot be taken back, and a crash between the
 ///   renames, leave a final `log_dir`, which a retry answers with `Exists`.
-pub fn restore_file<R: Runtime>(
+pub fn restore_to<R: Runtime>(
     rt: &R,
     source: &str,
-    path: &str,
-    log_dir: &str,
-) -> Result<Manifest, BackupError> {
+    (path, log_dir): (&str, &str),
+    to: (Option<&str>, Point),
+) -> Result<(Manifest, Position), BackupError> {
     let mut fs = Fs::new(rt.clone());
-    let (manifest, _) = manifest_of(&mut fs, source)?;
-    check_parts(&mut fs, source, &manifest)?;
+    let (links, _) = chain::checked(&mut fs, source)?;
+    let manifest = links[links.len() - 1].manifest().clone();
     let (path, log_dir) = (final_name(path), final_name(log_dir));
     let exists = || BackupError::Exists(path.to_owned());
     let log_exists = || BackupError::Exists(log_dir.to_owned());
@@ -1173,13 +1191,18 @@ pub fn restore_file<R: Runtime>(
         let done = build_restored(
             &mut fs,
             rt,
-            source,
+            &links,
             &file_aside,
             file,
             &log_aside,
             &manifest,
+            to.0,
+            to.1,
         )
-        .and_then(|()| publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir));
+        .and_then(|end| {
+            publish_restored(&mut fs, &file_aside, path, &log_aside, log_dir)?;
+            Ok(end)
+        });
         if done.is_err() {
             fs.discard(&file_aside).ok();
         }
@@ -1188,25 +1211,47 @@ pub fn restore_file<R: Runtime>(
     if done.is_err() {
         fs.discard(&log_aside).ok();
     }
-    done?;
+    let end = done?;
+    Ok((manifest, end))
+}
+
+/// Restore the backup at `source` to its end as [`restore_to`] does, with no archive.
+pub fn restore_file<R: Runtime>(
+    rt: &R,
+    source: &str,
+    path: &str,
+    log_dir: &str,
+) -> Result<Manifest, BackupError> {
+    let (manifest, _) = restore_to(rt, source, (path, log_dir), (None, Point::Latest))?;
     Ok(manifest)
 }
 
-/// Write the file and log aside, check the log, then write the header and close the file.
+/// Write the file and log aside, check the log, then write the header and close the file. Returns
+/// the end of the log.
 #[expect(clippy::too_many_arguments, reason = "group its arguments")]
 fn build_restored<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,
-    source: &str,
+    links: &[chain::Link],
     file_aside: &str,
     file: FileId,
     log_aside: &str,
     manifest: &Manifest,
-) -> Io<()> {
+    archive: Option<&str>,
+    to: Point,
+) -> Io<Position> {
+    let source = links[links.len() - 1].dir();
     fs.closing(file_aside, file, |fs| {
         let page = manifest.header.page_size as usize;
-        for part in manifest.parts.iter().filter(|p| is_in(&p.name, PAGES)) {
-            write_pages(fs, &inside(source, &part.name), part.len, file, page)?;
+        for link in links {
+            for part in link
+                .manifest()
+                .parts
+                .iter()
+                .filter(|p| is_in(&p.name, PAGES))
+            {
+                write_pages(fs, &inside(link.dir(), &part.name), part.len, file, page)?;
+            }
         }
         fs.sync(file_aside, file)?;
         for part in manifest.parts.iter().filter(|p| is_in(&p.name, LOG)) {
@@ -1214,13 +1259,22 @@ fn build_restored<R: Runtime>(
             let to = inside(log_aside, name);
             restore_segment(fs, source, part, &to, manifest.header.segment_size)?;
         }
+        let extended = match archive {
+            Some(dest) => pitr::extend(fs, dest, manifest, log_aside)? > 0,
+            None => false,
+        };
+        let end = Position {
+            epoch: manifest.end.epoch,
+            lsn: pitr::cut(fs, manifest, log_aside, to, extended)?,
+        };
         fs.sync_dir(log_aside)?;
-        if !restored_log_ends(fs, manifest, log_aside)? {
+        if !restored_log_ends(fs, manifest, end.lsn, log_aside)? {
             return Err(BackupError::Damaged {
                 part: LOG.to_owned(),
             });
         }
-        write_header(fs, rt, file_aside, file, manifest)
+        write_header(fs, rt, (file_aside, file), manifest, end)?;
+        Ok(end)
     })
 }
 
@@ -1248,8 +1302,13 @@ pub(super) fn publish_restored<R: Runtime>(
     fs.sync_dir(parent(path))
 }
 
-/// Returns whether the log in `log_dir` ends at the end of `manifest`.
-fn restored_log_ends<R: Runtime>(fs: &mut Fs<R>, manifest: &Manifest, log_dir: &str) -> Io<bool> {
+/// Returns whether the log in `log_dir` ends at `end`.
+fn restored_log_ends<R: Runtime>(
+    fs: &mut Fs<R>,
+    manifest: &Manifest,
+    end: Lsn,
+    log_dir: &str,
+) -> Io<bool> {
     let mut files = BTreeMap::new();
     let mut out = open_segments(fs, log_dir, &mut files).and_then(|()| {
         let (block, segment) = (
@@ -1265,7 +1324,7 @@ fn restored_log_ends<R: Runtime>(fs: &mut Fs<R>, manifest: &Manifest, log_dir: &
             manifest.header.page_size as usize,
             files.clone(),
         );
-        log_ends(&mut img, manifest)
+        log_ends(&mut img, manifest, end)
     });
     for file in files.into_values() {
         let closed = fs.close(log_dir, file);
@@ -1274,7 +1333,7 @@ fn restored_log_ends<R: Runtime>(fs: &mut Fs<R>, manifest: &Manifest, log_dir: &
     out
 }
 
-fn open_segments<R: Runtime>(
+pub(super) fn open_segments<R: Runtime>(
     fs: &mut Fs<R>,
     log_dir: &str,
     files: &mut BTreeMap<u64, FileId>,
@@ -1289,8 +1348,8 @@ fn open_segments<R: Runtime>(
 }
 
 /// Returns whether the log is the one recovery will accept: read from the backup's start without a
-/// gap to its end, holding its checkpoint.
-fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest) -> Io<bool> {
+/// gap to `end`, holding its checkpoint.
+fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest, end: Lsn) -> Io<bool> {
     let start = manifest.start.lsn;
     let first = Lsn(start.0 - start.0 % img.block as u64);
     if img.slot(first) == Slot::Unreadable {
@@ -1314,7 +1373,7 @@ fn log_ends<S: LogSource>(img: &mut LogImage<S>, manifest: &Manifest) -> Io<bool
     Ok(names_checkpoint
         && scanned.fatal.is_none()
         && scanned.first == Some(from)
-        && scanned.end == manifest.end.lsn)
+        && scanned.end == end)
 }
 
 /// Returns whether `batch` holds the header's checkpoint, a checkpoint record whose redo point is
@@ -1390,16 +1449,16 @@ fn restore_segment<R: Runtime>(
 fn write_header<R: Runtime>(
     fs: &mut Fs<R>,
     rt: &R,
-    path: &str,
-    file: FileId,
+    (path, file): (&str, FileId),
     m: &Manifest,
+    end: Position,
 ) -> Io<()> {
     let mut header = m.header.clone();
-    header.history.push((m.end.epoch, m.end.lsn));
+    header.history.push((end.epoch, end.lsn));
     let excess = header.history.len().saturating_sub(HISTORY_CAPACITY);
     header.history.drain(..excess);
-    header.epoch = m.end.epoch + rt.next_u64() % EPOCH_STEP + 1;
-    header.log_start = m.end.lsn;
+    header.epoch = end.epoch + rt.next_u64() % EPOCH_STEP + 1;
+    header.log_start = end.lsn;
     for (seq, copy) in [(1, 1u64), (2, 0)] {
         header.seq = seq;
         let offset = copy * u64::from(header.page_size);

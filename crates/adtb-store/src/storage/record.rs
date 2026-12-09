@@ -45,9 +45,11 @@ pub enum Record {
         prev: Lsn,
         page: Vec<u8>,
     },
+    /// `migrated` is the schema version the transaction's migration brought the database to.
     Commit {
         xid: u64,
         wall_nanos: u64,
+        migrated: Option<u64>,
     },
     Abort {
         xid: u64,
@@ -98,6 +100,7 @@ const MAP_ROOT: u8 = 8;
 const DAMAGED: u8 = 9;
 const FREED: u8 = 10;
 const CLOSED: u8 = 11;
+const MIGRATED_COMMIT: u8 = 12;
 
 const CHECKSUM: u8 = 1;
 const STALE: u8 = 2;
@@ -300,10 +303,20 @@ impl Record {
                 out.extend_from_slice(&page[at + run..]);
                 IMAGE
             }
-            Record::Commit { xid, wall_nanos } => {
+            Record::Commit {
+                xid,
+                wall_nanos,
+                migrated,
+            } => {
                 put_u64(out, *xid);
                 put_u64(out, *wall_nanos);
-                COMMIT
+                match migrated {
+                    None => COMMIT,
+                    Some(v) => {
+                        put_u64(out, *v);
+                        MIGRATED_COMMIT
+                    }
+                }
             }
             Record::Abort { xid } => {
                 put_u64(out, *xid);
@@ -428,6 +441,12 @@ impl Record {
             COMMIT => Record::Commit {
                 xid: b.u64()?,
                 wall_nanos: b.u64()?,
+                migrated: None,
+            },
+            MIGRATED_COMMIT => Record::Commit {
+                xid: b.u64()?,
+                wall_nanos: b.u64()?,
+                migrated: Some(b.u64()?),
             },
             ABORT => Record::Abort { xid: b.u64()? },
             XID_ALLOCATION => Record::XidAllocation { next: b.u64()? },

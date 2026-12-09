@@ -1008,6 +1008,9 @@ impl<R: Runtime> Engine<R> {
         .vacuuming(options.background_vacuum())
         .owing(owed, !pager.opens_unwritten());
         let archiver = storage::Archiver::bounding(&pager, options.archive_dir());
+        if let Some(a) = &archiver {
+            db.set_archive(a.clone());
+        }
         let hash = entered::call_hashes(
             catalog.version_hash(),
             db.clone(),
