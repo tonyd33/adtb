@@ -112,10 +112,13 @@ const COMMANDS: &[Row] = &[
         unsupported: &[],
     },
     Row {
-        spec: "`compact`",
-        capability: "`maintain`",
-        forms: &[],
-        unsupported: &["compact"],
+        spec: "`compact into \"path\"`",
+        capability: "`maintain`, and `write_files` through a server",
+        forms: &[(
+            "compact into \"c.adt\"",
+            &[Capability::Maintain, Capability::WriteFiles],
+        )],
+        unsupported: &[],
     },
     Row {
         spec: "`finalize upgrade`",
@@ -299,10 +302,18 @@ fn every_command_that_runs_checks_the_capability_the_catalog_part_names() {
                 }
                 let got = task(&rt, &capable, text);
                 refused_and_audited(&db, "capable", text, needed, got, before);
+                jobs_ended(&rt, &db);
                 task(&rt, &owner, text).unwrap_or_else(|e| panic!("owner {text}: {e:?}"));
             }
         }
     });
+}
+
+/// Wait until `sys::jobs` holds no job, so a command that starts one runs again.
+fn jobs_ended(rt: &SimRuntime, db: &Database<SimRuntime>) {
+    while !query(db, "sys::jobs").is_empty() {
+        sleep(rt, Duration::from_millis(1));
+    }
 }
 
 const EVERY_CAPABILITY: [Capability; 9] = [
@@ -431,6 +442,7 @@ fn the_in_process_api_runs_each_command_with_no_role() {
         let db = opened_schema(&rt);
         for row in COMMANDS {
             for &(text, _) in row.forms {
+                jobs_ended(&rt, &db);
                 db.query_text(text, &[], &CallOptions::default())
                     .unwrap_or_else(|e| panic!("{text}: {e:?}"));
             }

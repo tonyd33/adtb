@@ -89,8 +89,9 @@ build's format as both.
 A header copy occupies the first 4096 bytes of its page; copy 1
 starts at the page size, so a reader that cannot read copy 0 finds
 copy 1 by trying each allowed page size and keeping the copy whose
-page size field names its own offset. The rest of both pages is
-unused.
+page size field names its own offset. The rest of each page holds the
+copy's compaction note (§10.5), padded with zeros to a multiple of 4096
+bytes, and is otherwise unused.
 
 ```text
 offset  size  field
@@ -115,6 +116,8 @@ offset  size  field
 1024    8     page id of the damage list (§6), 0 before the page exists
 1032    8     stale log blocks past the end of the log (§7) not yet in the damage list, m; at most 62; the top bit set when recovery found more
 1040    16m   (u64 LSN of the block, u64 kind 1)
+2032    4     length of the compaction note (§10.5) past byte 4096, 0 when the header names none
+2036    4     crc32c over the note, seeded with the copy number; 0 with no note
 2048    4     ended epochs of the file's history, n; at most 127, a restore past that forgets the oldest
 2052    16n   (u64 epoch, u64 log end where it ended), oldest first
 4088    8     allocation bitmap groups started (§1.1) as of the last checkpoint
@@ -1464,5 +1467,85 @@ $ adtb compact app.adt --into app.compact.adt
 ```
 
 Compaction gives versions new TIDs and pages new ids.
+
+The new file's name `into` is the one the command names; the file
+is built under a private name beside it. While the job runs, each header
+copy of the database file names it in a note. A note is a kind byte and
+its fields, each text a u16 length and its UTF-8 bytes:
+
+```text
+kind 1  Into      16-byte id of the new file, zero until its build is whole; text into; text private name
+kind 2  Replaced  text name of the old file's log directory set aside
+```
+
+The header copy is forced when the note is set: `Into` before the build
+starts, again with the new file's id once the build is whole and before
+it takes the name `into`.
+
+The job first waits until every transaction running when it began has
+ended. The copy is then read at a snapshot taken while no commit is in
+flight, and from then on each commit keeps the rows its statements
+inserted and deleted, with its commit LSN. With no compaction running a
+statement and a commit only read one flag. The kept rows are charged to
+the job's budget of 64 MiB, never to a statement's grant: a statement
+whose rows do not fit keeps none, and a commit of a transaction with
+such a statement stops the job. A catch-up pass takes what the commits
+since the last pass kept, with a snapshot holding exactly those commits,
+and writes into the new file, in one statement, the last change of each
+row the kept rows name, in LSN order.
+
+Passes repeat while calls run until at most 64 kept rows are left, a
+pass leaves no fewer than the one before it, or 8 passes have run; each
+pass moves the job's phase and its done. Then the job looks, for at most
+a second, for a moment when no transaction is open and no call runs:
+calls that start while it waits for the running ones to end wait for it,
+and it pauses the program's metrics callback for the look. When more
+than 64 kept rows are left and fewer than 8 passes have run, or the look
+finds no such moment, it lets calls go and passes again. It stops when
+more than 64 kept rows are left after 8 passes, after 8 looks that found
+no moment, or when a commit kept no rows: the database stays the old
+file, the new one is removed, and a finding says why, that writes
+outpaced the copy or that no moment came with no call running.
+Otherwise, while calls wait, it copies the at most 64 kept rows left, the
+key generators, and whole the deployment facts and the kept rows of
+`verify`, with the counters the engine holds and without the rows of
+groups the database no longer holds. A deployment fact replaces the
+fact of its key in the new file, and a lease latched expired keeps the
+later renewal. The keyed storage holds one deployment fact per bundle
+and family and the findings of `verify`. The memory a compaction holds
+is the base copy, every live row of the database at once, and at most
+64 MiB of kept rows.
+
+The new file's header then names, as its ended epochs, the database
+file's history followed by its current epoch ended at its durable end,
+so a commit position of the old file lies on the new file's history.
+Its header is forced naming `Replaced` with the name `LOG.retired`,
+`LOG` the database's log directory, and it is closed; then the database
+file is closed. The switch then:
+
+1. renames `LOG` to `LOG.retired` and syncs the directory,
+2. renames the new file's log directory to `LOG` and syncs both directories,
+3. renames `into` over the database file and syncs both directories, the switch's
+   commit point,
+4. removes `LOG.retired` when it holds only log segments.
+
+A failure before step 3 leaves the database file as it was: the engine
+opens it again, which settles the note. A failure after it leaves the
+new file the database, and the engine opens it, which finishes step 4,
+and keeps the failure as a finding. An engine that does not open after
+the switch fails every later call, naming why.
+
+An open of a file whose header names a note settles it before recovery
+reads the log. `Into`: when `LOG.retired` exists, the switch did not
+reach step 3, so `LOG` is renamed back to the new file's log directory
+unless that exists, and `LOG.retired` back to `LOG`; then the private
+name, its log directory and its reservation are removed, and `into` with
+its log directory when the file there has the note's id, or its log
+directory alone when no file is at `into` and the note's id is not zero:
+a crash between the rename of the new file's log and its own leaves it
+so. `Replaced`: the
+old log directory is removed as in step 4. The open keeps no note, so
+its first header write clears it; until then each open settles it
+again, which changes nothing.
 
 Rulings: ops/compact/offline-copy, ops/compact/online-copy, layout/files/shrink/reuse-only

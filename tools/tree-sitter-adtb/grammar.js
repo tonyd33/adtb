@@ -628,7 +628,7 @@ module.exports = grammar({
       optional(seq(k($, 'index'), $.index_fields, optional($.scope))),
       optional(choice(k($, 'online'), k($, 'offline'))),
     )),
-    compact_command: ($) => k($, 'compact'),
+    compact_command: ($) => seq(k($, 'compact'), 'into', field('path', $.text)),
     finalize_command: ($) => seq(k($, 'finalize'), 'upgrade'),
     bundle_command: ($) => choice(
       seq(k($, 'retire'), 'bundle', field('name', $.bundle_name)),

@@ -11,8 +11,18 @@ use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
 /// A thread that runs a step each interval.
 pub(in crate::api) struct Ticker<R: Runtime> {
     rt: R,
-    /// Whether it is stopped, and its thread once started.
-    control: Lock<(bool, Option<ThreadId>)>,
+    control: Lock<Control>,
+}
+
+#[derive(Default)]
+struct Control {
+    stopped: bool,
+    /// While set it runs no step.
+    paused: bool,
+    /// Set while it runs a step.
+    stepping: bool,
+    /// Its thread, once started.
+    thread: Option<ThreadId>,
 }
 
 /// How long a ticker waits before it asks again for an interval when it has none.
@@ -30,7 +40,7 @@ impl<R: Runtime> Ticker<R> {
     ) -> Arc<Ticker<R>> {
         let me = Arc::new(Ticker {
             rt: rt.clone(),
-            control: Lock::new((false, None)),
+            control: Lock::default(),
         });
         let run = me.clone();
         let t = rt.spawn_daemon(
@@ -38,15 +48,35 @@ impl<R: Runtime> Ticker<R> {
             serving(move || {
                 let mut last = run.rt.now();
                 while let Some(now) = run.wait(every().unwrap_or(IDLE)) {
-                    if every().is_some() {
+                    if every().is_some() && run.enter_step() {
                         step(now.saturating_since(last));
+                        run.control.lock(&run.rt).stepping = false;
                     }
                     last = now;
                 }
             }),
         );
-        me.control.lock(&rt).1 = Some(t);
+        me.control.lock(&rt).thread = Some(t);
         me
+    }
+
+    /// Returns whether a step may run now, marking it running.
+    fn enter_step(&self) -> bool {
+        let mut c = self.control.lock(&self.rt);
+        c.stepping = !c.paused;
+        c.stepping
+    }
+
+    /// Run no step until [`Ticker::resume`], waiting for the one running to end.
+    pub(in crate::api) fn pause(&self) {
+        self.control.lock(&self.rt).paused = true;
+        while self.control.lock(&self.rt).stepping {
+            self.rt.yield_waiting();
+        }
+    }
+
+    pub(in crate::api) fn resume(&self) {
+        self.control.lock(&self.rt).paused = false;
     }
 
     /// Wait `d`. Returns the instant it woke, `None` once stopped.
@@ -56,20 +86,20 @@ impl<R: Runtime> Ticker<R> {
             at: self.rt.now() + d,
         });
         while io.poll().is_none() {
-            if self.control.lock(&self.rt).0 {
+            if self.control.lock(&self.rt).stopped {
                 return None;
             }
             self.rt.park();
         }
-        (!self.control.lock(&self.rt).0).then(|| self.rt.now())
+        (!self.control.lock(&self.rt).stopped).then(|| self.rt.now())
     }
 
     /// Stop the thread and wait for it to return, unless it is the calling thread.
     pub(in crate::api) fn stop(&self) {
         let thread = {
             let mut c = self.control.lock(&self.rt);
-            c.0 = true;
-            c.1.take()
+            c.stopped = true;
+            c.thread.take()
         };
         if let Some(t) = thread {
             self.rt.unpark(t);

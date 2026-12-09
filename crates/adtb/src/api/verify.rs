@@ -27,7 +27,7 @@ use crate::write::{self, Found, HoldWait, VerifyScope};
 
 use super::cause::Corruption;
 use super::text::{DynRows, rows};
-use super::{Engine, Entered, OpenError, OpenOptions, corrupt, micros};
+use super::{Engine, Entered, Error, OpenError, OpenOptions, corrupt, micros};
 
 /// The group of the kept row holding the next run number and finding id.
 const COUNTERS: &str = "counters";
@@ -518,6 +518,55 @@ impl<R: Runtime> Verifier<R> {
         self.findings.lock(&self.rt).codec.clone()
     }
 
+    /// Returns the kept rows of `verify` a compaction carries into the new file: every row but
+    /// where the scrub is, whose pages the new file does not have.
+    /// The counters are those the engine holds, which may run past those the file holds.
+    pub(super) fn carried_rows(&self, schema: &Schema) -> Result<Vec<KeptRow>, catalog::Error> {
+        let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
+        let relation = held_id(schema.ids().relation_id(table)).raw();
+        let held = self.findings.lock(&self.rt);
+        let counters = KeptRow {
+            relation,
+            group: COUNTERS.into(),
+            ctor: None,
+            fields: vec![KeptField::Int(held.next_run), KeptField::Int(held.next_id)],
+        };
+        let rows = self.catalog.kept(&self.pager, self.db.txns());
+        drop(held);
+        let rows = rows?.into_iter();
+        let rows =
+            rows.filter(|r| r.relation != relation || (r.group != CURSOR && r.group != COUNTERS));
+        Ok(rows.chain([counters]).collect())
+    }
+
+    /// Make the kept rows of the file `rows`, in one transaction.
+    ///
+    /// Fail with `Invalid` naming why when the transaction fails.
+    pub(super) fn carry_rows(&self, rows: &[KeptRow]) -> Result<(), Error> {
+        let failed = |why: &dyn std::fmt::Display| {
+            Error::invalid(format!("the kept rows of verify were not carried: {why}"))
+        };
+        let held_now = (self.catalog.kept(&self.pager, self.db.txns())).map_err(|e| failed(&e))?;
+        let mut groups: BTreeMap<(u64, &str), Vec<KeptRow>> = BTreeMap::new();
+        for r in &held_now {
+            groups.insert((r.relation, r.group.as_str()), Vec::new());
+        }
+        for r in rows {
+            groups
+                .entry((r.relation, r.group.as_str()))
+                .or_default()
+                .push(r.clone());
+        }
+        let held = self.findings.lock(&self.rt);
+        self.in_kept_transaction(&held, |w| {
+            for (&group, rows) in &groups {
+                (self.catalog).replace_kept(&self.pager, self.db.txns(), w, group, rows)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| failed(&e))
+    }
+
     /// Returns where the background scrub is, as last saved.
     pub(super) fn cursor(&self) -> Option<Cursor> {
         self.findings.lock(&self.rt).cursor
@@ -706,12 +755,23 @@ impl<R: Runtime> Verifier<R> {
 impl<R: Runtime> Engine<R> {
     /// Returns the row of `sys::jobs` of a new rebuild job, which its [`Job`] will remove.
     pub(super) fn reindex_row(&self, schema: &Schema, table: RelId, target: String) -> Job<'_, R> {
+        self.job_row(schema, table, engine_ctor::JOB_REINDEX, target)
+    }
+
+    /// Returns the row of `sys::jobs` of a new job of kind `kind`, which its [`Job`] will remove.
+    pub(super) fn job_row(
+        &self,
+        schema: &Schema,
+        table: RelId,
+        kind: CatCtorId,
+        target: String,
+    ) -> Job<'_, R> {
         let run = self.verifier.next_run();
         let job = Job {
             verifier: &self.verifier,
             table,
             run,
-            kind: job_kind(schema, engine_ctor::JOB_REINDEX),
+            kind: job_kind(schema, kind),
             target,
             started: self.clock(),
         };
@@ -719,21 +779,42 @@ impl<R: Runtime> Engine<R> {
         job
     }
 
-    /// Returns what a job's thread holds of its row.
+    /// Returns what a rebuild job's thread holds of its row.
     pub(super) fn reindex_row_of(
         &self,
         schema: &Schema,
         table: RelId,
         started: Started,
     ) -> Job<'_, R> {
+        self.job_row_of(schema, table, engine_ctor::JOB_REINDEX, started)
+    }
+
+    /// Returns what the thread of a job of kind `kind` holds of its row.
+    pub(super) fn job_row_of(
+        &self,
+        schema: &Schema,
+        table: RelId,
+        kind: CatCtorId,
+        started: Started,
+    ) -> Job<'_, R> {
         Job {
             verifier: &self.verifier,
             table,
             run: started.run,
-            kind: job_kind(schema, engine_ctor::JOB_REINDEX),
+            kind: job_kind(schema, kind),
             target: started.target,
             started: started.at,
         }
+    }
+
+    /// Make the failure `at` of compaction run `run`, or none, the findings of the last
+    /// compaction.
+    pub(super) fn keep_compaction_findings(&self, schema: &Schema, run: i64, at: Option<String>) {
+        let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
+        let found: BTreeSet<Found> = at.map(|at| Found::Structure { at }).into_iter().collect();
+        let at = (run, self.clock());
+        self.verifier
+            .replace_findings(schema, table, "compact", at, found.into(), true);
     }
 
     /// Make `found` the findings of the last rebuild of the index with catalog id `index`.

@@ -5,7 +5,7 @@ use crate::norm::NormalAdhoc;
 fn adhoc_items_without_terms_leave_the_others_in_order() {
     let (_, a) = adhoc(
         &[],
-        "temp relation raw : { a: I64 }\nfrom u in users select u.name\ncompact\nfrom p in posts select p.title",
+        "temp relation raw : { a: I64 }\nfrom u in users select u.name\ncompact into \"c.adt\"\nfrom p in posts select p.title",
     )
     .unwrap();
     assert_eq!(2, a.items.len());
@@ -802,7 +802,10 @@ fn commands_with_no_expression_keep_what_they_name() {
     let (s, _, c) = command_of(&[], "verify identities");
     assert_eq!(Command::Verify(Some(rel_id(&s, "identities"))), c);
     assert_eq!(Command::Verify(None), command_of(&[], "verify").2);
-    assert_eq!(Command::Compact, command_of(&[], "compact").2);
+    assert_eq!(
+        Command::Compact("new.adt".into()),
+        command_of(&[], r#"compact into "new.adt""#).2
+    );
     assert_eq!(
         Command::FinalizeUpgrade,
         command_of(&[], "finalize upgrade").2
@@ -866,7 +869,7 @@ fn commands_with_no_expression_keep_what_they_name() {
 fn commands_keep_their_place_among_the_statements() {
     let (_, a) = adhoc(
         &[],
-        "compact\nfrom u in users select u.name\nvacuum users\nexplain from p in posts select p\nfrom p in posts select p.title\nprint schema",
+        "compact into \"c.adt\"\nfrom u in users select u.name\nvacuum users\nexplain from p in posts select p\nfrom p in posts select p.title\nprint schema",
     )
     .expect("checks");
     assert_eq!(2, a.items.len());

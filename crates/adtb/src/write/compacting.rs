@@ -1,0 +1,312 @@
+//! The changes commits make while a compaction copies the database, which its catch-up replays
+//! into the new file.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use adtb_lang::types::RelId;
+use adtb_sys::lock::Lock;
+
+use crate::exec::{Footprint, Val};
+use crate::runtime::Runtime;
+
+use super::admit::Admitted;
+use super::{Database, Error, Txn};
+
+/// A row a statement inserted, `true`, or deleted, `false`.
+pub(crate) type RowChange = (RelId, Val, bool);
+
+/// The most bytes of kept rows a compaction holds at once. Past it a statement keeps no rows and
+/// the compaction stops.
+const KEPT_BYTES: usize = 64 << 20;
+
+/// The bytes of kept rows past which a compaction stops in a test, in place of [`KEPT_BYTES`],
+/// when not zero.
+#[cfg(test)]
+pub(crate) static KEPT_LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+fn kept_limit() -> usize {
+    #[cfg(test)]
+    {
+        let n = KEPT_LIMIT.load(Ordering::Relaxed);
+        if n > 0 {
+            return n;
+        }
+    }
+    KEPT_BYTES
+}
+
+/// The bytes the rows kept for a compaction hold, charged as rows are kept and released as the
+/// lists holding them drop.
+#[derive(Debug, Default)]
+pub(super) struct Budget {
+    bytes: AtomicUsize,
+}
+
+impl Budget {
+    /// Charge `bytes`. Returns false, charging nothing, when that would pass [`KEPT_BYTES`].
+    fn charge(&self, bytes: usize) -> bool {
+        let limit = kept_limit();
+        let fits = |held: usize| held.checked_add(bytes).filter(|&n| n <= limit);
+        (self.bytes)
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, fits)
+            .is_ok()
+    }
+
+    fn release(&self, bytes: usize) {
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+/// Rows kept for a compaction, with the bytes charged for them to its budget.
+#[derive(Debug)]
+pub(crate) struct Charged {
+    rows: Vec<RowChange>,
+    bytes: usize,
+    budget: Arc<Budget>,
+}
+
+impl Charged {
+    /// Move the rows of `other` and their charge to the end of this list.
+    fn append(&mut self, mut other: Charged) {
+        self.rows.append(&mut other.rows);
+        self.bytes += std::mem::take(&mut other.bytes);
+    }
+}
+
+impl Drop for Charged {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
+}
+
+/// The rows a statement wrote, charged to the compaction's budget. Once the budget is spent it
+/// keeps none.
+#[derive(Debug)]
+pub(super) struct StmtRows(Option<Charged>);
+
+impl StmtRows {
+    /// Returns the rows of a statement of `db`, which keeps them while a compaction runs.
+    pub(super) fn of<R: Runtime>(db: &Database<R>) -> StmtRows {
+        StmtRows(db.tracking().then(|| Charged {
+            rows: Vec::new(),
+            bytes: 0,
+            budget: db.kept.budget.clone(),
+        }))
+    }
+
+    /// Returns the rows of a statement that keeps none.
+    pub(super) fn none() -> StmtRows {
+        StmtRows(None)
+    }
+
+    /// Keep the rows `set` inserts and deletes. Once they do not fit the budget, keep none.
+    pub(super) fn record(&mut self, set: &Admitted) {
+        let Some(kept) = self.0.as_mut() else {
+            return;
+        };
+        let plus = set.plus().iter().map(|((r, _), v)| (*r, v, true));
+        let minus = set.minus().iter().map(|((r, _), v)| (*r, v, false));
+        for (r, v, inserted) in plus.chain(minus) {
+            let bytes = size_of::<RowChange>() + v.footprint();
+            if !kept.budget.charge(bytes) {
+                self.0 = None;
+                return;
+            }
+            kept.bytes += bytes;
+            kept.rows.push((r, v.clone(), inserted));
+        }
+    }
+
+    /// Returns the rows kept, `None` when it kept none, leaving it keeping none.
+    pub(super) fn take(&mut self) -> Option<Charged> {
+        self.0.take()
+    }
+}
+
+/// What one transaction changed, for the compaction's catch-up.
+#[derive(Debug, Default)]
+pub(super) struct TxnChanges {
+    rows: Option<Charged>,
+    /// Whether a statement wrote without keeping its rows.
+    untracked: bool,
+}
+
+impl TxnChanges {
+    /// Add what a statement wrote: `rows` when it kept them, else whether it wrote, `wrote`.
+    pub(super) fn add(&mut self, rows: Option<Charged>, wrote: bool) {
+        match (rows, self.rows.as_mut()) {
+            (Some(rows), Some(held)) => held.append(rows),
+            (Some(rows), None) => self.rows = Some(rows),
+            (None, _) => self.untracked |= wrote,
+        }
+    }
+}
+
+/// What the commits since the last take changed.
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    /// The rows each commit inserted and deleted, by its commit LSN.
+    commits: Vec<(u64, Charged)>,
+    /// Whether a commit wrote rows it did not keep.
+    lost: bool,
+}
+
+impl Changes {
+    /// Returns whether a commit wrote rows it did not keep.
+    pub(crate) fn lost(&self) -> bool {
+        self.lost
+    }
+
+    /// Returns the rows the commits leave deleted and those they leave inserted, by relation,
+    /// against the state before the first.
+    pub(crate) fn net(mut self) -> Vec<(RelId, BTreeSet<Val>, BTreeSet<Val>)> {
+        self.commits.sort_by_key(|(lsn, _)| *lsn);
+        let mut last = BTreeMap::new();
+        for (_, mut kept) in std::mem::take(&mut self.commits) {
+            for (r, v, inserted) in std::mem::take(&mut kept.rows) {
+                last.entry((r, v))
+                    .and_modify(|(_, now)| *now = inserted)
+                    .or_insert((!inserted, inserted));
+            }
+        }
+        let mut out: BTreeMap<RelId, (BTreeSet<Val>, BTreeSet<Val>)> = BTreeMap::new();
+        for ((r, v), (before, after)) in last {
+            let (gone, added) = out.entry(r).or_default();
+            match (before, after) {
+                (true, false) => gone.insert(v),
+                (false, true) => added.insert(v),
+                _ => continue,
+            };
+        }
+        out.into_iter().map(|(r, (g, a))| (r, g, a)).collect()
+    }
+
+    /// Returns how many rows the commits changed.
+    pub(crate) fn len(&self) -> usize {
+        self.commits.iter().map(|(_, kept)| kept.rows.len()).sum()
+    }
+}
+
+/// The job that runs when a compaction or a reindex job is refused its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Busy {
+    Compacting,
+    Reindexing,
+}
+
+/// What the database keeps for a running compaction, and how many reindex jobs run.
+#[derive(Debug, Default)]
+pub(super) struct Kept {
+    /// Set exactly while `state` holds changes.
+    on: AtomicBool,
+    budget: Arc<Budget>,
+    state: Lock<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    changes: Option<Changes>,
+    /// The transactions running when the keeping began.
+    older: BTreeSet<crate::mvcc::Xid>,
+    reindexes: usize,
+}
+
+impl<R: Runtime> Database<R> {
+    /// Start keeping the changes of commits.
+    ///
+    /// Fail with the job that runs when a compaction or a reindex job runs.
+    pub(crate) fn track_writes(&self) -> Result<(), Busy> {
+        let mut state = self.kept.state.lock(&self.rt);
+        if state.changes.is_some() {
+            return Err(Busy::Compacting);
+        }
+        if state.reindexes > 0 {
+            return Err(Busy::Reindexing);
+        }
+        state.changes = Some(Changes::default());
+        self.kept.on.store(true, Ordering::SeqCst);
+        state.older = self.session.txns.running();
+        Ok(())
+    }
+
+    /// Returns whether a transaction running when the keeping began still runs.
+    pub(crate) fn older_running(&self) -> bool {
+        let state = self.kept.state.lock(&self.rt);
+        let running = self.session.txns.running();
+        !state.older.is_disjoint(&running)
+    }
+
+    /// Count a reindex job started, until [`Database::reindex_ended`].
+    ///
+    /// Fail with `Compacting` when a compaction runs.
+    pub(crate) fn reindex_started(&self) -> Result<(), Busy> {
+        let mut state = self.kept.state.lock(&self.rt);
+        if state.changes.is_some() {
+            return Err(Busy::Compacting);
+        }
+        state.reindexes += 1;
+        Ok(())
+    }
+
+    pub(crate) fn reindex_ended(&self) {
+        let mut state = self.kept.state.lock(&self.rt);
+        state.reindexes = state.reindexes.saturating_sub(1);
+    }
+
+    /// Returns whether commits' changes are kept.
+    pub(crate) fn tracking(&self) -> bool {
+        self.kept.on.load(Ordering::SeqCst)
+    }
+
+    /// Stop keeping the changes of commits.
+    pub(crate) fn untrack_writes(&self) {
+        let mut state = self.kept.state.lock(&self.rt);
+        self.kept.on.store(false, Ordering::SeqCst);
+        state.changes = None;
+        state.older.clear();
+    }
+
+    /// Returns the changes the commits since the last take made, and a read-only transaction
+    /// whose snapshot holds exactly those commits, with no commit between the two.
+    pub(crate) fn take_changes(&self) -> Result<(Changes, Txn), Error> {
+        let _gate = self.stats.commit_pause(&self.rt);
+        let tx = self.begin_read(false)?;
+        let mut state = self.kept.state.lock(&self.rt);
+        let taken = state.changes.as_mut().map(std::mem::take);
+        Ok((taken.unwrap_or_default(), tx))
+    }
+
+    /// Keep `changes`, what the transaction committing at `lsn` changed.
+    ///
+    /// Precondition: the caller holds the commit gate.
+    pub(super) fn note_commit(&self, lsn: u64, changes: TxnChanges) {
+        if !self.tracking() {
+            return;
+        }
+        let mut state = self.kept.state.lock(&self.rt);
+        if let Some(kept) = state.changes.as_mut() {
+            kept.lost |= changes.untracked;
+            if let Some(rows) = changes.rows.filter(|r| !r.rows.is_empty()) {
+                kept.commits.push((lsn, rows));
+            }
+        }
+    }
+
+    /// Returns how many rows the commits since the last take changed, `usize::MAX` when one wrote
+    /// rows it did not keep.
+    pub(crate) fn pending(&self) -> usize {
+        match self.kept.state.lock(&self.rt).changes.as_ref() {
+            Some(c) if !c.lost => c.len(),
+            Some(_) => usize::MAX,
+            None => 0,
+        }
+    }
+
+    /// Returns whether no transaction is running and no snapshot is held.
+    pub(crate) fn idle(&self) -> bool {
+        let txns = &self.session.txns;
+        txns.running().is_empty() && txns.held_labels().is_empty()
+    }
+}

@@ -55,7 +55,7 @@ vacuum r
 verify m::r
 reindex r index (a) in A online
 reindex r offline
-compact
+compact into "f"
 finalize upgrade
 verify
 
@@ -78,7 +78,8 @@ verify
         (upper))))
   (reindex_command
     (lower))
-  (compact_command)
+  (compact_command
+    (text))
   (finalize_command)
   (verify_command))
 

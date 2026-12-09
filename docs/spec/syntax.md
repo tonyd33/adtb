@@ -1595,7 +1595,7 @@ command = "explain" [ "analyze" ] ( query_ref "(" [ call_args ] ")" | expr | wri
         | "vacuum" QLOWER
         | "verify" [ QLOWER ]
         | "reindex" QLOWER [ "index" index_fields [ "in" ctor_scope ] ] [ "online" | "offline" ]
-        | "compact"
+        | "compact" "into" TEXT
         | "finalize" "upgrade"
         | "retire" "bundle" BUNDLE_NAME
         | "supersede" "bundle" BUNDLE_NAME "by" BUNDLE_NAME

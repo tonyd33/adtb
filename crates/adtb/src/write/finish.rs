@@ -15,6 +15,7 @@ impl<R: Runtime> Database<R> {
     pub(crate) fn commit(&self, tx: Txn) -> Result<Position, Error> {
         let (sid, upto, tag) = (tx.serial()?, tx.taken.upto(), tx.named());
         let written = tx.written.take();
+        let copied = tx.copied.take();
         let mut held = tx.end();
         let begun = held.begun.take();
         let gate = self.stats.commit_gate(&self.rt);
@@ -34,6 +35,7 @@ impl<R: Runtime> Database<R> {
                 let changed = held.changed.take();
                 drop(held);
                 self.stats.committed(&self.rt, &changed);
+                self.note_commit(c.lsn().0, copied);
                 drop(gate);
                 self.session.count_dead(&changed, true);
                 Ok(self.pager.position(c.lsn()))

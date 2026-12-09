@@ -82,6 +82,26 @@ impl Deployed {
         }
     }
 
+    /// Returns the facts that make `other`, which holds no fact this one lacks, hold these.
+    pub(crate) fn beyond(&self, other: &Deployed) -> Vec<Fact> {
+        let marked = (self.marked && !other.marked).then_some(Fact::Deployed);
+        let families = (self.families.iter())
+            .filter(|&(f, role)| other.families.get(f) != Some(role))
+            .map(|(f, role)| Fact::Family(f.clone(), *role));
+        let registered = (self.registered.iter())
+            .filter(|&(b, m)| other.registered.get(b) != Some(m))
+            .map(|(b, m)| Fact::Registered(*b, m.clone()));
+        let expired = (self.expired.iter())
+            .filter(|&(b, at)| other.expired.get(b) != Some(at))
+            .map(|(b, at)| Fact::Expired(*b, *at));
+        marked
+            .into_iter()
+            .chain(families)
+            .chain(registered)
+            .chain(expired)
+            .collect()
+    }
+
     fn latch(&mut self, bundle: i64, renewed: i64) {
         let latest = self.expired.entry(bundle).or_insert(renewed);
         *latest = renewed.max(*latest);

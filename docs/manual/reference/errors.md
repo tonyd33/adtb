@@ -171,8 +171,8 @@ adtb> from p in pets where p.name == who select p
 `who` is a parameter of this text, but the call supplies no value for it
 adtb> insert pets { name: "kit", lives: 3 }
 a single row is inserted into one constructor of Pet: name it, or insert constructor values with `from (...)`
-adtb> compact
-`compact` does not run in this engine yet
+adtb> pin plan catalog::plans.key(1)
+`pin plan` does not run in this engine yet
 adtb> \q
 ```
 

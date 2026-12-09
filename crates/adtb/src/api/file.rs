@@ -243,6 +243,11 @@ impl Held {
         }
     }
 
+    /// Returns the canonical path of the locked file.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Remove the empty file this lock's [`Held::take`] made, while its name still names it. A
     /// file that cannot be removed stays.
     pub(super) fn remove_created(&self) {

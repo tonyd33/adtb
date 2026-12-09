@@ -114,6 +114,7 @@ impl<R: Runtime> Session<R> {
             began: self.rt.now(),
             taken: hold.taken(),
             written: RefCell::default(),
+            copied: RefCell::default(),
             tag: Cell::new(None),
             held: Held {
                 begun,

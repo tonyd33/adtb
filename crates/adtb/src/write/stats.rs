@@ -95,6 +95,11 @@ impl Stats {
         self.gate.read(rt)
     }
 
+    /// Returns the guard that holds every commit off while it lives.
+    pub(super) fn commit_pause(&self, rt: &impl Runtime) -> impl Drop + '_ {
+        self.gate.write(rt)
+    }
+
     /// Count the rows a commit's `changed` inserted and deleted in each heap.
     pub(super) fn committed(&self, rt: &impl Runtime, changed: &Changed) {
         let mut heaps = self.heaps.lock(rt);

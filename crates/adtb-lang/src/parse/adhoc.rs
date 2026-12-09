@@ -171,9 +171,10 @@ impl Parser<'_> {
             }
             "verify" => self.verify()?,
             "reindex" if next_lower => self.reindex()?,
-            "compact" => {
+            "compact" if self.peek(1).tok == Tok::Kw(Kw::Into) => {
                 self.bump();
-                Command::Compact
+                self.bump();
+                Command::Compact(self.text_lit()?)
             }
             "finalize" if next_is(self, "upgrade") => {
                 self.bump();

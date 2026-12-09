@@ -1,8 +1,7 @@
 //! The call a task runs: a self-contained transaction of its own, run in steps on the engine's
 //! workers, its output formed into batches as the task's capacity allows.
 
-use crate::api::entered::{Enters, Handle};
-use adtb_sys::gated::GatedWeak;
+use crate::api::entered::{Enters, Handle, WeakHandle};
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -25,7 +24,7 @@ use super::super::arrow::BATCH_ROWS;
 use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
-use super::super::{Closes, Engine, Entered, Error, Halted, Position, RejectReason, TxnId, cause};
+use super::super::{Closes, Entered, Error, Halted, Position, RejectReason, TxnId, cause};
 use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
 use super::result::{Completion, Layout};
@@ -143,7 +142,7 @@ struct Stream<R: Runtime> {
 }
 
 pub(super) struct Call<R: Runtime> {
-    engine: GatedWeak<Engine<R>>,
+    engine: WeakHandle<R>,
     close: Closes,
     shared: Arc<Shared<R>>,
     admitted: Admitted,

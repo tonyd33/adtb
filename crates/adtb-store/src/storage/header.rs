@@ -5,7 +5,7 @@ use adtb_sys::lock::Lock;
 use crate::runtime::{AlignedBuf, Runtime};
 
 use super::block::{LogFinding, LogProblem};
-use super::crc::crc32c_skipping;
+use super::crc::{Crc32c, crc32c_skipping};
 use super::error::OpenError;
 use super::page::{MAX_PAGE_SIZE, MIN_PAGE_SIZE, valid_page_size};
 use super::pager::Pager;
@@ -31,8 +31,11 @@ const DAMAGE_LIST: usize = 1024;
 const LOG_DAMAGE: usize = DAMAGE_LIST + 8;
 const LOG_DAMAGE_ENTRY: usize = 16;
 const LOG_DAMAGE_ENTRIES: usize = LOG_DAMAGE + 8;
+/// The length of the compaction note past the region, then its checksum; zero in a header
+/// written before the field existed.
+const NOTE: usize = LOG_START - 8;
 /// The log findings a header holds.
-pub(super) const LOG_DAMAGE_CAPACITY: usize = (LOG_START - LOG_DAMAGE_ENTRIES) / LOG_DAMAGE_ENTRY;
+pub(super) const LOG_DAMAGE_CAPACITY: usize = (NOTE - LOG_DAMAGE_ENTRIES) / LOG_DAMAGE_ENTRY;
 const LOG_STALE: u64 = 1;
 /// The bit of the log findings' count set when more were found than a header holds.
 const LOG_DAMAGE_FULL: u64 = 1 << 63;
@@ -99,6 +102,12 @@ impl Cursor<'_> {
 impl FileHeader {
     /// Returns header copy `copy` (0 or 1) as the first [`REGION`] bytes of its page.
     pub fn encode(&self, copy: u64) -> Vec<u8> {
+        self.encode_noted(copy, None)
+    }
+
+    /// Returns header copy `copy` as [`FileHeader::encode`] does, followed by `note`, padded to
+    /// a whole number of regions, when there is one.
+    pub(super) fn encode_noted(&self, copy: u64, note: Option<&[u8]>) -> Vec<u8> {
         let mut out = Vec::with_capacity(REGION);
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&[0; 4]);
@@ -143,7 +152,16 @@ impl FileHeader {
             out.extend_from_slice(&f.lsn.0.to_le_bytes());
             out.extend_from_slice(&LOG_STALE.to_le_bytes());
         }
-        out.resize(LOG_START, 0);
+        out.resize(NOTE, 0);
+        let note = note.unwrap_or_default();
+        let len = u32::try_from(note.len()).expect("a compaction note is shorter than its page");
+        out.extend_from_slice(&len.to_le_bytes());
+        let sum = if note.is_empty() {
+            0
+        } else {
+            note_sum(copy, note)
+        };
+        out.extend_from_slice(&sum.to_le_bytes());
         out.extend_from_slice(&self.log_start.0.to_le_bytes());
         out.extend_from_slice(&(self.history.len() as u32).to_le_bytes());
         for (epoch, end) in &self.history {
@@ -154,6 +172,8 @@ impl FileHeader {
         out.extend_from_slice(&self.bitmap_groups.to_le_bytes());
         let sum = crc32c_skipping(Some(copy), &out, CHECKSUM);
         out[CHECKSUM..CHECKSUM + 4].copy_from_slice(&sum.to_le_bytes());
+        out.extend_from_slice(note);
+        out.resize(out.len().next_multiple_of(REGION), 0);
         out
     }
 
@@ -206,6 +226,37 @@ impl FileHeader {
         };
         valid_page_size(header.page_size).then_some(header)
     }
+}
+
+/// Returns the checksum of compaction note `note` in header copy `copy`.
+fn note_sum(copy: u64, note: &[u8]) -> u32 {
+    Crc32c::new()
+        .update(&copy.to_le_bytes())
+        .update(note)
+        .finish()
+}
+
+/// Returns the length of the compaction note header copy `copy` names past its region, 0 for
+/// none, when the copy is whole.
+pub(super) fn note_len(copy: u64, bytes: &[u8]) -> Option<usize> {
+    let bytes = whole_copy(copy, bytes)?;
+    usize::try_from(Cursor { bytes, at: NOTE }.u32()).ok()
+}
+
+/// Returns the compaction note of header copy `copy`, `bytes` holding its region and the note,
+/// `Some(None)` when it names none and `None` when the note fails its checksum.
+pub(super) fn note_of(copy: u64, bytes: &[u8]) -> Option<Option<Vec<u8>>> {
+    let len = note_len(copy, bytes)?;
+    if len == 0 {
+        return Some(None);
+    }
+    let note = bytes.get(REGION..REGION + len)?;
+    let sum = Cursor {
+        bytes,
+        at: NOTE + 4,
+    }
+    .u32();
+    (sum == note_sum(copy, note)).then(|| Some(note.to_vec()))
 }
 
 fn history(bytes: &[u8]) -> Option<Vec<(u64, Lsn)>> {
@@ -291,16 +342,13 @@ pub(super) fn other_layout(copy: u64, bytes: &[u8]) -> Option<u32> {
 }
 
 /// Returns the copy to use, and its index: the valid copy with the higher sequence number.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn choose(
     first: Option<FileHeader>,
     second: Option<FileHeader>,
 ) -> Option<(u64, FileHeader)> {
-    match (first, second) {
-        (Some(a), Some(b)) if b.seq > a.seq => Some((1, b)),
-        (Some(a), _) => Some((0, a)),
-        (None, Some(b)) => Some((1, b)),
-        (None, None) => None,
-    }
+    let pair = |h: Option<FileHeader>| h.map(|h| (h, ()));
+    super::compaction::choose(pair(first), pair(second)).map(|(copy, (h, ()))| (copy, h))
 }
 
 /// The file header as last written and the copy it was written to, under the header lock.
@@ -312,12 +360,19 @@ pub(crate) fn choose(
 /// - A copy written, or the header read, names the marks page and the damage list page their
 ///   owners name at the time; the header keeps no value of its own for either past the open.
 #[derive(Debug)]
-pub(super) struct Header(Lock<(FileHeader, u64)>);
+pub(super) struct Header(Lock<(FileHeader, u64)>, Lock<Option<Vec<u8>>>);
 
 impl Header {
-    /// Returns the header of a file opened from `header`, read from copy `copy`.
+    /// Returns the header of a file opened from `header`, read from copy `copy`, naming no
+    /// compaction.
     pub(super) fn new(header: FileHeader, copy: u64) -> Header {
-        Header(Lock::new((header, copy)))
+        Header(Lock::new((header, copy)), Lock::new(None))
+    }
+
+    /// Name compaction note `note` in every copy written from the next.
+    pub(super) fn set_note<R: Runtime>(&self, rt: &R, note: Option<Vec<u8>>) {
+        let _header = self.0.lock(rt);
+        *self.1.lock(rt) = note;
     }
 
     /// Returns what `f` reads of the header as last written, naming `marks` as the marks page
@@ -333,6 +388,11 @@ impl Header {
         h.0.quarantine = marks;
         h.0.damage_list = list;
         f(&h.0)
+    }
+
+    /// Name `history` as the ended epochs of the file's history from the next write.
+    pub(super) fn set_history<R: Runtime>(&self, rt: &R, history: Vec<(u64, Lsn)>) {
+        self.0.lock(rt).0.history = history;
     }
 
     /// Name `root` as the catalog's root from the next write.
@@ -392,7 +452,8 @@ impl Header {
         header.damage_list = list;
         header.seq += 1;
         *copy = 1 - *copy;
-        write(*copy, &header.encode(*copy));
+        let note = self.1.lock(rt);
+        write(*copy, &header.encode_noted(*copy, note.as_deref()));
     }
 }
 

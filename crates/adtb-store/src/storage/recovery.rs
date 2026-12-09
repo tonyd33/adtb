@@ -7,6 +7,7 @@ use super::arming::Arming;
 use super::block::{
     LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, misplaced_below, scan,
 };
+use super::compaction::{self, Compaction};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
@@ -111,19 +112,18 @@ impl<R: Runtime> Pager<R> {
                 e => OpenError::Io(e),
             })?;
         let read = |drv: &mut Driver<R>, at: u64| drv.read(data, at, REGION).ok();
-        let first = read(&mut drv, 0).and_then(|b| FileHeader::decode(0, &b));
-        let mut second: Option<FileHeader> = None;
+        let first = compaction::read_copy(&mut drv, data, 0, 0);
+        let mut second: Option<(FileHeader, Option<Compaction>)> = None;
         for at in header::second_copy_offsets() {
-            let found = read(&mut drv, at)
-                .and_then(|b| FileHeader::decode(1, &b))
-                .filter(|h| u64::from(h.page_size) == at);
+            let found = compaction::read_copy(&mut drv, data, 1, at)
+                .filter(|(h, _)| u64::from(h.page_size) == at);
             if let Some(h) = found
-                && second.as_ref().is_none_or(|s| h.seq > s.seq)
+                && second.as_ref().is_none_or(|s| h.0.seq > s.0.seq)
             {
                 second = Some(h);
             }
         }
-        let Some((copy, mut header)) = header::choose(first, second) else {
+        let Some((copy, (mut header, noted))) = compaction::choose(first, second) else {
             let layout = read(&mut drv, 0)
                 .and_then(|b| header::other_layout(0, &b))
                 .or_else(|| {
@@ -133,7 +133,9 @@ impl<R: Runtime> Pager<R> {
             drv.close(data);
             return Err(layout.map_or(OpenError::NoHeader, OpenError::OtherLayout));
         };
-        if let Err(e) = header::opened_format(&header) {
+        let settled = header::opened_format(&header)
+            .and_then(|()| noted.map_or(Ok(()), |c| compaction::settle(&rt, options, &c)));
+        if let Err(e) = settled {
             drv.close(data);
             return Err(e);
         }

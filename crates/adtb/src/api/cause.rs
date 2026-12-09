@@ -141,6 +141,8 @@ pub(super) enum Failure {
     },
     /// The fatal I/O failure that stopped the database.
     Stopped(FatalIo),
+    /// The database's file did not open after a compaction's switch, as stated.
+    Lost(String),
 }
 
 impl fmt::Display for Failure {
@@ -157,6 +159,7 @@ impl fmt::Display for Failure {
             Failure::Open { path, error } => write!(f, "`{path}`: {error}"),
             Failure::Aside { path, refused } => write!(f, "`{path}`: {refused}"),
             Failure::Stopped(failure) => write!(f, "{failure}"),
+            Failure::Lost(why) => write!(f, "{why}"),
         }
     }
 }

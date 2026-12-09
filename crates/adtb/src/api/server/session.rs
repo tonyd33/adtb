@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
-use crate::api::entered::Enters;
+use crate::api::entered::{Enters, WeakHandle};
 use adtb_lang::types::RelId;
-use adtb_sys::gated::GatedWeak;
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
 use crate::write::Txn;
 
 use super::super::bundle::BundleWriter;
-use super::super::{Engine, Entered, Error, RejectReason, TxnId};
+use super::super::{Entered, Error, RejectReason, TxnId};
 use super::activity::Live;
 use super::store::{self, Changes};
 use super::tables::{CallOrigin, CallRow, RoleId, Tables, service};
@@ -18,7 +17,7 @@ use super::{Capability, RoleAuthority, require};
 #[derive(Clone, Debug)]
 pub struct RoleSession<R: Runtime = adtb_sys::os::OsRuntime> {
     pub(super) live: Arc<Live>,
-    pub(super) engine: GatedWeak<Engine<R>>,
+    pub(super) engine: WeakHandle<R>,
     pub(super) id: RoleId,
     pub(super) name: String,
 }

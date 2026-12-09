@@ -566,7 +566,7 @@ fn is_capability_command(item: &AdhocItem) -> bool {
         ast::Command::Vacuum(_)
         | ast::Command::Verify(_)
         | ast::Command::Reindex { .. }
-        | ast::Command::Compact
+        | ast::Command::Compact(_)
         | ast::Command::FinalizeUpgrade
         | ast::Command::RetireBundle(_)
         | ast::Command::SupersedeBundle(..)

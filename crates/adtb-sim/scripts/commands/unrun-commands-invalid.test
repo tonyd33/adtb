@@ -1,4 +1,4 @@
 use users
 
-error Invalid { detail: "`compact` does not run in this engine yet" }
-  compact
+error Invalid { detail: "`pin plan` does not run in this engine yet" }
+  pin plan catalog::plans.key(1)

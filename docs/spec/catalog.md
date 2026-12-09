@@ -1868,7 +1868,7 @@ transaction, a function or a constraint.
 | `vacuum r` | §11.5 | `maintain` |
 | `verify`, `verify r` | §11.1 | `maintain` |
 | `reindex r`, `reindex r index (f) [in S]` | §11.4 | `maintain` |
-| `compact` | §11.3 | `maintain` |
+| `compact into "path"` | §11.3 | `maintain`, and `write_files` through a server |
 | `finalize upgrade` | §12.2 | `maintain` |
 | `set setting S = v` | §10.2 | `configure` |
 | `retire bundle B` | [applications.md](applications.md#43-retirement) | the bundle's owner or the schema owner |
@@ -2322,15 +2322,34 @@ writes every live version into a new file:
   the database file stays as it was. With no snapshot open, the latest
   committed version of each row is the only live one, and the new file
   holds no older version.
-- Online, by the `compact` command, while the database serves calls:
-  the engine copies the database at a snapshot into the new file,
-  catches up with the commits made since, and switches to the new file
-  at a moment when no call is between statements. Both files exist
-  for the duration.
+- Online, by `compact into "path"`, while the database serves calls:
+  the engine copies the database at a snapshot into the new file at
+  `path`, catches up with the commits made since, and switches to the
+  new file at a moment when no call is between statements. Both files
+  exist for the duration. The switch renames the new file onto the
+  database file, so `path` must not exist, its directory must exist and
+  it must be on the file system of the database file; it is refused
+  otherwise, and while another compaction or a reindex of the database
+  runs, and a reindex is refused while a compaction runs. After the
+  switch the database is the new file, under the database file's name,
+  and the old file is removed once no reader holds it; a commit position
+  of the old file reads on the new one. A crash before the switch leaves
+  the old file the database, and its next open removes what the
+  compaction built; a crash after it opens the new file. A compaction
+  that fails, or that the database's close stops, leaves the old file the
+  database, removes what it built and records why as a `Structure`
+  finding of `sys::verify_findings`; so does a compaction that stops
+  because writes outpaced the copy, or because no moment came with no
+  call running, so that the pause stays bounded; so does a failure after the switch,
+  which leaves the new file the database. When the database does not
+  open after a switch, every later call fails with
+  `Fatal { reason: Storage {..} }` naming why.
 
 Either way the new file holds the same relations, catalog (every row of
 every catalog relation, `catalog::migrations` and `catalog::plans`
-included), constructor ids, key values and schema version, and needs free space equal to the
+included), the rows of `sys::verify_findings`, bundle registrations,
+family owners and leases latched expired, constructor ids, key values,
+the keys the next finding and job draw, and schema version, and needs free space equal to the
 live data. Online compaction runs as a job in `sys::jobs`. Physical
 replicas and incremental backups start from a new base after a
 compaction ([replication.md](replication.md#11-physical-replicas)).

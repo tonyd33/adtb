@@ -15,7 +15,7 @@ use crate::catalog::codec::{
     ctor_fields, relation,
 };
 use crate::catalog::{
-    self, Deployed, Dormant, Fact, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
+    self, Deployed, Dormant, Fact, KeptRow, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
 };
 use crate::exec::Val;
 use crate::runtime::Runtime;
@@ -114,7 +114,7 @@ fn header_line(e: &Envelope) -> String {
 }
 
 /// Returns the relations a dump holds the rows of: every stored relation of a user module.
-fn dumped(schema: &Schema) -> impl Iterator<Item = RelId> + '_ {
+pub(super) fn dumped(schema: &Schema) -> impl Iterator<Item = RelId> + '_ {
     (0..schema.relations.len())
         .map(|i| RelId(u32::try_from(i).expect("a schema has fewer than 2^32 relations")))
         .filter(|&r| {
@@ -137,7 +137,7 @@ fn catalog_relations(schema: &Schema, ids: &[EngineRel]) -> Vec<RelId> {
 
 /// Returns the relations whose next key a `generators` entry holds, in ascending order, those of
 /// [`SECURED_DRAWN`] only when `secured`.
-fn generated(schema: &Schema, secured: bool) -> Vec<RelId> {
+pub(super) fn generated(schema: &Schema, secured: bool) -> Vec<RelId> {
     let mut out: Vec<RelId> = dumped(schema).filter(|&r| sequenced(schema, r)).collect();
     out.extend(catalog_relations(schema, &DRAWN));
     if secured {
@@ -553,7 +553,7 @@ pub(super) fn restore_dump<R: Runtime>(
             newest: snapshot,
         }));
     }
-    let dormant = restore_entries(rt, (&manifest, &entries, Rows::new()), path, options)?;
+    let dormant = restore_entries(rt, (&manifest, &entries, Rows::new(), &[]), path, options)?;
     Ok((manifest, dormant))
 }
 
@@ -564,6 +564,8 @@ pub(super) struct Copy {
     snapshot: storage::Position,
     entries: Vec<(String, Vec<u8>)>,
     kept: Rows,
+    /// The kept rows of `verify` a compaction carries.
+    carried: Vec<KeptRow>,
 }
 
 /// Write the new database file `path` of runtime `rt` from `copy`, as a restore of its dump
@@ -575,24 +577,94 @@ pub(super) fn restore_copy<R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let manifest = DumpManifest {
-        envelope: copy.envelope,
-        snapshot: copy.snapshot,
-        parts: Vec::new(),
-        sealing: None,
-    };
-    let entries = copy.entries.into_iter().collect();
-    restore_entries(rt, (&manifest, &entries, copy.kept), path, options)
+    let (manifest, entries, kept, carried) = copy.parts();
+    restore_entries(rt, (&manifest, &entries, kept, &carried), path, options)
 }
+
+/// Build the new database file `aside` of runtime `rt`, with its log directory, from `copy` as
+/// [`restore_copy`] does, publishing it under no other name.
+///
+/// Postcondition: on a failure, files the build made may be left under `aside`'s names.
+pub(super) fn build_copy<R: Runtime>(
+    rt: &R,
+    copy: Copy,
+    aside: &str,
+    options: &OpenOptions,
+) -> Result<(), Error> {
+    let (manifest, entries, kept, carried) = copy.parts();
+    let mut named = || Ok(aside.to_owned());
+    build_entries(
+        rt,
+        (&manifest, &entries, kept, &carried),
+        &mut named,
+        options,
+    )
+    .map(drop)
+}
+
+impl Copy {
+    fn parts(self) -> (DumpManifest, BTreeMap<String, Vec<u8>>, Rows, Vec<KeptRow>) {
+        let manifest = DumpManifest {
+            envelope: self.envelope,
+            snapshot: self.snapshot,
+            parts: Vec::new(),
+            sealing: None,
+        };
+        let entries = self.entries.into_iter().collect();
+        (manifest, entries, self.kept, self.carried)
+    }
+}
+
+/// What a restore builds a database from: a dump's manifest and entries, the rows of each relation
+/// of [`KEPT`] and the kept rows of `verify` a compaction carries.
+type Input<'a> = (
+    &'a DumpManifest,
+    &'a BTreeMap<String, Vec<u8>>,
+    Rows,
+    &'a [KeptRow],
+);
 
 /// Write the new database file `path` of runtime `rt` from `entries`, the entries of the dump
 /// `manifest` describes, each relation of `kept` holding its rows of `kept`. Returns each grant of
 /// the new file that is dormant.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn restore_entries<R: Runtime>(
     rt: &R,
-    (manifest, entries, kept): (&DumpManifest, &BTreeMap<String, Vec<u8>>, Rows),
+    input: Input<'_>,
     path: &str,
+    options: &OpenOptions,
+) -> Result<Vec<Dormant>, Error> {
+    let log_dir = options.restore_storage(path)?.log_dir();
+    let mut chosen = None;
+    let mut choose = || {
+        let (aside, made) = storage::restore_aside(rt, path, &log_dir).map_err(refused)?;
+        let aside_log = options.restore_storage(&aside)?.log_dir();
+        chosen = Some((aside.clone(), aside_log, made));
+        Ok(aside)
+    };
+    let built = build_entries(rt, input, &mut choose, options);
+    let Some((aside, aside_log, made)) = chosen else {
+        return built;
+    };
+    let built = built.and_then(|dormant| {
+        storage::publish_database(rt, (&aside, &aside_log), path, &log_dir)
+            .map(|()| dormant)
+            .map_err(refused)
+    });
+    if built.is_err() {
+        let creating = storage::creating(&aside);
+        storage::discard_aside(rt, &[&aside, &aside_log, &creating], &made);
+    }
+    built
+}
+
+/// Write a new database file of runtime `rt`, with its log directory, from `entries` as
+/// [`restore_entries`] does, at the name `aside` gives once the entries check, publishing it
+/// under no other name.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+fn build_entries<R: Runtime>(
+    rt: &R,
+    (manifest, entries, kept, carried): Input<'_>,
+    aside: &mut dyn FnMut() -> Result<String, Error>,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
     let e = &manifest.envelope;
@@ -637,10 +709,7 @@ fn restore_entries<R: Runtime>(
         deployed,
         facts,
     };
-    let log_dir = options.restore_storage(path)?.log_dir();
-    let (aside, made) = storage::restore_aside(rt, path, &log_dir).map_err(refused)?;
-    let aside_log = options.restore_storage(&aside)?.log_dir();
-    let creating = storage::creating(&aside);
+    let aside = aside()?;
     let opening = OpenOptions {
         create: Some(CreateOptions {
             after: Some(manifest.snapshot),
@@ -693,7 +762,7 @@ fn restore_entries<R: Runtime>(
             }
         })
     };
-    let built = open(Log::default(), &opening)
+    open(Log::default(), &opening)
         .and_then(|db| {
             let secured = db
                 .engine
@@ -704,19 +773,19 @@ fn restore_entries<R: Runtime>(
         })
         .and_then(|()| open(Log::new(log), &opening))
         .and_then(|db| {
-            let filled = fill(&db, manifest, entries, parsed, &generators);
+            let filled = fill(&db, manifest, entries, parsed, &generators).and_then(|dormant| {
+                if carried.is_empty() {
+                    return Ok(dormant);
+                }
+                db.engine
+                    .call()?
+                    .verifier
+                    .carry_rows(carried)
+                    .map(|()| dormant)
+            });
             let closed = db.close();
             filled.and_then(|dormant| closed.map(|()| dormant))
         })
-        .and_then(|dormant| {
-            storage::publish_database(rt, (&aside, &aside_log), path, &log_dir)
-                .map(|()| dormant)
-                .map_err(refused)
-        });
-    if built.is_err() {
-        storage::discard_aside(rt, &[&aside, &aside_log, &creating], &made);
-    }
-    built
 }
 
 /// Returns `rows`, the `settings` entry's.
@@ -910,6 +979,10 @@ fn on(from: &Schema, to: &Schema, rows: Rows) -> Rows {
     rows.into_iter().map(|(r, v)| (same(r), v)).collect()
 }
 
+/// The rows a swap of rows removes from each relation, every row for `None`, and the rows it
+/// inserts.
+pub(super) type Swaps = Vec<(RelId, Option<BTreeSet<Val>>, BTreeSet<Val>)>;
+
 /// The catalog rows a restore parsed before it made its file, by relation of `schema`.
 struct Parsed {
     schema: Committed,
@@ -970,10 +1043,19 @@ impl<R: Runtime> Entered<'_, R> {
     ///
     /// Precondition: each relation is one no migration writes.
     fn replace_rows(&self, rows: Rows, facts: &[Fact]) -> Result<(), Error> {
+        let swaps = rows.into_iter().map(|(r, rows)| (r, None, rows)).collect();
+        self.swap_rows_of(swaps, facts)
+    }
+
+    /// Replace the rows of each relation of `swaps`, those it names or every one for `None`, by
+    /// its rows and write `facts`, as one statement of one transaction.
+    ///
+    /// Precondition: each relation is one no migration writes.
+    pub(super) fn swap_rows_of(&self, swaps: Swaps, facts: &[Fact]) -> Result<(), Error> {
         let mut terms = Terms::default();
         let mut params = Vec::new();
         let mut changes = Vec::new();
-        for (r, rows) in rows {
+        for (r, old, rows) in swaps {
             let set = Ty::Set(Box::new(Ty::Data {
                 def: self.schema().relation(r).elem_def,
                 args: Vec::new(),
@@ -981,8 +1063,16 @@ impl<R: Runtime> Entered<'_, R> {
             }));
             let x = terms.var("row·", set.clone());
             params.push((x, Val::set(rows)));
+            let y = old.map(|old| {
+                let y = terms.var("old·", set.clone());
+                params.push((y, Val::set(old)));
+                y
+            });
             let mut b = Build::new(self.schema(), &mut terms);
-            let gone = b.rel(r, None);
+            let gone = match y {
+                Some(y) => b.var(y),
+                None => b.rel(r, None),
+            };
             changes.push(b.delete(r, gone));
             let new = b.var(x);
             changes.push(b.insert(r, new));
@@ -1129,11 +1219,19 @@ impl<R: Runtime> Entered<'_, R> {
         } else {
             Rows::new()
         };
+        let carried = if compacting {
+            self.verifier
+                .carried_rows(schema)
+                .map_err(|e| self.met(id, e.into()))?
+        } else {
+            Vec::new()
+        };
         Ok(Copy {
             envelope,
             snapshot: self.db.read_position(tx),
             entries,
             kept,
+            carried,
         })
     }
 }

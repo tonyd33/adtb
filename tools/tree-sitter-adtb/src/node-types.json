@@ -3720,7 +3720,18 @@
   {
     "type": "compact_command",
     "named": true,
-    "fields": {}
+    "fields": {
+      "path": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "text",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "comprehension",

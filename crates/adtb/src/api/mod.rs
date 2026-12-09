@@ -11,6 +11,8 @@ mod closed_file_tests;
 mod coded_tests;
 mod command;
 mod compact;
+#[cfg(test)]
+pub(crate) use compact::{CAUGHT_WHILE_WAITING, OUTPACED};
 mod dump;
 mod entered;
 mod error;
@@ -50,12 +52,13 @@ mod value;
 mod verify;
 
 use admitted::{Authority, CALL_BYTES, Queued};
-use adtb_sys::gated::Gated;
 use adtb_sys::panics::Inside;
 use cause::{Broken, corrupt};
 use entered::{Enters, Handle};
-use failed_open::{failed_create, finish_create, open_damage};
-use std::collections::{BTreeMap, BTreeSet};
+use failed_open::{
+    failed_create, finish_create, mark_failed_open_damage, mark_open_damage, open_damage,
+};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Waker;
@@ -71,13 +74,12 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
-use crate::catalog::{self, Catalog, Structures};
+use crate::catalog::{self, Catalog};
 use crate::exec::{self, Budget, Priority, Scheduler, Val, saturated};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
-use crate::storage::policy::Phase;
-use crate::storage::{self, LATCHES_PER_THREAD, MapPoint, MarkFailure, Opening, Pager, Quarantine};
+use crate::storage::{self, LATCHES_PER_THREAD, Opening, Pager};
 use crate::write::{self, Setup};
 
 use entered::Entered;
@@ -442,6 +444,9 @@ struct Engine<R: Runtime> {
     /// Whether the engine is open. A call holds it shared while it runs; close holds it
     /// exclusively.
     open: RwLock<bool>,
+    /// Set while a compaction waits to hold `open` exclusively: a call entering from outside
+    /// every call waits until it clears.
+    pausing: std::sync::atomic::AtomicBool,
     /// Held across a whole close, the files' release included.
     closing: Lock<()>,
     /// The close in progress, shared with every submitted call.
@@ -456,6 +461,10 @@ struct Engine<R: Runtime> {
     targets: Lock<Option<PathBuf>>,
     #[cfg(target_os = "linux")]
     held: Lock<Option<file::Held>>,
+    /// The options the engine opened with, which a compaction's switch opens the new file with.
+    options: OpenOptions,
+    /// The engine of the file a compaction switched to, set as the switch closes this one.
+    next: std::sync::OnceLock<Result<Handle<R>, String>>,
 }
 
 /// A close in progress: the thread running it, and the wakers of the calls it stopped.
@@ -560,6 +569,9 @@ impl<R: Runtime> Engine<R> {
         for w in kept.into_iter().flatten() {
             w.wake();
         }
+        if let Some(next) = self.successor() {
+            next.enter().shut();
+        }
     }
 
     /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
@@ -590,15 +602,7 @@ impl<R: Runtime> Engine<R> {
 impl<R: Runtime> Database<R> {
     fn of(engine: Engine<R>) -> Database<R> {
         let schema = engine.schema().clone();
-        let handle = Gated::new(engine);
-        {
-            let engine = handle.enter();
-            *engine.reindexing.me.lock(&engine.rt) = handle.downgrade();
-            engine.background.start(handle.downgrade());
-            if let Some(a) = &engine.archiver {
-                a.start();
-            }
-        }
+        let handle = Handle::started(engine);
         let handles = Arc::new(LastHandle(handle.clone()));
         Database {
             engine: handle,
@@ -810,54 +814,6 @@ fn entry<T>(body: impl FnOnce(&Inside) -> T) -> T {
 
 fn unsupported(what: &str) -> Error {
     Error::invalid(format!("{what} does not run in this engine yet"))
-}
-
-/// Map the damage recorded and not yet mapped during `opening` through the catalog's structures
-/// and mark what holds it, then mark what the commit log's damage refusing the database whole
-/// marks. A page of the catalog or commit log marks the database. A page nothing maps marks
-/// nothing. A failure to write a mark is left to the next open, which maps the same records.
-/// Returns each object whose mark holds only in memory, with why.
-fn mark_open_damage<R: Runtime>(
-    pager: &Pager<R>,
-    opening: &Opening,
-    catalog: &Catalog,
-    txns: &Transactions<R>,
-) -> BTreeMap<Quarantine, MarkFailure> {
-    let structures = catalog.structures();
-    let failed = pager.map_at(
-        &MapPoint::open(opening),
-        |pid| structures.holders(pager, txns, pid, Phase::Opening),
-        opening,
-    );
-    pager.map_open_cause(opening);
-    failed
-}
-
-/// Map the damage recorded after `opening` failed: by the catalog's structures, else by what
-/// [`Structures::unopened`] reads from the root page. Load the catalog before the mapping
-/// begins, and only while a record of a page is unmapped. The commit log's damage the failed
-/// attempt kept, and the reload's, refuse neither the reload nor what opens after.
-fn mark_failed_open_damage<R: Runtime>(rt: R, pager: &Pager<R>, opening: &Opening) {
-    pager.end_open_attempt(opening);
-    let loaded = if pager.any_record_unmapped() {
-        let loaded = Catalog::load(rt, pager).ok();
-        loaded.map(|(catalog, txns)| (catalog.structures(), txns))
-    } else {
-        None
-    };
-    let mut unopened = None;
-    pager.map_at(
-        &MapPoint::open(opening),
-        |pid| match &loaded {
-            Some((structures, txns)) => structures.holders(pager, txns, pid, Phase::Opening),
-            None => {
-                let unopened = unopened.get_or_insert_with(|| Structures::unopened(pager));
-                unopened.holders(pager, pid)
-            }
-        },
-        opening,
-    );
-    pager.end_open_attempt(opening);
 }
 
 /// An engine's parts, opened and not yet put together.
@@ -1120,6 +1076,7 @@ impl<R: Runtime> Engine<R> {
             reporter,
             archiver,
             open: RwLock::new(true),
+            pausing: std::sync::atomic::AtomicBool::new(false),
             closing: Lock::new(()),
             close: Arc::default(),
             sched: Lock::new(None),
@@ -1128,6 +1085,8 @@ impl<R: Runtime> Engine<R> {
             targets: Lock::new(options.file_root.clone()),
             #[cfg(target_os = "linux")]
             held: Lock::new(None),
+            options: options.clone(),
+            next: std::sync::OnceLock::new(),
         })
     }
 

@@ -226,7 +226,7 @@ const EVERY: [&str; 28] = [
 ];
 
 #[test]
-fn a_compacted_file_holds_every_catalog_row_of_its_source() {
+fn a_compacted_file_holds_every_catalog_row_findings_and_counters_of_its_source() {
     let mut sim = Sim::with_files(7, Config::default(), super::dump_tests::undumped());
     process::run(&mut sim, |rt| {
         let read = |file: &str| {
@@ -238,12 +238,34 @@ fn a_compacted_file_holds_every_catalog_row_of_its_source() {
             db.close().unwrap();
             got
         };
+        let job = |file: &str| {
+            let db = open::opened(&rt, file, &Log::default(), &no_create());
+            let key = rows(&db, r#"compact into "stopped.adt""#);
+            db.close().unwrap();
+            key
+        };
+        assert_eq!(vec!["{ job: jobs.key(1) }"], job(FILE));
+        assert_eq!(vec!["{ job: jobs.key(2) }"], job(FILE));
+        let findings = |file: &str| {
+            let db = open::opened(&rt, file, &Log::default(), &no_create());
+            let got = rows(&db, "sys::verify_findings");
+            db.close().unwrap();
+            got
+        };
+        let found = findings(FILE);
+        assert_eq!(
+            1,
+            found.len(),
+            "the last stopped compaction left a finding: {found:?}"
+        );
         let held = read(FILE);
         compact(&rt).unwrap();
         let copied = read(COPY);
         for (i, r) in EVERY.iter().enumerate() {
             assert_eq!(held[i], copied[i], "catalog::{r}");
         }
+        assert_eq!(found, findings(COPY), "sys::verify_findings");
+        assert_eq!(vec!["{ job: jobs.key(3) }"], job(COPY));
         for r in [
             "plans",
             "migrations",

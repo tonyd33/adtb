@@ -1,5 +1,10 @@
 //! Offline compaction: the rows and catalog of a closed database copied into a new file.
 
+mod online;
+
+#[cfg(test)]
+pub(crate) use online::{CAUGHT_WHILE_WAITING, OUTPACED};
+
 use crate::runtime::Runtime;
 use crate::storage::{self, BackupError};
 
@@ -84,7 +89,7 @@ pub fn compact(
 
 /// Returns the device of the file system holding `path`.
 #[cfg(target_os = "linux")]
-fn device(path: &std::path::Path) -> std::io::Result<u64> {
+pub(super) fn device(path: &std::path::Path) -> std::io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).map(|m| m.dev())
 }
@@ -92,7 +97,7 @@ fn device(path: &std::path::Path) -> std::io::Result<u64> {
 /// Returns the nearest of `path`'s ancestors that exists, the working directory for a relative
 /// path with none.
 #[cfg(target_os = "linux")]
-fn nearest(path: &std::path::Path) -> std::io::Result<&std::path::Path> {
+pub(super) fn nearest(path: &std::path::Path) -> std::io::Result<&std::path::Path> {
     let mut at = path.parent();
     while let Some(dir) = at {
         if dir.as_os_str().is_empty() {
@@ -115,13 +120,17 @@ fn existing(options: &OpenOptions) -> OpenOptions {
     }
 }
 
-fn taken(path: &str) -> Error {
+pub(super) fn taken(path: &str) -> Error {
     Error::invalid(format!("the compaction target `{path}` exists"))
 }
 
 /// Fail with `Invalid` when `into` names an entry of runtime `rt`, or its log directory holds
 /// one.
-fn refuse_taken<R: Runtime>(rt: &R, into: &str, options: &OpenOptions) -> Result<(), Error> {
+pub(super) fn refuse_taken<R: Runtime>(
+    rt: &R,
+    into: &str,
+    options: &OpenOptions,
+) -> Result<(), Error> {
     let log_dir = options.restore_storage(into)?.log_dir();
     storage::refuse_taken(rt, into, &log_dir).map_err(|e| match e {
         BackupError::Exists(path) => taken(&path),
@@ -145,9 +154,19 @@ fn compacted<S: Runtime, R: Runtime>(
 
 /// Returns the copy of `source` at one snapshot a compaction writes, with its `security` entry.
 fn copied<R: Runtime>(source: &Database<R>) -> Result<super::dump::Copy, Error> {
-    let e = &source.engine.call()?;
+    let e = source.engine.call()?;
     let id = e.txn_id();
     let tx = e.begin_read(id, false)?;
+    snapshot_copy(&e, id, tx)
+}
+
+/// Returns the copy of the engine `e` holds open at the snapshot of `tx`, the read-only
+/// transaction `id`, as [`copied`] does, ending `tx`.
+pub(super) fn snapshot_copy<R: Runtime>(
+    e: &super::Entered<'_, R>,
+    id: super::TxnId,
+    tx: crate::write::Txn,
+) -> Result<super::dump::Copy, Error> {
     match e.copy(id, &tx, true, true) {
         Ok(copy) => {
             e.db.commit(tx)

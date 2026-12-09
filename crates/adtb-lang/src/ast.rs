@@ -1138,7 +1138,8 @@ pub enum Command {
         index: Option<(Vec<Expr>, Option<CtorScope>)>,
         online: Option<bool>,
     },
-    Compact,
+    /// `path` names the new file.
+    Compact(String),
     FinalizeUpgrade,
     RetireBundle(BundleName),
     SupersedeBundle(BundleName, BundleName),

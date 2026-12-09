@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_sys::gated::GatedWeak;
 use std::time::SystemTime;
 
 use adtb_lang::ast::{BundleFile, BundleItem, Import, OperatorKind};
@@ -34,7 +33,7 @@ use super::admitted::{Authority, CALL_BYTES, Queued};
 use super::arrow::{self, ArrowStream};
 use super::bundle::{self, CallRow, Callable, EDITION, Header, Passed, Stored};
 use super::cause::{Broken, internal};
-use super::entered::{Enters, Handle};
+use super::entered::{Enters, Handle, WeakHandle};
 use super::error::{Error, FatalReason, RejectReason};
 use super::pinned;
 use super::reads::Reads;
@@ -1083,7 +1082,7 @@ pub(super) fn reread(over: &Over<'_>, text: &str) -> Result<Checked, Error> {
 /// database open: once the database closes, every call through it is refused.
 #[derive(Debug)]
 pub struct Registered<R: Runtime = adtb_sys::os::OsRuntime> {
-    engine: GatedWeak<Engine<R>>,
+    engine: WeakHandle<R>,
     checked: Arc<Checked>,
 }
 

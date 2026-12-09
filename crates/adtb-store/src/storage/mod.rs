@@ -8,6 +8,7 @@ mod backup;
 mod block;
 mod chain;
 mod checkpoint;
+mod compaction;
 mod crc;
 mod create;
 mod damage_log;
@@ -67,6 +68,9 @@ pub use backup::{
 };
 pub use block::{LogFinding, LogProblem, Resolutions, Unsettled};
 pub use chain::read_chain;
+pub use compaction::{
+    Compaction, file_id_at, parent_exists, retired_log, settle, switch_compacted,
+};
 #[cfg(any(test, feature = "testing"))]
 pub use crc::Crc32c;
 pub use create::creating;

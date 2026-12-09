@@ -767,7 +767,7 @@ mod tests {
             readmission: Some(Readmission::Text {
                 session: RoleSession {
                     live: super::super::activity::Live::detached("w"),
-                    engine: adtb_sys::gated::GatedWeak::new(),
+                    engine: crate::api::entered::WeakHandle::new(),
                     id: RoleId(1),
                     name: "w".to_owned(),
                 },

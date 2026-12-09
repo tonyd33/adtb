@@ -7,6 +7,7 @@ mod broken;
 mod change;
 mod check;
 mod class;
+mod compacting;
 mod conflicts;
 mod engine_row;
 mod error;
@@ -88,6 +89,9 @@ pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
 pub(crate) use class::Met;
+pub(crate) use compacting::Busy;
+#[cfg(test)]
+pub(crate) use compacting::KEPT_LIMIT;
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::either;
@@ -129,6 +133,8 @@ struct Done {
     result: exec::Held<Val>,
     inserted: Counts,
     deleted: Counts,
+    /// The rows it wrote, when it kept them.
+    rows: Option<compacting::Charged>,
 }
 
 /// Returns `done`, the outcome of an item of type `ty`, failing when a set-typed item's result is
@@ -222,6 +228,8 @@ pub(crate) struct Txn {
     taken: Taken,
     /// What its statements that succeeded wrote into the file.
     written: RefCell<quarantine::Touched>,
+    /// What its statements that succeeded changed, for a compaction's catch-up.
+    copied: RefCell<compacting::TxnChanges>,
     /// How `sys::conflicts` names it, once its caller names it.
     tag: Cell<Option<Tag>>,
     held: Held,
@@ -572,6 +580,8 @@ pub(crate) struct Database<R: Runtime> {
     activity: OnceLock<Arc<dyn Activity>>,
     conflicts: conflicts::Conflicts,
     stats: stats::Stats,
+    /// What commits changed since a running compaction last took it.
+    kept: compacting::Kept,
 }
 
 impl<R: Runtime> std::fmt::Debug for Database<R> {
@@ -691,6 +701,7 @@ impl<R: Runtime> Database<R> {
             vacuum_yields: AtomicU64::new(0),
             vacuum_takes: AtomicU64::new(0),
             offline: Lock::default(),
+            kept: compacting::Kept::default(),
             waiting: Lock::default(),
             rebuilds_stopped: AtomicBool::new(false),
             retained: None,
@@ -993,6 +1004,10 @@ impl<R: Runtime> Database<R> {
                     });
                 }
             }
+        }
+        for d in &mut out {
+            let wrote = !d.inserted.is_empty() || !d.deleted.is_empty();
+            (tx.copied.borrow_mut()).add(d.rows.take(), wrote);
         }
         let out: Vec<Outcome> = out.into_iter().map(Done::outcome).collect();
         for o in &out {

@@ -94,7 +94,8 @@ pub enum Command {
         index: Option<usize>,
         online: bool,
     },
-    Compact,
+    /// `path` names the new file.
+    Compact(String),
     FinalizeUpgrade,
     RetireBundle(BundleName),
     SupersedeBundle(BundleName, BundleName),
@@ -206,7 +207,7 @@ impl Command {
             Command::Vacuum(_)
             | Command::Verify(_)
             | Command::Reindex { .. }
-            | Command::Compact
+            | Command::Compact(_)
             | Command::FinalizeUpgrade
             | Command::RetireBundle(_)
             | Command::SupersedeBundle(..)
@@ -818,7 +819,7 @@ impl Checker<'_> {
                     None => None,
                 },
             },
-            ast::Command::Compact => Command::Compact,
+            ast::Command::Compact(path) => Command::Compact(path.clone()),
             ast::Command::FinalizeUpgrade => Command::FinalizeUpgrade,
             ast::Command::RetireBundle(b) => Command::RetireBundle(b.clone()),
             ast::Command::SupersedeBundle(b, by) => Command::SupersedeBundle(b.clone(), by.clone()),

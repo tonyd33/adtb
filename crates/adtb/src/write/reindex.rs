@@ -544,7 +544,7 @@ impl<R: Runtime> Database<R> {
 
     /// Fail with `Cancelled` once [`Database::stop_rebuilds`] has run or a fatal I/O failure has
     /// stopped the database.
-    pub(super) fn rebuild_stopped(&self) -> Result<(), Error> {
+    pub(crate) fn rebuild_stopped(&self) -> Result<(), Error> {
         if self.rebuilds_stopped.load(Ordering::Acquire) || self.pager.stop().stopped().is_some() {
             Err(Error::Exec(exec::Error::Cancelled))
         } else {

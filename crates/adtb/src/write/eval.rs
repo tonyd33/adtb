@@ -111,6 +111,8 @@ pub(super) struct Stmt<'a, R: Runtime> {
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
     /// What each write and block term did over its runs, when the statement is metered.
     meters: Option<exec::Meters<Tm>>,
+    /// The rows it writes, kept when it began while a compaction keeps commits' changes.
+    changes: RefCell<super::compacting::StmtRows>,
 }
 
 impl<'a, R: Runtime> Stmt<'a, R> {
@@ -161,6 +163,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             store: db.store(tx),
             drawn: RefCell::new(rows_in.held()),
             undo: RefCell::new(UndoLog::new(&rows_in)),
+            changes: RefCell::new(super::compacting::StmtRows::of(db)),
             rows_in,
             load: Cell::default(),
             plans: RefCell::default(),
@@ -239,6 +242,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             load: Cell::default(),
             plans: RefCell::default(),
             meters: None,
+            changes: RefCell::new(super::compacting::StmtRows::none()),
         }
     }
 
@@ -289,6 +293,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     result: self.eval(Arena::Statement, t, &env)?,
                     inserted: Counts::new(),
                     deleted: Counts::new(),
+                    rows: None,
                 });
             }
         };
@@ -314,6 +319,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             result,
             inserted,
             deleted,
+            rows: self.changes.borrow_mut().take(),
         })
     }
 
@@ -839,6 +845,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         self.apply(&set, &mut viol)?;
         self.check(set.change(), &mut viol)?;
         refuse(viol)?;
+        self.changes.borrow_mut().record(&set);
         Ok(set.change().counts())
     }
 

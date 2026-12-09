@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use adtb_sys::gated::Gated;
+use adtb_sys::gated::{Gated, GatedWeak};
 use adtb_sys::panics::Inside;
 
 use crate::catalog::{self, VersionHash};
@@ -23,13 +23,161 @@ pub(super) struct Entered<'e, R: Runtime> {
     engine: &'e Engine<R>,
     mapping: write::Mapping<'e, R>,
     _open: std::sync::RwLockReadGuard<'e, bool>,
+    _depth: Depth,
     /// Dropped last, so the mapping at the drop runs marked.
     inside: Option<Inside>,
 }
 
+thread_local! {
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One engine held open by the calling thread, counted while it lives.
+struct Depth;
+
+impl Depth {
+    fn enter() -> Depth {
+        DEPTH.with(|d| d.set(d.get() + 1));
+        Depth
+    }
+
+    /// Returns whether the calling thread holds no engine open.
+    fn outermost() -> bool {
+        DEPTH.with(|d| d.get() == 0)
+    }
+}
+
+impl Drop for Depth {
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
 /// The engine every handle on a database shares, reached only with the calling thread marked as
-/// running engine code.
-pub(super) type Handle<R> = Gated<Engine<R>>;
+/// running engine code. A compaction's switch closes the engine and names the engine of the new
+/// file its successor; a handle reaches the last successor.
+#[derive(Debug)]
+pub(super) struct Handle<R: Runtime>(Gated<Engine<R>>);
+
+/// A weak [`Handle`], which upgrades while a handle on the database it was taken from lives.
+#[derive(Debug)]
+pub(super) struct WeakHandle<R: Runtime>(GatedWeak<Engine<R>>);
+
+/// The engine a [`Handle`] reaches, the calling thread marked as running engine code while it is
+/// borrowed.
+pub(super) struct Live<'h, R: Runtime> {
+    engine: &'h Engine<R>,
+    inside: Inside,
+}
+
+impl<R: Runtime> Handle<R> {
+    /// Returns the handle on `engine`, its background worker, log archiver and rebuild jobs
+    /// started.
+    pub(super) fn started(engine: Engine<R>) -> Handle<R> {
+        let handle = Handle(Gated::new(engine));
+        let (engine, _inside) = handle.0.enter().detach();
+        *engine.reindexing.me.lock(&engine.rt) = handle.own();
+        engine.background.start(handle.own());
+        if let Some(a) = &engine.archiver {
+            a.start();
+        }
+        handle
+    }
+
+    /// Returns the engine that serves calls: this handle's, or its last successor.
+    pub(super) fn enter(&self) -> Live<'_, R> {
+        let (mut engine, mut inside) = self.0.enter().detach();
+        while let Some(next) = engine.successor() {
+            (engine, inside) = next.0.enter().detach();
+        }
+        Live { engine, inside }
+    }
+
+    /// Returns a weak handle on this handle's own engine, which reaches no successor.
+    pub(super) fn own(&self) -> GatedWeak<Engine<R>> {
+        self.0.downgrade()
+    }
+
+    pub(super) fn downgrade(&self) -> WeakHandle<R> {
+        WeakHandle(self.0.downgrade())
+    }
+
+    /// Returns whether `self` and `other` are handles on one database.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn ptr_eq(&self, other: &Handle<R>) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
+    /// Returns the engine held open for one call by `open`, `engine.enter` or a kin of it, on the
+    /// engine that serves calls, again on its successor when a switch closed it meanwhile.
+    fn opened<'h, T>(
+        &'h self,
+        open: impl Fn(&'h Engine<R>) -> Result<T, Error>,
+    ) -> Result<(T, Inside), Error> {
+        loop {
+            let (engine, inside) = self.enter().detach();
+            match open(engine) {
+                Err(_) if engine.successor().is_some() => {}
+                Err(_) if let Some(lost) = engine.lost() => {
+                    return Err(Error::storage(cause::Failure::Lost(lost.to_owned())));
+                }
+                done => return done.map(|t| (t, inside)),
+            }
+        }
+    }
+}
+
+impl<R: Runtime> Clone for Handle<R> {
+    fn clone(&self) -> Self {
+        Handle(self.0.clone())
+    }
+}
+
+impl<R: Runtime> WeakHandle<R> {
+    /// Returns a handle that upgrades to nothing.
+    #[cfg(test)]
+    pub(super) fn new() -> WeakHandle<R> {
+        WeakHandle(GatedWeak::new())
+    }
+
+    pub(super) fn upgrade(&self) -> Option<Handle<R>> {
+        self.0.upgrade().map(Handle)
+    }
+
+    /// Returns whether `self` and `other` are handles on one database.
+    pub(super) fn ptr_eq(&self, other: &WeakHandle<R>) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
+    /// Returns whether `self` is a handle on the database of `handle`.
+    pub(super) fn is(&self, handle: &Handle<R>) -> bool {
+        self.0.is(&handle.0)
+    }
+}
+
+impl<R: Runtime> Clone for WeakHandle<R> {
+    fn clone(&self) -> Self {
+        WeakHandle(self.0.clone())
+    }
+}
+
+impl<'h, R: Runtime> Live<'h, R> {
+    /// Returns the engine for the whole borrow of its handle, with the mark that keeps the
+    /// calling thread marked.
+    ///
+    /// Precondition: the caller keeps the mark for as long as it uses the engine.
+    pub(super) fn detach(self) -> (&'h Engine<R>, Inside) {
+        (self.engine, self.inside)
+    }
+}
+
+impl<R: Runtime> std::ops::Deref for Live<'_, R> {
+    type Target = Engine<R>;
+
+    fn deref(&self) -> &Engine<R> {
+        self.engine
+    }
+}
 
 /// Open a call on the engine of a [`Handle`].
 pub(super) trait Enters<R: Runtime> {
@@ -49,28 +197,36 @@ pub(super) trait Enters<R: Runtime> {
 
 impl<R: Runtime> Enters<R> for Handle<R> {
     fn call(&self) -> Result<Entered<'_, R>, Error> {
-        let (engine, inside) = self.enter().detach();
-        let mut entered = engine.enter()?;
+        let (mut entered, inside) = self.opened(Engine::enter)?;
         entered.inside = Some(inside);
         Ok(entered)
     }
 
     fn serve(&self) -> Result<Entered<'_, R>, Error> {
-        let (engine, inside) = self.enter().detach();
-        if let Some(failed) = engine.failed_storage() {
-            return Err(failed);
-        }
-        let mut entered = engine.held()?;
+        let (mut entered, inside) = self.opened(|engine| match engine.failed_storage() {
+            Some(failed) => Err(failed),
+            None => engine.held(),
+        })?;
         entered.inside = Some(inside);
         Ok(entered)
     }
 
     fn try_serve(&self) -> Option<Entered<'_, R>> {
-        let (engine, inside) = self.enter().detach();
-        if engine.failed_storage().is_some() {
-            return None;
-        }
-        let mut entered = engine.try_held()?;
+        let (entered, inside) = self
+            .opened(|engine| {
+                if engine.failed_storage().is_some() {
+                    return Ok(None);
+                }
+                engine.try_held().map_or_else(
+                    || match engine.successor() {
+                        Some(_) => Err(Error::closed()),
+                        None => Ok(None),
+                    },
+                    |e| Ok(Some(e)),
+                )
+            })
+            .ok()?;
+        let mut entered = entered?;
         entered.inside = Some(inside);
         Some(entered)
     }
@@ -107,14 +263,21 @@ impl<R: Runtime> Engine<R> {
         self.held()
     }
 
-    /// Returns the engine held open for one call, or refuses a call of a closed database.
+    /// Returns the engine held open for one call, or refuses a call of a closed database. A call
+    /// from a thread inside no other waits while a compaction waits to switch.
     fn held(&self) -> Result<Entered<'_, R>, Error> {
+        if Depth::outermost() {
+            while self.pausing.load(std::sync::atomic::Ordering::SeqCst) {
+                self.rt.yield_waiting();
+            }
+        }
         let open = self.open.read(&self.rt);
         if *open {
             Ok(Entered {
                 engine: self,
                 mapping: self.db.mapping(),
                 _open: open,
+                _depth: Depth::enter(),
                 inside: None,
             })
         } else {
@@ -129,6 +292,7 @@ impl<R: Runtime> Engine<R> {
             engine: self,
             mapping: self.db.mapping(),
             _open: open,
+            _depth: Depth::enter(),
             inside: None,
         })
     }

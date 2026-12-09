@@ -58,10 +58,15 @@ impl<R: Runtime> Engine<R> {
         online: bool,
     ) -> Result<DynRows, write::Error> {
         self.join_finished();
-        self.db.admit_reindex(rel)?;
-        let indexes = self.db.reindexed_ids(rel, positions)?;
+        if self.db.reindex_started().is_err() {
+            return Err(write::Error::Rejected(write::Rejection::Invalid {
+                detail: "a compaction of the database runs".into(),
+            }));
+        }
+        let admitted = self.db.admit_reindex(rel);
+        let indexes = admitted.and_then(|()| self.db.reindexed_ids(rel, positions));
+        let indexes = indexes.inspect_err(|_| self.db.reindex_ended())?;
         let table = engine_relation(schema, engine_rel::JOBS);
-        let me = self.reindexing.me.lock(&self.rt).clone();
         let target = schema.relation(rel).name.clone();
         let started = self.reindex_row(schema, table, target.clone()).hand_over();
         let run = started.run;
@@ -73,42 +78,54 @@ impl<R: Runtime> Engine<R> {
             target,
             table,
         };
+        self.spawn_job("reindex", move |me, mapping| {
+            me.run_reindex(mapping, &work, started);
+            me.db.reindex_ended();
+        });
+        Ok(job_rows(schema, table, run))
+    }
+
+    /// Run `body` on a thread of its own as a job of this engine, which a close stops and waits
+    /// for, with the mapping point of the job's pass.
+    pub(super) fn spawn_job(
+        &self,
+        name: &str,
+        body: impl FnOnce(&Engine<R>, &write::Mapping<'_, R>) + Send + 'static,
+    ) {
+        let me = self.reindexing.me.lock(&self.rt).clone();
         let thread = self.rt.spawn(
-            "reindex",
+            name,
             serving(move || {
                 if let Some(me) = me.upgrade() {
                     let me = me.enter();
-                    me.run_reindex(&work, started);
+                    let mapping = me.db.mapping();
+                    body(&me, &mapping);
+                    drop(mapping);
                     let thread = me.rt.current();
                     me.reindexing.finished.lock(&me.rt).push(thread);
                 }
             }),
         );
         self.reindexing.threads.lock(&self.rt).push(thread);
-        let ty = Ty::Record(Fields::new([(
-            "job".into(),
-            Ty::Key {
-                rel: RelRef::Declared(table),
-                ctors: KeyCtors::All,
-            },
-        )]));
-        Ok(rows(schema, ty, vec![Val::record(vec![Val::Int(run)])]))
     }
 
-    /// Stop the running jobs and wait for them, unless called from one.
+    /// Stop the running jobs and wait for them, unless called from one, which a later stop
+    /// waits for.
     pub(super) fn stop_reindexing(&self) {
         self.db.stop_rebuilds();
         let me = self.rt.current();
         let threads = std::mem::take(&mut *self.reindexing.threads.lock(&self.rt));
         for t in threads {
-            if t != me {
+            if t == me {
+                self.reindexing.threads.lock(&self.rt).push(t);
+            } else {
                 self.rt.join(t);
             }
         }
     }
 
     /// Join the threads of the jobs that have ended.
-    fn join_finished(&self) {
+    pub(super) fn join_finished(&self) {
         let finished = std::mem::take(&mut *self.reindexing.finished.lock(&self.rt));
         for t in finished {
             let mut threads = self.reindexing.threads.lock(&self.rt);
@@ -121,16 +138,21 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    fn run_reindex(&self, work: &Work, started: Started) {
+    fn run_reindex(&self, mapping: &write::Mapping<'_, R>, work: &Work, started: Started) {
         let schema = self.schema().clone();
         let schema = schema.as_ref();
         let job = self.reindex_row_of(schema, work.table, started);
-        self.rebuild_all(schema, work, &job);
+        self.rebuild_all(mapping, schema, work, &job);
     }
 
-    fn rebuild_all(&self, schema: &Schema, work: &Work, job: &Job<'_, R>) {
-        let mapping = self.db.mapping();
-        let grant = match self.db.rebuild_grant(&mapping) {
+    fn rebuild_all(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        schema: &Schema,
+        work: &Work,
+        job: &Job<'_, R>,
+    ) {
+        let grant = match self.db.rebuild_grant(mapping) {
             Ok(g) => g,
             Err(cause) => {
                 if let Some(c) = cause {
@@ -166,7 +188,7 @@ impl<R: Runtime> Engine<R> {
                 online: work.online,
                 phase: &phase,
             };
-            match no_vacuum.rebuild(&rebuild, &grant, &mapping) {
+            match no_vacuum.rebuild(&rebuild, &grant, mapping) {
                 Ok(all_freed) => {
                     reclaimed &= all_freed;
                     self.keep_outcome(schema, index, work.run, None);
@@ -208,4 +230,17 @@ impl<R: Runtime> Engine<R> {
             .collect();
         self.keep_reindex_findings(schema, index.0, run, found);
     }
+}
+
+/// Returns the rows a command starting a job answers: the key of the job's row of `table`, run
+/// `run`.
+pub(super) fn job_rows(schema: &Schema, table: RelId, run: i64) -> DynRows {
+    let ty = Ty::Record(Fields::new([(
+        "job".into(),
+        Ty::Key {
+            rel: RelRef::Declared(table),
+            ctors: KeyCtors::All,
+        },
+    )]));
+    rows(schema, ty, vec![Val::record(vec![Val::Int(run)])])
 }

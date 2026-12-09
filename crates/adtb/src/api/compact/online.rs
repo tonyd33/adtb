@@ -1,0 +1,692 @@
+//! Online compaction: the `compact` command's job, which copies the database at a snapshot into a
+//! new file while calls run, catches the new file up with the commits made since, and switches to
+//! it at a moment when no call runs and no transaction is open.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use adtb_lang::check::Command;
+use adtb_lang::ids::{engine_ctor, engine_rel};
+use adtb_lang::schema::Schema;
+use adtb_lang::types::RelId;
+
+use crate::catalog::engine_relation;
+use crate::runtime::{Io, Op, Runtime};
+use crate::storage::{self, Compaction};
+use crate::write;
+
+use super::super::backup::refused;
+use super::super::dump::{Swaps, build_copy, dumped, generated};
+use super::super::entered::Handle;
+use super::super::statements::Refusal;
+use super::super::text::{DynRows, Prepared};
+use super::super::verify::{Job, Started};
+use super::super::{Database, Engine, Error, Log, OpenError, OpenOptions, TxnId, entry};
+
+/// How long the job waits between looks for a moment with no call running and no transaction
+/// open.
+const NAP: Duration = Duration::from_millis(5);
+
+/// The most changed rows left to copy at which the job waits for calls to switch.
+const SETTLED: usize = 64;
+
+/// The most catch-up passes a job runs while calls run. Past them, with more than [`SETTLED`]
+/// rows left, it stops.
+const PASSES: usize = 8;
+
+/// How long one look for a moment with no call running lasts.
+const QUIET: Duration = Duration::from_secs(1);
+
+/// How many looks for a moment with no call running a job makes before it stops.
+const TRIES: usize = 8;
+
+/// Why a job stops when commits change rows faster than it copies them.
+pub(crate) const OUTPACED: &str = "writes outpaced the copy; the database stays the old file";
+
+/// Why a job stops when it finds no moment with no call running.
+const UNQUIET: &str = "no moment came with no call running; the database stays the old file";
+
+/// The rows of user relations each switch of the process copied while calls waited.
+#[cfg(test)]
+pub(crate) static CAUGHT_WHILE_WAITING: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// What one compaction does.
+struct Work {
+    /// The path of the new file.
+    into: String,
+    /// The private name the new file is built at before it takes `into`.
+    aside: String,
+    /// The new file's id, once its build is whole and the file header names it.
+    built: std::sync::OnceLock<[u8; 16]>,
+    table: RelId,
+    run: i64,
+}
+
+/// Why a compaction ended without switching to the new file, and whether the engine was closed
+/// for the switch.
+struct Ended {
+    detail: String,
+    closed: bool,
+}
+
+impl Ended {
+    fn before(e: impl std::fmt::Display) -> Ended {
+        Ended {
+            detail: e.to_string(),
+            closed: false,
+        }
+    }
+}
+
+impl<R: Runtime> Engine<R> {
+    /// Returns the engine of the file a compaction switched this one to.
+    pub(in crate::api) fn successor(&self) -> Option<&Handle<R>> {
+        self.next.get().and_then(|next| next.as_ref().ok())
+    }
+
+    /// Returns why the database was lost when a compaction's switch left it no file that opens.
+    pub(in crate::api) fn lost(&self) -> Option<&str> {
+        self.next
+            .get()
+            .and_then(|next| next.as_ref().err())
+            .map(String::as_str)
+    }
+
+    /// Run `c` when it is `compact`: start its job. Returns its rows, `None` for any other
+    /// command.
+    pub(in crate::api) fn compact_command(
+        &self,
+        c: &Command,
+        p: &Prepared,
+    ) -> Option<Result<DynRows, Refusal>> {
+        let Command::Compact(path) = c else {
+            return None;
+        };
+        Some(self.compact_job(p.schema(), path).map_err(Refusal::own))
+    }
+
+    /// Start a job compacting the database into the new file `path` names. Returns its key.
+    ///
+    /// Fail with `Invalid` when `path` names an entry or its log directory holds one, lies in a
+    /// directory that does not exist or on another file system than the database, or a
+    /// compaction or a reindex runs.
+    fn compact_job(&self, schema: &Schema, path: &str) -> Result<DynRows, Error> {
+        self.join_finished();
+        let into = self.target(path)?;
+        let options = self.compacting_options();
+        super::refuse_taken(&self.rt, &into, &options)?;
+        if !storage::parent_exists(&self.rt, &into).map_err(refused)? {
+            return Err(Error::invalid(format!(
+                "the directory of the compaction target `{into}` does not exist"
+            )));
+        }
+        self.refuse_other_device(&into)?;
+        match self.db.track_writes() {
+            Ok(()) => {}
+            Err(write::Busy::Compacting) => {
+                return Err(Error::invalid("a compaction of the database runs already"));
+            }
+            Err(write::Busy::Reindexing) => {
+                return Err(Error::invalid("a reindex of the database runs"));
+            }
+        }
+        let started = self.start_compaction(schema, into, &options);
+        if started.is_err() {
+            self.db.untrack_writes();
+        }
+        started
+    }
+
+    fn start_compaction(
+        &self,
+        schema: &Schema,
+        into: String,
+        options: &OpenOptions,
+    ) -> Result<DynRows, Error> {
+        let log_dir = options.restore_storage(&into)?.log_dir();
+        let (aside, made) = storage::restore_aside(&self.rt, &into, &log_dir).map_err(refused)?;
+        let note = Compaction::Into {
+            target: into.clone(),
+            aside: aside.clone(),
+            id: [0; 16],
+        };
+        if !self.pager.name_compaction(Some(&note)) {
+            storage::discard_aside(&self.rt, &[], &made);
+            return Err(Error::invalid(format!(
+                "the compaction target `{into}` does not fit the file header of {}-byte pages",
+                self.pager.page_size()
+            )));
+        }
+        let table = engine_relation(schema, engine_rel::JOBS);
+        let started = self
+            .job_row(schema, table, engine_ctor::JOB_COMPACT, into.clone())
+            .hand_over();
+        let work = Work {
+            into,
+            aside,
+            built: std::sync::OnceLock::new(),
+            table,
+            run: started.run,
+        };
+        let run = work.run;
+        self.spawn_job("compact", move |me, mapping| {
+            me.run_compaction(mapping, &work, started);
+        });
+        Ok(super::super::reindex::job_rows(schema, table, run))
+    }
+
+    /// Returns the options the new file opens with while the job builds it: no create, no
+    /// registration, no metrics and no log archive.
+    fn compacting_options(&self) -> OpenOptions {
+        OpenOptions {
+            create: None,
+            registrations: Vec::new(),
+            on_metrics: None,
+            log_archive: None,
+            ..self.options.clone()
+        }
+    }
+
+    /// Run the compaction `work` names as its job, whose row of `sys::jobs` lasts until its
+    /// outcome is recorded.
+    fn run_compaction(&self, mapping: &write::Mapping<'_, R>, work: &Work, started: Started) {
+        let schema = self.schema().clone();
+        let job = self.job_row_of(&schema, work.table, engine_ctor::JOB_COMPACT, started);
+        let ended = self.compaction(mapping, work, &job);
+        if let Err(e) = &ended {
+            job.phase(&format!("stopped: {}", e.detail), 1.0);
+        }
+        let at = |detail: &str| format!("compact into {}: {detail}", work.into);
+        let ended = match ended {
+            Ok(None) => return,
+            Ok(Some(after)) => {
+                self.successor_findings(work.run, at(&after));
+                return;
+            }
+            Err(ended) => ended,
+        };
+        if ended.closed {
+            self.successor_findings(work.run, at(&ended.detail));
+            return;
+        }
+        let note = Compaction::Into {
+            target: work.into.clone(),
+            aside: work.aside.clone(),
+            id: work.built.get().copied().unwrap_or_else(|| {
+                storage::file_id_at(&self.rt, &work.aside)
+                    .ok()
+                    .flatten()
+                    .unwrap_or([0; 16])
+            }),
+        };
+        let settled = self.compacting_options().restore_storage(&self.file);
+        let settled = settled.and_then(|o| {
+            storage::settle(&self.rt, &o, &note).map_err(|e| Error::invalid(e.to_string()))
+        });
+        let at = match settled {
+            Ok(()) => {
+                self.pager.name_compaction(None);
+                at(&ended.detail)
+            }
+            Err(e) => format!("{}; its partial new file stays: {e}", at(&ended.detail)),
+        };
+        self.db.untrack_writes();
+        self.keep_compaction_findings(&schema, work.run, Some(at));
+    }
+
+    /// Keep `at` as the finding of compaction run `run` in the engine this one switched to, when
+    /// one opened.
+    fn successor_findings(&self, run: i64, at: String) {
+        if let Some(next) = self.successor() {
+            let next = next.enter();
+            next.keep_compaction_findings(next.schema(), run, Some(at));
+        }
+    }
+
+    /// Copy the database into the new file, catch it up and switch to it. Returns what failed
+    /// after the switch.
+    fn compaction(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        work: &Work,
+        job: &Job<'_, R>,
+    ) -> Result<Option<String>, Ended> {
+        let options = self.compacting_options();
+        job.phase("waiting for older transactions", 0.0);
+        self.wait_older(mapping).map_err(Ended::before)?;
+        job.phase("copying", 0.05);
+        let copy = {
+            let e = self.enter().map_err(Ended::before)?;
+            let id = e.txn_id();
+            let (_, tx) = self
+                .db
+                .take_changes()
+                .map_err(|w| e.write_error(id, w))
+                .map_err(Ended::before)?;
+            super::snapshot_copy(&e, id, tx).map_err(Ended::before)?
+        };
+        build_copy(&self.rt, copy, &work.aside, &options).map_err(Ended::before)?;
+        let id = storage::file_id_at(&self.rt, &work.aside)
+            .map_err(refused)
+            .map_err(Ended::before)?
+            .ok_or_else(|| Ended::before("the new file has no header"))?;
+        let note = Compaction::Into {
+            target: work.into.clone(),
+            aside: work.aside.clone(),
+            id,
+        };
+        self.pager.name_compaction(Some(&note));
+        work.built.set(id).ok();
+        let (into_log, aside_log) = (
+            options.restore_storage(&work.into).map_err(Ended::before)?,
+            options
+                .restore_storage(&work.aside)
+                .map_err(Ended::before)?,
+        );
+        storage::publish_database(
+            &self.rt,
+            (&work.aside, &aside_log.log_dir()),
+            &work.into,
+            &into_log.log_dir(),
+        )
+        .map_err(refused)
+        .map_err(Ended::before)?;
+        let q = Database::open_in(self.rt.clone(), &work.into, &Log::default(), &options)
+            .map_err(Ended::before)?;
+        let mut passes = 0;
+        let caught = self.settle_passes(mapping, &q, job, &mut passes);
+        if let Err(e) = caught {
+            let closed = q.close();
+            return Err(Ended::before(closed.err().unwrap_or(e)));
+        }
+        self.switch(mapping, work, q, job, passes)
+    }
+
+    /// Catch `q` up, pass after pass, until the changes since the last pass are few enough to
+    /// copy while calls wait, a pass leaves no fewer than the one before it, or [`PASSES`] passes
+    /// have run, counting `passes`. Runs one pass at least unless `passes` is at [`PASSES`].
+    fn settle_passes(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        q: &Database<R>,
+        job: &Job<'_, R>,
+        passes: &mut usize,
+    ) -> Result<(), Error> {
+        let mut before = usize::MAX;
+        while *passes < PASSES {
+            *passes += 1;
+            #[expect(clippy::cast_precision_loss, reason = "a pass count is small")]
+            let done = 0.5 + 0.4 * (*passes as f64) / (PASSES as f64);
+            job.phase(&format!("catching up, pass {passes}"), done);
+            self.catch_up(mapping, q, false)?;
+            let left = self.db.pending();
+            if left <= SETTLED || left >= before {
+                break;
+            }
+            before = left;
+        }
+        Ok(())
+    }
+
+    /// Make the new file `q` hold what the commits since the last pass changed: the last change
+    /// of each row they inserted or deleted. When `last`, also make its key generators, deployment facts and kept rows of
+    /// `verify` those of this file. Returns how many rows of user relations it copied.
+    ///
+    /// Fail with `Invalid` when the schema differs from the new file's, or a commit wrote rows it
+    /// did not keep.
+    fn catch_up(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        q: &Database<R>,
+        last: bool,
+    ) -> Result<usize, Error> {
+        use super::super::entered::Enters;
+        let qe = &q.engine.call()?;
+        if self.hash.get()? != qe.hash.get()? {
+            return Err(Error::invalid(
+                "the schema changed while the compaction ran",
+            ));
+        }
+        let schema = self.schema();
+        let failed = |w| self.job_error(mapping, w);
+        let (changes, tx) = self.db.take_changes().map_err(failed)?;
+        let facts = if last {
+            let here = self.db.deployed(&tx, &self.deployment);
+            let there = qe.db.begin_read(false).and_then(|qtx| {
+                let read = qe.db.deployed(&qtx, &qe.deployment).map_err(Into::into);
+                qe.db.abort_returning(qtx, read)
+            });
+            let there = there.map_err(|w| qe.write_error(TxnId(0), w))?;
+            here.map_err(|e| failed(e.into()))?.beyond(&there)
+        } else {
+            Vec::new()
+        };
+        self.db.abort_returning(tx, Ok(())).map_err(failed)?;
+        if changes.lost() {
+            return Err(Error::invalid(OUTPACED));
+        }
+        let swaps: Swaps = changes
+            .net()
+            .into_iter()
+            .map(|(r, gone, added)| (r, Some(gone), added))
+            .collect();
+        let user: BTreeSet<RelId> = dumped(schema).collect();
+        let copied = (swaps.iter())
+            .filter(|(r, ..)| user.contains(r))
+            .map(|(_, gone, added)| gone.as_ref().map_or(0, BTreeSet::len) + added.len())
+            .sum();
+        if !swaps.is_empty() || !facts.is_empty() {
+            qe.swap_rows_of(swaps, &facts)?;
+        }
+        if last {
+            for r in generated(schema, true) {
+                qe.db
+                    .resume_sequence(r, self.db.sequence_next(r))
+                    .map_err(|w| qe.write_error(TxnId(0), w))?;
+            }
+            let kept = self.verifier.carried_rows(schema);
+            qe.verifier
+                .carry_rows(&kept.map_err(|e| failed(e.into()))?)?;
+        }
+        Ok(copied)
+    }
+}
+
+impl<R: Runtime> Engine<R> {
+    /// Wait for a moment when no call runs and no transaction is open and few changes are left
+    /// to copy, or [`PASSES`] passes have run, counting `passes`; copy what is left into `q`,
+    /// close it and this engine's file, move the new file onto this one's names, and open it as
+    /// this engine's successor, all while calls wait. Returns what failed after the switch.
+    fn switch(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        work: &Work,
+        q: Database<R>,
+        job: &Job<'_, R>,
+        passes: usize,
+    ) -> Result<Option<String>, Ended> {
+        let _paused = self.pause_reporter();
+        let mut open = match self.quiet_for_switch(mapping, &q, job, passes) {
+            Ok(open) => open,
+            Err(e) => {
+                let closed = q.close();
+                return Err(Ended::before(closed.err().unwrap_or(e)));
+            }
+        };
+        job.phase("switching", 0.95);
+        let old = self
+            .compacting_options()
+            .restore_storage(&self.file)
+            .map_err(Ended::before)?;
+        let caught = self.catch_up(mapping, &q, true).and_then(|copied| {
+            #[cfg(test)]
+            CAUGHT_WHILE_WAITING.fetch_add(copied, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(test))]
+            let _: usize = copied;
+            let retired = Compaction::Replaced {
+                log: storage::retired_log(&old.log_dir()),
+            };
+            use super::super::entered::Enters;
+            let qe = q.engine.call()?;
+            qe.pager.continue_history(self.pager.history_through());
+            if qe.pager.name_compaction(Some(&retired)) {
+                Ok(())
+            } else {
+                Err(Error::invalid(
+                    "the old log's name is too long for the file header",
+                ))
+            }
+        });
+        let closed = q.close();
+        if let Err(e) = caught.and(closed) {
+            return Err(Ended::before(e));
+        }
+        self.db.untrack_writes();
+        self.close_for_switch();
+        #[cfg(target_os = "linux")]
+        let mut held = self.held.lock(&self.rt).take();
+        #[cfg(target_os = "linux")]
+        if let Some(h) = held.as_mut() {
+            let locked = h.hold(std::path::Path::new(&work.into));
+            if let Err(e) = locked {
+                let detail =
+                    format!("the new file does not lock: {e}; the database stays the old file");
+                self.reopen(held, &detail);
+                *open = false;
+                return Err(Ended {
+                    detail,
+                    closed: true,
+                });
+            }
+        }
+        let switched = storage::switch_compacted(&self.rt, &old, &work.into);
+        #[cfg(target_os = "linux")]
+        if let Some(h) = held.as_mut() {
+            h.published();
+        }
+        let outcome = match switched {
+            Ok(None) => Ok(None),
+            Ok(Some(after)) => Ok(Some(format!(
+                "the switch took effect, then finishing it failed: {}",
+                refused(after)
+            ))),
+            Err(before) => Err(Ended {
+                detail: format!(
+                    "the switch failed before the new file took the database's name: {}; \
+                     the database stays the old file",
+                    refused(before)
+                ),
+                closed: true,
+            }),
+        };
+        let reopening = match &outcome {
+            Ok(_) => "the database did not open after the switch",
+            Err(_) => "the database did not open again after the failed switch",
+        };
+        #[cfg(target_os = "linux")]
+        self.reopen(held, reopening);
+        #[cfg(not(target_os = "linux"))]
+        self.reopen(reopening);
+        *open = false;
+        drop(open);
+        if let Some(s) = self.sched.lock(&self.rt).clone() {
+            s.shutdown();
+        }
+        outcome
+    }
+
+    /// Returns this engine's open flag held exclusively at a moment when no transaction is open
+    /// and at most [`SETTLED`] kept rows are left; catches `q` up while calls run between looks,
+    /// counting `passes`.
+    ///
+    /// Fail with `Invalid` when more rows are left once [`PASSES`] passes have run, or after
+    /// [`TRIES`] looks of [`QUIET`] each found no such moment.
+    fn quiet_for_switch(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+        q: &Database<R>,
+        job: &Job<'_, R>,
+        mut passes: usize,
+    ) -> Result<std::sync::RwLockWriteGuard<'_, bool>, Error> {
+        let mut tries = 0;
+        loop {
+            job.phase("waiting for calls", 0.9);
+            match self.quiesce(mapping)? {
+                Some(open) if self.db.pending() <= SETTLED => return Ok(open),
+                Some(_) if passes >= PASSES => return Err(Error::invalid(OUTPACED)),
+                Some(_) => {}
+                None if tries + 1 >= TRIES => return Err(Error::invalid(UNQUIET)),
+                None => tries += 1,
+            }
+            self.settle_passes(mapping, q, job, &mut passes)?;
+        }
+    }
+
+    /// Returns this engine's open flag held exclusively at a moment when no call runs and no
+    /// transaction is open, `None` when [`QUIET`] passes without one. Calls that start while it
+    /// waits for the calls running to end wait for it.
+    ///
+    /// Fail with `Cancelled` once the engine closes.
+    fn quiesce(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+    ) -> Result<Option<std::sync::RwLockWriteGuard<'_, bool>>, Error> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let deadline = self.rt.now() + QUIET;
+        let mut io = None;
+        loop {
+            let stopped = self.db.rebuild_stopped();
+            stopped.map_err(|w| self.job_error(mapping, w))?;
+            self.pausing.store(true, SeqCst);
+            if let Some(open) = self.open.try_write() {
+                self.pausing.store(false, SeqCst);
+                if !*open {
+                    return Err(Error::closed());
+                }
+                if self.db.idle() {
+                    return Ok(Some(open));
+                }
+            }
+            if self.rt.now() >= deadline {
+                self.pausing.store(false, SeqCst);
+                return Ok(None);
+            }
+            let io = io.get_or_insert_with(|| self.rt.io());
+            io.submit(Op::Timer {
+                at: self.rt.now() + NAP,
+            });
+            self.rt.park();
+            while io.poll().is_some() {}
+        }
+    }
+
+    /// Wait until every transaction running when the job began has ended.
+    ///
+    /// Fail with `Cancelled` once the engine closes.
+    fn wait_older(&self, mapping: &write::Mapping<'_, R>) -> Result<(), Error> {
+        let mut io = None;
+        while self.db.older_running() {
+            let stopped = self.db.rebuild_stopped();
+            stopped.map_err(|w| self.job_error(mapping, w))?;
+            let io = io.get_or_insert_with(|| self.rt.io());
+            io.submit(Op::Timer {
+                at: self.rt.now() + NAP,
+            });
+            self.rt.park();
+            while io.poll().is_some() {}
+        }
+        Ok(())
+    }
+
+    /// Run no metrics callback until the guard drops, waiting for the one running to end.
+    fn pause_reporter(&self) -> impl Drop + '_ {
+        struct Paused<'a, R: Runtime>(Option<&'a super::super::ticker::Ticker<R>>);
+        impl<R: Runtime> Drop for Paused<'_, R> {
+            fn drop(&mut self) {
+                if let Some(t) = self.0 {
+                    t.resume();
+                }
+            }
+        }
+        let reporter = self.reporter.as_deref();
+        if let Some(t) = reporter {
+            t.pause();
+        }
+        Paused(reporter)
+    }
+
+    /// Stop every thread of this engine that reads its file and close the file, as a close does,
+    /// leaving the engine to its successor.
+    ///
+    /// Precondition: the caller holds the open flag exclusively.
+    fn close_for_switch(&self) {
+        self.stop_reindexing();
+        self.background.stop();
+        self.stop_reporter();
+        if let Some(a) = &self.archiver {
+            a.stop();
+        }
+        self.pager.close_owing(self.background.owes_mend());
+        if let Some(a) = &self.archiver {
+            a.archive();
+        }
+    }
+
+    /// Open this engine's file again, as its successor, holding `held`. When it does not open,
+    /// the database is lost to every later call, with `why` and the failure.
+    #[cfg(target_os = "linux")]
+    fn reopen(&self, held: Option<super::super::file::Held>, why: &str) {
+        let targets = self.targets.lock(&self.rt).clone();
+        let next = self.reopened().inspect(|engine| {
+            *engine.held.lock(&engine.rt) = held;
+            *engine.targets.lock(&engine.rt) = targets;
+        });
+        self.succeed(next, why);
+    }
+
+    /// Open this engine's file again, as its successor. When it does not open, the database is
+    /// lost to every later call, with `why` and the failure.
+    #[cfg(not(target_os = "linux"))]
+    fn reopen(&self, why: &str) {
+        self.succeed(self.reopened(), why);
+    }
+
+    fn reopened(&self) -> Result<Engine<R>, OpenError> {
+        let options = OpenOptions {
+            create: None,
+            ..self.options.clone()
+        };
+        entry(|marked| {
+            Engine::open(
+                self.rt.clone(),
+                &self.file,
+                &Log::default(),
+                &options,
+                &mut |_| Ok(()),
+                marked,
+            )
+        })
+    }
+
+    /// Returns the client error of write-path failure `w` of the job, the damage recorded mapped
+    /// first.
+    fn job_error(&self, mapping: &write::Mapping<'_, R>, w: write::Error) -> Error {
+        Error::of_write(&self.db, self.schema(), TxnId(0), mapping.fail(w))
+    }
+
+    fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {
+        let next = next.map(Handle::started).map_err(|e| format!("{why}: {e}"));
+        if let Err(_twice) = self.next.set(next) {
+            panic!("an engine switches to a successor once");
+        }
+    }
+
+    /// Fail with `Invalid` when `into` lies on another file system than the database file.
+    #[cfg(target_os = "linux")]
+    fn refuse_other_device(&self, into: &str) -> Result<(), Error> {
+        let Some(file) = self
+            .held
+            .lock(&self.rt)
+            .as_ref()
+            .map(|h| h.path().to_owned())
+        else {
+            return Ok(());
+        };
+        let into_path = std::path::Path::new(into);
+        let io = |e: std::io::Error| Error::invalid(format!("{into}: {e}"));
+        let at = super::device(super::nearest(into_path).map_err(io)?).map_err(io)?;
+        if super::device(&file).map_err(io)? == at {
+            Ok(())
+        } else {
+            Err(Error::invalid(format!(
+                "the compaction target `{into}` is on another file system than the database"
+            )))
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn refuse_other_device(&self, _: &str) -> Result<(), Error> {
+        Ok(())
+    }
+}

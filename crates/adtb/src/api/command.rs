@@ -62,6 +62,7 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Restore { .. }
         | Command::Dump { .. }
         | Command::Backup { .. }
+        | Command::Compact(_)
         | Command::FinalizeUpgrade => Ok(()),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
@@ -119,10 +120,10 @@ pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
         {
             Need::Capabilities(&[Maintain])
         }
-        C::Vacuum(_) | C::Verify(_) | C::Compact | C::FinalizeUpgrade => {
-            Need::Capabilities(&[Maintain])
+        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade => Need::Capabilities(&[Maintain]),
+        C::Backup { .. } | C::Dump { .. } | C::Compact(_) => {
+            Need::Capabilities(&[Maintain, WriteFiles])
         }
-        C::Backup { .. } | C::Dump { .. } => Need::Capabilities(&[Maintain, WriteFiles]),
         C::TerminateSession(k) if key_value(k, params) => Need::Capabilities(&[Cancel]),
         C::SetSetting(_, v) if value(v, params) => Need::Capabilities(&[Configure]),
         C::RotateKek(_) | C::RotateDek | C::DestroyDek(_) => Need::Capabilities(&[Configure]),
@@ -178,6 +179,7 @@ pub(super) fn changes_data(c: &Command) -> bool {
             | Command::Backup { .. }
             | Command::Dump { .. }
             | Command::Restore { .. }
+            | Command::Compact(_)
     )
 }
 
@@ -315,6 +317,7 @@ pub(super) fn outside_transaction(c: &Command) -> Result<(), Error> {
         | Command::Export { .. }
         | Command::Backup { .. }
         | Command::Restore { .. }
+        | Command::Compact(_)
         | Command::FinalizeUpgrade => Err(Error::invalid(format!(
             "`{}` does not run inside a transaction",
             word(c)
@@ -334,7 +337,7 @@ pub(super) fn word(c: &Command) -> &'static str {
         Command::Vacuum(_) => "vacuum",
         Command::Verify(_) => "verify",
         Command::Reindex { .. } => "reindex",
-        Command::Compact => "compact",
+        Command::Compact(_) => "compact",
         Command::FinalizeUpgrade => "finalize upgrade",
         Command::RetireBundle(_) => "retire bundle",
         Command::SupersedeBundle(..) => "supersede bundle",

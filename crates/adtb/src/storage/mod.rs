@@ -21,6 +21,8 @@ mod entry_fault_tests;
 #[cfg(test)]
 mod lost_bitmap_tests;
 #[cfg(test)]
+mod online_compact_tests;
+#[cfg(test)]
 mod open_damage_tests;
 #[cfg(test)]
 mod page_past_log_end_tests;

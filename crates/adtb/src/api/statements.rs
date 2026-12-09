@@ -125,7 +125,8 @@ impl<R: Runtime> Entered<'_, R> {
                 let run = self
                     .deployment_command(&c.command, p, bounds.grant.as_ref())
                     .map(|done| done.map_err(Refusal::own))
-                    .or_else(|| self.file_command(id, tx, &c.command, p, local, &bounds));
+                    .or_else(|| self.file_command(id, tx, &c.command, p, local, &bounds))
+                    .or_else(|| self.compact_command(&c.command, p));
                 match run {
                     Some(Ok(rows)) => ran.push((at, rows)),
                     Some(Err(e)) => return Err(Halt::Refused(e)),

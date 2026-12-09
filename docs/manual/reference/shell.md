@@ -320,6 +320,38 @@ for a restore above. Compaction needs room for the new file and, while
 it runs, holds a copy of every row of the database in memory, so the
 memory it needs grows with the data.
 
+A database that is open compacts with the `compact into "PATH"`
+command, which needs the `maintain` capability, and `write_files`
+through a server. `PATH` must not exist and its directory must. It
+returns the key of its job in `sys::jobs` at once, and the database
+keeps serving calls while the job copies it into `PATH`, catches the
+copy up with the commits made since, and waits for a moment when no
+transaction is open and few changes are left to copy, which it copies
+while calls wait. The job holds every row of the database in memory, as
+`adtb compact` does, and at most 64 MiB of the rows the commits change
+while it runs. When writes outpace the copy, past that memory or after 8
+catch-up passes, the job stops and leaves the old file, with a finding
+saying so; retry when the write load is lower.
+Then the new file takes the database file's name and its log takes the
+database's log directory: the calls after it read and write the new
+file, and the old one is gone. A crash before that moment leaves the old
+file the database, and its next open removes what the job built; a
+crash after it opens the new file. A job that fails, or that the
+database's close stops, leaves the database as it was, removes what it
+built and records why as a finding of `sys::verify_findings`. A
+compaction is refused while a reindex runs, and a reindex while a
+compaction runs. The shell
+closes the database when `-c` ends, so compact a database that a
+program or a session keeps open.
+
+```console
+$ adtb shelter.db -c 'compact into "shelter.next.db"'
+{ job: jobs.key(1) }
+```
+
+An incremental backup continues a chain only of the file it started
+on: after a compaction, start a new chain with a full backup.
+
 ## Other tools
 
 `adtb explain FILE TEXT` prints the plan of a query, a write or a
@@ -411,10 +443,9 @@ adtb> \q
 `retire bundle B` runs too, on a bundle a program registered
 ([the Rust API](rust-api.md#supersede-and-retire)). `supersede bundle`
 needs a live bundle to supersede by, and the shell has none. The
-specification lists more commands, among them `compact`, which
-compacts a database while it serves calls, `register bundle` and
-`export` to anything but CSV. The engine does not run them yet and
-answers, for example, `` `compact` does not run in this engine yet ``;
-the tools above compact a closed file and register a bundle. The commands and
+specification lists more commands, among them `pin plan`, `register
+bundle` and `export` to anything but CSV. The engine does not run them
+yet and answers, for example, `` `pin plan` does not run in this engine
+yet ``; the tools above register a bundle. The commands and
 their privileges are in
 [the specification](../../spec/catalog.md#9-operational-commands).

@@ -21,8 +21,7 @@ pub(super) use tables::AuditRow;
 pub(super) use tables::{CredentialRow, PeerRow};
 mod task;
 
-use crate::api::entered::Enters;
-use adtb_sys::gated::GatedWeak;
+use crate::api::entered::{Enters, WeakHandle};
 use std::collections::BTreeSet;
 
 use super::text::Prepared;
@@ -38,7 +37,7 @@ use adtb_lang::span::Diag;
 use crate::catalog::codec::GrantKind;
 use crate::runtime::Runtime;
 
-use super::{Database, Engine, Entered, Error, OWNER_ID, OWNER_ROLE, RejectReason, TxnId};
+use super::{Database, Entered, Error, OWNER_ID, OWNER_ROLE, RejectReason, TxnId};
 use grant::Calls;
 use store::Changes;
 pub(super) use tables::CallOrigin;
@@ -54,7 +53,7 @@ pub use task::{Observation, Task, TaskOptions};
 
 #[derive(Clone, Debug)]
 pub struct RoleAuthority<R: Runtime = adtb_sys::os::OsRuntime> {
-    engine: GatedWeak<Engine<R>>,
+    engine: WeakHandle<R>,
 }
 
 impl<R: Runtime> Database<R> {

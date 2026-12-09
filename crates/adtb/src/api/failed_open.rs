@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
+use crate::catalog::{Catalog, Structures};
+use crate::mvcc::Transactions;
 use crate::runtime::{IoError, Runtime};
 use crate::storage::policy::{self, Phase};
-use crate::storage::{self, Pager, Unpublished};
+use crate::storage::{self, MapPoint, MarkFailure, Opening, Pager, Quarantine, Unpublished};
 
 use super::{Engine, OpenError, corrupt};
 
@@ -83,4 +86,52 @@ pub(super) fn open_damage<R: Runtime>(pager: &Pager<R>) -> Option<storage::PageE
         .into_iter()
         .next()
         .map(|(pid, damage)| storage::PageError { pid, damage })
+}
+
+/// Map the damage recorded and not yet mapped during `opening` through the catalog's structures
+/// and mark what holds it, then mark what the commit log's damage refusing the database whole
+/// marks. A page of the catalog or commit log marks the database. A page nothing maps marks
+/// nothing. A failure to write a mark is left to the next open, which maps the same records.
+/// Returns each object whose mark holds only in memory, with why.
+pub(super) fn mark_open_damage<R: Runtime>(
+    pager: &Pager<R>,
+    opening: &Opening,
+    catalog: &Catalog,
+    txns: &Transactions<R>,
+) -> BTreeMap<Quarantine, MarkFailure> {
+    let structures = catalog.structures();
+    let failed = pager.map_at(
+        &MapPoint::open(opening),
+        |pid| structures.holders(pager, txns, pid, Phase::Opening),
+        opening,
+    );
+    pager.map_open_cause(opening);
+    failed
+}
+
+/// Map the damage recorded after `opening` failed: by the catalog's structures, else by what
+/// [`Structures::unopened`] reads from the root page. Load the catalog before the mapping
+/// begins, and only while a record of a page is unmapped. The commit log's damage the failed
+/// attempt kept, and the reload's, refuse neither the reload nor what opens after.
+pub(super) fn mark_failed_open_damage<R: Runtime>(rt: R, pager: &Pager<R>, opening: &Opening) {
+    pager.end_open_attempt(opening);
+    let loaded = if pager.any_record_unmapped() {
+        let loaded = Catalog::load(rt, pager).ok();
+        loaded.map(|(catalog, txns)| (catalog.structures(), txns))
+    } else {
+        None
+    };
+    let mut unopened = None;
+    pager.map_at(
+        &MapPoint::open(opening),
+        |pid| match &loaded {
+            Some((structures, txns)) => structures.holders(pager, txns, pid, Phase::Opening),
+            None => {
+                let unopened = unopened.get_or_insert_with(|| Structures::unopened(pager));
+                unopened.holders(pager, pid)
+            }
+        },
+        opening,
+    );
+    pager.end_open_attempt(opening);
 }

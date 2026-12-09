@@ -931,7 +931,7 @@ pub mod engine_ctor {
     use super::fixed_ctor;
 
     engine_ctors! {
-        "sys" "JobKind" { JOB_REINDEX "Reindex", JOB_VERIFY "Verify" }
+        "sys" "JobKind" { JOB_REINDEX "Reindex", JOB_COMPACT "Compact", JOB_VERIFY "Verify" }
         "sys" "Job" { JOB "Job" }
         "sys" "Vacuum" { VACUUM "Vacuum" }
         "sys" "CtorStats" { CTOR_STATS "CtorStats" }

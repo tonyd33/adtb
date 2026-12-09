@@ -195,7 +195,7 @@ const READS: &str = "import app\nquery names () -> Set Text = from u in users se
 
 /// Returns bundle `name` pinned at the last version of [`app_log`], with `clauses`, holding
 /// `body`.
-fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
+pub(super) fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
     let mut source = Source::default();
     for text in app_log() {
         let file = parse_migration(&text, Options::default()).ok().unwrap();
@@ -210,31 +210,30 @@ fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
 /// The bundles of [`dumped`], each with the outcome of calling its first query.
 fn bundle_outcomes() -> [(&'static str, Result<Vec<String>, RejectReason>); 6] {
     let names = Ok(vec!["\"ann\"".to_owned(), "\"bo\"".to_owned()]);
-    let bundle = |name: &str| name.to_owned();
     [
         (
             "app-0.9",
             Err(RejectReason::BundleSuperseded {
-                bundle: bundle("app-0.9"),
+                bundle: "app-0.9".into(),
             }),
         ),
         ("app-1.0", names),
         (
             "gui-1.0",
             Err(RejectReason::BundleSuperseded {
-                bundle: bundle("gui-1.0"),
+                bundle: "gui-1.0".into(),
             }),
         ),
         (
             "old-1.0",
             Err(RejectReason::Retired {
-                bundle: bundle("old-1.0"),
+                bundle: "old-1.0".into(),
             }),
         ),
         (
             "short-1.0",
             Err(RejectReason::BundleExpired {
-                bundle: bundle("short-1.0"),
+                bundle: "short-1.0".into(),
                 query: String::new(),
             }),
         ),

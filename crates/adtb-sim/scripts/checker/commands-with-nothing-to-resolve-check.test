@@ -1,7 +1,7 @@
 # Commands with nothing to resolve check.
 schema use running
 probe type
-  compact
+  compact into "c.adt"
 ----
 
 probe type

@@ -7243,12 +7243,29 @@
       "type": "SEQ",
       "members": [
         {
-          "type": "SYMBOL",
-          "name": "_kw_compact"
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_kw_compact"
+            },
+            {
+              "type": "STRING",
+              "value": "compact"
+            }
+          ]
         },
         {
           "type": "STRING",
-          "value": "compact"
+          "value": "into"
+        },
+        {
+          "type": "FIELD",
+          "name": "path",
+          "content": {
+            "type": "SYMBOL",
+            "name": "text"
+          }
         }
       ]
     },
