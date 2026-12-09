@@ -93,6 +93,7 @@ impl Kind {
             | Kind::Placeholder { .. }
             | Kind::Only(_)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(_)
             | Kind::Unreachable

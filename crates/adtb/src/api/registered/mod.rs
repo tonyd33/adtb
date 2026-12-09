@@ -12,7 +12,7 @@ use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spent;
-use adtb_lang::norm::{self, NormalQuery};
+use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
@@ -173,6 +173,8 @@ struct Entry {
     function_name: Option<String>,
     /// What it reads by inspection as checked; nothing for an imported function.
     reads: ReadSet,
+    /// What `reads` holds outside the bodies of its reads of the past.
+    present: ReadSet,
 }
 
 /// The text a callable's terms were checked from.
@@ -195,6 +197,8 @@ struct Served {
     unit: Option<Var>,
     /// The requirements of what it reads.
     reads: ReadNeeds,
+    /// The normal program of the version it was checked at, when it reads the past.
+    pasts: Vec<(u64, Arc<NormalProgram>)>,
 }
 
 /// A registration whose every callable checked.
@@ -1026,6 +1030,7 @@ fn translations(
             return Ok(Err((first.name.clone(), u)));
         }
     };
+    let pasts = check::pasts(c, pin.version())?;
     let mut out = Vec::with_capacity(c.entries.len());
     for e in &c.entries {
         let q = NormalQuery::validated(
@@ -1042,7 +1047,8 @@ fn translations(
                 return Ok(Err((e.name.clone(), u)));
             }
         };
-        let ((terms, params, body), reads) = match p.query(&q, &e.reads) {
+        let split = p.query_split(&q, (&e.present, &e.reads), Some(c.schema()));
+        let ((terms, params, body), reads) = match split {
             Ok((q, reads)) => (q.into_parts(), reads),
             Err(r) => {
                 let u = unserved(r, &e.name, Broken::TranslationNotNormal)?;
@@ -1060,6 +1066,7 @@ fn translations(
             params,
             unit,
             reads,
+            pasts: pasts.clone(),
         });
     }
     Ok(Ok(out))
@@ -1343,6 +1350,7 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> Prep
         caller,
         (entry.writes, entry.retry),
     )
+    .with_pasts(entry.served.as_ref().map_or(&[], |s| &s.pasts))
 }
 
 /// Returns the one result of a call of `entry` among `rows`, the rows of its one item.

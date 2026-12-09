@@ -1034,7 +1034,7 @@ fn form(kind: &Kind) -> &'static str {
         Kind::Fix(..) => "a `fix`",
         Kind::Fresh(..) | Kind::Placeholder { .. } => "a generated value",
         Kind::Only(_) => "`only`",
-        Kind::At { .. } => "an `at` block",
+        Kind::At { .. } | Kind::AtApart { .. } => "an `at` block",
         Kind::Present { .. } => "an ordered result",
         Kind::Reject(_) => "`reject`",
         Kind::Unreachable => "an unreachable position",

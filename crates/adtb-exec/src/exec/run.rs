@@ -355,6 +355,7 @@ impl<R: Runtime> Ctx<R> {
                 catch.drop_faulted(since, sel);
                 Ok(out)
             }
+            Eval::Typed(_) => Err(Broken::ApartOutsidePast.into()),
         }
     }
 
@@ -365,9 +366,24 @@ impl<R: Runtime> Ctx<R> {
             return Err(Broken::NestedPast.into());
         };
         let store = past.store(point, a.instant, a.pins, &a.reads)?;
+        let (program, body, env) = match &a.body {
+            Eval::Typed(t) => {
+                let mut inner = Frame::unit(t.program().vars);
+                for (v, arg) in t.args() {
+                    let mut row = env.clone();
+                    let vs = arg.eval(&mut row, &mut vec![0], &mut Catch::off(), self.sh())?;
+                    let Some((_, x)) = vs.into_iter().next() else {
+                        return Err(Broken::ApartArg(*v).into());
+                    };
+                    inner.bind_one(*v, x);
+                }
+                (t.program().clone(), &t.program().root, inner)
+            }
+            body => (self.program.clone(), body, env.clone()),
+        };
         let cx = Arc::new(Ctx {
             rt: self.rt.clone(),
-            program: self.program.clone(),
+            program,
             shared: self.shared.clone(),
             store,
             grant: self.grant.clone(),
@@ -381,7 +397,7 @@ impl<R: Runtime> Ctx<R> {
                 self.options.spill_bytes,
             ),
         });
-        cx.eval_env(&a.body, env, false)
+        cx.eval_env(body, &env, false)
     }
 
     /// Returns the row whose key index entry has key `key`, from the heap of its constructor.

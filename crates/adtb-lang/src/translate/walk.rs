@@ -2,9 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ids::CatRelId;
-use crate::kernel::{Agg, Build, Conflict, Kind, Prim, Terms, Tm, Var};
-use crate::schema::Schema;
+use std::sync::Arc;
+
+use crate::kernel::{Agg, Apart, Build, Conflict, Kind, Prim, StatedVersion, Terms, Tm, Var};
 use crate::schema::ty::{key_field_ty, subtype};
+use crate::schema::{Committed, Schema};
 use crate::types::*;
 
 use super::{Fresh, Given, Map, Pinned, Projected, R, carries, forms, refused};
@@ -41,7 +43,7 @@ pub(super) struct Lacked<'s> {
 pub(super) struct Walk<'p, 'a> {
     p: &'p Pinned<'a>,
     map: &'p Map<'a>,
-    src: &'p Terms,
+    src: &'p Arc<Terms>,
     vars: HashMap<Var, Var>,
     memo: HashMap<(Tm, Option<Site>), Tm>,
     /// The rows a fill reads, each a constructor value under construction.
@@ -56,6 +58,8 @@ pub(super) struct Walk<'p, 'a> {
     spliced: ReadNeeds,
     fresh: Fresh,
     projected: Projected,
+    /// The schema the walked terms are typed at, for the reads of the past whose bodies are kept.
+    typed: Option<&'p Arc<Committed>>,
 }
 
 impl<'p, 'a> Walk<'p, 'a> {
@@ -65,7 +69,13 @@ impl<'p, 'a> Walk<'p, 'a> {
         (self.spliced, self.fresh, self.projected)
     }
 
-    pub(super) fn new(p: &'p Pinned<'a>, src: &'p Terms) -> Self {
+    /// Returns a pass over `src`, keeping each read of the past's body typed at `typed`; with no
+    /// `typed`, translating it as any other term.
+    pub(super) fn new(
+        p: &'p Pinned<'a>,
+        src: &'p Arc<Terms>,
+        typed: Option<&'p Arc<Committed>>,
+    ) -> Self {
         Walk {
             p,
             map: p.map(),
@@ -78,6 +88,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             spliced: ReadNeeds::none(),
             fresh: Fresh::new(),
             projected: Projected::new(),
+            typed,
         }
     }
 
@@ -128,6 +139,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 | Kind::Placeholder { .. }
                 | Kind::Only(..)
                 | Kind::At { .. }
+                | Kind::AtApart { .. }
                 | Kind::Present { .. }
                 | Kind::Reject(..)
                 | Kind::Unreachable
@@ -182,6 +194,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 | Kind::Placeholder { .. }
                 | Kind::Only(..)
                 | Kind::At { .. }
+                | Kind::AtApart { .. }
                 | Kind::Present { .. }
                 | Kind::Reject(..)
                 | Kind::Unreachable
@@ -387,6 +400,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Placeholder { .. }
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Skip
@@ -428,6 +442,14 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
             Kind::Case { scrutinee, arms } => {
                 return self.case(out, t, scrutinee, &arms, site);
+            }
+            Kind::At {
+                instant,
+                point,
+                pins,
+                body,
+            } if let Some(typed) = self.typed => {
+                return self.apart(out, t, (instant, point, pins), (typed, body));
             }
             Kind::Prim(Prim::ReadFile { .. }, _) => {
                 self.map
@@ -525,6 +547,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Placeholder { .. }
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
@@ -549,6 +572,43 @@ impl<'p, 'a> Walk<'p, 'a> {
             return Ok(self.b(out).deref_within(key, reference, admits));
         }
         let ty = self.built_ty(out, t, &kind, &src_ty)?;
+        Ok(self.b(out).rebuilt(kind, &ty))
+    }
+
+    /// Returns the read of the past `t` with its body kept at the pin, typed at the version of the
+    /// terms walked: its point at the later version, and each variable free in its body passed as
+    /// an arg.
+    ///
+    /// Fail when its result or a variable free in its body is of a type whose values do not carry
+    /// whole and alike to the later version.
+    fn apart(
+        &mut self,
+        out: &mut Terms,
+        t: Tm,
+        (instant, point, pins): (bool, Tm, Option<StatedVersion>),
+        (typed, body): (&Arc<Committed>, Tm),
+    ) -> R<Tm> {
+        let src_ty = self.src.ty(t);
+        (self.map.whole(src_ty, true, true)).map_err(|l| self.p.lost(&l, "reads the past as"))?;
+        let ty = self.ty(src_ty)?;
+        let point = self.tm(out, point, None)?;
+        let version = self.p.from_source.version();
+        let body = Apart::of(version, Arc::clone(typed), Arc::clone(self.src), body);
+        let mut args = Vec::with_capacity(body.frees().len());
+        for &v in body.frees() {
+            let free = &self.src.var_info(v).ty;
+            (self.map.whole(free, true, true))
+                .map_err(|l| self.p.lost(&l, "passes into a read of the past"))?;
+            let x = self.var(out, v)?;
+            args.push(self.b(out).var(x));
+        }
+        let kind = Kind::AtApart {
+            instant,
+            point,
+            pins,
+            body,
+            args,
+        };
         Ok(self.b(out).rebuilt(kind, &ty))
     }
 
@@ -719,6 +779,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Fix(..)
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
@@ -921,6 +982,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             | Kind::Fresh(..)
             | Kind::Placeholder { .. }
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
             | Kind::Skip

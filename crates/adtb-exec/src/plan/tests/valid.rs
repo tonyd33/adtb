@@ -17,7 +17,7 @@ fn check_in(f: &Fixture, catalog: &Catalog, p: &Plan, bounded: bool) -> Result<(
         .with_aggregates(f.normal.terms(), f.normal.aggregate_parts());
     let mut facts = Facts::default();
     let judges = Judges::new(f.schema(), catalog, &mut facts, &mut total, bounded);
-    validate(judges, p)
+    validate(judges, p, false)
 }
 
 fn check(f: &Fixture, p: &Plan) -> Result<(), Broken> {

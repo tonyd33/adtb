@@ -74,6 +74,10 @@ pub enum Broken {
     Unreachable,
     IntegerResult,
     NestedPast,
+    /// A body planned apart is evaluated only as the body of a read of the past.
+    ApartOutsidePast,
+    /// The expression binding this parameter of a body planned apart yielded no value.
+    ApartArg(u32),
     OutsideScope(HeapNo),
     UnlistedHeap(HeapId),
     UnlistedIndex(IndexId),
@@ -205,6 +209,13 @@ impl fmt::Display for Broken {
             Broken::Unreachable => f.write_str("an evaluation reaches no `Unreachable`"),
             Broken::IntegerResult => f.write_str("integer arithmetic has an integer result"),
             Broken::NestedPast => f.write_str("a read of the past holds no other read of the past"),
+            Broken::ApartOutsidePast => f.write_str(
+                "a body planned apart is evaluated only as the body of a read of the past",
+            ),
+            Broken::ApartArg(v) => write!(
+                f,
+                "the argument for variable {v} of a body planned apart yielded no value"
+            ),
             Broken::OutsideScope(heap) => write!(
                 f,
                 "a store reads only the heaps its reader's snapshot holds back, not heap {}",

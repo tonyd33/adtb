@@ -99,6 +99,8 @@ struct Walk {
     log: Vec<String>,
     /// The operators each migration of `log` resolved to as it applied, in version order.
     resolved: Vec<Vec<ResolvedOp>>,
+    /// The schema each migration of `log` leaves, in version order.
+    schemas: Vec<Schema>,
 }
 
 impl Walk {
@@ -111,6 +113,7 @@ impl Walk {
             source: Source::default(),
             log: Vec::new(),
             resolved: Vec::new(),
+            schemas: Vec::new(),
         };
         match walk.apply(&first)? {
             Some(_) => Ok(walk),
@@ -132,6 +135,7 @@ impl Walk {
             .to_vec();
         self.log.push(text.to_owned());
         self.resolved.push(ops);
+        self.schemas.push(schema.clone());
         self.source = next;
         Ok(Some(schema))
     }
@@ -203,8 +207,13 @@ impl Walk {
     /// the operators each migration resolved to as it applied, and the one chained over their
     /// resolution on replay `folded` differ, why the engine refuses a bundle pinning a version
     /// with the hash chained on replay, or why the last differs from the version hash. Counts
-    /// each pinned version the engine judged in `pinned`.
-    fn hashes(&self, folded: &Source, pinned: &AtomicUsize) -> Option<String> {
+    /// each pinned version the engine judged in `pinned`, and in `bodies` each field an `at` block
+    /// of the bundles pinning them reads that the last version lacks.
+    fn hashes(
+        &self,
+        folded: &Source,
+        (pinned, bodies): (&AtomicUsize, &AtomicUsize),
+    ) -> Option<String> {
         let schema = |s: &Source| s.check().map(|c| c.schema().clone()).ok();
         let (Some(applied), Some(replayed)) = (schema(&self.source), schema(folded)) else {
             return Some("the source does not check".into());
@@ -244,10 +253,17 @@ impl Walk {
             }
         }
         let pins = chained.iter().map(|(_, r)| *r);
-        if let Err(e) = pinned_at(&mut sim, &self.log, pins) {
+        if let Err(e) = pinned_at(&mut sim, &self.log, pins.zip(&self.schemas)) {
             return Some(e);
         }
         pinned.fetch_add(chained.len(), Ordering::Relaxed);
+        let last = self.schemas.last().map(field_names).unwrap_or_default();
+        let gone = (self.schemas.iter().map(field_names)).flat_map(|fs| {
+            fs.into_iter()
+                .filter(|f| !last.contains(f))
+                .collect::<Vec<_>>()
+        });
+        bodies.fetch_add(gone.count(), Ordering::Relaxed);
         match adtb::version_hash(folded) {
             Ok(h) if h == r => None,
             h => Some(format!(
@@ -257,17 +273,55 @@ impl Walk {
     }
 }
 
+/// Returns each field of a relation of module `app` of `schema`, by the relation's catalog id and
+/// the names of its constructor and field.
+fn field_names(schema: &Schema) -> BTreeSet<(u64, String, String)> {
+    let mut out = BTreeSet::new();
+    for (r, id) in app_relations(schema) {
+        let t = schema.ty(elem(schema, r));
+        for f in t.header() {
+            out.insert((id, String::new(), f.name.clone()));
+        }
+        for c in t.ctors() {
+            for f in &c.fields {
+                out.insert((id, c.name.clone(), f.name.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Returns the body of a bundle pinning `version` with hash `hex`, whose schema is `schema`:
+/// `app` imported and, for each relation of module `app`, a query reading each of its rows whole
+/// in an `at` block pinned alike.
+fn past_reads(schema: &Schema, (version, hex): (usize, &str)) -> String {
+    let rels = app_relations(schema);
+    if rels.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("import app\n");
+    for (i, (r, _)) in rels.into_iter().enumerate() {
+        let name = &schema.relation(r).name;
+        text.push_str(&format!(
+            "query past{i} (c: Position) -> Set Bool =\n  at commit c pins {version} ({hex}) {{ from x in app::{name} select x == x }}\n"
+        ));
+    }
+    text
+}
+
 /// Open the database at `log` in a process of `sim` with a bundle pinning each version with the
-/// hash `hashes` gives it in version order. Returns why the open fails.
-fn pinned_at(
+/// hash `pins` gives it in version order, holding the reads of the past [`past_reads`] writes over
+/// the schema `pins` gives beside it. Returns why the open fails.
+fn pinned_at<'a>(
     sim: &mut Sim,
     log: &[String],
-    hashes: impl Iterator<Item = [u8; 32]>,
+    pins: impl Iterator<Item = ([u8; 32], &'a Schema)>,
 ) -> Result<(), String> {
     let mut registrations = Vec::new();
-    for (v, h) in (1..).zip(hashes) {
+    for (v, (h, schema)) in (1..).zip(pins) {
         let hex: String = h.iter().map(|b| format!("{b:02x}")).collect();
-        let text = format!("bundle pin{v}-1.0 pins {v} ({hex}) edition \"2026-10\"\n");
+        let body = past_reads(schema, (v, &hex));
+        let text = format!("bundle pin{v}-1.0 pins {v} ({hex}) edition \"2026-10\"\n{body}");
         let r = Registration::bundle(&text).map_err(|e| format!("`{text}`: {e:?}"))?;
         registrations.push(r);
     }
@@ -355,6 +409,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
     let reverts = AtomicUsize::new(0);
     let hashed = AtomicUsize::new(0);
     let pinned = AtomicUsize::new(0);
+    let bodies = AtomicUsize::new(0);
     let failures = each_seed(|seed, at| {
         let mut walk = match Walk::new(seed) {
             Ok(w) => w,
@@ -449,7 +504,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
         }
         let whole = walk
             .replays(&folded, 1)
-            .or_else(|| walk.hashes(&folded, &pinned))
+            .or_else(|| walk.hashes(&folded, (&pinned, &bodies)))
             .map(|finding| Failed {
                 seed,
                 k: replayed() * STRETCH,
@@ -469,6 +524,11 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
     profile::assert_reached("a revert judged", reverts.into_inner(), 1);
     profile::assert_reached("a stored version hash judged", hashed.into_inner(), 4);
     profile::assert_reached("a pinned version judged", pinned.into_inner(), 4);
+    profile::assert_reached(
+        "a field a pinned `at` block reads that a later version lacks",
+        bodies.into_inner(),
+        1,
+    );
 }
 
 /// Assert each of `floors` was counted at least once in `counts`.

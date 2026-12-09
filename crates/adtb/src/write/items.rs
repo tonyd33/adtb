@@ -1,20 +1,42 @@
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::Tm;
 
-/// Normal forms of roots of one kind.
+use crate::plan::Pasts;
+
+/// Normal forms of roots of one kind, with the normal program of each earlier version a read of
+/// the past in them was typed at.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Items<'a> {
     items: &'a [Tm],
     kind: RootKind,
+    pasts: Pasts<'a>,
 }
 
 impl<'a> Items<'a> {
     pub(crate) fn new(items: &'a [Tm], kind: RootKind) -> Items<'a> {
-        Items { items, kind }
+        Items {
+            items,
+            kind,
+            pasts: Pasts::default(),
+        }
+    }
+
+    /// Returns these items with `pasts` the programs of the earlier versions they read.
+    pub(crate) fn with_pasts(self, pasts: Pasts<'a>) -> Items<'a> {
+        Items { pasts, ..self }
+    }
+
+    /// Returns `items` in place of these, of the same kind and reading the same versions.
+    pub(crate) fn over(self, items: &'a [Tm]) -> Items<'a> {
+        Items { items, ..self }
     }
 
     pub(crate) fn kind(self) -> RootKind {
         self.kind
+    }
+
+    pub(crate) fn pasts(self) -> Pasts<'a> {
+        self.pasts
     }
 }
 

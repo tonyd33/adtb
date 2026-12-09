@@ -187,6 +187,7 @@ impl<'s> Totality<'s> {
             | Kind::Placeholder { .. }
             | Kind::Only(_)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
@@ -256,6 +257,7 @@ impl<'s> Totality<'s> {
             },
             Kind::App(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Fail(_)
             | Kind::Reject(_)
             | Kind::Replace(..)

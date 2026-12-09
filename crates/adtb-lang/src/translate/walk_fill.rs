@@ -159,7 +159,7 @@ impl Walk<'_, '_> {
                     };
                     let same = self.p.over(self.map.to, None, Vec::new());
                     self.spliced.union(self.p.default_reads(rel, i, name)?);
-                    let mut w = Walk::new(&same, normal.terms());
+                    let mut w = Walk::new(&same, normal.valid().shared(), None);
                     let x = w.tm(out, t, None)?;
                     self.spliced.union(w.spliced);
                     Ok(x)
@@ -186,7 +186,7 @@ impl Walk<'_, '_> {
             })
         };
         let at = self.p.over(&fun.schema, Some(&written), ahead);
-        let mut w = Walk::new(&at, fun.query.terms());
+        let mut w = Walk::new(&at, fun.query.valid().shared(), None);
         let [row] = fun.query.params() else {
             return Err(refused(Some(op.clone()), "a fill is a function of one row"));
         };
@@ -201,7 +201,7 @@ impl Walk<'_, '_> {
         let (spliced, fresh, projected) = w.spliced();
         self.spliced.union(spliced);
         self.spliced.union(
-            at.read_set(fun.reads(), &fresh, &projected)
+            at.read_set(fun.reads(), &fresh, &projected, false)
                 .map_err(blamed)?,
         );
         Ok(x)

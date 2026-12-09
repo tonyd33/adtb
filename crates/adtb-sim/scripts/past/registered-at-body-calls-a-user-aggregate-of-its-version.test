@@ -1,0 +1,44 @@
+# A registered query whose `at` block pins version 2 calls a user-defined aggregate of version 2.
+# It folds the rows at a position under version 2 before a later migration and after it, the
+# block planned with the program of version 2.
+seed 25
+use history
+
+migrate
+  module stock
+  define aggregate total (x: I64) -> I64 = state { n: I64 } init { n: 0 } step (s, x) -> { n: s.n + x } merge (a, b) -> { n: a.n + b.n } finish s -> s.n
+
+begin w
+
+in w run
+  insert items.Open { id: items.key(3), name: "di", qty: 7 }
+
+commit w position mid
+
+run
+  from i in items select key i
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query total_then (c: Position) -> Set (Option I64) =
+    at commit c pins 2 { from i in items.Open select total(j.qty for j in items.Open) }
+
+reopen
+
+call reports-1.0 1 rowsort
+  $mid
+----
+Some { value: 10 }
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query total_then (c: Position) -> Set (Option I64) =
+    at commit c pins 2 { from i in items.Open select total(j.qty for j in items.Open) }
+migrate
+  module stock
+  drop aggregate total
+
+call reports-1.0 1 rowsort
+  $mid
+----
+Some { value: 10 }

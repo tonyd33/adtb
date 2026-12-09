@@ -51,7 +51,7 @@ impl<'a, 's> Judges<'a, 's> {
 /// every read of the past holding no index probe, no other read of the past and no grouping of
 /// a query outside it, every query marked `total` evaluating nothing that aborts, no scan or
 /// build in a bounded plan, and every term the plan evaluates typed under its kind's rule.
-pub(super) fn validate(j: Judges<'_, '_>, plan: &Plan) -> Result<(), Broken> {
+pub(super) fn validate(j: Judges<'_, '_>, plan: &Plan, past: bool) -> Result<(), Broken> {
     let mut bound: HashMap<Var, u32> = HashMap::new();
     for v in &plan.params {
         *bound.entry(*v).or_default() += 1;
@@ -70,8 +70,8 @@ pub(super) fn validate(j: Judges<'_, '_>, plan: &Plan) -> Result<(), Broken> {
         facts,
         total,
         bounded,
+        past: past.then(|| bound.clone()),
         bound,
-        past: None,
         builds: 0,
         seen: Seen::default(),
         exprs: Vec::new(),
@@ -220,6 +220,11 @@ impl<'a> Walk<'a, '_> {
                 self.past = None;
                 out
             }
+            Eval::Typed(p) if self.past.is_some() => {
+                let args: Vec<Tm> = p.args.iter().map(|(_, a)| *a).collect();
+                self.exprs(&args)
+            }
+            Eval::Typed(_) => Err(Broken::ApartOutsidePast),
         }
     }
 

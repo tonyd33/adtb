@@ -1,0 +1,44 @@
+# A registered query whose `at` block pins version 1 and reads `qty` reads it at a position under
+# version 1 before a migration that retypes the field, and the migration keeps the registration.
+# After it a read at that position is unavailable, the migration having rewritten `items`, and a
+# read at a later position is refused as of version 2.
+seed 22
+use history
+
+bundle reports-1.0 pins 1 edition "2026-10"
+  import stock
+  query qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 { from i in items.Open select i.qty }
+
+reopen
+
+call reports-1.0 1 rowsort
+  $first
+----
+3
+5
+
+bundle reports-1.0 pins 1 edition "2026-10"
+  import stock
+  query qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 { from i in items.Open select i.qty }
+migrate
+  module stock
+  drop field Item.Open.qty
+  add field Item.Open.qty: Text fill "none"
+
+begin w
+
+in w run
+  insert orders { id: orders.key(1), item: items.key(1) }
+
+commit w position after
+
+run
+  from i in items select key i
+
+call reports-1.0 1 error HistoryUnavailable { oldest: $after }
+  $first
+
+call reports-1.0 1 error WrongVersion { version: 2 }
+  $after

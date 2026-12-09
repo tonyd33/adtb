@@ -18,6 +18,7 @@ pub(super) fn collect_eval(c: &Catalog, e: &Eval, out: &mut Reads) {
         Eval::Case(_, arms) => arms.iter().for_each(|(_, _, a)| collect_eval(c, a, out)),
         Eval::Try(a) => collect_eval(c, a, out),
         Eval::At(a) => collect_eval(c, &a.body, out),
+        Eval::Typed(p) => collect_eval(&p.catalog, &p.plan.root, out),
         Eval::Lookup(l) => {
             out.indexes.insert(l.index);
             l.routes.iter().for_each(|(_, h)| fetched(c, *h, out));

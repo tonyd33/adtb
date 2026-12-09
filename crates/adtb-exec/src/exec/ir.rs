@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Agg, Tm, Var};
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{Base, RelId, Ty};
 
 use crate::plan::{self, Catalog, Element, HeapId, IndexId, Plan};
@@ -29,6 +29,33 @@ pub enum Eval {
     /// The groups, then the key whose group's rows it returns.
     GroupRows(Expr, Expr),
     At(Box<At>),
+    /// Only an `At`'s body.
+    Typed(Box<TypedRead>),
+}
+
+/// The body of a read of the past compiled apart, over the schema of the version it is typed at,
+/// with each of its parameters and the expression binding it.
+#[derive(Debug)]
+pub struct TypedRead {
+    program: Arc<Program>,
+    args: Vec<(u32, Expr)>,
+    schema: Arc<Committed>,
+    catalog: Arc<Catalog>,
+}
+
+impl TypedRead {
+    /// Returns the schema and the catalog the body is compiled against.
+    pub(super) fn over(&self) -> (&Schema, &Catalog) {
+        (&self.schema, &self.catalog)
+    }
+
+    pub(super) fn program(&self) -> &Arc<Program> {
+        &self.program
+    }
+
+    pub(super) fn args(&self) -> &[(u32, Expr)] {
+        &self.args
+    }
 }
 
 /// The arms of a match on the constructor of a value of type `ty`: at each constructor's
@@ -471,6 +498,18 @@ impl Lower<'_> {
                 body: self.eval(&a.body)?,
                 reads: Arc::new(a.reads(self.catalog)),
             })),
+            plan::Eval::Typed(p) => {
+                let (schema, catalog) = p.over();
+                let args = (p.args().iter())
+                    .map(|(v, t)| Ok((v.0, self.expr(*t)?)))
+                    .collect::<Result<_, Error>>()?;
+                Eval::Typed(Box::new(TypedRead {
+                    program: Arc::new(compile(schema, catalog, p.plan(), None)?),
+                    args,
+                    schema: Arc::clone(schema),
+                    catalog: Arc::clone(catalog),
+                }))
+            }
             plan::Eval::Fix(f) => Eval::Fix(Box::new(Fix {
                 binds: f
                     .binds

@@ -48,6 +48,7 @@ pub(super) fn reads_probed(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> bool 
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable
@@ -107,6 +108,7 @@ pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option
             | Kind::Placeholder { .. }
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
@@ -156,6 +158,7 @@ pub(super) fn probed_rows(terms: &Terms, probed: &HashSet<Var>, t: Tm) -> Option
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable
@@ -211,6 +214,7 @@ pub(super) fn rows_of(terms: &Terms, set: Tm) -> Option<RelId> {
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable
@@ -268,6 +272,7 @@ pub(super) fn yields(terms: &Terms, set: Tm, v: Var) -> bool {
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable

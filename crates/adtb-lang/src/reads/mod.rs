@@ -225,6 +225,15 @@ enum Seat {
 /// Charge each occurrence judged, its bodies' included, to the spend of the text being compiled,
 /// failing past it.
 pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet, Spent> {
+    read(compiled, src, true)
+}
+
+/// Returns what [`of`] does, leaving out what the body of each read of the past reads.
+pub fn present(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet, Spent> {
+    read(compiled, src, false)
+}
+
+fn read(compiled: &Compiled<impl AsSchema>, src: Source<'_>, past: bool) -> Result<ReadSet, Spent> {
     let mut reads = ReadSet::default();
     let schema = compiled.schema();
     let mut bodies = Bodies {
@@ -232,6 +241,7 @@ pub fn of(compiled: &Compiled<impl AsSchema>, src: Source<'_>) -> Result<ReadSet
         program: compiled.program(),
         judged: BTreeMap::new(),
         flows: BTreeMap::new(),
+        past,
     };
     reads.occurrences(
         &mut bodies,
@@ -268,6 +278,8 @@ struct Bodies<'p> {
     program: &'p crate::check::Program,
     judged: BTreeMap<(Callee, How, Context), Option<Params>>,
     flows: BTreeMap<(FnId, Context), Option<Flow>>,
+    /// Whether the body of a read of the past is read.
+    past: bool,
 }
 
 /// The terms of one body, what the rows of each hold, and the fields each variable bound to a
@@ -644,6 +656,7 @@ impl ReadSet {
             | Kind::Placeholder { .. }
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable
@@ -682,6 +695,7 @@ fn forwards(kind: &Kind) -> bool {
         | Kind::LetBang(..)
         | Kind::Block(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Fix(..)
         | Kind::For(..)
         | Kind::Union(..)
@@ -873,6 +887,7 @@ fn keeping_upsert(terms: &Terms, t: Tm) -> Option<RelId> {
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable
@@ -1023,7 +1038,14 @@ fn operands(bodies: &mut Bodies, arena: &mut Arena, o: Occurrence) -> Vec<Occurr
         }
         Kind::LetBang(_, e, body) => with(vec![(*e, Whole::No), (*body, whole)]),
         Kind::Block(w, body) => with(vec![(*w, Whole::Yes), (*body, whole)]),
+        Kind::At { point, .. } if !bodies.past => with(vec![(*point, Whole::Yes)]),
         Kind::At { point, body, .. } => with(vec![(*point, Whole::Yes), (*body, whole)]),
+        Kind::AtApart { point, args, .. } => with(
+            std::iter::once(point)
+                .chain(args)
+                .map(|x| (*x, Whole::Yes))
+                .collect(),
+        ),
         Kind::Case { scrutinee, arms } => {
             let matched = decides(arms.iter().any(|&(_, _, b)| b != arms[0].2));
             let w = if arms_bind_rows(terms, *scrutinee, arms) {
@@ -1221,6 +1243,7 @@ fn yields_only(terms: &Terms, t: Tm, xs: &[Var]) -> bool {
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable

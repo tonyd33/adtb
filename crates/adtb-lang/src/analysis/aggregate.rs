@@ -149,6 +149,7 @@ fn sources(kind: &Kind) -> Vec<Tm> {
         | Kind::Present { source: b, .. }
         | Kind::Fix(_, b) => vec![*b],
         Kind::Var(_)
+        | Kind::AtApart { .. }
         | Kind::Const(_)
         | Kind::Prim(..)
         | Kind::Record(_)

@@ -86,7 +86,7 @@ impl<R: Runtime> Database<R> {
         let program = self.program(
             text.schema,
             terms.valid(),
-            (root, text.items.kind()),
+            (root, text.items.kind(), text.items.pasts()),
             text.caller.cloned(),
         )?;
         let options = exec::Options {

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::prim_ty::{Bounds, prim_ty};
-use super::{Agg, Build, Const, Kind, Prim, Terms, Tm, Var};
+use super::{Agg, Apart, Build, Const, Kind, Prim, Terms, Tm, Var};
 use crate::ast::FnBody;
 use crate::schema::Schema;
 use crate::schema::ty::{ctor_fields, ctor_names, elem, key_value_ty, restrict, subtype};
@@ -229,6 +229,7 @@ pub fn validate_normal(
             | Kind::Fresh(..)
             | Kind::Placeholder { .. }
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
@@ -668,6 +669,13 @@ impl Validator<'_> {
                 body,
                 ..
             } => self.at(*instant, *point, *body, ty),
+            Kind::AtApart {
+                instant,
+                point,
+                body,
+                args,
+                ..
+            } => self.apart(*instant, *point, body, args, ty),
             Kind::Insert(r, e) | Kind::Delete(r, e) => self.rows(*r, *e).map(|_| ()),
             Kind::Replace(r, e, f) => self.replace(*r, *e, *f),
             Kind::Upsert {
@@ -842,14 +850,34 @@ impl Validator<'_> {
     }
 
     fn at(&self, instant: bool, point: Tm, body: Tm, ty: &Ty) -> Checked {
+        self.point(instant, point)?;
+        self.within("the read at a point", self.ty(body), ty)
+    }
+
+    /// Check a read of the past whose body is kept apart. Its body and the types of its args are
+    /// those of its own version's schema, which this arena's does not judge.
+    fn apart(&self, instant: bool, point: Tm, body: &Apart, args: &[Tm], ty: &Ty) -> Checked {
+        self.point(instant, point)?;
+        expect(args.len() == body.frees().len(), || {
+            format!(
+                "{} args for a body with {} free variables",
+                args.len(),
+                body.frees().len()
+            )
+        })?;
+        expect(matches!(ty, Ty::Set(_) | Ty::NonEmpty(_)), || {
+            format!("the read at a point is `{}`", self.schema.show_ty(ty))
+        })
+    }
+
+    fn point(&self, instant: bool, point: Tm) -> Checked {
         let pt = self.ty(point);
         let position =
             matches!(pt, Ty::Data { def, .. } if *def == self.schema.prelude().position());
         expect(
             *pt == Ty::Base(Base::Instant) || (!instant && position),
             || format!("the point is `{}`", self.schema.show_ty(pt)),
-        )?;
-        self.within("the read at a point", self.ty(body), ty)
+        )
     }
 
     fn replace(&self, r: RelId, e: Tm, f: Tm) -> Checked {

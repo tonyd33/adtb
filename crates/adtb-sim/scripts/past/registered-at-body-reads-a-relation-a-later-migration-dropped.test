@@ -1,0 +1,49 @@
+# A registered query whose `at` block pins version 2 reads relation `zs`, which version 3 drops. It
+# reads the rows at a position under version 2 before the drop; after it the call is refused,
+# naming the relation and the version the block was typed at.
+seed 26
+use history
+
+migrate
+  module stock
+  add type Z = { id: Key zs, n: I64 }
+  add relation zs : Z key id generate sequence
+
+begin w
+
+in w run
+  insert zs { n: 4 }
+  insert zs { n: 6 }
+
+commit w position mid
+
+run
+  from z in zs select key z
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query ns_then (c: Position) -> Set I64 =
+    at commit c pins 2 { from z in zs select z.n }
+
+reopen
+
+call reports-1.0 1 rowsort
+  $mid
+----
+4
+6
+
+run
+  delete z in zs where true
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query ns_then (c: Position) -> Set I64 =
+    at commit c pins 2 { from z in zs select z.n }
+migrate
+  module stock
+  drop relation zs
+  drop type Z
+
+call reports-1.0 1 error Invalid { detail: "a read of the past of `stock::zs` as version 2 declares it does not run in this engine yet" }
+  $mid

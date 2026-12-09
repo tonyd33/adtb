@@ -84,6 +84,9 @@ pub(super) struct Stmt<'a, R: Runtime> {
     terms: ValidTerms,
     /// The kind of root the statement's terms were normalised as.
     kind: RootKind,
+    /// The normal program of each earlier version a read of the past in the statement was
+    /// typed at.
+    pasts: crate::plan::Pasts<'a>,
     /// What each variable standing for a temp relation's rows or a file scan stands for.
     inputs: BTreeMap<Var, Input>,
     /// The records of each file scan.
@@ -149,6 +152,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             schema,
             terms,
             kind: text.items.kind(),
+            pasts: text.items.pasts(),
             inputs,
             scans: RefCell::default(),
             unconverted: RefCell::default(),
@@ -225,6 +229,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             schema: &db.schema,
             terms,
             kind: RootKind::Adhoc,
+            pasts: crate::plan::Pasts::default(),
             inputs: BTreeMap::new(),
             scans: RefCell::default(),
             unconverted: RefCell::default(),
@@ -424,9 +429,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     Arena::Statement => self.kind,
                     Arena::Program(kind) => kind,
                 };
-                let mut x =
-                    self.db
-                        .program(self.schema, self.arena(a), (t, kind), self.caller.clone())?;
+                let mut x = self.db.program(
+                    self.schema,
+                    self.arena(a),
+                    (t, kind, self.pasts),
+                    self.caller.clone(),
+                )?;
                 if self.metered() {
                     x = x.metered();
                 }
@@ -459,7 +467,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             return Ok(p);
         }
         let terms = self.arena(Arena::Statement);
-        let x = (self.db).program(self.schema, terms, (t, self.kind), self.caller.clone())?;
+        let x = (self.db).program(
+            self.schema,
+            terms,
+            (t, self.kind, self.pasts),
+            self.caller.clone(),
+        )?;
         Ok(Arc::new(if self.metered() { x.metered() } else { x }))
     }
 
@@ -956,12 +969,12 @@ impl<R: Runtime> Database<R> {
         &self,
         schema: &Schema,
         terms: Valid<'_>,
-        (t, kind): (Tm, RootKind),
+        (t, kind, pasts): (Tm, RootKind, crate::plan::Pasts<'_>),
     ) -> Result<crate::plan::Plan, Error> {
         let usable = self.usable_catalog();
         crate::plan::plan(
             schema,
-            &self.normal,
+            crate::plan::Programs::new(&self.normal, pasts),
             usable.as_deref().unwrap_or(&self.catalog),
             terms,
             t,
@@ -980,10 +993,10 @@ impl<R: Runtime> Database<R> {
         &self,
         schema: &Schema,
         terms: Valid<'_>,
-        (t, kind): (Tm, RootKind),
+        (t, kind, pasts): (Tm, RootKind, crate::plan::Pasts<'_>),
         caller: Option<Val>,
     ) -> Result<exec::Program, Error> {
-        let plan = self.plan(schema, terms, (t, kind))?;
+        let plan = self.plan(schema, terms, (t, kind, pasts))?;
         let mut program = exec::compile(schema, &self.catalog, &plan, caller)?;
         program.shared.hosts = self.hosts.clone();
         Ok(program)

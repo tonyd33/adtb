@@ -575,7 +575,7 @@ impl<R: Runtime> Engine<R> {
         Text {
             schema: p.schema(),
             terms: p.terms(),
-            items: Items::new(items, p.roots().kind()),
+            items: p.roots().over(items),
             params: p.params(),
             clock: self.clock(),
             caller: Some(p.caller()),

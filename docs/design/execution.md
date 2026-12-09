@@ -37,7 +37,9 @@ Preconditions:
   the roots the arena was validated at.
 - The normal program is `schema`'s. The planner reads from it the parts
   of each user-defined aggregate `root` calls and the terms of each
-  expression index element it compares with a term of `root`.
+  expression index element it compares with a term of `root`. With it
+  comes the normal program of each earlier version an `AtApart` in
+  `root` was typed at.
 - `catalog` describes every relation variable `root` reads, as a
   `RelationDesc` per `RelId`:
   - `heaps` maps every constructor of the relation's sum to its heap id;
@@ -52,6 +54,20 @@ Preconditions:
   - Heap ids are distinct, and so are index ids.
 - An index whose key holds an expression or a path through a
   value-level sum is not in `catalog`; the planner uses none (§5).
+
+A root may hold an `AtApart` (kernel.md §3), the `at` block of a
+registered call translated to a later version. The planner plans its
+body apart, as a root of kind `AtBody`, against the schema of the
+version the body was typed at, carried in the term, and a view of
+`catalog` as that schema names it: each relation of that schema whose
+catalog id, constructors and key fields `catalog` describes, with its
+key index alone and its key fields under that version's names. It
+plans the body with that version's normal program, which `normal`
+gives by version number; a version it does not give is a broken
+invariant. The nested plan is a `Typed` body of the `At` read (§1.2), its free
+variables bound to the plan's evaluation of the `args`. A body that
+reads a relation the view lacks fails with
+`Err(Unstored { version, rel })`.
 
 `options.rewrites` turns each rewrite of §1.3, §3, §4, §7.2 and §7.4
 on or off. A translated call of a bundle declaring `hide new
@@ -140,6 +156,7 @@ parameter's value.
 | `Fix(f)` | As below; `f.term` is the fixpoint of `Plan.terms` it computes |
 | `GroupRows { groups, key }` | The `rows` of the record of the set `groups`, a value a `Group` sink with `rows` set formed, whose `key` equals `key`'s value; the empty set when none does |
 | `At { instant, point, pins, body }` | `body`'s, evaluated at the state `point`'s value names, a `Position`, or an `Instant` when `instant` is set, for a block typed at version `pins` or, when it is `None`, at the version of that state. Fails with `HistoryUnavailable { oldest }` or `WrongVersion { version }` as [mvcc.md §10.3](mvcc.md#103-history-heaps-and-reads-of-the-past) states |
+| `Typed { plan, schema, catalog, args }` | Only as the body of an `At`: `plan`, planned over `schema` and `catalog` (§1.1), evaluated at the `At`'s state in its own environment, with each variable of `args` bound to the value of its expression in the enclosing one. Its reads are those of `plan`, over `catalog` |
 
 A query is evaluated in an environment:
 
@@ -279,7 +296,7 @@ Evaluation of a plan:
   or index the reads list that the store does not bind or list, before
   the plan reads anything.
 - An `At`'s body runs over a store of the past holding the `At`'s
-  reads, with their history heaps and history key indexes. Making it
+  reads, a `Typed` body's as its catalog names them, with their history heaps and history key indexes. Making it
   fails as [mvcc.md §10.3](mvcc.md#103-history-heaps-and-reads-of-the-past)
   states, or with an `Internal` failure naming a heap or index of the
   reads that the statement's bindings do not bind, before the body

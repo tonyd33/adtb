@@ -10,6 +10,7 @@ pub mod explain;
 #[cfg(any(test, feature = "testing"))]
 pub mod fixture;
 mod lower;
+mod programs;
 mod reads;
 mod terms;
 mod validate;
@@ -20,6 +21,7 @@ mod tests;
 pub use broken::Broken;
 pub use catalog::{Catalog, Element, HeapId, IndexDesc, IndexId, RelationDesc, declared_elements};
 pub use lower::{plan, plan_bounded};
+pub use programs::{Pasts, Programs};
 pub use terms::Facts;
 #[cfg(any(test, feature = "testing"))]
 pub use validate::counts::{Check, Checked, checked};
@@ -29,7 +31,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Agg, Terms, Tm, Var};
-use adtb_lang::schema::{Schema, TypeDefKind};
+use adtb_lang::schema::{Committed, Schema, TypeDefKind};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
 /// A physical plan: the computation of one value from the database and the parameters.
@@ -85,6 +87,35 @@ pub enum Eval {
     /// The value of a set computed from the state of the database a commit position or an
     /// instant names.
     At(Box<AtRead>),
+    /// The body of a read of the past planned apart, over the schema of the version it is typed
+    /// at; only an `AtRead`'s body.
+    Typed(Box<TypedPlan>),
+}
+
+/// A read of the past's body planned in its own arena over the schema of the version it is
+/// typed at, each of its parameters bound to the value of a term of the plan holding it.
+#[derive(Clone, Debug)]
+pub struct TypedPlan {
+    plan: Plan,
+    schema: Arc<Committed>,
+    catalog: Arc<Catalog>,
+    args: Vec<(Var, Tm)>,
+}
+
+impl TypedPlan {
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// Returns the schema and the catalog the body is planned against.
+    pub fn over(&self) -> (&Arc<Committed>, &Arc<Catalog>) {
+        (&self.schema, &self.catalog)
+    }
+
+    /// Returns each parameter of the body with the term of the holding plan that binds it.
+    pub fn args(&self) -> &[(Var, Tm)] {
+        &self.args
+    }
 }
 
 /// A read of the past: `body` evaluated at the safe snapshot `point` names.
@@ -424,6 +455,9 @@ pub enum Error {
     },
     /// Under [`plan_bounded`], the term holds this operator.
     Outside(&'static str),
+    /// A read of the past typed at an earlier version reads this relation, which the database
+    /// no longer stores with each constructor and key field that version gives it.
+    Unstored { version: u64, rel: String },
 }
 
 impl Error {
@@ -452,6 +486,10 @@ impl std::fmt::Display for Error {
                 )
             }
             Error::Outside(what) => write!(f, "`{what}` is outside the bound"),
+            Error::Unstored { version, rel } => write!(
+                f,
+                "a read of the past of `{rel}` as version {version} declares it"
+            ),
         }
     }
 }

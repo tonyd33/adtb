@@ -995,7 +995,9 @@ impl Run<'_, '_> {
                     cur = next;
                 }
             }
-            Kind::At { .. } => not_yet("`at` reads history, and this database value has none"),
+            Kind::At { .. } | Kind::AtApart { .. } => {
+                not_yet("`at` reads history, and this database value has none")
+            }
             Kind::Unreachable => internal(
                 "evaluation reached a position that exhaustiveness or a dominating test excludes",
             ),

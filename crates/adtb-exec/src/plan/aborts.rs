@@ -140,7 +140,7 @@ impl<'a, 's> Aborts<'a, 's> {
             Eval::Query(q) => self.parts(q).max(self.sink(&q.sink)),
             Eval::Fix(f) => self.term(f.term),
             Eval::GroupRows { groups, key } => self.all(&[*groups, *key]),
-            Eval::At(_) => Abort::Escapes,
+            Eval::At(_) | Eval::Typed(_) => Abort::Escapes,
         }
     }
 

@@ -114,7 +114,7 @@
 "crates/adtb-exec/src/exec/code.rs" = 3
 "crates/adtb-exec/src/plan/aborts.rs" = 1
 "crates/adtb-exec/src/plan/lower/group.rs" = 7
-"crates/adtb-exec/src/plan/lower/mod.rs" = 14
+"crates/adtb-exec/src/plan/lower/mod.rs" = 13
 "crates/adtb-exec/src/plan/lower/probe.rs" = 4
 "crates/adtb-exec/src/plan/lower/split.rs" = 3
 "crates/adtb-exec/src/plan/terms.rs" = 2

@@ -449,6 +449,7 @@ with a `Let` binding a variable of a narrower type than its value.
 | `Fix(binds, b)` | each body has its binder's type; `τ = ty(b)` |
 | `Placeholder { occurrence, generator, rel, scope }` | `τ` is `Instant` for `Clock` and a `Key` of `rel` for `Sequence` and `Uuidv7`; each term of `scope` is a `Var`; built by a consumer in place of an occurrence of a `Fresh`; `adtb-lang` never builds one, and passes one it receives through: translation maps its `rel`, normalisation and permission evaluation are congruent over it |
 | `At { instant, point, body }` | `ty(point)` is `Instant`, or `Position` when `instant` is false; `τ = ty(body)` |
+| `AtApart { instant, point, pins, body, args }` | as `At`, for a block of a registered call translated to a later version: `body` is the block's body as checked, in the arena of the version it was typed at, with that version's number and schema, untranslated; `args` holds one term per variable free in `body`, in the order `body` lists them, of a type that carries whole to the later version; `τ`, a set, is the translated type of the block's. Translation builds it; nothing else does |
 | `Unreachable` | a position the checker, or the consumer that built it, proves no evaluation reaches, by exhaustiveness or by a test that dominates it, at any type; reaching it is a broken invariant |
 | writes and blocks | as §4 states |
 

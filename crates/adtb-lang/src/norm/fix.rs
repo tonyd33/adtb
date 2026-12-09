@@ -138,6 +138,7 @@ impl Strata<'_> {
             | Kind::Placeholder { .. }
             | Kind::Only(_)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
@@ -209,6 +210,7 @@ fn reason(terms: &Terms, k: &Kind) -> Option<&'static str> {
         | Kind::Placeholder { .. }
         | Kind::Only(_)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(_)
         | Kind::Unreachable
@@ -354,6 +356,7 @@ impl Bounds<'_> {
             | Kind::Lam(..)
             | Kind::App(..)
             | Kind::Call { .. }
+            | Kind::AtApart { .. }
             | Kind::Caller
             | Kind::Key(_)
             | Kind::KeyOf(..)
@@ -462,6 +465,7 @@ impl Bounds<'_> {
             Kind::Agg { .. }
             | Kind::Group { .. }
             | Kind::Call { .. }
+            | Kind::AtApart { .. }
             | Kind::App(..)
             | Kind::Placeholder { .. } => {
                 if self.taint(t) != Taint::None {

@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::schema::{Generator, Schema};
+use crate::schema::{Committed, Generator, Schema};
 use crate::span::Span;
 use crate::types::*;
 
@@ -314,6 +314,16 @@ pub enum Kind {
         pins: Option<StatedVersion>,
         body: Tm,
     },
+    /// `body` read at the state `point` names, as `At`'s, its body typed at the version it holds
+    /// and kept in that version's arena, each of its free variables bound to the value of the arg
+    /// at its position.
+    AtApart {
+        instant: bool,
+        point: Tm,
+        pins: Option<StatedVersion>,
+        body: Apart,
+        args: Vec<Tm>,
+    },
     /// The final result delivered in order; each key is `(expr, desc)` over `var`.
     Present {
         var: Var,
@@ -395,6 +405,67 @@ pub enum PathStep {
     Field(String),
     /// The value the steps before it reach holds this constructor.
     Ctor(u32),
+}
+
+/// The body of a read of the past kept in the arena of the schema version it is typed at. Two
+/// are equal only when they are the same body.
+#[derive(Clone, Debug)]
+pub struct Apart(Arc<ApartBody>);
+
+#[derive(Debug)]
+struct ApartBody {
+    version: u64,
+    schema: Arc<Committed>,
+    terms: Arc<Terms>,
+    body: Tm,
+    frees: Vec<Var>,
+}
+
+impl Apart {
+    /// Returns `body` of `terms`, typed at `schema`, the schema of version `version`.
+    pub fn of(version: u64, schema: Arc<Committed>, terms: Arc<Terms>, body: Tm) -> Apart {
+        let frees = Frees::default().of(&terms, body).iter().copied().collect();
+        Apart(Arc::new(ApartBody {
+            version,
+            schema,
+            terms,
+            body,
+            frees,
+        }))
+    }
+
+    pub fn version(&self) -> u64 {
+        self.0.version
+    }
+
+    pub fn schema(&self) -> &Arc<Committed> {
+        &self.0.schema
+    }
+
+    pub fn terms(&self) -> &Arc<Terms> {
+        &self.0.terms
+    }
+
+    pub fn body(&self) -> Tm {
+        self.0.body
+    }
+
+    /// Returns the variables free in the body, in order.
+    pub fn frees(&self) -> &[Var] {
+        &self.0.frees
+    }
+}
+
+impl PartialEq for Apart {
+    fn eq(&self, other: &Apart) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Hash for Apart {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        (self.0.version, self.0.body, &self.0.frees).hash(h);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -698,6 +769,21 @@ impl Terms {
         self.kind(t).children()
     }
 
+    /// Returns whether a read of the past is reachable from `t`.
+    pub fn reads_the_past(&self, t: Tm) -> bool {
+        let (mut seen, mut todo) = (HashSet::new(), vec![t]);
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if let Kind::At { .. } | Kind::AtApart { .. } = self.kind(t) {
+                return true;
+            }
+            todo.extend(self.children(t));
+        }
+        false
+    }
+
     /// Returns the fingerprint of the term `root`: equal for two terms that differ only in the
     /// values of their constants and the numbering of their terms and variables.
     pub fn fingerprint(&self, root: Tm) -> [u8; 8] {
@@ -917,6 +1003,9 @@ impl Kind {
                 .chain(std::iter::once(*body))
                 .collect(),
             Kind::At { point, body, .. } => vec![*point, *body],
+            Kind::AtApart { point, args, .. } => {
+                std::iter::once(*point).chain(args.clone()).collect()
+            }
             Kind::Present {
                 source,
                 keys,
@@ -988,6 +1077,7 @@ impl Kind {
             | Kind::Placeholder { .. }
             | Kind::Only(_)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
             | Kind::Skip
@@ -1132,6 +1222,19 @@ impl Kind {
                 pins: pins.clone(),
                 body: next(),
             },
+            Kind::AtApart {
+                instant,
+                pins,
+                body,
+                args,
+                ..
+            } => Kind::AtApart {
+                instant: *instant,
+                point: next(),
+                pins: pins.clone(),
+                body: body.clone(),
+                args: args.iter().map(|_| next()).collect(),
+            },
             Kind::Present {
                 var,
                 keys,
@@ -1194,6 +1297,7 @@ impl Kind {
             | Kind::Placeholder { .. }
             | Kind::Only(_)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Reject(_)
             | Kind::Unreachable
             | Kind::Skip

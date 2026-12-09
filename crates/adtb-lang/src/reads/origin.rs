@@ -291,6 +291,7 @@ impl<'t> Flows<'t> {
                 | Kind::Placeholder { .. }
                 | Kind::Only(..)
                 | Kind::At { .. }
+                | Kind::AtApart { .. }
                 | Kind::Reject(..)
                 | Kind::Unreachable
                 | Kind::Skip
@@ -508,6 +509,7 @@ impl<'t> Flows<'t> {
                 called(bodies, *func, Context::call(args, self.at(t)))
             }
             Kind::App(..)
+            | Kind::AtApart { .. }
             | Kind::Insert(..)
             | Kind::Delete(..)
             | Kind::Replace(..)

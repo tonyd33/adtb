@@ -102,6 +102,7 @@ impl Reads {
             | Kind::Placeholder { .. }
             | Kind::Only(..)
             | Kind::At { .. }
+            | Kind::AtApart { .. }
             | Kind::Present { .. }
             | Kind::Reject(..)
             | Kind::Unreachable

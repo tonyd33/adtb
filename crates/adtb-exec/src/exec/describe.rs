@@ -252,6 +252,14 @@ impl<'a> Describe<'a> {
                 Node::new("Read the past", detail, vec![self.eval(ran, &a.body)?])
                     .reading(self.reads(&a.reads)?)
             }
+            Eval::Typed(t) => {
+                let (schema, catalog) = t.over();
+                let apart = Describe {
+                    estimates: self.estimates,
+                    ..Describe::new(schema, catalog, self.from_heaps.clone())
+                };
+                return apart.eval(&Ran(None), &t.program().root);
+            }
             Eval::Fix(f) => {
                 let mut children = Vec::new();
                 for b in &f.binds {

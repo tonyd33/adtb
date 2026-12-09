@@ -1,0 +1,41 @@
+# A registered query whose `at` block pins version 1 reads `items` by its name at version 1 after a
+# migration renames the relation without rewriting it: at a position under version 1, and at one
+# under version 2, where the relation and the fields it reads keep their definitions.
+seed 23
+use history
+
+bundle reports-1.0 pins 1 edition "2026-10"
+  import stock
+  query qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 { from i in items.Open select i.qty }
+
+reopen
+
+bundle reports-1.0 pins 1 edition "2026-10"
+  import stock
+  query qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 { from i in items.Open select i.qty }
+migrate
+  module stock
+  rename relation items to goods
+
+begin w
+
+in w run
+  insert orders { id: orders.key(1), item: goods.key(1) }
+
+commit w position after
+
+run
+  from i in goods select key i
+
+call reports-1.0 1 rowsort
+  $first
+----
+3
+5
+
+call reports-1.0 1 rowsort
+  $after
+----
+3

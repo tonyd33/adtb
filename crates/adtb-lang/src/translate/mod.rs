@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::check::Compiled;
 use crate::evolve::{
@@ -15,7 +16,7 @@ use crate::kernel::{Kind, Terms, Tm};
 use crate::norm::{self, NormalProgram, NormalQuery};
 use crate::permission::ReadNeeds;
 use crate::reads::ReadSet;
-use crate::schema::{Adder, FieldRef, Schema, Stage};
+use crate::schema::{Adder, Committed, FieldRef, Schema, Stage};
 use crate::span::FileDiag;
 use crate::types::*;
 
@@ -252,9 +253,23 @@ impl<'a> Pinned<'a> {
         q: &NormalQuery,
         reads: &ReadSet,
     ) -> Result<(NormalQuery, ReadNeeds), Refused> {
-        self.uncrossed(q.terms())?;
+        self.query_split(q, (reads, reads), None)
+    }
+
+    /// Returns what [`Pinned::query`] does, where `present` is what `q` reads outside the bodies
+    /// of its reads of the past, `reads` all it reads and `typed` the schema `q` is typed at.
+    /// Each read of the past keeps its body at the pin, typed at `typed`, and fails only on what
+    /// `present` reads; of what `reads` alone reads, the requirements hold what the later version
+    /// keeps. With no `typed`, translate each read of the past as any other term.
+    pub fn query_split(
+        &self,
+        q: &NormalQuery,
+        (present, reads): (&ReadSet, &ReadSet),
+        typed: Option<&Arc<Committed>>,
+    ) -> Result<(NormalQuery, ReadNeeds), Refused> {
+        self.uncrossed(q)?;
         let mut out = Terms::default();
-        let mut w = walk::Walk::new(self, q.terms());
+        let mut w = walk::Walk::new(self, q.valid().shared(), typed);
         w.mark()?;
         let mut params = Vec::with_capacity(q.params().len());
         for &p in q.params() {
@@ -269,7 +284,8 @@ impl<'a> Pinned<'a> {
             .map_err(|l| self.lost(&l, "returns"))?;
         let body = w.tm(&mut out, q.body(), None)?;
         let (mut needs, fresh, projected) = w.spliced();
-        needs.union(self.read_set(reads, &fresh, &projected)?);
+        needs.union(self.read_set(present, &fresh, &projected, false)?);
+        needs.union(self.read_set(reads, &Fresh::new(), &Projected::new(), true)?);
         Ok((
             NormalQuery::validated(self.map.to, out, params, body)?,
             needs,
@@ -317,7 +333,7 @@ impl<'a> Pinned<'a> {
                 format!("the reads of the default of `{name}` pass this build's limits"),
             )
         })?;
-        same.read_set(&reads, &Fresh::new(), &Projected::new())
+        same.read_set(&reads, &Fresh::new(), &Projected::new(), false)
     }
 
     /// Returns the requirements at the later version of reading what `reads`, a read set at the
@@ -326,9 +342,15 @@ impl<'a> Pinned<'a> {
     /// keeps; and each constructor of `fresh` ranged, with each header field `projected` holds of
     /// it.
     ///
-    /// Fail when a relation `reads` reaches is gone, or a field it charges of a kept constructor
-    /// has no image.
-    fn read_set(&self, reads: &ReadSet, fresh: &Fresh, projected: &Projected) -> R<ReadNeeds> {
+    /// Fail, unless `kept`, when a relation `reads` reaches is gone, or a field it charges of a
+    /// kept constructor has no image; when `kept`, leave each out.
+    fn read_set(
+        &self,
+        reads: &ReadSet,
+        fresh: &Fresh,
+        projected: &Projected,
+        kept: bool,
+    ) -> R<ReadNeeds> {
         let (from, to) = (self.map.from, self.map.to);
         let mut out = ReadNeeds::none();
         let referenced = reads.references().iter().map(|(r, admits)| {
@@ -337,14 +359,24 @@ impl<'a> Pinned<'a> {
         });
         let ranged = reads.ranged().iter().map(|(&r, cs)| (r, cs.clone()));
         for (r, cs) in ranged.chain(referenced) {
-            let at = self.map.relation(r).ok_or_else(|| self.gone_relation(r))?;
+            let Some(at) = self.map.relation(r) else {
+                if kept {
+                    continue;
+                }
+                return Err(self.gone_relation(r));
+            };
             let def = from.relation(r).elem_def;
             for k in cs.into_iter().filter_map(|c| self.map.ctor(def, c)) {
                 out.range(to, at, k);
             }
         }
         for &(r, c, f) in reads.charged().keys() {
-            let at = self.map.relation(r).ok_or_else(|| self.gone_relation(r))?;
+            let Some(at) = self.map.relation(r) else {
+                if kept {
+                    continue;
+                }
+                return Err(self.gone_relation(r));
+            };
             let def = from.relation(r).elem_def;
             let Some(k) = self.map.ctor(def, c) else {
                 continue;
@@ -355,6 +387,9 @@ impl<'a> Pinned<'a> {
                 td.field(td.ctor_at(k), &n)
             });
             let Some(image) = image else {
+                if kept {
+                    continue;
+                }
                 let id = map::field_id(from, def, c, name);
                 return Err(refused(
                     self.blame_field(id, false),
@@ -519,15 +554,11 @@ impl<'a> Pinned<'a> {
     /// Refuse a callable that meets an operator this translation does not cross: a split,
     /// merge, nest or unnest of a type it reaches, a move or alter of a field of one, a rekey of
     /// a relation it reaches. A revert is judged by the operators it applies, which follow it.
-    fn uncrossed(&self, terms: &Terms) -> R<()> {
+    fn uncrossed(&self, q: &NormalQuery) -> R<()> {
         let from = self.map.from;
         let mut defs = BTreeSet::new();
         let mut rels = BTreeSet::new();
-        for t in terms
-            .iter()
-            .map(|n| &n.ty)
-            .chain(terms.vars().map(|v| &v.ty))
-        {
+        for t in present_types(q) {
             from.reached(t, &mut defs, &mut rels);
         }
         defs.extend(rels.iter().map(|&r| from.relation(r).elem_def));
@@ -882,6 +913,7 @@ fn carries(kind: &Kind) -> Vec<bool> {
         | Kind::Placeholder { .. }
         | Kind::Only(..)
         | Kind::At { .. }
+        | Kind::AtApart { .. }
         | Kind::Present { .. }
         | Kind::Reject(..)
         | Kind::Unreachable
@@ -894,6 +926,37 @@ fn carries(kind: &Kind) -> Vec<bool> {
         | Kind::Par(..)
         | Kind::Fail(..)
         | Kind::Transact(..) => {}
+    }
+    out
+}
+
+/// Returns the type of each parameter of `q`, of each term its body reaches outside the bodies of
+/// its reads of the past, and of each variable those terms read or bind.
+fn present_types(q: &NormalQuery) -> Vec<&Ty> {
+    let terms = q.terms();
+    let mut out: Vec<&Ty> = q.params().iter().map(|v| &terms.var_info(*v).ty).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![q.body()];
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let kind = terms.kind(t);
+        out.push(terms.ty(t));
+        if let Kind::Var(v) = kind {
+            out.push(&terms.var_info(*v).ty);
+        }
+        out.extend(
+            kind.bound()
+                .into_iter()
+                .flatten()
+                .map(|v| &terms.var_info(v).ty),
+        );
+        if let Kind::At { point, .. } = kind {
+            todo.push(*point);
+        } else {
+            todo.extend(kind.children());
+        }
     }
     out
 }

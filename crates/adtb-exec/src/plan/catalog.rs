@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use adtb_lang::ast::{ExprKind, QName};
-use adtb_lang::schema::IndexDef;
+use adtb_lang::schema::{IndexDef, Schema};
 use adtb_lang::types::{CtorSet, RelId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -103,6 +103,25 @@ impl Catalog {
         }
     }
 
+    /// Returns what this catalog, describing the relations of `now`, stores of the relations of
+    /// `past`, an earlier version of the same log, named as `past` names them: each relation and
+    /// constructor by its catalog id, its key index alone among its indexes, with the key's fields
+    /// named as at `past`. A relation of `past` is left out when `now` lacks it, one of its
+    /// constructors or a field of its key.
+    pub fn viewed(&self, now: &Schema, past: &Schema) -> Catalog {
+        let mut relations = BTreeMap::new();
+        for (r, id) in past.ids().relation_ids() {
+            let held = now.ids().relation_of(id);
+            let Some(desc) = held.and_then(|n| Some((n, self.relations.get(&n)?))) else {
+                continue;
+            };
+            if let Some(d) = viewed_relation(now, past, (desc.0, r), desc.1) {
+                relations.insert(r, d);
+            }
+        }
+        Catalog::new(relations)
+    }
+
     pub fn relation(&self, r: RelId) -> &RelationDesc {
         self.relations
             .get(&r)
@@ -116,6 +135,56 @@ impl Catalog {
             .get(&ctor)
             .unwrap_or_else(|| panic!("relation {r:?} has a heap for constructor {ctor}"))
     }
+}
+
+/// Returns `desc`, the description of relation `rel.0` of `now`, as relation `rel.1` of `past`
+/// stores it, or `None` when `now` lacks one of its constructors or a field of its key.
+fn viewed_relation(
+    now: &Schema,
+    past: &Schema,
+    (at_now, at_past): (RelId, RelId),
+    desc: &RelationDesc,
+) -> Option<RelationDesc> {
+    let (now_def, past_def) = (
+        now.ty(now.relation(at_now).elem_def),
+        past.ty(past.relation(at_past).elem_def),
+    );
+    let mut heaps = BTreeMap::new();
+    let mut ctors = BTreeMap::new();
+    for c in past_def.ctor_refs() {
+        let k = now.ids().ctor_of(past.ids().ctor_id(c)?)?;
+        heaps.insert(c.index(), *desc.heaps.get(&k.index())?);
+        ctors.insert(k.index(), c.index());
+    }
+    let mut indexes = Vec::new();
+    if let Some(key) = desc.indexes.iter().find(|i| i.id == desc.key_index) {
+        let first = now_def.ctor_at(*key.ctors.first()?);
+        let mut elements = Vec::with_capacity(key.elements.len());
+        for e in &key.elements {
+            let Element::Field(name) = e else {
+                return None;
+            };
+            let f = now.ids().field_id(now_def.field(first, name)?)?;
+            let held = past.ids().field_of(f)?;
+            elements.push(Element::Field(past_def.field_def(held).name.clone()));
+        }
+        let mut cs: CtorSet = key
+            .ctors
+            .iter()
+            .filter_map(|k| ctors.get(k).copied())
+            .collect();
+        cs.sort_unstable();
+        indexes.push(IndexDesc {
+            ctors: cs,
+            elements,
+            ..key.clone()
+        });
+    }
+    Some(RelationDesc {
+        heaps,
+        key_index: desc.key_index,
+        indexes,
+    })
 }
 
 /// Returns the key elements of `def`, the declared index `i` of its relation.

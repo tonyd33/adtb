@@ -39,6 +39,9 @@ pub enum Broken {
     RangeNotField(IndexId),
     PastIndex(IndexId),
     NestedPast,
+    ApartOutsidePast,
+    /// A read of the past typed at this version, whose normal program the planner was not given.
+    Unprogrammed(u64),
     /// A term of the plan breaks its kind's typing rule.
     IllTyped(Invalid),
     NotScalar(Tm),
@@ -134,6 +137,13 @@ impl fmt::Display for Broken {
                 i.0
             ),
             Broken::NestedPast => f.write_str("a read of the past holds no other read of the past"),
+            Broken::ApartOutsidePast => {
+                f.write_str("a body planned apart is the body of a read of the past")
+            }
+            Broken::Unprogrammed(v) => write!(
+                f,
+                "a read of the past typed at version {v} is planned with that version's program"
+            ),
             Broken::IllTyped(e) => write!(
                 f,
                 "term {:?} of a plan is typed under its kind's rule: {}",

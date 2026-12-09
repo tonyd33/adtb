@@ -771,6 +771,7 @@ impl<'a> Normaliser<'a> {
             | Kind::Par(_)
             | Kind::Fail(_)
             | Kind::Transact(..)
+            | Kind::AtApart { .. }
             | Kind::Placeholder { .. } => self.congruent(kind, ty, cx),
         }
     }

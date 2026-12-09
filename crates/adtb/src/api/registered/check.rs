@@ -5,7 +5,7 @@ use adtb_lang::ast::{BundleItem, FnDecl, QName};
 use adtb_lang::check::{Bundles, Compiled, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Kind, Terms, Tm, Var};
-use adtb_lang::norm::{self, NormalQuery};
+use adtb_lang::norm::{self, NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_adhoc};
 use adtb_lang::reads::{self, ReadSet};
 use adtb_lang::schema::Schema;
@@ -73,12 +73,15 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
             Item::Query(q, checked) => {
                 let reads = reads::of(compiled, checked.source())
                     .map_err(|s| Error::invalid(s.to_string()))?;
+                let present = reads::present(compiled, checked.source())
+                    .map_err(|s| Error::invalid(s.to_string()))?;
                 source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
                 e.reads = reads;
+                e.present = present;
                 e.row.signature = signature;
                 e.row.text = text;
                 e
@@ -86,12 +89,15 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
             Item::Txn(t, checked) => {
                 let reads = reads::of(compiled, checked.source())
                     .map_err(|s| Error::invalid(s.to_string()))?;
+                let present = reads::present(compiled, checked.source())
+                    .map_err(|s| Error::invalid(s.to_string()))?;
                 source_reads.add(reads.clone());
                 registered_valid(schema, checked.terms(), checked.term())?;
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;
                 e.reads = reads;
+                e.present = present;
                 e.row.signature = signature;
                 e.row.text = text;
                 e
@@ -159,6 +165,7 @@ fn entry(
         retry,
         served: None,
         reads: ReadSet::default(),
+        present: ReadSet::default(),
     })
 }
 
@@ -269,4 +276,18 @@ fn registered_valid(schema: &Schema, terms: &Terms, term: Tm) -> Result<(), Erro
 /// Returns what a normaliser's refusal of a registered body answers.
 fn not_normal(e: norm::Error) -> Error {
     Error::not_normal(e, Broken::CallNotNormal)
+}
+
+/// Returns the normal program of the version `c` was checked at, `version`, when a callable of
+/// `c` reads the past.
+pub(super) fn pasts(
+    c: &Checked,
+    version: u64,
+) -> Result<Vec<(u64, Arc<NormalProgram>)>, super::Unserved> {
+    if !c.entries.iter().any(|e| e.terms.reads_the_past(e.body)) {
+        return Ok(Vec::new());
+    }
+    let normal =
+        norm::program(&c.compiled).map_err(|e| Err(Box::new(Broken::TranslationNotNormal(e))))?;
+    Ok(vec![(version, Arc::new(normal))])
 }

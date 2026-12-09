@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adtb_lang::analysis::Totality;
 use adtb_lang::ast::FnBody;
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{self, Agg, Kind, PathStep, StatedVersion, Terms, Tm, Valid, Var};
+use adtb_lang::kernel::{self, Agg, Kind, PathStep, Terms, Tm, Valid, Var};
 use adtb_lang::norm::NormalProgram;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::{CtorSet, Fields, KeyCtors, RelId, Ty};
@@ -17,6 +17,7 @@ use super::*;
 
 mod group;
 mod movable;
+mod past;
 mod probe;
 mod split;
 
@@ -36,25 +37,29 @@ const SET_ROWS: f64 = 10.0;
 /// Preconditions:
 /// - `root` is a normal form `adtb_lang::norm` returned for `schema` as a root of `kind`, or a
 ///   term rewritten from one, reachable from the roots `terms` was validated at.
-/// - `normal` is the normal program of `schema`.
+/// - `normal` holds the normal program of `schema`, and of each version a read of the past in
+///   `root` was typed at.
 /// - `catalog` describes every relation variable `root` reads.
 #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-pub fn plan(
+pub fn plan<'a>(
     schema: &Schema,
-    normal: &NormalProgram,
+    normal: impl Into<Programs<'a>>,
     catalog: &Catalog,
     terms: Valid<'_>,
     root: Tm,
     kind: RootKind,
     options: Options,
 ) -> Result<Plan, Error> {
+    let normal = normal.into();
     let input = Input {
         schema,
-        normal,
+        normal: normal.now(),
+        pasts: normal.pasts(),
         catalog,
         terms: terms.shared(),
         roots: &[root],
         kind,
+        past: false,
     };
     let [plan] = <[_; 1]>::try_from(plan_in(&input, options, false)).expect("one plan per root");
     plan
@@ -77,10 +82,12 @@ pub fn plan_bounded(
     let input = Input {
         schema,
         normal,
+        pasts: Pasts::default(),
         catalog,
         terms: terms.shared(),
         roots,
         kind,
+        past: false,
     };
     plan_in(&input, Options::default(), true)
 }
@@ -88,11 +95,16 @@ pub fn plan_bounded(
 /// What [`plan`] plans: `roots`, normal forms in `terms`.
 struct Input<'a> {
     schema: &'a Schema,
+    /// The normal program of `schema`.
     normal: &'a NormalProgram,
+    /// The normal program of each earlier version a read of the past may be typed at.
+    pasts: Pasts<'a>,
     catalog: &'a Catalog,
     terms: &'a Arc<Terms>,
     roots: &'a [Tm],
     kind: RootKind,
+    /// Set for the body of a read of the past planned apart.
+    past: bool,
 }
 
 fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Plan, Error>> {
@@ -103,17 +115,20 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         terms,
         roots,
         kind,
+        past,
+        pasts,
     } = *input;
     let mut p = Planner {
         schema,
         normal,
+        pasts,
         catalog,
         rw: match forced() {
             Some(rw) if !bounded => rw,
             _ => options.rewrites,
         },
         bounded,
-        past: false,
+        past,
         t: Terms::extending(Arc::clone(terms)),
         total: Totality::new(schema, kind)
             .with_aggregates(normal.terms(), normal.aggregate_parts()),
@@ -131,7 +146,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
         // A root whose planning failed may leave its bindings and chains behind.
         p.vars.clear();
         p.outer.clear();
-        p.past = false;
+        p.past = past;
         let eval = p.eval(root);
         planned.push(eval.map(|eval| (eval, (*p.facts.free(&p.t, root)).clone())));
     }
@@ -154,6 +169,7 @@ fn plan_in(input: &Input<'_>, options: Options, bounded: bool) -> Vec<Result<Pla
             validate(
                 Judges::new(schema, catalog, &mut facts, &mut total, bounded),
                 &plan,
+                past,
             )?;
             Ok(plan)
         })
@@ -183,6 +199,7 @@ fn user_code(schema: &Schema, terms: &Terms, root: Tm) -> Result<(), Error> {
 struct Planner<'a> {
     schema: &'a Schema,
     normal: &'a NormalProgram,
+    pasts: Pasts<'a>,
     catalog: &'a Catalog,
     rw: Rewrites,
     /// Set to read every constructor relation only through an index probe.
@@ -688,6 +705,13 @@ impl Planner<'_> {
                 pins,
                 body,
             } => self.at(instant, point, pins, body),
+            Kind::AtApart {
+                instant,
+                point,
+                body,
+                args,
+                ..
+            } => self.apart(instant, point, &body, &args),
             Kind::Deref { key, admits, .. } => {
                 let (lets, k) = self.lift_eval(key)?;
                 let lookup = self.lookup(t, k, &admits)?;
@@ -791,69 +815,6 @@ impl Planner<'_> {
         }
     }
 
-    /// Returns `t`, a fold over a read of the past whose body reads nothing, planned as that read
-    /// of the fold over the read's body.
-    fn folded_in_the_past(&mut self, t: Tm) -> Option<Result<Eval, Error>> {
-        let (source, parts) = match self.kind(t) {
-            Kind::Agg {
-                op, source, body, ..
-            } if !matches!(op, Agg::User(_)) => (source, vec![body]),
-            Kind::Exists(s) | Kind::IsEmpty(s) => (s, Vec::new()),
-            _ => return None,
-        };
-        let Kind::At {
-            instant,
-            point,
-            pins,
-            body,
-        } = self.kind(source)
-        else {
-            return None;
-        };
-        if self.past || !parts.into_iter().all(|p| self.scalar(p)) {
-            return None;
-        }
-        let new: Vec<Tm> = self
-            .t
-            .children(t)
-            .into_iter()
-            .map(|c| if c == source { body } else { c })
-            .collect();
-        let folded = self.b().rebuild_kept(t, &new);
-        Some(self.at(instant, point, pins, folded))
-    }
-
-    /// Returns the read of `body` at the state `point` names, planned apart from every query
-    /// that holds it.
-    fn at(
-        &mut self,
-        instant: bool,
-        point: Tm,
-        pins: Option<StatedVersion>,
-        body: Tm,
-    ) -> Result<Eval, Error> {
-        if self.bounded {
-            return Err(Error::Outside("at"));
-        }
-        if self.past {
-            return Err(Error::NotAQuery("a read of the past inside another"));
-        }
-        let (lets, point) = self.lift_eval(point)?;
-        let outer = std::mem::take(&mut self.outer);
-        self.past = true;
-        let body = self.eval(body);
-        self.past = false;
-        self.outer = outer;
-        let body = body?;
-        let at = AtRead {
-            instant,
-            point,
-            pins: pins.map(|v| v.number()),
-            body,
-        };
-        Ok(wrap_eval(lets, Eval::At(Box::new(at))))
-    }
-
     /// Returns whether a chain reads the set term `t` by its root form, without evaluating it first.
     fn streams(&self, t: Tm) -> bool {
         self.rel_source(t).is_some()
@@ -929,7 +890,7 @@ impl Planner<'_> {
         self.t.var(&info.name, info.ty.clone())
     }
 
-    /// Returns term `t` of the normal program's arena copied into the plan's, each variable renamed by `vars` or to a fresh one.
+    /// Returns term `t` of `from`, the normal program's arena, copied into the plan's, each variable renamed by `vars` or to a fresh one.
     fn import(&mut self, t: Tm, vars: &mut HashMap<Var, Var>, memo: &mut HashMap<Tm, Tm>) -> Tm {
         if let Some(n) = memo.get(&t) {
             return *n;

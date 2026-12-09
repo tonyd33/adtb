@@ -6,6 +6,7 @@ use adtb_lang::capability::RootKind;
 use adtb_lang::check::{AdhocCommand, Bundles, Command, Compiled, Explained, Ref, check_adhoc_in};
 use adtb_lang::kernel::{Const, Kind, Node, Terms, Tm, Var, VarInfo};
 use adtb_lang::limit::{self, Spend};
+use adtb_lang::norm::NormalProgram;
 use adtb_lang::parse::{self, Options, parse_adhoc};
 use adtb_lang::permission::{self, ReadNeeds, Requirements};
 use adtb_lang::reads;
@@ -105,6 +106,8 @@ pub(super) struct Prepared {
     registered: Option<(Option<i64>, [u8; 8])>,
     /// What the calls of this call's key did, from its admission on.
     tally: Option<Arc<write::QueryTally>>,
+    /// The normal program of each earlier version a read of the past in the text was typed at.
+    pasts: Vec<(u64, Arc<NormalProgram>)>,
 }
 
 /// Why ad hoc items do not run.
@@ -321,6 +324,7 @@ impl Prepared {
             issuer: None,
             registered: None,
             tally: None,
+            pasts: Vec::new(),
         })
     }
 
@@ -348,6 +352,7 @@ impl Prepared {
             issuer: None,
             registered: None,
             tally: None,
+            pasts: Vec::new(),
         }
     }
 
@@ -426,6 +431,16 @@ impl Prepared {
 
     pub(super) fn roots(&self) -> Items<'_> {
         Items::new(&self.items.items, self.items.kind)
+            .with_pasts(crate::plan::Pasts::new(&self.pasts))
+    }
+
+    /// Returns this call with `pasts` the normal program of each earlier version a read of the
+    /// past in it was typed at.
+    pub(super) fn with_pasts(self, pasts: &[(u64, Arc<NormalProgram>)]) -> Prepared {
+        Prepared {
+            pasts: pasts.to_vec(),
+            ..self
+        }
     }
 
     pub(super) fn commands(&self) -> &[AdhocCommand] {
