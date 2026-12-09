@@ -7,7 +7,7 @@ use adtb_lang::textual::Textual;
 use adtb_lang::types::Ty;
 
 use super::{
-    Found, Shape, Sum, allowed, ctor, key_value_ty, none, parse, record, shape, some, text,
+    Found, Shape, Sum, allowed, ctor, key_value_ty, named, none, parse, record, shape, some, text,
 };
 
 struct Cell {
@@ -187,12 +187,10 @@ impl Reader<'_, '_> {
             }
             Shape::Names(names, set) => {
                 let name = &self.cell(at)?.text;
-                let i = names
-                    .iter()
-                    .position(|n| n == name)
+                let i = named(&names, name)
                     .ok_or_else(|| format!("column `{at}`: `{name}` is not a constructor"))?;
-                let i = allowed(i as u32, name, set.as_ref())
-                    .map_err(|e| format!("column `{at}`: {e}"))?;
+                let i =
+                    allowed(i, name, set.as_ref()).map_err(|e| format!("column `{at}`: {e}"))?;
                 Ok(ctor(i, Vec::new()))
             }
             Shape::Key(rel) => Ok(V::of_key(self.read(at, &key_value_ty(self.schema, rel))?)),

@@ -243,14 +243,14 @@ pub fn is_dump<R: Runtime>(rt: &R, source: &str) -> Io<bool> {
 }
 
 /// Write `entries`, each a path inside the dump and its bytes, to the absent or empty directory
-/// `target`, the manifest last, each sealed under a key `phrase` derives when given.
+/// `target`, resolved from the directory `root` held open when given, the manifest last, each sealed under a key `phrase` derives when given.
 ///
 /// Postconditions:
 /// - Until the dump is complete, sealed and forced, nothing exists at the target.
 /// - On a failure before the rename, the target is as it was and the private copy removed.
 pub fn write_dump<R: Runtime>(
     rt: &R,
-    target: &str,
+    (root, target): (Option<&str>, &str),
     envelope: Envelope,
     snapshot: Position,
     entries: &[(String, Vec<u8>)],
@@ -263,7 +263,7 @@ pub fn write_dump<R: Runtime>(
         (key.expect("Argon2id takes the dump's parameters"), salt)
     });
     let key = sealing.as_ref().map(|(key, _)| key);
-    let mut fs = Fs::new(rt.clone());
+    let mut fs = Fs::under(rt.clone(), root)?;
     let target = final_name(target);
     let taken = || BackupError::Occupied(target.to_owned());
     occupied(&mut fs, target, taken)?;
@@ -365,7 +365,7 @@ fn read_entry<R: Runtime>(fs: &mut Fs<R>, source: &str, part: &Part) -> Io<Vec<u
         part: part.name.clone(),
     };
     let path = inside(source, &part.name);
-    let (file, len) = match fs.drv.open(&path, false).map_err(Failed::cause) {
+    let (file, len) = match fs.open_file(&path, false).map_err(Failed::cause) {
         Ok(opened) => opened,
         Err(IoError::NotFound | IoError::NotADirectory) => return Err(damaged()),
         Err(e) => return Err(io_error(&path)(e)),

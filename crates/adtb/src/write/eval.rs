@@ -372,7 +372,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     }
                     hold(env, *v, rows)?;
                 }
-                Input::File { format, path, row } => {
+                Input::File {
+                    format,
+                    path,
+                    row,
+                    pins,
+                } => {
                     if !facts.free(&self.terms, *path).is_subset(&bound) {
                         return Err(Error::Exec(exec::Error::Unsupported(
                             "a file scan whose path depends on a row".into(),
@@ -382,8 +387,12 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     else {
                         return Err(Broken::ScanPathNotText.into());
                     };
+                    let named = match pins {
+                        Some(v) => Some(input::named_at(self.schema, &self.db.source, (*v, &at))?),
+                        None => None,
+                    };
                     let records = self.local.borrow_mut().scan(
-                        self.schema,
+                        named.as_ref().unwrap_or(self.schema),
                         &self.db.files,
                         self.stop.confined,
                         (*format, &at, row),
@@ -455,18 +464,31 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 x
             }
         };
-        let mut call = self
-            .db
-            .call(&self.store, self.options, &self.stop, &self.grant)?;
-        if let (Arena::Statement, Some(tally)) = (a, &self.tally) {
-            let heaps = program.reads().heaps.iter().copied();
-            let reads =
-                super::query_stats::HeapReads::new(self.db.rt.clone(), tally.clone(), heaps);
-            call = call.counting(Arc::new(reads));
+        let mut draws = Arc::new(exec::Draws::default());
+        loop {
+            let mut call = self
+                .db
+                .call(&self.store, self.options, &self.stop, &self.grant)?
+                .drawing(draws.clone());
+            if let (Arena::Statement, Some(tally)) = (a, &self.tally) {
+                let heaps = program.reads().heaps.iter().copied();
+                let reads =
+                    super::query_stats::HeapReads::new(self.db.rt.clone(), tally.clone(), heaps);
+                call = call.counting(Arc::new(reads));
+            }
+            let bound = program.clone().bind(|v| env.get(&v).cloned())?;
+            let v = exec::execute(self.db.rt.clone(), bound, call);
+            let undrawn = draws.undrawn();
+            if undrawn.is_empty() {
+                return v?.try_map(|v| self.fill(a, v));
+            }
+            let mut next = draws.restarted();
+            for p in undrawn {
+                let value = self.fill(a, p.clone())?;
+                next.draw(p, value);
+            }
+            draws = Arc::new(next);
         }
-        let bound = program.bind(|v| env.get(&v).cloned())?;
-        let v = exec::execute(self.db.rt.clone(), bound, call)?;
-        v.try_map(|v| self.fill(a, v))
     }
 
     /// Returns the program the statement ran term `t` of its own arena with, else the one it

@@ -16,6 +16,7 @@ use crate::permission::ReadNeeds;
 
 #[path = "walk_fill.rs"]
 mod fill;
+use fill::Fields;
 #[path = "walk_keys.rs"]
 mod keys;
 
@@ -1220,15 +1221,16 @@ impl<'p, 'a> Walk<'p, 'a> {
                 continue;
             }
             let y_tm = self.b(out).var(y);
-            let mut given = BTreeMap::new();
+            let mut given = Fields::default();
             for (f, _) in Map::fields(self.map.from, *def, args, c) {
                 let Some(image) = self.map.field(*def, Some(c), &f) else {
                     continue;
                 };
-                given.insert(image.clone(), self.b(out).field(y_tm, image));
+                let value = self.b(out).field(y_tm, image.clone());
+                given.give(image, value);
             }
             for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
-                if given.contains_key(&n) {
+                if given.gives(&n) {
                     continue;
                 }
                 let lacked = Lacked {
@@ -1237,11 +1239,10 @@ impl<'p, 'a> Walk<'p, 'a> {
                     name: &n,
                     ty: &fty,
                 };
-                let value = self.missing(out, site, &lacked, &given)?;
-                given.insert(n, value);
+                let value = self.missing(out, site, &lacked, &mut given)?;
+                given.give(n, value);
             }
-            let fields = given.into_iter().collect();
-            arms.push((k, y, self.b(out).ctor(k, fields, to_ty.clone())));
+            arms.push((k, y, self.value(out, given, k, to_ty.clone())));
         }
         Ok(self.b(out).case(x, arms, to_ty))
     }

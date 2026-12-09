@@ -490,8 +490,7 @@ impl<R: Runtime> Entered<'_, R> {
         if let Some(refusal) = self.refusal() {
             return Err(refusal);
         }
-        self.confine(path, bounds)?;
-        let target = self.target(path)?;
+        let (root, target) = self.rooted(path, bounds)?;
         let stop = Stop::of(bounds, Some(self.rt.now()), None);
         let mut stopped = None;
         let mut visit = |_: storage::Pid, _: &mut [u8]| match stop.check(self.rt.now()) {
@@ -510,9 +509,10 @@ impl<R: Runtime> Entered<'_, R> {
         };
         let holders = |pid| self.db.holders(pid);
         let backed = if incremental {
-            self.pager.backup_incremental(&mut run, &holders)
+            self.pager
+                .backup_incremental_in(root.as_deref(), &mut run, &holders)
         } else {
-            self.pager.backup(&mut run, &holders)
+            self.pager.backup_in(root.as_deref(), &mut run, &holders)
         };
         match backed {
             Ok(manifest) => Ok(manifest_row(p.schema(), &manifest.text())),
@@ -523,8 +523,47 @@ impl<R: Runtime> Entered<'_, R> {
             Err(BackupError::Quarantined) => Err(self
                 .refusal()
                 .unwrap_or_else(|| refused(BackupError::Quarantined))),
-            Err(e) => Err(refused(e)),
+            Err(e) => Err(self.refused_at((path, root.as_deref()), e)),
         }
+    }
+
+    /// Returns the refusal of `e`, met writing to `path` from `root`, naming each file by its path
+    /// joined to the root: one leaving the export roots, as the path passes a symbolic link below
+    /// them, is refused as outside them.
+    pub(super) fn refused_at(&self, (path, root): (&str, Option<&str>), e: BackupError) -> Error {
+        let named = |at: String| root.map_or_else(|| at.clone(), |r| format!("{r}/{at}"));
+        match e {
+            BackupError::Io {
+                error: crate::runtime::IoError::Outside,
+                ..
+            } => self.outside(path),
+            BackupError::Io { what, error } => refused(BackupError::Io {
+                what: named(what),
+                error,
+            }),
+            BackupError::Occupied(target) => refused(BackupError::Occupied(named(target))),
+            e => refused(e),
+        }
+    }
+
+    fn outside(&self, path: &str) -> Error {
+        let outside = format!("path `{path}` is outside export_roots");
+        self.write_error(TxnId(0), write::Error::Denied(outside))
+    }
+
+    /// Returns the root `path` of a call resolves from and the path from it: the export root it
+    /// lies beneath when the call is confined, else none and the path as [`Engine::target`]
+    /// resolves it.
+    fn rooted(&self, path: &str, bounds: &Bounds) -> Result<(Option<String>, String), Error> {
+        self.confine(path, bounds)?;
+        let target = self.target(path)?;
+        if !bounds.confined {
+            return Ok((None, target));
+        }
+        let files = self.db.files();
+        let (root, below) = files.export_root(path).ok_or_else(|| self.outside(path))?;
+        let root = self.target(&root.to_string_lossy())?;
+        Ok((Some(root), below))
     }
 
     /// Refuse `path` of a call confined to the export roots unless its directory resolves inside
@@ -533,8 +572,7 @@ impl<R: Runtime> Entered<'_, R> {
         if !bounds.confined || self.db.files().exports_beside(path) {
             return Ok(());
         }
-        let outside = format!("path `{path}` is outside export_roots");
-        Err(self.write_error(TxnId(0), write::Error::Denied(outside)))
+        Err(self.outside(path))
     }
 
     /// Run `c` when it is `backup` or `restore`, whose refusals name their own reasons. Returns its
@@ -563,10 +601,13 @@ impl<R: Runtime> Entered<'_, R> {
                     .as_ref()
                     .is_none_or(|i| i.holds.as_ref().is_some_and(|h| h.schema_capability));
                 Some(
-                    self.confine(path, bounds)
+                    self.rooted(path, bounds)
                         .map_err(Refusal::own)
-                        .and_then(|()| self.passphrase(id, tx, encrypt.as_ref(), p, local, bounds))
-                        .and_then(|phrase| self.dump_to(id, tx, path, secured, phrase.as_ref()))
+                        .and_then(|at| {
+                            let phrase =
+                                self.passphrase(id, tx, encrypt.as_ref(), p, local, bounds)?;
+                            self.dump_to(id, tx, (path, at), secured, phrase.as_ref())
+                        })
                         .map(|manifest| manifest_row(p.schema(), &manifest.text())),
                 )
             }

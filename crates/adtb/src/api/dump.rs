@@ -1143,17 +1143,17 @@ impl<R: Runtime> Entered<'_, R> {
         }
     }
 
-    /// Write the database as `tx` reads it to the dump directory `path`, with a `security` entry
-    /// when `secured`, encrypted under `phrase` when given. Returns its manifest.
+    /// Write the database as `tx` reads it to the dump directory `path`, at `target` from `root`
+    /// when given, with a `security` entry when `secured`, encrypted under `phrase` when given.
+    /// Returns its manifest.
     pub(super) fn dump_to(
         &self,
         id: super::TxnId,
         tx: &Txn,
-        path: &str,
+        (path, (root, target)): (&str, (Option<String>, String)),
         secured: bool,
         phrase: Option<&Passphrase>,
     ) -> Result<DumpManifest, Refusal> {
-        let target = self.target(path).map_err(Refusal::own)?;
         let copy = self.copy(id, tx, secured, false)?;
         let Copy {
             envelope,
@@ -1161,8 +1161,9 @@ impl<R: Runtime> Entered<'_, R> {
             entries,
             ..
         } = copy;
-        storage::write_dump(&self.rt, &target, envelope, snapshot, &entries, phrase)
-            .map_err(|e| Refusal::own(refused(e)))
+        let at = (root.as_deref(), target.as_str());
+        storage::write_dump(&self.rt, at, envelope, snapshot, &entries, phrase)
+            .map_err(|e| Refusal::own(self.refused_at((path, at.0), e)))
     }
 
     /// Returns the entries of a dump of the database as `tx` reads it, with a `security` entry

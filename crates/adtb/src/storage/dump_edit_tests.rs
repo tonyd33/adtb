@@ -200,7 +200,8 @@ enum Held {
 /// Returns how `got`, a restore of a dump whose text part `part` has `edit` made at line `i` of
 /// its `lines` and the manifest issued again, answers as the contract states: a stated cell as
 /// [`stated`] fixes it, any other restoring `edited`, the edited dump's text parts, or refused by
-/// a check of the restore, naming `part` or a bundle's entry, or violating a constraint of the
+/// a check of the restore, naming `part` or a bundle entry the edited index line names, or
+/// violating a constraint of the
 /// edited row's relation. Returns `None` when it answers otherwise.
 fn held(
     got: &Restore,
@@ -218,7 +219,9 @@ fn held(
     let as_stated = match (stated(part, lines, i, edit), restores, data_key) {
         (false, _, _) => {
             let checked = match got {
-                Restore::Refused(Answer::Damaged(p), _) => p == part || p.starts_with("bundles/"),
+                Restore::Refused(Answer::Damaged(p), _) => {
+                    p == part || named_entries(part, lines, i, edit).contains(p)
+                }
                 Restore::Violated(c) => {
                     section(lines, i).is_some_and(|r| c.starts_with(&format!("{r}.")))
                 }
@@ -237,6 +240,21 @@ fn held(
         }
     };
     as_stated.then_some(Held::Stated)
+}
+
+/// Returns the bundle entries the lines of `part`'s `lines` that `edit` at line `i` moves or
+/// drops name, when `part` is the bundle index: the entries such an edit leaves disagreeing with
+/// the index.
+fn named_entries(part: &str, lines: &[&str], i: usize, edit: LineEdit) -> Vec<String> {
+    if part != "bundles/index" {
+        return Vec::new();
+    }
+    let moved = if edit == LineEdit::SwapNext { i + 1 } else { i };
+    lines[i..=moved.min(lines.len() - 1)]
+        .iter()
+        .filter_map(|l| l.strip_prefix("bundle "))
+        .map(|name| format!("bundles/{}", name.trim_end()))
+        .collect()
 }
 
 /// Returns the relation whose rows line `i` of a text part's `lines` is among, as its `data` line

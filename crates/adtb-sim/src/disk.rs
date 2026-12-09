@@ -270,6 +270,10 @@ impl Disk {
             .collect()
     }
 
+    pub(crate) fn is_dir(&self, path: &str) -> bool {
+        dir_exists(&self.dirs, path)
+    }
+
     pub(crate) fn dirs(&self) -> BTreeSet<String> {
         self.dirs.clone()
     }

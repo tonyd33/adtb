@@ -18,6 +18,7 @@ mod dump;
 mod dump_crypt;
 mod error;
 mod evidence;
+mod fs;
 mod header;
 mod holding;
 mod log;

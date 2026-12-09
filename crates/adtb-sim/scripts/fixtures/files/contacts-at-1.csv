@@ -1,0 +1,3 @@
+name,state,via.tag,via.Email.addr,via.Phone.num
+ann,Open,Email,a@b.example,
+bo,Shut,Phone,,555

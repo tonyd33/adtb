@@ -573,7 +573,7 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
         .filter(|x| ledger.fate(*x) == Some(Fate::Acknowledged) && !report.commits.contains(x))
         .filter(|x| report.accounts_for(*x, world))
         .collect();
-    if let Some(e) = report.open {
+    if let Some(e) = &report.open {
         let damage = matches!(
             e,
             OpenError::NoHeader | OpenError::Log(_) | OpenError::Page(_)

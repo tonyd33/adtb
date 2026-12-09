@@ -4,6 +4,7 @@ mod broken;
 mod class;
 mod code;
 mod describe;
+mod draws;
 mod frame;
 mod host;
 mod ir;
@@ -35,6 +36,7 @@ pub use crate::mvcc::StopsEarly;
 pub use broken::Broken;
 pub use class::Class;
 pub use describe::Describe;
+pub use draws::Draws;
 pub use host::admit;
 pub use host::{HostBody, HostError, Hosts};
 pub use ir::{Bound, Program, compile};
@@ -347,6 +349,7 @@ pub struct Call<R: Runtime> {
     cancel: Arc<AtomicBool>,
     deadline: Option<Deadline>,
     reads: Option<Arc<dyn RowsRead>>,
+    draws: Option<Arc<Draws>>,
 }
 
 /// What counts the rows a call reads of each heap: each row a scan passes on and each row a key
@@ -375,6 +378,7 @@ impl<R: Runtime> Call<R> {
             cancel,
             deadline,
             reads: None,
+            draws: None,
         }
     }
 
@@ -387,6 +391,15 @@ impl<R: Runtime> Call<R> {
     pub fn counting(self, reads: Arc<dyn RowsRead>) -> Call<R> {
         Call {
             reads: Some(reads),
+            ..self
+        }
+    }
+
+    /// Returns this call building placeholders as `draws` holds them drawn and recording in it
+    /// each undrawn one it would print.
+    pub fn drawing(self, draws: Arc<Draws>) -> Call<R> {
+        Call {
+            draws: Some(draws),
             ..self
         }
     }
@@ -430,7 +443,11 @@ fn start<R: Runtime>(
     for (v, x) in params {
         env.bind_one(v.0, x);
     }
-    let shared = (program.shared.clone()).running(call.grant.clone(), call.reads.clone());
+    let shared = (program.shared.clone()).running(
+        call.grant.clone(),
+        call.reads.clone(),
+        call.draws.clone(),
+    );
     let cx = Arc::new(run::Ctx {
         spill: Spill::new(
             store.pager().drives(),

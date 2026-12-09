@@ -81,6 +81,7 @@ name = "adtb-file"
 version = "0.1.0"
 dependencies = [
  "adtb-lang",
+ "libc",
  "unicode-normalization",
 ]
 
@@ -170,6 +171,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "blake3",
+ "libc",
 ]
 
 [[package]]

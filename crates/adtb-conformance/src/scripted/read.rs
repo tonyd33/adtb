@@ -39,6 +39,9 @@ fn option(rest: &str) -> Option<Head> {
         }
         ("archive", "") => Head::Archive(None),
         ("archive", path) if !path.contains(' ') => Head::Archive(Some(path.to_owned())),
+        ("file_root", path) if !path.is_empty() && !path.contains(' ') => {
+            Head::FileRoot(path.to_owned())
+        }
         ("export_roots", paths) => {
             Head::ExportRoots(paths.split_whitespace().map(str::to_owned).collect())
         }

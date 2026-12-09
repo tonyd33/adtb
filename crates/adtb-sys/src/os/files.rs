@@ -152,7 +152,17 @@ impl Files {
                 (None, Ok(Done::Closed))
             }
             Op::Timer { .. } => unreachable!("a timer is not a file operation"),
+            Op::OpenRoot { path } => (None, self.open_root(&path)),
+            Op::Beneath { root, op } => super::beneath::perform(self, &self.file(root), *op),
         }
+    }
+
+    fn open_root(&self, path: &str) -> Result<Done, IoError> {
+        let root = File::from(super::beneath::open_root(&self.path(path))?);
+        Ok(Done::Opened {
+            file: self.insert(root),
+            len: 0,
+        })
     }
 
     fn open(&self, path: &str, create: bool) -> Result<Done, IoError> {

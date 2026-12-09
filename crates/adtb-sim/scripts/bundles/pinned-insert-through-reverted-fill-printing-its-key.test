@@ -1,0 +1,57 @@
+seed 97
+
+migrate
+  module m
+  add module m
+  add type O = { id: Key os, n: I64, x: Text }
+  add relation os : O key id generate sequence
+  add type Z = { id: Key zs }
+  add relation zs : Z key id generate sequence
+
+run
+  insert os { n: 1, x: "a" }
+
+migrate
+  module m
+  drop relation zs
+  drop type Z
+  drop field O.x
+
+migrate
+  module m
+  revert 0002
+    fill O.x = match
+      | O o -> print(o.id)
+
+bundle web-1.0 pins 2 edition "2026-10"
+  import m
+  txn put () -> I32 =
+    transact
+      let o = insert os { n: 5 }
+      return 1
+  txn copy () -> I32 =
+    transact
+      let o = insert os from (from p in os select { n: p.n + 10 })
+      return 2
+reopen
+
+call web-1.0 1 committed
+----
+1
+
+call web-1.0 2 committed
+----
+2
+
+query rowsort
+  from o in os select { n: o.n, filled: o.x == print(o.id) }
+----
+{ filled: true, n: 1 }
+{ filled: true, n: 5 }
+{ filled: true, n: 11 }
+{ filled: true, n: 15 }
+
+query
+  count(x for x in (from o in os select o.x))
+----
+4

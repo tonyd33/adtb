@@ -508,6 +508,19 @@ impl<R: Runtime> Verifier<R> {
         (job, run, started)
     }
 
+    /// Make the failure `at` of the background truncation of the commit log, or none, its
+    /// findings.
+    pub(super) fn keep_truncation_findings(
+        &self,
+        schema: &Schema,
+        table: RelId,
+        at: Option<String>,
+    ) {
+        let found: BTreeSet<Found> = at.map(|at| Found::Structure { at }).into_iter().collect();
+        let stamp = (self.next_run(), self.clock());
+        self.replace_findings(schema, table, "truncate", stamp, found.into(), true);
+    }
+
     #[cfg(any(test, feature = "testing"))]
     pub(super) fn held_findings(&self) -> usize {
         self.findings.lock(&self.rt).rows.len()

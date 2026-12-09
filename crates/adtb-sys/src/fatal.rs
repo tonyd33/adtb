@@ -14,6 +14,9 @@ pub enum IoError {
     /// The device refused the op; a failed `Write` may have changed any subset of its atomic units,
     /// each whole.
     Failed,
+    /// A path of a `Beneath` op leaves its root: it is absolute, names `.` or `..`, or passes a
+    /// symbolic link.
+    Outside,
 }
 
 /// Prefix the diagnostic of a fatal storage I/O failure.

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
-use adtb_lang::kernel::{Agg, Apart, Kind, StatedVersion, Tm};
+use adtb_lang::kernel::{Apart, Kind, StatedVersion, Tm};
 use adtb_lang::types::{RelId, RelRef, Ty};
 
 use super::super::{AtRead, Broken, Catalog, Error, Eval, Options, Pasts, TypedPlan};
@@ -14,18 +14,7 @@ impl Planner<'_> {
     /// Returns `t`, a fold over a read of the past whose body reads nothing, planned as that read
     /// of the fold over the read's body.
     pub(super) fn folded_in_the_past(&mut self, t: Tm) -> Option<Result<Eval, Error>> {
-        let kind = self.kind(t);
-        let (source, parts) = if let Kind::Agg {
-            op, source, body, ..
-        } = kind
-            && !matches!(op, Agg::User(_))
-        {
-            (source, vec![body])
-        } else if let Kind::Exists(s) | Kind::IsEmpty(s) = kind {
-            (s, Vec::new())
-        } else {
-            return None;
-        };
+        let (source, part) = self.kind(t).fold()?;
         let Kind::At {
             instant,
             point,
@@ -35,7 +24,7 @@ impl Planner<'_> {
         else {
             return None;
         };
-        if self.past || !parts.into_iter().all(|p| self.scalar(p)) {
+        if self.past || !part.into_iter().all(|p| self.scalar(p)) {
             return None;
         }
         let new: Vec<Tm> = self

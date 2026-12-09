@@ -663,7 +663,7 @@ fn with_parts(
     kept.retain(|p, _| !p.starts_with("d/"));
     let mut sim = Sim::with_files(8, Config::default(), kept);
     process::run(&mut sim, |rt| {
-        storage::write_dump(&rt, DUMP, e, snapshot, &entries, None).unwrap();
+        storage::write_dump(&rt, (None, DUMP), e, snapshot, &entries, None).unwrap();
     });
     sim.files()
 }

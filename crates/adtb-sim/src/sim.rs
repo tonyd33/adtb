@@ -165,6 +165,8 @@ struct State {
     held: Vec<Event>,
     rings: Vec<VecDeque<Completion>>,
     handles: Vec<Option<(Ino, String)>>,
+    /// The path of each root held open, by the id its open took among the handles.
+    roots: BTreeMap<FileId, String>,
     next_ticket: u64,
 }
 
@@ -259,6 +261,7 @@ impl Sim {
             held: Vec::new(),
             rings: Vec::new(),
             handles: Vec::new(),
+            roots: BTreeMap::new(),
             next_ticket: 0,
         };
         Sim {
@@ -367,6 +370,7 @@ impl Sim {
             st.current = 0;
             st.rings.clear();
             st.handles.clear();
+            st.roots.clear();
             *lock(&self.shared.panic) = None;
             let (now, process) = (st.now, st.process);
             trace!(st.trace, "t={now} process {process} starts");
@@ -637,9 +641,11 @@ impl State {
             Op::Open { path, .. }
             | Op::CreateNew { path }
             | Op::Remove { path }
-            | Op::RemoveDir { path } => Some(path.clone()),
+            | Op::RemoveDir { path }
+            | Op::OpenRoot { path } => Some(path.clone()),
             Op::SyncDir { dir } | Op::List { dir } | Op::CreateDir { dir } => Some(dir.clone()),
             Op::Rename { to, .. } => Some(to.clone()),
+            Op::Beneath { root, op } => self.path_of(op).and_then(|p| self.joined(*root, &p).ok()),
             Op::Read { file, .. }
             | Op::Write { file, .. }
             | Op::Size { file }
@@ -796,11 +802,79 @@ impl State {
                     .map(|made| if made { Done::Created } else { Done::Present }),
             ),
             Op::Close { file } => {
-                self.close(file);
+                if self.roots.remove(&file).is_none() {
+                    self.close(file);
+                }
                 (None, Ok(Done::Closed))
             }
             Op::Timer { .. } => (None, Ok(Done::Fired)),
+            Op::OpenRoot { path } => (None, self.open_root(path)),
+            Op::Beneath { root, op } => match self.beneath(root, *op) {
+                Ok(op) => {
+                    let (buf, result) = self.perform(op, upto);
+                    let base = self.roots.get(&root).cloned().unwrap_or_default();
+                    (buf, result.map(|done| from_root(&base, done)))
+                }
+                Err(e) => (None, Err(e)),
+            },
         }
+    }
+
+    fn open_root(&mut self, path: String) -> Result<Done, IoError> {
+        if !self.disk.is_dir(&path) {
+            return Err(IoError::NotFound);
+        }
+        self.handles.push(None);
+        let file = FileId((self.handles.len() - 1) as u32);
+        self.roots.insert(file, path);
+        Ok(Done::Opened { file, len: 0 })
+    }
+
+    /// Returns `rel` resolved from root `root`. Fail with `Outside` when it is absolute or names
+    /// an empty component, `.` or `..`; the disk has no symbolic links.
+    fn joined(&self, root: FileId, rel: &str) -> Result<String, IoError> {
+        let base = (self.roots.get(&root).cloned())
+            .unwrap_or_else(|| panic!("{root:?} is not open in this process"));
+        if rel.is_empty() {
+            return Ok(base);
+        }
+        if rel
+            .split('/')
+            .any(|c| c.is_empty() || c == "." || c == "..")
+        {
+            return Err(IoError::Outside);
+        }
+        Ok(if base.is_empty() {
+            rel.to_owned()
+        } else {
+            format!("{base}/{rel}")
+        })
+    }
+
+    /// Returns the path op `op` with its paths resolved from `root`.
+    ///
+    /// Panics:
+    /// - `op` is not a path op.
+    fn beneath(&self, root: FileId, op: Op) -> Result<Op, IoError> {
+        let at = |p: &str| self.joined(root, p);
+        Ok(match op {
+            Op::Open { path, create } => Op::Open {
+                path: at(&path)?,
+                create,
+            },
+            Op::CreateNew { path } => Op::CreateNew { path: at(&path)? },
+            Op::SyncDir { dir } => Op::SyncDir { dir: at(&dir)? },
+            Op::List { dir } => Op::List { dir: at(&dir)? },
+            Op::Remove { path } => Op::Remove { path: at(&path)? },
+            Op::RemoveDir { path } => Op::RemoveDir { path: at(&path)? },
+            Op::Rename { from, to, replace } => Op::Rename {
+                from: at(&from)?,
+                to: at(&to)?,
+                replace,
+            },
+            Op::CreateDir { dir } => Op::CreateDir { dir: at(&dir)? },
+            other => panic!("a `Beneath` op runs a path op, not {:?}", other.kind()),
+        })
     }
 
     fn close(&mut self, file: FileId) {
@@ -1329,5 +1403,21 @@ impl Io for SimIo {
         let st = self.rt.enter()?;
         let mut st = self.rt.reschedule(st);
         st.rings[self.ring].pop_front()
+    }
+}
+
+/// Returns `done` with each path it lists taken from the root at `base`.
+fn from_root(base: &str, done: Done) -> Done {
+    match done {
+        Done::Listed(paths) if !base.is_empty() => Done::Listed(
+            paths
+                .into_iter()
+                .map(|p| {
+                    p.strip_prefix(base)
+                        .map_or(p.clone(), |r| r.trim_start_matches('/').to_owned())
+                })
+                .collect(),
+        ),
+        other => other,
     }
 }

@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use adtb_file::{Disk, Files, Record, Refused};
-use adtb_lang::kernel::{Build, FileFormat, Kind, Prim, Terms, Tm, Var};
+use adtb_lang::evolve::Source;
+use adtb_lang::kernel::{Build, FileFormat, Kind, Prim, StatedVersion, Terms, Tm, Var};
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
@@ -13,6 +14,7 @@ use crate::exec::{self, Val};
 
 use super::eval::Eff;
 use super::{Error, Rejection};
+use crate::catalog;
 
 /// What one transaction holds outside the database file: the rows of its temp relations and
 /// the files its scans read.
@@ -32,11 +34,13 @@ pub(super) enum Input {
     /// The rows the engine holds for volatile relation `rel` of the constructors `ctors`, or of
     /// all.
     Volatile { rel: RelId, ctors: Option<CtorSet> },
-    /// The rows of the files `path` names, read in `format` at `row`.
+    /// The rows of the files `path` names, read in `format` at `row`, their constructor names
+    /// at version `pins`, or at the schema's when `None`.
     File {
         format: FileFormat,
         path: Tm,
         row: Ty,
+        pins: Option<u64>,
     },
 }
 
@@ -64,7 +68,7 @@ pub(super) fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input
                 rel: *r,
                 ctors: s.clone(),
             }),
-            Kind::Prim(Prim::ReadFile { format, .. }, args) => {
+            Kind::Prim(Prim::ReadFile { format, pins }, args) => {
                 let Ty::Set(row) = terms.ty(t) else {
                     panic!("a file scan is a set, by the typing of `ReadFile`")
                 };
@@ -72,6 +76,7 @@ pub(super) fn inputs(schema: &Schema, terms: &Terms, root: Tm) -> Vec<(Tm, Input
                     format: *format,
                     path: args[0],
                     row: row.as_ref().clone(),
+                    pins: pins.as_ref().map(StatedVersion::number),
                 })
             }
             _ => None,
@@ -101,6 +106,27 @@ pub(super) fn rewrite(schema: &Schema, terms: &mut Terms, root: Tm) -> (Tm, BTre
         Some(Build::new(schema, terms).var(v))
     });
     (root, out)
+}
+
+/// Returns `schema` with its constructors named as version `v` of `source`, the log `schema`
+/// is a version of, names them, for the scan of `path`.
+///
+/// Errors: `Rejected` naming `path` when the log holds no version `v` whose schema builds.
+pub(super) fn named_at(
+    schema: &Committed,
+    source: &Source,
+    (v, path): (u64, &str),
+) -> Result<Committed, Error> {
+    let at = catalog::source_at(source, v)
+        .and_then(|s| s.schema().ok())
+        .ok_or_else(|| {
+            Error::Exec(exec::Error::Rejected {
+                source: path.to_owned(),
+                line: 0,
+                detail: format!("the scan pins version {v}, which the log does not hold"),
+            })
+        })?;
+    Ok(schema.named_at(&at))
 }
 
 /// Returns the key of `row`, a row of temp relation `rel`: its one key field's value, or the

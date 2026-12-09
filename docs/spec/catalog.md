@@ -2202,7 +2202,9 @@ and checks:
    ([evolution.md §2.1](evolution.md#21-position-and-hash)) as the log
    chains it; each row whose hash differs, and each version of the log
    with no row, is a `Structure` finding. A log archive whose last pass
-   failed (§10.3) is a `Structure` finding too.
+   failed (§10.3) is a `Structure` finding too, and so is the background
+   truncation of the commit log once it has failed 8 times running, until
+   it next succeeds.
 
 A free page holds nothing, and neither check reads its contents as
 damage. A write the page lost before it was freed is still a lost

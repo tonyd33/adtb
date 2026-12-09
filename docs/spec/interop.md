@@ -629,7 +629,10 @@ a query in one read-only transaction and writes its result to a file
 in one of the formats of §2. Through a server it needs the
 `write_files` privilege and may write only inside the directories of
 the open setting `export_roots`, which is empty by default; a path
-outside them is refused with `Rejected { reason: Denied {..} }`. A
+outside them is refused with `Rejected { reason: Denied {..} }`. A path
+is inside a root when, `..` taken as written, it lies below the root
+and no entry below the root on its way is a symbolic link, at the time
+of the write as at the time of the check. A
 path that exists is refused, and a failed export leaves no file. A
 caller of the in-process API writes any path the process can.
 
@@ -744,8 +747,8 @@ relations of `bundles/` (`catalog::bundles`, `registered`, `feeds`,
 in `generators`, and its restore draws each later key of those
 relations past every key the restored file holds. Through a server a
 dump also needs `write_files` and writes only inside the directories
-of `export_roots`; a path outside them is refused with `Rejected {
-reason: Denied {..} }`.
+of `export_roots`, as §5.1 states inside; a path outside them is refused
+with `Rejected { reason: Denied {..} }`.
 
 A dump reads the database at one snapshot, that of the transaction it
 runs in: a read-only transaction dumps at its snapshot, and in a

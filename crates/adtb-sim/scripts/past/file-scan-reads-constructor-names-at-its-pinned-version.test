@@ -1,0 +1,46 @@
+# A file scan pinning a version reads the constructor names of its tag columns, name cells and
+# text cells at that version and gives the values of the version the database is at.
+seed 33
+option file_root ../fixtures/files
+
+migrate
+  module m
+  add module m
+  add type State = Open | Shut
+  add type Via = Email { addr: Text } | Phone { num: Text }
+  add type Contact = { name: Text, state: State, via: Via }
+  add relation contacts : Contact key name
+
+query rowsort
+  from r in read_csv("contacts-at-1.csv", Contact) pins 1 select r
+----
+Contact { name: "ann", state: Open, via: Email { addr: "a@b.example" } }
+Contact { name: "bo", state: Shut, via: Phone { num: "555" } }
+
+migrate
+  module m
+  rename constructor State.Open to Active
+  rename constructor Via.Email to Mail
+
+migrate
+  module m
+  add constructor State.Open
+
+query rowsort
+  from r in read_csv("contacts-at-1.csv", Contact) pins 1 select r
+----
+Contact { name: "ann", state: Active, via: Mail { addr: "a@b.example" } }
+Contact { name: "bo", state: Shut, via: Phone { num: "555" } }
+
+query rowsort
+  from r in read_csv("contacts-text-at-1.csv", Contact) pins 1 select r
+----
+Contact { name: "cy", state: Active, via: Mail { addr: "c@d.example" } }
+
+# Unpinned, the names are the current version's.
+error BadInput { source: "contacts-text-at-1.csv", line: 1, detail: "column `via`: at byte 0: `Email` is not a constructor of this type" }
+  from r in read_csv("contacts-text-at-1.csv", Contact) select r.state
+
+# At version 2 `Open` names no constructor of `State`, and a constructor added later is not read.
+error BadInput { source: "contacts-at-1.csv", line: 1, detail: "column `state`: `Open` is not a constructor" }
+  from r in read_csv("contacts-at-1.csv", Contact) pins 2 select r

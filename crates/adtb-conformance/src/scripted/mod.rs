@@ -16,6 +16,8 @@
 //!   level; `default` restores the engine's.
 //! - `option export_roots PATH...`: the directories a session confined to them may write in, for
 //!   each later open; none, with no PATH.
+//! - `option file_root PATH`: the directory each later open resolves a relative file path
+//!   against, PATH resolved against the script's directory.
 //! - `option archive PATH`: the log archive of each later open and restore, none with no PATH.
 //! - `option segment_size N`: the bytes of each log segment of a file a later open creates.
 //! - `option page_size N`: the page size each later open's create options state; `default`
@@ -318,6 +320,8 @@ enum Head {
     Use(String),
     QueryMemory(Option<u64>),
     ExportRoots(Vec<String>),
+    /// The file root, resolved against the script's directory once the script is read.
+    FileRoot(String),
     Archive(Option<String>),
     Files(fault::FileEdit),
     Knob(Knob, Option<usize>),

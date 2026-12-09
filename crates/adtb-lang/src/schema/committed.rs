@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
-use super::{Schema, TEMP_MODULE, Temp};
+use super::{Schema, TEMP_MODULE, Temp, TypeDefKind};
+use crate::refs::CtorRef;
 use crate::types::{ModuleId, RelId, RelRef};
 
 /// A schema no migration is being applied to, whose objects outside the temp module have catalog
@@ -24,6 +25,30 @@ impl Committed {
     pub(crate) fn with_temps(&self, temps: &[Temp]) -> (Committed, Vec<RelId>) {
         let (schema, rels) = self.0.with_temps(temps);
         (Committed(schema), rels)
+    }
+
+    /// Returns this schema with each constructor of a declared sum named as `at`, a schema of an
+    /// earlier version of its log, names the constructor of the same catalog id, and named `""`
+    /// when `at` lacks one.
+    #[must_use]
+    pub fn named_at(&self, at: &Schema) -> Committed {
+        let mut schema = self.0.clone();
+        let ids = schema.ids.clone();
+        for td in &mut schema.defs_mut().types {
+            let refs: Vec<CtorRef> = td.ctor_refs().collect();
+            let TypeDefKind::Sum { ctors, .. } = &mut td.kind else {
+                continue;
+            };
+            for (r, ctor) in refs.into_iter().zip(ctors.iter_mut()) {
+                let Some(id) = ids.ctor_id(r) else {
+                    continue;
+                };
+                ctor.name = (at.ids().ctor_of(id))
+                    .map(|r| at.ty(r.def()).ctors()[r.index() as usize].name.clone())
+                    .unwrap_or_default();
+            }
+        }
+        Committed(schema)
     }
 
     /// Returns the declared relation `rel` names.

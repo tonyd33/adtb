@@ -6,6 +6,7 @@ mod bundles;
 mod commands;
 mod embedding;
 mod entry_paths;
+mod export_swap;
 mod files;
 mod host_fns;
 mod limits_search;

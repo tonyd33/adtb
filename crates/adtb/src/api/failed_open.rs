@@ -7,7 +7,7 @@ use crate::runtime::{IoError, Runtime};
 use crate::storage::policy::{self, Phase};
 use crate::storage::{self, MapPoint, MarkFailure, Opening, Pager, Quarantine, Unpublished};
 
-use super::{Engine, OpenError, corrupt};
+use super::{Engine, OpenError, corrupt, unsettled};
 
 /// Publish `new` once `opened` holds its engine, or discard it.
 pub(super) fn finish_create<R: Runtime>(
@@ -35,6 +35,7 @@ pub(super) fn failed_create(e: storage::OpenError) -> OpenError {
     match e {
         storage::OpenError::Locked => OpenError::Locked { pid: None },
         storage::OpenError::Io(e) => OpenError::Io(host_error(e)),
+        storage::OpenError::Settle(e) => unsettled(*e),
         storage::OpenError::SegmentSize(n) => OpenError::Io(std::io::Error::new(
             ErrorKind::InvalidInput,
             format!("segment size {n} is not a positive multiple of the log block"),
@@ -51,6 +52,7 @@ pub(super) fn host_error(e: IoError) -> std::io::Error {
         IoError::NotADirectory => ErrorKind::NotADirectory,
         IoError::Full => ErrorKind::StorageFull,
         IoError::Failed => ErrorKind::Other,
+        IoError::Outside => ErrorKind::PermissionDenied,
     })
 }
 

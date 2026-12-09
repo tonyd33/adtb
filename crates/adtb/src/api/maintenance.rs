@@ -2,7 +2,7 @@
 //! unclean shutdown owes and the background scrub, and one that vacuums each relation as it falls
 //! due.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -25,7 +25,7 @@ use crate::write::{self, Due, Found, Target};
 use super::Engine;
 use super::settings::Settings;
 use super::verify::{Cursor, Job, Verifier};
-use super::{OpenError, corrupt, micros};
+use super::{Error, OpenError, TxnId, corrupt, micros};
 
 /// The longest a pass runs between saves of its cursor.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
@@ -42,6 +42,10 @@ const MEND_POLL: Duration = Duration::from_millis(5);
 /// How long the vacuum worker waits after finding the vacuum lock held, and between its looks
 /// whether the call it gave the lock up to has taken it.
 const VACUUM_YIELD: Duration = Duration::from_millis(100);
+
+/// The looks of the vacuum worker running whose truncation of the commit log fails before the
+/// failure is a finding.
+const TRUNCATION_FAILURES: u32 = 8;
 
 /// What the worker is told.
 struct Control {
@@ -280,13 +284,15 @@ impl<R: Runtime> Background<R> {
 
     /// Vacuum each relation and the catalog's rows heap as it falls due, within the budget,
     /// truncating the commit log as far as the vacuums let it before each look, a failed
-    /// truncation tried again at the next. A target whose vacuum fails is not vacuumed again by
-    /// this process.
+    /// truncation tried again at the next. A truncation failing at [`TRUNCATION_FAILURES`] looks
+    /// running is a `Structure` finding naming the failure until one succeeds. A target whose
+    /// vacuum fails is not vacuumed again by this process.
     fn vacuums(&self) {
         let db = &self.verifier.db;
         let mut io = self.rt.io();
         let mut skipped = BTreeSet::new();
         let mut last = None;
+        let mut failures = 0;
         let lag = self.control.lock(&self.rt).lag;
         let lag = lag.unwrap_or_else(|| db.txns().commit_log().ids_per_page());
         loop {
@@ -297,7 +303,7 @@ impl<R: Runtime> Background<R> {
             if stop {
                 return;
             }
-            db.truncate_log(lag).ok();
+            failures = self.truncate(lag, failures);
             let until = match db.due_vacuum(window, &skipped, last) {
                 Due::Now(target) if budget > 0.0 => match self.vacuum(target) {
                     Ok(Some(_)) => {
@@ -318,6 +324,32 @@ impl<R: Runtime> Background<R> {
                 _ => self.rt.now() + VACUUM_BACKSTOP,
             };
             self.vacuum_wait(&mut io, until);
+        }
+    }
+
+    /// Truncate the commit log as far as the vacuums let it, past `failures` looks running whose
+    /// truncation failed. Returns the failures running after this one.
+    fn truncate(&self, lag: u64, failures: u32) -> u32 {
+        let v = &self.verifier;
+        match v.db.truncate_log(lag) {
+            Ok(_) => {
+                if failures >= TRUNCATION_FAILURES {
+                    v.keep_truncation_findings(&self.schema, self.findings, None);
+                }
+                0
+            }
+            Err(e) => {
+                let failures = failures.saturating_add(1);
+                if failures == TRUNCATION_FAILURES {
+                    let names = |objects: &BTreeMap<_, _>| v.db.quarantined_names(objects);
+                    let relation = |heap| v.db.relation_of(heap);
+                    let e = Error::of_unmapped(&self.schema, TxnId(0), e, (names, relation));
+                    let at =
+                        format!("the commit log's truncation failed {failures} looks running: {e}");
+                    v.keep_truncation_findings(&self.schema, self.findings, Some(at));
+                }
+                failures
+            }
         }
     }
 

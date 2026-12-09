@@ -167,7 +167,7 @@ impl<R: Runtime> WritePath<R> {
                 limits: Default::default(),
                 structures: catalog.structures(),
             },
-            &catalog.declared_indexes(),
+            (&catalog.declared_indexes(), catalog.source().clone()),
         )
         .expect("a write path over the catalog");
         Some(WritePath {

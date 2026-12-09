@@ -211,6 +211,22 @@ pub enum Op {
     Timer {
         at: Instant,
     },
+    /// Hold the directory `path` open as a root that `Beneath` resolves paths from, completing as
+    /// `Opened` with length 0. `Close` releases it; no other op on a file takes it.
+    OpenRoot {
+        path: String,
+    },
+    /// Run the path op `op` with each of its paths, `""` naming the root itself, resolved from
+    /// `root` as held, whatever names change after it was opened. A path that is absolute, names
+    /// `.` or `..`, or passes a symbolic link, its last component included, fails with `Outside`.
+    /// `List` names each entry by its path from `root`.
+    ///
+    /// Preconditions: `op` is `Open`, `CreateNew`, `SyncDir`, `List`, `Remove`, `RemoveDir`,
+    /// `Rename` or `CreateDir`.
+    Beneath {
+        root: FileId,
+        op: Box<Op>,
+    },
 }
 
 /// The kind of an [`Op`], without its arguments.
@@ -231,6 +247,7 @@ pub enum OpKind {
     CreateDir,
     Close,
     Timer,
+    OpenRoot,
 }
 
 impl Op {
@@ -251,6 +268,8 @@ impl Op {
             Op::CreateDir { .. } => OpKind::CreateDir,
             Op::Close { .. } => OpKind::Close,
             Op::Timer { .. } => OpKind::Timer,
+            Op::OpenRoot { .. } => OpKind::OpenRoot,
+            Op::Beneath { op, .. } => op.kind(),
         }
     }
 }

@@ -355,7 +355,12 @@ impl Uring {
     pub(crate) fn push(&self, op: Op, waiter: Waiter) {
         if matches!(
             op,
-            Op::List { .. } | Op::CreateNew { .. } | Op::RemoveDir { .. } | Op::Rename { .. }
+            Op::List { .. }
+                | Op::CreateNew { .. }
+                | Op::RemoveDir { .. }
+                | Op::Rename { .. }
+                | Op::OpenRoot { .. }
+                | Op::Beneath { .. }
         ) {
             return self.pool.push(op, waiter);
         }
@@ -399,7 +404,12 @@ impl Uring {
                 let (buf, result) = self.files.complete(after, out);
                 return waiter.complete(buf, result);
             }
-            Op::List { .. } | Op::CreateNew { .. } | Op::RemoveDir { .. } | Op::Rename { .. } => {
+            Op::List { .. }
+            | Op::CreateNew { .. }
+            | Op::RemoveDir { .. }
+            | Op::Rename { .. }
+            | Op::OpenRoot { .. }
+            | Op::Beneath { .. } => {
                 unreachable!("an op the pool runs goes to it before admission")
             }
             Op::Timer { .. } => unreachable!("a timer is not a file operation"),

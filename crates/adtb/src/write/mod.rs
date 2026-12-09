@@ -58,6 +58,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use adtb_file::Disk;
+use adtb_lang::evolve::Source;
 use adtb_lang::ids::{CatIndexId, held_id};
 use adtb_lang::kernel::{Terms, Tm, ValidTerms, Var};
 use adtb_lang::norm::NormalProgram;
@@ -552,6 +553,7 @@ pub(crate) struct Database<R: Runtime> {
     /// Each `on delete retag` new value over the referrer's row, in `program`.
     retags: BTreeMap<RelId, (Var, Tm)>,
     catalog: Arc<Catalog>,
+    source: Source,
     pager: Pager<R>,
     session: Arc<Session<R>>,
     bindings: exec::Bindings,
@@ -629,14 +631,14 @@ pub(crate) struct Setup<R: Runtime> {
 
 impl<R: Runtime> Database<R> {
     /// Returns the database of `setup`, whose catalog's schema declares the indexes `declared`, by
-    /// index id.
+    /// index id, and is the last version of the log `source`.
     ///
     /// Preconditions: `setup.bindings` holds a heap for every constructor and every index the
     /// catalog names, and the catalog's key index of each relation is unique.
     pub(crate) fn new(
         rt: R,
         setup: Setup<R>,
-        declared: &BTreeMap<CatIndexId, IndexSpec>,
+        (declared, source): (&BTreeMap<CatIndexId, IndexSpec>, Source),
     ) -> Result<Database<R>, Error> {
         let mut program = setup.normal.terms().clone();
         let mut program_fresh = fresh::Occurrences::new();
@@ -692,6 +694,7 @@ impl<R: Runtime> Database<R> {
             program_fresh,
             retags,
             catalog: setup.catalog,
+            source,
             pager: setup.pager,
             session,
             bindings: setup.bindings,

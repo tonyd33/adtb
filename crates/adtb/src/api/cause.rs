@@ -300,6 +300,19 @@ pub(super) fn unarmed(why: storage::Unarmed) -> OpenError {
     OpenError::Io(std::io::Error::other(Io(Failure::Unarmed(why))))
 }
 
+/// Returns the failure of an open whose settling of an interrupted compaction failed with `e`.
+pub(super) fn unsettled(e: storage::BackupError) -> OpenError {
+    let file = |path, error| {
+        let kind = super::failed_open::host_error(error).kind();
+        OpenError::Io(std::io::Error::new(kind, Io(Failure::File { path, error })))
+    };
+    match e {
+        storage::BackupError::Io { what, error } => file(what, error),
+        storage::BackupError::Exists(path) => file(path, IoError::Exists),
+        other => corrupt(storage::OpenError::Settle(Box::new(other))),
+    }
+}
+
 /// Returns the refusal of a file that `cause` makes: [`OpenError::PastLimits`] for a stored body
 /// past this build's limits, and [`OpenError::Io`] for a page the device refused to read and for
 /// a spill file that failed.
@@ -363,7 +376,8 @@ impl Corruption {
                 | O::OtherLayout(_)
                 | O::FormatTooNew(_)
                 | O::FormatTooOld(_)
-                | O::Log(_),
+                | O::Log(_)
+                | O::Settle(_),
             )
             | Corruption::Normal(_)
             | Corruption::Engine(_)

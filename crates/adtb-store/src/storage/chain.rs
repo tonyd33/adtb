@@ -140,7 +140,18 @@ impl<R: Runtime> Pager<R> {
         run: &mut BackupRun<'_>,
         holders: Holders,
     ) -> Result<Manifest, BackupError> {
-        let mut fs = Fs::new(self.rt().clone());
+        self.backup_incremental_in(None, run, holders)
+    }
+
+    /// Add a link as [`Pager::backup_incremental`] does, `run.target` resolved from the directory
+    /// `root` held open when given, no path leaving it and no symbolic link followed.
+    pub fn backup_incremental_in(
+        &self,
+        root: Option<&str>,
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+    ) -> Result<Manifest, BackupError> {
+        let mut fs = Fs::under(self.rt().clone(), root)?;
         let target = final_name(run.target).to_owned();
         let (links, text) = links(&mut fs, &target)?;
         let last = &links[links.len() - 1].manifest;

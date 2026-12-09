@@ -212,6 +212,8 @@ pub struct Shared {
     pub hosts: Arc<Hosts>,
     /// What counts the rows the call reads of each heap, `None` for a call nothing counts.
     reads: Option<Arc<dyn super::RowsRead>>,
+    /// What the call drew of the statement's fresh values, `None` for a call that draws none.
+    draws: Option<Arc<super::Draws>>,
 }
 
 impl Shared {
@@ -222,18 +224,22 @@ impl Shared {
             grant: None,
             hosts,
             reads: None,
+            draws: None,
         }
     }
 
-    /// Returns this running in `grant`, counting the rows it reads in `reads`.
+    /// Returns this running in `grant`, counting the rows it reads in `reads`, with the fresh
+    /// values of `draws`.
     pub(super) fn running(
         self,
         grant: Arc<Grant>,
         reads: Option<Arc<dyn super::RowsRead>>,
+        draws: Option<Arc<super::Draws>>,
     ) -> Shared {
         Shared {
             grant: Some(grant),
             reads,
+            draws,
             ..self
         }
     }
@@ -375,6 +381,13 @@ impl Code {
                         xs.clear();
                         xs.extend(args.iter().map(|o| self.get(*o, f, regs, r)));
                         regs.charge_join(op, &xs, sh)?;
+                        if op.prints()
+                            && let Some(d) = &sh.draws
+                            && d.record(xs[0])
+                        {
+                            out.push((r, Val::Text(Arc::from(""))));
+                            continue;
+                        }
                         match prim::apply(op, &xs)? {
                             Ok(v) => out.push((r, v)),
                             Err(fault) => catch.fault(r, fault)?,
@@ -398,9 +411,13 @@ impl Code {
                     dst,
                 } => {
                     let out = self.map(f, regs, sel, catch, |get| {
-                        Ok(Ok(Val::Placeholder {
+                        let p = Val::Placeholder {
                             occurrence: *occurrence,
                             scope: scope.iter().map(|o| get(*o).clone()).collect(),
+                        };
+                        Ok(Ok(match sh.draws.as_ref().and_then(|d| d.drawn(&p)) {
+                            Some(v) => v.clone(),
+                            None => p,
                         }))
                     })?;
                     Code::put(regs, len, *dst, out);

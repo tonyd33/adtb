@@ -602,6 +602,13 @@ fn length(n: usize) -> Val {
     Val::Int(i64::try_from(n).expect("a length in memory fits an i64"))
 }
 
+impl Op {
+    /// Returns whether the operation prints its first argument whole.
+    pub(super) fn prints(&self) -> bool {
+        matches!(self, Op::Print(_) | Op::ToText(_))
+    }
+}
+
 /// Returns `op` of `xs`, or the fault it raises. Fails with `Unsupported` for values it cannot
 /// compute yet.
 #[expect(

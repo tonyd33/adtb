@@ -465,6 +465,7 @@ impl Script {
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::FileRoot(_)
             | Head::Archive(_)
             | Head::Knob(..)
             | Head::Log
@@ -690,6 +691,7 @@ impl Script {
             Head::ExportRoots(paths) => {
                 self.options.export_roots = paths.iter().map(PathBuf::from).collect();
             }
+            Head::FileRoot(path) => self.options.file_root = Some(PathBuf::from(path)),
             Head::Archive(path) => self.options.log_archive = path.as_ref().map(PathBuf::from),
             Head::Log => self.log.extend(read::migrations(&step.body)),
             Head::Bundle { .. } | Head::Loose(_) => self.bundles.push(step.clone()),
@@ -719,6 +721,7 @@ impl Script {
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::FileRoot(_)
             | Head::Archive(_)
             | Head::Knob(..)
             | Head::Log
@@ -967,7 +970,14 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
 
 /// Run `steps`, the script at `path`, its tokens standing for what `clock` says. Returns each
 /// directive that differs.
-fn run_steps(root: &Path, path: &Path, steps: Vec<Step>, clock: clock::Clock) -> Vec<Found> {
+fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock) -> Vec<Found> {
+    let dir = root.join(path);
+    let dir = dir.parent().unwrap_or(root);
+    for step in &mut steps {
+        if let Head::FileRoot(at) = &mut step.head {
+            *at = dir.join(&*at).to_string_lossy().into_owned();
+        }
+    }
     let (seed, start) = match steps.first().map(|s| &s.head) {
         Some(Head::Seed(n)) => (*n, 1),
         _ => (0, 0),

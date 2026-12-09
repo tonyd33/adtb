@@ -54,7 +54,7 @@ mod verify;
 
 use admitted::{Authority, CALL_BYTES, Queued};
 use adtb_sys::panics::Inside;
-use cause::{Broken, corrupt};
+use cause::{Broken, corrupt, unsettled};
 use entered::{Enters, Handle};
 use failed_open::{
     failed_create, finish_create, mark_failed_open_damage, mark_open_damage, open_damage,
@@ -898,7 +898,11 @@ impl<R: Runtime> Engine<R> {
                 storage::refuse_foreign_log(rt, &storage).map_err(failed_create)?;
                 return Err(corrupt(storage::OpenError::NoHeader));
             }
-            Err(e @ (storage::OpenError::Io(_) | storage::OpenError::SegmentSize(_))) => {
+            Err(
+                e @ (storage::OpenError::Io(_)
+                | storage::OpenError::SegmentSize(_)
+                | storage::OpenError::Settle(_)),
+            ) => {
                 return Err(failed_create(e));
             }
             Err(e) => return Err(corrupt(e)),
@@ -961,9 +965,13 @@ impl<R: Runtime> Engine<R> {
         let (findings, volatile) =
             verify::held_rows(&catalog, &pager, &txns, &schema, options, true)?;
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
-        let db = write::Database::new(rt.clone(), setup, &catalog.declared_indexes())
-            .map_err(corrupt)?
-            .with_volatile(volatile);
+        let db = write::Database::new(
+            rt.clone(),
+            setup,
+            (&catalog.declared_indexes(), catalog.source().clone()),
+        )
+        .map_err(corrupt)?
+        .with_volatile(volatile);
         Ok(Opened {
             rt,
             parts: Parts {
@@ -1222,8 +1230,12 @@ impl<R: Runtime> Engine<R> {
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
         let db = migrated
             .then(|| {
-                write::Database::new(rt.clone(), setup, &catalog.declared_indexes())
-                    .map_err(corrupt)
+                write::Database::new(
+                    rt.clone(),
+                    setup,
+                    (&catalog.declared_indexes(), catalog.source().clone()),
+                )
+                .map_err(corrupt)
             })?
             .with_files(
                 options

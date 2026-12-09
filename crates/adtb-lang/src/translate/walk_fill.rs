@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::evolve::Failed;
-use crate::kernel::{Terms, Tm};
-use crate::schema::DefaultValue;
+use crate::kernel::{Build, Terms, Tm, Var};
+use crate::schema::{DefaultValue, Schema};
 use crate::types::*;
 
 use super::super::{Fill, Given, Map, R, Untranslatable, map, refused};
@@ -41,14 +41,15 @@ impl Walk<'_, '_> {
             unreachable!("a declared type maps to a declared type");
         };
         let k = self.built(*def, ctor)?;
-        let mut given = BTreeMap::new();
+        let mut given = Fields::default();
         for (n, f) in fields {
             if let Some(image) = self.map.field(*def, Some(ctor), n) {
-                given.insert(image, self.tm(out, *f, site)?);
+                let value = self.tm(out, *f, site)?;
+                given.give(image, value);
             }
         }
         for (n, fty) in Map::fields(self.map.to, *to, to_args, k) {
-            if given.contains_key(&n) {
+            if given.gives(&n) {
                 continue;
             }
             let value = match site {
@@ -59,7 +60,7 @@ impl Walk<'_, '_> {
                         name: &n,
                         ty: &fty,
                     };
-                    self.missing(out, s, &lacked, &given)?
+                    self.missing(out, s, &lacked, &mut given)?
                 }
                 None => {
                     let id = map::field_id(self.map.to, *to, k, &n);
@@ -72,10 +73,17 @@ impl Walk<'_, '_> {
                     ));
                 }
             };
-            given.insert(n, value);
+            given.give(n, value);
         }
-        let fields = given.into_iter().collect();
-        Ok(self.b(out).ctor(k, fields, ty))
+        Ok(self.value(out, given, k, ty))
+    }
+
+    /// Returns the value of constructor `k` with the fields `given`, at type `ty`, inside the
+    /// bindings of its fields.
+    pub(super) fn value(&self, out: &mut Terms, given: Fields, k: u32, ty: Ty) -> Tm {
+        let mut b = self.b(out);
+        let value = b.ctor(k, given.fields.into_iter().collect(), ty.clone());
+        (given.bound.into_iter().rev()).fold(value, |body, (x, e)| b.let_(x, e, body, ty.clone()))
     }
 
     /// Returns the later position of constructor `ctor` of `def`, a constructor a term builds.
@@ -99,7 +107,7 @@ impl Walk<'_, '_> {
         out: &mut Terms,
         site: Site,
         lacked: &Lacked<'_>,
-        given: &BTreeMap<String, Tm>,
+        given: &mut Fields,
     ) -> R<Tm> {
         let fallback = self.fallback(out, site.rel, lacked, given)?;
         let Some(old) = site.old else {
@@ -139,7 +147,7 @@ impl Walk<'_, '_> {
         out: &mut Terms,
         rel: RelId,
         lacked: &Lacked<'_>,
-        given: &BTreeMap<String, Tm>,
+        given: &mut Fields,
     ) -> R<Tm> {
         let (def, k, name) = (lacked.def, lacked.k, lacked.name);
         let r = self.map.to.relation(rel);
@@ -190,11 +198,12 @@ impl Walk<'_, '_> {
         let [row] = fun.query.params() else {
             return Err(refused(Some(op.clone()), "a fill is a function of one row"));
         };
+        given.bind(out, self.map.to);
         w.rows.insert(
             *row,
             Rc::new(Given {
                 ctor: k,
-                fields: given.clone(),
+                fields: given.fields.clone(),
             }),
         );
         let x = w.tm(out, fun.query.body(), None).map_err(blamed)?;
@@ -205,5 +214,38 @@ impl Walk<'_, '_> {
                 .map_err(blamed)?,
         );
         Ok(x)
+    }
+}
+
+/// The fields a write gives a constructor value, and the bindings of those a fill reads.
+#[derive(Default)]
+pub(super) struct Fields {
+    fields: BTreeMap<String, Tm>,
+    bound: Vec<(Var, Tm)>,
+    names: BTreeSet<String>,
+}
+
+impl Fields {
+    pub(super) fn give(&mut self, name: String, value: Tm) {
+        self.fields.insert(name, value);
+    }
+
+    pub(super) fn gives(&self, name: &str) -> bool {
+        self.fields.contains_key(name)
+    }
+
+    /// Bind each field not yet bound to a variable and give the field that variable.
+    ///
+    /// Postconditions: a fill reading a field reads the value the row holds, a fresh value
+    /// drawn once.
+    fn bind(&mut self, out: &mut Terms, schema: &Schema) {
+        for (n, value) in &mut self.fields {
+            if !self.names.insert(n.clone()) {
+                continue;
+            }
+            let x = out.var(n, out.ty(*value).clone());
+            self.bound.push((x, *value));
+            *value = Build::new(schema, out).var(x);
+        }
     }
 }

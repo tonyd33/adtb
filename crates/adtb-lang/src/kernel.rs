@@ -919,6 +919,19 @@ impl Kind {
         self.write().map(Write::rel)
     }
 
+    /// Returns the source of a fold over a set's elements and the body it folds each element
+    /// with, the body `None` for `exists` and `is_empty`: a built-in aggregate, `exists` or
+    /// `is_empty`. Returns `None` for any other term, a user aggregate among them.
+    pub fn fold(&self) -> Option<(Tm, Option<Tm>)> {
+        match self {
+            Kind::Agg {
+                op, source, body, ..
+            } if !matches!(op, Agg::User(_)) => Some((*source, Some(*body))),
+            Kind::Exists(s) | Kind::IsEmpty(s) => Some((*s, None)),
+            _ => None,
+        }
+    }
+
     /// Returns the kind with the version it states read at `site`, `None` when it states none.
     pub fn sited(&self, site: Site) -> Option<Kind> {
         Some(match self {

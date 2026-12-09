@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{Done, FileId, IoError, Op, Runtime};
 
 use super::alloc::Bitmapped;
 use super::block::{
@@ -18,6 +18,7 @@ use super::digest::{hex, sealed, unhex, unsealed};
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
 use super::evidence::Judged;
+use super::fs::failed;
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
@@ -157,259 +158,51 @@ impl std::fmt::Debug for BackupRun<'_> {
 /// File operations that report a failure to their caller and name the file.
 pub(super) struct Fs<R: Runtime> {
     pub(super) drv: Driver<R>,
+    /// The directory held open each path resolves from, the database directory when `None`.
+    root: Option<FileId>,
 }
 
-pub(super) type Io<T> = Result<T, BackupError>;
-
-pub(super) fn io_error(what: impl Into<String>) -> impl FnOnce(IoError) -> BackupError {
-    let what = what.into();
-    move |error| BackupError::Io { what, error }
-}
-
-fn failed(what: &str) -> impl FnOnce(Failed) -> BackupError {
-    let refused = io_error(what);
-    move |f| refused(f.cause())
+impl<R: Runtime> Drop for Fs<R> {
+    fn drop(&mut self) {
+        if let Some(root) = self.root.take() {
+            self.drv.attempt(Op::Close { file: root }).ok();
+        }
+    }
 }
 
 impl<R: Runtime> Fs<R> {
     pub(super) fn new(rt: R) -> Fs<R> {
         Fs {
             drv: Driver::alone(rt),
+            root: None,
         }
     }
 
-    pub(super) fn open(&mut self, path: &str, create: bool) -> Io<(FileId, u64)> {
-        self.drv.open(path, create).map_err(failed(path))
-    }
-
-    pub(super) fn create(&mut self, path: &str) -> Io<FileId> {
-        let (file, _) = self.drv.create_new(path).map_err(failed(path))?;
-        Ok(file)
-    }
-
-    /// Returns a private name beside `name`.
-    pub(super) fn aside_name(&self, name: &str) -> String {
-        format!("{name}{PARTIAL}{:016x}", self.drv.rt.next_u64())
-    }
-
-    /// Create a new private directory beside `name` and return its path.
-    pub(super) fn aside_dir(&mut self, name: &str) -> Io<String> {
-        loop {
-            let dir = self.aside_name(name);
-            let op = Op::CreateDir { dir: dir.clone() };
-            match self.drv.attempt(op).map_err(Failed::cause) {
-                Ok(Done::Created) => return Ok(dir),
-                Ok(_) | Err(IoError::Exists) => {}
-                Err(e) => return Err(io_error(dir)(e)),
+    /// Returns file operations whose paths resolve from the directory `root`, made when absent
+    /// and held open from now on, with no path leaving it and no symbolic link followed; from the
+    /// database directory when `None`.
+    pub(super) fn under(rt: R, root: Option<&str>) -> Io<Fs<R>> {
+        let mut fs = Fs::new(rt);
+        if let Some(path) = root {
+            fs.make_dirs(path, || io_error(path)(IoError::NotADirectory))?;
+            let op = Op::OpenRoot {
+                path: path.to_owned(),
+            };
+            match fs.drv.attempt(op).map_err(failed(path))? {
+                Done::Opened { file, .. } => fs.root = Some(file),
+                other => unreachable!("a root opened as {other:?}"),
             }
         }
+        Ok(fs)
     }
 
-    /// Create a new private file beside `name` and return its path and id.
-    pub(super) fn aside_file(&mut self, name: &str) -> Io<(String, FileId)> {
-        loop {
-            let path = self.aside_name(name);
-            match self.drv.create_new(&path).map_err(Failed::cause) {
-                Ok((file, _)) => return Ok((path, file)),
-                Err(IoError::Exists) => {}
-                Err(e) => return Err(io_error(path)(e)),
-            }
-        }
-    }
-
-    /// Rename `from` to `to`. A taken name answers `taken`.
-    pub(super) fn rename(
-        &mut self,
-        from: &str,
-        to: &str,
-        taken: impl FnOnce() -> BackupError,
-    ) -> Io<()> {
-        let op = Op::Rename {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            replace: false,
-        };
-        match self.drv.attempt(op).map_err(Failed::cause) {
-            Ok(_) => Ok(()),
-            Err(IoError::Exists | IoError::NotADirectory) => Err(taken()),
-            Err(e) => Err(io_error(to)(e)),
-        }
-    }
-
-    /// Force `aside`'s name, rename it to `to`, and force that.
-    pub(super) fn publish(
-        &mut self,
-        aside: &str,
-        to: &str,
-        taken: impl FnOnce() -> BackupError,
-    ) -> Io<()> {
-        self.sync_dir(parent(to))?;
-        self.rename(aside, to, taken)?;
-        self.sync_dir(parent(to))
-    }
-
-    /// Remove the private file or directory `path` and all under it, going on past a failed
-    /// removal, and force its name's removal. Returns the first failure.
-    pub(super) fn discard(&mut self, path: &str) -> Io<()> {
-        let removed = self.remove_tree(path);
-        removed.and(self.sync_dir(parent(path)))
-    }
-
-    fn remove_tree(&mut self, path: &str) -> Io<()> {
-        let entries = match self.list(path) {
-            Ok(entries) => entries,
-            Err(BackupError::Io {
-                error: IoError::NotADirectory,
-                ..
-            }) => return self.remove(path),
-            Err(e) => return Err(e),
-        };
-        let mut out = Ok(());
-        for entry in entries {
-            out = out.and(self.remove_tree(&entry));
-        }
-        out.and(self.remove_dir(path))
-    }
-
-    /// Run `body` and close `file`, whatever `body` answers.
-    pub(super) fn closing<T>(
-        &mut self,
-        path: &str,
-        file: FileId,
-        body: impl FnOnce(&mut Self) -> Io<T>,
-    ) -> Io<T> {
-        let out = body(self);
-        let closed = self.close(path, file);
-        let out = out?;
-        closed?;
-        Ok(out)
-    }
-
-    fn run(&mut self, what: &str, op: Op) -> Io<Done> {
-        self.drv.attempt(op).map_err(failed(what))
-    }
-
-    pub(super) fn write(&mut self, what: &str, file: FileId, offset: u64, bytes: &[u8]) -> Io<()> {
-        let buf = AlignedBuf::from_slice(bytes);
-        self.run(what, Op::Write { file, offset, buf }).map(|_| ())
-    }
-
-    pub(super) fn sync(&mut self, what: &str, file: FileId) -> Io<()> {
-        self.run(what, Op::Sync { file }).map(|_| ())
-    }
-
-    pub(super) fn sync_dir(&mut self, dir: &str) -> Io<()> {
-        let dir = dir.to_owned();
-        self.run(&dir.clone(), Op::SyncDir { dir }).map(|_| ())
-    }
-
-    pub(super) fn list(&mut self, dir: &str) -> Io<Vec<String>> {
-        let op = Op::List {
-            dir: dir.to_owned(),
-        };
-        match self.drv.attempt(op).map_err(Failed::cause) {
-            Ok(Done::Listed(paths)) => Ok(paths),
-            Ok(other) => unreachable!("list completed as {other:?}"),
-            Err(IoError::NotFound) => Ok(Vec::new()),
-            Err(error) => Err(BackupError::Io {
-                what: dir.to_owned(),
-                error,
-            }),
-        }
-    }
-
-    /// Create `dir` and every absent directory above it, and force the name of each one made. An
-    /// entry of another kind on the way answers `taken`.
-    /// Make `dir` and each directory above it that is absent. Returns the ones it made, outermost
-    /// first.
-    pub(super) fn make_dirs(
-        &mut self,
-        dir: &str,
-        taken: impl Fn() -> BackupError,
-    ) -> Io<Vec<String>> {
-        let mut made = Vec::new();
-        let mut at = String::new();
-        for (i, name) in dir.split('/').enumerate() {
-            if i > 0 {
-                at.push('/');
-            }
-            at.push_str(name);
-            if name.is_empty() || name == "." || name == ".." {
-                continue;
-            }
-            let created = self.drv.attempt(Op::CreateDir { dir: at.clone() });
-            match created.map_err(Failed::cause) {
-                Ok(Done::Created) => {
-                    made.push(at.clone());
-                    self.sync_dir(parent(&at))?;
-                }
-                Ok(_) => {}
-                Err(IoError::Exists | IoError::NotADirectory) => return Err(taken()),
-                Err(e) => return Err(io_error(at)(e)),
-            }
-        }
-        Ok(made)
-    }
-
-    pub(super) fn remove(&mut self, path: &str) -> Io<()> {
-        let op = Op::Remove {
-            path: path.to_owned(),
-        };
-        match self.drv.attempt(op).map_err(Failed::cause) {
-            Ok(_) | Err(IoError::NotFound) => Ok(()),
-            Err(error) => Err(BackupError::Io {
-                what: path.to_owned(),
-                error,
-            }),
-        }
-    }
-
-    pub(super) fn remove_dir(&mut self, path: &str) -> Io<()> {
-        let op = Op::RemoveDir {
-            path: path.to_owned(),
-        };
-        match self.drv.attempt(op).map_err(Failed::cause) {
-            Ok(_) | Err(IoError::NotFound) => Ok(()),
-            Err(error) => Err(BackupError::Io {
-                what: path.to_owned(),
-                error,
-            }),
-        }
-    }
-
-    pub(super) fn close(&mut self, what: &str, file: FileId) -> Io<()> {
-        self.run(what, Op::Close { file }).map(|_| ())
-    }
-
-    pub(super) fn read(&mut self, what: &str, file: FileId, at: u64, len: usize) -> Io<AlignedBuf> {
-        self.drv.read(file, at, len).map_err(failed(what))
-    }
-
-    /// Write `text` to the open file `file`, zero to a multiple of [`REGION`], force it and close
-    /// it, and force its name.
-    pub(super) fn write_text(&mut self, path: &str, file: FileId, text: &str) -> Io<()> {
-        let mut bytes = text.as_bytes().to_vec();
-        bytes.resize(bytes.len().next_multiple_of(REGION), 0);
-        self.closing(path, file, |fs| {
-            fs.write(path, file, 0, &bytes)?;
-            fs.sync(path, file)
-        })?;
-        self.sync_dir(parent(path))
-    }
-
-    /// Returns the text of `path` up to its first zero byte, `None` when the file is absent.
-    pub(super) fn read_text(&mut self, path: &str) -> Io<Option<String>> {
-        let (file, len) = match self.drv.open(path, false).map_err(Failed::cause) {
-            Ok(opened) => opened,
-            Err(IoError::NotFound | IoError::NotADirectory) => return Ok(None),
-            Err(e) => return Err(io_error(path)(e)),
-        };
-        let whole = usize::try_from(len).unwrap_or(0).next_multiple_of(REGION);
-        let bytes = self.closing(path, file, |fs| fs.read(path, file, 0, whole))?;
-        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        Ok(Some(String::from_utf8_lossy(&bytes[..end]).into_owned()))
+    /// Returns the root each path resolves from, none for the database directory.
+    pub(super) fn root(&self) -> Option<FileId> {
+        self.root
     }
 }
+
+pub(super) use super::fs::{Io, io_error};
 
 /// Returns `dir/name`, or `name` where `dir` is empty.
 pub(super) fn inside(dir: &str, name: &str) -> String {
@@ -739,7 +532,18 @@ impl<R: Runtime> Pager<R> {
         run: &mut BackupRun<'_>,
         holders: Holders,
     ) -> Result<Manifest, BackupError> {
-        let mut fs = Fs::new(self.rt().clone());
+        self.backup_in(None, run, holders)
+    }
+
+    /// Copy the database as [`Pager::backup`] does, `run.target` resolved from the directory
+    /// `root` held open when given, no path leaving it and no symbolic link followed.
+    pub fn backup_in(
+        &self,
+        root: Option<&str>,
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+    ) -> Result<Manifest, BackupError> {
+        let mut fs = Fs::under(self.rt().clone(), root)?;
         let target = final_name(run.target).to_owned();
         let taken = || BackupError::Occupied(target.clone());
         occupied(&mut fs, &target, taken)?;
@@ -1121,7 +925,7 @@ pub(super) fn check_parts<R: Runtime>(fs: &mut Fs<R>, source: &str, manifest: &M
             part: part.name.clone(),
         };
         let path = inside(source, &part.name);
-        let (file, len) = match fs.drv.open(&path, false).map_err(Failed::cause) {
+        let (file, len) = match fs.open_file(&path, false).map_err(Failed::cause) {
             Ok(opened) => opened,
             Err(IoError::NotFound | IoError::NotADirectory) => return Err(damaged()),
             Err(e) => return Err(io_error(&path)(e)),

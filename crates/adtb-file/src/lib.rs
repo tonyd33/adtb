@@ -4,8 +4,11 @@ mod csv;
 mod json;
 
 use std::collections::BTreeMap;
+use std::ffi::{CString, OsStr, OsString};
 use std::fs;
 use std::io::Write as _;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -71,6 +74,17 @@ impl Disk {
             .any(|r| at.starts_with(resolved(&self.root.join(r))))
     }
 
+    /// Returns the export root `path`, resolved against `root` with `..` taken as written, lies
+    /// strictly beneath, as configured, and the components of `path` below it, joined by `/`.
+    pub fn export_root(&self, path: &str) -> Option<(&Path, String)> {
+        let at = lexical(&self.root.join(path));
+        self.exports.iter().find_map(|r| {
+            let below = at.strip_prefix(lexical(&self.root.join(r))).ok()?;
+            let below = below.to_str()?.to_owned();
+            (!below.is_empty()).then_some((r.as_path(), below))
+        })
+    }
+
     /// Returns whether a name beside `path`, resolved against `root`, lies in the export roots.
     pub fn exports_beside(&self, path: &str) -> bool {
         let at = resolved(&self.root.join(path));
@@ -83,14 +97,22 @@ impl Disk {
 
     /// Write `bytes` to a new file at `path`, resolved against `root`, which appears whole or not
     /// at all, leaving nothing else behind. Refuse a path that exists, even as a dangling symlink,
-    /// with `Unreadable`. When `confined`, refuse a path resolving outside the export roots with
-    /// `Outside`.
+    /// with `Unreadable`. When `confined`, refuse with `Outside` a path that, `..` taken as
+    /// written, lies in no export root, or that passes a symbolic link below the root it lies
+    /// in; the file is created from that root held open, each directory below it opened from the
+    /// one above, so no name changed meanwhile moves the write outside the root.
     pub fn write(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Refused> {
-        if confined && !self.exports_to(path) {
-            return Err(Refused::Outside(path.to_string()));
+        let unwritable = |e: std::io::Error| Refused::Unreadable(format!("{path}: {e}"));
+        if confined {
+            let outside = || Refused::Outside(path.to_string());
+            let (root, below) = self.export_root(path).ok_or_else(outside)?;
+            let parts: Vec<&OsStr> = below.split('/').map(OsStr::new).collect();
+            return write_beneath(&self.root.join(root), &parts, bytes).map_err(|e| match e {
+                Unwritten::Linked => outside(),
+                Unwritten::Io(e) => unwritable(e),
+            });
         }
         let at = resolved(&self.root.join(path));
-        let unwritable = |e: std::io::Error| Refused::Unreadable(format!("{path}: {e}"));
         let (partial, mut file) = unique_beside(&at).map_err(unwritable)?;
         let placed = file
             .write_all(bytes)
@@ -162,6 +184,25 @@ fn unique_beside(at: &Path) -> std::io::Result<(PathBuf, fs::File)> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Returns `path` made absolute with `.` and `..` taken as written, no symlink resolved.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::env::current_dir().unwrap_or_default()
+    };
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => out.push(part),
+        }
+    }
+    out
 }
 
 /// Returns `path` with `.`, `..` and every symlink of its existing prefix resolved, and whatever
@@ -427,13 +468,18 @@ struct Sum {
 impl Sum {
     /// Returns the index of the constructor `name`, which the type must allow.
     fn ctor(&self, name: &str) -> Result<u32, String> {
-        let i = self
-            .ctors
-            .iter()
-            .position(|(n, _)| n == name)
+        let i = named(self.ctors.iter().map(|(n, _)| n), name)
             .ok_or_else(|| format!("`{name}` is not a constructor of the type"))?;
-        allowed(i as u32, name, self.allowed.as_ref())
+        allowed(i, name, self.allowed.as_ref())
     }
+}
+
+/// Returns the position of the constructor of `names` named `name`, never one named `""`.
+fn named<'n>(names: impl IntoIterator<Item = &'n String>, name: &str) -> Option<u32> {
+    (0u32..)
+        .zip(names)
+        .find(|(_, n)| !n.is_empty() && *n == name)
+        .map(|(i, _)| i)
 }
 
 fn allowed(i: u32, name: &str, set: Option<&CtorSet>) -> Result<u32, String> {
@@ -579,3 +625,131 @@ fn parse<V: Textual>(schema: &Committed, text: &str, ty: &Ty) -> Result<V, Strin
     adtb_lang::textual::parse(text, &adtb_lang::textual::Form::of(schema, ty))
         .map_err(|e| e.to_string())
 }
+
+/// Why a write beneath a directory did not happen.
+#[derive(Debug)]
+enum Unwritten {
+    /// A component below the directory is a symbolic link.
+    Linked,
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for Unwritten {
+    fn from(e: std::io::Error) -> Unwritten {
+        Unwritten::Io(e)
+    }
+}
+
+/// Write `bytes` to a new file at `parts` beneath the directory `root`, which appears whole or
+/// not at all, leaving nothing else behind. Each directory of `parts` is opened from the one
+/// above it, held open, so a name changed after it was opened changes nothing written.
+///
+/// Errors:
+/// - `Linked` when a directory of `parts` is a symbolic link.
+/// - `Io` when `root` or a directory of `parts` does not open, or the last part exists, as a
+///   symbolic link included.
+///
+/// Preconditions: `parts` holds at least one part, none of them `.` or `..`.
+fn write_beneath(root: &Path, parts: &[&OsStr], bytes: &[u8]) -> Result<(), Unwritten> {
+    let (name, dirs) = parts.split_last().expect("a path names a file");
+    let mut dir = open(None, root.as_os_str(), libc::O_DIRECTORY)?;
+    for part in dirs {
+        dir = open(Some(&dir), part, libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .map_err(|e| linked(&dir, part, e))?;
+    }
+    let partial = partial_name(name);
+    let file = open(
+        Some(&dir),
+        &partial,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW,
+    )?;
+    let mut file = fs::File::from(file);
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let placed = written.and_then(|()| link(&dir, &partial, name));
+    let removed = unlink(&dir, &partial);
+    placed?;
+    removed?;
+    Ok(())
+}
+
+/// Returns a name for the partial file of `name`, unique across processes and calls.
+fn partial_name(name: &OsStr) -> OsString {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut out = OsString::from(".");
+    out.push(name);
+    out.push(format!(".{}.{n}.partial", std::process::id()));
+    out
+}
+
+/// Returns `Linked` when the entry `name` of `dir` is a symbolic link, else `e`.
+fn linked(dir: &OwnedFd, name: &OsStr, e: std::io::Error) -> Unwritten {
+    let Ok(c) = CString::new(name.as_bytes()) else {
+        return Unwritten::Io(e);
+    };
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `dir` is an open descriptor, `c` a NUL-terminated name and `st` room for a stat.
+    let got = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            st.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if got != 0 {
+        return Unwritten::Io(e);
+    }
+    // SAFETY: a successful fstatat filled `st`.
+    let mode = unsafe { st.assume_init() }.st_mode;
+    if mode & libc::S_IFMT == libc::S_IFLNK {
+        Unwritten::Linked
+    } else {
+        Unwritten::Io(e)
+    }
+}
+
+fn c_name(name: &OsStr) -> std::io::Result<CString> {
+    CString::new(name.as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+}
+
+/// Returns `name` opened with `flags`, from `dir`, or from the working directory when `None`.
+fn open(dir: Option<&OwnedFd>, name: &OsStr, flags: libc::c_int) -> std::io::Result<OwnedFd> {
+    let c = c_name(name)?;
+    let at = dir.map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
+    // SAFETY: `at` is an open descriptor or `AT_FDCWD`, and `c` a NUL-terminated name.
+    let fd = unsafe { libc::openat(at, c.as_ptr(), flags | libc::O_CLOEXEC, 0o644) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a successful openat returns a new descriptor no one else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Link the file `from` of `dir` under the new name `to` of `dir`.
+fn link(dir: &OwnedFd, from: &OsStr, to: &OsStr) -> std::io::Result<()> {
+    let (from, to) = (c_name(from)?, c_name(to)?);
+    let fd = dir.as_raw_fd();
+    // SAFETY: `fd` is an open descriptor and both names are NUL-terminated.
+    let got = unsafe { libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0) };
+    if got != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Remove the file `name` of `dir`.
+fn unlink(dir: &OwnedFd, name: &OsStr) -> std::io::Result<()> {
+    let c = c_name(name)?;
+    // SAFETY: `dir` is an open descriptor and `c` a NUL-terminated name.
+    let got = unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) };
+    if got != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "beneath_tests.rs"]
+mod beneath_tests;

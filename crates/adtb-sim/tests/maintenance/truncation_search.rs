@@ -1,6 +1,7 @@
 //! Generated interleavings of writers, aborts, read-only transactions held across steps, reads
 //! of the past, `verify` and the background vacuum, which truncates the commit log: every read
-//! answers as a model that never truncates does.
+//! answers as a model that never truncates does, and history heaps, which no sweep reaches, do
+//! not hold the truncation back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -142,6 +143,22 @@ struct Reached {
     deferrals: u64,
     /// The aborted ids the commit log was truncated past.
     swept: usize,
+    /// The aborted ids, of those after a history heap first held a version, the commit log was
+    /// truncated past.
+    swept_beside_history: usize,
+}
+
+/// Returns whether a history heap of `cells` holds a version.
+fn history_holds(db: &Database<SimRuntime>) -> bool {
+    let t = db.testing();
+    ["A", "B"]
+        .into_iter()
+        .filter_map(|c| t.history("app::cells", c))
+        .any(|h| {
+            !t.versions(h, None)
+                .expect("the history heap's versions")
+                .is_empty()
+        })
 }
 
 fn case(seed: u64) -> Reached {
@@ -157,6 +174,7 @@ fn case(seed: u64) -> Reached {
         let mut held: Vec<(AdHocTransaction<'_, SimRuntime>, BTreeSet<i64>)> = Vec::new();
         let mut commits: Vec<(Position, BTreeSet<i64>)> = Vec::new();
         let mut aborted = Vec::new();
+        let mut history_from = None;
         let mut reached = Reached::default();
         let only = TxnOptions {
             read_only: true,
@@ -215,6 +233,9 @@ fn case(seed: u64) -> Reached {
                 read(&api::query(&db, READ)),
                 "seed {seed} step {step}: a read of the latest commit"
             );
+            if history_from.is_none() && history_holds(&db) {
+                history_from = Some(aborted.len());
+            }
         }
         drop(held);
         for _ in 0..4 {
@@ -228,6 +249,9 @@ fn case(seed: u64) -> Reached {
         );
         let bound = db.testing().commit_log().bound();
         reached.swept = aborted.iter().filter(|&&x| x < bound).count();
+        reached.swept_beside_history = history_from.map_or(0, |from| {
+            aborted[from..].iter().filter(|&&x| x < bound).count()
+        });
         reached.deferrals = db.testing().truncation_deferrals();
         reached
     })
@@ -242,6 +266,7 @@ fn reads_answer_as_without_truncation_across_writers_aborts_snapshots_and_vacuum
         total.past_reads += r.past_reads;
         total.deferrals += r.deferrals;
         total.swept += r.swept;
+        total.swept_beside_history += r.swept_beside_history;
     }
     let floors = [
         (
@@ -256,6 +281,10 @@ fn reads_answer_as_without_truncation_across_writers_aborts_snapshots_and_vacuum
         (
             "an aborted id truncated after its heaps were swept",
             total.swept as u64,
+        ),
+        (
+            "an aborted id truncated while a history heap holds versions no sweep reaches",
+            total.swept_beside_history as u64,
         ),
     ];
     for (what, n) in floors {

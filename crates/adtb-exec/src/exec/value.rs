@@ -259,6 +259,20 @@ impl Val {
         }
     }
 
+    /// Add to `out` each placeholder the value holds, a placeholder's scope not searched.
+    pub fn placeholders(&self, out: &mut BTreeSet<Val>) {
+        match self {
+            Val::Placeholder { .. } => {
+                out.insert(self.clone());
+            }
+            Val::Ctor(_, fs) | Val::Record(fs) | Val::List(fs) => {
+                fs.iter().for_each(|v| v.placeholders(out));
+            }
+            Val::Set(s) => s.iter().for_each(|v| v.placeholders(out)),
+            _ => {}
+        }
+    }
+
     /// Returns an estimate of the bytes the value occupies, its shared parts counted whole.
     pub fn size(&self) -> usize {
         const WORD: usize = size_of::<Val>();

@@ -32,7 +32,7 @@ const SETTLED: usize = 64;
 
 /// The most catch-up passes a job runs while calls run. Past them, with more than [`SETTLED`]
 /// rows left, it stops.
-const PASSES: usize = 8;
+const PASSES: u32 = 8;
 
 /// How long one look for a moment with no call running lasts.
 const QUIET: Duration = Duration::from_secs(1);
@@ -311,13 +311,12 @@ impl<R: Runtime> Engine<R> {
         mapping: &write::Mapping<'_, R>,
         q: &Database<R>,
         job: &Job<'_, R>,
-        passes: &mut usize,
+        passes: &mut u32,
     ) -> Result<(), Error> {
         let mut before = usize::MAX;
         while *passes < PASSES {
             *passes += 1;
-            #[expect(clippy::cast_precision_loss, reason = "a pass count is small")]
-            let done = 0.5 + 0.4 * (*passes as f64) / (PASSES as f64);
+            let done = 0.5 + 0.4 * f64::from(*passes) / f64::from(PASSES);
             job.phase(&format!("catching up, pass {passes}"), done);
             self.catch_up(mapping, q, false)?;
             let left = self.db.pending();
@@ -404,7 +403,7 @@ impl<R: Runtime> Engine<R> {
         work: &Work,
         q: Database<R>,
         job: &Job<'_, R>,
-        passes: usize,
+        passes: u32,
     ) -> Result<Option<String>, Ended> {
         let _paused = self.pause_reporter();
         let mut open = match self.quiet_for_switch(mapping, &q, job, passes) {
@@ -507,7 +506,7 @@ impl<R: Runtime> Engine<R> {
         mapping: &write::Mapping<'_, R>,
         q: &Database<R>,
         job: &Job<'_, R>,
-        mut passes: usize,
+        mut passes: u32,
     ) -> Result<std::sync::RwLockWriteGuard<'_, bool>, Error> {
         let mut tries = 0;
         loop {

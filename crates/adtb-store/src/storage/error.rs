@@ -75,7 +75,7 @@ impl Damage {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenError {
     NotFound,
     /// `create` found a nonempty file.
@@ -104,6 +104,8 @@ pub enum OpenError {
     Log(LogFinding),
     /// A page opening needs, an allocation bitmap page or the quarantine marks', is damaged.
     Page(PageError),
+    /// Settling the compaction the file header names failed.
+    Settle(Box<super::BackupError>),
 }
 
 impl From<PageError> for OpenError {
@@ -225,6 +227,7 @@ impl fmt::Display for OpenError {
             }
             OpenError::Log(finding) => write!(f, "{finding}"),
             OpenError::Page(e) => write!(f, "{e}"),
+            OpenError::Settle(e) => write!(f, "settling an interrupted compaction: {e:?}"),
         }
     }
 }
@@ -237,5 +240,6 @@ pub fn io_text(e: IoError) -> &'static str {
         IoError::NotADirectory => "a component of the path is not a directory",
         IoError::Full => "the device is full",
         IoError::Failed => "the device refused the operation",
+        IoError::Outside => "the path leaves its root or passes a symbolic link",
     }
 }

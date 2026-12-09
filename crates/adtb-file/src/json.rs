@@ -5,8 +5,8 @@ use adtb_lang::textual::Textual;
 use adtb_lang::types::{Base, Ty};
 
 use super::{
-    Found, Shape, Sum, allowed, ctor as of_ctor, key_value_ty, none, parse, record, shape, some,
-    text,
+    Found, Shape, Sum, allowed, ctor as of_ctor, key_value_ty, named, none, parse, record, shape,
+    some, text,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,11 +83,8 @@ fn read<V: Textual>(schema: &Committed, j: &Json, ty: &Ty) -> Result<V, String> 
         },
         Shape::Names(names, set) => match j {
             Json::String(s) => {
-                let i = names
-                    .iter()
-                    .position(|n| n == s)
-                    .ok_or_else(|| format!("`{s}` is not a constructor"))?;
-                Ok(of_ctor(allowed(i as u32, s, set.as_ref())?, Vec::new()))
+                let i = named(&names, s).ok_or_else(|| format!("`{s}` is not a constructor"))?;
+                Ok(of_ctor(allowed(i, s, set.as_ref())?, Vec::new()))
             }
             _ => Err(format!("{j:?} is not a constructor name")),
         },

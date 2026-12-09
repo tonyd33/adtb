@@ -227,11 +227,7 @@ pub fn settle<R: Runtime>(
         Compaction::Into { target, aside, id } => roll_back(&mut fs, options, target)
             .and_then(|()| remove_partial(&mut fs, target, aside, id)),
     };
-    settled.map_err(|e| match e {
-        BackupError::Io { error, .. } => OpenError::Io(error),
-        BackupError::Exists(_) => OpenError::Io(IoError::Exists),
-        _ => OpenError::Io(IoError::Failed),
-    })
+    settled.map_err(|e| OpenError::Settle(Box::new(e)))
 }
 
 /// Give the old file its log directory back from where an interrupted switch left it.
