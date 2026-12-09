@@ -1,0 +1,29 @@
+# Each statement's row of sys::query_ctor_stats for a constructor relation its plan reads counts
+# the rows its calls read of it, and as pruned each call that read none of it.
+use users
+
+query
+  from i in identities where key i == identities.key(1) select key i
+----
+identities.key(1)
+
+query
+  from i in identities where key i == identities.key(1) select key i
+----
+identities.key(1)
+
+query rowsort
+  from u in users select u.name
+----
+"ann"
+"bo"
+
+query rowsort
+  from s in sys::query_ctor_stats, r in catalog::relations, c in catalog::constructors
+  where s.relation == key r and s.ctor == key c and r.module == "app"
+  select { relation: r.name, ctor: c.name, rows: s.rows_read, pruned: s.pruned }
+----
+{ ctor: "Apple", pruned: 2, relation: "identities", rows: 0 }
+{ ctor: "EmailPass", pruned: 0, relation: "identities", rows: 2 }
+{ ctor: "Google", pruned: 2, relation: "identities", rows: 0 }
+{ ctor: "User", pruned: 0, relation: "users", rows: 2 }

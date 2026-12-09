@@ -105,6 +105,7 @@ impl<R: Runtime> Entered<'_, R> {
         let p = admitted.prepared();
         let query = p.tally().and_then(|t| t.key().0);
         self.db.tag_query(tx, query);
+        tx.count_in(p.tally().cloned());
         let schema = p.schema();
         let text = Text {
             schema,

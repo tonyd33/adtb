@@ -1,13 +1,13 @@
-# Set setting commits on its own, past a rollback of the transaction it runs in. A new file holds
+# Set setting does not run inside a transaction and changes no setting there. A new file holds
 # one row of every setting, each at its default.
 use users
 
 begin t
 
-in t run
+in t error Invalid { detail: "`set setting` does not run inside a transaction" }
   set setting RetryLimit = { retries: 3 }
 
-rollback t
+commit t
 
 query
   from s in catalog::settings select s
@@ -30,5 +30,5 @@ ScrubInterval { id: settings.key(208), every: Some { value: 7d } }
 LeaseGrace { id: settings.key(346), grace: 1h }
 BlockingNoticePeriod { id: settings.key(347), period: 1d }
 ReplicaVacuumWait { id: settings.key(348), wait: 30s }
-RetryLimit { id: settings.key(451), retries: 3 }
+RetryLimit { id: settings.key(451), retries: 5 }
 RetentionWindow { id: settings.key(470), length: 0s }

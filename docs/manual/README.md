@@ -87,7 +87,17 @@ specification describes:
 - Reading the past across a migration that rebuilt the relation read:
   the engine refuses it with `HistoryUnavailable`.
 - The rest of the in-process API: feeds, notices, encryption and key
-  sources, `finalize_upgrade`, log shipping and embedded replicas.
+  sources, log shipping and embedded replicas.
+- Audit archives and key rotation: the engine refuses `archive audit`,
+  `rotate key` and `destroy key` with "does not run in this engine
+  yet".
+- Bundle quotas: a bundle file whose header states a `budget` clause is
+  refused with "a bundle's budget clause does not run in this engine
+  yet".
+- Windowed query history, the collation list and request marks: a read
+  of `sys::query_windows`, `sys::collations` or `sys::request_marks` is
+  refused with "a read of `sys::query_windows` does not run in this
+  engine yet", naming the relation.
 - File settings the engine does not read yet: `set setting` of
   `StreamIdleLimit`, `RequestWindow`, `SafePointDelay`, `ReplicaWait`,
   `FeedRetention`, `StatsWindow`, `StatsRetention`,

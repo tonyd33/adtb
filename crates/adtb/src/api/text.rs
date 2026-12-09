@@ -21,7 +21,7 @@ use crate::write::{self, Items, Outcome};
 use super::TEXT_BYTES;
 use super::bundle::Header;
 use super::cause::Broken;
-use super::command;
+use super::command::{self, Within};
 use super::error::Error;
 use super::server::Holds;
 use super::stated::{self, Hashes, Placing};
@@ -290,7 +290,8 @@ impl Prepared {
         }
         if writes {
             for c in normal.commands() {
-                command::outside_transaction(&c.command).map_err(TextError::Other)?;
+                command::refused_within(&c.command, Within::WritingText)
+                    .map_err(TextError::Other)?;
             }
         }
         let (terms, items, commands, _) = normal.into_parts();
@@ -367,8 +368,8 @@ impl Prepared {
     }
 
     /// Returns what the calls of this call's key did, `None` before it is admitted.
-    pub(super) fn tally(&self) -> Option<&write::QueryTally> {
-        self.tally.as_deref()
+    pub(super) fn tally(&self) -> Option<&Arc<write::QueryTally>> {
+        self.tally.as_ref()
     }
 
     /// Returns the row of `catalog::registered` of the call and its fingerprint: a registered

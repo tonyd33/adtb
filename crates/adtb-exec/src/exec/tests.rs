@@ -374,11 +374,7 @@ fn a_constant_written_out_twice_is_one_literal() {
 
 fn eval_term(schema: &Schema, terms: &Terms, t: Tm) -> Result<Val, Error> {
     let code = Compiler::new(schema, terms).code(t)?;
-    let shared = Shared {
-        caller: None,
-        grant: None,
-        hosts: Arc::default(),
-    };
+    let shared = Shared::new(None, Arc::default());
     code.eval_one(&mut Frame::unit(terms.var_count()), &shared)
 }
 

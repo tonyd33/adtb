@@ -96,6 +96,7 @@ pub(super) struct Stmt<'a, R: Runtime> {
     root: Tm,
     clock: i64,
     caller: Option<Val>,
+    tally: Option<Arc<super::QueryTally>>,
     pub options: exec::Options,
     pub stop: super::Stop,
     /// The grant the statement's reads and executions take their memory from.
@@ -156,6 +157,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             root,
             clock: text.clock,
             caller: text.caller.cloned(),
+            tally: tx.tally(),
             options,
             stop,
             spill: exec::Spill::new(db.pager.drives(), grant.clone(), options.spill_bytes),
@@ -231,6 +233,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             root,
             clock: 0,
             caller: None,
+            tally: None,
             options: db.options,
             stop: super::Stop::default(),
             spill: exec::Spill::new(db.pager.drives(), grant.clone(), db.options.spill_bytes),
@@ -432,9 +435,15 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                 x
             }
         };
-        let call = self
+        let mut call = self
             .db
             .call(&self.store, self.options, &self.stop, &self.grant)?;
+        if let (Arena::Statement, Some(tally)) = (a, &self.tally) {
+            let heaps = program.reads().heaps.iter().copied();
+            let reads =
+                super::query_stats::HeapReads::new(self.db.rt.clone(), tally.clone(), heaps);
+            call = call.counting(Arc::new(reads));
+        }
         let bound = program.bind(|v| env.get(&v).cloned())?;
         let v = exec::execute(self.db.rt.clone(), bound, call)?;
         v.try_map(|v| self.fill(a, v))

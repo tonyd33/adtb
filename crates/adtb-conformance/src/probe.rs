@@ -392,7 +392,13 @@ fn run(
     if args.explain {
         let text = format!("explain {text}");
         let mut directives = script.directives().to_vec();
-        directives.push(directive(EXPLAIN, query(), &text));
+        directives.push(directive(
+            EXPLAIN,
+            Kind::Run {
+                rows: Some(Vec::new()),
+            },
+            &text,
+        ));
         explained = Script::new(directives);
     }
     let mut sides = Vec::new();

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use adtb_lang::ids::{engine_ctor as k, engine_field as f, engine_rel, held_id};
+use adtb_lang::ids::{CatRelId, engine_ctor as k, engine_field as f, engine_rel, held_id};
 use adtb_lang::types::RelId;
 
 use crate::catalog::Retained;
@@ -22,6 +22,27 @@ use crate::vacuum;
 use super::reindex::VacuumHold;
 use super::schema::Rel;
 use super::{Broken, Database, EngineRow, Error};
+
+const VACUUMS: CatRelId = engine_rel::VACUUMS.id();
+const CTOR_STATS: CatRelId = engine_rel::CTOR_STATS.id();
+const FIELD_STATS: CatRelId = engine_rel::FIELD_STATS.id();
+const FIELD_VALUES: CatRelId = engine_rel::FIELD_VALUES.id();
+const QUERY_STATS: CatRelId = engine_rel::QUERY_STATS.id();
+const QUERY_CTOR_STATS: CatRelId = engine_rel::QUERY_CTOR_STATS.id();
+const ARCHIVE: CatRelId = engine_rel::ARCHIVE.id();
+const CONFLICTS: CatRelId = engine_rel::CONFLICTS.id();
+const HORIZONS: CatRelId = engine_rel::HORIZONS.id();
+const SESSIONS: CatRelId = engine_rel::SESSIONS.id();
+const CALLS: CatRelId = engine_rel::CALLS.id();
+const WAIT_SAMPLES: CatRelId = engine_rel::WAIT_SAMPLES.id();
+const WAIT_TOTALS: CatRelId = engine_rel::WAIT_TOTALS.id();
+const JOBS: CatRelId = engine_rel::JOBS.id();
+const VERIFY_FINDINGS: CatRelId = engine_rel::VERIFY_FINDINGS.id();
+const FORMAT: CatRelId = engine_rel::FORMAT.id();
+const PROCESS_OPTIONS: CatRelId = engine_rel::PROCESS_OPTIONS.id();
+const PENDING_DROPS: CatRelId = engine_rel::PENDING_DROPS.id();
+const COMMIT_TIMES: CatRelId = engine_rel::COMMIT_TIMES.id();
+const SAFE_SNAPSHOTS: CatRelId = engine_rel::SAFE_SNAPSHOTS.id();
 
 /// The reads of the past of one statement, whose transaction reads commits up to `upto`.
 pub(super) struct Pasts<R: Runtime> {
@@ -169,43 +190,47 @@ impl<R: Runtime> PastReads<R> for Pasts<R> {
 }
 
 impl<R: Runtime> Database<R> {
+    /// Returns the rows of volatile relation `rel` now.
+    ///
+    /// Fail with `Unsupported` naming `rel` when nothing fills it: no filler of this engine, an
+    /// activity filler not watching, or rows the open did not hold.
     pub(super) fn volatile_rows(&self, rel: RelId) -> Result<BTreeSet<Val>, Error> {
         let id = held_id(self.schema.ids().relation_id(rel));
-        if id == engine_rel::VACUUMS.id() {
-            return self.vacuum_rows();
+        let unfilled = || {
+            let r = self.schema.relation(rel);
+            let module = &self.schema.module(r.module).name;
+            Error::Exec(exec::Error::Unsupported(format!(
+                "a read of `{module}::{}`",
+                r.name
+            )))
+        };
+        let held = |absent: Option<BTreeSet<Val>>| {
+            let rows = self.volatile.lock(&self.rt).get(&rel).cloned();
+            rows.or(absent).ok_or_else(unfilled)
+        };
+        match id {
+            VACUUMS => self.vacuum_rows(),
+            CTOR_STATS => self.ctor_stats(),
+            FIELD_STATS => self.field_stats(),
+            FIELD_VALUES => self.field_values(),
+            QUERY_STATS => self.query_stats(),
+            QUERY_CTOR_STATS => self.query_ctor_stats(),
+            ARCHIVE => self.archive_rows(),
+            CONFLICTS => self.conflict_rows(),
+            HORIZONS => self.horizon_rows(),
+            SESSIONS | CALLS | WAIT_SAMPLES | WAIT_TOTALS => {
+                self.activity_rows(id).unwrap_or_else(|| Err(unfilled()))
+            }
+            JOBS => held(Some(BTreeSet::new())),
+            VERIFY_FINDINGS | FORMAT | PROCESS_OPTIONS | PENDING_DROPS => held(None),
+            COMMIT_TIMES | SAFE_SNAPSHOTS => self.past_marks(rel, id),
+            _ => Err(unfilled()),
         }
-        if id == engine_rel::CTOR_STATS.id() {
-            return self.ctor_stats();
-        }
-        if id == engine_rel::FIELD_STATS.id() {
-            return self.field_stats();
-        }
-        if id == engine_rel::FIELD_VALUES.id() {
-            return self.field_values();
-        }
-        if id == engine_rel::QUERY_STATS.id() {
-            return self.query_stats();
-        }
-        if id == engine_rel::ARCHIVE.id() {
-            return self.archive_rows();
-        }
-        if id == engine_rel::CONFLICTS.id() {
-            return self.conflict_rows();
-        }
-        if id == engine_rel::HORIZONS.id() {
-            return self.horizon_rows();
-        }
-        if let Some(rows) = self.activity_rows(id) {
-            return rows;
-        }
-        if id != engine_rel::COMMIT_TIMES.id() && id != engine_rel::SAFE_SNAPSHOTS.id() {
-            return Ok(self
-                .volatile
-                .lock(&self.rt)
-                .get(&rel)
-                .cloned()
-                .unwrap_or_default());
-        }
+    }
+
+    /// Returns the rows of `sys::commit_times` or `sys::safe_snapshots`, `rel` of catalog id
+    /// `id`.
+    fn past_marks(&self, rel: RelId, id: CatRelId) -> Result<BTreeSet<Val>, Error> {
         let (Some(past), Some(cutoff)) = (self.session.txns.history(), self.session.txns.cutoff())
         else {
             return Ok(BTreeSet::new());
@@ -227,7 +252,7 @@ impl<R: Runtime> Database<R> {
                 Val::Int(ranged(at.lsn.0, "position.lsn")?),
             ]))
         };
-        if id == engine_rel::COMMIT_TIMES.id() {
+        if id == COMMIT_TIMES {
             let row = EngineRow::new(
                 &self.schema,
                 k::COMMIT_TIME,

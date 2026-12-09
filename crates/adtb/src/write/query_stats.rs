@@ -1,4 +1,5 @@
-//! The execution statistics of calls, the rows of `sys::query_stats`.
+//! The execution statistics of calls, the rows of `sys::query_stats` and
+//! `sys::query_ctor_stats`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -7,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_sys::lock::Lock;
 
-use crate::exec::{Val, saturated};
+use crate::exec::{RowsRead, Val, saturated};
+use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
 use super::{Database, EngineRow, Error};
@@ -26,6 +28,9 @@ pub(crate) struct QueryTally {
     micros: AtomicU64,
     serialization_failures: AtomicU64,
     retries: AtomicU64,
+    /// The rows the calls read of each heap, and the calls that read none of a heap their
+    /// programs list.
+    heaps: Lock<BTreeMap<HeapId, (u64, u64)>>,
 }
 
 impl QueryTally {
@@ -38,6 +43,7 @@ impl QueryTally {
             micros: AtomicU64::new(0),
             serialization_failures: AtomicU64::new(0),
             retries: AtomicU64::new(0),
+            heaps: Lock::new(BTreeMap::new()),
         }
     }
 
@@ -65,12 +71,72 @@ impl QueryTally {
     }
 }
 
+/// The rows one program run of a call reads of each heap its program lists, added to the call's
+/// tally once the run is dropped.
+pub(super) struct HeapReads<R: Runtime> {
+    rt: R,
+    tally: Arc<QueryTally>,
+    listed: Vec<(HeapId, AtomicU64)>,
+}
+
+impl<R: Runtime> HeapReads<R> {
+    /// Returns the reads of a run of a program listing `heaps`, added to `tally`.
+    pub(super) fn new(
+        rt: R,
+        tally: Arc<QueryTally>,
+        heaps: impl IntoIterator<Item = HeapId>,
+    ) -> HeapReads<R> {
+        let listed = heaps.into_iter().map(|h| (h, AtomicU64::new(0))).collect();
+        HeapReads { rt, tally, listed }
+    }
+}
+
+impl<R: Runtime> std::fmt::Debug for HeapReads<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeapReads")
+            .field("listed", &self.listed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> RowsRead for HeapReads<R> {
+    fn read(&self, heap: HeapId, rows: usize) {
+        if let Some((_, n)) = self.listed.iter().find(|(h, _)| *h == heap) {
+            n.fetch_add(rows as u64, Ordering::Relaxed);
+        }
+    }
+}
+
+impl<R: Runtime> Drop for HeapReads<R> {
+    fn drop(&mut self) {
+        let mut heaps = self.tally.heaps.lock(&self.rt);
+        for (h, n) in &self.listed {
+            let n = n.load(Ordering::Relaxed);
+            let (rows, pruned) = heaps.entry(*h).or_default();
+            *rows += n;
+            *pruned += u64::from(n == 0);
+        }
+    }
+}
+
 /// The tallies of the calls since the open, and the `Current` plan of each registered call.
 #[derive(Debug, Default)]
 pub(super) struct Queries {
     tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
     plans: Lock<BTreeMap<i64, i64>>,
 }
+
+/// The fields of a row of `sys::query_ctor_stats`, in the order [`Database::query_ctor_stats`]
+/// gives them.
+const QUERY_CTOR_STATS: [CatFieldId; 7] = [
+    f::QUERY_CTOR_STATS_QUERY,
+    f::QUERY_CTOR_STATS_FINGERPRINT,
+    f::QUERY_CTOR_STATS_PLAN,
+    f::QUERY_CTOR_STATS_RELATION,
+    f::QUERY_CTOR_STATS_CTOR,
+    f::QUERY_CTOR_STATS_ROWS_READ,
+    f::QUERY_CTOR_STATS_PRUNED,
+];
 
 /// The fields of a row of `sys::query_stats`, in the order [`Database::query_stats`] gives them.
 const QUERY_STATS: [CatFieldId; 10] = [
@@ -130,5 +196,33 @@ impl<R: Runtime> Database<R> {
                 ])
             })
             .collect())
+    }
+
+    /// Returns the rows of `sys::query_ctor_stats`: of each tally, each constructor relation
+    /// whose heap a run of its calls listed.
+    pub(super) fn query_ctor_stats(&self) -> Result<BTreeSet<Val>, Error> {
+        let layout = EngineRow::new(&self.schema, k::QUERY_CTOR_STATS, QUERY_CTOR_STATS)?;
+        let key = |id: Option<i64>| id.map_or_else(Val::none, |id| Val::some(Val::Int(id)));
+        let keys = self.heap_keys()?;
+        let tallies = self.stats.queries().tallies.lock(&self.rt).clone();
+        let mut out = BTreeSet::new();
+        for ((query, fingerprint, plan), t) in tallies {
+            let heaps = t.heaps.lock(&self.rt).clone();
+            for (heap, (rows, pruned)) in heaps {
+                let Some((rel, ctor)) = keys.get(&heap) else {
+                    continue;
+                };
+                out.insert(layout.row([
+                    key(query),
+                    Val::Bytes(fingerprint.as_slice().into()),
+                    key(plan),
+                    rel.clone(),
+                    ctor.clone(),
+                    Val::Int(saturated(rows)),
+                    Val::Int(saturated(pruned)),
+                ]));
+            }
+        }
+        Ok(out)
     }
 }

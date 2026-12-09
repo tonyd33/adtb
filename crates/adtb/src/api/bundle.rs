@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use adtb_lang::ast::{self, BundleHeader, BundleName, ExprKind, HeaderClause, Lit};
 use adtb_lang::check::Command;
-use adtb_lang::ids::{CatCtorId, engine_ctor as k};
+use adtb_lang::ids::{CatCtorId, engine_ctor as k, engine_field as f, engine_rel};
 use adtb_lang::parse::reads_as_bundle_name;
 use adtb_lang::schema::Schema;
 use adtb_lang::span::Diag;
@@ -26,6 +26,7 @@ use crate::runtime::Runtime;
 use crate::storage::Pager;
 use crate::write;
 
+use super::cause::Corruption;
 use super::error::{Error, RejectReason};
 use super::settings::Settings;
 use super::text::{DynRows, Prepared, rows};
@@ -272,6 +273,43 @@ pub(super) struct Stored {
 }
 
 impl Stored {
+    /// Returns `sys::pending_drops` of `schema` and its rows: each drop `catalog` holds pending,
+    /// once with each bundle holding it.
+    ///
+    /// Fail as corrupt when a bundle holding a drop has no row of `catalog::bundles`.
+    pub(super) fn pending_drops(
+        &self,
+        schema: &Schema,
+        catalog: &Catalog,
+    ) -> Result<(RelId, BTreeSet<Val>), OpenError> {
+        let layout = write::EngineRow::new(
+            schema,
+            k::PENDING_DROP,
+            [
+                f::PENDING_DROP_OBJECT,
+                f::PENDING_DROP_DROPPED,
+                f::PENDING_DROP_BLOCKING,
+            ],
+        )
+        .map_err(corrupt)?;
+        let mut rows = BTreeSet::new();
+        for d in catalog.pending_drops() {
+            for bundle in d.blocking {
+                let Some(row) = self.bundles.get(&bundle) else {
+                    let object = d.object;
+                    return Err(corrupt(Corruption::UnstoredHolder { object, bundle }));
+                };
+                rows.insert(layout.row([
+                    Val::text(&d.object),
+                    Val::Int(exec::saturated(d.dropped)),
+                    Val::Int(row.id),
+                ]));
+            }
+        }
+        let rel = crate::catalog::engine_relation(schema, engine_rel::PENDING_DROPS);
+        Ok((rel, rows))
+    }
+
     /// Returns the name of each bundle live at `now` under the file settings `s`.
     pub(super) fn live(&self, now: i64, s: &Settings) -> BTreeSet<String> {
         self.bundles

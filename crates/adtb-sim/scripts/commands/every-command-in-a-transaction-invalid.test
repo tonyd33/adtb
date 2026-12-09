@@ -1,0 +1,76 @@
+# No command runs inside an interactive transaction; one the engine does not run yet is refused
+# as such first.
+use users
+
+begin t
+
+in t error Invalid { detail: "`explain` does not run inside a transaction" }
+  explain from u in users select u.name
+
+in t error Invalid { detail: "`explain` does not run inside a transaction" }
+  explain analyze insert users { name: "cy" }
+
+in t error Invalid { detail: "`pin plan` does not run in this engine yet" }
+  pin plan catalog::plans.key(1)
+
+in t error Invalid { detail: "`unpin plan` does not run in this engine yet" }
+  unpin plan catalog::plans.key(1)
+
+in t error Invalid { detail: "`cancel call` does not run inside a transaction" }
+  cancel call sys::calls.key(812)
+
+in t error Invalid { detail: "`terminate session` does not run inside a transaction" }
+  terminate session sys::sessions.key(1)
+
+in t error Invalid { detail: "`vacuum` does not run inside a transaction" }
+  vacuum users
+
+in t error Invalid { detail: "`verify` does not run inside a transaction" }
+  verify
+
+in t error Invalid { detail: "`reindex` does not run inside a transaction" }
+  reindex identities
+
+in t error Invalid { detail: "`compact` does not run inside a transaction" }
+  compact into "c.adt"
+
+in t error Invalid { detail: "`finalize upgrade` does not run inside a transaction" }
+  finalize upgrade
+
+in t error Invalid { detail: "`set setting` does not run inside a transaction" }
+  set setting RetryLimit = { retries: 3 }
+
+in t error Invalid { detail: "`retire bundle` does not run inside a transaction" }
+  retire bundle web-1.0
+
+in t error Invalid { detail: "`supersede bundle` does not run inside a transaction" }
+  supersede bundle web-1.0 by web-2.0
+
+in t error Invalid { detail: "`export` does not run inside a transaction" }
+  export (from u in users select u.name) to "names.csv"
+
+in t error Invalid { detail: "`register bundle` does not run in this engine yet" }
+  register bundle "web.adb"
+
+in t error Invalid { detail: "`apply migrations` does not run in this engine yet" }
+  apply migrations "0013.adt"
+
+in t error Invalid { detail: "`print schema` does not run inside a transaction" }
+  print schema
+
+in t error Invalid { detail: "`archive audit` does not run in this engine yet" }
+  archive audit through 1 to "audit.arrow"
+
+in t error Invalid { detail: "`rotate key` does not run in this engine yet" }
+  rotate key dek
+
+in t error Invalid { detail: "`destroy key` does not run in this engine yet" }
+  destroy key dek 3
+
+in t error Invalid { detail: "`restore` does not run inside a transaction" }
+  restore from "d" to "r.adt"
+
+in t error Invalid { detail: "`backup` does not run inside a transaction" }
+  backup to "b0"
+
+rollback t

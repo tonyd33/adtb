@@ -1,10 +1,13 @@
 seed 14
 use history
 
+run
+  set setting RetentionWindow = { length: 0s }
+
 begin s
 
 in s run
-  set setting RetentionWindow = { length: 0s }
+  count(i for i in items)
 
 commit s position shrunk
 

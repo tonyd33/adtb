@@ -336,8 +336,7 @@ fn undo_meets_damage(seed: u64, last: &str) -> Undone {
     })
 }
 
-/// Returns what a call ended by damage on the users heap leaves, met by its take back or by a
-/// command's own reads.
+/// Returns what a call ended by damage on the users heap leaves, met by its take back.
 fn ended_by_damage() -> Undone {
     let quarantined = Err(Error::Fatal {
         reason: FatalReason::Quarantined {
@@ -355,14 +354,6 @@ fn ended_by_damage() -> Undone {
 #[test]
 fn a_statement_whose_take_back_meets_damage_ends_its_transaction() {
     assert_eq!(ended_by_damage(), undo_meets_damage(21, r#"fail "no""#));
-}
-
-#[test]
-fn a_refused_command_whose_take_back_meets_damage_ends_its_transaction() {
-    assert_eq!(
-        ended_by_damage(),
-        undo_meets_damage(22, "retire bundle nosuch-1.0")
-    );
 }
 
 #[test]

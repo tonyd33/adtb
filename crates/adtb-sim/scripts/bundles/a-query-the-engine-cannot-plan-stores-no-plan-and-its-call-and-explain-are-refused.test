@@ -19,5 +19,5 @@ query
 
 call web-1.0 1 error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
 
-error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
+adhoc error Invalid { detail: "a plan cannot run user-defined code yet: `tally` does not run in this engine yet" }
   explain web-1.0::q()

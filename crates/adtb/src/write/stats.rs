@@ -298,6 +298,14 @@ impl<R: Runtime> Database<R> {
             .collect()
     }
 
+    /// Returns the keys in `catalog::relations` and `catalog::constructors` of the constructor
+    /// relation of each heap.
+    pub(super) fn heap_keys(&self) -> Result<BTreeMap<HeapId, (Val, Val)>, Error> {
+        (self.constructor_relations().into_iter())
+            .map(|of| Ok((of.heap, self.keys(of)?)))
+            .collect()
+    }
+
     /// Returns the statistics of the rows of `of` the snapshot `hold` reads, taken at `at`.
     fn scan_stats(
         &self,

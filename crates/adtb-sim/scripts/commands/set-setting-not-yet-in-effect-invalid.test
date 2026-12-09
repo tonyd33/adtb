@@ -1,31 +1,31 @@
 # A setting no part of the engine reads yet is refused, naming it, and keeps its default.
 use users
 
-error Invalid { detail: "setting StreamIdleLimit does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting StreamIdleLimit does not take effect in this engine yet" }
   set setting StreamIdleLimit = { limit: 1s }
 
-error Invalid { detail: "setting RequestWindow does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting RequestWindow does not take effect in this engine yet" }
   set setting RequestWindow = { keep: 1s }
 
-error Invalid { detail: "setting SafePointDelay does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting SafePointDelay does not take effect in this engine yet" }
   set setting SafePointDelay = { delay: 1s }
 
-error Invalid { detail: "setting ReplicaWait does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting ReplicaWait does not take effect in this engine yet" }
   set setting ReplicaWait = { wait: 1s }
 
-error Invalid { detail: "setting FeedRetention does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting FeedRetention does not take effect in this engine yet" }
   set setting FeedRetention = { keep: 1s }
 
-error Invalid { detail: "setting StatsWindow does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting StatsWindow does not take effect in this engine yet" }
   set setting StatsWindow = { length: 1s }
 
-error Invalid { detail: "setting StatsRetention does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting StatsRetention does not take effect in this engine yet" }
   set setting StatsRetention = { keep: 1s }
 
-error Invalid { detail: "setting BlockingNoticePeriod does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting BlockingNoticePeriod does not take effect in this engine yet" }
   set setting BlockingNoticePeriod = { period: 1s }
 
-error Invalid { detail: "setting ReplicaVacuumWait does not take effect in this engine yet" }
+adhoc error Invalid { detail: "setting ReplicaVacuumWait does not take effect in this engine yet" }
   set setting ReplicaVacuumWait = { wait: 1s }
 
 query

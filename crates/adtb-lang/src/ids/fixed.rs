@@ -715,6 +715,7 @@ pub mod engine_rel {
             FIELD_STATS "field_stats",
             FIELD_VALUES "field_values",
             QUERY_STATS "query_stats",
+            QUERY_CTOR_STATS "query_ctor_stats",
             SESSIONS "sessions",
             CALLS "calls",
             WAIT_SAMPLES "wait_samples",
@@ -722,6 +723,7 @@ pub mod engine_rel {
             HORIZONS "horizons",
             CONFLICTS "conflicts",
             JOBS "jobs",
+            PENDING_DROPS "pending_drops",
             PROCESS_OPTIONS "process_options",
             VERIFY_FINDINGS "verify_findings",
             VACUUMS "vacuums",
@@ -872,6 +874,20 @@ pub mod engine_field {
             QUERY_STATS_SERIALIZATION_FAILURES "serialization_failures" 281,
             QUERY_STATS_RETRIES "retries" 282,
         }
+        "sys" "QueryCtorStats" {
+            QUERY_CTOR_STATS_QUERY "query" 283,
+            QUERY_CTOR_STATS_FINGERPRINT "fingerprint" 284,
+            QUERY_CTOR_STATS_PLAN "plan" 285,
+            QUERY_CTOR_STATS_RELATION "relation" 286,
+            QUERY_CTOR_STATS_CTOR "ctor" 287,
+            QUERY_CTOR_STATS_ROWS_READ "rows_read" 288,
+            QUERY_CTOR_STATS_PRUNED "pruned" 289,
+        }
+        "sys" "PendingDrop" {
+            PENDING_DROP_OBJECT "object" 360,
+            PENDING_DROP_DROPPED "dropped" 361,
+            PENDING_DROP_BLOCKING "blocking" 362,
+        }
         "sys" "FieldStats" {
             FIELD_STATS_RELATION "relation" 262,
             FIELD_STATS_CTOR "ctor" 263,
@@ -938,6 +954,8 @@ pub mod engine_ctor {
         "sys" "FieldStats" { FIELD_STATS "FieldStats" }
         "sys" "FieldValue" { FIELD_VALUE "FieldValue" }
         "sys" "QueryStats" { QUERY_STATS "QueryStats" }
+        "sys" "QueryCtorStats" { QUERY_CTOR_STATS "QueryCtorStats" }
+        "sys" "PendingDrop" { PENDING_DROP "PendingDrop" }
         "sys" "Session" { SESSION "Session" }
         "sys" "SessionState" {
             SESSION_IDLE "Idle",

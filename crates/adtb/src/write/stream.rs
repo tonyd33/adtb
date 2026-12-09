@@ -94,7 +94,12 @@ impl<R: Runtime> Database<R> {
             ..self.options
         };
         let stop = Stop::of(bounds, Some(started), None);
-        let call = self.call(&self.store(tx), options, &stop, &self.grant_of(tx, bounds)?)?;
+        let mut call = self.call(&self.store(tx), options, &stop, &self.grant_of(tx, bounds)?)?;
+        if let Some(tally) = tx.tally() {
+            let heaps = program.reads().heaps.iter().copied();
+            let reads = super::query_stats::HeapReads::new(self.rt.clone(), tally, heaps);
+            call = call.counting(Arc::new(reads));
+        }
         let bound = Arc::new(program).bind(|v| {
             text.params
                 .iter()

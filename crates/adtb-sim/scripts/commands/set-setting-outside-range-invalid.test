@@ -9,19 +9,19 @@ run
   set setting ScrubInterval = { every: Some { value: 0s } }
   set setting VacuumBudget = { io: 0.0, cpu: 1.0 }
 
-error Invalid { detail: "the `retries` of setting RetryLimit is -1, outside its range" }
+adhoc error Invalid { detail: "the `retries` of setting RetryLimit is -1, outside its range" }
   set setting RetryLimit = { retries: -1 }
 
-error Invalid { detail: "the `length` of setting RetentionWindow is -1s, outside its range" }
+adhoc error Invalid { detail: "the `length` of setting RetentionWindow is -1s, outside its range" }
   set setting RetentionWindow = { length: -1s }
 
-error Invalid { detail: "the `every` of setting ScrubInterval is Some { value: -1us }, outside its range" }
+adhoc error Invalid { detail: "the `every` of setting ScrubInterval is Some { value: -1us }, outside its range" }
   set setting ScrubInterval = { every: Some { value: -1us } }
 
-error Invalid { detail: "the `cpu` of setting VacuumBudget is 1.5, outside its range" }
+adhoc error Invalid { detail: "the `cpu` of setting VacuumBudget is 1.5, outside its range" }
   set setting VacuumBudget = { io: 0.5, cpu: 1.5 }
 
-error Invalid { detail: "the `io` of setting VacuumBudget is -0.1, outside its range" }
+adhoc error Invalid { detail: "the `io` of setting VacuumBudget is -0.1, outside its range" }
   set setting VacuumBudget = { io: -0.1, cpu: 0.5 }
 
 query

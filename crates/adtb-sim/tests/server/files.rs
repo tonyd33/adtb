@@ -284,28 +284,6 @@ fn a_file_a_failed_statement_read_stays_pinned_for_its_transaction() {
 }
 
 #[test]
-fn a_file_an_explain_analyze_read_stays_pinned_for_its_transaction() {
-    let root = dir("pinned-on-trial", &[("s.csv", "id,name\n1,ann\n")]);
-    with_db(&root, |db| {
-        let mut t = db
-            .begin(&TxnOptions::default())
-            .expect("a transaction begins");
-        let scan = r#"from r in read_csv("s.csv", Small) select r.name"#;
-        t.query_text(
-            &format!("explain analyze {scan}"),
-            &[],
-            &TxnCallOptions::default(),
-        )
-        .expect("explain analyze runs the scan");
-        std::fs::write(root.join("s.csv"), "id,name\n1,bo\n").expect("the file is rewritten");
-        let e = t
-            .query_text(scan, &[], &TxnCallOptions::default())
-            .expect_err("the file changed since explain analyze read it");
-        assert_file_changed(&e, "s.csv");
-    });
-}
-
-#[test]
 fn a_temp_relation_key_is_checked() {
     let root = dir("temp-key", &[]);
     with_db(&root, |db| {

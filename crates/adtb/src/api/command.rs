@@ -305,25 +305,56 @@ pub(super) fn holds_off_vacuum(c: &Command) -> bool {
     )
 }
 
-/// Refuse a command that belongs to no transaction, for running inside one.
+/// Where a command would run inside a transaction.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Within {
+    /// An interactive transaction.
+    Transaction,
+    /// Ad hoc text whose other statements write, which runs as one transaction.
+    WritingText,
+}
+
+/// Refuse a command that belongs to no transaction, for running inside an interactive one.
 pub(super) fn outside_transaction(c: &Command) -> Result<(), Error> {
-    match c {
-        Command::Vacuum(_)
+    refused_within(c, Within::Transaction)
+}
+
+/// Refuse a command that belongs to no transaction, for running `within` one. A dump reads the
+/// snapshot of the transaction it runs in.
+pub(super) fn refused_within(c: &Command, within: Within) -> Result<(), Error> {
+    let refused = match c {
+        Command::CancelCall(_)
+        | Command::TerminateSession(_)
+        | Command::Vacuum(_)
         | Command::Verify(_)
         | Command::Reindex { .. }
-        | Command::CancelCall(_)
-        | Command::TerminateSession(_)
-        | Command::PrintSchema
-        | Command::Export { .. }
-        | Command::Backup { .. }
-        | Command::Restore { .. }
         | Command::Compact(_)
-        | Command::FinalizeUpgrade => Err(Error::invalid(format!(
+        | Command::FinalizeUpgrade
+        | Command::Export { .. }
+        | Command::PrintSchema
+        | Command::Restore { .. }
+        | Command::Backup { .. } => true,
+        Command::Explain { .. }
+        | Command::PinPlan(_)
+        | Command::UnpinPlan(_)
+        | Command::RetireBundle(_)
+        | Command::SupersedeBundle(..)
+        | Command::SetSetting { .. }
+        | Command::RegisterBundle(_)
+        | Command::ApplyMigrations(_)
+        | Command::ArchiveAudit { .. }
+        | Command::RotateKek(_)
+        | Command::RotateDek
+        | Command::DestroyDek(_) => matches!(within, Within::Transaction),
+        Command::Dump { .. } => false,
+    };
+    if refused {
+        return Err(Error::invalid(format!(
             "`{}` does not run inside a transaction",
             word(c)
-        ))),
-        _ => Ok(()),
+        )));
     }
+    Ok(())
 }
 
 /// Returns the words a command starts with.

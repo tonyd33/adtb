@@ -7,7 +7,7 @@ run
 begin w
 
 in w run
-  set setting RetentionWindow = { length: 2h }
+  count(m for m in catalog::migrations)
 
 commit w position before
 

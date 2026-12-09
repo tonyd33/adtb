@@ -70,6 +70,7 @@ use adtb_lang::textual::PrintError;
 
 use crate::batch::{self, Batch, BatchBuilder, Datum};
 use crate::mvcc::Conflict;
+use crate::plan::HeapId;
 use crate::runtime::{Instant, IoError, Runtime};
 use crate::storage::{PageError, Position};
 
@@ -270,11 +271,7 @@ impl Scalar {
             code: code::Compiler::new(schema, terms).code(body)?,
             var,
             vars: terms.var_count(),
-            shared: code::Shared {
-                caller: None,
-                grant: None,
-                hosts: Arc::default(),
-            },
+            shared: code::Shared::new(None, Arc::default()),
         })
     }
 
@@ -349,6 +346,14 @@ pub struct Call<R: Runtime> {
     /// Set to stop the execution at its next morsel boundary.
     cancel: Arc<AtomicBool>,
     deadline: Option<Deadline>,
+    reads: Option<Arc<dyn RowsRead>>,
+}
+
+/// What counts the rows a call reads of each heap: each row a scan passes on and each row a key
+/// lookup fetches, a read of the past included.
+pub trait RowsRead: Send + Sync + std::fmt::Debug {
+    /// Count `rows` rows the call read of heap `heap`.
+    fn read(&self, heap: HeapId, rows: usize);
 }
 
 impl<R: Runtime> Call<R> {
@@ -369,12 +374,21 @@ impl<R: Runtime> Call<R> {
             options,
             cancel,
             deadline,
+            reads: None,
         }
     }
 
     /// Returns this call running the morsels of top-level queries on the workers of `pool`.
     pub fn on(self, pool: Option<Arc<Scheduler<R>>>) -> Call<R> {
         Call { pool, ..self }
+    }
+
+    /// Returns this call counting the rows it reads in `reads`.
+    pub fn counting(self, reads: Arc<dyn RowsRead>) -> Call<R> {
+        Call {
+            reads: Some(reads),
+            ..self
+        }
     }
 }
 
@@ -416,10 +430,7 @@ fn start<R: Runtime>(
     for (v, x) in params {
         env.bind_one(v.0, x);
     }
-    let shared = code::Shared {
-        grant: Some(call.grant.clone()),
-        ..program.shared.clone()
-    };
+    let shared = (program.shared.clone()).running(call.grant.clone(), call.reads.clone());
     let cx = Arc::new(run::Ctx {
         spill: Spill::new(
             store.pager().drives(),

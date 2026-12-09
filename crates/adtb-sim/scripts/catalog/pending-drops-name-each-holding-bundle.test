@@ -1,0 +1,53 @@
+# Each drop a live bundle holds back is a row of sys::pending_drops once with each bundle holding
+# it, naming the migration that dropped it, until the last holder is released.
+seed 102
+use states
+log
+  module auth
+  add constraint no_blank = from u in users where u.name == "" select u
+bundle web-2.0 pins 2 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+bundle api-2.0 pins 2 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+reopen
+
+query
+  from d in sys::pending_drops select d
+----
+
+bundle web-2.0 pins 2 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+bundle api-2.0 pins 2 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+migrate
+  module auth
+  drop constraint no_blank
+
+query rowsort
+  from d in sys::pending_drops, b in catalog::bundles, m in catalog::migrations
+  where d.blocking == key b and d.dropped == key m
+  select { object: d.object, version: m.version, bundle: b.name }
+----
+{ bundle: "api-2.0", object: "auth::no_blank", version: migrations.key(3) }
+{ bundle: "web-2.0", object: "auth::no_blank", version: migrations.key(3) }
+
+bundle api-2.0 pins 2 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+reopen
+
+query rowsort
+  from d in sys::pending_drops, b in catalog::bundles where d.blocking == key b
+  select { object: d.object, bundle: b.name }
+----
+{ bundle: "api-2.0", object: "auth::no_blank" }
+
+reopen
+
+query
+  from d in sys::pending_drops select d
+----

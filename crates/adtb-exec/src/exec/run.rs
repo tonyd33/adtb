@@ -128,6 +128,13 @@ impl<R: Runtime> Ctx<R> {
         &self.shared
     }
 
+    /// Count `rows` rows the call read of heap `heap`, when something counts them.
+    fn counted(&self, heap: HeapId, rows: usize) {
+        if let Some(r) = self.shared.reads() {
+            r.read(heap, rows);
+        }
+    }
+
     /// Returns the instant a run of an operator starts at, when the program is metered.
     pub(super) fn since(&self) -> Option<Instant> {
         self.program.meters().map(|_| self.rt.now())
@@ -421,6 +428,7 @@ impl<R: Runtime> Ctx<R> {
         let Some((at, row)) = self.store.fetch(route.heap, named)? else {
             return Ok(None);
         };
+        self.counted(route.heap, 1);
         let v = self.row(route.heap, &row)?;
         let fields = v.fields()?;
         let same = key
@@ -779,6 +787,7 @@ impl<R: Runtime> Ctx<R> {
             unreachable!("a morsel is of a scan")
         };
         self.meter(&p.source, self.since(), b.len());
+        self.counted(*heap, b.len());
         let rows = self.batch_rows(*heap, b)?;
         let _held = self.grant.take(rows.iter().map(Val::size).sum())?;
         let mut f = env.widen(rows.len());

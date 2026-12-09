@@ -386,11 +386,7 @@ pub fn compile(
         root,
         vars: plan.terms.var_count(),
         heaps: infos,
-        shared: Shared {
-            caller,
-            grant: None,
-            hosts: Arc::default(),
-        },
+        shared: Shared::new(caller, Arc::default()),
         reads: Arc::new(reads),
         params: plan
             .params()

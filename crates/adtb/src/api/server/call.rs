@@ -486,6 +486,7 @@ impl<R: Runtime> Call<R> {
         let streams = p.commands().is_empty()
             && p.items().len() == 1
             && matches!(p.terms().ty(p.items()[0]), Ty::Set(_) | Ty::NonEmpty(_));
+        tx.count_in(p.tally().cloned());
         let produced = if streams {
             e.db.produce(self.admitted.leave(), &tx, self.text(e, p), &self.bounds(e))
         } else {

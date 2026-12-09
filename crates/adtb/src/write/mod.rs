@@ -232,6 +232,8 @@ pub(crate) struct Txn {
     copied: RefCell<compacting::TxnChanges>,
     /// How `sys::conflicts` names it, once its caller names it.
     tag: Cell<Option<Tag>>,
+    /// The tally of the call its statements run for, which counts the rows they read.
+    tally: RefCell<Option<Arc<QueryTally>>>,
     held: Held,
 }
 
@@ -285,6 +287,16 @@ impl std::fmt::Debug for Txn {
 }
 
 impl Txn {
+    /// Count the rows its statements read from now on in `tally`, in none when it is `None`.
+    pub(crate) fn count_in(&self, tally: Option<Arc<QueryTally>>) {
+        *self.tally.borrow_mut() = tally;
+    }
+
+    /// Returns the tally that counts the rows its statements read.
+    fn tally(&self) -> Option<Arc<QueryTally>> {
+        self.tally.borrow().clone()
+    }
+
     /// Returns whether its statements that succeeded changed a relation of the file.
     pub(crate) fn wrote(&self) -> bool {
         self.written.borrow().wrote()

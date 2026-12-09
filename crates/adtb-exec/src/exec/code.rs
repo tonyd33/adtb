@@ -210,6 +210,38 @@ pub struct Shared {
     /// The grant of the running call, charged for what a value grows to.
     pub grant: Option<Arc<Grant>>,
     pub hosts: Arc<Hosts>,
+    /// What counts the rows the call reads of each heap, `None` for a call nothing counts.
+    reads: Option<Arc<dyn super::RowsRead>>,
+}
+
+impl Shared {
+    /// Returns what a call for `caller` with the host functions `hosts` shares, before it runs.
+    pub fn new(caller: Option<Val>, hosts: Arc<Hosts>) -> Shared {
+        Shared {
+            caller,
+            grant: None,
+            hosts,
+            reads: None,
+        }
+    }
+
+    /// Returns this running in `grant`, counting the rows it reads in `reads`.
+    pub(super) fn running(
+        self,
+        grant: Arc<Grant>,
+        reads: Option<Arc<dyn super::RowsRead>>,
+    ) -> Shared {
+        Shared {
+            grant: Some(grant),
+            reads,
+            ..self
+        }
+    }
+
+    /// Returns what counts the rows the call reads, `None` when nothing does.
+    pub(super) fn reads(&self) -> Option<&Arc<dyn super::RowsRead>> {
+        self.reads.as_ref()
+    }
 }
 
 /// Returns the rows of `sel` where `value` holds, then the others.

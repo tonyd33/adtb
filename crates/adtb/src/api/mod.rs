@@ -1209,8 +1209,9 @@ impl<R: Runtime> Engine<R> {
         for c in &registered {
             c.explained(&mut bundles);
         }
-        let (findings, volatile) = migrated
+        let (findings, mut volatile) = migrated
             .then(|| verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged))?;
+        volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
         let retained = if writable {
             Some(migrated.then(|| catalog.retained(&pager, &txns).map_err(corrupt))?)
         } else {
