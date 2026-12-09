@@ -2,6 +2,7 @@ scripts/probes/forms/adhoc-bare.test:3: `adhoc` is not a directive
 scripts/probes/forms/adhoc-in.test:5: `in t adhoc error Invalid { detail: "x" }` is not a directive
 scripts/probes/forms/advance-count.test:3: `advance h` is not a directive
 scripts/probes/forms/advance-unit.test:3: `advance 3` is not a directive
+scripts/probes/forms/arm-nothing.test:3: `arm nothing` is not a directive
 scripts/probes/forms/as-bare.test:3: `as bob` is not a directive
 scripts/probes/forms/as-begin.test:3: `as bob begin t` is not a directive
 scripts/probes/forms/as-migrate.test:3: `as bob migrate` is not a directive

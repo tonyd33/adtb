@@ -648,7 +648,7 @@ impl<R: Runtime> Pager<R> {
             let stands: Vec<bool> = causes.iter().map(|(c, _)| evidence.stands(c)).collect();
             let standing = causes.iter().zip(&stands).filter(|(_, s)| **s);
             let set: BTreeSet<Mark> = standing.flat_map(|((_, m), _)| m.iter().copied()).collect();
-            if set.iter().any(|m| m.open_only()) {
+            if set.iter().any(Mark::open_only) {
                 let opening = opening.expect("a mark held for an open only is set during an open");
                 self.hold_database(opening);
             }
@@ -675,7 +675,7 @@ impl<R: Runtime> Pager<R> {
         judge: impl FnOnce(&Evidence) -> (T, BTreeSet<Mark>),
     ) -> (T, BTreeSet<Quarantine>, Result<(), MarkFailure>) {
         let durable = |marks: BTreeSet<Mark>| -> BTreeSet<Quarantine> {
-            marks.into_iter().filter_map(Mark::durable).collect()
+            marks.iter().filter_map(Mark::durable).collect()
         };
         let latched = self
             .marks_page()

@@ -1112,6 +1112,8 @@ impl<R: Runtime> Engine<R> {
             catalog.counters(&pager).map_err(corrupt)?;
             catalog.record_grants(&pager, &txns).map_err(corrupt)?;
             let replay = options.create.as_ref().and_then(|c| c.replay.as_ref());
+            #[cfg(any(test, feature = "testing"))]
+            options.testing.damage_migration(&pager);
             let migrated =
                 migrate::migrate(&mut catalog, (&pager, &txns, opening), log, &live, replay);
             *unapplied = migrate::unapplied(&catalog, log);

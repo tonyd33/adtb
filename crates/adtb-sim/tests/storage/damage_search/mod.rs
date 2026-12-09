@@ -102,35 +102,9 @@ struct Known {
     then: Option<(Point, Kind)>,
 }
 
-const COPY_OF_FREE: &str = "backup-copy-of-unreadable-free-page-quarantined";
 /// The failures main shows. When a change moves the write-outs of the generated cases, run
 /// [`nearest_pins`] for the nearest write-out that shows each entry whose pin no longer does.
-const KNOWN: &[Known] = &[
-    Known {
-        vacuum: false,
-        fault: Fault::UnreadableLasting,
-        kind: Kind::Heap,
-        owner: Some(world::Rel::Users),
-        consumer: Consumer::Backup,
-        what: "the backup's copy: refused the database with no Database mark",
-        ticket: COPY_OF_FREE,
-        seed: 1,
-        at: 856,
-        then: None,
-    },
-    Known {
-        vacuum: true,
-        fault: Fault::UnreadableLasting,
-        kind: Kind::Heap,
-        owner: Some(world::Rel::Users),
-        consumer: Consumer::Backup,
-        what: "the backup's copy: refused the database with no Database mark",
-        ticket: COPY_OF_FREE,
-        seed: 1,
-        at: 856,
-        then: None,
-    },
-];
+const KNOWN: &[Known] = &[];
 
 /// The cells whose every case ends at a failed open, which no consumer after it can reach, with
 /// the rule that makes the open fail.

@@ -99,7 +99,7 @@ impl Mark {
     }
 
     /// Returns the object to mark durably.
-    pub fn durable(self) -> Option<Quarantine> {
+    pub fn durable(&self) -> Option<Quarantine> {
         match self.0 {
             Kind::Object(object) => Some(object),
             Kind::Database => Some(Quarantine::Database),
@@ -108,8 +108,8 @@ impl Mark {
     }
 
     /// Returns whether this mark holds the database for an open only.
-    pub fn open_only(self) -> bool {
-        self == Mark::HELD
+    pub fn open_only(&self) -> bool {
+        *self == Mark::HELD
     }
 }
 

@@ -147,6 +147,9 @@
 //!   catalog transaction.
 //! - `damage PAGE`: every later read of the page in this open refused as failing its checksum,
 //!   and the damage recorded.
+//! - `arm damage PAGE`: the page refused as `damage` refuses it once the open of the next step,
+//!   a `migrate`, has mapped what it read and begins applying its migrations. The next open differs
+//!   when it is no `migrate`.
 //! - `flip PAGE`: a byte of the page's body inverted on the device once this process closes the
 //!   database, so that the next open reads it failing its checksum. No `lose`, `tear` or crash
 //!   meets the device ops that invert it.

@@ -2186,10 +2186,11 @@ fn watch(rt: &SimRuntime, page: u64, last: u64, plan: &[bool]) -> Watch {
     }
 }
 
-/// What a scrub search saw of a case: the open's marks, each read of the page, how many planned
-/// failures never struck, and what the judge answered.
+/// What a scrub search saw of a case: the open's marks, whether the open found the page recorded,
+/// each read of the page, how many planned failures never struck, and what the judge answered.
 struct Pass<T> {
     early: BTreeSet<Quarantine>,
+    recorded: bool,
     touched: Vec<(Instant, bool)>,
     left: usize,
     judged: T,
@@ -2217,6 +2218,8 @@ fn scrubbed<T>(
             Err(e) => return Err(format!("open: {e:?}")),
         };
         let early = marks(&db);
+        let records = db.testing().probe().records();
+        let recorded = records.pages().contains_key(&Pid(at as u64));
         let watch = watch(&rt, at as u64, pages - 1, plan);
         let whole = early.contains(&Quarantine::Database);
         let unread = || {
@@ -2249,6 +2252,7 @@ fn scrubbed<T>(
         rot_close(db)?;
         Ok(Some(Pass {
             early,
+            recorded,
             touched,
             left,
             judged,
@@ -2266,17 +2270,6 @@ fn scrubbed<T>(
     Ok(got)
 }
 
-/// Returns the relation the first read of `object` names, empty for an object no read crosses.
-fn relation_of(object: &RotObject) -> &str {
-    let Some(read) = object.reads.first() else {
-        return "";
-    };
-    let named = read.text.split_whitespace().nth(3);
-    named
-        .and_then(|n| n.split('.').next())
-        .expect("from x in r")
-}
-
 /// Returns whether a finding of `db` names page `at`.
 fn names_page<R: Runtime>(db: &Database<R>, at: usize) -> Result<bool, String> {
     let named = format!("where: \"page {at} ");
@@ -2284,47 +2277,6 @@ fn names_page<R: Runtime>(db: &Database<R>, at: usize) -> Result<bool, String> {
         Ok(rows) => rows.iter().any(|r| r.contains(&named)),
         Err(_) => db.testing().held_findings() > 0,
     })
-}
-
-/// Fail unless the scrub filed damage of page `at` of `object` as a read would: one finding naming
-/// the page, `object` alone marked, a write to it refused naming it, reads of it refused naming it
-/// unless it is an index, and every read of another relation exact. A database marked whole by its
-/// open holds no finding.
-#[rustfmt::skip]
-fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at: usize, rot: Rot, object: &RotObject, objects: &[RotObject]) -> Result<(), String> {
-    let whole = object.mark == Quarantine::Database;
-    let refused = Err(object.name.clone());
-    if marks(db) != BTreeSet::from([object.mark]) {
-        return Err(format!("marks {:?}", marks(db)));
-    }
-    let named = rot_named(at, rot);
-    match rot_read(db, FINDINGS)? {
-        Ok(rows) if rows.len() == 1 && rows[0].contains(&named) => {}
-        Err(what) if whole && what == object.name && db.testing().held_findings() == usize::from(early.is_empty()) => {}
-        other => return Err(format!("findings {other:?}")),
-    }
-    for o in objects {
-        let read = rot_read(db, &o.reads[0].text)?;
-        let same = relation_of(o) == relation_of(object);
-        let fine = if whole || o.is_heap && o.name == object.name {
-            read == refused
-        } else {
-            read == Ok(o.reads[0].want.clone()) || object.is_heap && same && read == refused
-        };
-        if !fine {
-            return Err(format!("{} reads {read:.300?}", o.name));
-        }
-    }
-    let insert = match relation_of(object) {
-        "rows" => format!(r#"insert rows {{ id: rows.key({ROT_ROW}), name: "rotted" }}"#),
-        "filler" => r#"insert filler { id: filler.key(999), body: "b" }"#.to_owned(),
-        _ => r#"insert docs.Small { id: docs.key(99), tag: "t", note: "n" }"#.to_owned(),
-    };
-    let wrote = commit(db, &insert, || {}).map_err(|e| refused_what(e, "commit", &insert));
-    if wrote != Err(Ok(object.name.clone())) {
-        return Err(format!("a write to it {wrote:?}"));
-    }
-    Ok(())
 }
 
 /// What a scrub search saw: the open refusing, the open marking, the scrub alone naming the page.
@@ -2371,7 +2323,9 @@ fn the_scrub_files_rot_on_a_page_no_call_reads_as_a_read_would() {
             let label = format!("page {at} {class} {rot:?}");
             let answer = rot_bounded(ROT_CASE_LIMIT, move || {
                 scrubbed(image, at, &[], |db, early| match &object {
-                    Some(o) => filed_as_read(db, early, at, rot, o, &all).map(|()| (true, true)),
+                    Some(o) => {
+                        scrub::filed_as_read(db, early, at, rot, o, &all).map(|()| (true, true))
+                    }
                     None => Ok((false, names_page(db, at)?)),
                 })
             });

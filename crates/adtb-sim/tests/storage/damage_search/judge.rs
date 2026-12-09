@@ -426,8 +426,17 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                     Fault::LostEarlier => !stale && !read,
                     _ => false,
                 };
-            let held = [Some(placed.0), at_end.map(|p| p.0)];
-            copied.extend(copied_marks(hit.fault, stale, held.iter().flatten()));
+            let backed = case
+                .observed
+                .backup
+                .as_ref()
+                .and_then(|b| b.held.get(&w.pid));
+            let held: Vec<Holding> = [Some(placed.0), at_end.map(|p| p.0)]
+                .into_iter()
+                .flatten()
+                .chain(backed.into_iter().flatten().map(|h| stated::holding(*h)))
+                .collect();
+            copied.extend(copied_marks(hit.fault, stale, held.iter()));
             let settles = settles(case, &w, hit.fault);
             let judged = judged(case, &w, hit.fault, placed.0, settles);
             open_only |= judged.open || judged.unproven;
@@ -524,8 +533,9 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
 }
 
 /// Returns the marks a copy restored from a backup may hold for a page that `fault` hit, left
-/// `stale` at the end and placed at each of `held`: a page the backup cannot read, or that fails
-/// its checks, is copied failing its checksum, and the copy maps it as damage of its holder.
+/// `stale` at the end and placed at each of `held`, among them the holders the backup met it in:
+/// a page the backup cannot read, or that fails its checks, is copied failing its checksum, and
+/// the copy maps it as damage of its holder.
 fn copied_marks<'a>(
     fault: Fault,
     stale: bool,

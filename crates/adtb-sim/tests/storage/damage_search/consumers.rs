@@ -65,6 +65,8 @@ pub(super) struct Backup {
     pub made: Result<(), Read>,
     pub proof: Option<Result<Proof, String>>,
     pub copy: Option<Result<Copy, String>>,
+    /// What the mapping's walk holds each damaged page by just before and just after the backup.
+    pub held: BTreeMap<Pid, BTreeSet<Holder>>,
 }
 
 #[derive(Debug)]
@@ -385,7 +387,17 @@ fn consume(
             .map(drop)
             .map_err(|e| refusal(&e))
     };
+    let walk = || -> BTreeMap<Pid, BTreeSet<Holder>> {
+        damaged
+            .iter()
+            .filter_map(|p| Some((*p, db.testing().holders(*p, MapPhase::Running)?)))
+            .collect()
+    };
+    let mut held = walk();
     let made = text(&format!("backup to \"{BACKUP}\""));
+    for (p, holders) in walk() {
+        held.entry(p).or_default().extend(holders);
+    }
     let (proof, copy) = if made.is_ok() {
         let target = ArchiveTarget::path(BACKUP).expect("a target path");
         let proof = prove_in(rt.clone(), &target, &world::log(version), &no_create());
@@ -396,7 +408,12 @@ fn consume(
     } else {
         (None, None)
     };
-    seen.backup = Some(Backup { made, proof, copy });
+    seen.backup = Some(Backup {
+        made,
+        proof,
+        copy,
+        held,
+    });
     let made = text(&format!("dump to \"{DUMP}\""));
     let copy = made
         .is_ok()

@@ -494,6 +494,11 @@ impl Script {
                 return;
             }
         };
+        let pages = self.faults.take_armed();
+        if !pages.is_empty() && !matches!(first.head, Head::Migrate { .. }) {
+            self.out
+                .push(Differs::at(&first, "the armed damage meets no `migrate`"));
+        }
         let options = OpenOptions {
             registrations: self.registrations(&log),
             create: if stored {
@@ -501,6 +506,7 @@ impl Script {
             } else {
                 self.options.create.clone()
             },
+            testing: self.options.testing.clone().with_migration_damage(pages),
             ..self.options.clone()
         };
         let opened = Database::open_in(

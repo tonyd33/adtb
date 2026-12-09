@@ -1,0 +1,25 @@
+# A migration whose apply meets damage of the heap of catalog::migrations, which no read of the open
+# before it met, is refused with the quarantine of the database, and the file keeps its log.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+arm damage heap catalog::migrations Migration
+
+migrate refused MigrationRefused { version: 2, reason: Fatal { reason: Quarantined { what: "the database" } } }
+  module app
+  add field User.age: I64 fill 0
+
+reopen
+
+probe marks
+----
+the database
+
+fatal Quarantined { what: "the database" }
+  from u in users select u.name

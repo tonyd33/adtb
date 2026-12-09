@@ -1252,7 +1252,11 @@ anything leaves the transaction open. A page maps as follows:
 - a page of the commit times tree, which records when each transaction kept
   in history committed, marks the database;
 - an allocated page a complete walk of every heap and index does not
-  reach marks nothing at open and the database once the database runs;
+  reach marks nothing at open and the database once the database runs.
+  An open leaves its record unmapped, as does every mapping of an open
+  whose reads are not checked against the log, which a stale page can
+  leave unreached, so the first mapping once an armed database runs marks
+  the database, after a crash too;
 - a page of the heap of the catalog's rows, which also holds the kept
   rows, or of its large-value store, marks the database at open and
   nothing once the database runs.

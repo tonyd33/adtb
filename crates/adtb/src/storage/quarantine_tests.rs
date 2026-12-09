@@ -702,7 +702,7 @@ fn every_walk_script_maps_its_page_as_the_walks_state() {
 fn marked(held: Option<BTreeSet<Holder>>) -> Option<BTreeSet<Quarantine>> {
     held.map(|h| {
         let marks = policy::marks(Fault::Page(Damage::Checksum), h, Phase::Running);
-        marks.into_iter().filter_map(Mark::durable).collect()
+        marks.iter().filter_map(Mark::durable).collect()
     })
 }
 

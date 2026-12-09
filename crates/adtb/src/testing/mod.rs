@@ -61,8 +61,8 @@ pub mod create {
     pub use crate::storage::{aside, creating, marker, marker_bytes};
 }
 
-/// The settings of an open only tests give. Each changes scheduling, never what a call returns
-/// on success.
+/// The settings of an open only tests give. Each but the damage the open's migrations meet changes
+/// scheduling, never what a call returns on success.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Knobs {
     no_background_vacuum: bool,
@@ -71,6 +71,7 @@ pub struct Knobs {
     morsel_rows: Option<usize>,
     range_pages: Option<usize>,
     spill_bytes: Option<usize>,
+    migration_damage: Vec<Pid>,
 }
 
 impl Knobs {
@@ -126,6 +127,21 @@ impl Knobs {
         Knobs {
             spill_bytes,
             ..self
+        }
+    }
+
+    /// Returns these knobs refusing each of `pages` as failing its checksum, the damage recorded,
+    /// once the open has mapped what it read and before it applies migrations past the file's.
+    pub fn with_migration_damage(self, pages: Vec<Pid>) -> Knobs {
+        Knobs {
+            migration_damage: pages,
+            ..self
+        }
+    }
+
+    pub(crate) fn damage_migration<R: Runtime>(&self, pager: &crate::storage::Pager<R>) {
+        for pid in &self.migration_damage {
+            pager.plant_damage(*pid, Damage::Checksum);
         }
     }
 

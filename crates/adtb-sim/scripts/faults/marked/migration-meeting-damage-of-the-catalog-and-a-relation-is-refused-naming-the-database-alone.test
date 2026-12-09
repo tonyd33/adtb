@@ -1,0 +1,25 @@
+# A migration whose apply meets damage of the constructor relation it rewrites and of the heap of
+# catalog::migrations is refused with the quarantine of the database alone, though both are marked.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "a" }
+
+arm damage heap app::users User
+
+arm damage heap catalog::migrations Migration
+
+migrate refused MigrationRefused { version: 2, reason: Fatal { reason: Quarantined { what: "the database" } } }
+  module app
+  add field User.age: I64 fill 0
+
+reopen
+
+probe marks
+----
+app::users.User
+the database

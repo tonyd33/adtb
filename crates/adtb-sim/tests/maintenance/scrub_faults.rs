@@ -85,7 +85,7 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
     hook_rot_panics();
     let (pristine, _, objects) = scrub_fixture();
     let (mut defects, mut kept, deep) = (Vec::new(), [0; 2], profile::every_case());
-    let mut unmarked_whole = 0;
+    let (mut unmarked_whole, mut orphan_kept) = (0, 0);
     #[rustfmt::skip]
     let orphan = RotObject {
         is_heap: true, large: false, owner: ORPHAN_OWNER, mark: Quarantine::Database,
@@ -104,10 +104,6 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
         {
             unmarked_whole += 1;
         }
-        if o.reads.is_empty() {
-            // The open maps a page no walk reaches to no mark, so no crash keeps the scrub's mark.
-            continue;
-        }
         let first = match baseline.map(|p| p.touched.first().map(|t| t.0)) {
             Ok(Some(first)) => first.as_nanos(),
             Ok(_) => panic!("page {at}: the scrub never read it"),
@@ -116,6 +112,7 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
                 continue;
             }
         };
+        let orphan = o.reads.is_empty();
         let take = if deep { CRASH_AFTER_MS.len() } else { 2 };
         for (k, ms) in CRASH_AFTER_MS.into_iter().take(take).enumerate() {
             let crash = Instant::from_nanos(first) + Duration::from_millis(ms);
@@ -128,13 +125,19 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
                 })
             });
             match answer {
+                Ok(Some(pass)) if orphan => {
+                    orphan_kept += usize::from(pass.recorded && pass.early.is_empty());
+                }
                 Ok(Some(pass)) => kept[usize::from(pass.early.is_empty())] += 1,
                 Ok(None) => defects.push(format!("page {at} {rot:?} crash {k}: open refused")),
                 Err(defect) => defects.push(format!("page {at} {rot:?} crash {k}: {defect:.600}")),
             }
         }
     }
-    println!("crashes with the mark kept, and before it: {kept:?}");
+    println!(
+        "crashes with the mark kept, and before it: {kept:?}; with an unreached page's record \
+         kept: {orphan_kept}"
+    );
     assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
     assert_reached("a crash with the mark kept", kept[0], 1);
     assert_eq!(
@@ -142,4 +145,62 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
         "the next open marks from the record the scrub forced"
     );
     assert_reached("a file mark filed with no mark at open", unmarked_whole, 1);
+    assert_reached(
+        "a crash keeping the record of a page no structure reaches, which its open marks \
+         nothing for",
+        orphan_kept,
+        1,
+    );
+}
+
+/// Returns the relation the first read of `object` names, empty for an object no read crosses.
+fn relation_of(object: &RotObject) -> &str {
+    let Some(read) = object.reads.first() else {
+        return "";
+    };
+    let named = read.text.split_whitespace().nth(3);
+    named
+        .and_then(|n| n.split('.').next())
+        .expect("from x in r")
+}
+
+/// Fail unless the scrub filed damage of page `at` of `object` as a read would: one finding naming
+/// the page, `object` alone marked, a write to it refused naming it, reads of it refused naming it
+/// unless it is an index, and every read of another relation exact. A database marked whole by its
+/// open holds no finding.
+#[rustfmt::skip]
+pub(super) fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at: usize, rot: Rot, object: &RotObject, objects: &[RotObject]) -> Result<(), String> {
+    let whole = object.mark == Quarantine::Database;
+    let refused = Err(object.name.clone());
+    if marks(db) != BTreeSet::from([object.mark]) {
+        return Err(format!("marks {:?}", marks(db)));
+    }
+    let named = rot_named(at, rot);
+    match rot_read(db, FINDINGS)? {
+        Ok(rows) if rows.len() == 1 && rows[0].contains(&named) => {}
+        Err(what) if whole && what == object.name && db.testing().held_findings() == usize::from(early.is_empty()) => {}
+        other => return Err(format!("findings {other:?}")),
+    }
+    for o in objects {
+        let read = rot_read(db, &o.reads[0].text)?;
+        let same = relation_of(o) == relation_of(object);
+        let fine = if whole || o.is_heap && o.name == object.name {
+            read == refused
+        } else {
+            read == Ok(o.reads[0].want.clone()) || object.is_heap && same && read == refused
+        };
+        if !fine {
+            return Err(format!("{} reads {read:.300?}", o.name));
+        }
+    }
+    let insert = match relation_of(object) {
+        "rows" => format!(r#"insert rows {{ id: rows.key({ROT_ROW}), name: "rotted" }}"#),
+        "filler" => r#"insert filler { id: filler.key(999), body: "b" }"#.to_owned(),
+        _ => r#"insert docs.Small { id: docs.key(99), tag: "t", note: "n" }"#.to_owned(),
+    };
+    let wrote = commit(db, &insert, || {}).map_err(|e| refused_what(e, "commit", &insert));
+    if wrote != Err(Ok(object.name.clone())) {
+        return Err(format!("a write to it {wrote:?}"));
+    }
+    Ok(())
 }

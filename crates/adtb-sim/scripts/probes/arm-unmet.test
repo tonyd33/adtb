@@ -1,0 +1,7 @@
+use dump-app
+
+reopen
+
+arm damage heap app::shapes Circle
+
+reopen

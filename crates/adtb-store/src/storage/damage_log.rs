@@ -281,7 +281,7 @@ impl<R: Runtime> Pager<R> {
     ) -> Result<BTreeMap<Quarantine, Result<(), MarkFailure>>, Unheld> {
         let phase = self.phase();
         let marks = policy::marks(fault.fault(), [holder], phase);
-        if marks.iter().any(|m| m.open_only()) {
+        if marks.iter().any(Mark::open_only) {
             return Err(Unheld);
         }
         let causes = vec![(Cause::Pageless(fault), BTreeSet::from([holder]))];
@@ -320,8 +320,10 @@ impl<R: Runtime> Pager<R> {
 
     /// Find the holders of each of `pages` with `holders` and map the page to what they mark
     /// during `phase`; when `full`, map every page as a full list does. Leave unmapped a record
-    /// whose page marks the database for an open only, or one of whose marks failed, and a full
-    /// list whose mark failed. Set the marks of each record still current since `begun` when they
+    /// whose page marks the database for an open only, or one of whose marks failed, a full list
+    /// whose mark failed, and the record of a page no structure reaches while the database opens or
+    /// its reads go unchecked against the log, which only a walk of checked pages proves
+    /// unreached. Set the marks of each record still current since `begun` when they
     /// are set, in the order `order` gives. Report each boundary of the mapping to `step`.
     /// Returns each object whose mark failed, with why.
     fn map_records(
@@ -337,6 +339,7 @@ impl<R: Runtime> Pager<R> {
         let overflow = policy::marks(Cause::Full.fault(), list.clone(), phase);
         let mut mapped: Vec<Mapping> = Vec::new();
         let mut causes: Vec<(Cause, BTreeSet<Holder>)> = Vec::new();
+        let waits = phase == Phase::Opening || self.unarmed().is_some();
         for p in pages {
             let cause = Cause::Record(p, begun);
             let held = if full {
@@ -348,17 +351,17 @@ impl<R: Runtime> Pager<R> {
                 } else {
                     Map::Incomplete
                 });
-                held
+                held.filter(|h| !waits || !h.contains(&Holder::Unreached))
             };
             let found = match &held {
                 _ if full => Some(overflow.clone()),
                 Some(held) => Some(policy::marks(cause.fault(), held.clone(), phase)),
                 None => None,
             };
-            let found = found.filter(|f| !f.iter().any(|m| m.open_only()));
+            let found = found.filter(|f| !f.iter().any(Mark::open_only));
             let objects = found
                 .as_ref()
-                .map(|f| f.iter().filter_map(|m| m.durable()).collect());
+                .map(|f| f.iter().filter_map(Mark::durable).collect());
             let held = held.filter(|_| found.is_some()).unwrap_or_default();
             causes.push((cause, held));
             mapped.push((p, objects));
@@ -377,13 +380,11 @@ impl<R: Runtime> Pager<R> {
                 .as_ref()
                 .is_some_and(|o| o.iter().any(|o| failed.contains_key(o)))
         });
-        let failed_any = |marks: &BTreeSet<Mark>| {
-            marks
+        let full = full
+            && !overflow
                 .iter()
-                .filter_map(|m| m.durable())
-                .any(|o| failed.contains_key(&o))
-        };
-        let full = full && !failed_any(&overflow);
+                .filter_map(Mark::durable)
+                .any(|o| failed.contains_key(&o));
         let mut evidence = self.evidence();
         evidence.unwritten(begun, unwritten);
         evidence.mapped(full, begun, mapped);

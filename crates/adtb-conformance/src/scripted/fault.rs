@@ -159,6 +159,8 @@ pub(super) enum Fault {
     Tear,
     /// Free the page in the allocation bitmap, whatever still names it.
     Free,
+    /// Refuse the page as `Damage` does once the next open begins applying its migrations.
+    Armed,
 }
 
 /// What an edit does to the pages of the file, given its page.
@@ -267,6 +269,10 @@ pub(super) fn fault(fault: Fault, rest: &str) -> Option<Head> {
         fault,
         page: Page::parse(rest)?,
     })
+}
+
+pub(super) fn arm(rest: &str) -> Option<Head> {
+    fault(Fault::Armed, rest.strip_prefix("damage ")?)
 }
 
 pub(super) fn edit(edit: Edit, rest: &str) -> Option<Head> {
@@ -408,6 +414,8 @@ pub(super) struct State {
     reading: Vec<(Step, OpLog)>,
     /// Each `damage` step of this process, with its page.
     planted: Vec<(Step, Pid)>,
+    /// The page of each `arm damage` step, for the next open.
+    armed: Vec<Pid>,
     /// Each `lose` and `tear` step of this process, with the writes it acts on and its action.
     acting: Vec<(Step, OpLog, Planned)>,
     /// The `crash` step whose crash this process owes.
@@ -438,6 +446,7 @@ impl State {
             flips: Vec::new(),
             reading: Vec::new(),
             planted: Vec::new(),
+            armed: Vec::new(),
             acting: Vec::new(),
             crashing: None,
         }
@@ -556,8 +565,14 @@ impl State {
                 rt.extend(Plan::new().first(writes(), torn));
             }
             Fault::Free => drop(t.plant(Plant::Free(pid))?),
+            Fault::Armed => self.armed.push(pid),
         }
         Ok(())
+    }
+
+    /// Returns the page of each `arm damage` step, for the open starting, and arms none after.
+    pub(super) fn take_armed(&mut self) -> Vec<Pid> {
+        std::mem::take(&mut self.armed)
     }
 
     /// Returns a difference for each `lose` or `tear` of this process that met no write.
