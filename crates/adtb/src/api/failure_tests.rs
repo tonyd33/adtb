@@ -371,9 +371,6 @@ fn a_rollback_whose_abort_record_fails_returns_the_records_failure_open_or_expir
             let mut txn = db.begin(&TxnOptions::default()).expect("a transaction");
             txn.query_text(RENAME, &[], &TxnCallOptions::default())
                 .expect("the rename");
-            if expired {
-                adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_secs(5));
-            }
             let pages = db.testing().commit_log().status().clone();
             let page = *pages.values().next_back().expect("a status page");
             let refused = Plant::Refuse {
@@ -381,6 +378,9 @@ fn a_rollback_whose_abort_record_fails_returns_the_records_failure_open_or_expir
                 damage: Damage::Unreadable,
             };
             db.testing().plant(refused).expect("planted");
+            if expired {
+                adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_secs(5));
+            }
             let got = txn.rollback();
             db.close().expect("the database closes");
             (got, page.0)

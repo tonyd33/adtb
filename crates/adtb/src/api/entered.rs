@@ -78,6 +78,7 @@ impl<R: Runtime> Handle<R> {
         let (engine, _inside) = handle.0.enter().detach();
         *engine.reindexing.me.lock(&engine.rt) = handle.own();
         engine.background.start(handle.own());
+        engine.reaper.start(handle.own());
         if let Some(a) = &engine.archiver {
             a.start();
         }
@@ -295,6 +296,21 @@ impl<R: Runtime> Engine<R> {
             _depth: Depth::enter(),
             inside: None,
         })
+    }
+
+    /// Abandon `tx`, the transaction `id` past a limit with `cause`, held open as a call is,
+    /// mapping the damage its abort record meets. Returns `cause` once the abort is recorded,
+    /// else the record's failure, or `tx` back when the engine is closed or closing.
+    pub(super) fn abandon_expired(
+        &self,
+        id: TxnId,
+        tx: Box<Txn>,
+        cause: Error,
+    ) -> Result<Result<Error, Error>, Box<Txn>> {
+        match self.try_held() {
+            Some(e) => Ok(e.abandon(id, *tx, || cause)),
+            None => Err(tx),
+        }
     }
 
     /// Raise the fatal I/O failure that stopped the database again, unless the thread unwinds.

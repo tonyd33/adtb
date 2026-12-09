@@ -328,11 +328,10 @@ impl<'a, R: Runtime> Testing<'a, R> {
     ///
     /// Precondition: `txn` is a transaction of this database.
     pub fn locks(self, txn: &crate::AdHocTransaction<'_, R>) -> Vec<String> {
-        let Some(tx) = txn.tested_txn() else {
+        let Some(held) = txn.with_tested_txn(|tx| self.db.tested_db().locks(tx)) else {
             return Vec::new();
         };
         let catalog = self.db.tested_catalog();
-        let held = self.db.tested_db().locks(tx);
         let mut out: Vec<String> = held.iter().map(|l| catalog.lock_named(l)).collect();
         out.sort();
         out
@@ -371,7 +370,7 @@ impl<'a, R: Runtime> Testing<'a, R> {
 
     /// Returns the snapshot `txn` reads, `None` once it has ended.
     pub fn snapshot(self, txn: &crate::AdHocTransaction<'_, R>) -> Option<Snapshot> {
-        txn.tested_snapshot().cloned()
+        txn.with_tested_txn(|tx| tx.snapshot().clone())
     }
 
     /// Returns the executor's store as the statements of `txn` read it: at its snapshot, under

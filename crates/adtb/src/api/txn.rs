@@ -1,16 +1,17 @@
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adtb_lang::check::Compiled;
 use adtb_lang::types::Ty;
 
 use crate::exec::{self, Priority, Val};
-use crate::runtime::{Instant, Runtime};
+use crate::runtime::Runtime;
 use crate::write::{Bounds, Local, Txn, Writing};
 
 use super::admitted::{Admitted, Authority, CALL_BYTES, Queued};
 use super::entered::{Enters, Handle};
 use super::error::{FatalReason, RejectReason};
-use super::settings::Settings;
+use super::expiry::{Expiry, Lent, Slot, Took};
 use super::stop::{CancelToken, Stops};
 use super::text::{DynRows, Prepared};
 use super::{Database, Durability, Entered, Error, Position, TxnId};
@@ -52,18 +53,6 @@ pub struct Committed<T> {
     pub attempts: u32,
 }
 
-#[derive(Debug)]
-enum State {
-    Open {
-        tx: Box<Txn>,
-        /// The count of a read-write transaction on the thread that began it.
-        _writing: Option<Writing>,
-    },
-    /// Aborted by the engine with this error.
-    Ended(Error),
-    Closed,
-}
-
 /// An interactive transaction of ad hoc text. Dropping it without a commit rolls it back.
 #[derive(Debug)]
 pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
@@ -72,7 +61,9 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     pub(super) read_only: bool,
     /// The principal every call of the transaction runs for.
     pub(super) caller: Val,
-    state: State,
+    slot: Arc<Slot<R>>,
+    /// The count of a read-write transaction on the thread that began it, until it ends.
+    writing: Option<Writing>,
     /// The schema extended with the temp relations the transaction's texts declared, once one
     /// has.
     temps: Option<Compiled>,
@@ -80,52 +71,18 @@ pub struct AdHocTransaction<'a, R: Runtime = adtb_sys::os::OsRuntime> {
     /// The deadline and statement limit of every call of the transaction.
     deadline: Option<SystemTime>,
     limit: Option<Duration>,
-    expiry: Expiry,
 }
 
-/// When an interactive transaction passes its transaction limit and its idle limit.
-#[derive(Clone, Copy, Debug, Default)]
-struct Expiry {
-    /// When the transaction began, and its transaction limit.
-    open: Option<(Instant, Duration)>,
-    /// When the transaction's last call ended, else when it began, and its idle limit.
-    idle: Option<(Instant, Duration)>,
+/// A call's failure, and whether it ends the transaction.
+struct Failed {
+    error: Error,
+    ends: bool,
 }
 
-impl Expiry {
-    /// Returns the expiry of a transaction beginning at `now` under the file settings `s`.
-    fn new(now: Instant, s: &Settings) -> Expiry {
-        Expiry {
-            open: s.transaction().map(|l| (now, l)),
-            idle: s.idle().map(|l| (now, l)),
-        }
-    }
-
-    /// Returns when the transaction passes its transaction limit, and the limit.
-    fn ends(&self) -> Option<(Instant, Duration)> {
-        self.open.map(|(began, limit)| (began + limit, limit))
-    }
-
-    /// Start the idle limit again at `now`, as a call ends.
-    fn rest(&mut self, now: Instant) {
-        if let Some((since, _)) = &mut self.idle {
-            *since = now;
-        }
-    }
-
-    /// Returns the refusal of a transaction past a limit at `now`, naming the one it passed
-    /// first, or the transaction limit when it passed both at once.
-    fn passed(&self, now: Instant) -> Option<Error> {
-        let open = self.ends().map(|(at, limit)| (at, limit, false));
-        let idle = self.idle.map(|(since, limit)| (since + limit, limit, true));
-        [open, idle]
-            .into_iter()
-            .flatten()
-            .filter(|(at, ..)| *at <= now)
-            .min_by_key(|(at, ..)| *at)
-            .map(|(_, limit, idle)| {
-                Error::rejected(RejectReason::TransactionExpired { limit, idle })
-            })
+impl Failed {
+    /// Returns the failure `error`, which leaves the transaction open.
+    fn kept(error: Error) -> Failed {
+        Failed { error, ends: false }
     }
 }
 
@@ -144,6 +101,20 @@ impl<R: Runtime> Database<R> {
     ///
     /// A database without replicas commits at `local` whatever level the options name.
     pub fn begin(&self, opts: &TxnOptions) -> Result<AdHocTransaction<'_, R>, Error> {
+        self.begun(opts, true)
+    }
+
+    /// Begin an interactive transaction with no transaction or idle limit.
+    pub(super) fn begin_unlimited(
+        &self,
+        opts: &TxnOptions,
+    ) -> Result<AdHocTransaction<'_, R>, Error> {
+        self.begun(opts, false)
+    }
+
+    /// Begin an interactive transaction, under the file's transaction and idle limits when
+    /// `limited`.
+    fn begun(&self, opts: &TxnOptions, limited: bool) -> Result<AdHocTransaction<'_, R>, Error> {
         if opts.deferrable && !opts.read_only {
             return Err(Error::invalid("only a read-only transaction is deferrable"));
         }
@@ -159,27 +130,29 @@ impl<R: Runtime> Database<R> {
         txn.check(&e.rt)?;
         let caller = e.principal(opts.assert.as_ref())?;
         e.reads_after(opts.after)?;
-        let expiry = Expiry::new(e.rt.now(), &e.settings.lock(&e.rt));
+        let expiry = if limited {
+            Expiry::new(e.rt.now(), &e.settings.lock(&e.rt))
+        } else {
+            Expiry::default()
+        };
         let tx = if opts.read_only {
             e.begin_read(id, opts.deferrable)?
         } else {
             e.begin(id)?
         };
         e.db.tag(&tx, id.0, e.process.id(), true);
+        let slot = Slot::new(e.rt.clone(), id, tx, expiry, &e.reaper);
         Ok(AdHocTransaction {
             engine: &self.engine,
             id,
             read_only: opts.read_only,
             caller,
-            state: State::Open {
-                tx: Box::new(tx),
-                _writing: (!opts.read_only).then(Writing::enter),
-            },
+            slot,
+            writing: (!opts.read_only).then(Writing::enter),
             temps: None,
             local: Local::default(),
             deadline: opts.deadline,
             limit: opts.limit,
-            expiry,
         })
     }
 
@@ -218,23 +191,24 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         self.id
     }
 
-    /// Returns the transaction with no transaction or idle limit.
-    pub(super) fn unlimited(mut self) -> Self {
-        self.expiry = Expiry::default();
-        self
+    /// Take the open transaction for a call, ending it with the refusal of the limit it is past
+    /// at the runtime's now. Fail with what ended it when it has ended.
+    fn take(&mut self, e: &Entered<'_, R>) -> Result<Lent<R>, Error> {
+        let failed = match self.slot.take(e.rt.now()) {
+            Took::Open(tx) => return Ok(Lent::new(&self.slot, tx)),
+            Took::Expired(tx, cause) => crate::write::either(e.abandon(self.id, *tx, || cause)),
+            Took::Ended(cause) => cause,
+            Took::Closed => unreachable!("a transaction is closed only as it is consumed"),
+        };
+        self.writing = None;
+        Err(failed)
     }
 
     /// End the transaction with the refusal of the limit it is past at the runtime's now, if it
-    /// is open and past one.
+    /// is open and past one. Fail with what ended it when it has ended.
     pub(super) fn expire(&mut self, e: &Entered<'_, R>) -> Result<(), Error> {
-        let past = match self.state {
-            State::Open { .. } => self.expiry.passed(e.rt.now()),
-            State::Ended(_) | State::Closed => None,
-        };
-        match past {
-            Some(cause) => Err(self.end(e, cause)),
-            None => Ok(()),
-        }
+        drop(self.take(e)?);
+        Ok(())
     }
 
     /// Run ad hoc text as one call of the transaction, each item one statement, each free name
@@ -318,12 +292,23 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         opts: &TxnCallOptions,
         on_ready: impl FnOnce(),
     ) -> Result<Vec<DynRows>, Error> {
-        self.expire(e)?;
-        let tx = match &self.state {
-            State::Open { tx, .. } => tx,
-            State::Ended(err) => return Err(err.clone()),
-            State::Closed => unreachable!("a transaction is closed only as it is consumed"),
-        };
+        let lent = self.take(e)?;
+        match self.run_taken(e, lent.txn(), admitted, opts, on_ready) {
+            Ok(rows) => Ok(rows),
+            Err(Failed { error, ends: true }) => Err(self.end(e, lent.consume(), error)),
+            Err(Failed { error, ends: false }) => Err(error),
+        }
+    }
+
+    /// Run the call as [`AdHocTransaction::run`] does on `tx`, taken for it.
+    fn run_taken(
+        &mut self,
+        e: &Entered<'_, R>,
+        tx: &Txn,
+        admitted: &Admitted,
+        opts: &TxnCallOptions,
+        on_ready: impl FnOnce(),
+    ) -> Result<Vec<DynRows>, Failed> {
         let call = Stops {
             cancel: opts.cancel.as_ref(),
             deadline: opts.deadline,
@@ -334,9 +319,9 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             deadline: self.deadline,
             limit: self.limit,
         });
-        stops.check(&e.rt)?;
+        stops.check(&e.rt).map_err(Failed::kept)?;
         let bounds = stops.bounds(e, opts.fix_rounds);
-        let expires = self.expiry.ends().map(|(at, limit)| exec::Deadline {
+        let expires = self.slot.ends().map(|(at, limit)| exec::Deadline {
             at,
             error: exec::Error::TransactionExpired(limit),
         });
@@ -347,19 +332,19 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
                 .min_by_key(|d| d.at),
             ..bounds
         };
-        let bounds = match e.granted(admitted, tx.xid(), bounds) {
-            Ok(bounds) => bounds,
-            Err(error) if expired(&error) => return Err(self.end(e, error)),
-            Err(error) => return Err(error),
-        };
+        let bounds = e
+            .granted(admitted, tx.xid(), bounds)
+            .map_err(|error| Failed {
+                ends: expired(&error),
+                error,
+            })?;
         on_ready();
         let ran = e.statements(self.id, tx, admitted, &mut self.local, bounds);
-        self.expiry.rest(e.rt.now());
-        match ran {
-            Ok(rows) => Ok(rows),
-            Err(failed) if failed.ends || expired(&failed.error) => Err(self.end(e, failed.error)),
-            Err(failed) => Err(failed.error),
-        }
+        self.slot.rest(e.rt.now());
+        ran.map_err(|failed| Failed {
+            ends: failed.ends || expired(&failed.error),
+            error: failed.error,
+        })
     }
 
     /// Commit the transaction. Returns its commit position.
@@ -367,68 +352,51 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     /// A database without replicas commits at `local` whatever level `_durability` names.
     pub fn commit(mut self, _durability: Option<Durability>) -> Result<Position, Error> {
         let e = &self.engine.call()?;
-        self.expire(e)?;
-        match std::mem::replace(&mut self.state, State::Closed) {
-            State::Open { tx, .. } => {
-                e.db.commit(*tx)
-                    .map(Position::from)
-                    .map_err(|err| e.write_error(self.id, err))
-            }
-            State::Ended(err) => Err(err),
-            State::Closed => unreachable!("a transaction is closed only as it is consumed"),
-        }
+        let tx = self.take(e)?.consume();
+        self.writing = None;
+        e.db.commit(*tx)
+            .map(Position::from)
+            .map_err(|err| e.write_error(self.id, err))
     }
 
     /// Roll the transaction back. A transaction of a closed database ended uncommitted when it
     /// closed, and one the engine aborted ended then: its rollback succeeds. One past its
-    /// transaction or idle limit and still open is aborted as any other, and its rollback fails
+    /// transaction or idle limit is aborted at the limit or by the rollback, and its rollback fails
     /// only as that abort fails.
     pub fn rollback(mut self) -> Result<(), Error> {
-        let Ok(e) = self.engine.call() else {
-            self.state = State::Closed;
-            return Ok(());
-        };
-        match std::mem::replace(&mut self.state, State::Closed) {
+        self.writing = None;
+        let (tx, unrecorded) = self.slot.close();
+        if let Some(failed) = unrecorded {
+            return Err(failed);
+        }
+        match (tx, self.engine.call()) {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "permanent: a rollback ends the transaction with no failure"
             )]
-            State::Open { tx, .. } => e.abort(self.id, *tx),
-            State::Ended(_) | State::Closed => Ok(()),
+            (Some(tx), Ok(e)) => e.abort(self.id, *tx),
+            (_, _) => Ok(()),
         }
     }
 
-    /// Returns the snapshot the transaction reads, `None` once it has ended.
+    /// Returns `f` of the write path's transaction, `None` once it has ended.
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn tested_snapshot(&self) -> Option<&crate::mvcc::Snapshot> {
-        match &self.state {
-            State::Open { tx, .. } => Some(tx.snapshot()),
-            State::Ended(_) | State::Closed => None,
-        }
-    }
-
-    /// Returns the write path's transaction, `None` once it has ended.
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn tested_txn(&self) -> Option<&Txn> {
-        match &self.state {
-            State::Open { tx, .. } => Some(tx),
-            State::Ended(_) | State::Closed => None,
-        }
+    pub(crate) fn with_tested_txn<T>(&self, f: impl FnOnce(&Txn) -> T) -> Option<T> {
+        self.slot.with_open(f)
     }
 
     /// Returns whether the engine ended the transaction with a serialization failure.
     pub(super) fn serialization_failed(&self) -> bool {
-        matches!(&self.state, State::Ended(e) if e.is_serialization())
+        self.slot.serialization_failed()
     }
 
-    /// Abandon the transaction after a call failed with `cause`, as
+    /// Abandon `tx`, taken for a call that failed with `cause`, as
     /// [`crate::write::Database::abandon`] does, leaving every later call and the commit to fail
     /// with `cause`. Returns the failing call's reply.
-    fn end(&mut self, e: &Entered<'_, R>, cause: Error) -> Error {
-        match std::mem::replace(&mut self.state, State::Ended(cause.clone())) {
-            State::Open { tx, .. } => crate::write::either(e.abandon(self.id, *tx, || cause)),
-            State::Ended(_) | State::Closed => cause,
-        }
+    fn end(&mut self, e: &Entered<'_, R>, tx: Box<Txn>, cause: Error) -> Error {
+        self.slot.ended(cause.clone());
+        self.writing = None;
+        crate::write::either(e.abandon(self.id, *tx, || cause))
     }
 }
 
@@ -449,7 +417,8 @@ impl<R: Runtime> Drop for AdHocTransaction<'_, R> {
     )]
     fn drop(&mut self) {
         let _inside = self.engine.enter();
-        if let State::Open { tx, .. } = std::mem::replace(&mut self.state, State::Closed)
+        self.writing = None;
+        if let (Some(tx), _) = self.slot.close()
             && let Ok(entered) = self.engine.call()
             && let Err(e) = entered.abort(self.id, *tx)
             && !std::thread::panicking()

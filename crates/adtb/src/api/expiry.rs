@@ -1,0 +1,461 @@
+//! The transaction and idle limits of interactive transactions, and the thread that ends a
+//! transaction between its calls at the limit it passes.
+
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use adtb_sys::fatal::serving;
+use adtb_sys::gated::GatedWeak;
+use adtb_sys::lock::Lock;
+
+use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
+use crate::write::Txn;
+
+use super::error::RejectReason;
+use super::settings::Settings;
+use super::{Engine, Error, TxnId};
+
+/// When an interactive transaction passes its transaction limit and its idle limit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Expiry {
+    /// When the transaction began, and its transaction limit.
+    open: Option<(Instant, Duration)>,
+    /// When the transaction's last call ended, else when it began, and its idle limit.
+    idle: Option<(Instant, Duration)>,
+}
+
+impl Expiry {
+    /// Returns the expiry of a transaction beginning at `now` under the file settings `s`.
+    pub(super) fn new(now: Instant, s: &Settings) -> Expiry {
+        Expiry {
+            open: s.transaction().map(|l| (now, l)),
+            idle: s.idle().map(|l| (now, l)),
+        }
+    }
+
+    /// Returns when the transaction passes its transaction limit, and the limit.
+    fn ends(&self) -> Option<(Instant, Duration)> {
+        self.open.map(|(began, limit)| (began + limit, limit))
+    }
+
+    /// Returns when the transaction passes a limit while no call of it runs.
+    fn due(&self) -> Option<Instant> {
+        let idle = self.idle.map(|(since, limit)| since + limit);
+        self.ends().map(|(at, _)| at).into_iter().chain(idle).min()
+    }
+
+    /// Start the idle limit again at `now`, as a call ends.
+    fn rest(&mut self, now: Instant) {
+        if let Some((since, _)) = &mut self.idle {
+            *since = now;
+        }
+    }
+
+    /// Returns the refusal of a transaction past a limit at `now`, naming the one it passed
+    /// first, or the transaction limit when it passed both at once.
+    fn passed(&self, now: Instant) -> Option<Error> {
+        let open = self.ends().map(|(at, limit)| (at, limit, false));
+        let idle = self.idle.map(|(since, limit)| (since + limit, limit, true));
+        [open, idle]
+            .into_iter()
+            .flatten()
+            .filter(|(at, ..)| *at <= now)
+            .min_by_key(|(at, ..)| *at)
+            .map(|(_, limit, idle)| {
+                Error::rejected(RejectReason::TransactionExpired { limit, idle })
+            })
+    }
+}
+
+#[derive(Debug)]
+enum State {
+    Open(Box<Txn>),
+    /// A call of the transaction holds it.
+    Running,
+    /// The reaper is aborting it, past a limit.
+    Ending,
+    /// Aborted by the engine with this error.
+    Ended(Error),
+    Closed,
+}
+
+/// An interactive transaction between its calls, shared by its handle and the reaper.
+#[derive(Debug)]
+pub(super) struct Slot<R: Runtime> {
+    rt: R,
+    id: TxnId,
+    reaper: Weak<Reaper<R>>,
+    held: Lock<Held>,
+}
+
+#[derive(Debug)]
+struct Held {
+    state: State,
+    expiry: Expiry,
+    /// The failure of the abort record of a transaction the reaper ended, its damage mapped,
+    /// owed to the next call, commit or rollback of it.
+    unrecorded: Option<Error>,
+    /// The threads waiting for the reaper to end the transaction.
+    waiting: Vec<ThreadId>,
+}
+
+/// What a call found of its transaction.
+pub(super) enum Took {
+    /// The transaction, for the call to hold until it hands it back.
+    Open(Box<Txn>),
+    /// The transaction, past a limit and now ended with this refusal, for the caller to abandon.
+    Expired(Box<Txn>, Error),
+    /// The transaction had ended with this error, or the reaper's abort of it failed so.
+    Ended(Error),
+    Closed,
+}
+
+impl<R: Runtime> Slot<R> {
+    /// Returns the slot of `tx`, the transaction `id` limited by `expiry`, which `reaper` ends at
+    /// the limit it passes between its calls.
+    pub(super) fn new(
+        rt: R,
+        id: TxnId,
+        tx: Txn,
+        expiry: Expiry,
+        reaper: &Arc<Reaper<R>>,
+    ) -> Arc<Slot<R>> {
+        let slot = Arc::new(Slot {
+            rt,
+            id,
+            reaper: Arc::downgrade(reaper),
+            held: Lock::new(Held {
+                state: State::Open(Box::new(tx)),
+                expiry,
+                unrecorded: None,
+                waiting: Vec::new(),
+            }),
+        });
+        reaper.watch(&slot);
+        slot
+    }
+
+    /// Returns the slot's state once the reaper is not ending the transaction, waiting for it.
+    fn settled(&self) -> std::sync::MutexGuard<'_, Held> {
+        loop {
+            let mut h = self.held.lock(&self.rt);
+            if !matches!(h.state, State::Ending) {
+                return h;
+            }
+            h.waiting.push(self.rt.current());
+            drop(h);
+            self.rt.park();
+        }
+    }
+
+    /// Take the transaction for a call at `now`, ending it when it is past a limit.
+    pub(super) fn take(&self, now: Instant) -> Took {
+        let mut h = self.settled();
+        if let Some(failed) = h.unrecorded.take() {
+            return Took::Ended(failed);
+        }
+        match std::mem::replace(&mut h.state, State::Running) {
+            State::Open(tx) => match h.expiry.passed(now) {
+                Some(cause) => {
+                    h.state = State::Ended(cause.clone());
+                    Took::Expired(tx, cause)
+                }
+                None => Took::Open(tx),
+            },
+            State::Ended(e) => {
+                h.state = State::Ended(e.clone());
+                Took::Ended(e)
+            }
+            State::Running | State::Ending | State::Closed => {
+                h.state = State::Closed;
+                Took::Closed
+            }
+        }
+    }
+
+    /// Start the idle limit again at `now`, as a call ends.
+    pub(super) fn rest(&self, now: Instant) {
+        self.held.lock(&self.rt).expiry.rest(now);
+    }
+
+    /// Put back `tx`, taken by [`Slot::take`], and have the reaper end it at the next limit it
+    /// passes.
+    fn put(&self, tx: Box<Txn>) {
+        let due = {
+            let mut h = self.held.lock(&self.rt);
+            h.state = State::Open(tx);
+            h.expiry.due()
+        };
+        if let (Some(at), Some(reaper)) = (due, self.reaper.upgrade()) {
+            reaper.look_by(at);
+        }
+    }
+
+    /// End the transaction taken for a call with `cause`.
+    pub(super) fn ended(&self, cause: Error) {
+        self.held.lock(&self.rt).state = State::Ended(cause);
+    }
+
+    /// Close the transaction. Returns it when it was open, for the caller to end, and the failure
+    /// of the reaper's abort of it.
+    pub(super) fn close(&self) -> (Option<Box<Txn>>, Option<Error>) {
+        let mut h = self.settled();
+        let unrecorded = h.unrecorded.take();
+        match std::mem::replace(&mut h.state, State::Closed) {
+            State::Open(tx) => (Some(tx), unrecorded),
+            State::Running | State::Ending | State::Ended(_) | State::Closed => (None, unrecorded),
+        }
+    }
+
+    /// Returns when the transaction passes its transaction limit, and the limit.
+    pub(super) fn ends(&self) -> Option<(Instant, Duration)> {
+        self.held.lock(&self.rt).expiry.ends()
+    }
+
+    /// Returns `f` of the open transaction, `None` once it has ended.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn with_open<T>(&self, f: impl FnOnce(&Txn) -> T) -> Option<T> {
+        match &self.settled().state {
+            State::Open(tx) => Some(f(tx)),
+            State::Running | State::Ending | State::Ended(_) | State::Closed => None,
+        }
+    }
+
+    /// Returns whether the engine ended the transaction with a serialization failure.
+    pub(super) fn serialization_failed(&self) -> bool {
+        matches!(&self.held.lock(&self.rt).state, State::Ended(e) if e.is_serialization())
+    }
+
+    /// Abort the transaction when it is open and past a limit at `now`, as `engine` abandons a
+    /// call's transaction, the slot's lock not held while it does. Returns whether to watch it
+    /// still, and when it next passes a limit.
+    fn reap(&self, engine: &Engine<R>, now: Instant) -> Watched {
+        let (tx, cause) = {
+            let mut h = self.held.lock(&self.rt);
+            match h.state {
+                State::Open(_) => {}
+                State::Running => return Watched::Due(None),
+                State::Ending | State::Ended(_) | State::Closed => return Watched::Done,
+            }
+            let Some(cause) = h.expiry.passed(now) else {
+                return Watched::Due(h.expiry.due());
+            };
+            let State::Open(tx) = std::mem::replace(&mut h.state, State::Ending) else {
+                unreachable!("the state was open under the same lock");
+            };
+            (tx, cause)
+        };
+        let ended = engine.abandon_expired(self.id, tx, cause.clone());
+        let mut h = self.held.lock(&self.rt);
+        match ended {
+            Ok(Ok(_)) => h.state = State::Ended(cause),
+            Ok(Err(failed)) => {
+                h.state = State::Ended(cause);
+                h.unrecorded = Some(failed);
+            }
+            Err(tx) => h.state = State::Open(tx),
+        }
+        for t in h.waiting.drain(..) {
+            self.rt.unpark(t);
+        }
+        Watched::Done
+    }
+}
+
+/// What the reaper found of a transaction.
+enum Watched {
+    /// It is ended, or the engine is closed.
+    Done,
+    /// It is open, passing a limit at the instant given, or held by a call, which arms the reaper
+    /// again as it puts it back.
+    Due(Option<Instant>),
+}
+
+/// A transaction taken from its slot for a call, put back when dropped unconsumed, as a call
+/// that unwinds drops it.
+pub(super) struct Lent<R: Runtime> {
+    slot: Arc<Slot<R>>,
+    tx: Option<Box<Txn>>,
+}
+
+impl<R: Runtime> Lent<R> {
+    pub(super) fn new(slot: &Arc<Slot<R>>, tx: Box<Txn>) -> Lent<R> {
+        Lent {
+            slot: slot.clone(),
+            tx: Some(tx),
+        }
+    }
+
+    pub(super) fn txn(&self) -> &Txn {
+        self.tx
+            .as_ref()
+            .expect("a lent transaction is held until consumed")
+    }
+
+    /// Returns the transaction, which its slot no longer gets back.
+    pub(super) fn consume(mut self) -> Box<Txn> {
+        self.tx
+            .take()
+            .expect("a lent transaction is held until consumed")
+    }
+}
+
+impl<R: Runtime> Drop for Lent<R> {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            self.slot.put(tx);
+        }
+    }
+}
+
+/// The thread ending each interactive transaction at the limit it passes while no call of it
+/// runs, releasing its locks and its snapshot then.
+pub(super) struct Reaper<R: Runtime> {
+    rt: R,
+    engine: Lock<GatedWeak<Engine<R>>>,
+    control: Lock<Control<R>>,
+}
+
+impl<R: Runtime> std::fmt::Debug for Reaper<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reaper").finish_non_exhaustive()
+    }
+}
+
+struct Control<R: Runtime> {
+    slots: Vec<Weak<Slot<R>>>,
+    thread: Option<ThreadId>,
+    /// When the thread looks at the transactions next, `None` while it looks or while none
+    /// passes a limit.
+    until: Option<Instant>,
+    stopped: bool,
+}
+
+impl<R: Runtime> Reaper<R> {
+    pub(super) fn new(rt: R) -> Arc<Reaper<R>> {
+        Arc::new(Reaper {
+            control: Lock::new(Control {
+                slots: Vec::new(),
+                thread: None,
+                until: None,
+                stopped: false,
+            }),
+            engine: Lock::new(GatedWeak::new()),
+            rt,
+        })
+    }
+
+    /// Abort transactions through `engine`, the engine whose transactions the reaper watches.
+    pub(super) fn start(&self, engine: GatedWeak<Engine<R>>) {
+        *self.engine.lock(&self.rt) = engine;
+    }
+
+    /// Watch `slot`, when its transaction has a limit, starting the thread unless it runs or has
+    /// been stopped.
+    fn watch(self: &Arc<Self>, slot: &Arc<Slot<R>>) {
+        let Some(at) = slot.held.lock(&self.rt).expiry.due() else {
+            return;
+        };
+        let mut c = self.control.lock(&self.rt);
+        if c.stopped {
+            return;
+        }
+        c.slots.push(Arc::downgrade(slot));
+        if c.thread.is_none() {
+            let me = self.clone();
+            c.thread = Some(
+                self.rt
+                    .spawn_daemon("transaction reaper", serving(move || me.run())),
+            );
+        }
+        drop(c);
+        self.look_by(at);
+    }
+
+    /// Look at the transactions by `at`.
+    fn look_by(&self, at: Instant) {
+        let mut c = self.control.lock(&self.rt);
+        if c.until.is_some_and(|u| u <= at) {
+            return;
+        }
+        c.until = Some(at);
+        if let Some(t) = c.thread {
+            self.rt.unpark(t);
+        }
+    }
+
+    /// Stop the thread and wait for it to return, unless it is the calling thread. No later
+    /// watch starts it again.
+    pub(super) fn stop(&self) {
+        let thread = {
+            let mut c = self.control.lock(&self.rt);
+            c.stopped = true;
+            c.thread.take()
+        };
+        if let Some(t) = thread {
+            self.rt.unpark(t);
+            if t != self.rt.current() {
+                self.rt.join(t);
+            }
+        }
+    }
+
+    fn run(&self) {
+        let mut io = self.rt.io();
+        while self.wait(&mut io) {
+            self.reap();
+        }
+    }
+
+    /// End each watched transaction past a limit, and look next when the first of the others
+    /// passes one.
+    fn reap(&self) {
+        let slots: Vec<Arc<Slot<R>>> = {
+            let mut c = self.control.lock(&self.rt);
+            c.until = None;
+            c.slots.iter().filter_map(Weak::upgrade).collect()
+        };
+        let Some(engine) = self.engine.lock(&self.rt).upgrade() else {
+            return;
+        };
+        let engine = engine.enter();
+        let now = self.rt.now();
+        let mut next: Option<Instant> = None;
+        let mut done = Vec::new();
+        for slot in &slots {
+            match slot.reap(&engine, now) {
+                Watched::Done => done.push(Arc::as_ptr(slot)),
+                Watched::Due(at) => next = next.into_iter().chain(at).min(),
+            }
+        }
+        let mut c = self.control.lock(&self.rt);
+        c.slots
+            .retain(|s| s.strong_count() > 0 && !done.contains(&s.as_ptr()));
+        c.until = c.until.into_iter().chain(next).min();
+    }
+
+    /// Wait until the instant to look at the transactions next. Returns `false` once stopped.
+    fn wait(&self, io: &mut R::Io) -> bool {
+        let mut armed = None;
+        loop {
+            while io.poll().is_some() {}
+            let until = {
+                let c = self.control.lock(&self.rt);
+                if c.stopped {
+                    return false;
+                }
+                c.until
+            };
+            if until.is_some_and(|at| self.rt.now() >= at) {
+                return true;
+            }
+            if until != armed {
+                if let Some(at) = until {
+                    io.submit(Op::Timer { at });
+                }
+                armed = until;
+            }
+            self.rt.park();
+        }
+    }
+}

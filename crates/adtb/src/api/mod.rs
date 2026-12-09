@@ -17,6 +17,7 @@ mod dump;
 mod entered;
 mod error;
 mod error_value;
+mod expiry;
 mod failed_open;
 #[cfg(test)]
 mod failure_tests;
@@ -438,6 +439,7 @@ struct Engine<R: Runtime> {
     verifier: Arc<verify::Verifier<R>>,
     /// The engine's background worker.
     background: Arc<maintenance::Background<R>>,
+    reaper: Arc<expiry::Reaper<R>>,
     /// The thread calling the program's metrics callback, when open gave one.
     reporter: Option<Arc<ticker::Ticker<R>>>,
     archiver: Option<Arc<storage::Archiver<R>>>,
@@ -544,6 +546,7 @@ impl<R: Runtime> Engine<R> {
         });
         self.db.stop_rebuilds();
         self.background.stop();
+        self.reaper.stop();
         self.stop_reporter();
         if let Some(a) = &self.archiver {
             a.stop();
@@ -578,6 +581,7 @@ impl<R: Runtime> Engine<R> {
     fn halt(&self) {
         self.db.stop_rebuilds();
         self.background.stop();
+        self.reaper.stop();
         self.stop_reporter();
         if let Some(a) = &self.archiver {
             a.stop();
@@ -1051,6 +1055,7 @@ impl<R: Runtime> Engine<R> {
             db.clone(),
             parts.compiled.shared_schema().clone(),
         );
+        let reaper = expiry::Reaper::new(rt.clone());
         Ok(Engine {
             rt,
             sums: error_value::Sums::new(parts.compiled.committed()),
@@ -1073,6 +1078,7 @@ impl<R: Runtime> Engine<R> {
             catalog,
             verifier,
             background,
+            reaper,
             reporter,
             archiver,
             open: RwLock::new(true),

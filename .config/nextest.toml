@@ -110,7 +110,7 @@ slow-timeout = { period = "300s", terminate-after = 12 }
 threads-required = 4
 
 # The generated migrations search runs eight cases at once under the deep profile, its heap cap
-# raised to 3 GiB.
+# raised to 4 GiB.
 [[profile.deep.overrides]]
 filter = "test(=migrations::generated_migrations_keep_their_invariants)"
 threads-required = 8

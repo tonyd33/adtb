@@ -69,7 +69,7 @@ impl<R: Runtime> Database<R> {
             txn.engine.ptr_eq(&self.engine),
             "the transaction is one of this database"
         );
-        Some(self.tested().db.store(txn.tested_txn()?))
+        txn.with_tested_txn(|tx| self.tested().db.store(tx))
     }
 
     /// Returns the reindex job threads not yet joined.

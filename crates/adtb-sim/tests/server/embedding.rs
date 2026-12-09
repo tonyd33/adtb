@@ -634,7 +634,13 @@ fn a_call_waiting_past_the_transaction_limit_fails_and_ends_its_transaction() {
         )
         .expect("the insert");
         let rename = r#"update c in customers set { c with name: "bo" }"#;
+        let set = |text: &str| {
+            db.query_text(text, &[], &CallOptions::default())
+                .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
+        };
+        set("set setting TransactionLimit = { limit: None }");
         let mut holder = db.begin(&TxnOptions::default()).expect("begin");
+        set("set setting TransactionLimit = { limit: Some { value: 5s } }");
         holder
             .query_text(rename, &[], &TxnCallOptions::default())
             .expect("the holder's write");
@@ -651,9 +657,274 @@ fn a_call_waiting_past_the_transaction_limit_fails_and_ends_its_transaction() {
         let (waited, committed) = outcome.lock().unwrap().take().expect("the waiter ran");
         adtb_testkit::refused_as(waited, &expired_at_five_seconds(), EXPIRED);
         adtb_testkit::refused_as(committed, &expired_at_five_seconds(), EXPIRED);
-        holder
-            .rollback()
-            .expect("the rollback of an aborted transaction succeeds");
+        holder.rollback().expect("the holder's rollback");
         assert_eq!(vec![r#""ann""#], names(&db));
     });
+}
+
+/// How long after a transaction's limit the engine has ended it.
+const ADMITTED: Duration = Duration::from_millis(10);
+
+/// Run `text` outside a transaction, failing the race of `seed` when it fails.
+fn ran(db: &Database<SimRuntime>, seed: u64, text: &str) {
+    db.query_text(text, &[], &CallOptions::default())
+        .unwrap_or_else(|e| panic!("seed {seed}: `{text}` fails: {e:?}"));
+}
+
+/// Race a waiter starting at `starts` on a row a holder has written against the holder passing
+/// its idle limit after a second call when `idle`, else its transaction limit, with no call of
+/// it running.
+fn limit_race(rt: &SimRuntime, seed: u64, idle: bool, starts: Duration) {
+    let db = open::opened(rt, open::FILE, &log(), &with_app());
+    let (limit, text) = if idle {
+        (2, "the transaction was idle for over 2s")
+    } else {
+        (3, "the transaction ran for over 3s")
+    };
+    let limit = Duration::from_secs(limit);
+    if idle {
+        ran(&db, seed, "set setting TransactionLimit = { limit: None }");
+        ran(
+            &db,
+            seed,
+            "set setting IdleLimit = { limit: Some { value: 2s } }",
+        );
+    } else {
+        ran(
+            &db,
+            seed,
+            "set setting TransactionLimit = { limit: Some { value: 3s } }",
+        );
+    }
+    ran(&db, seed, r#"insert customers { name: "ann" }"#);
+    let mut holder = db.begin(&TxnOptions::default()).expect("begin");
+    let began = rt.now();
+    api::in_txn_results(
+        &mut holder,
+        r#"update c in customers set { c with name: "bo" }"#,
+    );
+    let holding = db.testing().running();
+    ran(&db, seed, "set setting TransactionLimit = { limit: None }");
+    let outcome = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let waiter = {
+        let (db, rt, outcome) = (db.clone(), rt.clone(), outcome.clone());
+        rt.clone().spawn("waiter", move || {
+            sleep(&rt, starts);
+            let mut t = db.begin(&TxnOptions::default()).expect("begin");
+            let bounded = TxnCallOptions {
+                limit: Some(Duration::from_secs(30)),
+                ..TxnCallOptions::default()
+            };
+            let rename = r#"update c in customers set { c with name: "cy" }"#;
+            let waited = t.query_text(rename, &[], &bounded).map(drop);
+            let at = rt.now();
+            *outcome.lock().unwrap() = Some((waited, at, t.commit(None).map(drop)));
+        })
+    };
+    let ends = if idle {
+        sleep(rt, Duration::from_secs(1));
+        in_txn(&mut holder, "from c in customers select c.name");
+        rt.now() + limit
+    } else {
+        began + limit
+    };
+    rt.join(waiter);
+    let (waited, at, committed) = outcome.lock().unwrap().take().expect("the waiter ran");
+    let case = format!("seed {seed}, idle {idle}");
+    assert_eq!(
+        (Ok(()), Ok(())),
+        (waited, committed),
+        "{case}: the waiter's write and commit"
+    );
+    assert!(
+        at >= ends && at <= ends + ADMITTED,
+        "{case}: the waiter is admitted within {ADMITTED:?} of the holder's limit, {ends:?}, at \
+         {at:?}"
+    );
+    assert!(
+        db.testing().running().is_disjoint(&holding),
+        "{case}: the holder's id ended untouched: {holding:?}"
+    );
+    assert_eq!(vec![r#""cy""#], names(&db), "{case}");
+    let expired = Error::Rejected {
+        reason: RejectReason::TransactionExpired { limit, idle },
+    };
+    let read = holder.query_text(
+        "from c in customers select c",
+        &[],
+        &TxnCallOptions::default(),
+    );
+    adtb_testkit::refused_as(read.map(drop), &expired, text);
+    adtb_testkit::refused_as(holder.commit(None).map(drop), &expired, text);
+}
+
+/// The interleavings of a waiter on a row a holder has written against the holder passing a
+/// limit with no call of it running, drawn over each limit, the instant the waiter starts and
+/// the simulation's schedule: the engine ends the holder within [`ADMITTED`] of its limit, the
+/// waiter is admitted then and commits, and the holder's next call fails with the limit it
+/// passed.
+#[test]
+fn a_waiter_on_a_transaction_past_its_limit_is_admitted_at_the_limit() {
+    let mut admitted = [0, 0];
+    for seed in adtb_testkit::profile::sweep(0..8) {
+        let starts = Duration::from_millis(100 + seed * 397 % 1800);
+        for idle in [false, true] {
+            once(seed, |rt| limit_race(&rt, seed, idle, starts));
+            admitted[usize::from(idle)] += 1;
+        }
+    }
+    let reached = adtb_testkit::profile::assert_reached;
+    reached("a waiter admitted at a transaction limit", admitted[0], 1);
+    reached("a waiter admitted at an idle limit", admitted[1], 1);
+}
+
+/// What a holder does to its transaction as it reaches its limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AtLimit {
+    Call,
+    /// A write of a read-only transaction, refused before it runs.
+    Refused,
+    Commit,
+    Rollback,
+}
+
+/// Race `act` by a holder of a write a millisecond from its transaction limit, before it when
+/// `early`, against the engine ending it at the limit, the write naming the row `h{n}`. Returns
+/// whether the act succeeded.
+fn act_at_limit(
+    rt: &SimRuntime,
+    db: &Database<SimRuntime>,
+    act: AtLimit,
+    early: bool,
+    n: u32,
+) -> bool {
+    let offset = Duration::from_millis(1);
+    let limit = Duration::from_secs(3);
+    let case = format!("{act:?}, early {early}");
+    let before = names(db);
+    let read_only = act == AtLimit::Refused;
+    let mut holder = db
+        .begin(&TxnOptions {
+            read_only,
+            ..TxnOptions::default()
+        })
+        .expect("begin");
+    let began = rt.now();
+    let renamed = format!(r#"update c in customers set {{ c with name: "h{n}" }}"#);
+    let read = "from c in customers select c.name";
+    if read_only {
+        in_txn(&mut holder, read);
+    } else {
+        api::in_txn_results(&mut holder, &renamed);
+    }
+    let holding = db.testing().running();
+    let at = if early {
+        began + (limit - offset)
+    } else {
+        began + limit + offset
+    };
+    sleep(rt, at.saturating_since(rt.now()));
+    let expired = Error::Rejected {
+        reason: RejectReason::TransactionExpired { limit, idle: false },
+    };
+    let text = "the transaction ran for over 3s";
+    let done = match act {
+        AtLimit::Refused => holder
+            .query_text(&renamed, &[], &TxnCallOptions::default())
+            .map(drop),
+        AtLimit::Call => holder
+            .query_text(read, &[], &TxnCallOptions::default())
+            .map(drop),
+        AtLimit::Commit => holder.commit(None).map(drop),
+        AtLimit::Rollback => holder.rollback(),
+    };
+    let ok = done.is_ok();
+    if act == AtLimit::Rollback {
+        done.unwrap_or_else(|e| panic!("{case}: the rollback fails: {e:?}"));
+    } else if act == AtLimit::Refused && early {
+        let refused = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "a read-only transaction does not write".into(),
+            },
+        };
+        adtb_testkit::refused_as(done, &refused, "a read-only transaction does not write");
+    } else if !ok || !early {
+        adtb_testkit::refused_as(done, &expired, text);
+    }
+    sleep(rt, ADMITTED);
+    assert!(
+        db.testing().running().is_disjoint(&holding),
+        "{case}: the holder's id ended within the margin of its limit: {holding:?}"
+    );
+    let committed = act == AtLimit::Commit && ok;
+    let want = if committed {
+        vec![format!(r#""h{n}""#)]
+    } else {
+        before
+    };
+    assert_eq!(want, names(db), "{case}: the rows after the act");
+    ok
+}
+
+/// The interleavings of a holder's call, call refused before it runs, commit and rollback
+/// against the engine ending the holder at its transaction limit, each a millisecond before or
+/// after the limit over the simulation's schedule: a call or commit after the limit fails with
+/// the limit, a call or commit before it succeeds or fails with the limit, a refused call before
+/// it fails with its refusal, a rollback succeeds, a commit commits only when it succeeds, and the
+/// holder ends within [`ADMITTED`] of the limit whatever won.
+#[test]
+fn a_call_commit_or_rollback_racing_its_transaction_limit_ends_the_transaction_at_the_limit() {
+    let mut won = std::collections::BTreeMap::new();
+    for seed in adtb_testkit::profile::sweep(0..8) {
+        once(seed, |rt| {
+            let db = open::opened(&rt, open::FILE, &log(), &with_app());
+            ran(&db, seed, r#"insert customers { name: "ann" }"#);
+            ran(
+                &db,
+                seed,
+                "set setting TransactionLimit = { limit: Some { value: 3s } }",
+            );
+            let mut n = 0;
+            for act in [
+                AtLimit::Call,
+                AtLimit::Refused,
+                AtLimit::Commit,
+                AtLimit::Rollback,
+            ] {
+                for early in [true, false] {
+                    n += 1;
+                    let ok = act_at_limit(&rt, &db, act, early, n);
+                    *won.entry((act, early, ok)).or_insert(0) += 1;
+                }
+            }
+        });
+    }
+    let reached = adtb_testkit::profile::assert_reached;
+    for act in [AtLimit::Call, AtLimit::Commit] {
+        let count = |early, ok| won.get(&(act, early, ok)).copied().unwrap_or(0);
+        reached(
+            &format!("a {act:?} before the limit that succeeds"),
+            count(true, true),
+            1,
+        );
+        reached(
+            &format!("a {act:?} after the limit"),
+            count(false, false),
+            1,
+        );
+    }
+    let count = |act, early, ok| won.get(&(act, early, ok)).copied().unwrap_or(0);
+    let refused = |early| count(AtLimit::Refused, early, false);
+    reached("a refused call before the limit", refused(true), 1);
+    reached("a refused call after the limit", refused(false), 1);
+    reached(
+        "a rollback before the limit",
+        count(AtLimit::Rollback, true, true),
+        1,
+    );
+    reached(
+        "a rollback after the limit",
+        count(AtLimit::Rollback, false, true),
+        1,
+    );
 }

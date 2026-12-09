@@ -77,12 +77,10 @@ pub struct Appender<'l> {
 impl<R: Runtime> Database<R> {
     /// Open a load, a write transaction whose snapshot is taken now.
     pub fn load(&self, opts: &LoadOptions) -> Result<Load<'_, R>, Error> {
-        let txn = self
-            .begin(&TxnOptions {
-                durability: opts.durability,
-                ..TxnOptions::default()
-            })?
-            .unlimited();
+        let txn = self.begin_unlimited(&TxnOptions {
+            durability: opts.durability,
+            ..TxnOptions::default()
+        })?;
         Ok(Load {
             txn,
             cancel: opts.cancel.clone(),
