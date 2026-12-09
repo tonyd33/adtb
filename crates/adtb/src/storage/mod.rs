@@ -13,6 +13,8 @@ mod clog_lost_tests;
 #[cfg(test)]
 mod commit_tests;
 #[cfg(test)]
+mod compact_tests;
+#[cfg(test)]
 mod dump_tests;
 #[cfg(test)]
 mod entry_fault_tests;

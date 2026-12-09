@@ -66,9 +66,10 @@ These pages are planned. Some wait for the engine to run what the
 specification describes:
 
 - Bundles in the shell: the shell refuses `register bundle` with
-  "`register bundle` does not run in this engine yet" and opens a file
-  with no bundles. A program registers bundles when it opens the
-  database ([the Rust API](reference/rust-api.md)).
+  "`register bundle` does not run in this engine yet"; `adtb register`
+  registers a bundle file ([the shell](reference/shell.md#other-tools)),
+  and a program registers bundles when it opens the database
+  ([the Rust API](reference/rust-api.md)).
 - Explaining a call of a bundle pinned at an earlier version than the
   database's: the engine refuses `explain B::q(args)` with "`explain`
   does not run in this engine yet".
@@ -92,9 +93,11 @@ specification describes:
   `FeedRetention`, `StatsWindow`, `StatsRetention`,
   `BlockingNoticePeriod` or `ReplicaVacuumWait` is
   refused with "setting S does not take effect in this engine yet".
-- Operations: `compact`, `export` to anything but CSV, dump, restoring a
-  dump and incremental backups, which the engine refuses today with
-  "does not run in this engine yet".
+- Operations: `compact` while the database serves calls, `export` to
+  anything but CSV, `apply migrations` and serving over the network,
+  which the engine refuses today with "does not run in this engine
+  yet". A closed file compacts with `adtb compact`
+  ([the shell](reference/shell.md#compaction)).
 - Migration scripts: the engine refuses `script` with "the engine does
   not run a `script` yet".
 - Physical storage and incremental maintenance of stored views: `store`

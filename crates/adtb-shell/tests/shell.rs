@@ -984,3 +984,62 @@ fn restore_to_the_backups_end_position_succeeds() {
     );
     assert_eq!(Some(0), out.status.code(), "{out:?}");
 }
+
+#[test]
+fn compact_refuses_a_target_on_another_file_system_and_a_file_another_process_holds() {
+    let (_dir, schema, file) = scratch("compact_refused");
+    create(&schema, &file);
+    let file_arg = file.to_str().unwrap();
+    let elsewhere = adtb(&["compact", file_arg, "--into", "/proc/copy.adt"], "");
+    assert_eq!(Some(2), elsewhere.status.code(), "{elsewhere:?}");
+    assert_eq!(
+        "DB: the compaction target `/proc/copy.adt` is on another file system than the database\n",
+        stderr(&elsewhere).replace(file_arg, "DB")
+    );
+    let mut holder = std::process::Command::new(env!("CARGO_BIN_EXE_adtb"))
+        .arg(file_arg)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the shell starts");
+    let mut input = holder.stdin.take().expect("a piped stdin");
+    input.write_all(b"count(u for u in users)\n\n").unwrap();
+    input.flush().unwrap();
+    let mut first = [0u8; 1];
+    holder
+        .stdout
+        .take()
+        .expect("a piped stdout")
+        .read_exact(&mut first)
+        .expect("the holder has opened the file");
+    let copy = file.parent().unwrap().join("copy.adt");
+    let held = adtb(&["compact", file_arg, "--into", copy.to_str().unwrap()], "");
+    drop(input);
+    holder.wait().unwrap();
+    assert_eq!(Some(2), held.status.code(), "{held:?}");
+    assert_eq!(
+        "DB: the file is locked by another process\n",
+        stderr(&held).replace(file_arg, "DB")
+    );
+    assert!(
+        !copy.exists(),
+        "a refused compaction wrote {}",
+        copy.display()
+    );
+}
+
+#[test]
+fn register_refuses_a_file_that_is_not_a_bundle_naming_it() {
+    let (_dir, schema, file) = scratch("register_refused");
+    create(&schema, &file);
+    let out = adtb(
+        &["register", file.to_str().unwrap(), schema.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(Some(2), out.status.code(), "{out:?}");
+    assert_eq!(
+        "BUNDLE: expected `bundle`, found `module`\n",
+        stderr(&out).replace(schema.to_str().unwrap(), "BUNDLE")
+    );
+}

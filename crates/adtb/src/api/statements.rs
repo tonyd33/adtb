@@ -62,6 +62,11 @@ impl Refusal {
             ends: exec::Class::Reject.ends(),
         }
     }
+
+    /// Returns the client error, for a caller that runs no transaction on after it.
+    pub(super) fn into_error(self) -> Error {
+        self.error
+    }
 }
 
 impl<R: Runtime> Entered<'_, R> {

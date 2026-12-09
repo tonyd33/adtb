@@ -76,7 +76,8 @@ pub use create::{aside, marker, marker_bytes};
 pub use damage_log::MapPoint;
 pub use driver::{Driver, Drives, Failed};
 pub use dump::{
-    DumpManifest, discard_aside, is_dump, publish_database, read_dump, restore_aside, write_dump,
+    DumpManifest, discard_aside, is_dump, publish_database, read_dump, refuse_taken, restore_aside,
+    write_dump,
 };
 pub use dump_crypt::Passphrase;
 pub use error::{Damage, OpenError, Shape, Undecoded, io_text};

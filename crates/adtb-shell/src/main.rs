@@ -152,6 +152,61 @@ enum Tool {
         )]
         archive: Option<PathBuf>,
     },
+    /// Write every row of the database FILE, with its catalog, into the new database file PATH.
+    Compact {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(
+            long = "into",
+            value_name = "PATH",
+            required = true,
+            help = "the new database file, on the file system of FILE"
+        )]
+        into: PathBuf,
+    },
+    /// Print the plan of TEXT, a query, a write or a registered call, on the database FILE.
+    Explain {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(
+            value_name = "TEXT",
+            allow_hyphen_values = true,
+            help = "what to explain"
+        )]
+        text: String,
+    },
+    /// Finalize the upgrade of the database FILE to this release's format.
+    Upgrade {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(
+            long,
+            required = true,
+            help = "finalize the upgrade; it cannot be undone"
+        )]
+        finalize: bool,
+    },
+    /// Serve the database FILE to clients over the network.
+    Serve {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(long, value_name = "SIZE", help = "the buffer pool's size")]
+        pool: Option<String>,
+    },
+    /// Register the bundle file BUNDLE with the database FILE.
+    Register {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(value_name = "BUNDLE", help = "the bundle file")]
+        bundle: PathBuf,
+    },
+    /// Apply the migration files MIGRATION to the database FILE, in order.
+    Migrate {
+        #[arg(value_name = "FILE", help = "the database file")]
+        file: PathBuf,
+        #[arg(value_name = "MIGRATION", required = true, help = "a migration file")]
+        migrations: Vec<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -193,6 +248,14 @@ fn main() -> ExitCode {
                 let to = (to_position.as_deref(), to_time.as_deref(), *before_version);
                 restored((source, key.as_ref()), path, to, archive.clone())
             }),
+            Tool::Compact { file, into } => compacted(file, into),
+            Tool::Explain { file, text } => ran(file, &format!("explain {text}")),
+            Tool::Upgrade { file, .. } => ran(file, "finalize upgrade"),
+            Tool::Serve { .. } => Err("`serve` does not run in this engine yet".to_owned()),
+            Tool::Register { file, bundle } => registered(file, bundle),
+            Tool::Migrate { file, migrations } => {
+                quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}")))
+            }
         };
         return match done {
             Ok(true) => ExitCode::SUCCESS,
@@ -241,6 +304,61 @@ fn shell(args: &Args) -> Result<bool, String> {
     ran.map_err(|e| e.to_string())?;
     db.close().map_err(|e| e.to_string())?;
     Ok(ok)
+}
+
+/// Write the database `file` into the new database file `into`. Returns true, or why it could not
+/// run.
+fn compacted(file: &Path, into: &Path) -> Result<bool, String> {
+    adtb::compact(file, into, &OpenOptions::default())
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(true)
+}
+
+/// Open the database `file` and run `text` on it as `-c` does. Returns whether it succeeded, or
+/// why the file could not be opened.
+fn ran(file: &Path, text: &str) -> Result<bool, String> {
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
+    let mut session = Session::new(&db, io::stdout(), io::stderr());
+    session.run(text).map_err(|e| failed(&e))?;
+    let ok = !session.failed();
+    drop(session);
+    db.close().map_err(|e| failed(&e))?;
+    Ok(ok)
+}
+
+/// Returns each of `paths` absolute, as a quoted string of the language, separated by spaces.
+fn quoted(paths: &[PathBuf]) -> Result<String, String> {
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let absolute = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.push(format!("{:?}", absolute.display().to_string()));
+    }
+    Ok(out.join(" "))
+}
+
+/// Register the bundle file `bundle` with the database `file` as its schema owner and print the
+/// bundle's row. Returns true, or why it could not run.
+fn registered(file: &Path, bundle: &Path) -> Result<bool, String> {
+    let in_bundle = |e: &dyn std::fmt::Display| format!("{}: {e}", bundle.display());
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
+    let text = std::fs::read_to_string(bundle).map_err(|e| in_bundle(&e))?;
+    let registration = adtb::Registration::bundle(text).map_err(|e| in_bundle(&e))?;
+    let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
+    let authority = db.role_authority();
+    let rows = authority
+        .session(adtb_lang::evolve::OWNER_ROLE)
+        .and_then(|owner| authority.register(&owner, &registration))
+        .map_err(|e| failed(&e))?;
+    let form = rows.form().clone();
+    let mut out = io::stdout();
+    for row in rows {
+        let v = row.map_err(|e| failed(&e))?;
+        let line = print(&v, &form).map_err(|e| failed(&e))?;
+        writeln!(out, "{line}").map_err(|e| failed(&e))?;
+    }
+    db.close().map_err(|e| failed(&e))?;
+    Ok(true)
 }
 
 /// Check the database `file` while holding it and print each finding. Returns whether it has
@@ -552,6 +670,9 @@ mod tests {
             "adtb --nope f",
             "adtb f -c",
             "adtb f --schema",
+            "adtb upgrade f",
+            "adtb compact f",
+            "adtb migrate f",
         ] {
             let e = Args::try_parse_from(line.split(' ')).expect_err(line);
             assert_eq!(2, e.exit_code(), "{line}");

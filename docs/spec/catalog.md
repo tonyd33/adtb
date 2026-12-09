@@ -2318,15 +2318,19 @@ writes every live version into a new file:
 
 - Offline, with the file closed, through the tool:
   `$ adtb compact app.adt --into app.compact.adt`. This is also the way to
-  change a format setting.
+  change a format setting. The new file is the one `--into` names, and
+  the database file stays as it was. With no snapshot open, the latest
+  committed version of each row is the only live one, and the new file
+  holds no older version.
 - Online, by the `compact` command, while the database serves calls:
   the engine copies the database at a snapshot into the new file,
   catches up with the commits made since, and switches to the new file
   at a moment when no call is between statements. Both files exist
   for the duration.
 
-Either way the new file holds the same relations, catalog, constructor
-ids, key values and schema version, and needs free space equal to the
+Either way the new file holds the same relations, catalog (every row of
+every catalog relation, `catalog::migrations` and `catalog::plans`
+included), constructor ids, key values and schema version, and needs free space equal to the
 live data. Online compaction runs as a job in `sys::jobs`. Physical
 replicas and incremental backups start from a new base after a
 compaction ([replication.md](replication.md#11-physical-replicas)).

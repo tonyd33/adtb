@@ -75,6 +75,8 @@ const SECURED: [EngineRel; 4] = [
 const DRAWN: [EngineRel; 1] = [engine_rel::AUDIT];
 /// The relations of [`DRAWN`] a dump holds the counter of only with its `security` entry.
 const SECURED_DRAWN: [EngineRel; 2] = [engine_rel::ROLES, engine_rel::GRANTS];
+/// The catalog relations a restore of a dump writes anew and a compaction copies whole.
+const KEPT: [EngineRel; 2] = [engine_rel::PLANS, engine_rel::MIGRATIONS];
 /// The catalog relations of a bundle's entry, each holding the rows of that bundle alone.
 const BUNDLED: [EngineRel; 4] = [
     engine_rel::BUNDLES,
@@ -529,7 +531,6 @@ fn ctor_of(v: &Val) -> u32 {
 /// Restore the dump at `source`, encrypted under `phrase` when given, as the new database file
 /// `path` of runtime `rt`, which opens with `options`. Returns the dump's manifest and each
 /// dormant grant of the restored file.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(super) fn restore_dump<R: Runtime>(
     rt: &R,
     (source, phrase): (&str, Option<&Passphrase>),
@@ -552,6 +553,49 @@ pub(super) fn restore_dump<R: Runtime>(
             newest: snapshot,
         }));
     }
+    let dormant = restore_entries(rt, (&manifest, &entries, Rows::new()), path, options)?;
+    Ok((manifest, dormant))
+}
+
+/// A dump of a database held in memory: what its directory would hold but the manifest, and the
+/// rows of [`KEPT`] by relation of the engine's schema.
+pub(super) struct Copy {
+    envelope: Envelope,
+    snapshot: storage::Position,
+    entries: Vec<(String, Vec<u8>)>,
+    kept: Rows,
+}
+
+/// Write the new database file `path` of runtime `rt` from `copy`, as a restore of its dump
+/// does, each relation of [`KEPT`] holding the rows of `copy`. Returns each grant of the new file
+/// that is dormant.
+pub(super) fn restore_copy<R: Runtime>(
+    rt: &R,
+    copy: Copy,
+    path: &str,
+    options: &OpenOptions,
+) -> Result<Vec<Dormant>, Error> {
+    let manifest = DumpManifest {
+        envelope: copy.envelope,
+        snapshot: copy.snapshot,
+        parts: Vec::new(),
+        sealing: None,
+    };
+    let entries = copy.entries.into_iter().collect();
+    restore_entries(rt, (&manifest, &entries, copy.kept), path, options)
+}
+
+/// Write the new database file `path` of runtime `rt` from `entries`, the entries of the dump
+/// `manifest` describes, each relation of `kept` holding its rows of `kept`. Returns each grant of
+/// the new file that is dormant.
+#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+fn restore_entries<R: Runtime>(
+    rt: &R,
+    (manifest, entries, kept): (&DumpManifest, &BTreeMap<String, Vec<u8>>, Rows),
+    path: &str,
+    options: &OpenOptions,
+) -> Result<Vec<Dormant>, Error> {
+    let e = &manifest.envelope;
     let entry = |name: &str| {
         entries
             .get(name)
@@ -576,6 +620,7 @@ pub(super) fn restore_dump<R: Runtime>(
     let deployed = deployed
         .chain(section(AUDIT, &[engine_rel::AUDIT])?)
         .chain(bundled)
+        .chain(kept)
         .collect();
     let mut ids = section(IDS, &[&KEYED[..], &[engine_rel::GRANTS]].concat())?;
     let grants = Codec::<RoleGrant>::new(&schema);
@@ -659,7 +704,7 @@ pub(super) fn restore_dump<R: Runtime>(
         })
         .and_then(|()| open(Log::new(log), &opening))
         .and_then(|db| {
-            let filled = fill(&db, &manifest, &entries, parsed, &generators);
+            let filled = fill(&db, manifest, entries, parsed, &generators);
             let closed = db.close();
             filled.and_then(|dormant| closed.map(|()| dormant))
         })
@@ -671,7 +716,7 @@ pub(super) fn restore_dump<R: Runtime>(
     if built.is_err() {
         storage::discard_aside(rt, &[&aside, &aside_log, &creating], &made);
     }
-    built.map(|dormant| (manifest, dormant))
+    built
 }
 
 /// Returns `rows`, the `settings` entry's.
@@ -989,6 +1034,27 @@ impl<R: Runtime> Entered<'_, R> {
         phrase: Option<&Passphrase>,
     ) -> Result<DumpManifest, Refusal> {
         let target = self.target(path).map_err(Refusal::own)?;
+        let copy = self.copy(id, tx, secured, false)?;
+        let Copy {
+            envelope,
+            snapshot,
+            entries,
+            ..
+        } = copy;
+        storage::write_dump(&self.rt, &target, envelope, snapshot, &entries, phrase)
+            .map_err(|e| Refusal::own(refused(e)))
+    }
+
+    /// Returns the entries of a dump of the database as `tx` reads it, with a `security` entry
+    /// when `secured`. A copy for a compaction, when `compacting`, holds the rows of [`KEPT`] and
+    /// no text form of a constructor relation's rows.
+    pub(super) fn copy(
+        &self,
+        id: super::TxnId,
+        tx: &Txn,
+        secured: bool,
+        compacting: bool,
+    ) -> Result<Copy, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
         let envelope = self.envelope().map_err(Refusal::own)?;
         let failed = |e| self.met(id, e);
@@ -1038,8 +1104,10 @@ impl<R: Runtime> Entered<'_, R> {
             let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
             for c in 0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors") {
                 let rows = by_ctor.remove(&c).unwrap_or_default();
-                let text = document(schema, r, &rows, &header_line(&envelope));
-                entries.push((data_name(schema, r, c, TEXT), text));
+                if !compacting {
+                    let text = document(schema, r, &rows, &header_line(&envelope));
+                    entries.push((data_name(schema, r, c, TEXT), text));
+                }
                 let stream = arrows::write_rows(schema, r, c, &rows, arrows::BATCH_LIMIT);
                 streams.push((data_name(schema, r, c, ARROWS), stream));
             }
@@ -1052,8 +1120,20 @@ impl<R: Runtime> Entered<'_, R> {
         for r in dumped(schema) {
             self.db.admit_heaps(r).map_err(failed)?;
         }
-        let snapshot = self.db.read_position(tx);
-        storage::write_dump(&self.rt, &target, envelope, snapshot, &entries, phrase)
-            .map_err(|e| Refusal::own(refused(e)))
+        let kept = if compacting {
+            on(
+                schema,
+                &catalog::engine_schema(),
+                rows_of(schema, &KEPT, rows)?,
+            )
+        } else {
+            Rows::new()
+        };
+        Ok(Copy {
+            envelope,
+            snapshot: self.db.read_position(tx),
+            entries,
+            kept,
+        })
     }
 }

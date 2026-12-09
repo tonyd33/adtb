@@ -247,7 +247,7 @@ pub fn restore_decrypted(
 
 /// Returns the host's runtime, and `path` as an absolute path it can open.
 #[cfg(target_os = "linux")]
-fn host_runtime(
+pub(super) fn host_runtime(
     path: &std::path::Path,
     options: &OpenOptions,
 ) -> Result<(adtb_sys::os::OsRuntime, String), Error> {

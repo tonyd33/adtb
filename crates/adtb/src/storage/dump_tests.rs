@@ -1831,15 +1831,7 @@ fn assert_restored_or_absent(files: &Files, seed: u64, label: &str) {
 }
 
 fn restore_dump(rt: &SimRuntime) -> Result<(), Error> {
-    let archive = ArchiveTarget::path(DUMP).unwrap();
-    restore_in(
-        rt.clone(),
-        &archive,
-        COPY,
-        RestorePoint::Latest,
-        &no_create(),
-    )
-    .map(drop)
+    restore(rt, RestorePoint::Latest, &no_create())
 }
 
 fn reads_the_created_file(op: &Struck) -> bool {
@@ -1987,7 +1979,7 @@ fn assert_dumped_or_absent(files: &Files, seed: u64, label: &str) {
 }
 
 /// Returns the device of [`dumped`] before its dump, with the database closed.
-fn undumped() -> Files {
+pub(super) fn undumped() -> Files {
     let (mut files, _) = dumped();
     files.retain(|p, _| !p.starts_with("d/"));
     files

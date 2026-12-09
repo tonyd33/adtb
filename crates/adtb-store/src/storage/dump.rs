@@ -391,13 +391,20 @@ fn read_entry<R: Runtime>(fs: &mut Fs<R>, source: &str, part: &Part) -> Io<Vec<u
 /// Returns a private name beside `path` for a restore to build a database at, once `path` is
 /// free and `log_dir` absent or empty, and the directories it made above `path`, outermost first.
 pub fn restore_aside<R: Runtime>(rt: &R, path: &str, log_dir: &str) -> Io<(String, Vec<String>)> {
+    refuse_taken(rt, path, log_dir)?;
+    let mut fs = Fs::new(rt.clone());
+    let path = final_name(path);
+    let made = make_parent(&mut fs, path, || BackupError::Exists(path.to_owned()))?;
+    Ok((fs.aside_name(path), made))
+}
+
+/// Fail with `Exists` naming `path` when an entry of any kind has that name, and naming `log_dir`
+/// when it holds an entry or is not a directory.
+pub fn refuse_taken<R: Runtime>(rt: &R, path: &str, log_dir: &str) -> Io<()> {
     let mut fs = Fs::new(rt.clone());
     let (path, log_dir) = (final_name(path), final_name(log_dir));
-    let exists = || BackupError::Exists(path.to_owned());
-    name_taken(&mut fs, path, exists)?;
-    occupied(&mut fs, log_dir, || BackupError::Exists(log_dir.to_owned()))?;
-    let made = make_parent(&mut fs, path, exists)?;
-    Ok((fs.aside_name(path), made))
+    name_taken(&mut fs, path, || BackupError::Exists(path.to_owned()))?;
+    occupied(&mut fs, log_dir, || BackupError::Exists(log_dir.to_owned()))
 }
 
 /// Remove each of `made`, innermost first, while it is empty.

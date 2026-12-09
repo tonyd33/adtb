@@ -36,7 +36,8 @@ pub use api::{
     TxnCallOptions, TxnId, TxnOptions,
 };
 pub use api::{
-    ArchiveTarget, Proof, RestorePoint, Restored, proof_in, prove_in, restore_in, restore_report_in,
+    ArchiveTarget, CompactError, Proof, RestorePoint, Restored, compact_in, proof_in, prove_in,
+    restore_in, restore_report_in,
 };
 pub use api::{
     Binding, CallDescriptor, CallKind, Completion, Format, Layout, Observation, Pins, ResultBatch,
@@ -44,7 +45,7 @@ pub use api::{
 };
 pub use api::{BundleDef, Callable, CtorRelation, Key, Pending, Rows, typed};
 #[cfg(target_os = "linux")]
-pub use api::{VerifyFileError, open, prove, restore, restore_decrypted, verify_file};
+pub use api::{VerifyFileError, compact, open, prove, restore, restore_decrypted, verify_file};
 pub use catalog::{Dormant, version_hash};
 pub use delta::{CheckPlan, Part as DeltaPart};
 pub use exec::HostError;

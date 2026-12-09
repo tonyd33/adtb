@@ -10,6 +10,7 @@ mod closed_file_tests;
 #[cfg(test)]
 mod coded_tests;
 mod command;
+mod compact;
 mod dump;
 mod entered;
 mod error;
@@ -88,6 +89,7 @@ pub use backup::{
 };
 #[cfg(target_os = "linux")]
 pub use backup::{prove, restore, restore_decrypted};
+pub use compact::*;
 pub use error::{
     ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, RetryReason,
 };

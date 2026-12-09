@@ -254,12 +254,14 @@ restore refuses a log directory that holds files. An open that would create `PAT
 refuses it too, leaves it whole and makes no file at `PATH`.
 
 `adtb dump FILE TARGET` writes a logical dump of the database to the empty
-directory `TARGET`: its migrations and its rows as text, read at one snapshot.
-`adtb restore TARGET PATH` reads a dump as well as a backup, and writes a new
-database file holding the dumped rows, with the same keys and catalog ids. A
-dump this release writes carries only the text form of its rows. Its
-deployment state, such as roles, grants, bundles and settings, is not dumped
-yet. A restore of a dump whose schema has host functions refuses, naming the
+directory `TARGET`, read at one snapshot: its migrations, its rows as Arrow
+streams and as text, and its deployment state: roles, credentials, grants,
+registered bundles, settings and the audit relation. `adtb restore TARGET PATH`
+reads a dump as well as a backup, and writes a new database file holding the
+dumped rows and deployment state, with the same keys and catalog ids, from the
+Arrow form of the rows. A dump does not carry the history of old row versions or
+the stored plans of registered queries: a restore plans each query again. A
+restore of a dump whose schema has host functions refuses, naming the
 function: `adtb restore` supplies none.
 
 A target that is a mount point fails: the run builds on the parent's device, copies
@@ -280,6 +282,74 @@ Pass the database's migrations with `--schema` when its checks need them.
 | 1 | a finding, printed, or unproven for want of a host function | with `--verify`, not proven |
 | 2 | could not run, a damaged part among the reasons | refused or could not run |
 
+## Compaction
+
+The database file grows as rows are written and does not shrink when
+they are deleted: the engine reuses the space it frees. `adtb compact
+FILE --into PATH` writes the database into a new file `PATH`, with its
+log directory `PATH-log`, holding only the rows `FILE` holds now. The
+new file has the same relations and rows, the same key values, its
+generators resume where `FILE`'s do, and it keeps the catalog: the
+migration log, constructor ids, roles, grants, settings and registered
+bundles, the time each migration was applied and the stored plans. It
+holds only the latest version of each row, so it is a new database with a
+history of its own.
+
+```console
+$ adtb compact shelter.db --into shelter.compact.db
+$ adtb shelter.compact.db -c 'from p in pets select p.name order by p.name'
+"rex"
+"tom"
+```
+
+`FILE` is left as it was, and the run holds it as the one process using
+it, so it refuses a file another process has open. `PATH` must not
+exist and must be on the same file system as `FILE`. Use the new file
+by moving it and its log directory into the place of the old ones once
+you no longer need them.
+
+<!-- exit 2 -->
+```console
+$ adtb compact shelter.db --into shelter.compact.db
+shelter.db: the compaction target `shelter.compact.db` exists
+```
+
+The new file is built under a private name and takes the name `PATH`
+last, so a crash leaves `FILE` usable and `PATH` absent or whole, as
+for a restore above. Compaction needs room for the new file and, while
+it runs, holds a copy of every row of the database in memory, so the
+memory it needs grows with the data.
+
+## Other tools
+
+`adtb explain FILE TEXT` prints the plan of a query, a write or a
+registered call, as `explain` does at a prompt (see Commands below).
+
+`adtb register FILE BUNDLE` registers the bundle file `BUNDLE` with the
+database as its owner, and prints the bundle's row of
+`catalog::bundles`. Its queries can then be explained with
+`adtb explain FILE 'B::q(args)'`.
+
+`adtb upgrade FILE --finalize` finalizes an upgrade to this release's
+file format, which cannot be undone, and prints the row of `sys::format`.
+
+```console
+$ adtb upgrade shelter.db --finalize
+Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 5, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+```
+
+`adtb migrate FILE MIGRATION...` and `adtb serve FILE` are part of the
+specification and refused by this release. Give migrations with
+`--schema` instead, and open a file from one process.
+
+<!-- exit 1 2 -->
+```console
+$ adtb migrate shelter.db age.adt
+`apply migrations` does not run in this engine yet
+$ adtb serve shelter.db --pool 8GiB
+`serve` does not run in this engine yet
+```
+
 ## Exit status
 
 | Status | When |
@@ -288,6 +358,8 @@ Pass the database's migrations with `--schema` when its checks need them.
 | 1 | A text or command failed, or the database could not be opened or migrated. |
 | 1 | `adtb verify FILE` found something. |
 | 2 | `adtb verify FILE` could not run: the file refuses to open, or another process holds it. |
+| 1 | `adtb explain`, `adtb upgrade` or `adtb migrate` ran a text that failed. |
+| 2 | `adtb compact`, `adtb register` or `adtb serve` was refused or could not run. |
 | 2 | The arguments were wrong. |
 
 `adtb verify FILE` opens `FILE` as the one process holding it and checks
@@ -339,9 +411,10 @@ adtb> \q
 `retire bundle B` runs too, on a bundle a program registered
 ([the Rust API](rust-api.md#supersede-and-retire)). `supersede bundle`
 needs a live bundle to supersede by, and the shell has none. The
-specification lists more commands, among them `compact`
-and `register bundle`, and `export` to anything but CSV. The engine
-does not run them yet and answers, for example,
-`` `compact` does not run in this engine yet ``. The commands and
+specification lists more commands, among them `compact`, which
+compacts a database while it serves calls, `register bundle` and
+`export` to anything but CSV. The engine does not run them yet and
+answers, for example, `` `compact` does not run in this engine yet ``;
+the tools above compact a closed file and register a bundle. The commands and
 their privileges are in
 [the specification](../../spec/catalog.md#9-operational-commands).
