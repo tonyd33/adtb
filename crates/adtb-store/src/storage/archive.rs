@@ -366,6 +366,7 @@ impl Status {
             BackupError::Quarantined => "the database is quarantined".to_owned(),
             BackupError::Unreadable(e) => format!("page {} cannot be read", e.pid.0),
             BackupError::UnknownFormat(n) => format!("format {n} is not one this engine reads"),
+            BackupError::FileFormat(e) => format!("{e}"),
             BackupError::OtherKind(kind) => format!("a {kind} is not an archive"),
             BackupError::KeyMismatch { .. } => "the key does not match".to_owned(),
             BackupError::Unreachable { .. } => "the point is not in the archive".to_owned(),

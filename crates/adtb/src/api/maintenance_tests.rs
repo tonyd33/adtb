@@ -18,7 +18,7 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
         pool_bytes: Some(4 * 1024 * 1024),
         ..OpenOptions::default()
     };
-    let pager = Pager::create(rt.clone(), &options.storage("m.adt")).unwrap();
+    let pager = Pager::create(rt.clone(), &options.storage("m.adt").unwrap()).unwrap();
     let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
     deploy_fields(
         &catalog,
@@ -62,7 +62,7 @@ fn a_file_of_an_older_catalog_format_is_refused_at_open_naming_its_format() {
     for format in [1u16, 2, 3, 4] {
         let file = format!("f{format}.adt");
         let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
-        let pager = Pager::create(rt.clone(), &options.storage(&file)).unwrap();
+        let pager = Pager::create(rt.clone(), &options.storage(&file).unwrap()).unwrap();
         let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
         let root = pager.catalog_root();
         let edit = storage::header_edit(format, PageKind::Catalog, 0, 0);
@@ -86,6 +86,53 @@ fn a_file_of_an_older_catalog_format_is_refused_at_open_naming_its_format() {
         assert!(
             matches!(refused, OpenError::FormatTooOld { format: f } if f == format),
             "{refused:?}"
+        );
+    }
+}
+
+/// A file whose header records a format other than this build's is refused at open: as too new
+/// naming the newer format when either recorded format is newer, else as too old naming the
+/// lower. A file of this build's format opens.
+#[test]
+fn a_file_of_another_file_format_is_refused_at_open_naming_it() {
+    let scratch = Scratch::new("maintenance", "file-format");
+    let rt = || OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
+    let options = OpenOptions {
+        create: Some(CreateOptions::default()),
+        workers: Some(1),
+        pool_bytes: Some(4 * 1024 * 1024),
+        ..OpenOptions::default()
+    };
+    let db = Database::open_in(rt(), "f.adt", &Log::default(), &options).unwrap();
+    db.close().unwrap();
+    let path = scratch.path().join("f.adt");
+    let created = std::fs::read(&path).unwrap();
+    let f = storage::FILE_FORMAT;
+    let too_new = |n: u16| OpenError::FormatTooNew {
+        written_by: format!("format {n}"),
+    };
+    let cases = [
+        (
+            (f - 1, f - 1),
+            Some(OpenError::FormatTooOld { format: f - 1 }),
+        ),
+        ((1, 1), Some(OpenError::FormatTooOld { format: 1 })),
+        ((f - 1, f), Some(OpenError::FormatTooOld { format: f - 1 })),
+        ((f + 1, f + 1), Some(too_new(f + 1))),
+        ((f, f + 1), Some(too_new(f + 1))),
+        ((f + 1, f - 1), Some(too_new(f + 1))),
+        ((f, f), None),
+    ];
+    for (formats, refused) in cases {
+        let mut file = created.clone();
+        storage::set_formats(&mut file, super::super::PAGE_SIZE as usize, formats);
+        std::fs::write(&path, &file).unwrap();
+        let opened = Database::open_in(rt(), "f.adt", &Log::default(), &options);
+        let got = opened.map(|db| db.close().expect("the open file closes"));
+        assert_eq!(
+            refused.map(|e| format!("{e:?}")),
+            got.err().map(|e| format!("{e:?}")),
+            "formats {formats:?}"
         );
     }
 }

@@ -61,7 +61,8 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Export { .. }
         | Command::Restore { .. }
         | Command::Dump { .. }
-        | Command::Backup { .. } => Ok(()),
+        | Command::Backup { .. }
+        | Command::FinalizeUpgrade => Ok(()),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
 }
@@ -313,7 +314,8 @@ pub(super) fn outside_transaction(c: &Command) -> Result<(), Error> {
         | Command::PrintSchema
         | Command::Export { .. }
         | Command::Backup { .. }
-        | Command::Restore { .. } => Err(Error::invalid(format!(
+        | Command::Restore { .. }
+        | Command::FinalizeUpgrade => Err(Error::invalid(format!(
             "`{}` does not run inside a transaction",
             word(c)
         ))),
@@ -853,6 +855,21 @@ impl<R: Runtime> Engine<R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
+    /// Returns the row of `sys::format`, which `finalize upgrade` leaves as it is in a build of
+    /// one file format.
+    fn finalize_upgrade(&self, schema: &Committed) -> Result<DynRows, write::Error> {
+        let row = super::settings::format_row(schema, &self.pager, &self.file)?;
+        let def = schema
+            .relation(engine_relation(schema, engine_rel::FORMAT))
+            .elem_def;
+        let elem = Ty::Data {
+            def,
+            args: Vec::new(),
+            ctors: None,
+        };
+        Ok(rows(schema, elem, vec![row]))
+    }
+
     /// Run command `c` of `p` in `tx`, over `local`, what `tx` holds outside the file. Returns
     /// its rows.
     pub(super) fn command(
@@ -950,6 +967,7 @@ impl<R: Runtime> Entered<'_, R> {
                 path,
                 sums_text,
             } => self.export(tx, p, (*source, path, *sums_text), local, bounds),
+            Command::FinalizeUpgrade => self.finalize_upgrade(schema),
             Command::PrintSchema => Err(write::Broken::Undispatched(word(c)).into()),
             other => Err(write::Error::Exec(exec::Error::Unsupported(format!(
                 "`{}`",

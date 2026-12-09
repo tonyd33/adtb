@@ -853,7 +853,9 @@ the state at its snapshot: a restore of it to any other point fails with
 `RestorePointUnavailable`, `oldest` and `newest` both the snapshot's
 position. The restored file has a file id of its own and begins a new
 epoch, so no position of the dumped database is a position of a commit
-of the restored one (§7.1). A restore that fails with `Fatal { reason:
+of the restored one (§7.1). A restore refuses create options stating a
+page size as [catalog.md](catalog.md#104-format-and-session-settings)
+states. A restore that fails with `Fatal { reason:
 Storage {..} }` has an undetermined outcome: the target then holds
 nothing or a complete, checked database, never a partial one.
 

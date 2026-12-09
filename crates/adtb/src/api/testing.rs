@@ -16,6 +16,7 @@ impl CreateOptions {
         CreateOptions {
             after: None,
             replay: Some(std::collections::BTreeSet::new()),
+            page_size: None,
         }
     }
 }

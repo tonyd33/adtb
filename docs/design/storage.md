@@ -69,7 +69,7 @@ header write therefore leaves the other copy intact. Data pages start
 at page 2.
 
 The header holds a magic number, the file id, the lowest and
-highest page format versions present, the finalization state of a
+highest file formats present, the finalization state of a
 format upgrade ([../spec/catalog.md §12.2](../spec/catalog.md#122-upgrades-and-downgrade)),
 the location of the last checkpoint record (§6), the root of the
 catalog, the encryption parameters when the file is encrypted (§4),
@@ -77,6 +77,14 @@ the page of the damage list (§6) with the stale log blocks recovery
 found and the list does not hold yet (§7), the page size (§1.1),
 whether page writes are atomic on the device (§5.2), and the current
 primary epoch ([replication.md §6](replication.md#6-epochs-and-fencing)).
+
+The file format numbers the layout of the whole file and its log; the
+format field of a page (§2.1) numbers only the layout of its kind's
+contents. A build writes one file format
+and opens only a file whose lowest and highest formats are both that
+format: one with a newer format is refused as too new, naming it, and
+any other as too old, naming the lower. Creating a file records the
+build's format as both.
 
 A header copy occupies the first 4096 bytes of its page; copy 1
 starts at the page size, so a reader that cannot read copy 0 finds
@@ -94,9 +102,9 @@ offset  size  field
 40      4     page size
 44      4     log block size
 48      8     log segment size
-56      2     lowest page format present
-58      2     highest page format present
-60      2     format upgrade finalization state
+56      2     lowest file format present
+58      2     highest file format present, the file's format
+60      2     format upgrade finalization state: 0 when no upgrade is pending
 62      2     flags: bit 0 page writes are atomic on the device
 64      8     LSN of the last checkpoint record
 72      8     page id of the catalog root, 0 before the catalog exists

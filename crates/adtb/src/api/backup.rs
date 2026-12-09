@@ -88,6 +88,7 @@ pub(super) fn refused(e: BackupError) -> Error {
         BackupError::UnknownFormat(format) => {
             Error::invalid(format!("this engine does not read backup format {format}"))
         }
+        BackupError::FileFormat(e) => Error::invalid(super::corrupt(e).to_string()),
         BackupError::OtherKind(kind) => {
             Error::invalid(format!("this engine does not restore a {kind}"))
         }
@@ -117,8 +118,8 @@ fn manifest_row(schema: &Schema, manifest: &str) -> DynRows {
     rows(schema, ty, vec![row])
 }
 
-fn log_dir_of(options: &OpenOptions, path: &str) -> String {
-    options.storage(path).log_dir()
+fn log_dir_of(options: &OpenOptions, path: &str) -> Result<String, Error> {
+    Ok(options.restore_storage(path)?.log_dir())
 }
 
 /// What a restore wrote: the manifest of its source, the pages a backup lists as copied damaged,
@@ -142,6 +143,7 @@ fn restored<R: Runtime>(
 ) -> Result<Restored, Error> {
     refuse_scheme(source)?;
     refuse_scheme(path)?;
+    let log_dir = log_dir_of(options, path)?;
     if storage::is_dump(rt, source).map_err(refused)? {
         let (manifest, dormant) =
             super::dump::restore_dump(rt, (source, phrase), path, to, options)?;
@@ -168,7 +170,6 @@ fn restored<R: Runtime>(
         },
         RestorePoint::Version(v) => Point::Before(v),
     };
-    let log_dir = log_dir_of(options, path);
     let (manifest, _) =
         storage::restore_to(rt, source, (path, &log_dir), (archive.as_deref(), point))
             .map_err(refused)?;
@@ -185,7 +186,7 @@ fn restore_checked<R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Manifest, Error> {
-    storage::restore_file(rt, source, path, &log_dir_of(options, path)).map_err(refused)
+    storage::restore_file(rt, source, path, &log_dir_of(options, path)?).map_err(refused)
 }
 
 /// Restore the backup at `archive` as the new database file `path` of runtime `rt`. Returns the

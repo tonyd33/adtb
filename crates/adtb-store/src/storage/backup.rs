@@ -16,9 +16,9 @@ use super::chain::{self, Base};
 use super::create::parent;
 use super::digest::{hex, sealed, unhex, unsealed};
 use super::driver::{Driver, Failed};
-use super::error::Damage;
+use super::error::{Damage, OpenError};
 use super::evidence::Judged;
-use super::header::{FileHeader, HISTORY_CAPACITY, REGION};
+use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::Pager;
@@ -112,6 +112,8 @@ pub enum BackupError {
     },
     /// The manifest is whole and written in a layout this engine does not read.
     UnknownFormat(u32),
+    /// The backed up file is of a format this build does not open, as an open refuses it.
+    FileFormat(OpenError),
     /// The manifest is whole and describes something other than a backup.
     OtherKind(String),
     /// The dump is encrypted and the restore has no passphrase, or the reverse.
@@ -1170,6 +1172,8 @@ pub fn check_backup<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, Strin
 ///   is gone once the log's rename replaced it.
 /// - A failed rename of the file whose log name cannot be taken back, and a crash between the
 ///   renames, leave a final `log_dir`, which a retry answers with `Exists`.
+/// - A backup of a file format other than [`FILE_FORMAT`](super::FILE_FORMAT) answers
+///   `FileFormat` and nothing is written.
 pub fn restore_to<R: Runtime>(
     rt: &R,
     source: &str,
@@ -1179,6 +1183,7 @@ pub fn restore_to<R: Runtime>(
     let mut fs = Fs::new(rt.clone());
     let (links, _) = chain::checked(&mut fs, source)?;
     let manifest = links[links.len() - 1].manifest().clone();
+    header::opened_format(&manifest.header).map_err(BackupError::FileFormat)?;
     let (path, log_dir) = (final_name(path), final_name(log_dir));
     let exists = || BackupError::Exists(path.to_owned());
     let log_exists = || BackupError::Exists(log_dir.to_owned());

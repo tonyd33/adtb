@@ -1,0 +1,22 @@
+# With one file format, finalize upgrade returns the row of sys::format, which shows the file
+# finalized at its format, and changes nothing a reopen reads.
+use users
+
+command
+  finalize upgrade
+----
+Format { id: format.key(1), file: "app.adt", page_size: 8192, format: 5, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
+
+reopen
+
+query
+  from f in sys::format select { format: f.format, finalized: f.finalized }
+----
+{ finalized: True, format: 5 }
+
+begin t
+
+in t error Invalid { detail: "`finalize upgrade` does not run inside a transaction" }
+  finalize upgrade
+
+rollback t

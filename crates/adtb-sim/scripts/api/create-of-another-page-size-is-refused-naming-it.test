@@ -1,0 +1,27 @@
+# This edition writes 8 KiB pages: an open whose create options state another page size is
+# refused with PastLimits naming it, and one stating 8 KiB creates the file.
+option page_size 4096
+
+schema refused PastLimits { object: "page size 4096" }
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+option page_size 16384
+
+schema refused PastLimits { object: "page size 16384" }
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+option page_size 8192
+
+schema
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+query
+  from f in sys::format select f.page_size
+----
+8192

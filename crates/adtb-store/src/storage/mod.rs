@@ -82,6 +82,9 @@ pub use dump_crypt::Passphrase;
 pub use error::{Damage, OpenError, Shape, Undecoded, io_text};
 #[cfg(any(test, feature = "testing"))]
 pub use evidence::Judged;
+pub use header::FILE_FORMAT;
+#[cfg(any(test, feature = "testing"))]
+pub use header::set_formats;
 #[cfg(any(test, feature = "testing"))]
 pub use order::ordered_for_test;
 pub use order::{Opening, Ordered, Orders};

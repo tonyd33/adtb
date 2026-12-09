@@ -592,14 +592,15 @@ pub(super) fn restore_dump<R: Runtime>(
         deployed,
         facts,
     };
-    let log_dir = options.storage(path).log_dir();
+    let log_dir = options.restore_storage(path)?.log_dir();
     let (aside, made) = storage::restore_aside(rt, path, &log_dir).map_err(refused)?;
-    let aside_log = options.storage(&aside).log_dir();
+    let aside_log = options.restore_storage(&aside)?.log_dir();
     let creating = storage::creating(&aside);
     let opening = OpenOptions {
         create: Some(CreateOptions {
             after: Some(manifest.snapshot),
             replay: Some(held),
+            page_size: None,
         }),
         registrations: Vec::new(),
         ..options.clone()

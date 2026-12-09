@@ -6,9 +6,13 @@ use crate::runtime::{AlignedBuf, Runtime};
 
 use super::block::{LogFinding, LogProblem};
 use super::crc::crc32c_skipping;
+use super::error::OpenError;
 use super::page::{MAX_PAGE_SIZE, MIN_PAGE_SIZE, valid_page_size};
 use super::pager::Pager;
 use super::{Lsn, Pid};
+
+/// The file format this build writes, and the only one it opens.
+pub const FILE_FORMAT: u16 = 5;
 
 /// The bytes of a header copy at the start of its page; the rest of the page is unused.
 pub(super) const REGION: usize = 4096;
@@ -230,6 +234,40 @@ fn log_damage(bytes: &[u8]) -> Option<Vec<LogFinding>> {
         .collect()
 }
 
+/// Returns the refusal of a file whose header records a format other than [`FILE_FORMAT`]: too
+/// new when either recorded format is newer, else too old.
+pub(super) fn opened_format(h: &FileHeader) -> Result<(), OpenError> {
+    let (low, high) = (h.lowest_format, h.highest_format);
+    if low > FILE_FORMAT || high > FILE_FORMAT {
+        Err(OpenError::FormatTooNew(low.max(high)))
+    } else if low < FILE_FORMAT || high < FILE_FORMAT {
+        Err(OpenError::FormatTooOld(low.min(high)))
+    } else {
+        Ok(())
+    }
+}
+
+/// Rewrite both header copies of `file`, the bytes of a file of `page`-byte pages, to record the
+/// formats `lowest` and `highest`.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_formats(file: &mut [u8], page: usize, (lowest, highest): (u16, u16)) {
+    let copies = (
+        FileHeader::decode(0, &file[..page]),
+        FileHeader::decode(1, &file[page..2 * page]),
+    );
+    let (_, header) = choose(copies.0, copies.1).expect("a header copy verifies");
+    let header = FileHeader {
+        lowest_format: lowest,
+        highest_format: highest,
+        ..header
+    };
+    for copy in [0, 1] {
+        let at = copy as usize * page;
+        let bytes = header.encode(copy);
+        file[at..at + bytes.len()].copy_from_slice(&bytes);
+    }
+}
+
 /// Returns the byte offsets where copy 1 may start: one per page size a file may have.
 pub(super) fn second_copy_offsets() -> impl Iterator<Item = u64> {
     (MIN_PAGE_SIZE.trailing_zeros()..=MAX_PAGE_SIZE.trailing_zeros()).map(|s| 1u64 << s)
@@ -377,6 +415,16 @@ impl<R: Runtime> Pager<R> {
     pub(super) fn read_header<T>(&self, f: impl FnOnce(&FileHeader) -> T) -> T {
         let (marks, list) = (self.quarantine_page(), self.damage_list_page());
         self.header().read(self.rt(), marks, list, f)
+    }
+
+    /// Returns the file's format: the highest its header records.
+    pub fn file_format(&self) -> u16 {
+        self.read_header(|h| h.highest_format)
+    }
+
+    /// Returns whether the header records no pending upgrade of the file's format.
+    pub fn finalized(&self) -> bool {
+        self.read_header(|h| h.upgrade_state == 0)
     }
 
     /// Returns the page the file header names as the catalog's root, `Pid(0)` before one is set.

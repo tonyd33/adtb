@@ -15,9 +15,9 @@ use crate::storage::{
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{
-    ArchiveTarget, CallOptions, CancelToken, Database, Error, FatalReason, Log, OpenOptions,
-    Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions, proof_in, prove_in,
-    restore_in,
+    ArchiveTarget, CallOptions, CancelToken, CreateOptions, Database, Error, FatalReason, Log,
+    OpenOptions, Position, Proof, RejectReason, RestorePoint, TxnCallOptions, TxnOptions, proof_in,
+    prove_in, restore_in,
 };
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_sys::runtime::Faults;
@@ -473,9 +473,39 @@ fn replaced(body: &str, key: &str, value: &str) -> String {
     body.lines().map(line).collect()
 }
 
-/// Damage a part, drop one, flip the manifest's bytes, or seal a manifest naming a format, a field
-/// out of bounds, a part outside the backup or no log: a restore refuses each naming the first part
-/// that fails, or the format it does not read, and writes nothing.
+/// Returns each backup of `base` resealed to record a file format this build does not open, with
+/// the refusal of its restore: the open's text.
+fn file_format_cases(base: &Files) -> Vec<(String, Files, RejectReason)> {
+    let f = storage::FILE_FORMAT;
+    [
+        (
+            (f - 1, f - 1),
+            format!(
+                "the file is of the older format {}, which this release does not open",
+                f - 1
+            ),
+        ),
+        (
+            (f + 1, f + 1),
+            format!("the file was written by the newer format {}", f + 1),
+        ),
+    ]
+    .into_iter()
+    .map(|(formats, detail)| {
+        let value = format!("{} {}", formats.0, formats.1);
+        let files = resealed(base.clone(), |b| replaced(b, "page_formats", &value));
+        (
+            format!("page_formats {value}"),
+            files,
+            RejectReason::Invalid { detail },
+        )
+    })
+    .collect()
+}
+
+/// Damage a part, drop one, flip the manifest's bytes, or seal a manifest naming a format, a file
+/// format, a field out of bounds, a part outside the backup or no log: a restore refuses each
+/// naming the first part that fails, or the format it does not read, and writes nothing.
 #[test]
 fn every_damaged_or_resealed_backup_is_refused_naming_what_failed_and_writes_nothing() {
     let base = backed_up(4);
@@ -536,6 +566,7 @@ fn every_damaged_or_resealed_backup_is_refused_naming_what_failed_and_writes_not
             damaged("log"),
         ),
     ];
+    cases.extend(file_format_cases(&base));
     let max = u64::MAX.to_string();
     let out_of_bounds = [
         ("log_block", "0"),
@@ -573,7 +604,28 @@ fn every_damaged_or_resealed_backup_is_refused_naming_what_failed_and_writes_not
         assert_eq!(Err(want), got, "{label}");
         assert!(*files == sim.files(), "{label}: the refused restore wrote");
     }
-    assert_reached("a damaged or resealed backup", cases.len(), 22);
+    assert_reached("a damaged or resealed backup", cases.len(), 24);
+}
+
+/// A restore given create options stating a page size this build does not write is refused, with
+/// the text of the open's refusal, and writes nothing.
+#[test]
+fn a_restore_given_another_page_size_is_refused_and_writes_nothing() {
+    let base = backed_up(4);
+    let mut sim = Sim::with_files(15, Config::default(), base.clone());
+    let options = OpenOptions {
+        create: Some(CreateOptions::default().with_page_size(4096)),
+        ..no_create()
+    };
+    let got = process::run(&mut sim, |rt| {
+        restore_in(rt, &archive(), COPY, RestorePoint::Latest, &options).map(|_| ())
+    });
+    let detail = "page size 4096 expands past this build's limits".to_owned();
+    let want = Error::Rejected {
+        reason: RejectReason::Invalid { detail },
+    };
+    assert_eq!(Err(want), got);
+    assert!(base == sim.files(), "the refused restore wrote");
 }
 
 #[test]

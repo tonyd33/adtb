@@ -2104,9 +2104,13 @@ let db = adtb::open("app.adt", &schema::LOG, &[&queries::BUNDLE],
 ### 10.4 Format and session settings
 
 Format settings are fixed when the file is created and recorded in its
-header: the page size and the checksum or encryption algorithm. The
-page size is a power of two from 4 KiB to 64 KiB, 4 KiB by default;
-every page of the file has that size. They
+header: the page size and the checksum or encryption algorithm. This
+edition writes 8 KiB pages, and every page of the file has that size;
+an open whose create options state another page size is refused,
+whether or not the file exists, with `PastLimits` naming it:
+`PastLimits { object: "page size 4096" }` for 4 KiB. A restore, of a
+dump or a backup, given such options is refused before it writes
+anything, with `Invalid` whose detail is that refusal's text. Format settings
 change only by compacting into a new file (§11.3) that states new
 values. `sys::format` shows them (§12.2).
 
@@ -2314,7 +2318,7 @@ writes every live version into a new file:
 
 - Offline, with the file closed, through the tool:
   `$ adtb compact app.adt --into app.compact.adt`. This is also the way to
-  change a format setting: `--page-size 16KiB`.
+  change a format setting.
 - Online, by the `compact` command, while the database serves calls:
   the engine copies the database at a snapshot into the new file,
   catches up with the commits made since, and switches to the new file
@@ -2424,6 +2428,12 @@ its format; a dump that build wrote restores.
 Replicas upgrade to a new release before the primary: a primary writes
 a new format only after every replica reports the new release
 ([replication.md](replication.md#3-schema-leases-and-upgrades-at-replicas)).
+
+`sys::format` holds one row, for the open file: `file` is its path as
+the open was given it, `page_size` its page size in bytes, `format`
+its format, `readable_by` the oldest release that opens a file of that
+format, `finalized` whether no upgrade of it is pending, and `release`
+the release that has it open.
 
 ```adt
 type Format = { id: Key format, file: Text, page_size: I64, format: I64, readable_by: Text,

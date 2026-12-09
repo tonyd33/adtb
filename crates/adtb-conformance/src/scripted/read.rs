@@ -32,6 +32,11 @@ fn option(rest: &str) -> Option<Head> {
         ("lock_ranges", n) => Head::Knob(Knob::LockRanges, size(n)?),
         ("lock_total", n) => Head::Knob(Knob::LockTotal, size(n)?),
         ("segment_size", n) => Head::Knob(Knob::SegmentSize, Some(n.parse().ok()?)),
+        ("page_size", n) => {
+            let bytes = size(n)?;
+            u32::try_from(bytes.unwrap_or(0)).ok()?;
+            Head::Knob(Knob::PageSize, bytes)
+        }
         ("archive", "") => Head::Archive(None),
         ("archive", path) if !path.contains(' ') => Head::Archive(Some(path.to_owned())),
         ("export_roots", paths) => {

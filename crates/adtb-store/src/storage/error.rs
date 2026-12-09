@@ -96,6 +96,10 @@ pub enum OpenError {
     Io(IoError),
     /// A whole copy of the file header is written in this layout, which this engine does not read.
     OtherLayout(u32),
+    /// The file header records this format, newer than [`FILE_FORMAT`](super::FILE_FORMAT).
+    FormatTooNew(u16),
+    /// The file header records this format, older than [`FILE_FORMAT`](super::FILE_FORMAT).
+    FormatTooOld(u16),
     /// The log is damaged where recovery needs it.
     Log(LogFinding),
     /// A page opening needs, an allocation bitmap page or the quarantine marks', is damaged.
@@ -213,6 +217,12 @@ impl fmt::Display for OpenError {
                 f,
                 "the file header has layout {layout}, not one this engine reads"
             ),
+            OpenError::FormatTooNew(format) => {
+                write!(f, "the file is of the newer format {format}")
+            }
+            OpenError::FormatTooOld(format) => {
+                write!(f, "the file is of the older format {format}")
+            }
             OpenError::Log(finding) => write!(f, "{finding}"),
             OpenError::Page(e) => write!(f, "{e}"),
         }

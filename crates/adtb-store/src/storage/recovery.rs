@@ -133,6 +133,10 @@ impl<R: Runtime> Pager<R> {
             drv.close(data);
             return Err(layout.map_or(OpenError::NoHeader, OpenError::OtherLayout));
         };
+        if let Err(e) = header::opened_format(&header) {
+            drv.close(data);
+            return Err(e);
+        }
         header.atomic_page_writes = options.atomic_page_writes;
         let pager = Pager::assemble(rt, options, header, copy, data);
         let mut opening = Opening::begin(&pager);

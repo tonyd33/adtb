@@ -293,9 +293,13 @@ pub(super) fn unarmed(why: storage::Unarmed) -> OpenError {
 pub(super) fn corrupt(cause: impl Into<Corruption>) -> OpenError {
     match cause.into() {
         Corruption::Catalog(catalog::Error::PastLimits(object)) => OpenError::PastLimits { object },
-        Corruption::Catalog(catalog::Error::FormatTooOld(format)) => {
+        Corruption::Catalog(catalog::Error::FormatTooOld(format))
+        | Corruption::Storage(storage::OpenError::FormatTooOld(format)) => {
             OpenError::FormatTooOld { format }
         }
+        Corruption::Storage(storage::OpenError::FormatTooNew(format)) => OpenError::FormatTooNew {
+            written_by: format!("format {format}"),
+        },
         Corruption::Catalog(catalog::Error::Spill(io)) => {
             OpenError::Io(std::io::Error::other(Io(Failure::Spill(io))))
         }
@@ -344,6 +348,8 @@ impl Corruption {
                 | O::NoHeader
                 | O::Io(_)
                 | O::OtherLayout(_)
+                | O::FormatTooNew(_)
+                | O::FormatTooOld(_)
                 | O::Log(_),
             )
             | Corruption::Normal(_)

@@ -940,6 +940,16 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
             options.fix_rounds = size;
             testing
         }
+        Knob::PageSize => {
+            let create = options.create.take().unwrap_or_default();
+            options.create = Some(match size {
+                Some(bytes) => create.with_page_size(
+                    u32::try_from(bytes).expect("a script states a page size of 32 bits"),
+                ),
+                None => CreateOptions::default(),
+            });
+            testing
+        }
         Knob::LockTuples | Knob::LockPages | Knob::LockRanges | Knob::LockTotal => {
             let engine = Limits::default();
             let mut limits = testing.limits();

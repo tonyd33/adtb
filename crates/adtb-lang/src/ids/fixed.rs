@@ -727,7 +727,8 @@ pub mod engine_rel {
             VACUUMS "vacuums",
             COMMIT_TIMES "commit_times",
             SAFE_SNAPSHOTS "safe_snapshots",
-            ARCHIVE "archive"
+            ARCHIVE "archive",
+            FORMAT "format"
         }
     }
 }
@@ -833,6 +834,15 @@ pub mod engine_field {
             JOB_PHASE "phase" 357,
             JOB_DONE "done" 358,
             JOB_STARTED "started" 359,
+        }
+        "sys" "Format" {
+            FORMAT_ID "id" 387,
+            FORMAT_FILE "file" 388,
+            FORMAT_PAGE_SIZE "page_size" 389,
+            FORMAT_FORMAT "format" 390,
+            FORMAT_READABLE_BY "readable_by" 391,
+            FORMAT_FINALIZED "finalized" 392,
+            FORMAT_RELEASE "release" 393,
         }
         "sys" "ProcessOption" {
             PROCESS_OPTION_ID "id" 367,
@@ -952,6 +962,7 @@ pub mod engine_ctor {
         "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_MARK "SafeSnapshotMark" }
         "sys" "ArchiveState" { ARCHIVE_STATE "ArchiveState" }
         "sys" "ProcessOption" { PROCESS_OPTION "ProcessOption" }
+        "sys" "Format" { FORMAT "Format" }
         "catalog" "Role" { ROLE "Role" }
         "catalog" "TypeDef" { TYPE_SUM "SumType", TYPE_NEWTYPE "Newtype" }
         "catalog" "Constructor" { CONSTRUCTOR "Constructor" }

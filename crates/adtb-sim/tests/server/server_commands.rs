@@ -120,8 +120,8 @@ const COMMANDS: &[Row] = &[
     Row {
         spec: "`finalize upgrade`",
         capability: "`maintain`",
-        forms: &[],
-        unsupported: &["finalize upgrade"],
+        forms: &[("finalize upgrade", &[Capability::Maintain])],
+        unsupported: &[],
     },
     Row {
         spec: "`set setting S = v`",

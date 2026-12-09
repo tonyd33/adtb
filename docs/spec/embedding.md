@@ -209,14 +209,18 @@ Open takes a slice of bundles of any editions; every generated
 this build's limits; a build whose limits admit it opens the file. It
 also names a file setting this build does not act on that the file holds
 at another value than its default
-([catalog.md](catalog.md#102-file-settings)).
+([catalog.md](catalog.md#102-file-settings)), and a page size the
+create options state that this build does not write
+([catalog.md](catalog.md#104-format-and-session-settings)).
 Opening charges a stored body nothing of the budget of compiling a
 text ([typing.md](typing.md)).
 
 `FormatTooNew` is returned by a release older than the one that last
-finalized the file's format ([catalog.md](catalog.md#122-upgrades-and-downgrade)).
-`FormatTooOld` is returned for a file whose catalog format, `format`,
-is older than any this release opens.
+finalized the file's format ([catalog.md](catalog.md#122-upgrades-and-downgrade));
+the file records no release, so `written_by` names that format, as
+`format 6`. `FormatTooOld` is returned for a file whose format,
+`format`, is older than any this release opens. Both name the file
+format, the one `sys::format` shows.
 A new engine release keeps writing the old format until the program
 finalizes the upgrade, which needs no `maintain` check in process. When
 readers-first refuses a catalog operator the upgrade applies,
@@ -678,6 +682,10 @@ pub struct OpenOptions {
 }
 
 pub struct CreateOptions { pub encrypted: bool }
+
+impl CreateOptions {
+    pub fn with_page_size(self, bytes: u32) -> CreateOptions;
+}
 
 pub enum KeySource {
     Passphrase(String),

@@ -63,6 +63,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use adtb_file::Disk;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{Logged, Privilege, Source};
+use adtb_lang::ids::engine_rel;
 use adtb_lang::norm;
 use adtb_lang::parse::{Options as ParseOptions, parse_migration};
 use adtb_lang::schema::Committed as CommittedSchema;
@@ -147,6 +148,18 @@ pub struct CreateOptions {
     /// Whether open replays as a restore, and the grantee, privilege and target of each grant
     /// it keeps dormant though its role exists. A grant to a role that does not exist is dormant.
     pub(crate) replay: Option<BTreeSet<(String, Privilege, String)>>,
+    page_size: Option<u32>,
+}
+
+impl CreateOptions {
+    /// Returns these options stating pages of `bytes` bytes. An open given a size this build
+    /// does not write is refused.
+    pub fn with_page_size(self, bytes: u32) -> CreateOptions {
+        CreateOptions {
+            page_size: Some(bytes),
+            ..self
+        }
+    }
 }
 
 /// The settings fixed while a handle is open.
@@ -217,20 +230,38 @@ impl OpenOptions {
         self.workers.unwrap_or(DEFAULT_WORKERS).max(1)
     }
 
-    fn storage(&self, name: &str) -> storage::Options {
-        let threads = self.workers();
+    fn pool_frames(&self) -> usize {
         let frames = self.pool_bytes.map_or(DEFAULT_POOL_FRAMES, |b| {
             usize::try_from(b / u64::from(PAGE_SIZE)).unwrap_or(usize::MAX)
         });
+        frames.max(self.workers() * LATCHES_PER_THREAD)
+    }
+
+    /// Returns the storage options of the file `name`, or `PastLimits` naming the page size the
+    /// create options state when this build does not write it.
+    fn storage(&self, name: &str) -> Result<storage::Options, OpenError> {
+        if let Some(bytes) = self.create.as_ref().and_then(|c| c.page_size)
+            && bytes != PAGE_SIZE
+        {
+            let object = format!("page size {bytes}");
+            return Err(OpenError::PastLimits { object });
+        }
         let defaults = storage::Options::new(name);
-        storage::Options {
+        Ok(storage::Options {
             page_size: PAGE_SIZE,
-            pool_frames: frames.max(threads * LATCHES_PER_THREAD),
-            threads,
+            pool_frames: self.pool_frames(),
+            threads: self.workers(),
             after: self.create.as_ref().and_then(|c| c.after),
             segment_size: self.segment_size().unwrap_or(defaults.segment_size),
             ..defaults
-        }
+        })
+    }
+
+    /// Returns [`storage`](Self::storage) for a restore, its refusal as `Invalid` with the text
+    /// of the open's.
+    fn restore_storage(&self, name: &str) -> Result<storage::Options, Error> {
+        self.storage(name)
+            .map_err(|e| Error::invalid(e.to_string()))
     }
 
     /// Returns each setting as `sys::process_options` shows it.
@@ -240,7 +271,7 @@ impl OpenOptions {
             value,
             derived: !given,
         };
-        let pool = self.storage("").pool_frames as u64 * u64::from(PAGE_SIZE);
+        let pool = self.pool_frames() as u64 * u64::from(PAGE_SIZE);
         let memory = self
             .query_memory_bytes
             .unwrap_or(DEFAULT_QUERY_MEMORY as u64);
@@ -395,6 +426,8 @@ struct Engine<R: Runtime> {
     /// The file settings, as the latest commit holds them.
     settings: Lock<Settings>,
     role_mentions: BTreeSet<String>,
+    /// The path of the database file as the open was given it.
+    file: String,
     pager: Pager<R>,
     db: Arc<write::Database<R>>,
     catalog: Arc<Catalog>,
@@ -636,6 +669,13 @@ impl<R: Runtime> Database<R> {
         self.query_text(&text, &[], &CallOptions::default())?
             .pop()
             .ok_or_else(|| Error::internal(Broken::NoRows))
+    }
+
+    /// Run `finalize upgrade`, which changes nothing in a build of one file format: open refuses
+    /// a file of any other.
+    pub fn finalize_upgrade(&self) -> Result<(), Error> {
+        self.query_text("finalize upgrade", &[], &CallOptions::default())
+            .map(drop)
     }
 
     /// Run `verify` over the whole database with the checks of the allocation bitmap, the heaps
@@ -884,7 +924,7 @@ impl<R: Runtime> Engine<R> {
         _marked: &Inside,
     ) -> Result<Engine<R>, OpenError> {
         adtb_sys::panics::install();
-        let storage = options.storage(name);
+        let storage = options.storage(name)?;
         let (pager, new, opening) = match Pager::open(rt.clone(), &storage) {
             Ok((p, opening)) => (p, None, opening),
             Err(storage::OpenError::NotFound | storage::OpenError::NoHeader)
@@ -925,7 +965,7 @@ impl<R: Runtime> Engine<R> {
         });
         let opened = opened
             .and_then(|o| o.refusing_unapplied(unapplied))
-            .and_then(|opened| Engine::of(opened, opening, options));
+            .and_then(|opened| Engine::of(opened, opening, options, name));
         if opened.is_err() {
             pager.close();
         }
@@ -989,6 +1029,7 @@ impl<R: Runtime> Engine<R> {
         opened: Opened<R>,
         opening: Opening,
         options: &OpenOptions,
+        file: &str,
     ) -> Result<Engine<R>, OpenError> {
         let owed = opening.unclean();
         drop(opening);
@@ -1000,6 +1041,12 @@ impl<R: Runtime> Engine<R> {
             catalog,
         } = opened;
         let role_mentions = server::mentioned(catalog.source());
+        let schema = parts.compiled.committed();
+        let format = settings::format_row(schema, &pager, file).map_err(corrupt)?;
+        db.set_volatile(
+            catalog::engine_relation(schema, engine_rel::FORMAT),
+            BTreeSet::from([format]),
+        );
         let db = Arc::new(db);
         let started = micros(pager.wall());
         let activity = Arc::new(server::Activity::new(
@@ -1062,6 +1109,7 @@ impl<R: Runtime> Engine<R> {
             sampler: std::sync::OnceLock::new(),
             settings: Lock::new(parts.settings),
             role_mentions,
+            file: file.to_owned(),
             pager,
             db,
             catalog,

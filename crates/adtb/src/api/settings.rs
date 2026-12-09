@@ -1,5 +1,5 @@
-//! The file settings the engine reads from `catalog::settings`, and the open-time settings it
-//! shows in `sys::process_options`.
+//! The file settings the engine reads from `catalog::settings`, the open-time settings it
+//! shows in `sys::process_options` and the format settings it shows in `sys::format`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -223,6 +223,40 @@ pub(super) fn process_options(
         })
         .collect();
     Ok(BTreeMap::from([(rel, rows)]))
+}
+
+/// The first release that opens a file of [`FILE_FORMAT`](crate::storage::FILE_FORMAT).
+const READABLE_BY: &str = match crate::storage::FILE_FORMAT {
+    5 => "0.1.0",
+    _ => panic!("name the first release that opens the file format"),
+};
+
+/// Returns the one row of `sys::format` of `schema`, showing the file `pager` holds, opened as
+/// `file`.
+pub(super) fn format_row<R: Runtime>(
+    schema: &Schema,
+    pager: &Pager<R>,
+    file: &str,
+) -> Result<Val, write::Error> {
+    let fields = [
+        f::FORMAT_ID,
+        f::FORMAT_FILE,
+        f::FORMAT_PAGE_SIZE,
+        f::FORMAT_FORMAT,
+        f::FORMAT_READABLE_BY,
+        f::FORMAT_FINALIZED,
+        f::FORMAT_RELEASE,
+    ];
+    let layout = EngineRow::new(schema, k::FORMAT, fields)?;
+    Ok(layout.row([
+        Val::Int(1),
+        Val::text(file),
+        Val::Int(saturated(pager.page_size())),
+        Val::Int(i64::from(pager.file_format())),
+        Val::text(READABLE_BY),
+        Val::bool(pager.finalized()),
+        Val::text(env!("CARGO_PKG_VERSION")),
+    ]))
 }
 
 #[cfg(test)]

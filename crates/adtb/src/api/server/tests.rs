@@ -372,7 +372,7 @@ fn an_overlapping_drop_forces_a_canonical_grant_writer_to_recheck_the_role() {
 fn a_rebuild_does_not_overwrite_another_change_of_the_catalog() {
     process::once(406, |rt| {
         let options = open::options(1);
-        let pager = Pager::create(rt.clone(), &options.storage("changing.adt")).unwrap();
+        let pager = Pager::create(rt.clone(), &options.storage("changing.adt").unwrap()).unwrap();
         let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
         let rebuild = catalog
             .begin_reindexing(&RebuildTurn::alone(), &pager, &txns)
@@ -415,7 +415,7 @@ fn a_rebuild_does_not_overwrite_another_change_of_the_catalog() {
 fn opening_an_empty_legacy_roles_table_preserves_a_full_counter_page() {
     process::once(407, |rt| {
         let options = open::options(1);
-        let pager = Pager::create(rt.clone(), &options.storage(open::FILE)).unwrap();
+        let pager = Pager::create(rt.clone(), &options.storage(open::FILE).unwrap()).unwrap();
         let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
         let roles = Codec::<RoleRow>::new(catalog.schema());
         assert!(catalog.committed(&pager, &txns, &roles).unwrap().is_empty());
@@ -441,7 +441,7 @@ fn opening_an_empty_legacy_roles_table_preserves_a_full_counter_page() {
 }
 
 fn legacy_roles(rt: &SimRuntime, roles: &[(i64, &str)]) {
-    let pager = Pager::create(rt.clone(), &open::options(1).storage(open::FILE)).unwrap();
+    let pager = Pager::create(rt.clone(), &open::options(1).storage(open::FILE).unwrap()).unwrap();
     let (catalog, txns) = Catalog::open(rt.clone(), &pager).unwrap();
     let t = Tables::new(catalog.schema(), crate::api::TxnId(1), None);
     let inserted = roles
@@ -509,7 +509,7 @@ fn a_nonempty_ownerless_roles_table_is_refused_and_releases_open_resources() {
                 matches!(result, Err(OpenError::Corrupt { detail }) if detail == "a nonempty roles relation has no schema owner")
             );
         }
-        let (pager, _) = Pager::open(rt.clone(), &options.storage(open::FILE)).unwrap();
+        let (pager, _) = Pager::open(rt.clone(), &options.storage(open::FILE).unwrap()).unwrap();
         let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
         let roles = Codec::<RoleRow>::new(catalog.schema());
         assert_eq!(1, catalog.committed(&pager, &txns, &roles).unwrap().len());

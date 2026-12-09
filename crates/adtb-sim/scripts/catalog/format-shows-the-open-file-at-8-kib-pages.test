@@ -1,0 +1,20 @@
+# sys::format holds one row for the open file: its name, its 8 KiB page size, its format, the
+# first release that reads that format, that no upgrade is pending and the release that has it
+# open. Reopening shows the same row.
+use users
+
+query
+  from f in sys::format
+  select { file: f.file, page_size: f.page_size, format: f.format, readable_by: f.readable_by,
+           finalized: f.finalized, release: f.release }
+----
+{ file: "app.adt", finalized: True, format: 5, page_size: 8192, readable_by: "0.1.0", release: "0.1.0" }
+
+reopen
+
+query
+  from f in sys::format
+  select { file: f.file, page_size: f.page_size, format: f.format, readable_by: f.readable_by,
+           finalized: f.finalized, release: f.release }
+----
+{ file: "app.adt", finalized: True, format: 5, page_size: 8192, readable_by: "0.1.0", release: "0.1.0" }

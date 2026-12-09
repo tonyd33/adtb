@@ -1,9 +1,9 @@
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::storage::{HEADER_LEN, Lsn, PageError, Pager, Pid};
+use crate::storage::{FILE_FORMAT, HEADER_LEN, Lsn, PageError, Pager, Pid};
 
-/// The format of the catalog's root page.
-pub(super) const FORMAT: u16 = 5;
+/// The format of the catalog's root page: the file's.
+pub(super) const FORMAT: u16 = FILE_FORMAT;
 
 /// The stored `changing` of a root page whose catalog is naming its page of generated counters;
 /// no transaction has this id.
