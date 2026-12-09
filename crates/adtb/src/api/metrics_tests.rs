@@ -57,10 +57,10 @@ fn metrics(db: &Database<OsRuntime>) -> BTreeSet<Val> {
         .collect()
 }
 
-/// `Database::metrics` reports, read with no write in progress, the rows of `sys::ctor_stats`
+/// `Database::metrics` reports, read with no write or vacuum in progress, the rows of `sys::ctor_stats`
 /// of every constructor relation, and the live rows the writes left.
 #[test]
-fn metrics_agree_with_ctor_stats_at_one_snapshot() {
+fn metrics_agree_with_ctor_stats_read_while_no_vacuum_runs() {
     let scratch = Scratch::new("metrics", "agree");
     let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
     let options = OpenOptions {
@@ -77,8 +77,14 @@ fn metrics_agree_with_ctor_stats_at_one_snapshot() {
     run(&db, "vacuum payments");
     run(&db, "insert payments.Invoice { due: \"June\" }");
     run(&db, "delete p in payments.Invoice where p.due == \"May\"");
-    let stats: BTreeSet<Val> = run(&db, STATS).into_iter().collect();
-    let metrics = metrics(&db);
+    // A background vacuum of a catalog relation changes its row between two reads.
+    let (stats, metrics) = (0..20)
+        .find_map(|_| {
+            let before = metrics(&db);
+            let stats: BTreeSet<Val> = run(&db, STATS).into_iter().collect();
+            (metrics(&db) == before).then_some((stats, before))
+        })
+        .expect("no vacuum runs between two metrics reads in 20 tries");
     assert_eq!(stats, metrics);
     let payments: Vec<(String, u64, bool)> = (db.metrics().ctors().iter())
         .filter(|c| c.relation() == "shop::payments")

@@ -907,9 +907,20 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
     )
 }
 
+/// Why a reader's version is too old to register now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stale {
+    /// A constructor it would read, enabled since its version, as `relation.Ctor` or `Type.Ctor`.
+    Enabled(String),
+    /// A constraint, check or unique of its version whose drop has taken effect since, as
+    /// [`dropped_since`] names it.
+    Dropped(String),
+}
+
 /// Returns the constructor `reader` would read that is enabled now and absent at its
-/// version, as `relation.Ctor` or `Type.Ctor`, under the rules by which a live reader blocks
-/// its enable, `source` holding the log and `now` its current schema.
+/// version, under the rules by which a live reader blocks its enable, else the object of its
+/// version [`dropped_since`] returns, `source` holding the log and `now` its current schema
+/// keeping every pending drop.
 ///
 /// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
 /// reads or writes names nothing at its version.
@@ -917,7 +928,7 @@ pub(crate) fn stale(
     source: &Source,
     now: &Schema,
     reader: &Reader,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<Stale>, Error> {
     let refused = |why: String| Error::Refused(vec![why]);
     let schema = schema_at(source, reader.version).ok_or_else(|| {
         refused(format!(
@@ -931,7 +942,7 @@ pub(crate) fn stale(
         for (c, ctor) in now.ty(rel.elem_def).ctors().iter().enumerate() {
             let c = u32::try_from(c).expect("a sum has fewer than 2^32 constructors");
             if now.stage(r, c) != Stage::Declared && p.blocks(now, r, c).is_some() {
-                return Ok(Some(format!("{}.{}", rel.name, ctor.name)));
+                return Ok(Some(Stale::Enabled(format!("{}.{}", rel.name, ctor.name))));
             }
         }
     }
@@ -939,10 +950,57 @@ pub(crate) fn stale(
         let (def, k) = (c.def(), c.index());
         if now.value_stage(def, k) != Stage::Declared && p.blocks_value(now, def, k).is_some() {
             let t = now.ty(def);
-            return Ok(Some(format!("{}.{}", t.name, t.ctors()[k as usize].name)));
+            let ctor = format!("{}.{}", t.name, t.ctors()[k as usize].name);
+            return Ok(Some(Stale::Enabled(ctor)));
         }
     }
-    Ok(None)
+    Ok(dropped_since(source, now, reader)?.map(Stale::Dropped))
+}
+
+/// Returns the qualified name of a constraint or check of the version `reader` pins that `now`,
+/// the schema keeping every pending drop, lacks, or else the relation and clause of such a unique
+/// of a relation `now` holds: an object whose drop has taken effect since that version.
+fn dropped_since(source: &Source, now: &Schema, reader: &Reader) -> Result<Option<String>, Error> {
+    let pinned = source_at(source, reader.version).ok_or_else(|| {
+        Error::Refused(vec![format!(
+            "bundle {} is pinned at version {}, which the log does not hold",
+            reader.bundle, reader.version
+        )])
+    })?;
+    let schema = pinned.schema().map_err(|ds| {
+        Error::from(Broken::Unchecked(
+            format!("version {}", reader.version),
+            ds.into_iter().map(|d| d.diag).collect(),
+        ))
+    })?;
+    let ids = now.ids();
+    let held: BTreeSet<CatConstraintId> = (ids.constraint_ids().map(|(_, id)| id))
+        .chain(ids.check_ids().map(|(_, id)| id))
+        .collect();
+    let named = |m, name: &str| format!("{}::{name}", schema.module(m).name);
+    let pinned_ids = schema.ids();
+    for (i, id) in pinned_ids.constraint_ids() {
+        if !held.contains(&id) {
+            let c = schema.constraint(i);
+            return Ok(Some(named(c.module, &c.name)));
+        }
+    }
+    for (i, id) in pinned_ids.check_ids() {
+        if !held.contains(&id) {
+            let c = schema.check(i);
+            return Ok(Some(named(c.module, &c.name)));
+        }
+    }
+    let kept = unique_ids(now);
+    let relations: BTreeSet<CatRelId> = ids.relation_ids().map(|(_, id)| id).collect();
+    let texts = ElementTexts::of(&pinned, &schema)?;
+    let lost = uniques(&schema, &texts)
+        .into_iter()
+        .find(|(id, (r, _))| !kept.contains(id) && relations.contains(&rel_id(&schema, *r)));
+    Ok(lost.map(|(_, (r, clause))| {
+        let rel = schema.relation(r);
+        format!("{} {clause}", named(rel.module, &rel.name))
+    }))
 }
 
 /// Returns the schema of the version `v` of `source`'s log.

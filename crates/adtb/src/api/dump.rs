@@ -29,8 +29,8 @@ use super::entered::Enters;
 use super::error::{FatalReason, RejectReason};
 use super::statements::Refusal;
 use super::{
-    CallOptions, CreateOptions, Database, Entered, Error, Log, OWNER_ID, OpenError, OpenOptions,
-    Position,
+    CallOptions, CreateOptions, Database, Engine, Entered, Error, Log, OWNER_ID, OpenError,
+    OpenOptions, Position, Registration, registered,
 };
 
 #[cfg(test)]
@@ -474,8 +474,8 @@ fn read_bundles<'t>(
 }
 
 /// Returns the id, family, registration mark and rows of bundle `name` from `text`, its entry
-/// after the header line, once its `catalog::bundles` holds `name`'s row alone and its other rows
-/// are that bundle's.
+/// after the header line, once its `catalog::bundles` holds `name`'s row alone, its other rows
+/// are that bundle's and its mark's text is a bundle file of that row's header.
 fn read_bundle(
     schema: &Schema,
     text: &str,
@@ -504,7 +504,10 @@ fn read_bundle(
     let owned = b.owned(schema, &rows, bundle.id, row).ok()?;
     let id = bundle.id;
     let family = bundle.header.family.clone();
-    (bundle.header.name == name && owned == rows).then_some((id, family, mark, rows))
+    let marked = mark.as_ref().is_none_or(|m| {
+        Registration::bundle(m.text.as_str()).is_ok_and(|r| r.header() == Some(&bundle.header))
+    });
+    (bundle.header.name == name && owned == rows && marked).then_some((id, family, mark, rows))
 }
 
 fn sequenced(schema: &Schema, r: RelId) -> bool {
@@ -661,7 +664,8 @@ fn restore_entries<R: Runtime>(
 
 /// Write a new database file of runtime `rt`, with its log directory, from `entries` as
 /// [`restore_entries`] does, at the name `aside` gives once the entries check, publishing it
-/// under no other name.
+/// under no other name. Fail with `DumpDamaged` naming a bundle's entry when an open of the file
+/// built would refuse that bundle's registration.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn build_entries<R: Runtime>(
     rt: &R,
@@ -720,48 +724,49 @@ fn build_entries<R: Runtime>(
         registrations: Vec::new(),
         ..options.clone()
     };
+    let unopened = |e: OpenError| match e {
+        OpenError::HostFnMissing { name } => Error::Fatal {
+            reason: FatalReason::MissingFunction { function: name },
+        },
+        OpenError::Io(error) => Error::storage(Failure::Open {
+            path: aside.clone(),
+            error,
+        }),
+        refused @ OpenError::Corrupt { .. } => Error::storage(Failure::Aside {
+            path: aside.clone(),
+            refused,
+        }),
+        OpenError::MigrationRefused {
+            reason:
+                reason @ Error::Rejected {
+                    reason: RejectReason::Internal { .. },
+                },
+            ..
+        } => reason,
+        OpenError::MigrationRefused {
+            reason: Error::Rejected { .. },
+            ..
+        } => damaged(LOG),
+        OpenError::MigrationRefused { reason, .. } => reason,
+        e @ (OpenError::Locked { .. }
+        | OpenError::AlreadyOpen
+        | OpenError::NotFound
+        | OpenError::KeyRequired
+        | OpenError::WrongKey
+        | OpenError::FormatTooNew { .. }
+        | OpenError::FormatTooOld { .. }) => Error::invalid(format!(
+            "the file the restore builds, `{aside}`, does not open: {e}"
+        )),
+        e @ (OpenError::Diverged { .. }
+        | OpenError::RegistrationRefused { .. }
+        | OpenError::HostFnMismatch { .. }
+        | OpenError::DowngradeRefused { .. }
+        | OpenError::PastLimits { .. }) => {
+            Error::invalid(format!("the dumped log does not open: {e}"))
+        }
+    };
     let open = |log: Log, options: &OpenOptions| {
-        Database::open_in(rt.clone(), &aside, &log, options).map_err(|e| match e {
-            OpenError::HostFnMissing { name } => Error::Fatal {
-                reason: FatalReason::MissingFunction { function: name },
-            },
-            OpenError::Io(error) => Error::storage(Failure::Open {
-                path: aside.clone(),
-                error,
-            }),
-            refused @ OpenError::Corrupt { .. } => Error::storage(Failure::Aside {
-                path: aside.clone(),
-                refused,
-            }),
-            OpenError::MigrationRefused {
-                reason:
-                    reason @ Error::Rejected {
-                        reason: RejectReason::Internal { .. },
-                    },
-                ..
-            } => reason,
-            OpenError::MigrationRefused {
-                reason: Error::Rejected { .. },
-                ..
-            } => damaged(LOG),
-            OpenError::MigrationRefused { reason, .. } => reason,
-            e @ (OpenError::Locked { .. }
-            | OpenError::AlreadyOpen
-            | OpenError::NotFound
-            | OpenError::KeyRequired
-            | OpenError::WrongKey
-            | OpenError::FormatTooNew { .. }
-            | OpenError::FormatTooOld { .. }) => Error::invalid(format!(
-                "the file the restore builds, `{aside}`, does not open: {e}"
-            )),
-            e @ (OpenError::Diverged { .. }
-            | OpenError::RegistrationRefused { .. }
-            | OpenError::HostFnMismatch { .. }
-            | OpenError::DowngradeRefused { .. }
-            | OpenError::PastLimits { .. }) => {
-                Error::invalid(format!("the dumped log does not open: {e}"))
-            }
-        })
+        Database::open_in(rt.clone(), &aside, &log, options).map_err(unopened)
     };
     open(Log::default(), &opening)
         .and_then(|db| {
@@ -784,9 +789,33 @@ fn build_entries<R: Runtime>(
                     .carry_rows(carried)
                     .map(|()| dormant)
             });
+            let filled = filled.and_then(|dormant| {
+                let refused = |e| match e {
+                    OpenError::RegistrationRefused {
+                        bundle,
+                        reason: Error::Rejected { reason },
+                    } if !matches!(reason, RejectReason::Internal { .. }) => {
+                        damaged(&format!("{BUNDLES}{bundle}"))
+                    }
+                    e => unopened(e),
+                };
+                let engine = db.engine.call()?;
+                reregistered(&engine).map_err(refused)?;
+                Ok(dormant)
+            });
             let closed = db.close();
             filled.and_then(|dormant| closed.map(|()| dormant))
         })
+}
+
+/// Check each bundle of `e` that an open registers again, a live bundle a role registered by the
+/// command, as the open does, writing nothing.
+fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
+    let (stored, s) = super::settings::deployed_state(&e.catalog, &e.pager, e.db.txns())?;
+    let now = e.clock();
+    let regs = super::commanded(&[], &stored, now, &s)?;
+    let over = registered::Over::new(&e.source, &e.compiled, &e.hash);
+    registered::register(&over, &regs, &stored, now, &s).map(drop)
 }
 
 /// Returns `rows`, the `settings` entry's.

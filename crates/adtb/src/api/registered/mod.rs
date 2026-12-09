@@ -642,8 +642,8 @@ pub(super) fn registration(
         }
     }
     pinned_within(&c, over)?;
-    if let Some(ctor) = stale(over, &c)? {
-        return Err(bundle::stale(stored, h, now, s, ctor));
+    if let Some(why) = stale(over, &c)? {
+        return Err(bundle::stale(stored, h, now, s, why));
     }
     Ok(c)
 }
@@ -709,7 +709,7 @@ pub(super) fn downgrade(
         let Ok(c) = checked(&pin.over(), r) else {
             continue;
         };
-        if let Ok(Some(ctor)) = stale(&now, &c) {
+        if let Ok(Some(catalog::Stale::Enabled(ctor))) = stale(&now, &c) {
             return Err(OpenError::DowngradeRefused {
                 cause: format!(
                     "bundle {}, pinned at version {}, reads {ctor}, enabled since",
@@ -785,8 +785,8 @@ fn pinned(
     Ok(Some(pin))
 }
 
-/// Returns the constructor the bundle `c` would read that is enabled now and absent at its pin.
-fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<String>, Error> {
+/// Returns why the pin of bundle `c` is too old to register now, as [`catalog::stale`] does.
+fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<catalog::Stale>, Error> {
     let Some(reader) = c.reader() else {
         return Ok(None);
     };

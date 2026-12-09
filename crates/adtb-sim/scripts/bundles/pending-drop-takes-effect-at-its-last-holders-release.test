@@ -1,6 +1,6 @@
 # A pending drop held by two bundles carries across opens, stays while one holder is live, takes
-# effect once the last is released, and a released hold does not return when its bundle is
-# presented again.
+# effect once the last is released, and a released holder presented again is refused, the hold not
+# returning.
 seed 102
 use states
 log
@@ -46,14 +46,13 @@ error Violated { constraint: "auth::no_blank", report: 1 rows, redacted: 0 }
 bundle web-2.0 pins 2 edition "2026-10"
   import auth
   query count () -> I64 = count(key u for u in users)
+reopen refused RegistrationRefused { bundle: "web-2.0", reason: Rejected { reason: BundleExpired { bundle: "web-2.0", query: "" } } }
+
 reopen
 
 run
   insert users { name: "" }
 
-bundle web-2.0 pins 2 edition "2026-10"
-  import auth
-  query count () -> I64 = count(key u for u in users)
 migrate
   module auth
   drop field User.name

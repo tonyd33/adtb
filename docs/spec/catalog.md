@@ -669,7 +669,7 @@ header clause `hide new constructors`
 commits durably before the open's migrations, or by the command
 `supersede bundle` ([applications.md](applications.md#44-supersession)).
 A `Superseded` bundle is not a live reader. Registering it again with
-identical content runs checks 3 to 5 of
+identical content runs checks 3 to 6 of
 [applications.md §4.1](applications.md#41-registration) and may be
 refused with `BundleStale` or `BundleExpired`; a `Retired` one is
 retired for good.
@@ -990,7 +990,7 @@ wire's 32-bit epoch and 64-bit log position.
 | `CatalogMismatch` | a Hello binding names a catalog version other than the one the bundle pins; `catalog` is the pinned one | [wire.md](wire.md#32-hello) |
 | `Retired` | the bundle is retired; bound connections are refused too | [applications.md](applications.md#43-retirement) |
 | `BundleExpired` | a bind, call or lease renewal of an expired bundle, on the primary or a replica; or a registration of an expired or superseded bundle one of whose queries or transactions has no translation to the current version; evolution.md §7.3 lists the other refusals of an expired one | [evolution.md](evolution.md#73-expired-bundles), [applications.md](applications.md#42-leases) |
-| `BundleStale` | a bundle registering at a version before an enabled constructor it would read | [applications.md](applications.md#41-registration) |
+| `BundleStale` | a bundle registering at a version before an enabled constructor it would read, or holding a constraint, check or unique whose drop has taken effect | [applications.md](applications.md#41-registration) |
 | `DowngradeRefused` | an embedded open with an older bundle whose reads include a constructor enabled since, or whose host function was redefined since; `cause` names it, and nothing is changed | [embedding.md](embedding.md) |
 | `BundleSuperseded` | a binding names a bundle an embedded open or `supersede bundle` superseded and that has not been registered again | [applications.md](applications.md#8-embedded-databases) |
 | `TooOld` | a feed position is older than retention; `oldest` is the oldest position kept | [wire.md](wire.md#9-feeds) |
@@ -1006,7 +1006,7 @@ wire's 32-bit epoch and 64-bit log position.
 | `EditionLocked` | a Hello asks for an edition on a bound connection, whose edition is its bundle's | [wire.md](wire.md#32-hello) |
 | `UnknownEdition` | a Hello asks for an edition the server does not implement | [wire.md](wire.md#32-hello) |
 | `MigrationInProgress` | a migration set was presented while a staged migration is pending | [evolution.md](evolution.md#23-applying-a-migration-set) |
-| `DumpDamaged` | a restore could not authenticate or decode the dump, or its `ids` disagree with the replayed log; `part` names the first part that fails, by its path in the dump or `manifest` | [interop.md](interop.md#61-a-logical-dump) |
+| `DumpDamaged` | a restore found a part whose bytes do not match its checksum, could not authenticate or decode the dump, or found two parts in disagreement, its `ids` with the replayed log among them; `part` names the first part that fails, by its path in the dump or `manifest` | [interop.md](interop.md#64-damage-and-edits) |
 | `BackupDamaged` | a restore or a test restore found a part of a backup that fails its check; `part` names the first, by its path in the backup or `manifest` | [interop.md](interop.md#71-backup) |
 | `RestorePointUnavailable` | the source of a restore cannot reach the chosen point; `oldest` and `newest` bound what it can | [interop.md](interop.md#72-point-in-time-restore) |
 | `Internal` | the statement broke a guarantee the engine's checker makes about a program, a bug in the engine; the statement fails and none of its effects are applied, the transaction stays open, and the engine keeps serving; `what` is implementation-defined | [transactions.md](transactions.md#52-meaning) |

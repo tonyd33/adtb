@@ -812,6 +812,7 @@ reason: DumpDamaged { part } }`, `part` naming the first part that
 fails by its path in the dump, or `manifest`
 ([catalog.md §4.2](catalog.md#42-reasons)). A dump whose `ids` disagree
 with the keys replaying its `log` assigns fails as damaged, naming `ids`.
+What a restore detects of damage and of edits is in §6.4.
 
 Not dumped, and lost by a dump and restore:
 
@@ -878,6 +879,20 @@ a statement would report
 ([constraints.md §7.2](constraints.md#72-which-violation-is-reported)),
 and the file is not usable. No reader ever sees a state the
 constraints have not checked.
+
+### 6.4 Damage and edits
+
+A plaintext dump's checksums detect accidental damage, not deliberate
+edits. A restore refuses a plaintext dump holding a part whose bytes
+do not match the checksum its manifest records with `Rejected {
+reason: DumpDamaged { part } }`, naming that part, and leaves the
+device unchanged. A plaintext dump edited consistently, with each
+changed part's checksum recorded again in its manifest, restores as
+written, subject to the checks of §6.3; an edit leaving two parts in
+disagreement is refused with `DumpDamaged`, naming one of them. An
+encrypted dump's entries are authenticated under its key: a restore
+refuses any edit of one with `DumpDamaged`, naming the first part it
+cannot authenticate, and leaves the device unchanged.
 
 Rulings: interop/dump/logical, interop/dump/schema/op-log, interop/dump/data/arrow-ipc, interop/dump/data/text-rows, interop/dump/roundtrip/same-ids, interop/dump/scope/bundles, interop/dump/scope/extensions, interop/dump/restore/offline-validate, spec/dump-key/passphrase, spec/dump-wrong-key/as-damaged, spec/dump-damaged/offset, spec/restore-key/decrypt-clause-invalid, spec/cli-secret/file
 

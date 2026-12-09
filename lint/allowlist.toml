@@ -613,7 +613,6 @@
 "crates/adtb/src/delta/mod.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 1
 "crates/adtb/src/history_tests.rs" = 3
-"crates/adtb/src/storage/dump_tests.rs" = 1
 "crates/adtb/src/storage/open_damage_tests.rs" = 1
 "crates/adtb/src/testing/plant.rs" = 1
 "crates/adtb/src/write/admit_tests.rs" = 2

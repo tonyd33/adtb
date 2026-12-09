@@ -212,7 +212,7 @@ or the schema owner ([security.md](security.md#3-grants)).
 
 A bundle name is registered once. Registering a bundle whose name is
 registered with identical content is a no-op for a live bundle; for a
-superseded or expired one it runs checks 3 to 5 of §4.1 and, when they
+superseded or expired one it runs checks 3 to 6 of §4.1 and, when they
 pass, makes the bundle live again with a new lease (§4.2, §4.4). With
 different content it is refused. A
 retired bundle's name is never registered again. A new client release
@@ -270,11 +270,18 @@ Registration is refused, as a whole, when:
    `Rejected { reason: BundleStale {..} }`, naming the constructor; a bundle
    declaring `hide new constructors` is exempt from the relation and
    reference cases, not from the field case;
-5. the registering principal lacks the privileges the bundle needs
+5. the pinned version holds a constraint, check or unique whose drop
+   has since taken effect
+   ([evolution.md §6.4](evolution.md#64-dropping-a-constraint)): the
+   refusal is `Rejected { reason: BundleStale {..} }`, naming the
+   dropped object in `ctor`, or `BundleExpired` for an expired bundle
+   registered again
+   ([evolution.md §7.3](evolution.md#73-expired-bundles));
+6. the registering principal lacks the privileges the bundle needs
    ([security.md](security.md#42-what-registering-requires));
-6. the name is taken by different content, or by a retired bundle
+7. the name is taken by different content, or by a retired bundle
    (§3.2);
-7. the family has an owner (§3.1) and the registering principal is
+8. the family has an owner (§3.1) and the registering principal is
    neither that owner nor the schema owner.
 
 A bundle may pin a version at which a constructor is declared but not
@@ -333,7 +340,7 @@ holding back schema changes: readers-first and translation-at-apply
 ignore it. Binds, calls and renewals of it are refused with
 `Rejected { reason: BundleExpired {..} }` on the primary and on every
 replica. The way back is registering it again (§3.2), which runs
-checks 3 to 5 of §4.1 ([evolution.md §7.3](evolution.md#73-expired-bundles))
+checks 3 to 6 of §4.1 ([evolution.md §7.3](evolution.md#73-expired-bundles))
 and, when they pass, makes it live with a new lease.
 
 ### 4.3 Retirement

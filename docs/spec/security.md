@@ -991,7 +991,9 @@ on its command line, where other users of the host can read it: its
 passphrase, or `-` for standard input
 ([interop.md §6.1](interop.md#61-a-logical-dump)). The names of an encrypted
 dump's entries, which name modules, relations, constructors and
-bundles, and their sizes stay visible. A dump needs `maintain` and `read` on every
+bundles, and their sizes stay visible. A plaintext dump's checksums detect only
+accidental damage; only an encrypted dump's restore refuses an edit
+([interop.md §6.4](interop.md#64-damage-and-edits)). A dump needs `maintain` and `read` on every
 relation it dumps; its security section (roles, verifiers, deployment
 grants, peer mappings) is written only for a holder of `schema`.
 

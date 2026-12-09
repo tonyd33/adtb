@@ -18,7 +18,7 @@ use crate::catalog::codec::{
     self, Codec, Ctor, Decode, Field, Fields, Kind, Relation, Sum, ctor_fields, field, nullary,
     payload, relation, sum,
 };
-use crate::catalog::{Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout};
+use crate::catalog::{self, Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout};
 use crate::exec::{self, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
@@ -306,7 +306,7 @@ impl Stored {
                 ]));
             }
         }
-        let rel = crate::catalog::engine_relation(schema, engine_rel::PENDING_DROPS);
+        let rel = catalog::engine_relation(schema, engine_rel::PENDING_DROPS);
         Ok((rel, rows))
     }
 
@@ -870,30 +870,31 @@ pub(super) fn admitted(stored: &Stored, header: &Header, calls: &[CallRow]) -> R
     Ok(())
 }
 
-/// Returns the refusal of registering `header` at `now`, under the file settings `s`, because it
-/// would read `ctor`, a constructor enabled since its pin: `BundleExpired` for a bundle whose
-/// lease ran out, else `BundleStale`.
+/// Returns the refusal of registering `header` at `now`, under the file settings `s`, because its
+/// pin is too old by `why`: `BundleExpired` for a bundle whose lease ran out, or one lapsed whose
+/// pin holds an object dropped since, else `BundleStale` naming the constructor enabled since or
+/// the object dropped since.
 pub(super) fn stale(
     stored: &Stored,
     header: &Header,
     now: i64,
     s: &Settings,
-    ctor: String,
+    why: catalog::Stale,
 ) -> Error {
     let bundle = header.name.clone();
-    let expired = stored
+    let ran_out = stored
         .bundles
         .get(&bundle)
         .is_some_and(|r| r.state == State::Active && r.expired(now, s));
-    let reason = if expired {
-        RejectReason::BundleExpired {
+    let dropped = matches!(why, catalog::Stale::Dropped(_));
+    if ran_out || (dropped && lapsed(stored, header, now, s)) {
+        return Error::rejected(RejectReason::BundleExpired {
             bundle,
             query: String::new(),
-        }
-    } else {
-        RejectReason::BundleStale { bundle, ctor }
-    };
-    Error::rejected(reason)
+        });
+    }
+    let (catalog::Stale::Enabled(ctor) | catalog::Stale::Dropped(ctor)) = why;
+    Error::rejected(RejectReason::BundleStale { bundle, ctor })
 }
 
 /// Returns whether registering the bundle of `header` at `now`, under the file settings `s`, makes

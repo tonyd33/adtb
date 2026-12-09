@@ -1,0 +1,31 @@
+# A bundle pinned at a version holding a constraint whose drop has taken effect is refused at
+# registration, at an open and through the command: one never registered as stale, the released
+# holder presented again as expired, and so once the constraint is added again under its name. The
+# drop stays in effect, and a bundle pinned at the drop registers.
+seed 44
+use no-blank
+
+reopen
+
+bundle api-1.0 pins 2 edition "2026-10" use names
+reopen refused RegistrationRefused { bundle: "api-1.0", reason: Rejected { reason: BundleStale { bundle: "api-1.0", ctor: "auth::no_blank" } } }
+
+bundle web-1.0 pins 2 edition "2026-10" use names
+reopen refused RegistrationRefused { bundle: "web-1.0", reason: Rejected { reason: BundleExpired { bundle: "web-1.0", query: "" } } }
+
+reopen
+
+register ops-1.0 pins 2 edition "2026-10" use names error BundleStale { bundle: "ops-1.0", ctor: "auth::no_blank" }
+
+migrate
+  module auth
+  add constraint no_blank = from u in users where u.name == "x" select u
+
+bundle cli-1.0 pins 2 edition "2026-10" use names
+reopen refused RegistrationRefused { bundle: "cli-1.0", reason: Rejected { reason: BundleStale { bundle: "cli-1.0", ctor: "auth::no_blank" } } }
+
+bundle cli-2.0 pins 3 edition "2026-10" use names
+reopen
+
+run
+  insert users { name: "", tier: Free }
