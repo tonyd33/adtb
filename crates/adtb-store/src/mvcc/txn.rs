@@ -290,12 +290,12 @@ impl<R: Runtime> Transactions<R> {
         &self.waits
     }
 
-    /// Returns the id the next transaction gets.
     /// Returns an id above that of every transaction begun so far, read without a lock.
     pub fn begun_below(&self) -> Xid {
         Xid(self.begun_below.load(Ordering::Acquire))
     }
 
+    /// Returns the id the next transaction gets.
     pub fn next(&self) -> Xid {
         self.state.lock(&self.rt).next
     }

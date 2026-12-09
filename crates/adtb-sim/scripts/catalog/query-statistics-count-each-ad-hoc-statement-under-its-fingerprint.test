@@ -1,0 +1,39 @@
+# sys::query_stats counts ad hoc statements keyed by their fingerprint, with no query and no plan:
+# two texts differing only in a constant share a row, and a text of another shape has its own. A
+# read of sys::query_stats is counted as it is admitted and its rows once it returns. Two users.
+seed 43
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+  insert users { name: "bo", tier: Paid }
+
+query
+  from u in users where u.name == "ann" select u.name
+----
+"ann"
+
+query
+  from u in users where u.name == "bo" select u.name
+----
+"bo"
+
+query
+  from u in users where u.name != "ann" select u.name
+----
+"bo"
+
+query
+  from s in sys::query_stats
+  select { registered: match s.query | Some q -> true | None -> false,
+           planned: match s.plan | Some p -> true | None -> false, calls: s.calls, rows: s.rows }
+----
+{ calls: 1, planned: false, registered: false, rows: 0 }
+{ calls: 1, planned: false, registered: false, rows: 1 }
+{ calls: 2, planned: false, registered: false, rows: 2 }
+
+query
+  count(s for s in sys::query_stats)
+----
+5

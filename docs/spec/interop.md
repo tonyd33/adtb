@@ -901,7 +901,10 @@ A restore of the target applies the chain in order and yields the
 database as committed at the last link's end position. A chain missing a
 link while a later one exists, or holding a link that names another
 manifest than the one before it, is refused with `BackupDamaged` naming
-the link, `increments/N`. A restore from an archive missing a segment while
+the link, `increments/N`. So is a chain holding an entry under
+`increments/` that is neither a link, numbered from 1 with no leading
+zero, nor a link an unfinished backup is writing, naming the entry,
+`increments/NAME`. A restore from an archive missing a segment while
 it holds a later one is refused with `BackupDamaged` naming the missing
 segment, whatever its point. An incremental backup to a target that holds no
 backup is refused, and so is one to a backup of another file or whose
@@ -932,7 +935,8 @@ a quarantined relation or index is copied and listed in the manifest.
 A page the device cannot read is copied failing its checksum and listed,
 or as free when it is free, unless the restored copy's mapping of that
 damage ([catalog.md §11.2](catalog.md#112-quarantine)) would quarantine
-the copy as a whole: then the backup fails with
+the copy as a whole, or the backup cannot find every structure that
+holds the page: then the backup fails with
 `Fatal { reason: Storage {..} }` naming the page, and writes no manifest.
 
 A restore checks every part before it writes the new file, and answers

@@ -101,7 +101,9 @@ pub(super) struct Prepared {
     pub deferrable: bool,
     /// The role session the text runs for, unless it runs with every privilege.
     pub issuer: Option<Issuer>,
-    /// What the calls of a registered query or transaction did.
+    /// The row of `catalog::registered` and fingerprint a registered call is counted under.
+    registered: Option<(Option<i64>, [u8; 8])>,
+    /// What the calls of this call's key did, from its admission on.
     tally: Option<Arc<write::QueryTally>>,
 }
 
@@ -316,6 +318,7 @@ impl Prepared {
             retry,
             deferrable,
             issuer: None,
+            registered: None,
             tally: None,
         })
     }
@@ -342,7 +345,16 @@ impl Prepared {
             retry,
             deferrable: false,
             issuer: None,
+            registered: None,
             tally: None,
+        }
+    }
+
+    /// Returns this call of registered call `query`, whose body has fingerprint `fingerprint`.
+    pub(super) fn registered(self, query: Option<i64>, fingerprint: [u8; 8]) -> Prepared {
+        Prepared {
+            registered: Some((query, fingerprint)),
+            ..self
         }
     }
 
@@ -354,8 +366,7 @@ impl Prepared {
         }
     }
 
-    /// Returns what the calls of this registered query or transaction did, `None` for ad hoc
-    /// text.
+    /// Returns what the calls of this call's key did, `None` before it is admitted.
     pub(super) fn tally(&self) -> Option<&write::QueryTally> {
         self.tally.as_deref()
     }
@@ -364,8 +375,8 @@ impl Prepared {
     /// call's as its statistics count it, else one over the fingerprint of each item.
     pub(super) fn fingerprint(&self) -> (Option<i64>, [u8; 8]) {
         use std::hash::{Hash, Hasher};
-        if let Some(t) = &self.tally {
-            return t.key();
+        if let Some(key) = self.registered {
+            return key;
         }
         let mut h = std::hash::DefaultHasher::new();
         for t in self.items() {

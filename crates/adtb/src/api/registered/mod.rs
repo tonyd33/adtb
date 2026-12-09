@@ -1236,8 +1236,7 @@ impl<R: Runtime> Registered<R> {
             Some(s) => (&s.terms, s.body),
             None => (&entry.terms, entry.body),
         };
-        let tally = e.db.query_tally(query, terms.fingerprint(body));
-        Ok((entry, p.counting(tally), due))
+        Ok((entry, p.registered(query, terms.fingerprint(body)), due))
     }
 }
 

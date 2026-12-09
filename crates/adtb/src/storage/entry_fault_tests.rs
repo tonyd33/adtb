@@ -312,10 +312,10 @@ fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
 }
 
 /// Returns whether `entry` may finish past an unreadable page of kind `kind`: verify reports it, a
-/// backup copies damaged a page of a kind a relation holds, whose damage quarantines only that
-/// relation in the copy, and the rest go on past a header copy the other copy stands in for, a
-/// free space or visibility map page, and an allocation bitmap page, whose pages count as
-/// allocated.
+/// backup copies damaged a page of a kind a relation holds that no walk of what holds a page
+/// reads, whose damage quarantines only that relation in the copy, and the rest go on past a
+/// header copy the other copy stands in for, a free space or visibility map page, and an
+/// allocation bitmap page, whose pages count as allocated.
 fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
     match entry {
         Entry::Verify => true,
@@ -325,10 +325,7 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
                 PageKind::HeapFixed
                     | PageKind::HeapSlotted
                     | PageKind::IndexLeaf
-                    | PageKind::IndexInner
                     | PageKind::HashBucket
-                    | PageKind::FreeSpaceMap
-                    | PageKind::VisibilityMap
             )
         ),
         Entry::Open | Entry::Call | Entry::Commit | Entry::Dump => matches!(
@@ -346,14 +343,25 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
     let files = seeded();
     let mut refused: BTreeMap<Entry, usize> = BTreeMap::new();
     let mut finished: BTreeMap<Entry, usize> = BTreeMap::new();
+    let mut walked = 0;
     let mut unexpected = Vec::new();
     for entry in Entry::every() {
         let read = reads_of(&files, entry);
         let every: Vec<usize> = (0..read.len()).collect();
-        let chosen = if every_case() {
-            every
+        let walk: Vec<usize> = (every.iter().copied())
+            .filter(|i| {
+                let (path, at) = &read[*i];
+                entry == Entry::Backup
+                    && path == FILE
+                    && walk_reads(kind_of(&files, Pid(at / PAGE as u64)))
+            })
+            .collect();
+        let chosen: BTreeSet<usize> = if every_case() {
+            every.into_iter().collect()
         } else {
-            spread(&every, count(READS))
+            (spread(&every, count(READS)).into_iter())
+                .chain(spread(&walk, count(READS)))
+                .collect()
         };
         for (path, at) in chosen.into_iter().map(|i| &read[i]) {
             let pid = Pid(at / PAGE as u64);
@@ -379,6 +387,9 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     }
                     refused_as(told, &want, &reason);
                     *refused.entry(entry).or_default() += 1;
+                    if entry == Entry::Backup && walk_reads(page) {
+                        walked += 1;
+                    }
                 }
             }
         }
@@ -399,4 +410,18 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
         whole,
         1,
     );
+    assert_reached(
+        "a backup refused a page of a relation that the walk of its holders reads",
+        walked,
+        1,
+    );
+}
+
+/// Returns whether a page of kind `kind` is one a relation holds that the walk of what holds a
+/// page reads: a heap's directory and visibility map, and an index's inner node.
+fn walk_reads(kind: Option<PageKind>) -> bool {
+    matches!(
+        kind,
+        Some(PageKind::FreeSpaceMap | PageKind::VisibilityMap | PageKind::IndexInner)
+    )
 }

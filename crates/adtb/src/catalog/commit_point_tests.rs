@@ -1494,7 +1494,7 @@ fn retag(w: &Wide, fail: Option<(Site, usize)>, what: &str) -> (Vec<Run>, bool) 
             &w.pager,
             tid,
             w.writer.xid(),
-            &w.heap,
+            (&w.heap, &[&w.heap, &w.other]),
             &row,
             &mut w.removed(),
         );

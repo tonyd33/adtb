@@ -83,7 +83,8 @@ impl Queued {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Admit `p` to run as a call queued as `queued`, under `authority`.
+    /// Admit `p` to run as a call queued as `queued`, under `authority`, counting it in
+    /// `sys::query_stats` under its fingerprint.
     ///
     /// Refuse it: on a database quarantined whole with `Quarantined`, unless it is one run of
     /// `verify` or `dump` alone; and with the statement limit of the queue's byte bound when its
@@ -101,6 +102,8 @@ impl<R: Runtime> Entered<'_, R> {
         self.db
             .within_byte_bound(queued.bytes)
             .map_err(|e| self.write_error(TxnId(0), e))?;
+        let (query, fingerprint) = prepared.fingerprint();
+        let prepared = prepared.counting(self.db.query_tally(query, fingerprint));
         let rt = &self.rt;
         let deadline = queued.deadline.map(|d| {
             let left = d.duration_since(rt.wall()).unwrap_or_default();

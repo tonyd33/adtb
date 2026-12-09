@@ -168,6 +168,7 @@ impl From<crate::heap::Error> for Error {
             }
             crate::heap::Error::NoDirectory => Broken::NoDirectory.into(),
             crate::heap::Error::Unencodable(e) => Broken::Unencodable(e).into(),
+            crate::heap::Error::OtherSum { from, to } => Broken::RetagOtherSum { from, to }.into(),
         }
     }
 }

@@ -57,7 +57,8 @@ impl Link {
 /// manifest, every part of each checked.
 ///
 /// Fail with [`BackupError::Damaged`] naming `increments/N` when link N is missing while a later
-/// one exists, or names another manifest than link N - 1's as the one it builds on.
+/// one exists, or names another manifest than link N - 1's as the one it builds on, and naming
+/// `increments/NAME` for an entry there that is neither a link number from 1 nor a partial link.
 pub(super) fn checked<R: Runtime>(fs: &mut Fs<R>, source: &str) -> Io<(Vec<Link>, String)> {
     let (links, text) = links(fs, source)?;
     for link in &links {
@@ -77,19 +78,27 @@ pub fn read_chain<R: Runtime>(rt: &R, source: &str) -> Result<(Manifest, String)
 fn links<R: Runtime>(fs: &mut Fs<R>, source: &str) -> Io<(Vec<Link>, String)> {
     let (manifest, mut text) = manifest_of(fs, source)?;
     let dir = inside(source, INCREMENTS);
-    let mut numbers: Vec<u64> = match fs.list(&dir) {
-        Ok(entries) => entries
-            .iter()
-            .filter_map(|p| p.rsplit('/').next())
-            .filter(|n| !n.contains(PARTIAL))
-            .filter_map(|n| n.parse().ok())
-            .collect(),
+    let entries = match fs.list(&dir) {
+        Ok(entries) => entries,
         Err(BackupError::Io {
             error: IoError::NotFound,
             ..
         }) => Vec::new(),
         Err(e) => return Err(e),
     };
+    let mut numbers = Vec::new();
+    for name in entries.iter().filter_map(|p| p.rsplit('/').next()) {
+        if name.contains(PARTIAL) {
+            continue;
+        }
+        match name.parse::<u64>() {
+            Ok(n) if n > 0 && n.to_string() == name => numbers.push(n),
+            _ => {
+                let part = inside(INCREMENTS, name);
+                return Err(BackupError::Damaged { part });
+            }
+        }
+    }
     numbers.sort_unstable();
     let mut links = vec![Link {
         dir: source.to_owned(),

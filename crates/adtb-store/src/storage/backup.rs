@@ -102,7 +102,7 @@ pub enum BackupError {
     /// The database became quarantined as a whole.
     Quarantined,
     /// The device cannot read an allocated page whose copy, failing its checksum, would quarantine
-    /// the restored database as a whole.
+    /// the restored database as a whole, or whose holders the walk could not settle.
     Unreadable(PageError),
     /// No manifest is at the path a restore or proof reads.
     Absent(String),
@@ -860,8 +860,8 @@ impl<R: Runtime> Pager<R> {
     /// restore refuses it whatever its LSN, unless the allocation bitmap reads and calls it free or
     /// the pool's changed copy is to overwrite it. Only such a page is added. Fail with
     /// [`BackupError::Unreadable`] when no read of an allocated page succeeds and the restored
-    /// copy's mapping of the page failing its checksum holds or marks the database. A page whose
-    /// holder the walk cannot find is copied, as the copy's mapping marks nothing for it.
+    /// copy's mapping of the page failing its checksum holds or marks the database, or the walk of
+    /// its holders is incomplete.
     fn page_as_stored(
         &self,
         pid: Pid,
@@ -909,7 +909,7 @@ impl<R: Runtime> Pager<R> {
                     let m = policy::checksum_mark(*h, phase);
                     m.open_only() || m.durable() == Some(Quarantine::Database)
                 };
-                if holders(pid).is_some_and(|h| h.iter().any(whole)) {
+                if holders(pid).is_none_or(|h| h.iter().any(whole)) {
                     let e = PageError {
                         pid,
                         damage: Damage::Unreadable,

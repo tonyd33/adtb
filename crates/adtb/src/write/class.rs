@@ -159,6 +159,7 @@ impl Broken {
             | Broken::Unadmitted { .. }
             | Broken::NoDirectory
             | Broken::Unencodable(_)
+            | Broken::RetagOtherSum { .. }
             | Broken::KeptTooLarge { .. }
             | Broken::Undispatched(_) => Class::Checker,
         }

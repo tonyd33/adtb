@@ -318,12 +318,12 @@ impl<R: Runtime> Stmt<'_, R> {
                 let row = self.stored(to, n)?;
                 let from = r.ctors[c as usize].heap;
                 let into = self.heap(to);
+                let source = &self.db.bindings.heaps()[&from];
                 let mut judge = self.db.session.txns.judge_now(pager, into.id().0);
                 let mut undo = self.undo.borrow_mut();
                 let room = undo.room(2)?;
-                let (at, old) = self
-                    .heap(from)
-                    .retag_pruning(pager, tid, xid, into, &row, &mut judge)
+                let (at, old) = (source.heap)
+                    .retag_pruning(pager, tid, xid, (into, &source.sum), &row, &mut judge)
                     .record(room, from, to)?;
                 drop(undo);
                 self.superseded(old)?;

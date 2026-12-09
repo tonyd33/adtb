@@ -632,6 +632,11 @@ fn call_broken_rows() -> Vec<Row> {
             "a heap the write path writes has a directory",
         ),
         broken_row(
+            B::RetagOtherSum { from: 4, to: 9 },
+            c,
+            "a retag moves a row within its relation, found heap 4 to heap 9",
+        ),
+        broken_row(
             B::Unencodable(crate::heap::Unencodable::Arity {
                 expected: 2,
                 found: 3,
@@ -656,7 +661,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 86;
+const SLOTS: usize = 87;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -753,6 +758,7 @@ fn slot(e: &write::Error) -> usize {
             B::IdleDeltaReports(_) => 73,
             B::NoDirectory => 75,
             B::Unencodable(_) => 76,
+            B::RetagOtherSum { .. } => 86,
             B::KeptTooLarge { .. } => 77,
             B::ResultNotSet(_) => 72,
             B::Undispatched(_) => 71,

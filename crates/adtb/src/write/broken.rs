@@ -120,6 +120,11 @@ pub enum Broken {
     NoDirectory,
     /// A heap was handed a row its layout cannot encode.
     Unencodable(crate::heap::Unencodable),
+    /// A retag from heap `from` named heap `to`, outside its relation.
+    RetagOtherSum {
+        from: u32,
+        to: u32,
+    },
     /// A version vacuum moves to its history heap is `len` bytes, past the `limit` of that heap.
     KeptTooLarge {
         len: usize,
@@ -231,12 +236,10 @@ impl fmt::Display for Broken {
             Broken::StatementPlan(b) => write!(f, "{b}"),
             Broken::Delta(b) => write!(f, "{b}"),
             Broken::DuplicateKey(key) => write!(f, "a duplicate of key {key:?} in a unique index"),
-            Broken::UnsortedBuild(entry) => {
-                write!(
-                    f,
-                    "a bulk build's entry {entry:?} is not above the one before it"
-                )
-            }
+            Broken::UnsortedBuild(entry) => write!(
+                f,
+                "a bulk build's entry {entry:?} is not above the one before it"
+            ),
             Broken::DenialNotSet(v) => write!(f, "a denial query returns a set, found {v:?}"),
             Broken::IdleDeltaReports(c) => write!(
                 f,
@@ -245,12 +248,10 @@ impl fmt::Display for Broken {
             Broken::UniqueUnindexed { position, relation } => {
                 write!(f, "unique {position} of relation {relation} has an index")
             }
-            Broken::UniqueUnnamed { index, relation } => {
-                write!(
-                    f,
-                    "unique index {index} of relation {relation} holds a named unique"
-                )
-            }
+            Broken::UniqueUnnamed { index, relation } => write!(
+                f,
+                "unique index {index} of relation {relation} holds a named unique"
+            ),
             Broken::KeyNotFields(relation) => write!(f, "the key of {relation} is fields"),
             Broken::ReadOnly => f.write_str("a read-only transaction runs no write"),
             Broken::Untracked => f.write_str("an untracked read runs no write and has no safety"),
@@ -285,6 +286,10 @@ impl fmt::Display for Broken {
             Broken::NoUnique(i) => write!(f, "an upsert names unique {i} of its relation"),
             Broken::NoDirectory => f.write_str("a heap the write path writes has a directory"),
             Broken::Unencodable(e) => write!(f, "a heap is handed rows of its layout, found {e}"),
+            Broken::RetagOtherSum { from, to } => write!(
+                f,
+                "a retag moves a row within its relation, found heap {from} to heap {to}"
+            ),
             Broken::KeptTooLarge { len, limit } => write!(
                 f,
                 "a version vacuum moves fits its history heap, found {len} bytes over the limit of {limit}"

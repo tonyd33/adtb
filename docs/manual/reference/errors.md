@@ -617,7 +617,8 @@ page tries again.
 
 A `backup` fails this way, naming the page, when the device cannot read a
 page whose damage would quarantine the restored copy as a whole, such as
-a page of the catalog or the commit log. It writes no manifest. A page of
+a page of the catalog or the commit log, or when it cannot tell what holds
+the page. It writes no manifest. A page of
 a relation of your modules, or of its index, is copied damaged instead,
 and quarantines only that in the copy.
 

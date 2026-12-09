@@ -1,0 +1,39 @@
+# A chain of backups holding an entry under increments/ that names no link, a name that is not a
+# link number, the number 0 or a number written with a leading zero, is refused naming the entry,
+# by a restore of the chain and by an incremental backup to it. Each refusal writes nothing.
+use dump-app
+
+run
+  backup to "bk"
+  backup to "b0"
+  backup to "b01"
+
+run
+  backup to "bk" incremental
+  backup to "b0" incremental
+  backup to "b01" incremental
+
+mkdir bk/increments/next
+
+mkdir b0/increments/0
+
+mkdir b01/increments/01
+
+restore bk to copy.adt error BackupDamaged { part: "increments/next" }
+
+restore b0 to copy.adt error BackupDamaged { part: "increments/0" }
+
+restore b01 to copy.adt error BackupDamaged { part: "increments/01" }
+
+reopen
+
+adhoc error BackupDamaged { part: "increments/next" }
+  backup to "bk" incremental
+
+probe files copy
+----
+
+probe files bk/increments
+----
+bk/increments/1/log/0000000000000000
+bk/increments/1/manifest

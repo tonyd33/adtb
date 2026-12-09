@@ -143,9 +143,12 @@ struct Facts<'a> {
     /// The pages whose failed read at the first open left it unarmed: an LSN map page or the
     /// damage list the device cannot read.
     unarmed: BTreeSet<Pid>,
-    /// The pages the backup must refuse: unreadable for good, held where the restored copy's
-    /// mapping of their damage quarantines it whole.
+    /// The pages the backup may refuse: unreadable for good, held where the restored copy's
+    /// mapping of their damage quarantines it whole, or among `unwalked`.
     backup_refuses: BTreeSet<Pid>,
+    /// The pages the backup must refuse: unreadable for good, whose holders the walk of the
+    /// mapping could not find.
+    unwalked: BTreeSet<Pid>,
     lasting: bool,
     unreadable: bool,
     /// Whether the first open met an unreadable page whose loss quarantines the database for
@@ -377,6 +380,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let mut open_only = false;
     let mut unarmed = BTreeSet::new();
     let mut backup_refuses = BTreeSet::new();
+    let mut unwalked = BTreeSet::new();
     let mut copied = BTreeSet::new();
     let end = case.ran.cut.unwrap_or(usize::MAX);
     let follows = followed(case);
@@ -436,8 +440,11 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                 .and_then(|r| plan.sole(*r))
                 .or(at_end)
                 .map(|p| p.0);
-            let whole = met.is_some_and(copy_whole) && hit.fault == Fault::UnreadableLasting;
+            let lasting = hit.fault == Fault::UnreadableLasting;
+            let lost = lasting && case.observed.walked.get(&w.pid) == Some(&None);
+            let whole = lost || (met.is_some_and(copy_whole) && lasting);
             backup_refuses.extend(whole.then_some(w.pid));
+            unwalked.extend(lost.then_some(w.pid));
             let held: Vec<Holding> = [Some(placed.0), at_end.map(|p| p.0)]
                 .into_iter()
                 .flatten()
@@ -533,6 +540,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         unarmed,
         lasting,
         backup_refuses,
+        unwalked,
         unreadable,
         open_only,
         baseline,
@@ -540,19 +548,16 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     }
 }
 
-/// Returns whether the open of a copy restored from a backup quarantines it whole for a page
-/// `held` holds that the backup copied failing its checksum, or for a page no structure reaches,
-/// its first mapping once it runs: the backup refuses such a page it cannot read.
+/// Returns whether a copy restored from a backup is quarantined whole, in a phase the table
+/// states a mark for, by a page `held` holds that the backup copied failing its checksum: the
+/// backup refuses such a page it cannot read.
 fn copy_whole(held: Holding) -> bool {
-    let phase = if held.0 == Held::Unreached {
-        Phase::Running
-    } else {
-        Phase::Opening
-    };
-    matches!(
-        stated::stated(Class::Damaged, held.0, phase),
-        Stated::Database | Stated::Open
-    )
+    PHASES.iter().any(|p| {
+        matches!(
+            stated::stated(Class::Damaged, held.0, *p),
+            Stated::Database | Stated::Open
+        )
+    })
 }
 
 /// Returns the marks a copy restored from a backup may hold for a page that `fault` hit, left
@@ -1238,6 +1243,12 @@ fn judge_backup(f: &Facts<'_>, b: &Backup) -> Vec<(String, String)> {
         && !named(&f.backup_refuses)
     {
         out.push(("the backup fails".into(), format!("{e:?}")));
+    }
+    if b.made.is_ok() && !f.unwalked.is_empty() {
+        out.push((
+            "the backup copies a page whose holders it could not find".into(),
+            format!("{:?}", f.unwalked),
+        ));
     }
     if let Some(Ok(copy)) = &b.copy {
         out.extend(judge_copy(f, copy, "the backup's copy: ", true));

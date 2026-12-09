@@ -1,4 +1,4 @@
-//! The execution statistics of registered calls, the rows of `sys::query_stats`.
+//! The execution statistics of calls, the rows of `sys::query_stats`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -87,8 +87,8 @@ const QUERY_STATS: [CatFieldId; 10] = [
 ];
 
 impl<R: Runtime> Database<R> {
-    /// Returns the tally of a call of registered call `query` whose body has fingerprint
-    /// `fingerprint`, under the `Current` plan of `query`, counting the call.
+    /// Returns the tally of a call of registered call `query`, `None` for ad hoc text, whose body
+    /// has fingerprint `fingerprint`, under the `Current` plan of `query`, counting the call.
     pub(crate) fn query_tally(&self, query: Option<i64>, fingerprint: [u8; 8]) -> Arc<QueryTally> {
         let q = self.stats.queries();
         let plan = query.and_then(|c| q.plans.lock(&self.rt).get(&c).copied());

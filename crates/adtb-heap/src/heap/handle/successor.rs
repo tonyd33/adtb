@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use crate::key::{Tid, Value};
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
@@ -130,27 +132,34 @@ impl Heap {
         }
     }
 
-    /// Move the row whose version is at `at` into heap `to` as `row`, written by `xid`, pruning a
-    /// page of `to` found without room by `judge`, a judge of `to`'s versions, before looking
-    /// further. Returns the new version's TID and the old version, with the changes that take the
-    /// retag back.
+    /// Move the row whose version is at `at` into heap `to` of `sum`, the heaps of every
+    /// constructor of this heap's relation, as `row`, written by `xid`, pruning a page of `to`
+    /// found without room by `judge`, a judge of `to`'s versions, before looking further. Returns
+    /// the new version's TID and the old version, with the changes that take the retag back.
     ///
     /// The new version has the retagged-in flag; the old one gets `xid` as its deleter, the moved
     /// flag and `next` naming the new one. Each out-of-line value of `row` is written to `to`'s
     /// store.
     ///
+    /// Fail with [`Error::OtherSum`] when `sum` lacks this heap or `to`.
+    ///
     /// Panics:
     /// - `to` is this heap.
     #[expect(clippy::too_many_arguments, reason = "group its arguments")]
-    pub fn retag_pruning<R: Runtime>(
+    pub fn retag_pruning<R: Runtime, H: Borrow<Heap>>(
         &self,
         pager: &Pager<R>,
         at: impl Into<WriteTarget>,
         xid: Xid,
-        to: &Heap,
+        (to, sum): (&Heap, &[H]),
         row: &[Value],
         judge: &mut Judge<'_>,
     ) -> Undoable<(Tid, Superseded)> {
+        let holds = |h: &Heap| sum.iter().any(|s| s.borrow().id == h.id);
+        if !(holds(self) && holds(to)) {
+            let (from, to) = (self.id, to.id);
+            return Undoable::failed(Error::OtherSum { from, to });
+        }
         (self.put_moved(pager, at.into(), xid, to, row, Some(judge)))
             .unwrap_or_else(Undoable::failed)
     }

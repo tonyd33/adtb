@@ -1,7 +1,7 @@
 # sys::query_stats counts the calls of each registered query and the rows they returned, keyed by
 # the query, its fingerprint and its Current plan: calls differing only in their arguments share a
-# row, and calls after a gather replans the query count in a new row. Three users, one of them
-# Paid.
+# row, and calls after a gather replans the query count in a new row. The reads count only the
+# registered rows. Three users, one of them Paid.
 seed 43
 use auth
 reopen
@@ -25,7 +25,7 @@ call web-1.0 1
 "cy"
 
 query
-  from s in sys::query_stats
+  from s in sys::query_stats where match s.query | Some q -> true | None -> false
   select { query: match s.query | Some q -> q.value.name | None -> "", plan: s.plan, calls: s.calls,
            rows: s.rows, failures: s.serialization_failures, retries: s.retries }
 ----
@@ -40,7 +40,7 @@ call web-1.0 1
 "bo"
 
 query
-  from s in sys::query_stats
+  from s in sys::query_stats where match s.query | Some q -> true | None -> false
   select { query: match s.query | Some q -> q.value.name | None -> "", plan: s.plan, calls: s.calls,
            rows: s.rows }
 ----
@@ -48,6 +48,7 @@ query
 { calls: 2, plan: Some { value: plans.key(1) }, query: "tiered", rows: 3 }
 
 query
-  count(f for f in (from s in sys::query_stats select s.fingerprint))
+  count(f for f in (from s in sys::query_stats
+                     where match s.query | Some q -> true | None -> false select s.fingerprint))
 ----
 1

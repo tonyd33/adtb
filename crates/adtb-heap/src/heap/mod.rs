@@ -81,6 +81,11 @@ pub enum Error {
     /// The heap or store was opened at page 0, with no directory to take a page.
     NoDirectory,
     Unencodable(Unencodable),
+    /// A retag named a heap outside the sum of the heap it moves a row from.
+    OtherSum {
+        from: u32,
+        to: u32,
+    },
 }
 
 impl From<PageError> for Error {
@@ -102,6 +107,9 @@ impl std::fmt::Display for Error {
             ),
             Error::NoDirectory => f.write_str("the heap has no directory"),
             Error::Unencodable(e) => write!(f, "{e}"),
+            Error::OtherSum { from, to } => {
+                write!(f, "a retag from heap {from} names heap {to} of another sum")
+            }
         }
     }
 }
