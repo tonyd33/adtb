@@ -18,6 +18,7 @@ impl<R: Runtime> Database<R> {
         let copied = tx.copied.take();
         let mut held = tx.end();
         let begun = held.begun.take();
+        let by = begun.as_ref().map(crate::mvcc::Begun::xid);
         let gate = self.stats.commit_gate(&self.rt);
         let committed = self.session.txns.commit_with(
             &self.pager,
@@ -37,7 +38,7 @@ impl<R: Runtime> Database<R> {
                 self.stats.committed(&self.rt, &changed);
                 self.note_commit(c.lsn().0, copied);
                 drop(gate);
-                self.session.count_dead(&changed, true);
+                self.session.count_dead(&changed, true, by);
                 Ok(self.pager.position(c.lsn()))
             }
             Err(e) => {
@@ -59,7 +60,7 @@ impl<R: Runtime> Database<R> {
     fn abort_held(&self, held: Held) -> Result<(), Error> {
         let changed = held.changed.take();
         let aborted = held.close();
-        self.session.count_dead(&changed, false);
+        self.session.count_dead(&changed, false, None);
         aborted?;
         Ok(())
     }

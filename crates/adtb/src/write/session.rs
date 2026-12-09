@@ -168,12 +168,12 @@ impl<R: Runtime> Session<R> {
 
     /// Count the versions `changed` made dead, as [`vacuums::Dead::add`] does, and unpark the
     /// background worker if it is idle and a relation is now due.
-    pub(super) fn count_dead(&self, changed: &vacuums::Changed, committed: bool) {
+    pub(super) fn count_dead(&self, changed: &vacuums::Changed, committed: bool, by: Option<Xid>) {
         if changed.is_empty() {
             return;
         }
         let mut d = self.dead.lock(&self.rt);
-        d.add(changed, committed, self.txns.begun_below());
+        d.add(changed, committed, by);
         let due = (self.heaps.iter())
             .filter(|(_, heaps)| heaps.iter().any(|(h, _)| changed.contains_key(h)))
             .any(|(rel, _)| self.dead_due(&d, *rel));
@@ -208,6 +208,7 @@ impl<R: Runtime> Session<R> {
         abort: impl FnOnce(Begun) -> T,
     ) -> Option<T> {
         let committed = held.serial.is_none();
+        let by = held.begun.as_ref().map(Begun::xid);
         let mut aborted = None;
         if held.begun.is_some()
             || held.serial.is_some()
@@ -218,7 +219,7 @@ impl<R: Runtime> Session<R> {
             aborted = held.begun.take().map(abort);
             self.end_serial(&mut ser, held, end);
         }
-        self.count_dead(&held.changed.take(), committed);
+        self.count_dead(&held.changed.take(), committed, by);
         aborted
     }
 }

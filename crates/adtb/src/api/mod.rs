@@ -1309,32 +1309,13 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns how often a call of `p` reruns on a serialization failure: `retry`, else `p`'s
-    /// `retry n`, else the file setting `RetryLimit`.
+    /// `retry n`, else the file setting `RetryLimit` as it is now. Read it once, as the call
+    /// begins.
     fn reruns(&self, p: &Prepared, retry: Option<u32>) -> u64 {
         retry.map_or_else(
             || p.retry.unwrap_or(self.settings.lock(&self.rt).retries),
             u64::from,
         )
-    }
-
-    /// Returns whether a call of `p` makes another attempt after `attempts`, the last failing
-    /// with `err`: a serialization failure, no command having run, within its reruns.
-    fn reruns_after(
-        &self,
-        p: &Prepared,
-        retry: Option<u32>,
-        attempts: u32,
-        err: &Error,
-        commanded: bool,
-    ) -> bool {
-        let reruns =
-            err.is_serialization() && !commanded && u64::from(attempts) <= self.reruns(p, retry);
-        if let Some(t) = p.tally()
-            && err.is_serialization()
-        {
-            t.conflicted(reruns);
-        }
-        reruns
     }
 
     /// Returns the principal a call runs for: `assert`, an end user or the anonymous
@@ -1458,4 +1439,16 @@ fn same_hash(hash: &catalog::VersionHash, m: &Logged, text: &str) -> Result<bool
         return Ok(false);
     };
     Ok(shipped == stored(m.number())?)
+}
+
+/// Returns whether a call of `p` makes another attempt after `attempts`, the last failing
+/// with `err`: a serialization failure, no command having run, within `reruns`.
+fn reruns_after(p: &Prepared, reruns: u64, attempts: u32, err: &Error, commanded: bool) -> bool {
+    let reruns = err.is_serialization() && !commanded && u64::from(attempts) <= reruns;
+    if let Some(t) = p.tally()
+        && err.is_serialization()
+    {
+        t.conflicted(reruns);
+    }
+    reruns
 }

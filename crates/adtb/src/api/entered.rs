@@ -469,13 +469,14 @@ impl<R: Runtime> Entered<'_, R> {
                 })
                 .map_err(|f| f.error);
         }
+        let reruns = self.reruns(p, opts.retry);
         let mut attempts = 1;
         loop {
             stops.check(&self.rt)?;
             let id = self.txn_id();
             let tx = self.begin(id)?;
             match self.run(id, tx, admitted, bounds.clone()) {
-                Err(f) if self.reruns_after(p, opts.retry, attempts, &f.error, f.commanded) => {
+                Err(f) if super::reruns_after(p, reruns, attempts, &f.error, f.commanded) => {
                     attempts += 1;
                 }
                 done => {

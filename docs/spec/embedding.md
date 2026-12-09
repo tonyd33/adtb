@@ -507,7 +507,10 @@ A transaction dropped without commit is rolled back. The interactive
 transaction time and idle limits apply as on the server
 ([wire.md](wire.md#62-interactive-transactions)), and the engine never
 retries an interactive transaction: a serialization failure is
-returned and the transaction is aborted.
+returned and the transaction is aborted. A call's statement and retry
+limits are fixed when the call begins and a transaction's time and idle
+limits when the transaction begins; a change of a file setting
+applies only to calls and transactions begun after it.
 
 Calls inside a transaction take their own options, which hold only
 what the wire allows on a call with `txn`: no assertion, durability,

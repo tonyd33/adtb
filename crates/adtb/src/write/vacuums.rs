@@ -218,7 +218,7 @@ pub(super) type RelHeaps = BTreeMap<RelId, Vec<(HeapId, u32)>>;
 pub(super) struct Dead {
     /// The versions made dead in each heap and not yet freed by a vacuum.
     heaps: BTreeMap<HeapId, u64>,
-    /// An id above that of each transaction that made a version dead in each heap.
+    /// An id above that of each transaction whose commit deleted a version in each heap.
     below: BTreeMap<HeapId, Xid>,
     /// The pages of each relation's heaps after its last finished vacuum. A relation absent has
     /// not been vacuumed since open and is due.
@@ -248,14 +248,17 @@ pub(super) struct Dead {
 
 impl Dead {
     /// Count the versions `changed` made dead: those it deleted on a commit, those it inserted
-    /// on an abort, and those taken back either way. `next` is above the id of the transaction
-    /// that made them dead.
-    pub(super) fn add(&mut self, changed: &Changed, committed: bool, next: Xid) {
+    /// on an abort, and those taken back either way. Only a commit's deletes move
+    /// [`Dead::made_below`].
+    ///
+    /// Preconditions: `by` is the id of the committing transaction when it deleted a version.
+    pub(super) fn add(&mut self, changed: &Changed, committed: bool, by: Option<Xid>) {
         for (heap, c) in changed {
             let dead = if committed { c.deleted } else { c.inserted };
             *self.heaps.entry(*heap).or_default() += dead + c.undone;
-            if dead + c.undone > 0 {
-                self.below.insert(*heap, next);
+            if let (true, Some(x)) = (committed && c.deleted > 0, by) {
+                let below = self.below.entry(*heap).or_insert(Xid::NONE);
+                *below = (*below).max(Xid(x.0 + 1));
             }
         }
     }
@@ -265,8 +268,8 @@ impl Dead {
         self.heaps.get(&h).copied().unwrap_or(0)
     }
 
-    /// Returns an id above that of each transaction that made a version not yet freed dead in
-    /// heap `h`, `None` when it holds none.
+    /// Returns an id above that of each transaction whose commit deleted a version of heap `h`,
+    /// `None` when `h` holds no version a vacuum has not freed or no commit deleted one.
     pub(super) fn made_below(&self, h: HeapId) -> Option<Xid> {
         (self.of(h) > 0)
             .then(|| self.below.get(&h).copied())

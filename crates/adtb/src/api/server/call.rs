@@ -152,6 +152,11 @@ pub(super) struct Call<R: Runtime> {
     /// What a role's call is, which its row of `sys::calls` shows while the call is held.
     facts: Option<Arc<Facts>>,
     opts: TaskOptions,
+    /// The statement limit: the call's own, else the file's as the call was made, whatever the
+    /// setting says later.
+    limit: Option<std::time::Duration>,
+    /// How often the call reruns on a serialization failure, fixed as the call was made.
+    reruns: u64,
     ticket: Option<Ticket>,
     grant: Option<Arc<Grant>>,
     phase: Phase<R>,
@@ -187,15 +192,20 @@ impl<R: Runtime> Call<R> {
         (role_call, facts): (Option<RoleCall<R>>, Option<Arc<Facts>>),
         opts: TaskOptions,
     ) -> Call<R> {
+        let e = engine.enter();
+        let limit = (opts.call.limit).or_else(|| e.settings.lock(&e.rt).statement());
+        let reruns = e.reruns(admitted.prepared(), opts.call.retry);
         Call {
             engine: engine.downgrade(),
-            close: engine.enter().close.clone(),
+            close: e.close.clone(),
             shared,
             admitted,
             work,
             role_call,
             facts,
             opts,
+            limit,
+            reruns,
             ticket: None,
             grant: None,
             phase: Phase::Start,
@@ -464,6 +474,7 @@ impl<R: Runtime> Call<R> {
         write::Bounds {
             grant: self.grant.clone(),
             confined: true,
+            limit: self.limit,
             ..self.opts.call.stops().bounds(e, self.opts.call.fix_rounds)
         }
     }
@@ -630,14 +641,14 @@ impl<R: Runtime> Call<R> {
                         }
                         Err(f) => {
                             let err = self.abandon(e, id, tx, || e.write_error(id, f.into()))?;
-                            self.retry(e, &mut w, err, false)?;
+                            self.retry(&mut w, err, false)?;
                         }
                     }
                 }
                 Err(Halted::Failed(f)) => {
                     self.violated = f.violated();
                     let err = self.abandon(e, id, tx, || f.error)?;
-                    self.retry(e, &mut w, err, f.commanded)?;
+                    self.retry(&mut w, err, f.commanded)?;
                 }
             }
         }
@@ -721,19 +732,13 @@ impl<R: Runtime> Call<R> {
     /// Count another attempt after the failure `err` of an aborted one, or return `err` when
     /// it is no serialization failure, a command has run, the call has no reruns left, or its
     /// owner asked it to stop.
-    fn retry(
-        &self,
-        e: &Entered<'_, R>,
-        w: &mut Writing,
-        err: Error,
-        commanded: bool,
-    ) -> Result<(), Error> {
+    fn retry(&self, w: &mut Writing, err: Error, commanded: bool) -> Result<(), Error> {
         let requested = self.shared.state.lock(&self.shared.rt).request;
         if let Some(r) = requested {
             return Err(r.error());
         }
         let p = self.admitted.prepared();
-        if e.reruns_after(p, self.opts.call.retry, w.attempts, &err, commanded) {
+        if crate::api::reruns_after(p, self.reruns, w.attempts, &err, commanded) {
             w.attempts += 1;
             Ok(())
         } else {
@@ -773,7 +778,7 @@ impl<R: Runtime> Call<R> {
         };
         if let Err(err) = row {
             let err = self.abandon(e, id, tx, || err)?;
-            self.retry(e, &mut w, err, commanded)?;
+            self.retry(&mut w, err, commanded)?;
             self.phase = Phase::Writing(w);
             return Ok(Then::Next);
         }
@@ -815,7 +820,7 @@ impl<R: Runtime> Call<R> {
                 Ok(Then::Next)
             }
             Err(err) => {
-                self.retry(e, &mut w, e.write_error(id, err), commanded)?;
+                self.retry(&mut w, e.write_error(id, err), commanded)?;
                 self.phase = Phase::Writing(w);
                 Ok(Then::Next)
             }

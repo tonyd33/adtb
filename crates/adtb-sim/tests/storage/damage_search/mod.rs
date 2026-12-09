@@ -8,6 +8,7 @@ mod generate;
 mod index_shape;
 mod judge;
 mod ledger;
+mod logical;
 mod migrated;
 mod plans;
 mod pool;
