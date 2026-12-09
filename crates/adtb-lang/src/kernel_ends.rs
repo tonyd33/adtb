@@ -106,7 +106,22 @@ impl Kind {
     }
 }
 
-type EndTest<'a> = dyn Fn(&Terms, Tm, &mut BTreeSet<Var>) -> bool + 'a;
+type EndTest<'a> = dyn Fn(&Terms, Tm, &mut BTreeSet<Var>) -> End + 'a;
+
+/// What an end test finds at a place a term can finish.
+enum End {
+    Holds(bool),
+    /// Holds when the test holds at every place one of these terms can finish.
+    Any(Vec<Tm>),
+}
+
+/// What [`Terms::every_end`] does once the term it visits is answered.
+enum Then<'e> {
+    /// Add these to the rows when the term held.
+    Bind(Vec<Var>),
+    /// Answer each of these by the test, last first, until one answers the flag.
+    Each(Vec<Tm>, &'e EndTest<'e>, bool),
+}
 
 /// The constructors of a relation's type a restriction keeps; `None` keeps every one.
 pub type Kept = Option<BTreeSet<u32>>;
@@ -262,51 +277,89 @@ impl Terms {
 
     fn replaces_any(&self, t: Tm, rows: &mut BTreeSet<Var>) -> bool {
         self.every_end(t, rows, &|terms, end, rows| match terms.kind(end) {
-            Kind::Replace(_, target, _) => rows.iter().any(|&r| terms.targets(*target, r)),
-            Kind::Fail(_) => true,
-            Kind::Par(ws) => ws.iter().any(|&w| terms.replaces_any(w, rows)),
-            _ => false,
+            Kind::Replace(_, target, _) => {
+                End::Holds(rows.iter().any(|&r| terms.targets(*target, r)))
+            }
+            Kind::Fail(_) => End::Holds(true),
+            Kind::Par(ws) => End::Any(ws.iter().rev().copied().collect()),
+            _ => End::Holds(false),
         })
     }
 
     /// Returns whether every place `t` can finish is one of `rows`; add to `rows` each binding of
     /// a value that is one of them.
     pub fn is_row_of(&self, t: Tm, rows: &mut BTreeSet<Var>) -> bool {
-        self.every_end(
-            t,
-            rows,
-            &|terms, end, rows| matches!(terms.kind(end), Kind::Var(v) if rows.contains(v)),
-        )
+        self.every_end(t, rows, &Self::row_end)
+    }
+
+    fn row_end(&self, t: Tm, rows: &mut BTreeSet<Var>) -> End {
+        End::Holds(matches!(self.kind(t), Kind::Var(v) if rows.contains(v)))
     }
 
     /// Returns whether every place `t` can finish reads field `field` of one of `rows`; add to
     /// `rows` each binding of a value that is one of them.
     pub fn copies_field(&self, t: Tm, field: &str, rows: &mut BTreeSet<Var>) -> bool {
         self.every_end(t, rows, &|terms, end, rows| {
-            matches!(terms.kind(end), Kind::Field(row, f) if f == field && terms.is_row_of(*row, rows))
+            End::Holds(
+                matches!(terms.kind(end), Kind::Field(row, f) if f == field && terms.is_row_of(*row, rows)),
+            )
         })
     }
 
-    /// Returns whether `end` holds at every place `t` can finish, past its lets and branches.
-    /// Add to `rows` each binding of a value that is one of `rows`.
+    /// Returns whether `end` holds at every place `t` can finish, past its lets and branches,
+    /// with the terms of each `End::Any` it finds answered the same way. Add to `rows` each
+    /// binding of a value that is one of `rows`. Walks on a stack of its own.
     fn every_end(&self, t: Tm, rows: &mut BTreeSet<Var>, end: &EndTest<'_>) -> bool {
-        let row = &|terms: &Terms, t: Tm, rows: &mut BTreeSet<Var>| matches!(terms.kind(t), Kind::Var(v) if rows.contains(v));
-        match self.kind(t) {
-            Kind::Unreachable => true,
-            Kind::Let(x, v, w) => {
-                if self.every_end(*v, rows, row) {
-                    rows.insert(*x);
+        let mut then: Vec<Then<'_>> = Vec::new();
+        let mut next: (Tm, &EndTest<'_>) = (t, end);
+        loop {
+            let (t, test) = next;
+            let mut held = match self.kind(t) {
+                Kind::Unreachable => true,
+                Kind::Let(x, v, w) => {
+                    then.extend([Then::Each(vec![*w], test, false), Then::Bind(vec![*x])]);
+                    next = (*v, &Self::row_end);
+                    continue;
                 }
-                self.every_end(*w, rows, end)
-            }
-            Kind::If(_, a, b) => self.every_end(*a, rows, end) && self.every_end(*b, rows, end),
-            Kind::Case { scrutinee, arms } => {
-                if self.every_end(*scrutinee, rows, row) {
-                    rows.extend(arms.iter().map(|&(_, x, _)| x));
+                Kind::If(_, a, b) => {
+                    then.push(Then::Each(vec![*b, *a], test, false));
+                    true
                 }
-                arms.iter().all(|&(_, _, b)| self.every_end(b, rows, end))
+                Kind::Case { scrutinee, arms } => {
+                    let bodies = arms.iter().rev().map(|&(.., b)| b).collect();
+                    let xs = arms.iter().map(|&(_, x, _)| x).collect();
+                    then.extend([Then::Each(bodies, test, false), Then::Bind(xs)]);
+                    next = (*scrutinee, &Self::row_end);
+                    continue;
+                }
+                _ => match test(self, t, rows) {
+                    End::Holds(held) => held,
+                    End::Any(ws) => {
+                        then.push(Then::Each(ws, test, true));
+                        false
+                    }
+                },
+            };
+            loop {
+                match then.pop() {
+                    None => return held,
+                    Some(Then::Bind(xs)) => {
+                        if held {
+                            rows.extend(xs);
+                        }
+                        held = true;
+                    }
+                    Some(Then::Each(mut ts, test, until)) => {
+                        if held != until
+                            && let Some(t) = ts.pop()
+                        {
+                            then.push(Then::Each(ts, test, until));
+                            next = (t, test);
+                            break;
+                        }
+                    }
+                }
             }
-            _ => end(self, t, rows),
         }
     }
 }

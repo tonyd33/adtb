@@ -29,7 +29,7 @@ use super::schemas::{Reached as Written, statements};
 use super::{Got, close, engine_eval, panic_message, process, seeds_of, try_open};
 
 #[path = "migrations/earlier.rs"]
-mod earlier;
+pub(super) mod earlier;
 #[path = "migrations/kept.rs"]
 mod kept;
 #[path = "migrations/reasons.rs"]

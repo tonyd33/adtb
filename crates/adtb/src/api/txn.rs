@@ -380,16 +380,14 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
     }
 
     /// Roll the transaction back. A transaction of a closed database ended uncommitted when it
-    /// closed, and one past its transaction or idle limit when the engine aborted it: its
-    /// rollback succeeds.
+    /// closed, and one the engine aborted ended then: its rollback succeeds. One past its
+    /// transaction or idle limit and still open is aborted as any other, and its rollback fails
+    /// only as that abort fails.
     pub fn rollback(mut self) -> Result<(), Error> {
         let Ok(e) = self.engine.call() else {
             self.state = State::Closed;
             return Ok(());
         };
-        if self.expire(&e).is_err() {
-            return Ok(());
-        }
         match std::mem::replace(&mut self.state, State::Closed) {
             #[expect(
                 clippy::disallowed_methods,

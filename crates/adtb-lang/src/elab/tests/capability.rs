@@ -383,3 +383,46 @@ fn an_unused_deref_in_an_at_body_is_partial_and_kept() {
     assert_eq!(Vec::<bool>::new(), normal_derefs(now));
     assert_eq!(vec![false], normal_derefs(past));
 }
+
+#[test]
+fn a_call_closure_holds_every_function_and_aggregate_called_through_calls_and_what_they_reach() {
+    let c = program(&format!(
+        "{DECLS}
+fn inner (n: I64) -> I64 = stamp(n)
+aggregate through (x: I64) -> I64 = state {{ s: I64 }} init {{ s: 0 }} step (st, x) -> {{ s: st.s + inner(x) }} merge (a, b) -> {{ s: a.s + b.s }} finish st -> st.s
+fn middle (n: I64) -> I64 = match through(v for v in [n]) | None -> 0 | Some o -> o.value
+fn outer (n: I64) -> I64 = middle(n) + 1
+fn apart () -> Bool = count(r for r in raws) == 0"
+    ))
+    .expect("the schema checks");
+    let schema = c.schema();
+    let function = |name: &str| {
+        let at = schema.functions.iter().position(|f| f.name == name);
+        capability::Root::Function(FnId(at.expect("a function") as u32))
+    };
+    let through = schema.aggregates.iter().position(|a| a.name == "through");
+    let outer = c
+        .program()
+        .roots()
+        .into_iter()
+        .find_map(|body| match body {
+            ProgramBody::Function(f, _) if capability::Root::Function(f) == function("outer") => {
+                Some(body.terms().into_iter().map(|(t, _)| t).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .expect("the body of outer");
+    let judge = Judge::new(&c);
+    assert_eq!(
+        (
+            BTreeSet::from([Reach::Nondeterministic, Reach::UserAggregate]),
+            BTreeSet::from([
+                function("middle"),
+                capability::Root::Aggregate(through.expect("the aggregate")),
+                function("inner"),
+                function("stamp"),
+            ]),
+        ),
+        judge.closure(c.program().terms(), &outer)
+    );
+}

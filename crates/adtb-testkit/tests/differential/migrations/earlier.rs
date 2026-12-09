@@ -515,7 +515,7 @@ pub(super) fn differs(
 
 /// Returns the field path and the fill key a refusal of a revert for want of a fill of a
 /// dropped field names: "the inverse of `drop field PATH` needs a fill: `fill KEY = e`".
-pub(super) fn unfilled(detail: &str) -> Option<(&str, &str)> {
+pub(crate) fn unfilled(detail: &str) -> Option<(&str, &str)> {
     let rest = detail.strip_prefix("the inverse of `drop field ")?;
     let (path, rest) = rest.split_once("` needs a fill: `fill ")?;
     let key = rest.strip_suffix(" = e`")?;

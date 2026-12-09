@@ -47,7 +47,13 @@ pub(crate) fn first_needs(
 }
 
 fn requirements(s: &Committed, params: &[(&str, &str)], text: &str) -> Requirements {
-    let program = check_schema(s).expect("schema checks");
+    admitted(s, params, text).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+/// Returns the requirements of `text` as [`requirements`] does, or why the schema or the text
+/// is refused.
+fn admitted(s: &Committed, params: &[(&str, &str)], text: &str) -> Result<Requirements, String> {
+    let program = check_schema(s).map_err(|e| format!("{e:?}"))?;
     let checker = Checker::of_adhoc(s, Visible::all(s));
     let params = params
         .iter()
@@ -66,9 +72,8 @@ fn requirements(s: &Committed, params: &[(&str, &str)], text: &str) -> Requireme
     let items = parse_adhoc(text, Options::default())
         .ok()
         .expect("text parses");
-    let checked =
-        check_adhoc(&program, &items, &params).unwrap_or_else(|e| panic!("{text}: {e:?}"));
-    first_needs(&program, &checked).expect("requirements analyze")
+    let checked = check_adhoc(&program, &items, &params).map_err(|e| format!("{e:?}"))?;
+    Ok(first_needs(&program, &checked).expect("requirements analyze"))
 }
 
 fn target(s: &Schema, name: &str, ctor: &str) -> Target {
@@ -344,5 +349,43 @@ fn partial_constructor_grants_report_every_missing_constructor_field() {
         reads(&s, "flow", "Sent", &["public"])
             .into_iter()
             .collect::<Vec<_>>()
+    );
+}
+
+/// Returns functions `pick0` to `pick{depth}`, each but the first a branch around a call of the
+/// one before, all ending in the `public` field of their row.
+fn picks(depth: usize) -> String {
+    let mut out = String::from("fn pick0 (r: Row) -> Text = r.public\n");
+    for i in 1..=depth {
+        let before = i - 1;
+        out.push_str(&format!(
+            "fn pick{i} (r: Row) -> Text = if r.secret == \"{i}\" then r.public else pick{before}(r)\n"
+        ));
+    }
+    out
+}
+
+/// Returns the update of `left` setting `public` to `pick{depth}` of the old row and `secret` to
+/// a constant.
+fn picked(depth: usize) -> String {
+    format!(r#"update x in left set Row {{ x with public: pick{depth}(x), secret: "s" }}"#)
+}
+
+#[test]
+fn an_update_copying_a_field_through_the_deepest_branches_admitted_is_charged_only_for_the_rest() {
+    let admits = |depth: usize| admitted(&schema(&picks(depth)), &[], &picked(depth)).is_ok();
+    let depth = (1..)
+        .take_while(|&depth| admits(depth))
+        .last()
+        .expect("one branch is admitted");
+    assert!(depth >= 32, "the chain is admitted only {depth} deep");
+    let s = schema(&picks(depth));
+    let t = target(&s, "left", "Row");
+    assert_writes(
+        &requirements(&s, &[], &picked(depth)),
+        BTreeSet::from([Requirement::UpdateField(
+            t,
+            field(&s, "left", "Row", "secret"),
+        )]),
     );
 }

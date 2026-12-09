@@ -39,14 +39,16 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right
   after it restores its schema and rows and a revert of that revert applies it again. Shapes for
   which `Reach::transient` holds count as exact.
-- `a_revert_right_after_an_exact_migration_of_each_kind_restores_the_source_before_it`, in
+- `a_revert_right_after_a_migration_of_each_kind_restores_the_source_before_it`, in
   `crates/adtb-testkit/tests/differential/migration_searches/reverts.rs`, runs the revert law
-  with no engine over migrations `Migration::exact` accepts, a chain of three reverts each
-  restoring the declarations, modules, write states, grants and kept ids before it, as the
-  engine search compares them, and fails unless every operator the catalog logs but those its
-  `UNJUDGED` lists is reverted once by default, eight times under deep. The fixture
-  `crates/adtb-lang/tests/reverts/cases.txt` holds a restored revert of a dropped field, a rekey,
-  an install and an uninstall each, and its test fails without one.
+  with no engine over migrations `Migration::exact` or `Migration::revertible` accepts, a chain
+  of three reverts each restoring the declarations, modules, write states, grants and kept ids
+  before it, as the engine search compares them, each revert filling a dropped field it asks a
+  fill for with the literal the dropping operator holds. It fails unless every operator the
+  catalog logs but those its `UNJUDGED` lists is reverted once by default, eight times under deep,
+  a dropped field counted only when a revert of it took a fill. The fixture
+  `crates/adtb-lang/tests/reverts/cases.txt` holds a restored revert of a rekey, an install and
+  an uninstall each, and its test fails without one.
 
 Default run:
 `cargo nextest run -p adtb-testkit --test differential -E 'test(=migrations::generated_migrations_keep_their_invariants)'`.

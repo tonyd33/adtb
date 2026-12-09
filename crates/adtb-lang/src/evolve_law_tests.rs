@@ -679,7 +679,7 @@ fn judged(start: &Source, c: &Case) -> Vec<String> {
 
 /// The operators whose revert the search over generated migrations does not judge, each of
 /// which a case of the fixture reverts.
-const UNDRAWN: [&str; 4] = ["\ndrop field ", "\nrekey ", "\ninstall ", "\nuninstall "];
+const UNDRAWN: [&str; 3] = ["\nrekey ", "\ninstall ", "\nuninstall "];
 
 /// Each case of the fixture, over its source: its revert restores the source before it, with
 /// the case's `expect` applied when it states one, or is refused for the reason it states, and

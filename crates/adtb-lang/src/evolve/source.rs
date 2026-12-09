@@ -41,7 +41,8 @@ impl Source {
     }
 
     /// Returns the source with declarations `decls` and its other parts, each object of `decls`
-    /// taking the next catalog id of its space; none while `decls` do not build.
+    /// taking the next catalog id of its space. The source holds no ids while `decls` do not
+    /// build, nor when their objects build but take no ids, and then it holds why.
     pub fn with_decls(&self, decls: Vec<SourceDecl>) -> Source {
         let mut out = Source {
             decls,

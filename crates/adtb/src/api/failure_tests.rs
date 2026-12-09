@@ -364,3 +364,44 @@ fn a_refused_command_whose_take_back_meets_damage_ends_its_transaction() {
         undo_meets_damage(22, "retire bundle nosuch-1.0")
     );
 }
+
+#[test]
+fn a_rollback_whose_abort_record_fails_returns_the_records_failure_open_or_expired() {
+    let rolled_back = |expired: bool| {
+        let mut sim = Sim::new(9, Config::default());
+        run(&mut sim, |rt| {
+            let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &options(2));
+            db.query_text(
+                r#"insert users { name: "a" }"#,
+                &[],
+                &CallOptions::default(),
+            )
+            .expect("a row");
+            let mut txn = db.begin(&TxnOptions::default()).expect("a transaction");
+            txn.query_text(RENAME, &[], &TxnCallOptions::default())
+                .expect("the rename");
+            if expired {
+                adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_secs(5));
+            }
+            let pages = db.testing().commit_log().status().clone();
+            let page = *pages.values().next_back().expect("a status page");
+            let refused = Plant::Refuse {
+                page,
+                damage: Damage::Unreadable,
+            };
+            db.testing().plant(refused).expect("planted");
+            let got = txn.rollback();
+            db.close().expect("the database closes");
+            (got, page.0)
+        })
+    };
+    for expired in [false, true] {
+        let (got, page) = rolled_back(expired);
+        let record = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: format!("a commit log page is damaged: page {page} is unreadable"),
+            },
+        };
+        assert_eq!(Err(record), got, "expired: {expired}");
+    }
+}
