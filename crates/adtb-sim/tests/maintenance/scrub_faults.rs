@@ -125,9 +125,17 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
                 })
             });
             match answer {
-                Ok(Some(pass)) if orphan => {
-                    orphan_kept += usize::from(pass.recorded && pass.early.is_empty());
+                Ok(Some(pass)) if orphan && pass.recorded => {
+                    let whole = BTreeSet::from([Quarantine::Database]);
+                    if pass.mapped != whole {
+                        let marks = &pass.mapped;
+                        defects.push(format!(
+                            "page {at} {rot:?} crash {k}: kept record marks {marks:?}"
+                        ));
+                    }
+                    orphan_kept += 1;
                 }
+                Ok(Some(_)) if orphan => {}
                 Ok(Some(pass)) => kept[usize::from(pass.early.is_empty())] += 1,
                 Ok(None) => defects.push(format!("page {at} {rot:?} crash {k}: open refused")),
                 Err(defect) => defects.push(format!("page {at} {rot:?} crash {k}: {defect:.600}")),

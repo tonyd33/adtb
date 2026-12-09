@@ -15,7 +15,7 @@ use adtb_simkit::api;
 use adtb_testkit::process;
 use adtb_testkit::search::Files;
 
-use super::world::{self, FILE, Ran, Rel};
+use super::world::{self, FILE, Ran, Rel, WriteOut};
 
 /// The consumers a case runs, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -65,8 +65,8 @@ pub(super) struct Backup {
     pub made: Result<(), Read>,
     pub proof: Option<Result<Proof, String>>,
     pub copy: Option<Result<Copy, String>>,
-    /// What the mapping's walk holds each damaged page by just before and just after the backup.
-    pub held: BTreeMap<Pid, BTreeSet<Holder>>,
+    /// The last write-out of each damaged page this process made before the backup.
+    pub written: BTreeMap<Pid, WriteOut>,
 }
 
 #[derive(Debug)]
@@ -341,6 +341,7 @@ fn consume(
     opened: &mut dyn FnMut(),
     seen: &mut Observed,
 ) {
+    let writes = rt.logged(world::write_outs());
     let (open, version) = world::open_own(rt, version, &no_create(), false);
     opened();
     let db = match open {
@@ -387,17 +388,10 @@ fn consume(
             .map(drop)
             .map_err(|e| refusal(&e))
     };
-    let walk = || -> BTreeMap<Pid, BTreeSet<Holder>> {
-        damaged
-            .iter()
-            .filter_map(|p| Some((*p, db.testing().holders(*p, MapPhase::Running)?)))
-            .collect()
-    };
-    let mut held = walk();
     let made = text(&format!("backup to \"{BACKUP}\""));
-    for (p, holders) in walk() {
-        held.entry(p).or_default().extend(holders);
-    }
+    let written = world::trace(&writes, &[]).writes.into_iter();
+    let written = written.filter(|w| damaged.contains(&w.pid));
+    let written = written.map(|w| (w.pid, w)).collect();
     let (proof, copy) = if made.is_ok() {
         let target = ArchiveTarget::path(BACKUP).expect("a target path");
         let proof = prove_in(rt.clone(), &target, &world::log(version), &no_create());
@@ -412,7 +406,7 @@ fn consume(
         made,
         proof,
         copy,
-        held,
+        written,
     });
     let made = text(&format!("dump to \"{DUMP}\""));
     let copy = made

@@ -100,7 +100,7 @@ pub enum BackupError {
     /// The database became quarantined as a whole.
     Quarantined,
     /// The device cannot read an allocated page whose copy, failing its checksum, would quarantine
-    /// the restored database as a whole, or whose holder the walk could not find.
+    /// the restored database as a whole.
     Unreadable(PageError),
     /// No manifest is at the path a restore or proof reads.
     Absent(String),
@@ -842,8 +842,9 @@ impl<R: Runtime> Pager<R> {
     /// failing is added to `damaged` and copied as stored with a checksum it fails, so a
     /// restore refuses it whatever its LSN, unless the allocation bitmap reads and calls it free or
     /// the pool's changed copy is to overwrite it. Only such a page is added. Fail with
-    /// [`BackupError::Unreadable`] when no read of an allocated page succeeds and a page its
-    /// holders hold failing its checksum marks the database, or the walk finds no holder.
+    /// [`BackupError::Unreadable`] when no read of an allocated page succeeds and the restored
+    /// copy's mapping of the page failing its checksum holds or marks the database. A page whose
+    /// holder the walk cannot find is copied, as the copy's mapping marks nothing for it.
     fn page_as_stored(
         &self,
         pid: Pid,
@@ -880,11 +881,18 @@ impl<R: Runtime> Pager<R> {
             (Ok(buf), _) | (Err(_), Some(buf)) => buf.to_vec(),
             (Err(_), None) if free => unreadable_page(self.page_size()),
             (Err(_), None) => {
+                // The copy's open leaves the record of a page no structure reaches unmapped, and
+                // its first mapping once it runs maps it.
                 let whole = |h: &Holder| {
-                    policy::checksum_mark(*h, Phase::Running).durable()
-                        == Some(Quarantine::Database)
+                    let phase = if *h == Holder::Unreached {
+                        Phase::Running
+                    } else {
+                        Phase::Opening
+                    };
+                    let m = policy::checksum_mark(*h, phase);
+                    m.open_only() || m.durable() == Some(Quarantine::Database)
                 };
-                if holders(pid).is_none_or(|h| h.iter().any(whole)) {
+                if holders(pid).is_some_and(|h| h.iter().any(whole)) {
                     let e = PageError {
                         pid,
                         damage: Damage::Unreadable,

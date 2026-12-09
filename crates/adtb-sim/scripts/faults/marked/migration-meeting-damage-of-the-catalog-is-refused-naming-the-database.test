@@ -1,5 +1,6 @@
 # A migration whose apply meets damage of the heap of catalog::migrations, which no read of the open
-# before it met, is refused with the quarantine of the database, and the file keeps its log.
+# before it met, is refused with the quarantine of the database, and a reopen with the file's own
+# log, which a committed migration would leave behind the file, opens it.
 migrate
   module app
   add module app

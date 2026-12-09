@@ -3,7 +3,7 @@
 //! with the damage reported and marked as the mapping of damage to marks says, or with a storage
 //! failure the contract allows; anything else is a violation.
 
-use adtb::testing::{Holder, Pid, Quarantine, page};
+use adtb::testing::{Pid, Quarantine, page};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -143,6 +143,9 @@ struct Facts<'a> {
     /// The pages whose failed read at the first open left it unarmed: an LSN map page or the
     /// damage list the device cannot read.
     unarmed: BTreeSet<Pid>,
+    /// The pages the backup must refuse: unreadable for good, held where the restored copy's
+    /// mapping of their damage quarantines it whole.
+    backup_refuses: BTreeSet<Pid>,
     lasting: bool,
     unreadable: bool,
     /// Whether the first open met an unreadable page whose loss quarantines the database for
@@ -373,6 +376,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     let mut pages = Vec::new();
     let mut open_only = false;
     let mut unarmed = BTreeSet::new();
+    let mut backup_refuses = BTreeSet::new();
     let mut copied = BTreeSet::new();
     let end = case.ran.cut.unwrap_or(usize::MAX);
     let follows = followed(case);
@@ -426,15 +430,18 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
                     Fault::LostEarlier => !stale && !read,
                     _ => false,
                 };
-            let backed = case
-                .observed
-                .backup
-                .as_ref()
-                .and_then(|b| b.held.get(&w.pid));
+            let backup = case.observed.backup.as_ref();
+            let rewritten = backup.and_then(|b| b.written.get(&w.pid));
+            let met = rewritten
+                .and_then(|r| plan.sole(*r))
+                .or(at_end)
+                .map(|p| p.0);
+            let whole = met.is_some_and(copy_whole) && hit.fault == Fault::UnreadableLasting;
+            backup_refuses.extend(whole.then_some(w.pid));
             let held: Vec<Holding> = [Some(placed.0), at_end.map(|p| p.0)]
                 .into_iter()
                 .flatten()
-                .chain(backed.into_iter().flatten().filter_map(copied_holder))
+                .chain(met.filter(|_| !whole))
                 .collect();
             copied.extend(copied_marks(hit.fault, stale, held.iter()));
             let settles = settles(case, &w, hit.fault);
@@ -525,6 +532,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         allowed_marks,
         unarmed,
         lasting,
+        backup_refuses,
         unreadable,
         open_only,
         baseline,
@@ -532,11 +540,19 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
     }
 }
 
-/// Returns how the copy restored from a backup holds a page that `held` held as the backup met it:
-/// a corrupted page quarantines what holds it, and the backup refuses a page it cannot read whose
-/// damage would quarantine the copy whole.
-fn copied_holder(held: &Holder) -> Option<Holding> {
-    matches!(held, Holder::Relation { .. }).then(|| stated::holding(*held))
+/// Returns whether the open of a copy restored from a backup quarantines it whole for a page
+/// `held` holds that the backup copied failing its checksum, or for a page no structure reaches,
+/// its first mapping once it runs: the backup refuses such a page it cannot read.
+fn copy_whole(held: Holding) -> bool {
+    let phase = if held.0 == Held::Unreached {
+        Phase::Running
+    } else {
+        Phase::Opening
+    };
+    matches!(
+        stated::stated(Class::Damaged, held.0, phase),
+        Stated::Database | Stated::Open
+    )
 }
 
 /// Returns the marks a copy restored from a backup may hold for a page that `fault` hit, left
@@ -1215,22 +1231,13 @@ fn judge_copy(f: &Facts<'_>, copy: &Copy, prefix: &str, backup: bool) -> Vec<(St
 fn judge_backup(f: &Facts<'_>, b: &Backup) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let marks = f.case.observed.marks.clone().unwrap_or_default();
+    let named = |pages: &BTreeSet<Pid>| matches!(&b.made, Err(Read::Failed(e)) if pages.iter().any(|p| *e == unreadable(*p)));
     if let Err(e) = &b.made
-        && !f.lasting
         && !marks.contains(&Quarantine::Database)
-        && !matches!(e, Read::Failed(e) if f.unarmed.iter().any(|p| *e == unreadable(*p)))
+        && !named(&f.unarmed)
+        && !named(&f.backup_refuses)
     {
         out.push(("the backup fails".into(), format!("{e:?}")));
-    }
-    for (pid, held) in &b.held {
-        if matches!(&b.made, Err(Read::Failed(e)) if *e == unreadable(*pid))
-            && held.iter().all(|h| copied_holder(h).is_some())
-        {
-            out.push((
-                "the backup fails over a page only a relation holds".into(),
-                format!("{pid:?}"),
-            ));
-        }
     }
     if let Some(Ok(copy)) = &b.copy {
         out.extend(judge_copy(f, copy, "the backup's copy: ", true));

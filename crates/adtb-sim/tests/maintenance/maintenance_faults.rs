@@ -2187,10 +2187,12 @@ fn watch(rt: &SimRuntime, page: u64, last: u64, plan: &[bool]) -> Watch {
 }
 
 /// What a scrub search saw of a case: the open's marks, whether the open found the page recorded,
-/// each read of the page, how many planned failures never struck, and what the judge answered.
+/// the marks once the first call after the open has mapped, each read of the page, how many
+/// planned failures never struck, and what the judge answered.
 struct Pass<T> {
     early: BTreeSet<Quarantine>,
     recorded: bool,
+    mapped: BTreeSet<Quarantine>,
     touched: Vec<(Instant, bool)>,
     left: usize,
     judged: T,
@@ -2220,6 +2222,8 @@ fn scrubbed<T>(
         let early = marks(&db);
         let records = db.testing().probe().records();
         let recorded = records.pages().contains_key(&Pid(at as u64));
+        drop(rot_read(&db, FINDINGS)?);
+        let mapped = marks(&db);
         let watch = watch(&rt, at as u64, pages - 1, plan);
         let whole = early.contains(&Quarantine::Database);
         let unread = || {
@@ -2253,6 +2257,7 @@ fn scrubbed<T>(
         Ok(Some(Pass {
             early,
             recorded,
+            mapped,
             touched,
             left,
             judged,

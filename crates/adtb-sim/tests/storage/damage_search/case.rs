@@ -266,7 +266,7 @@ impl Plan {
     }
 
     /// Returns the placement of a page of the one structure that holds every page of `w`'s kind.
-    fn sole(&self, w: WriteOut) -> Option<Placed> {
+    pub(super) fn sole(&self, w: WriteOut) -> Option<Placed> {
         let held = world::class(w.kind, w.owner, &self.ids)?.sole_holder()?;
         Some(((held, None), None, None))
     }

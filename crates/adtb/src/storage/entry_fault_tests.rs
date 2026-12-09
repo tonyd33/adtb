@@ -13,7 +13,7 @@ use adtb_testkit::refused_as;
 use adtb_testkit::search::Files;
 
 use crate::runtime::{IoError, OpKind};
-use crate::storage::{PageKind, Pid, kind, read_manifest};
+use crate::storage::{BackupError, PageKind, Pid, kind, read_manifest};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{
@@ -197,9 +197,16 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
         }
         Entry::Backup => {
             let db = open::opened(rt, FILE, &log(), &options());
-            within(&|| call(&db, &format!("backup to \"{SECOND}\"")))?;
-            let (manifest, _) = read_manifest(rt, SECOND).unwrap();
-            Ok(Reported::Damaged(manifest.damaged))
+            let made = within(&|| call(&db, &format!("backup to \"{SECOND}\"")));
+            let manifest = read_manifest(rt, SECOND).map(|(m, _)| m.damaged);
+            match made {
+                Err(told) => {
+                    let absent = Err(BackupError::Absent(SECOND.to_owned()));
+                    assert_eq!(absent, manifest, "a failed backup writes no manifest");
+                    Err(told)
+                }
+                Ok(_) => Ok(Reported::Damaged(manifest.unwrap())),
+            }
         }
         Entry::Dump => {
             let db = open::opened(rt, FILE, &log(), &options());
@@ -304,12 +311,26 @@ fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
     }
 }
 
-/// Returns whether `entry` may finish past an unreadable page of kind `kind`: verify and a backup
-/// report it, and the rest go on past a header copy the other copy stands in for, a free space or
-/// visibility map page, and an allocation bitmap page, whose pages count as allocated.
+/// Returns whether `entry` may finish past an unreadable page of kind `kind`: verify reports it, a
+/// backup copies damaged a page of a kind a relation holds, whose damage quarantines only that
+/// relation in the copy, and the rest go on past a header copy the other copy stands in for, a
+/// free space or visibility map page, and an allocation bitmap page, whose pages count as
+/// allocated.
 fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
     match entry {
-        Entry::Verify | Entry::Backup => true,
+        Entry::Verify => true,
+        Entry::Backup => matches!(
+            kind,
+            None | Some(
+                PageKind::HeapFixed
+                    | PageKind::HeapSlotted
+                    | PageKind::IndexLeaf
+                    | PageKind::IndexInner
+                    | PageKind::HashBucket
+                    | PageKind::FreeSpaceMap
+                    | PageKind::VisibilityMap
+            )
+        ),
         Entry::Open | Entry::Call | Entry::Commit | Entry::Dump => matches!(
             kind,
             None | Some(
@@ -372,4 +393,10 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
         let what = format!("{entry:?} told or reporting a failed read by name");
         assert_reached(&what, named.copied().unwrap_or(0), 1);
     }
+    let whole = refused.get(&Entry::Backup).copied().unwrap_or(0);
+    assert_reached(
+        "a backup refused a page the copy's open would quarantine it by",
+        whole,
+        1,
+    );
 }

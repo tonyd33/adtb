@@ -291,7 +291,7 @@ pub(super) fn write_outs() -> Match {
     clippy::disallowed_methods,
     reason = "reads owners from file images, which have no guard"
 )]
-fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
+pub(super) fn trace(writes: &OpLog, during: &[(usize, usize)]) -> Trace {
     let mut trace = Trace::default();
     let mut last: BTreeMap<Pid, &[u8]> = BTreeMap::new();
     let zeros = [0; PAGE];
