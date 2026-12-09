@@ -22,7 +22,7 @@
 "crates/adtb/src/storage/dump_tests.rs" = 11002
 
 [prod]
-"crates/adtb" = 251621
+"crates/adtb" = 251607
 "crates/adtb-codegen" = 4753
 "crates/adtb-exec" = 105339
 "crates/adtb-file" = 5955
