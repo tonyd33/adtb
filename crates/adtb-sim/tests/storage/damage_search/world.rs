@@ -205,7 +205,7 @@ pub(super) fn applied(mut rows: Rows, op: &Op) -> Rows {
 
 /// Returns the text of the statement `op` runs for row `id`, at the version the row has in `rows`
 /// after the statement.
-fn statement(op: &Op, id: i64, after: &Rows) -> String {
+pub(super) fn statement(op: &Op, id: i64, after: &Rows) -> String {
     let (rel, v) = match op {
         Op::Insert(rel, _) | Op::Update(rel, _) | Op::Delete(rel, _) => {
             (*rel, after.get(rel).and_then(|r| r.get(&id)).copied())

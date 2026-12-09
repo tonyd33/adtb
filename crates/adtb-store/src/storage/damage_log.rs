@@ -511,9 +511,9 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Format a new list page to take the records of `from`, reserving it under the move begun
-    /// before its allocation commits.
+    /// before its allocation commits, from a bitmap group whose bitmap page the device can read.
     fn move_damage_list(&self, from: Pid) {
-        let mut new = self.reserve();
+        let mut new = self.reserve().past_unreadable();
         let Ok(to) = new.page(FORMAT, PageKind::DamageList, 0) else {
             return self.refuse_list();
         };

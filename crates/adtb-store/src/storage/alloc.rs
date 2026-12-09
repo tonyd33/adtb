@@ -156,18 +156,27 @@ impl<R: Runtime> Pager<R> {
             pager: self,
             pages: Vec::new(),
             freed: Vec::new(),
+            past_unreadable: false,
         }
     }
 
     /// Returns a free page no allocator or reservation holds, held as reserved. A page the device
-    /// could not read is skipped.
-    fn hold_free_page(&self) -> Result<Pid, PageError> {
+    /// could not read is skipped, and so is the group of a bitmap page it could not read when
+    /// `past_unreadable`, the next search starting from the lowest group searched.
+    fn hold_free_page(&self, past_unreadable: bool) -> Result<Pid, PageError> {
         let span = self.bitmap_span();
         let mut state = self.allocation().lock(self.rt());
-        let mut g = state.group();
+        let (from, mut g) = (state.group(), state.group());
         loop {
             let first = g * span;
-            let (map, bits) = self.read_map(g).map(|map| (map.pid(), map.bits()))?;
+            let (map, bits) = match self.read_map(g) {
+                Ok(map) => (map.pid(), map.bits()),
+                Err(e) if past_unreadable && e.damage == Damage::Unreadable => {
+                    g += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             let taken = |pid: Pid| {
                 pid < Pid::FIRST_DATA
                     || pid == map
@@ -179,7 +188,7 @@ impl<R: Runtime> Pager<R> {
                 g += 1;
                 continue;
             };
-            state.hold(g, pid);
+            state.hold(if past_unreadable { from } else { g }, pid);
             return Ok(pid);
         }
     }
@@ -447,6 +456,7 @@ pub struct Reservation<'a, R: Runtime> {
     pager: &'a Pager<R>,
     pages: Vec<Reserved>,
     freed: Vec<Pid>,
+    past_unreadable: bool,
 }
 
 #[derive(Debug)]
@@ -467,12 +477,19 @@ impl<R: Runtime> std::fmt::Debug for Reservation<'_, R> {
 }
 
 impl<'a, R: Runtime> Reservation<'a, R> {
+    /// Returns this reservation holding each later page past every bitmap group whose bitmap page
+    /// the device cannot read, growing the file when no other group has a free page.
+    pub(super) fn past_unreadable(mut self) -> Self {
+        self.past_unreadable = true;
+        self
+    }
+
     /// Hold a free page, to be formatted with `format`, `kind` and `owner` when allocated.
     ///
     /// Errors:
     /// - An allocation bitmap page is damaged.
     pub fn page(&mut self, format: u16, kind: PageKind, owner: u32) -> Result<Pid, PageError> {
-        let pid = self.pager.hold_free_page()?;
+        let pid = self.pager.hold_free_page(self.past_unreadable)?;
         self.pages.push(Reserved {
             pid,
             format,

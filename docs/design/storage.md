@@ -299,6 +299,10 @@ Postconditions:
   allocation gets, and marks nothing; it fails when an allocation
   bitmap page it reads is damaged. It never reads the free page, and
   takes one refused while free unless the device could not read it.
+  The reservations of a damage list move and of a page LSN map fold
+  skip each group whose bitmap page the device cannot read, starting
+  a new group when no other has a free page, so neither a fold nor a
+  recycle waits on that page.
   `reservation.latch` of a page not resident gives it as
   `reservation.image` does, whatever the file holds, and the caller of
   `update_all_with` latches each reserved page that way. Dropping a

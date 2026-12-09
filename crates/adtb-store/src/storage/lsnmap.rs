@@ -229,7 +229,7 @@ impl<R: Runtime> Pager<R> {
     /// Returns a new root one level above `below`, holding it as its first child, or a leaf
     /// root, made in the batch of the record naming it.
     fn grown(&self, below: Option<MapRoot>) -> Result<MapRoot, PageError> {
-        let mut new = self.reserve();
+        let mut new = self.reserve().past_unreadable();
         let root = new.page(FORMAT, PageKind::LsnMap, 0)?;
         let height = below.map_or(1, |b| b.height + 1);
         let tail = Record::MapRoot { root, height };
@@ -273,7 +273,7 @@ impl<R: Runtime> Pager<R> {
             let mut child = Pid(word(&page, 2 * slot));
             let below = Lsn(word(&page, 2 * slot + 1));
             if child == Pid(0) {
-                let mut new = self.reserve();
+                let mut new = self.reserve().past_unreadable();
                 child = new.page(FORMAT, PageKind::LsnMap, 0)?;
                 self.update_with(new, &[pid, child], |p| set_word(p[0], 2 * slot, child.0))?;
                 self.mapped(|m| m.pages.insert(child));

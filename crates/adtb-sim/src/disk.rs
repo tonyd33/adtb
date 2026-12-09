@@ -12,6 +12,8 @@ use adtb_sys::runtime::{
 use crate::Trace;
 use crate::rng::Rng;
 
+use sparse::Sparse;
+
 pub(crate) type Ino = usize;
 
 /// The bytes of one write. A run of zeros is held by its length.
@@ -30,16 +32,16 @@ impl Payload {
     }
 
     /// Store the whole payload at `offset`.
-    fn land(&self, bytes: &mut Vec<u8>, offset: u64) {
+    fn land(&self, bytes: &mut Sparse, offset: u64) {
         self.land_part(bytes, offset, 0..self.len());
     }
 
     /// Store `part` of the payload where it falls when the whole payload starts at `offset`.
-    fn land_part(&self, bytes: &mut Vec<u8>, offset: u64, part: Range<usize>) {
-        let at = offset + part.start as u64;
+    fn land_part(&self, bytes: &mut Sparse, offset: u64, part: Range<usize>) {
+        let at = (offset + part.start as u64) as usize;
         match self {
-            Payload::Bytes(data) => put(bytes, at, &data[part]),
-            Payload::Zeros(_) => put_zeros(bytes, at, part.len()),
+            Payload::Bytes(data) => bytes.put(at, &data[part]),
+            Payload::Zeros(_) => bytes.put_zeros(at, part.len()),
         }
     }
 }
@@ -55,8 +57,8 @@ struct Unsynced {
 
 #[derive(Debug, Default)]
 struct Inode {
-    visible: Vec<u8>,
-    durable: Vec<u8>,
+    visible: Sparse,
+    durable: Sparse,
     unsynced: Vec<Unsynced>,
     bad: BTreeSet<u64>,
 }
@@ -172,7 +174,7 @@ enum Event {
 /// The stream of writes, name changes and forces that reached the device, from a durable base.
 #[derive(Clone, Debug, Default)]
 pub struct Recording {
-    base_inodes: Vec<Vec<u8>>,
+    base_inodes: Vec<Sparse>,
     base_names: BTreeMap<String, Ino>,
     base_dirs: BTreeSet<String>,
     events: Vec<Event>,
@@ -204,36 +206,12 @@ fn prune(dirs: &mut BTreeSet<String>, names: &mut BTreeMap<String, Ino>) {
     *dirs = kept;
 }
 
-fn put(bytes: &mut Vec<u8>, offset: u64, data: &[u8]) {
-    let start = offset as usize;
-    let end = start + data.len();
-    if bytes.len() < end {
-        bytes.resize(end, 0);
-    }
-    bytes[start..end].copy_from_slice(data);
-}
-
-fn put_zeros(bytes: &mut Vec<u8>, offset: u64, len: usize) {
-    let start = offset as usize;
-    let end = start + len;
-    assert!(
-        bytes.len() <= start,
-        "zeros extend a file: they land at or past its end, not at {start} of {}",
-        bytes.len()
-    );
-    if bytes.is_empty() {
-        // `vec!` takes untouched zero pages from the allocator; `resize` would touch every one.
-        *bytes = vec![0; end];
-    } else {
-        bytes.resize(end, 0);
-    }
-}
-
 impl Disk {
     pub(crate) fn from_files(files: BTreeMap<String, Vec<u8>>) -> Disk {
         let mut disk = Disk::default();
         for (path, bytes) in files {
             disk.names.insert(path, disk.inodes.len());
+            let bytes = Sparse::from(bytes);
             disk.inodes.push(Inode {
                 visible: bytes.clone(),
                 durable: bytes,
@@ -288,7 +266,7 @@ impl Disk {
     pub(crate) fn files(&self) -> BTreeMap<String, Vec<u8>> {
         self.names
             .iter()
-            .map(|(path, &ino)| (path.clone(), self.inodes[ino].visible.clone()))
+            .map(|(path, &ino)| (path.clone(), self.inodes[ino].visible.to_vec()))
             .collect()
     }
 
@@ -375,7 +353,7 @@ impl Disk {
     pub(crate) fn release(&mut self, ino: Ino) {
         if !self.names.values().any(|&i| i == ino) {
             let inode = &mut self.inodes[ino];
-            inode.visible = Vec::new();
+            inode.visible = Sparse::default();
             inode.unsynced = Vec::new();
         }
     }
@@ -512,10 +490,8 @@ impl Disk {
             }
             ReadFate::Corrupt { byte, bit } => {
                 let at = byte as usize;
-                inode.visible[at] ^= bit;
-                if let Some(b) = inode.durable.get_mut(at) {
-                    *b ^= bit;
-                }
+                inode.visible.flip(at, bit);
+                inode.durable.flip(at, bit);
                 trace!(
                     cx.trace,
                     "fault corrupt ino {ino} {path:?} byte {at} bit {bit:#04x}"
@@ -524,7 +500,7 @@ impl Disk {
             ReadFate::Clean => {}
         }
         let n = (end - offset) as usize;
-        buf[..n].copy_from_slice(&inode.visible[offset as usize..end as usize]);
+        inode.visible.read(offset as usize, &mut buf[..n]);
         Ok(n)
     }
 
@@ -870,7 +846,7 @@ impl Recording {
                     ino, offset, data, ..
                 } => {
                     if inodes.len() <= *ino {
-                        inodes.resize(*ino + 1, Vec::new());
+                        inodes.resize(*ino + 1, Sparse::default());
                     }
                     data.land(&mut inodes[*ino], *offset);
                 }
@@ -897,7 +873,125 @@ impl Recording {
         prune(&mut dirs, &mut names);
         names
             .into_iter()
-            .map(|(path, ino)| (path, inodes.get(ino).cloned().unwrap_or_default()))
+            .map(|(path, ino)| {
+                (
+                    path,
+                    inodes.get(ino).map(Sparse::to_vec).unwrap_or_default(),
+                )
+            })
             .collect()
+    }
+}
+
+/// A file's bytes in fixed chunks. A chunk never written reads as zeros and holds no memory, and a
+/// clone shares each chunk until one side writes it.
+mod sparse {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    const CHUNK: usize = 1 << 16;
+
+    /// Invariants:
+    /// - No byte of a chunk at or past `len` is nonzero.
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Sparse {
+        len: usize,
+        chunks: BTreeMap<usize, Arc<Vec<u8>>>,
+    }
+
+    impl From<Vec<u8>> for Sparse {
+        fn from(bytes: Vec<u8>) -> Sparse {
+            let mut s = Sparse {
+                len: bytes.len(),
+                chunks: BTreeMap::new(),
+            };
+            for (n, part) in bytes.chunks(CHUNK).enumerate() {
+                if part.iter().any(|&b| b != 0) {
+                    let mut chunk = vec![0; CHUNK];
+                    chunk[..part.len()].copy_from_slice(part);
+                    s.chunks.insert(n, Arc::new(chunk));
+                }
+            }
+            s
+        }
+    }
+
+    impl Sparse {
+        pub(crate) fn len(&self) -> usize {
+            self.len
+        }
+
+        /// Store `data` at `offset`, growing the file with zeros up to it when it ends before.
+        pub(crate) fn put(&mut self, offset: usize, data: &[u8]) {
+            let mut at = offset;
+            let mut rest = data;
+            while !rest.is_empty() {
+                let (n, within) = (at / CHUNK, at % CHUNK);
+                let take = rest.len().min(CHUNK - within);
+                let chunk = self
+                    .chunks
+                    .entry(n)
+                    .or_insert_with(|| Arc::new(vec![0; CHUNK]));
+                Arc::make_mut(chunk)[within..within + take].copy_from_slice(&rest[..take]);
+                at += take;
+                rest = &rest[take..];
+            }
+            self.len = self.len.max(offset + data.len());
+        }
+
+        /// Grow the file with `len` zeros at `offset`.
+        ///
+        /// Preconditions:
+        /// - `offset` is at or past the file's end.
+        pub(crate) fn put_zeros(&mut self, offset: usize, len: usize) {
+            assert!(
+                self.len <= offset,
+                "zeros extend a file: they land at or past its end, not at {offset} of {}",
+                self.len
+            );
+            self.len = offset + len;
+        }
+
+        /// Fill `buf` with the bytes at `offset`.
+        ///
+        /// Preconditions:
+        /// - `offset + buf.len()` is at most the file's length.
+        pub(crate) fn read(&self, offset: usize, buf: &mut [u8]) {
+            assert!(offset + buf.len() <= self.len, "a read past the file's end");
+            let mut done = 0;
+            while done < buf.len() {
+                let at = offset + done;
+                let (n, within) = (at / CHUNK, at % CHUNK);
+                let take = (buf.len() - done).min(CHUNK - within);
+                let to = &mut buf[done..done + take];
+                match self.chunks.get(&n) {
+                    Some(chunk) => to.copy_from_slice(&chunk[within..within + take]),
+                    None => to.fill(0),
+                }
+                done += take;
+            }
+        }
+
+        /// Flip the bits `bit` of the byte at `at`, when it lies within the file.
+        pub(crate) fn flip(&mut self, at: usize, bit: u8) {
+            if at < self.len {
+                let chunk = self
+                    .chunks
+                    .entry(at / CHUNK)
+                    .or_insert_with(|| Arc::new(vec![0; CHUNK]));
+                Arc::make_mut(chunk)[at % CHUNK] ^= bit;
+            }
+        }
+
+        pub(crate) fn to_vec(&self) -> Vec<u8> {
+            // `vec!` takes untouched zero pages from the allocator; `resize` would touch every one.
+            let mut out = vec![0; self.len];
+            for (&n, chunk) in &self.chunks {
+                let start = n * CHUNK;
+                let end = (start + CHUNK).min(self.len);
+                out[start..end].copy_from_slice(&chunk[..end - start]);
+            }
+            out
+        }
     }
 }

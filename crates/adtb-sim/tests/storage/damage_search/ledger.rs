@@ -235,6 +235,17 @@ fn batches(at: u64, bytes: &[u8], block_size: usize, chained: bool) -> Vec<(u64,
     out
 }
 
+/// Returns the damage list page the header of `files` names and the LSN of the first segment of
+/// the log present, `None` when no header verifies or no segment is present.
+pub(super) fn list_and_first_segment(files: &Files) -> Option<(Pid, u64)> {
+    let h = header(world::DATA.bytes(files))?;
+    let dir = format!("{FILE}-log/");
+    let first = (files.keys())
+        .filter_map(|path| u64::from_str_radix(path.strip_prefix(&dir)?, 16).ok())
+        .min()?;
+    Some((h.list, first))
+}
+
 /// Returns each record of the log `files` retain, by its LSN: the accepted batches from the
 /// first segment present, up to the first batch recovery would not accept.
 fn retained(files: &Files, h: &Header) -> Vec<(u64, Logged)> {

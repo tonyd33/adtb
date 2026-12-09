@@ -1,6 +1,7 @@
 //! The search for damage a consumer misses: generated sequences over every kind of page that
 //! holds data or evidence, each fault at each write-out, then every consumer of the file.
 
+mod bitmap;
 mod case;
 mod consumers;
 mod generate;
