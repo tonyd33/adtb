@@ -916,6 +916,11 @@ a path that exists, so nothing is overwritten. Through a server a backup
 needs the `write_files` privilege and writes only inside `export_roots`,
 as a dump does (§6). A database under `Quarantined` as a whole is refused;
 a quarantined relation or index is copied and listed in the manifest.
+A page the device cannot read is copied damaged and listed when a
+constructor relation or an index holds it, so the copy quarantines
+what holds it, and copied as free when it is free. Any other page the
+device cannot read fails the backup with `Fatal { reason: Storage {..} }`
+naming the page, and no manifest is written.
 
 A restore checks every part before it writes the new file, and answers
 `BackupDamaged` naming the first that fails. The restored file begins a new

@@ -99,6 +99,7 @@ pub(super) fn refused(e: BackupError) -> Error {
             Error::invalid("the backup stopped".to_owned())
         }
         BackupError::Io { what, error } => Error::storage(Failure::File { path: what, error }),
+        BackupError::Unreadable(e) => Error::storage(Failure::Page(e)),
     }
 }
 
@@ -489,7 +490,7 @@ impl<R: Runtime> Entered<'_, R> {
             visit: &mut visit,
             name: &name,
         };
-        match self.pager.backup(&mut run) {
+        match self.pager.backup(&mut run, &|pid| self.db.holders(pid)) {
             Ok(manifest) => Ok(manifest_row(p.schema(), &manifest.text())),
             Err(BackupError::Stopped) => {
                 let e = write::Error::from(stopped.unwrap_or(exec::Error::Cancelled));

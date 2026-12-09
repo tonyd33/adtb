@@ -21,9 +21,10 @@ use super::header::{FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
 use super::page::{self, spoil, valid_page_size};
 use super::pager::Pager;
+use super::policy::{self, Holder, Phase};
 use super::quarantine::Quarantine;
 use super::record::Record;
-use super::{Lsn, Pid, Position};
+use super::{Lsn, PageError, Pid, Position};
 
 /// The layout of a backup directory this engine reads and writes.
 pub(super) const FORMAT: u32 = 1;
@@ -98,6 +99,9 @@ pub enum BackupError {
     Stopped,
     /// The database became quarantined as a whole.
     Quarantined,
+    /// The device cannot read an allocated page whose copy, failing its checksum, would quarantine
+    /// the restored database as a whole, or whose holder the walk could not find.
+    Unreadable(PageError),
     /// No manifest is at the path a restore or proof reads.
     Absent(String),
     /// A part fails its check.
@@ -128,6 +132,10 @@ pub struct BackupRun<'a> {
     /// Returns the name a client sees of a quarantined object.
     pub name: &'a dyn Fn(Quarantine) -> String,
 }
+
+/// Returns what holds a page the device cannot read, `None` when the walk is incomplete and found
+/// no holder. Called with no page latched.
+pub(super) type Holders<'a> = &'a dyn Fn(Pid) -> Option<BTreeSet<Holder>>;
 
 impl std::fmt::Debug for BackupRun<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -717,17 +725,23 @@ impl<R: Runtime> Pager<R> {
     /// - On a failure before the rename, the target is as it was and the private copy removed. A
     ///   directory made above the target stays.
     /// - A target another run got to first answers `Occupied`.
-    pub fn backup(&self, run: &mut BackupRun<'_>) -> Result<Manifest, BackupError> {
+    pub fn backup(
+        &self,
+        run: &mut BackupRun<'_>,
+        holders: Holders,
+    ) -> Result<Manifest, BackupError> {
         let mut fs = Fs::new(self.rt().clone());
         let target = final_name(run.target).to_owned();
         let taken = || BackupError::Occupied(target.clone());
         occupied(&mut fs, &target, taken)?;
         make_parent(&mut fs, &target, taken)?;
         let aside = fs.aside_dir(&target)?;
-        let done = self.build_aside(&mut fs, run, &aside).and_then(|manifest| {
-            fs.publish(&aside, &target, taken)?;
-            Ok(manifest)
-        });
+        let done = self
+            .build_aside(&mut fs, (run, holders), &aside)
+            .and_then(|manifest| {
+                fs.publish(&aside, &target, taken)?;
+                Ok(manifest)
+            });
         if done.is_err() {
             fs.discard(&aside).ok();
         }
@@ -738,7 +752,7 @@ impl<R: Runtime> Pager<R> {
     fn build_aside(
         &self,
         fs: &mut Fs<R>,
-        run: &mut BackupRun<'_>,
+        run: (&mut BackupRun<'_>, Holders),
         aside: &str,
     ) -> Result<Manifest, BackupError> {
         fs.make_dirs(&inside(aside, PAGES), || read_failed(Lsn(0)))?;
@@ -753,13 +767,13 @@ impl<R: Runtime> Pager<R> {
     fn copy_to(
         &self,
         fs: &mut Fs<R>,
-        run: &mut BackupRun<'_>,
+        (run, holders): (&mut BackupRun<'_>, Holders),
         aside: &str,
     ) -> Result<Manifest, BackupError> {
         self.flush_pages(usize::MAX);
         let (pin, at, groups) = self.pinned_checkpoint();
         let redo = pin.at();
-        let (mut parts, damaged) = self.copy_pages(fs, run, aside)?;
+        let (mut parts, damaged) = self.copy_pages(fs, (run, holders), aside)?;
         if self.is_quarantined(Quarantine::Database) {
             return Err(BackupError::Quarantined);
         }
@@ -796,7 +810,7 @@ impl<R: Runtime> Pager<R> {
     fn copy_pages(
         &self,
         fs: &mut Fs<R>,
-        run: &mut BackupRun<'_>,
+        (run, holders): (&mut BackupRun<'_>, Holders),
         aside: &str,
     ) -> Result<(Vec<Part>, BTreeSet<Pid>), BackupError> {
         let mut writer = PageWriter {
@@ -811,7 +825,7 @@ impl<R: Runtime> Pager<R> {
         for n in Pid::FIRST_DATA.0..self.file_pages() {
             let pid = Pid(n);
             let copied = self
-                .page_as_stored(pid, run.visit, &mut damaged)
+                .page_as_stored(pid, (&mut *run, holders), &mut damaged)
                 .and_then(|page| writer.push(pid, &page));
             if let Err(e) = copied {
                 writer.abandon().ok();
@@ -827,15 +841,17 @@ impl<R: Runtime> Pager<R> {
     /// so it is read again under the exclusive latch, which no write-out holds with. A page still
     /// failing is added to `damaged` and copied as stored with a checksum it fails, so a
     /// restore refuses it whatever its LSN, unless the allocation bitmap reads and calls it free or
-    /// the pool's changed copy is to overwrite it. Only such a page is added.
+    /// the pool's changed copy is to overwrite it. Only such a page is added. Fail with
+    /// [`BackupError::Unreadable`] when no read of an allocated page succeeds and a page its
+    /// holders hold failing its checksum marks the database, or the walk finds no holder.
     fn page_as_stored(
         &self,
         pid: Pid,
-        visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
+        (run, holders): (&mut BackupRun<'_>, Holders),
         damaged: &mut BTreeSet<Pid>,
     ) -> Result<Vec<u8>, BackupError> {
         let pool = || self.shared_resident(pid).map(|g| page::lsn(&g));
-        let (go, read) = self.read_seen(pid, |buf| visit(pid, buf), pool);
+        let (go, read) = self.read_seen(pid, |buf| (run.visit)(pid, buf), pool);
         let (judged, first) = read.parts();
         if !go {
             return Err(BackupError::Stopped);
@@ -859,9 +875,24 @@ impl<R: Runtime> Pager<R> {
         if g.resident() && self.is_unwritten(pid) {
             return Ok(self.staged(pid, &g).to_vec());
         }
+        drop(g);
         let mut copy = match (again, bytes) {
             (Ok(buf), _) | (Err(_), Some(buf)) => buf.to_vec(),
-            (Err(_), None) => unreadable_page(self.page_size()),
+            (Err(_), None) if free => unreadable_page(self.page_size()),
+            (Err(_), None) => {
+                let whole = |h: &Holder| {
+                    policy::checksum_mark(*h, Phase::Running).durable()
+                        == Some(Quarantine::Database)
+                };
+                if holders(pid).is_none_or(|h| h.iter().any(whole)) {
+                    let e = PageError {
+                        pid,
+                        damage: Damage::Unreadable,
+                    };
+                    return Err(BackupError::Unreadable(e));
+                }
+                unreadable_page(self.page_size())
+            }
         };
         if !free {
             damaged.insert(pid);

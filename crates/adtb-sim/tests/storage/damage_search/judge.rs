@@ -3,7 +3,7 @@
 //! with the damage reported and marked as the mapping of damage to marks says, or with a storage
 //! failure the contract allows; anything else is a violation.
 
-use adtb::testing::{Pid, Quarantine, page};
+use adtb::testing::{Holder, Pid, Quarantine, page};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -434,7 +434,7 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
             let held: Vec<Holding> = [Some(placed.0), at_end.map(|p| p.0)]
                 .into_iter()
                 .flatten()
-                .chain(backed.into_iter().flatten().map(|h| stated::holding(*h)))
+                .chain(backed.into_iter().flatten().filter_map(copied_holder))
                 .collect();
             copied.extend(copied_marks(hit.fault, stale, held.iter()));
             let settles = settles(case, &w, hit.fault);
@@ -530,6 +530,13 @@ fn facts<'a>(case: &'a Case<'a>) -> Facts<'a> {
         baseline,
         copied,
     }
+}
+
+/// Returns how the copy restored from a backup holds a page that `held` held as the backup met it:
+/// a corrupted page quarantines what holds it, and the backup refuses a page it cannot read whose
+/// damage would quarantine the copy whole.
+fn copied_holder(held: &Holder) -> Option<Holding> {
+    matches!(held, Holder::Relation { .. }).then(|| stated::holding(*held))
 }
 
 /// Returns the marks a copy restored from a backup may hold for a page that `fault` hit, left
@@ -1214,6 +1221,16 @@ fn judge_backup(f: &Facts<'_>, b: &Backup) -> Vec<(String, String)> {
         && !matches!(e, Read::Failed(e) if f.unarmed.iter().any(|p| *e == unreadable(*p)))
     {
         out.push(("the backup fails".into(), format!("{e:?}")));
+    }
+    for (pid, held) in &b.held {
+        if matches!(&b.made, Err(Read::Failed(e)) if *e == unreadable(*pid))
+            && held.iter().all(|h| copied_holder(h).is_some())
+        {
+            out.push((
+                "the backup fails over a page only a relation holds".into(),
+                format!("{pid:?}"),
+            ));
+        }
     }
     if let Some(Ok(copy)) = &b.copy {
         out.extend(judge_copy(f, copy, "the backup's copy: ", true));

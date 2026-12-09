@@ -164,12 +164,15 @@ impl<'a, R: Runtime> Testing<'a, R> {
         envelope: Envelope,
         visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
     ) -> Result<Manifest, BackupError> {
-        self.db.tested_pager().backup(&mut BackupRun {
-            target,
-            envelope,
-            visit,
-            name: &|q| format!("{q:?}"),
-        })
+        self.db.tested_pager().backup(
+            &mut BackupRun {
+                target,
+                envelope,
+                visit,
+                name: &|q| format!("{q:?}"),
+            },
+            &|p| self.db.tested_db().holders(p),
+        )
     }
 
     /// Returns what a check of `page` against the retained log finds, as storage reports it.

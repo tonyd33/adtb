@@ -466,7 +466,9 @@ fn a_backup_taken_while_the_checkpointer_runs_restores_and_verifies_clean() {
             visit: &mut visit,
             name: &|q| format!("{q:?}"),
         };
-        pager.backup(run).unwrap();
+        pager
+            .backup(run, &adtb_store::testing::held_by_nothing)
+            .unwrap();
         let (before, after, load) = during.unwrap();
         assert!(after > before, "the checkpointer ran during the backup");
         pager.close();

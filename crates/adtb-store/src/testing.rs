@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::mvcc::{Snapshot, Transactions, Writers, Xid};
 use crate::runtime::Runtime;
+use crate::storage::policy::Holder;
 use crate::storage::{
     Bitmapped, Damage, LogFinding, Lsn, PageError, Pager, Pid, Position, Quarantine,
 };
@@ -199,4 +200,10 @@ pub fn writers(xmin: u64, xmax: u64) -> Writers {
         0 => inserted,
         x => inserted.superseded_by(Xid(x)),
     }
+}
+
+/// Returns no holder of any page, for a backup of a pager no catalog walks, which copies an
+/// unreadable allocated page damaged.
+pub fn held_by_nothing(_: Pid) -> Option<BTreeSet<Holder>> {
+    Some(BTreeSet::new())
 }

@@ -199,7 +199,9 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
             visit: &mut visit,
             name: &|q| format!("{q:?}"),
         };
-        let backup = pager.backup(run).map(|m| (m.start, m.end));
+        let backup = pager
+            .backup(run, &adtb_store::testing::held_by_nothing)
+            .map(|m| (m.start, m.end));
         (during, backup, pager.recycle_log())
     });
     let removed =

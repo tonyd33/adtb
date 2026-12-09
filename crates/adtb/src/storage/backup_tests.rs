@@ -100,12 +100,15 @@ fn backup_with<R: Runtime>(
     target: &str,
     visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
 ) -> Result<Manifest, BackupError> {
-    pager.backup(&mut BackupRun {
-        target,
-        envelope: envelope(),
-        visit,
-        name: &|q| format!("{q:?}"),
-    })
+    pager.backup(
+        &mut BackupRun {
+            target,
+            envelope: envelope(),
+            visit,
+            name: &|q| format!("{q:?}"),
+        },
+        &adtb_store::testing::held_by_nothing,
+    )
 }
 
 fn archive() -> ArchiveTarget {
@@ -934,7 +937,7 @@ fn a_corrupt_free_page_is_not_listed() {
         let (pager, _) = Pager::open(rt, &options).unwrap();
         assert!(Probe::of(&pager).is_free(free).unwrap());
         let manifest = backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
-        assert!(!manifest.damaged.contains(&free), "{:?}", manifest.damaged);
+        assert!(!manifest.damaged.contains(&free));
         pager.close();
     });
 }
@@ -1029,7 +1032,7 @@ fn an_unreadable_page_is_listed() {
         })
         .unwrap();
         assert!(empty);
-        assert!(manifest.damaged.contains(&page), "{:?}", manifest.damaged);
+        assert!(manifest.damaged.contains(&page));
     });
 }
 

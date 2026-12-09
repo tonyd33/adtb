@@ -15,7 +15,7 @@ use crate::plan::{Catalog, IndexId};
 use crate::ranks;
 use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Pageless, Phase};
-use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Quarantine};
+use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine};
 
 use super::class::Met;
 use super::schema::Rel;
@@ -134,6 +134,15 @@ fn element(ty: &Ty) -> Option<&Ty> {
 }
 
 impl<R: Runtime> Database<R> {
+    /// Returns what holds the damaged page `pid` once the database runs, `None` when the walk is
+    /// incomplete and found no holder.
+    ///
+    /// Precondition: the calling thread holds no page latch.
+    pub(crate) fn holders(&self, pid: Pid) -> Option<BTreeSet<Holder>> {
+        self.structures
+            .holders(&self.pager, &self.session.txns, pid, Phase::Running)
+    }
+
     /// Returns the name a client sees of `object`.
     pub(crate) fn quarantined_name(&self, object: Quarantine) -> String {
         self.structures.client_name(object)
@@ -145,14 +154,7 @@ impl<R: Runtime> Database<R> {
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
     fn map_damage(&self, at: &MapPoint) -> BTreeMap<Quarantine, MarkFailure> {
         self.unlocked();
-        self.pager.map_at(
-            at,
-            |pid| {
-                self.structures
-                    .holders(&self.pager, &self.session.txns, pid, Phase::Running)
-            },
-            self,
-        )
+        self.pager.map_at(at, |pid| self.holders(pid), self)
     }
 
     /// Returns the guard of an API call or a background pass, which maps the damage recorded and
@@ -172,13 +174,7 @@ impl<R: Runtime> Database<R> {
     /// `ordered` witnesses.
     pub(super) fn map_committing(&self, ordered: Ordered<'_>) {
         self.unlatched();
-        self.pager.map_committing(
-            |pid| {
-                self.structures
-                    .holders(&self.pager, &self.session.txns, pid, Phase::Running)
-            },
-            ordered,
-        );
+        self.pager.map_committing(|pid| self.holders(pid), ordered);
     }
 
     /// Panic, in debug builds and when `latch-checks` is on, if the calling thread holds a page

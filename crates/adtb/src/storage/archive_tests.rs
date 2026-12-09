@@ -460,15 +460,18 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
         fill(&pager, 2);
         let pid = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
         let manifest = pager
-            .backup(&mut BackupRun {
-                target: "bk",
-                envelope: envelope(),
-                visit: &mut |_, _| {
-                    fill_page(&pager, pid, 3);
-                    true
+            .backup(
+                &mut BackupRun {
+                    target: "bk",
+                    envelope: envelope(),
+                    visit: &mut |_, _| {
+                        fill_page(&pager, pid, 3);
+                        true
+                    },
+                    name: &|q| format!("{q:?}"),
                 },
-                name: &|q| format!("{q:?}"),
-            })
+                &adtb_store::testing::held_by_nothing,
+            )
             .unwrap();
         fill(&pager, 5);
         let source = Archiver::new(pager.clone(), DEST);
