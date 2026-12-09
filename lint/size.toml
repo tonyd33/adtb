@@ -19,7 +19,7 @@
 "crates/adtb-store/src/storage/pager_tests.rs" = 11069
 "crates/adtb-testkit/tests/differential.rs" = 10373
 "crates/adtb/src/storage/backup_tests.rs" = 14606
-"crates/adtb/src/storage/dump_tests.rs" = 10971
+"crates/adtb/src/storage/dump_tests.rs" = 10911
 
 [prod]
 "crates/adtb" = 265931
@@ -36,7 +36,7 @@
 "xtask" = 29273
 
 [test]
-"crates/adtb" = 211120
+"crates/adtb" = 211083
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 48367
