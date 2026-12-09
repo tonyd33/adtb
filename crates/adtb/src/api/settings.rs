@@ -227,7 +227,7 @@ pub(super) fn process_options(
 
 /// The first release that opens a file of [`FILE_FORMAT`](crate::storage::FILE_FORMAT).
 const READABLE_BY: &str = match crate::storage::FILE_FORMAT {
-    5 => "0.1.0",
+    6 => "0.1.0",
     _ => panic!("name the first release that opens the file format"),
 };
 

@@ -78,7 +78,9 @@ query rowsort
 query rowsort
   from c in catalog::constraints where c.module == "app" select { name: c.name, dropped: c.dropped }
 ----
+{ dropped: None, name: "items.key" }
 { dropped: Some { value: migrations.key(3) }, name: "c" }
+{ dropped: Some { value: migrations.key(3) }, name: "others.key" }
 
 query rowsort
   from f in catalog::functions where f.module == "app" select { name: f.name, dropped: f.dropped }

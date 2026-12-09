@@ -22,7 +22,7 @@ use crate::runtime::Runtime;
 use crate::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
 
-use super::backup::{CATALOG_VERSION, RestorePoint, UNSEEDED_CATALOG, refused};
+use super::backup::{CATALOG_VERSION, RestorePoint, refused};
 use super::bundle::{self, EDITION, Registered};
 use super::cause::Failure;
 use super::entered::Enters;
@@ -540,9 +540,11 @@ pub(super) fn restore_dump<R: Runtime>(
 ) -> Result<(DumpManifest, Vec<Dormant>), Error> {
     let (manifest, entries) = storage::read_dump(rt, source, phrase).map_err(dump_refused)?;
     let e = &manifest.envelope;
-    if e.edition != EDITION || e.catalog_version > CATALOG_VERSION {
+    if e.edition != EDITION || e.catalog_version != CATALOG_VERSION {
         return Err(Error::invalid(format!(
-            "this engine does not read a dump of edition {} and catalog version {}",
+            "this engine does not read a dump of edition {} and catalog version {}: it reads \
+             catalog version {CATALOG_VERSION}, and refuses a dump of another development build \
+             by its catalog version",
             e.edition, e.catalog_version
         )));
     }
@@ -686,9 +688,8 @@ fn build_entries<R: Runtime>(
     let (security, ids) = security.transpose()?.unwrap_or_default();
     let roles = ids.into_iter().chain([OWNER_ID]).collect();
     let (bundled, facts) = read_bundles(&schema, e, &roles, entry, entries.keys())?;
-    let seeded = e.catalog_version > UNSEEDED_CATALOG;
     let settings = section(SETTINGS, &[engine_rel::SETTINGS])?;
-    let deployed = settings_rows(&schema, settings, seeded)?.into_iter();
+    let deployed = settings_rows(&schema, settings)?.into_iter();
     let deployed = deployed
         .chain(section(AUDIT, &[engine_rel::AUDIT])?)
         .chain(bundled)
@@ -790,14 +791,14 @@ fn build_entries<R: Runtime>(
 
 /// Returns `rows`, the `settings` entry's.
 ///
-/// Fail with `DumpDamaged` naming `settings` when they hold two rows of one setting, or, when
-/// `seeded`, no row of a setting.
-fn settings_rows(schema: &Schema, rows: Rows, seeded: bool) -> Result<Rows, Error> {
+/// Fail with `DumpDamaged` naming `settings` when they hold two rows of one setting, or no row of
+/// a setting.
+fn settings_rows(schema: &Schema, rows: Rows) -> Result<Rows, Error> {
     let codec = Codec::<SettingRow>::new(schema);
     let read = decoded(schema, &codec, &rows).map_err(|_| damaged(SETTINGS))?;
     let ctors: BTreeSet<_> = read.iter().map(|(s, _)| s.ctor()).collect();
     let read: Vec<SettingRow> = read.into_iter().map(|(s, _)| s).collect();
-    if ctors.len() != read.len() || (seeded && codec.unheld(&read).is_some()) {
+    if ctors.len() != read.len() || codec.unheld(&read).is_some() {
         return Err(damaged(SETTINGS));
     }
     if let Some(setting) = super::settings::not_in_effect(&codec, &read) {

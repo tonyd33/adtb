@@ -12,8 +12,14 @@ query rowsort
   from c in catalog::constraints where c.dropped == None select c.name
 ----
 "gid_set"
+"identities.key"
+"identities.unique(email) in EmailPass"
+"identities.unique(gid) in Google"
+"identities.unique(sub) in Apple"
+"identities.user"
 "login_present"
 "named"
+"users.key"
 
 query
   from r in catalog::relations where r.kind == Stored and r.dropped == None select r.name
@@ -29,7 +35,13 @@ migrate
 query rowsort
   from c in catalog::constraints where c.dropped == None select c.name
 ----
+"identities.key"
+"identities.unique(email) in EmailPass"
+"identities.unique(gid) in Google"
+"identities.unique(sub) in Apple"
+"identities.user"
 "login_present"
+"users.key"
 
 query
   from r in catalog::relations where r.kind == Stored and r.dropped == None select r.name

@@ -4,7 +4,7 @@ use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{CatIndexId, Rule, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
@@ -88,7 +88,7 @@ pub(super) fn objects(compiled: &Compiled, source: &Source, texts: &ElementTexts
     b.relations();
     b.sets();
     b.indexes(texts);
-    b.constraints();
+    b.constraints(texts);
     b.defaults();
     b.computed();
     b.ctor_states();
@@ -921,29 +921,50 @@ impl Builder<'_> {
         }
     }
 
-    fn constraints(&mut self) {
-        let declared = self.schema.ids().constraint_ids().map(|(i, id)| {
-            let c = self.schema.constraint(i);
-            (id, c.module, c.name.clone(), c.file)
+    fn constraints(&mut self, texts: &ElementTexts) {
+        let schema = self.schema;
+        let module = |m| schema.module(m).name.clone();
+        let text = |file| self.source.decl(file).text.clone();
+        let declared = schema.ids().constraint_ids().map(|(i, id)| {
+            let c = schema.constraint(i);
+            (id, module(c.module), c.name.clone(), text(c.file))
         });
-        let checks = self.schema.ids().check_ids().map(|(i, id)| {
-            let c = self.schema.check(i);
-            (id, c.module, c.name.clone(), c.file)
+        let checks = schema.ids().check_ids().map(|(i, id)| {
+            let c = schema.check(i);
+            (id, module(c.module), c.name.clone(), text(c.file))
         });
-        let all: Vec<_> = declared.chain(checks).collect();
-        let codec = Codec::<ConstraintRow>::new(self.schema);
-        for (id, module, name, file) in all {
+        let mut all: Vec<_> = declared.chain(checks).collect();
+        let specs = indexes(schema, texts);
+        let clause = |id: Option<CatIndexId>| {
+            let id = held_id(id);
+            specs
+                .get(&id)
+                .unwrap_or_else(|| panic!("index {id} of a generated constraint has a clause"))
+                .clause
+                .clone()
+        };
+        for (rule, id) in schema.ids().rule_ids() {
+            let (m, name) = schema.rule_name(rule);
+            let stated = match rule {
+                Rule::Key(r) => clause(schema.ids().key_id(r)),
+                Rule::Unique(r, at) => clause(schema.ids().index_id(r, at)),
+                Rule::Reference(_, f) => {
+                    let td = schema.ty(f.def());
+                    let field = td.field_def(f);
+                    let ty = schema.show_ty_with(&field.ty, &td.params);
+                    format!("{}: {ty}", field.name)
+                }
+                Rule::Domain(def) => text(schema.ty(def).file),
+            };
+            all.push((id, m, name, stated));
+        }
+        let codec = Codec::<ConstraintRow>::new(schema);
+        for (id, module, name, text) in all {
             let fields = vec![
                 (CONSTRAINT_ID, key(id.raw())),
-                (
-                    CONSTRAINT_MODULE,
-                    Value::Text(self.schema.module(module).name.clone()),
-                ),
+                (CONSTRAINT_MODULE, Value::Text(module)),
                 (CONSTRAINT_NAME, Value::Text(name)),
-                (
-                    CONSTRAINT_TEXT,
-                    Value::Text(self.source.decl(file).text.clone()),
-                ),
+                (CONSTRAINT_TEXT, Value::Text(text)),
                 (CONSTRAINT_DROPPED, self.none()),
             ];
             self.put(&codec, k::CONSTRAINT, fields);

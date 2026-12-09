@@ -674,6 +674,12 @@ impl<R: Runtime> Engine<R> {
             let Some(violated) = violated else {
                 return false;
             };
+            if let Some(rule) = schema.ids().rule_of(violated) {
+                return !issuer
+                    .holds
+                    .as_ref()
+                    .is_some_and(|h| h.reads_rule(self, rule));
+            }
             let at = schema.ids().denial_of(violated);
             match readable_set() {
                 Ok(set) => !at.is_some_and(|c| set.contains(&c)),

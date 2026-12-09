@@ -24,6 +24,8 @@ pub enum KeyKind {
     Implied,
     Generated,
     Default,
+    /// A constraint the schema generates for a key, a unique, a reference or a domain.
+    Rule,
 }
 
 impl KeyKind {
@@ -34,7 +36,7 @@ impl KeyKind {
             KeyKind::Field => Space::Field,
             KeyKind::Set => Space::Set,
             KeyKind::Function => Space::Function,
-            KeyKind::Constraint => Space::Constraint,
+            KeyKind::Constraint | KeyKind::Rule => Space::Constraint,
             KeyKind::Computed => Space::Computed,
             KeyKind::Key
             | KeyKind::Unique

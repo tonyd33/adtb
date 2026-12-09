@@ -779,8 +779,8 @@ fn a_call_refused_on_a_marked_database_writes_no_audit_row() {
 }
 
 /// Returns the files of a closed database under log segments small enough that later inserts
-/// leave the first migration's commit record behind, with every segment but the last gone, and its
-/// status page.
+/// leave the first migration's commit record behind, with every segment wholly before the
+/// recovery's start gone, and its status page.
 fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
     let mut sim = Sim::new(seed, Config::default());
     let mut status = None;
@@ -802,11 +802,14 @@ fn with_old_segments_gone(seed: u64) -> (Files, Pid) {
         db.close().unwrap();
     });
     let mut files = sim.files();
-    let log = format!("{FILE}-log");
-    let segments: Vec<String> = files.keys().filter(|k| k.contains(&log)).cloned().collect();
-    assert!(segments.len() > 2, "{segments:?}");
-    for gone in &segments[..segments.len() - 1] {
-        files.remove(gone);
+    let (_, segment, at, redo) = checkpoint_of(&files);
+    let start = at.0.min(redo.0);
+    let gone: Vec<String> = (0..start / segment)
+        .map(|n| format!("{FILE}-log/{:016x}", n * segment))
+        .collect();
+    assert!(gone.len() > 1, "recovery starts at {start}");
+    for gone in &gone {
+        assert!(files.remove(gone).is_some(), "segment {gone} exists");
     }
     (files, status.unwrap())
 }
@@ -943,7 +946,9 @@ fn an_unreadable_page_fails_open_unmarked() {
     for &pid in &pages {
         let mut sim = Sim::with_files(62, Config::default(), files.clone());
         finished(&mut sim, |rt| {
-            let reads = Match::kind(OpKind::Read).offset(DATA.range(pid).start as u64);
+            let reads = Match::kind(OpKind::Read)
+                .path(FILE)
+                .offset(DATA.range(pid).start as u64);
             rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
             let failed = match open::open(&rt, FILE, &app(), &open::options(2)) {
                 Err(OpenError::Io(e)) => (e.kind(), e.to_string()),

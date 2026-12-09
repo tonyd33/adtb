@@ -1,5 +1,7 @@
 use super::*;
-use crate::ids::{CatConstraintId, CatFunctionId, CatIndexId, CatRelId, CatSetId, CatTypeId, Slot};
+use crate::ids::{
+    CatConstraintId, CatFunctionId, CatIndexId, CatRelId, CatSetId, CatTypeId, Rule, Slot,
+};
 use crate::parse::{Options, parse_schema};
 
 const RUNNING: &str = r"
@@ -620,6 +622,7 @@ constraint nameless = from u in users where u.name == \"\" select u
             ids.check_ids().map(|(c, id)| (DenialIdx::Check(c), id)),
             |id| ids.denial_of(id),
         );
+    let rules = finds_each("rule", ids.rule_ids(), |id| ids.rule_of(id));
     let user = type_id(&s, "User");
     let users = rel_id(&s, "auth", "users");
     let identities = rel_id(&s, "auth", "identities");
@@ -638,8 +641,10 @@ constraint nameless = from u in users where u.name == \"\" select u
         s.constraint_defs()
             .find(|(_, c)| c.name == "nameless")
             .map(|(c, _)| DenialIdx::Constraint(c)),
-        ids.denial_of(CatConstraintId::from_raw(1024))
+        ids.denial_of(CatConstraintId::from_raw(1024 + rules as u64))
     );
+    let first = ids.rule_of(CatConstraintId::from_raw(1024));
+    assert_eq!(Some(Rule::Key(users)), first);
     assert!(seen > 1000, "{seen} ids");
 }
 

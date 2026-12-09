@@ -1,8 +1,48 @@
 use super::{IndexDef, Schema, ScopePart};
 use crate::ast::{CtorSel, Expr, ExprKind};
+use crate::ids::Rule;
 use crate::types::RelId;
 
 impl Schema {
+    /// Returns the module of generated constraint `rule` and its canonical name within it.
+    ///
+    /// Precondition: `rule` is a constraint this schema generates.
+    pub fn rule_name(&self, rule: Rule) -> (String, String) {
+        let of_rel = |rel: RelId| {
+            let r = self.relation(rel);
+            (self.module(r.module).name.clone(), r.name.as_str())
+        };
+        match rule {
+            Rule::Key(rel) => {
+                let (m, r) = of_rel(rel);
+                (m, format!("{r}.key"))
+            }
+            Rule::Unique(rel, at) => {
+                let (m, _) = of_rel(rel);
+                let full = self.unique_name(rel, at);
+                let name = full
+                    .strip_prefix(&format!("{m}::"))
+                    .expect("a unique's name is qualified by its module")
+                    .to_string();
+                (m, name)
+            }
+            Rule::Reference(rel, f) => {
+                let (m, r) = of_rel(rel);
+                let td = self.ty(f.def());
+                let field = &td.field_def(f).name;
+                match f.ctor().and_then(|c| td.ctor_at(c)) {
+                    None => (m, format!("{r}.{field}")),
+                    Some(c) => (m, format!("{r}.{}.{field}", td.ctor_def(c).name)),
+                }
+            }
+            Rule::Domain(def) => {
+                let td = self.ty(def);
+                let m = self.module(td.module).name.clone();
+                (m, format!("{}.domain", td.name))
+            }
+        }
+    }
+
     /// Returns the canonical constraint name of the unique at `index` of `rel`.
     ///
     /// Precondition: `index` identifies a declared unique of `rel` in this schema.

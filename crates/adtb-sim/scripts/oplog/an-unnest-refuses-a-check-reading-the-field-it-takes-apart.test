@@ -67,6 +67,7 @@ query rowsort
 ----
 "check header on ts.(B | C) (n >= 0)"
 "check kept on vs.P (x > 0)"
+"key id"
 
 run
   insert ts.B { n: 0, x: 1 }

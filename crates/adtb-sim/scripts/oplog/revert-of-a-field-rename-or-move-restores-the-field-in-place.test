@@ -53,6 +53,11 @@ query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
 ----
 "constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+"user: Key users"
 
 migrate
   module auth
@@ -114,6 +119,11 @@ query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
 ----
 "constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+"user: Key users"
 
 schema use migrating
 
@@ -177,4 +187,9 @@ query rowsort
   from c in catalog::constraints where c.module == "auth" and c.dropped == None select c.text
 ----
 "constraint login_present =\n  from i in identities\n  where match i\n    | EmailPass e -> scalar_len(e.email) == 0\n    | Google g    -> scalar_len(g.gid) == 0\n    | Apple a     -> scalar_len(a.sub) == 0\n  select i"
+"key id"
+"unique (email) in EmailPass"
+"unique (gid) in Google"
+"unique (sub) in Apple"
+"user: Key users"
 

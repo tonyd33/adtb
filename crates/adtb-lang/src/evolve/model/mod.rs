@@ -104,6 +104,9 @@ pub(super) struct Model {
     /// The id of each named object a held declaration declares, by its key, given when the
     /// operator adding it applied.
     held_ids: BTreeMap<ObjectKey, u64>,
+    /// The id of each constraint the schema generates, by its key, as the last build the model
+    /// adopted gave it.
+    rules: BTreeMap<ObjectKey, u64>,
     /// Each unique and index the operator being applied gave a new id as the image of others,
     /// with their ids.
     images: BTreeMap<u64, Vec<u64>>,

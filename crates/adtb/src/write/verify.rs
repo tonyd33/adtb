@@ -1,15 +1,16 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
-use adtb_lang::ids::held_id;
+use adtb_lang::ids::{CatConstraintId, Rule, held_id};
 use adtb_lang::types::RelId;
 
 use crate::btree::{self, Index};
 #[cfg(any(test, feature = "testing"))]
 use crate::catalog::relation_holder;
-use crate::exec::Store;
-use crate::heap::{Heap, Refused};
+use crate::exec::{self, Store, Val, from_stored_row};
+use crate::heap::{Heap, Refused, Version};
 use crate::key::{CtorId, Tid};
 #[cfg(any(test, feature = "testing"))]
 use crate::plan::HeapId;
@@ -169,6 +170,12 @@ impl<R: Runtime> Drop for VerifySnapshot<'_, R> {
 /// What one index holds, keyed as the rows of its constructors key it.
 type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
 
+/// The rows a key or unique holds, by encoded key.
+type Keyed = BTreeMap<Vec<u8>, Vec<Val>>;
+
+/// The keys of the rows of a relation variable, each with the constructors holding it.
+type Keys = BTreeMap<Val, BTreeSet<u32>>;
+
 impl<R: Runtime> Database<R> {
     /// Begin the read-only transaction of a run of `verify`, waiting until its snapshot is safe.
     /// Fail as [`super::outside_writer`] does on a thread holding a read-write transaction.
@@ -276,7 +283,8 @@ impl<R: Runtime> Database<R> {
                 }
             }
         }
-        Ok(())
+        let _no_vacuum = hold()?;
+        self.check_references(tx, scope, out)
     }
 
     /// Check the links between the versions on each heap page of `scope`.
@@ -383,11 +391,13 @@ impl<R: Runtime> Database<R> {
                     ctor: self.ctor_id(r, c),
                     at: format!("{at}: holds no version of the entry's key"),
                 }),
-                Err(Error::Exec(crate::exec::Error::Page(e))) => out.push(Found::of_page(e)),
+                Err(Error::Exec(exec::Error::Page(e))) => out.push(Found::of_page(e)),
                 Err(e) => return Err(e),
             }
             held.insert((encoded, e.ctor, e.tid));
         }
+        let rule = self.index_rule(r, id);
+        let mut keyed = rule.map(|_| Keyed::new());
         for (&ctor, &c) in &stored.ctors {
             let heap = &self.bindings.heaps()[&r.ctors[c as usize].heap].heap;
             self.check_rows(
@@ -397,9 +407,12 @@ impl<R: Runtime> Database<R> {
                 ix,
                 (ctor, c),
                 heap,
-                &held,
+                (&held, keyed.as_mut()),
                 out,
             )?;
+        }
+        if let (Some(rule), Some(keyed)) = (rule, keyed) {
+            out.extend(self.duplicated(r, rule, keyed)?);
         }
         if let Some(past) = self.retained.as_ref().and_then(|r| r.indexes.get(&id)) {
             self.check_past_ctors(index, &stored.ctors, past, out);
@@ -451,11 +464,47 @@ impl<R: Runtime> Database<R> {
         ix: &Indexed,
         (ctor, c): (CtorId, u32),
         heap: &Heap,
-        held: &Held,
+        (held, mut keyed): (&Held, Option<&mut Keyed>),
         out: &mut Vec<Found>,
     ) -> Result<(), Error> {
         let schema = stored.schema();
         let types: Vec<_> = schema.components().iter().map(|(t, _)| t.clone()).collect();
+        let mut missing = Vec::new();
+        self.each_visible(tx, heap, out, |v, roots| {
+            let Some(key) = ix.keys.key(c, &v.row, &types)? else {
+                return Ok(());
+            };
+            let encoded = schema.encode(&key)?;
+            if let Some(keyed) = keyed.as_deref_mut() {
+                let row = Val::ctor(c, from_stored_row(&r.ctors[c as usize].convs, &v.row)?);
+                keyed.entry(encoded.clone()).or_default().push(row);
+            }
+            if !roots
+                .into_iter()
+                .any(|root| held.contains(&(encoded.clone(), ctor, root)))
+            {
+                missing.push(Found::Missing {
+                    relation: held_id(self.schema.ids().relation_id(r.id)).raw(),
+                    ctor: self.ctor_id(r, c),
+                    index,
+                    at: format!("page {} slot {}", v.tid.page(), v.tid.slot()),
+                });
+            }
+            Ok(())
+        })?;
+        out.extend(missing);
+        Ok(())
+    }
+
+    /// Call `each` on each version of `heap` that `tx` sees, with the roots of its chain. A page
+    /// that does not read adds its finding to `out` and is skipped.
+    fn each_visible(
+        &self,
+        tx: &Txn,
+        heap: &Heap,
+        out: &mut Vec<Found>,
+        mut each: impl FnMut(Version, Vec<Tid>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let reader = self.session.txns.reader(&self.pager, tx.hold(), None);
         let pages = match heap.pages(&self.pager) {
             Ok(p) => p,
@@ -485,32 +534,144 @@ impl<R: Runtime> Database<R> {
                 }
                 break Ok(visible);
             };
-            let visible = match visible {
-                Ok(visible) => visible,
-                Err(e) => {
-                    out.push(Found::of_page(e));
-                    continue;
+            match visible {
+                Ok(visible) => {
+                    for (v, roots) in visible {
+                        each(v, roots)?;
+                    }
                 }
-            };
-            for (v, roots) in visible {
-                let Some(key) = ix.keys.key(c, &v.row, &types)? else {
-                    continue;
-                };
-                let encoded = schema.encode(&key)?;
-                if !roots
-                    .into_iter()
-                    .any(|root| held.contains(&(encoded.clone(), ctor, root)))
-                {
-                    out.push(Found::Missing {
-                        relation: held_id(self.schema.ids().relation_id(r.id)).raw(),
-                        ctor: self.ctor_id(r, c),
-                        index,
-                        at: format!("page {} slot {}", v.tid.page(), v.tid.slot()),
-                    });
+                Err(e) => out.push(Found::of_page(e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the violation of generated constraint `rule` of `r` that `keyed`, the rows of its
+    /// key or unique by encoded key, holds: the least row whose key another row holds too.
+    fn duplicated(
+        &self,
+        r: &Rel,
+        rule: CatConstraintId,
+        keyed: Keyed,
+    ) -> Result<Option<Found>, Error> {
+        let least = keyed
+            .into_values()
+            .filter(|rows| rows.len() > 1)
+            .flatten()
+            .min();
+        let Some(row) = least else {
+            return Ok(None);
+        };
+        Ok(Some(Found::Violation {
+            constraint: rule.raw(),
+            witness: exec::print(&self.schema, &r.elem, &row)?,
+        }))
+    }
+
+    /// Returns the generated constraint whose index is `id`, an index of `r`: its key or a
+    /// unique. Returns `None` for an index that generates none: a plain index, or a key or unique
+    /// of a stored view or an engine relation.
+    fn index_rule(&self, r: &Rel, id: IndexId) -> Option<CatConstraintId> {
+        let rule = if id == r.key_index {
+            Rule::Key(r.id)
+        } else {
+            Rule::Unique(r.id, r.uniques.iter().find(|u| u.index == id)?.pos)
+        };
+        self.schema.ids().rule_id(rule)
+    }
+
+    /// Add a violation for each reference of a relation variable of `scope`, or into one, that
+    /// a row `tx` sees names a key no row `tx` sees of its target's constructor set holds: the
+    /// least such row. A reference whose target holds a page that does not read is not checked,
+    /// and the finding of a page outside `scope` is left out.
+    fn check_references(
+        &self,
+        tx: &Txn,
+        scope: VerifyScope,
+        out: &mut Vec<Found>,
+    ) -> Result<(), Error> {
+        let mut targets: BTreeMap<RelId, Option<Keys>> = BTreeMap::new();
+        for r in self.rels.values() {
+            for (c, ctor) in r.ctors.iter().enumerate() {
+                for f in &ctor.refs {
+                    if !scope.covers(r.id) && !scope.covers(f.target) {
+                        continue;
+                    }
+                    let rule = f.rule(r.id);
+                    let Some(rule) = self.schema.ids().rule_id(rule) else {
+                        continue;
+                    };
+                    let Some(target) = self.rels.get(&f.target) else {
+                        out.push(Found::Structure {
+                            at: format!("constraint {rule}: its target holds no heaps to read"),
+                        });
+                        continue;
+                    };
+                    let keys = match targets.entry(f.target) {
+                        Entry::Occupied(e) => e.into_mut(),
+                        Entry::Vacant(e) => {
+                            let mut unread = Vec::new();
+                            let keys = self.visible_keys(tx, target, &mut unread)?;
+                            let whole = unread.is_empty();
+                            if scope.covers(f.target) {
+                                out.extend(unread);
+                            }
+                            e.insert(whole.then_some(keys))
+                        }
+                    };
+                    let Some(keys) = keys else {
+                        continue;
+                    };
+                    let reaches = |k: &Val| {
+                        keys.get(k).is_some_and(|cs| {
+                            f.ctors
+                                .as_ref()
+                                .is_none_or(|s| cs.iter().any(|c| s.contains(c)))
+                        })
+                    };
+                    let heap = &self.bindings.heaps()[&ctor.heap].heap;
+                    let mut least: Option<Val> = None;
+                    let c = c as u32;
+                    let mut unread = Vec::new();
+                    self.each_visible(tx, heap, &mut unread, |v, _| {
+                        let row = Val::ctor(c, from_stored_row(&ctor.convs, &v.row)?);
+                        if let Some(k) = f.names(&row)?
+                            && !reaches(&k)
+                            && least.as_ref().is_none_or(|l| row < *l)
+                        {
+                            least = Some(row);
+                        }
+                        Ok(())
+                    })?;
+                    if scope.covers(r.id) {
+                        out.extend(unread);
+                    }
+                    if let Some(row) = least {
+                        out.push(Found::Violation {
+                            constraint: rule.raw(),
+                            witness: exec::print(&self.schema, &r.elem, &row)?,
+                        });
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Returns the key of each row of `r` that `tx` sees, with the constructors holding it. A
+    /// page that does not read adds its finding to `out`.
+    fn visible_keys(&self, tx: &Txn, r: &Rel, out: &mut Vec<Found>) -> Result<Keys, Error> {
+        let mut keys = Keys::new();
+        for (c, ctor) in r.ctors.iter().enumerate() {
+            let heap = &self.bindings.heaps()[&ctor.heap].heap;
+            let c = c as u32;
+            self.each_visible(tx, heap, out, |v, _| {
+                let row = Val::ctor(c, from_stored_row(&ctor.convs, &v.row)?);
+                keys.entry(r.key_of(&row)?).or_default().insert(c);
+                Ok(())
+            })?;
+        }
+        Ok(keys)
     }
 
     fn ctor_id(&self, r: &Rel, c: u32) -> u64 {
@@ -560,7 +721,7 @@ impl<R: Runtime> Database<R> {
 
     /// Returns the constructors key index `id` routes, `None` when `id` is no relation's key
     /// index.
-    pub(crate) fn key_routes(&self, id: IndexId) -> Option<crate::exec::Routes> {
+    pub(crate) fn key_routes(&self, id: IndexId) -> Option<exec::Routes> {
         let r = self.rels.values().find(|r| r.key_index == id)?;
         Some(r.routes(r.all_ctors()))
     }

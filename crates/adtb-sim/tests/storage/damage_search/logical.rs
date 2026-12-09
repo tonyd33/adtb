@@ -1,7 +1,8 @@
-//! The search for logical damage verify misses: generated writes over relations with a secondary
-//! index, a reference and a constraint, then one fault planted beneath the engine. Verify reports
-//! a dropped index entry as `Missing`, an entry naming no row as `Orphan` and a row the
-//! constraint denies as `Violation`, each naming its object, and nothing else.
+//! The search for logical damage verify misses: generated writes over relations with a unique, a
+//! reference and a constraint, then one fault planted beneath the engine. Verify reports a
+//! dropped index entry as `Missing`, an entry naming no row as `Orphan`, and a row the constraint
+//! denies, a second row under a key or a unique and a reference to an absent row as `Violation`,
+//! each naming its object, and nothing else.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ const APP: &str = r"module app
 add module app
 add type User = { id: Key users, name: Text }
 add relation users : User key id generate sequence
-  index (name)
+  unique (name)
 add type Post = { id: Key posts, author: Key users, title: Text }
 add relation posts : Post key id generate sequence
 add constraint titled =
@@ -29,7 +30,7 @@ add constraint titled =
 const FILE: &str = "logical.adt";
 
 /// The seeds of the search, each planting the fault its number picks.
-const SEEDS: std::ops::Range<u64> = 0..27;
+const SEEDS: std::ops::Range<u64> = 0..36;
 
 /// The cases each fault reaches at least: the seeds over the faults, rounded down.
 const FLOOR: usize = 3;
@@ -66,7 +67,7 @@ impl Ix {
     fn clause(self) -> &'static str {
         match self {
             Ix::UsersKey | Ix::PostsKey => "key id",
-            Ix::UsersName => "index (name)",
+            Ix::UsersName => "unique (name)",
             Ix::PostsAuthor => "index (author) in Post",
         }
     }
@@ -235,6 +236,12 @@ enum Fault {
     Orphan(Ix),
     /// A row the constraint denies, with every entry it needs, committed beneath the check.
     Violation,
+    /// A user holding a live user's key, with every entry it needs.
+    DuplicateKey,
+    /// A user holding a live user's name, with every entry it needs.
+    DuplicateName,
+    /// A post whose author no user holds, with every entry it needs.
+    Dangling,
 }
 
 /// Returns each finding of the last run as its constructor and the names of what it names, and
@@ -307,40 +314,124 @@ fn plant(db: &Database<SimRuntime>, model: &Model, fault: Fault, rng: &mut Rng) 
         Fault::Violation => {
             let id = 2_000_000;
             let author = *rng.pick(&model.users.keys().copied().collect::<Vec<_>>());
-            let heap = t.heap("app::posts", "Post").expect("the heap exists");
-            let tids = t
-                .plant(Plant::Insert {
-                    heap,
-                    rows: vec![vec![
-                        Value::I64(id),
-                        Value::I64(author),
-                        Value::Text(String::new()),
-                    ]],
-                })
-                .expect("the row commits")
-                .tids()
-                .expect("an insert answers its tids");
-            let row = Row::Post {
-                id,
-                author,
-                title: String::new(),
-            };
-            for ix in [Ix::PostsKey, Ix::PostsAuthor] {
-                let entry = Entry {
-                    key: vec![ix.key(&row)],
-                    ctor: ix.ctor_id(db),
-                    tid: tids[0],
-                };
-                t.plant(Plant::AddEntry {
-                    index: ix.object(db),
-                    entry,
-                })
-                .unwrap_or_else(|e| panic!("{ix:?} takes the denied row: {e:?}"));
-            }
+            insert(
+                db,
+                &Row::Post {
+                    id,
+                    author,
+                    title: String::new(),
+                },
+            );
             format!(
                 r#""Violation app::titled Post {{ id: posts.key({id}), author: users.key({author}), title: \"\" }}""#
             )
         }
+        Fault::DuplicateKey | Fault::DuplicateName | Fault::Dangling => {
+            plant_row(db, model, fault, rng)
+        }
+    }
+}
+
+/// Plant `fault`, a row a key, a unique or a reference denies, among the rows of `model`.
+/// Returns the one finding verify must report, as [`findings`] prints it.
+fn plant_row(db: &Database<SimRuntime>, model: &Model, fault: Fault, rng: &mut Rng) -> String {
+    match fault {
+        Fault::DuplicateKey => {
+            let (&id, name) = rng.pick(&model.users.iter().collect::<Vec<_>>()).to_owned();
+            let least = "a".to_owned();
+            assert!(least < *name, "the planted row sorts first");
+            insert(
+                db,
+                &Row::User {
+                    id,
+                    name: least.clone(),
+                },
+            );
+            format!(
+                r#""Violation app::users.key User {{ id: users.key({id}), name: \"{least}\" }}""#
+            )
+        }
+        Fault::DuplicateName => {
+            let (&id, name) = rng.pick(&model.users.iter().collect::<Vec<_>>()).to_owned();
+            let planted = 3_000_000;
+            assert!(id < planted, "the live row sorts first");
+            insert(
+                db,
+                &Row::User {
+                    id: planted,
+                    name: name.clone(),
+                },
+            );
+            format!(
+                r#""Violation app::users.unique(name) User {{ id: users.key({id}), name: \"{name}\" }}""#
+            )
+        }
+        Fault::Dangling => {
+            let (id, author) = (4_000_000, 5_000_000);
+            assert!(
+                !model.users.contains_key(&author),
+                "no user holds the author"
+            );
+            insert(
+                db,
+                &Row::Post {
+                    id,
+                    author,
+                    title: "dangling".into(),
+                },
+            );
+            format!(
+                r#""Violation app::posts.Post.author Post {{ id: posts.key({id}), author: users.key({author}), title: \"dangling\" }}""#
+            )
+        }
+        Fault::Missing(_) | Fault::Orphan(_) | Fault::Violation => {
+            panic!("{fault:?} plants no row")
+        }
+    }
+}
+
+/// Commit `row` beneath the engine's checks, with an entry under its key in each index of its
+/// relation.
+fn insert(db: &Database<SimRuntime>, row: &Row) {
+    let t = db.testing();
+    let (relation, ctor, values, ixs) = match row {
+        Row::User { id, name } => (
+            "app::users",
+            "User",
+            vec![Value::I64(*id), Value::Text(name.clone())],
+            [Ix::UsersKey, Ix::UsersName],
+        ),
+        Row::Post { id, author, title } => (
+            "app::posts",
+            "Post",
+            vec![
+                Value::I64(*id),
+                Value::I64(*author),
+                Value::Text(title.clone()),
+            ],
+            [Ix::PostsKey, Ix::PostsAuthor],
+        ),
+    };
+    let heap = t.heap(relation, ctor).expect("the heap exists");
+    let tids = t
+        .plant(Plant::Insert {
+            heap,
+            rows: vec![values],
+        })
+        .expect("the row commits")
+        .tids()
+        .expect("an insert answers its tids");
+    for ix in ixs {
+        let entry = Entry {
+            key: vec![ix.key(row)],
+            ctor: ix.ctor_id(db),
+            tid: tids[0],
+        };
+        t.plant(Plant::AddEntry {
+            index: ix.object(db),
+            entry,
+        })
+        .unwrap_or_else(|e| panic!("{ix:?} takes {row:?}: {e:?}"));
     }
 }
 
@@ -364,12 +455,17 @@ fn row_entries(db: &Database<SimRuntime>, ix: Ix, row: &Row) -> Vec<Entry> {
 
 /// Each seed makes generated writes, plants one fault and runs verify over the whole database,
 /// which reports exactly the finding the fault states, naming its relation, constructor and
-/// index, or its constraint and the denied row. Each fault of each index is reached.
+/// index, or its constraint and the least row it denies. Each fault of each index is reached.
 #[test]
 fn verify_reports_each_planted_logical_fault_as_its_finding_naming_its_object() {
     let faults: Vec<Fault> = (IXS.iter())
         .flat_map(|ix| [Fault::Missing(*ix), Fault::Orphan(*ix)])
-        .chain([Fault::Violation])
+        .chain([
+            Fault::Violation,
+            Fault::DuplicateKey,
+            Fault::DuplicateName,
+            Fault::Dangling,
+        ])
         .collect();
     let mut reached: BTreeMap<Fault, usize> = BTreeMap::new();
     for seed in sweep(SEEDS) {

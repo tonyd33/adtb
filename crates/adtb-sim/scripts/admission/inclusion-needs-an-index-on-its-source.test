@@ -34,3 +34,6 @@ query
   from c in catalog::constraints select c.name
 ----
 "assigned_member"
+"assignments.key"
+"memberships.key"
+"memberships.unique(user, org)"

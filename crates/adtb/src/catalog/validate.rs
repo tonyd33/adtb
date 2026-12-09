@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::capability::RootKind;
+use adtb_lang::ids::Rule;
 use adtb_lang::kernel::{self, Build, Kind, Terms, Tm, Valid, Var};
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
@@ -164,7 +165,64 @@ impl Catalog {
             };
             out.extend(denial);
         }
+        out.extend(self.denied_domains(&q, normal.terms().clone(), &keep)?);
         Ok(out)
+    }
+
+    /// Returns what the domains of the schema of `q` found over the relations `keep` accepts:
+    /// for each domain a row of them violates, or a scan of them holding it could not run, its
+    /// first such row or why.
+    fn denied_domains<R: Runtime>(
+        &self,
+        q: &Query<'_, R>,
+        mut terms: Terms,
+        keep: &impl Fn(&BTreeSet<RelId>) -> bool,
+    ) -> Result<Vec<Denial>, Error> {
+        let schema = q.schema;
+        let ids = schema.ids();
+        let domains: BTreeMap<TypeId, u64> = ids
+            .rule_ids()
+            .filter_map(|(rule, id)| match rule {
+                Rule::Domain(t) => Some((t, id.raw())),
+                _ => None,
+            })
+            .collect();
+        if domains.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rels: Vec<Tm> = ids
+            .relation_ids()
+            .filter(|(r, _)| keep(&BTreeSet::from([*r])))
+            .map(|(r, _)| Build::new(schema, &mut terms).rel(r, None))
+            .collect();
+        let roots: Vec<(Tm, Vec<Var>)> = rels.iter().map(|t| (*t, Vec::new())).collect();
+        let terms = kernel::ValidTerms::new(schema, terms, &roots)
+            .map_err(|e| Error::from(Broken::IllTyped(e)))?;
+        let q = Query {
+            terms: terms.valid(),
+            ..*q
+        };
+        let (faults, found) = match q.domain_rows(&rels, &domains.keys().copied().collect()) {
+            Ok(rows) => rows,
+            Err(Error::Page(e)) => return Ok(vec![Denial::Damaged(e)]),
+            Err(e) => return Err(e),
+        };
+        let mut witness: BTreeMap<TypeId, String> = BTreeMap::new();
+        for (d, w) in faults {
+            witness.entry(d).or_insert(w);
+        }
+        for (d, rows) in found {
+            if let Some(first) = rows.into_iter().next() {
+                witness.entry(d).or_insert(first);
+            }
+        }
+        Ok(witness
+            .into_iter()
+            .map(|(d, witness)| Denial::Violated {
+                id: domains[&d],
+                witness,
+            })
+            .collect())
     }
 }
 
@@ -394,6 +452,28 @@ impl<R: Runtime> Query<'_, R> {
             let def = schema.ty(d);
             format!("{}::{}.domain", schema.module(def.module).name, def.name)
         };
+        let (faults, found) = self.domain_rows(rels, domains)?;
+        let mut why: Vec<String> = faults
+            .into_iter()
+            .map(|(d, w)| format!("constraint {} is violated by {w}", name(d)))
+            .collect();
+        why.extend(
+            found.into_iter().map(|(d, rows)| {
+                format!("constraint {} is violated by {}", name(d), rows.join(", "))
+            }),
+        );
+        Ok(why)
+    }
+
+    /// Returns, for the rows of each of `rels`, each a whole relation, that hold a value of a
+    /// newtype of `domains`: why a scan could not run, by each newtype it holds, in scan order,
+    /// and each row violating a newtype's domain, printed, by the newtype.
+    fn domain_rows(&self, rels: &[Tm], domains: &BTreeSet<TypeId>) -> Result<DomainRows, Error> {
+        let schema = self.schema;
+        let name = |d: TypeId| {
+            let def = schema.ty(d);
+            format!("{}::{}.domain", schema.module(def.module).name, def.name)
+        };
         let mut checks = BTreeMap::new();
         for t in domains {
             if let Some((v, body)) = self.normal.domains().get(t) {
@@ -405,7 +485,7 @@ impl<R: Runtime> Query<'_, R> {
             }
         }
         let mut found: BTreeMap<TypeId, Vec<String>> = BTreeMap::new();
-        let mut why = Vec::new();
+        let mut faults = Vec::new();
         for &t in rels {
             let Ty::Set(e) = self.terms.terms().ty(t) else {
                 continue;
@@ -423,10 +503,7 @@ impl<R: Runtime> Query<'_, R> {
             let (rows, elem) = match self.run(t, &object)? {
                 Ok(found) => found,
                 Err(Denied::Fault(w) | Denied::Memory(w)) => {
-                    why.extend(
-                        held.iter()
-                            .map(|&d| format!("constraint {} is violated by {w}", name(d))),
-                    );
+                    faults.extend(held.iter().map(|&d| (d, w.clone())));
                     continue;
                 }
                 Err(Denied::Rotten(rot)) => return Err(Rot::Exec(rot).into()),
@@ -442,14 +519,13 @@ impl<R: Runtime> Query<'_, R> {
                 }
             }
         }
-        why.extend(
-            found.into_iter().map(|(d, rows)| {
-                format!("constraint {} is violated by {}", name(d), rows.join(", "))
-            }),
-        );
-        Ok(why)
+        Ok((faults, found))
     }
 }
+
+/// Why a scan for domains could not run, by each newtype it held, and each row violating a
+/// domain, printed, by its newtype.
+type DomainRows = (Vec<(TypeId, String)>, BTreeMap<TypeId, Vec<String>>);
 
 /// Returns whether a value of type `ty` can hold a value of newtype `domain`.
 fn holds(schema: &Schema, ty: &Ty, domain: TypeId, seen: &mut BTreeSet<TypeId>) -> bool {

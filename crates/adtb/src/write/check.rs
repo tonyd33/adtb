@@ -115,7 +115,7 @@ impl<R: Runtime> Stmt<'_, R> {
         for (r, fields) in self.referrers(&targets) {
             for (_, (c, u)) in self.referring(r, &fields, &moved)? {
                 for f in &fields[c as usize] {
-                    if let Some(k) = Self::names(f, &u)?
+                    if let Some(k) = f.names(&u)?
                         && moved.contains(&(f.target, k.clone()))
                         && !self.reaches(f, &k)?
                     {
@@ -198,7 +198,7 @@ impl<R: Runtime> Stmt<'_, R> {
     pub(super) fn check_rows(&self, set: &ChangeSet, viol: &mut Violations) -> Result<(), Error> {
         for ((r, c), n) in set.plus() {
             for f in &self.rel(*r).ctors[*c as usize].refs {
-                if let Some(k) = Self::names(f, n)?
+                if let Some(k) = f.names(n)?
                     && !self.reaches(f, &k)?
                 {
                     let name = self.field_name(*r, *c, f);

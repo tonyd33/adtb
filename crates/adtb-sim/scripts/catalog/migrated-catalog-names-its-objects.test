@@ -54,7 +54,13 @@ query rowsort
 query rowsort
   from c in catalog::constraints select c.name
 ----
+"identities.key"
+"identities.unique(email) in EmailPass"
+"identities.unique(gid) in Google"
+"identities.unique(sub) in Apple"
+"identities.user"
 "login_present"
+"users.key"
 
 query rowsort
   from d in catalog::defaults select d.text

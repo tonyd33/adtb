@@ -11,7 +11,8 @@ use crate::types::*;
 use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
 use crate::ids::{
-    CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Slot, Space, TYPES,
+    CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Rule, Slot, Space,
+    TYPES,
 };
 
 /// What holds an object, before the ids of the objects are known.
@@ -65,6 +66,9 @@ impl Object {
     /// Returns the round of [`placing`] that gives the object its id: after every object its key
     /// names. No key names an object of the last round.
     fn round(&self) -> u8 {
+        if let Slot::Rule(_) = self.slot {
+            return 3;
+        }
         match self.space() {
             Space::Shared | Space::Field | Space::Function | Space::Constraint => 0,
             Space::Set | Space::Computed => 1,
@@ -123,7 +127,8 @@ pub fn placing(
     let mut ids: BTreeMap<Slot, u64> = BTreeMap::new();
     let mut seen: BTreeMap<ObjectKey, usize> = BTreeMap::new();
     let mut out = vec![0; objs.len()];
-    for round in 0..3 {
+    let mut fresh = Vec::new();
+    for round in 0..4 {
         for (at, o) in objs.iter().enumerate().filter(|(_, o)| o.round() == round) {
             let key = o.key(&|s| {
                 *ids.get(s)
@@ -135,17 +140,26 @@ pub fn placing(
             let id = match placed(&o.slot).or_else(|| known.get(&key).copied()) {
                 Some(id) => id,
                 None => {
-                    let n = next.entry(o.space()).or_insert(FIRST_LOG_ID);
-                    *n += 1;
-                    *n - 1
+                    fresh.push(at);
+                    UNPLACED - fresh.len() as u64
                 }
             };
             ids.insert(o.slot.clone(), id);
             out[at] = id;
         }
     }
+    fresh.sort_unstable();
+    for at in fresh {
+        let n = next.entry(objs[at].space()).or_insert(FIRST_LOG_ID);
+        out[at] = *n;
+        *n += 1;
+    }
     out
 }
+
+/// The ids an object taking the next id of its space holds while the rounds of [`placing`] key
+/// the objects after it, counting down: no catalog id, so no known key holds one.
+const UNPLACED: u64 = u64::MAX;
 
 /// Returns the key and the id of each of `objs`, each object taking the id `id` gives its slot,
 /// `None` when `id` gives none for one of them.
@@ -346,6 +360,17 @@ impl Objects<'_> {
                 &d.name,
             );
         }
+        if let TypeDefKind::Newtype {
+            domain: Some(_), ..
+        } = td.kind
+        {
+            self.push(
+                Slot::Rule(Rule::Domain(def)),
+                KeyKind::Rule,
+                Holder::Object(Slot::Type(def)),
+                Vec::new(),
+            );
+        }
     }
 
     fn relation_objects(&mut self, m: &str, rel: RelId, r: &ast::RelationDecl) {
@@ -361,6 +386,34 @@ impl Objects<'_> {
             self.push(
                 Slot::Implied(rel, i.field_ref()),
                 KeyKind::Implied,
+                Holder::Object(Slot::Relation(rel)),
+                vec![field],
+            );
+        }
+        self.rule_objects(rel);
+    }
+
+    /// The constraints of relation variable `rel`'s key, its uniques in clause order, then its
+    /// reference fields in the order of [`Schema::reference_fields`].
+    fn rule_objects(&mut self, rel: RelId) {
+        let schema = self.schema;
+        let r = schema.relation(rel);
+        if self.out.iter().any(|o| o.slot == Slot::Key(rel)) {
+            let owner = Holder::Object(Slot::Key(rel));
+            self.push(Slot::Rule(Rule::Key(rel)), KeyKind::Rule, owner, Vec::new());
+        }
+        for (ix, def) in r.indexes.iter().enumerate() {
+            if def.unique {
+                let owner = Holder::Object(Slot::Index(rel, ix));
+                let rule = Slot::Rule(Rule::Unique(rel, ix));
+                self.push(rule, KeyKind::Rule, owner, Vec::new());
+            }
+        }
+        for f in schema.reference_fields(rel) {
+            let field = self.element(Some(Slot::Field(f.field_ref())), &f.field);
+            self.push(
+                Slot::Rule(Rule::Reference(rel, f.field_ref())),
+                KeyKind::Rule,
                 Holder::Object(Slot::Relation(rel)),
                 vec![field],
             );

@@ -309,6 +309,14 @@ query rowsort
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
 "check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
+"key id"
+"q: Option (Key r23.(M | C))"
+"q: Option (Key r24.(M | C))"
+"q: Option (Key r25.(M | C))"
+"q: Option (Key r26)"
+"q: Option (Key r27.(N | C))"
+"q: Option (Key r28)"
+"unique (x) in B"
 
 query rowsort
   from f in catalog::fields where f.name == "q" and f.dropped == None select f.field_type
@@ -335,6 +343,14 @@ query rowsort
 "check c5 on r5.(M | C) (x >= (-2))"
 "check c8 on r8.(B | C) (n >= (-2))"
 "check c9 on r9.(A1 | A2 | B) (x != 5 or exists t in r9 where t.id == id and g9(t) == 3)"
+"key id"
+"q: Option (Key r23.(M | C))"
+"q: Option (Key r24.(M | C))"
+"q: Option (Key r25.(M | C))"
+"q: Option (Key r26)"
+"q: Option (Key r27.(N | C))"
+"q: Option (Key r28)"
+"unique (x) in B"
 
 query rowsort
   from f in catalog::fields where f.name == "q" and f.dropped == None select f.field_type

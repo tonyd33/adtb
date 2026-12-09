@@ -96,7 +96,7 @@ struct Deleted {
 impl<R: Runtime> Stmt<'_, R> {
     /// Returns whether reference field `f` of `row` names a key in `gone`.
     fn names_gone(f: &RefField, row: &Val, gone: &BTreeSet<(RelId, Val)>) -> Result<bool, Error> {
-        Ok(Self::names(f, row)?.is_some_and(|x| gone.contains(&(f.target, x))))
+        Ok(f.names(row)?.is_some_and(|x| gone.contains(&(f.target, x))))
     }
 
     /// Derive the delete actions of the written effects, form the statement's change set,

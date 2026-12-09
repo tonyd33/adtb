@@ -36,3 +36,6 @@ query
   from c in catalog::constraints select c.name
 ----
 "capped"
+"entries.key"
+"lines.Line.entry"
+"lines.key"

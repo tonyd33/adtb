@@ -603,7 +603,7 @@ add check named on users (scalar_len(name) > 0)
             .expect("a finding holds its instant");
         let (_, tail) = at.split_once("), ").expect("a field follows the instant");
         assert_eq!(
-            r#"Ctor(5, [Int(1), Int(1), Int(1024), Text("User { id: users.key(99), name: \"\" }")])"#,
+            r#"Ctor(5, [Int(1), Int(1), Int(1025), Text("User { id: users.key(99), name: \"\" }")])"#,
             format!("{head}{tail}"),
             "{row}"
         );

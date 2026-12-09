@@ -157,7 +157,7 @@ fn run(seed: u64, (racer, first): (Racer, First), (i, j): (usize, usize)) -> Lef
     let ran = sim.run(move |rt| {
         let e = Arc::new(Elems::open(&rt, &options()).expect("the workload opens"));
         let db = e.database();
-        let pad = "x".repeat(1000);
+        let pad = "x".repeat(1200);
         for half in [0, CELLS / 2] {
             let cells: String = (half..half + CELLS / 2)
                 .map(|n| format!("insert cells.Even {{ id: {n}, n: {n}, m: 0, pad: \"{pad}\" }}\n"))

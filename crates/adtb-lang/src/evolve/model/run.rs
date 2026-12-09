@@ -630,14 +630,13 @@ impl Model {
     /// holds, and an object no operator makes, which is an index a reference field implies or a
     /// field of a stored view.
     fn assigned(
-        &self,
         schema: &Schema,
         files: &[(FileId, ast::SchemaFile)],
-        placed: &BTreeMap<Slot, u64>,
+        (placed, known): (&BTreeMap<Slot, u64>, &BTreeMap<ObjectKey, u64>),
         next: &mut BTreeMap<Space, u64>,
     ) -> CatalogIds {
         let objs = objects(schema, files, Some(ELEMENT_REFS));
-        let ids = placing(&objs, &|s| placed.get(s).copied(), &self.held_ids, next);
+        let ids = placing(&objs, &|s| placed.get(s).copied(), known, next);
         let placed: Vec<(Slot, Option<u64>)> = objs
             .iter()
             .map(|o| o.slot().clone())
@@ -687,12 +686,14 @@ impl Model {
         let files = built.files().clone();
         let states = self.schema_states();
         let placed = self.placed(built.schema());
-        let read = (&self.held_ids, &placed[..], &self.next, &states);
+        let mut known = self.held_ids.clone();
+        known.extend(self.rules.iter().map(|(k, &id)| (k.clone(), id)));
+        let read = (&known, &placed[..], &self.next, &states);
         let (schema, next) = self.relabels.relabelled(built.schema(), read, || {
             let next = RefCell::new(self.next.clone());
             let placed = placed.iter().cloned().collect();
             let schema = built.schema().relabelled(
-                &|s| self.assigned(s, &files, &placed, &mut next.borrow_mut()),
+                &|s| Self::assigned(s, &files, (&placed, &known), &mut next.borrow_mut()),
                 &states,
             );
             (schema, next.into_inner())
@@ -727,7 +728,7 @@ impl Model {
         let (built, next) = self.built(more, ahead)?;
         self.next = next;
         self.lift_held(&built);
-        self.adopt(built.schema());
+        self.adopt(built.schema(), &built.files);
         self.record_given(&built);
         Ok(built)
     }
@@ -819,9 +820,12 @@ impl Model {
         }
     }
 
-    /// Give each index a reference field implies the id `schema` gives it. These are the clause
-    /// objects no operator makes, which take their ids at the first build that has them.
-    fn adopt(&mut self, schema: &Schema) {
+    /// Give each index a reference field implies, and each constraint the schema generates, the
+    /// id `schema`, built from `files`, gives it. These are the objects no operator makes, which
+    /// take their ids at the first build that has them.
+    fn adopt(&mut self, schema: &Schema, files: &[(FileId, ast::SchemaFile)]) {
+        self.rules = rule_keys(schema, files)
+            .expect("a schema the model adopts holds the id of every constraint it generates");
         let ids = schema.ids();
         for i in 0..self.decls.len() {
             let Item::Relation(r) = self.decls[i].item else {
@@ -889,6 +893,20 @@ impl Model {
             Err(ds) => unbuilt(&ds),
         }
     }
+}
+
+/// Returns the id of each constraint `schema`, built from `files`, generates, by its key, `None`
+/// when one has no id.
+pub(super) fn rule_keys(
+    schema: &Schema,
+    files: &[(FileId, ast::SchemaFile)],
+) -> Option<BTreeMap<ObjectKey, u64>> {
+    let rules: Vec<Object> = objects(schema, files, None)
+        .into_iter()
+        .filter(|o| matches!(o.slot(), Slot::Rule(_)))
+        .collect();
+    let ids = schema.ids();
+    Some(keyed(&rules, &|s| ids.slot_id(s))?.into_iter().collect())
 }
 
 /// Check `schema` as every check a migration's model runs does: the migration judges whether two

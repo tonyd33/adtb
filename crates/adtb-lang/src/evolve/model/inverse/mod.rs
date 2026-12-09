@@ -435,6 +435,7 @@ impl<'a> Spelling<'a> {
                     KeyKind::Implied => "an implied index of",
                     KeyKind::Generated => "the generated default of",
                     KeyKind::Default => "a default of",
+                    KeyKind::Rule => "a constraint of",
                     k @ (KeyKind::Type
                     | KeyKind::Ctor
                     | KeyKind::Relation
@@ -830,7 +831,7 @@ pub(in crate::evolve) fn word(kind: KeyKind) -> &'static str {
         KeyKind::Field => "field",
         KeyKind::Set => "set",
         KeyKind::Function => "function",
-        KeyKind::Constraint => "constraint",
+        KeyKind::Constraint | KeyKind::Rule => "constraint",
         KeyKind::Computed => "computed field",
         KeyKind::Key
         | KeyKind::Unique

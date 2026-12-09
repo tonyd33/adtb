@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 
 use adtb_lang::check::Command;
 use adtb_lang::evolve::{DeployedGrant, Granted, Privilege, RowTarget};
-use adtb_lang::ids::{CatFieldId, CatFunctionId, EngineRel, Stored, engine_field, engine_rel};
+use adtb_lang::ids::{
+    CatFieldId, CatFunctionId, EngineRel, Rule, Stored, engine_field, engine_rel,
+};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, Nameable, Requirement, Requirements};
 use adtb_lang::reads;
 use adtb_lang::schema::Schema;
@@ -162,6 +164,18 @@ impl Holds {
             lacking.extend(self.lacking(p.schema(), &dumped));
         }
         Ok(lacking)
+    }
+
+    /// Returns whether the role may read every row of the relation variable whose rows violate
+    /// generated constraint `rule`; never for a domain, whose rows may be of any relation variable.
+    pub(in super::super) fn reads_rule<R: Runtime>(&self, e: &Engine<R>, rule: Rule) -> bool {
+        let rel = match rule {
+            Rule::Key(r) | Rule::Unique(r, _) | Rule::Reference(r, _) => r,
+            Rule::Domain(_) => return false,
+        };
+        let schema = e.compiled.committed();
+        self.lacking(schema, &Requirements::whole(schema, [rel]))
+            .is_empty()
     }
 
     /// Returns whether the role may read what constraint or check `d` reads; not when the read set

@@ -1,0 +1,58 @@
+# Each key, unique, reference field and newtype domain has a row of `catalog::constraints` under
+# its canonical name, with the clause that states it as its text. Renaming the relation variable,
+# a field or a constructor renames the row and keeps its id; dropping the object drops its row.
+migrate
+  module app
+  add module app
+  add type Qty = new I64 where self > 0
+  add type User = { id: Key users, email: Text }
+  add relation users : User key id generate sequence
+    unique (email)
+  add type Order { id: Key orders, buyer: Key users } = Open { qty: Qty } | Shipped { courier: Key users }
+  add relation orders : Order key id generate sequence
+
+query rowsort
+  from c in catalog::constraints where c.module == "app"
+    select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
+----
+{ dropped: None, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
+{ dropped: None, id: constraints.key(1025), name: "users.key", text: "key id" }
+{ dropped: None, id: constraints.key(1026), name: "users.unique(email)", text: "unique (email)" }
+{ dropped: None, id: constraints.key(1027), name: "orders.key", text: "key id" }
+{ dropped: None, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key users" }
+{ dropped: None, id: constraints.key(1029), name: "orders.Shipped.courier", text: "courier: Key users" }
+
+migrate
+  module app
+  rename relation users to people
+  rename field User.email to mail
+  rename constructor Order.Shipped to Sent
+
+query rowsort
+  from c in catalog::constraints where c.module == "app"
+    select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
+----
+{ dropped: None, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
+{ dropped: None, id: constraints.key(1025), name: "people.key", text: "key id" }
+{ dropped: None, id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)" }
+{ dropped: None, id: constraints.key(1027), name: "orders.key", text: "key id" }
+{ dropped: None, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people" }
+{ dropped: None, id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people" }
+
+migrate
+  module app
+  drop unique (mail) in people
+  drop relation orders
+  drop type Order
+  drop type Qty
+
+query rowsort
+  from c in catalog::constraints where c.module == "app"
+    select { id: c.id, name: c.name, text: c.text, dropped: c.dropped }
+----
+{ dropped: None, id: constraints.key(1025), name: "people.key", text: "key id" }
+{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1024), name: "Qty.domain", text: "type Qty = new I64 where self > 0" }
+{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1026), name: "people.unique(mail)", text: "unique (mail)" }
+{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1027), name: "orders.key", text: "key id" }
+{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1028), name: "orders.buyer", text: "buyer: Key people" }
+{ dropped: Some { value: migrations.key(3) }, id: constraints.key(1029), name: "orders.Sent.courier", text: "courier: Key people" }

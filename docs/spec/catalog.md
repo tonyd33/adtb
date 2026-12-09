@@ -78,10 +78,10 @@ from w in catalog::wasm_modules where key w == catalog::wasm_modules.key(h) sele
 
 Every schema object has a catalog id, the key of its row: types,
 constructors, relation variables, fields, named sets, indexes and
-uniques, constraints and checks, functions and aggregates, defaults
-and computed fields. A stored view is a relation variable of kind
-`Stored` and has its id as one. Operators name every object by its
-catalog id (§2.4).
+uniques, constraints and checks, the constraints the schema generates
+(§2.3), functions and aggregates, defaults and computed fields. A
+stored view is a relation variable of kind `Stored` and has its id as
+one. Operators name every object by its catalog id (§2.4).
 
 Ids are a deterministic function of the migration log: the same log
 gives every object the same id, and every tool replaying the log
@@ -132,6 +132,15 @@ and `B` holds `h` too, and an `add field` of a reference field to a
 type that two relation variables hold creates an implied index for
 each. An implied index that a later operator's key, unique or index
 covers is dropped.
+
+Then every operator creates the generated constraint (§2.3) of each
+key, unique, reference field and domain that has none: relation
+variables in id order, within one its key, then its uniques in clause
+order, then its reference fields in the order `add relation` gives
+their implied indexes; a newtype's domain follows its type's fields.
+A key or unique that takes a new id has a new generated constraint,
+and the generated constraint of a key, unique, field or type that is
+dropped is dropped with it.
 
 An operator records the id of the first object it creates (§2.4); the
 ids of the others follow from this order and the operator's `decl`
@@ -433,6 +442,25 @@ field, each with the clause's text. A generated key's `text` is its
 ([derived.md](derived.md#5-computed-fields)); `text` is the
 expression as written. A stored view is a row of `relations` of kind
 `Stored`, defined by a row of `functions`.
+
+Each constraint the schema generates has a row of `constraints`: the
+key, each unique and each reference field of a relation variable of a
+user module, and each domain of a newtype
+([constraints.md §2](constraints.md#2-common-kinds)). `module` is the
+module of the relation variable or newtype, and `name` its canonical
+name ([constraints.md §7.1](constraints.md#71-constraint-names))
+without the module: `users.key`, `identities.unique(provider, sub) in
+(Apple | Google)`, `logins.Active.identity`, `Email.domain`. `text` is
+the clause that states it: a key's or unique's canonical index clause
+(§2.2), a reference field as `f: T` with `T` its `field_type`, and a
+domain's type declaration as written. Its query is the denial query of
+its kind: the rows of the relation variable's constructors in its
+scope two of which agree on the fields of the key or unique, the rows
+whose reference field holds a key no row of the target's constructor
+set has, or the rows holding a value of the newtype outside its
+domain. A stored view's key and uniques generate none. Renaming the
+relation variable, a field or a constructor renames the constraint
+and keeps its id.
 
 A function's `signature` and `body` are as written in its declaration;
 an aggregate's `body` is everything after the `=` of its declaration.
@@ -2166,8 +2194,9 @@ and checks:
    existing row version of the constructor relation it names. A
    constructor outside an index's constructor set, or a removed
    constructor, has no entries in it.
-3. Logic: every admitted constraint, run once as its denial query over
-   the whole database; every nonempty result is a finding.
+3. Logic: every admitted constraint, the keys, uniques, references and
+   domains among them (§2.3), run once as its denial query over the
+   whole database; every nonempty result is a finding.
 4. Log, when `verify` checks the whole database: the `hash` of each row of
    `catalog::migrations` is its version's hash
    ([evolution.md §2.1](evolution.md#21-position-and-hash)) as the log

@@ -168,6 +168,8 @@ pub struct CatalogIds {
     constraints: BTreeMap<usize, CatConstraintId>,
     /// Schema checks, by position among `Schema::checks`.
     checks: BTreeMap<usize, CatConstraintId>,
+    /// The constraints the schema generates.
+    rules: BTreeMap<Rule, CatConstraintId>,
     /// The relation variable of each stored view.
     views: BTreeMap<FnId, CatRelId>,
     /// The key index of each stored view.
@@ -222,6 +224,20 @@ pub enum Slot {
     ViewType(FnId),
     ViewCtor(FnId),
     ViewField(FnId, String),
+    Rule(Rule),
+}
+
+/// A constraint the schema generates for a key, a unique, a reference or a domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rule {
+    /// The key of a relation variable.
+    Key(RelId),
+    /// The unique at a position among `RelationDef::indexes`.
+    Unique(RelId, usize),
+    /// The reference a field of a relation variable holds.
+    Reference(RelId, FieldRef),
+    /// The domain of a newtype.
+    Domain(TypeId),
 }
 
 impl Slot {
@@ -243,7 +259,7 @@ impl Slot {
             Slot::Generated(_) | Slot::Default(..) => Space::Default,
             Slot::Computed(..) => Space::Computed,
             Slot::Function(_) | Slot::Aggregate(_) => Space::Function,
-            Slot::Constraint(_) | Slot::Check(_) => Space::Constraint,
+            Slot::Constraint(_) | Slot::Check(_) | Slot::Rule(_) => Space::Constraint,
         }
     }
 }
@@ -438,6 +454,22 @@ impl CatalogIds {
         }
     }
 
+    /// Returns the generated constraint whose id is `id`.
+    pub fn rule_of(&self, id: CatConstraintId) -> Option<Rule> {
+        match self.holder(Space::Constraint, id.0)? {
+            Slot::Rule(r) => Some(*r),
+            _ => None,
+        }
+    }
+
+    pub fn rule_id(&self, r: Rule) -> Option<CatConstraintId> {
+        self.rules.get(&r).copied()
+    }
+
+    pub fn rule_ids(&self) -> impl Iterator<Item = (Rule, CatConstraintId)> + '_ {
+        self.rules.iter().map(|(&r, &id)| (r, id))
+    }
+
     /// Returns the aggregate, as position among `Schema::aggregates`, whose id is `id`.
     pub fn aggregate_of(&self, id: CatFunctionId) -> Option<usize> {
         match self.holder(Space::Function, id.0)? {
@@ -571,6 +603,7 @@ impl CatalogIds {
             Slot::ViewType(f) => drop(self.view_types.insert(f, CatTypeId(id))),
             Slot::ViewCtor(f) => drop(self.view_ctors.insert(f, CatCtorId(id))),
             Slot::ViewField(f, n) => drop(self.view_fields.insert((f, n), CatFieldId(id))),
+            Slot::Rule(r) => drop(self.rules.insert(r, CatConstraintId(id))),
         }
     }
 
@@ -598,6 +631,7 @@ impl CatalogIds {
             Slot::ViewType(f) => self.view_types.get(&f).map(|x| x.0),
             Slot::ViewCtor(f) => self.view_ctors.get(&f).map(|x| x.0),
             Slot::ViewField(f, n) => self.view_fields.get(&(f, n)).map(|x| x.0),
+            Slot::Rule(r) => self.rules.get(&r).map(|x| x.0),
         }
     }
 
@@ -625,6 +659,7 @@ impl CatalogIds {
             Slot::ViewType(f) => self.view_types.remove(&f).map(u64::from),
             Slot::ViewCtor(f) => self.view_ctors.remove(&f).map(u64::from),
             Slot::ViewField(f, n) => self.view_fields.remove(&(f, n)).map(u64::from),
+            Slot::Rule(r) => self.rules.remove(&r).map(u64::from),
         };
         if let Some(old) = old {
             self.held.remove(&(slot.space(), old));

@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use adtb_file::Record;
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::{Kind, Terms, Tm, Valid, ValidTerms, Var};
-use adtb_lang::schema::prelude::ctor;
 use adtb_lang::schema::{Committed, Generator, Schema, Stage};
 use adtb_lang::types::{RelId, Ty, TypeId};
 
@@ -117,6 +116,19 @@ pub(super) struct Stmt<'a, R: Runtime> {
     meters: Option<exec::Meters<Tm>>,
     /// The rows it writes, kept when it began while a compaction keeps commits' changes.
     changes: RefCell<super::compacting::StmtRows>,
+}
+
+impl Rel {
+    /// Returns the key of `row`, a row of this relation variable.
+    pub(super) fn key_of(&self, row: &Val) -> Result<Val, Error> {
+        let at = &self.ctors[row.ctor_of()? as usize].key_at;
+        let fs = row.fields()?;
+        Ok(if self.single_key {
+            fs[at[0]].clone()
+        } else {
+            Val::record(at.iter().map(|i| fs[*i].clone()).collect())
+        })
+    }
 }
 
 impl<'a, R: Runtime> Stmt<'a, R> {
@@ -680,14 +692,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         if is_temp(self.schema, rel) {
             return temp_key(self.schema, rel, row);
         }
-        let r = self.rel(rel);
-        let at = &r.ctors[row.ctor_of()? as usize].key_at;
-        let fs = row.fields()?;
-        Ok(if r.single_key {
-            fs[at[0]].clone()
-        } else {
-            Val::record(at.iter().map(|i| fs[*i].clone()).collect())
-        })
+        self.rel(rel).key_of(row)
     }
 
     /// Returns stored row `stored` of constructor `c` of `rel`.
@@ -754,18 +759,6 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             return Ok(self.local.borrow().by_key(rel, &k) == Some(v));
         }
         Ok(self.by_key(rel, &k)?.is_some_and(|(_, _, u)| u == *v))
-    }
-
-    /// Returns the key a reference field of `row` names, if any.
-    pub(super) fn names(f: &RefField, row: &Val) -> Result<Option<Val>, Error> {
-        let v = &row.fields()?[f.at];
-        if !f.optional {
-            return Ok(Some(v.clone()));
-        }
-        Ok(match v {
-            Val::Ctor(ctor::SOME, fs) => fs.first().cloned(),
-            _ => None,
-        })
     }
 
     /// Returns the relations with a reference field into one of `targets`, with those fields
@@ -839,7 +832,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                             continue;
                         };
                         let v = self.row(rel, d, &stored)?;
-                        if Self::names(f, &v)?.as_ref() == Some(k) {
+                        if f.names(&v)?.as_ref() == Some(k) {
                             out.insert(self.key_of(rel, &v)?, (d, v))?;
                         }
                     }

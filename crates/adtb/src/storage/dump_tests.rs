@@ -818,9 +818,11 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
     let log = || Answer::Damaged("log".to_owned());
     let value = |key: &str| lines[at(key)][key.len() + 1..].to_owned();
     let (edition, catalog) = (value("edition"), value("catalog_version"));
-    let unread = |edition: &str, catalog: &str| {
+    let unread = |edition: &str, dumped: &str| {
         Answer::Invalid(format!(
-            "this engine does not read a dump of edition {edition} and catalog version {catalog}"
+            "this engine does not read a dump of edition {edition} and catalog version {dumped}: \
+             it reads catalog version {catalog}, and refuses a dump of another development \
+             build by its catalog version"
         ))
     };
     [
@@ -834,7 +836,7 @@ fn field_edits(lines: &[String]) -> Vec<Edit> {
         ("format", max.clone(), manifest_damaged()),
         ("schema_version", "0".to_owned(), log()),
         ("schema_version", max.clone(), log()),
-        ("catalog_version", "0".to_owned(), Answer::Restored),
+        ("catalog_version", "0".to_owned(), unread(&edition, "0")),
         ("catalog_version", max.clone(), unread(&edition, &max)),
         ("snapshot", format!("0/{lsn}"), manifest_damaged()),
         ("snapshot", format!("{max}/{lsn}"), manifest_damaged()),
@@ -1630,15 +1632,11 @@ fn every_known_failure_is_of_a_searched_part() {
     );
 }
 
-/// Drop the row of `IdleLimit`, at its default, from the `settings` of a dump. Of catalog version
-/// 1, before a file held a row of every setting, it restores as the unedited dump; of version 2 it
-/// is refused naming `settings`.
+/// Drop the row of `IdleLimit`, at its default, from the `settings` of a dump: it is refused
+/// naming `settings`.
 #[test]
-fn a_dump_missing_a_setting_row_restores_it_at_its_default_only_at_the_older_catalog_version() {
+fn a_dump_missing_a_setting_row_is_refused_naming_settings() {
     let fixture = dumped_fixture();
-    let Restore::Answers(unedited) = restored_as(&fixture.files, &fixture.log) else {
-        panic!("the unedited dump does not restore");
-    };
     let dropped = |text: &str| {
         let kept: String = (text.split_inclusive('\n'))
             .filter(|l| !l.starts_with("IdleLimit { "))
@@ -1650,33 +1648,26 @@ fn a_dump_missing_a_setting_row_restores_it_at_its_default_only_at_the_older_cat
         );
         kept
     };
-    let cases = [
-        (1, Answer::Restored),
-        (2, Answer::Damaged("settings".to_owned())),
-    ];
-    for (version, want) in cases {
-        let files = reissued(
-            &fixture.files,
-            |e| e.catalog_version = version,
-            |n, t| {
-                if n == "settings" {
-                    dropped(t)
-                } else {
-                    t.to_owned()
-                }
-            },
-        );
-        let got = match restored_as(&files, &fixture.log) {
-            Restore::Answers(a) if a == unedited => Answer::Restored,
-            Restore::Refused(answer, _) => answer,
-            other => panic!("catalog version {version}: {other:?}"),
-        };
-        assert_eq!(want, got, "catalog version {version}");
-    }
+    let files = reissued(
+        &fixture.files,
+        |_| {},
+        |n, t| {
+            if n == "settings" {
+                dropped(t)
+            } else {
+                t.to_owned()
+            }
+        },
+    );
+    let got = match restored_as(&files, &fixture.log) {
+        Restore::Refused(answer, _) => answer,
+        other => panic!("the dump restores: {other:?}"),
+    };
+    assert_eq!(Answer::Damaged("settings".to_owned()), got);
 }
 
-/// A dump of catalog version 1 whose `settings` holds `StatsWindow`, a setting the engine does not
-/// act on, at another value than its default is refused naming the setting, writing nothing.
+/// A dump whose `settings` holds `StatsWindow`, a setting the engine does not act on, at another
+/// value than its default is refused naming the setting, writing nothing.
 #[test]
 fn a_dump_holding_a_setting_not_in_effect_at_another_value_is_refused_naming_it() {
     let fixture = dumped_fixture();
@@ -1687,7 +1678,7 @@ fn a_dump_holding_a_setting_not_in_effect_at_another_value_is_refused_naming_it(
     };
     let files = reissued(
         &fixture.files,
-        |e| e.catalog_version = 1,
+        |_| {},
         |n, t| {
             if n == "settings" {
                 held(t)

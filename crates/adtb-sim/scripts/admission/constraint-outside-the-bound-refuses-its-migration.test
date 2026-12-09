@@ -40,3 +40,8 @@ query
   from c in catalog::constraints select c.name
 ----
 "by_email"
+"identities.key"
+"identities.unique(email) in EmailPass"
+"identities.unique(gid) in Google"
+"identities.user"
+"users.key"

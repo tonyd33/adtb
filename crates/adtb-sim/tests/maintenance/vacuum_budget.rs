@@ -383,7 +383,11 @@ fn no_step_of_a_vacuum_expiring_history_runs_longer_than_one_unit_of_work() {
 #[test]
 fn a_long_wait_at_a_budget_of_0_opens_no_io_queue_per_sleep() {
     process::once(9, |rt| {
-        let db = open::opened(&rt, "budget.adt", &Log::new([SCHEMA]), &pooled());
+        let options = OpenOptions {
+            testing: Knobs::without_background_vacuum(),
+            ..pooled()
+        };
+        let db = open::opened(&rt, "budget.adt", &Log::new([SCHEMA]), &options);
         fill(&db);
         budget(&db, 0.0, 1.0);
         let token = CancelToken::new();

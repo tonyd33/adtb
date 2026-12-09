@@ -83,6 +83,7 @@ query rowsort
 "check one on ws.G (gid > 0)"
 "check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
 "check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"key id"
 
 query rowsort
   from g in identities.Google select g.gid
@@ -109,6 +110,7 @@ query rowsort
 "check one on ws.S (sub > 0)"
 "check sub_present on identities.Social (scalar_len(sub) > 0)"
 "check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"key id"
 
 query rowsort
   from s in identities.Social select { provider: s.provider, sub: s.sub }
@@ -138,6 +140,7 @@ query rowsort
 "check one on ws.G (uid > 0)"
 "check sub_present on identities.(Gmail | Facebook) (scalar_len(gid) > 0)"
 "check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"key id"
 
 reopen
 
@@ -162,6 +165,7 @@ query rowsort
 "check one on ws.G (gid > 0)"
 "check sub_present on identities.(Google | Facebook) (scalar_len(gid) > 0)"
 "check viafn on vs.S (exists v in subof(id) where v >= 0)"
+"key id"
 
 query rowsort
   from f in identities.Facebook select f.gid

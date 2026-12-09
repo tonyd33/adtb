@@ -36,7 +36,7 @@ impl Named {
 
 /// Returns whether `kind` names an object by its owner and name alone.
 pub fn is_named(kind: KeyKind) -> bool {
-    !matches!(kind.space(), Space::Index | Space::Default)
+    kind != KeyKind::Rule && !matches!(kind.space(), Space::Index | Space::Default)
 }
 
 /// Returns the key and the id of each named object `files` declare: the id `known` holds for its

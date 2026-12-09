@@ -206,3 +206,8 @@ query rowsort
 query rowsort
   from c in catalog::constraints where c.module == "ts" and c.dropped == None select c.name
 ----
+"ts.key"
+"us.key"
+"vs.key"
+"ws.key"
+"xs.key"

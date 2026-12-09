@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use super::defaults::Defaults;
 use super::indexes::{Clauses, Elem, Part};
+use super::run::rule_keys;
 use super::slots::{Found, implied_key, type_slots};
 use super::*;
 use crate::ast::{self, Decl as AstDecl, RelationClause};
@@ -59,6 +60,7 @@ pub(super) fn source(src: &Source) -> Result<Model, String> {
             at.decl(&mut m, d)?;
         }
     }
+    m.rules = rule_keys(&schema, &files).ok_or("a constraint the schema generates has no id")?;
     Ok(m)
 }
 
@@ -147,6 +149,7 @@ impl<'a> Lifting<'a> {
             Slot::ViewCtor(f) => ids.view_ctor_id(*f).map(u64::from),
             Slot::ViewField(f, n) => ids.view_field_id(*f, n).map(u64::from),
             Slot::Implied(r, f) => ids.implied_id(*r, *f).map(u64::from),
+            Slot::Rule(r) => ids.rule_id(*r).map(u64::from),
             Slot::Default(..) | Slot::ViewIndex(..) => None,
         };
         id.ok_or_else(|| missing(&format!("{slot:?}")))

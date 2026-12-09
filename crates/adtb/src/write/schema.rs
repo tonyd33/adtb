@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 
-use adtb_lang::ids::{CatIndexId, Stored};
+use adtb_lang::ids::{CatIndexId, Rule, Stored};
 use adtb_lang::norm::NormalProgram;
-use adtb_lang::schema::{Committed, Generator, OnDelete, ReferenceIndex, Schema};
+use adtb_lang::schema::prelude::ctor;
+use adtb_lang::schema::{Committed, FieldRef, Generator, OnDelete, ReferenceIndex, Schema};
 use adtb_lang::textual::key_names;
 use adtb_lang::types::{CtorSet, RelId, Ty};
 
 use crate::catalog::{IndexKeys, IndexSpec};
 use crate::exec::types::ctors;
-use crate::exec::{Conv, Routes, conv};
+use crate::exec::{Conv, Routes, Val, conv};
 use crate::plan::{Catalog, HeapId, IndexDesc, IndexId};
 
 use super::{Broken, Error, Rot};
@@ -17,6 +18,7 @@ use super::{Broken, Error, Rot};
 #[derive(Clone, Debug)]
 pub(super) struct RefField {
     pub name: String,
+    field: FieldRef,
     /// Its position in a row of the constructor.
     pub at: usize,
     pub header: bool,
@@ -28,6 +30,25 @@ pub(super) struct RefField {
     /// An index leading with the field over every constructor holding it; `None` only for a
     /// relation variable of an engine module.
     pub index: Option<IndexId>,
+}
+
+impl RefField {
+    /// Returns the generated constraint of this field of relation variable `rel`.
+    pub(super) fn rule(&self, rel: RelId) -> Rule {
+        Rule::Reference(rel, self.field)
+    }
+
+    /// Returns the key this field of `row` names, `None` for an optional field holding none.
+    pub(super) fn names(&self, row: &Val) -> Result<Option<Val>, Error> {
+        let v = &row.fields()?[self.at];
+        if !self.optional {
+            return Ok(Some(v.clone()));
+        }
+        Ok(match v {
+            Val::Ctor(ctor::SOME, fs) => fs.first().cloned(),
+            _ => None,
+        })
+    }
 }
 
 /// A constructor of a relation variable's sum.
@@ -117,6 +138,7 @@ fn refs(schema: &Committed, rel: RelId, c: u32, indexes: &[IndexDesc]) -> Vec<Re
                 ReferenceIndex::Implied => ids.implied_id(rel, f.field_ref()),
             };
             RefField {
+                field: f.field_ref(),
                 at: f.at,
                 header: f.ctor.is_none(),
                 target: schema.declared(f.target),

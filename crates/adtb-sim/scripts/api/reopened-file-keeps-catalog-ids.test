@@ -76,7 +76,11 @@ query rowsort
 query rowsort
   from c in catalog::constraints where c.id >= catalog::constraints.key(1024) select { name: c.name, id: c.id }
 ----
-{ name: "nameless", id: catalog::constraints.key(1024) }
+{ id: constraints.key(1024), name: "clients.key" }
+{ id: constraints.key(1025), name: "payments.key" }
+{ id: constraints.key(1026), name: "payments.customer" }
+{ id: constraints.key(1027), name: "payments.Invoice.payer" }
+{ id: constraints.key(1028), name: "nameless" }
 
 query rowsort
   from f in catalog::functions where f.id >= catalog::functions.key(1024) select { name: f.name, id: f.id }

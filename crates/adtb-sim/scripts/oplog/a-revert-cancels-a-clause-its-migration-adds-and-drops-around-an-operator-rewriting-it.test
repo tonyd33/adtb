@@ -88,6 +88,9 @@ query rowsort
   from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }
 ----
 { n: "pos", t: "check pos on ts (n > 0)" }
+{ n: "ts.key", t: "key id" }
+{ n: "us.key", t: "key id" }
+{ n: "vs.key", t: "key id" }
 
 query rowsort
   from s in catalog::named_sets where s.dropped == None select s.name
@@ -151,6 +154,9 @@ query rowsort
   from c in catalog::constraints where c.module == "ts" and c.dropped == None select { n: c.name, t: c.text }
 ----
 { n: "pos", t: "check pos on ts (n > 0)" }
+{ n: "ts.key", t: "key id" }
+{ n: "us.key", t: "key id" }
+{ n: "vs.key", t: "key id" }
 
 query rowsort
   from s in catalog::named_sets where s.dropped == None select s.name

@@ -22,3 +22,7 @@ query rowsort
 ----
 "check gid_set on identities.Social (match provider | Google -> scalar_len(sub) > 0 | Apple -> true)"
 "check sub_short on identities.Social (match provider | Google -> true | Apple -> scalar_len(sub) < 64)"
+"key id"
+"unique (email) in EmailPass"
+"unique (provider, sub) in Social"
+"user: Key users"

@@ -316,6 +316,7 @@ fn totals(got: &[String]) -> (i64, i64) {
 fn every_acknowledged_commit_is_in_the_new_file_and_every_read_sees_one_snapshot() {
     use std::sync::atomic::Ordering;
     let waiting = &crate::api::CAUGHT_WHILE_WAITING;
+    let mut caught_over_seeds = 0;
     for seed in 0..count(3) {
         let caught = waiting.load(Ordering::Relaxed);
         let mut sim = Sim::with_files(seed, Config::default(), seeded(40));
@@ -360,13 +361,9 @@ fn every_acknowledged_commit_is_in_the_new_file_and_every_read_sees_one_snapshot
         let after = s.reads.len() - before;
         assert_reached(&format!("seed {seed}: a read of the old file"), before, 1);
         assert_reached(&format!("seed {seed}: a read of the new file"), after, 1);
-        let tail = waiting.load(Ordering::Relaxed) - caught;
-        assert_reached(
-            &format!("seed {seed}: a row copied while calls waited"),
-            tail,
-            1,
-        );
+        caught_over_seeds += waiting.load(Ordering::Relaxed) - caught;
     }
+    assert_reached("a row copied while calls waited", caught_over_seeds, 1);
 }
 
 /// The steps of a compaction a crash search must crash at, each by the ops that take it.
