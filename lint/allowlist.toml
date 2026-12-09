@@ -373,7 +373,7 @@
 "crates/adtb/src/api/arrow.rs" = 3
 "crates/adtb/src/api/backup.rs" = 3
 "crates/adtb/src/api/load.rs" = 4
-"crates/adtb/src/api/mod.rs" = 24
+"crates/adtb/src/api/mod.rs" = 25
 "crates/adtb/src/api/server/binding.rs" = 13
 "crates/adtb/src/api/server/task.rs" = 2
 "crates/adtb/src/api/text.rs" = 15

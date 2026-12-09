@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, RangeBounds};
+use std::sync::Arc;
 
 use crate::key::{CtorId, Tid};
 use crate::storage::Pid;
 
 use super::conflict::dangerous;
-use super::{Conflict, Xid};
+use super::{Conflict, Label, Xid};
 
 /// The judgement that one value decided a query's sink and no remaining row could abort it, so
 /// what a scan of the query read it for depends on no version it did not read.
@@ -158,6 +159,7 @@ struct Sxact {
     pending: BTreeMap<SerialId, Xid>,
     points: BTreeSet<Point>,
     ranges: BTreeMap<Pid, usize>,
+    label: Option<Arc<Label>>,
 }
 
 impl Sxact {
@@ -244,8 +246,18 @@ impl Serializer {
                 pending,
                 points: BTreeSet::new(),
                 ranges: BTreeMap::new(),
+                label: None,
             },
         );
+        id
+    }
+
+    /// Begin a transaction as [`Serializer::begin`] does, its holder named by `label`.
+    pub fn begin_labelled(&mut self, access: Access, label: Arc<Label>) -> SerialId {
+        let id = self.begin(access);
+        if let Some(s) = self.sxacts.get_mut(&id) {
+            s.label = Some(label);
+        }
         id
     }
 
@@ -897,6 +909,13 @@ impl Serializer {
     #[cfg(test)]
     pub fn readers_before(&self, id: SerialId) -> BTreeSet<SerialId> {
         self.get(id).ins.keys().copied().collect()
+    }
+
+    /// Returns the label of the transaction of id `x` while the serializer tracks it, running or
+    /// committed, `None` once forgotten or when it began unlabelled.
+    pub fn label(&self, x: Xid) -> Option<Arc<Label>> {
+        let s = self.sxacts.get(self.by_xid.get(&x)?)?;
+        s.label.clone()
     }
 
     /// Returns the number of transactions the serializer still tracks, running or committed.

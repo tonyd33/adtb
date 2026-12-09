@@ -22,12 +22,6 @@ error Invalid { detail: "setting StatsWindow does not take effect in this engine
 error Invalid { detail: "setting StatsRetention does not take effect in this engine yet" }
   set setting StatsRetention = { keep: 1s }
 
-error Invalid { detail: "setting WaitSampling does not take effect in this engine yet" }
-  set setting WaitSampling = { every: 1s, keep: 1s }
-
-error Invalid { detail: "setting ConflictLog does not take effect in this engine yet" }
-  set setting ConflictLog = { rows: 1 }
-
 error Invalid { detail: "setting BlockingNoticePeriod does not take effect in this engine yet" }
   set setting BlockingNoticePeriod = { period: 1s }
 

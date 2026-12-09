@@ -26,6 +26,7 @@ use super::super::command::{changes_data, holds_off_vacuum};
 use super::super::registered::Bound;
 use super::super::text::{DynRows, Prepared};
 use super::super::{Closes, Engine, Entered, Error, Halted, Position, RejectReason, TxnId, cause};
+use super::activity::{Facts, Live, Wait};
 use super::gate::Readmission;
 use super::result::{Completion, Layout};
 use super::tables::{CallOrigin, CallRow};
@@ -41,7 +42,7 @@ pub(super) enum Work {
 pub(super) struct RoleCall<R: Runtime> {
     pub(super) role: String,
     /// The session making the call.
-    pub(super) session: u64,
+    pub(super) session: Arc<Live>,
     pub(super) origin: CallOrigin,
     pub(super) args: [u8; 32],
     pub(super) readmission: Option<Readmission<R>>,
@@ -149,6 +150,8 @@ pub(super) struct Call<R: Runtime> {
     work: Work,
     /// A role's call not yet recorded in the audit.
     role_call: Option<RoleCall<R>>,
+    /// What a role's call is, which its row of `sys::calls` shows while the call is held.
+    facts: Option<Arc<Facts>>,
     opts: TaskOptions,
     ticket: Option<Ticket>,
     grant: Option<Arc<Grant>>,
@@ -182,7 +185,7 @@ impl<R: Runtime> Call<R> {
         engine: &Handle<R>,
         shared: Arc<Shared<R>>,
         (admitted, work): (Admitted, Work),
-        role_call: Option<RoleCall<R>>,
+        (role_call, facts): (Option<RoleCall<R>>, Option<Arc<Facts>>),
         opts: TaskOptions,
     ) -> Call<R> {
         Call {
@@ -192,6 +195,7 @@ impl<R: Runtime> Call<R> {
             admitted,
             work,
             role_call,
+            facts,
             opts,
             ticket: None,
             grant: None,
@@ -275,6 +279,7 @@ impl<R: Runtime> Call<R> {
     fn advance(&mut self, e: &Entered<'_, R>, waker: &Waker) -> Result<Step, Error> {
         loop {
             if !self.admitted(e, waker)? {
+                self.shared.waits(Wait::Admission { since: e.clock() });
                 return Ok(self
                     .admitted
                     .entry()
@@ -345,6 +350,14 @@ impl<R: Runtime> Call<R> {
         Ok(false)
     }
 
+    /// Name `tx`, the transaction `id`, as the call's in the activity relations.
+    fn tag(&self, e: &Entered<'_, R>, id: TxnId, tx: &Txn) {
+        if let Some(facts) = &self.facts {
+            e.db.tag(tx, id.0, facts.session().id(), false);
+            e.db.tag_query(tx, facts.query());
+        }
+    }
+
     fn take_grant(&mut self, grant: Arc<Grant>) {
         self.shared.defer(|s| {
             s.granted(&grant);
@@ -405,6 +418,7 @@ impl<R: Runtime> Call<R> {
             let tx =
                 e.db.begin_deferrable()
                     .map_err(|err| e.write_error(id, err))?;
+            self.tag(e, id, &tx);
             Phase::Deferring(Deferring {
                 id,
                 tx,
@@ -415,6 +429,7 @@ impl<R: Runtime> Call<R> {
         } else {
             let id = e.txn_id();
             let tx = e.begin_read(id, false)?;
+            self.tag(e, id, &tx);
             Phase::Output(self.read(e, id, tx)?)
         };
         Ok(Then::Next)
@@ -438,6 +453,7 @@ impl<R: Runtime> Call<R> {
                             tx: waiting,
                             watched: Some((on, waker.clone())),
                         });
+                        self.shared.waits(Wait::SafeSnapshot);
                         return Ok(Then::Step(Step::Wait));
                     }
                 },
@@ -569,7 +585,9 @@ impl<R: Runtime> Call<R> {
                     self.opts.call.stops().check(&e.rt)?;
                     w.rerun = None;
                     let id = e.txn_id();
-                    (id, e.begin(id)?)
+                    let tx = e.begin(id)?;
+                    self.tag(e, id, &tx);
+                    (id, tx)
                 }
             };
             w.watched = None;
@@ -600,6 +618,7 @@ impl<R: Runtime> Call<R> {
                     match watched {
                         Ok(Watch::Ended) => w.tx = Some((id, tx)),
                         Ok(Watch::Pending) => {
+                            self.shared.waits(awaited(e, on));
                             w.watched = Some((on.xid(), waker.clone()));
                             w.tx = Some((id, tx));
                             let step = match until {
@@ -644,6 +663,7 @@ impl<R: Runtime> Call<R> {
             let limit = bounds.limit;
             let id = e.txn_id();
             let tx = e.begin_read(id, false)?;
+            self.tag(e, id, &tx);
             let (on, rerun) = match e.resumable(
                 id,
                 &tx,
@@ -674,7 +694,7 @@ impl<R: Runtime> Call<R> {
                         reason = "permanent: a read blocked on a wait ends with no failure and reruns"
                     )]
                     e.abort(id, tx)?;
-                    (on.xid(), rerun)
+                    (on, rerun)
                 }
             };
             c.rerun = Some(rerun);
@@ -686,8 +706,9 @@ impl<R: Runtime> Call<R> {
                     write::Error::from(exec::Error::StatementLimit(Exceeded::Time { after }));
                 return Err(e.write_error(id, limit));
             }
-            if e.db.watch_as_reader(on, waker) == Watch::Pending {
-                c.watched = Some((on, waker.clone()));
+            if e.db.watch_as_reader(on.xid(), waker) == Watch::Pending {
+                self.shared.waits(awaited(e, on));
+                c.watched = Some((on.xid(), waker.clone()));
                 self.phase = Phase::Commanding(c);
                 return Ok(Then::Step(match until {
                     Some((_, at)) => Step::WaitUntil(at),
@@ -858,7 +879,10 @@ impl<R: Runtime> Call<R> {
             });
             match room {
                 Room::Open => {}
-                Room::Full => return Ok(Some(Step::Wait)),
+                Room::Full => {
+                    self.shared.waits(Wait::Capacity);
+                    return Ok(Some(Step::Wait));
+                }
                 Room::Abandoned => return Ok(None),
                 Room::Stopped(err) => return Err(err),
             }
@@ -945,6 +969,7 @@ impl<R: Runtime> Call<R> {
             (s.drained, [None, None])
         });
         if !drained {
+            self.shared.waits(Wait::Drain);
             self.phase = Phase::Drain(tx);
             return Ok(Then::Step(Step::Wait));
         }
@@ -1073,6 +1098,7 @@ impl<R: Runtime> Drop for Call<R> {
 
 impl<R: Runtime> Resumable for Call<R> {
     fn run(&mut self, waker: &Waker) -> Step {
+        self.shared.resumed();
         let step = match self.engine.upgrade() {
             Some(e) => match e.serve() {
                 Ok(e) => self
@@ -1123,6 +1149,22 @@ impl<R: Runtime> Call<R> {
             None => wakers,
         };
         now.into_iter().for_each(Waker::wake);
+    }
+}
+
+/// Returns what a call waiting on `on` waits for.
+fn awaited<R: Runtime>(e: &Entered<'_, R>, on: Awaited) -> Wait {
+    match on {
+        Awaited::Writer { heap, .. } => Wait::Writer(e.db.relation_of(heap).map_or_else(
+            || format!("heap {heap}"),
+            |(rel, ctor)| {
+                let schema = e.schema();
+                let r = schema.relation(rel);
+                let name = &schema.ty(r.elem_def).ctors()[ctor as usize].name;
+                format!("{}::{}.{name}", schema.module(r.module).name, r.name)
+            },
+        )),
+        Awaited::Gate(gate) => Wait::Gate(gate),
     }
 }
 

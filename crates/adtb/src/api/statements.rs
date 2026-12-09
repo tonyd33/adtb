@@ -98,6 +98,8 @@ impl<R: Runtime> Entered<'_, R> {
         bounds: Bounds,
     ) -> Result<Vec<DynRows>, Halted> {
         let p = admitted.prepared();
+        let query = p.tally().and_then(|t| t.key().0);
+        self.db.tag_query(tx, query);
         let schema = p.schema();
         let text = Text {
             schema,

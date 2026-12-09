@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use adtb_lang::types::RelId;
 use adtb_sys::lock::Ranked;
 
-use crate::mvcc::{self, Access, Begun, Hold, Limits, Scope, SerialId, Serializer};
+use crate::mvcc::{self, Access, Begun, Hold, Label, Limits, Scope, SerialId, Serializer};
 use crate::mvcc::{Transactions, Waits, Xid};
 use crate::ranks;
 use crate::runtime::Runtime;
@@ -67,9 +67,10 @@ impl<R: Runtime> Session<R> {
     pub(super) fn begin(self: &Arc<Self>) -> Result<Txn, Error> {
         let begun = self.txns.begin(&self.pager)?;
         let xid = begun.xid();
+        let label = Arc::new(Label::default());
         let mut ser = self.ser.lock(&self.rt);
-        let hold = self.txns.take(Scope::Every)?;
-        let sid = ser.begin(Access::ReadWrite(xid));
+        let hold = self.txns.take_labelled(Scope::Every, label.clone())?;
+        let sid = ser.begin_labelled(Access::ReadWrite(xid), label);
         Ok(self.txn(Some(begun), None, Some(sid), hold))
     }
 
@@ -77,7 +78,7 @@ impl<R: Runtime> Session<R> {
     pub(super) fn begin_reader(self: &Arc<Self>, deferrable: bool) -> Result<Txn, Error> {
         let (sid, hold) = {
             let mut ser = self.ser.lock(&self.rt);
-            let hold = self.txns.take(Scope::Every)?;
+            let hold = self.txns.take_labelled(Scope::Every, Arc::default())?;
             let sid = ser.begin(if deferrable {
                 Access::Deferrable
             } else {
@@ -95,7 +96,7 @@ impl<R: Runtime> Session<R> {
     /// Begin a read of the engine's own at a snapshot, unknown to the serializer: it takes no
     /// id, records no SIREAD lock and logs nothing.
     pub(super) fn begin_untracked(self: &Arc<Self>) -> Result<Txn, Error> {
-        let hold = self.txns.take(Scope::Every)?;
+        let hold = self.txns.take_labelled(Scope::Every, Arc::default())?;
         Ok(self.txn(None, None, None, hold))
     }
 
@@ -113,6 +114,7 @@ impl<R: Runtime> Session<R> {
             began: self.rt.now(),
             taken: hold.taken(),
             written: RefCell::default(),
+            tag: Cell::new(None),
             held: Held {
                 begun,
                 serial: sid,
@@ -169,7 +171,7 @@ impl<R: Runtime> Session<R> {
             return;
         }
         let mut d = self.dead.lock(&self.rt);
-        d.add(changed, committed);
+        d.add(changed, committed, self.txns.begun_below());
         let due = (self.heaps.iter())
             .filter(|(_, heaps)| heaps.iter().any(|(h, _)| changed.contains_key(h)))
             .any(|(rel, _)| self.dead_due(&d, *rel));

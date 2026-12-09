@@ -50,6 +50,9 @@ pub enum Step {
     /// A writer's commit logged its record, holding neither the serialization nor the transaction
     /// state lock, and is to wait for the log to be durable past it.
     Logged,
+    /// A read of `sys::calls` or `sys::sessions` took the calls it shows and has yet to show
+    /// them.
+    ActivityRead,
 }
 
 /// A point of the damage mapper's work.
@@ -163,6 +166,7 @@ pub enum StepFn {
     Descend,
     Record,
     Wait,
+    Activity,
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -183,6 +187,7 @@ impl Step {
             Step::Descended => StepFn::Descend,
             Step::Recording => StepFn::Record,
             Step::Logged => StepFn::Wait,
+            Step::ActivityRead => StepFn::Activity,
         }
     }
 }
@@ -201,7 +206,8 @@ impl Step {
             | Step::WriteChanged(_)
             | Step::WriteChecked
             | Step::WriteInserted
-            | Step::TakeBack => &[VACUUM, BUNDLE_WRITER],
+            | Step::TakeBack
+            | Step::ActivityRead => &[VACUUM, BUNDLE_WRITER],
             Step::Checkpoint(_) | Step::Recycle(_) => &[],
             Step::Logged => &[VACUUM, BUNDLE_WRITER, INDEX_LATCH, READERS],
             Step::CommitMap(_) => &[SERIALIZER],

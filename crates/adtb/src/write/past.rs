@@ -48,7 +48,7 @@ pub(crate) fn position(v: &Val) -> Result<Option<Position>, exec::Error> {
 }
 
 /// Returns the wall time `micros` microseconds from the Unix epoch.
-fn wall(micros: i64) -> SystemTime {
+pub(super) fn wall(micros: i64) -> SystemTime {
     let d = Duration::from_micros(micros.unsigned_abs());
     if micros < 0 {
         SystemTime::UNIX_EPOCH
@@ -188,6 +188,15 @@ impl<R: Runtime> Database<R> {
         }
         if id == engine_rel::ARCHIVE.id() {
             return self.archive_rows();
+        }
+        if id == engine_rel::CONFLICTS.id() {
+            return self.conflict_rows();
+        }
+        if id == engine_rel::HORIZONS.id() {
+            return self.horizon_rows();
+        }
+        if let Some(rows) = self.activity_rows(id) {
+            return rows;
         }
         if id != engine_rel::COMMIT_TIMES.id() && id != engine_rel::SAFE_SNAPSHOTS.id() {
             return Ok(self

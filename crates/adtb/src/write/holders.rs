@@ -1,0 +1,156 @@
+//! Who holds each transaction, as `sys::horizons`, `sys::sessions` and `sys::conflicts` name it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+
+use adtb_lang::ids::{engine_ctor as k, engine_field as f};
+
+use crate::exec::{Val, saturated};
+use crate::mvcc::Label;
+use crate::runtime::Runtime;
+
+use super::{Database, EngineRow, Error, Txn};
+
+/// How the activity relations name the holder of a transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Tag {
+    /// The id its caller knows it by.
+    txn: i64,
+    /// The key of the session it belongs to.
+    session: u64,
+    /// The row of `catalog::registered` of the call it runs, `None` for ad hoc text.
+    query: Option<i64>,
+    /// Whether it is an interactive transaction, open across calls.
+    interactive: bool,
+}
+
+impl Tag {
+    pub(super) fn txn(self) -> i64 {
+        self.txn
+    }
+
+    pub(super) fn query(self) -> Option<i64> {
+        self.query
+    }
+
+    /// Returns the words of its label.
+    fn words(self) -> [u64; 4] {
+        [
+            self.txn.cast_unsigned(),
+            self.session,
+            self.query.map_or(0, |q| q.cast_unsigned().wrapping_add(1)),
+            u64::from(self.interactive),
+        ]
+    }
+
+    /// Returns the tag the words of a label give.
+    fn of([txn, session, query, interactive]: [u64; 4]) -> Tag {
+        Tag {
+            txn: txn.cast_signed(),
+            session,
+            query: (query != 0).then(|| query.wrapping_sub(1).cast_signed()),
+            interactive: interactive != 0,
+        }
+    }
+}
+
+/// A transaction's tag, if its caller named it, and the label of its holder.
+pub(super) type Named = (Option<Tag>, Arc<Label>);
+
+impl Txn {
+    pub(super) fn named(&self) -> Named {
+        (self.tag.get(), self.hold().label().clone())
+    }
+}
+
+impl<R: Runtime> Database<R> {
+    /// Name `tx` from now on as transaction `txn` of session `session`, `interactive` when it is
+    /// open across calls.
+    pub(crate) fn tag(&self, tx: &Txn, txn: i64, session: u64, interactive: bool) {
+        let tag = Tag {
+            txn,
+            session,
+            query: None,
+            interactive,
+        };
+        self.retag(tx, tag);
+    }
+
+    /// Name `tx` from now on as running the call of row `query` of `catalog::registered`, `None`
+    /// for ad hoc text.
+    pub(crate) fn tag_query(&self, tx: &Txn, query: Option<i64>) {
+        if let Some(tag) = tx.tag.get() {
+            self.retag(tx, Tag { query, ..tag });
+        }
+    }
+
+    /// Set the tag of `tx` and its label, which only readers of `tx`'s holder lock beside it.
+    fn retag(&self, tx: &Txn, tag: Tag) {
+        tx.tag.set(Some(tag));
+        tx.hold().label().set(&self.rt, tag.words());
+    }
+
+    /// Returns the tag `named` gives, `None` for a transaction its caller has not named.
+    pub(super) fn tag_of(&self, (tag, label): Named) -> Option<Tag> {
+        tag.or_else(|| self.holder(&label))
+    }
+
+    /// Returns the tag `label` gives, `None` while unset.
+    fn holder(&self, label: &Label) -> Option<Tag> {
+        label.get(&self.rt).map(Tag::of)
+    }
+
+    /// Returns the interactive transaction each session has open, the first begun, by session.
+    pub(super) fn open_transactions(&self) -> BTreeMap<u64, i64> {
+        let mut open = BTreeMap::new();
+        for label in self.session.txns.held_labels() {
+            if let Some(t) = label.get(&self.rt).map(Tag::of)
+                && t.interactive
+            {
+                open.entry(t.session).or_insert(t.txn);
+            }
+        }
+        open
+    }
+
+    /// Returns the rows of `sys::horizons`: for each constructor relation holding versions no
+    /// vacuum has freed, the holder of the first snapshot taken of those holding it back, when
+    /// that snapshot is older than the transaction that last made one dead and its holder is
+    /// named. No snapshot taken later is older.
+    pub(super) fn horizon_rows(&self) -> Result<BTreeSet<Val>, Error> {
+        let layout = EngineRow::new(&self.schema, k::HORIZON, HORIZON)?;
+        let mut rows = BTreeSet::new();
+        for (heap, below, (relation, ctor)) in self.dead_by_ctor()? {
+            let first = self.session.txns.first_hold(heap);
+            let Some((_, since, label)) =
+                first.filter(|(xmin, _, _)| below.is_some_and(|b| *xmin < b))
+            else {
+                continue;
+            };
+            let Some(tag) = self.holder(&label) else {
+                continue;
+            };
+            let since = (since.duration_since(UNIX_EPOCH)).map_or(0, |d| saturated(d.as_micros()));
+            rows.insert(layout.row([
+                relation,
+                ctor,
+                Val::Int(tag.txn),
+                Val::Int(saturated(tag.session)),
+                tag.query.map_or_else(Val::none, |q| Val::some(Val::Int(q))),
+                Val::Instant(since),
+            ]));
+        }
+        Ok(rows)
+    }
+}
+
+/// The fields of a row of `sys::horizons`, in the order [`Database::horizon_rows`] gives them.
+const HORIZON: [adtb_lang::ids::CatFieldId; 6] = [
+    f::HORIZON_RELATION,
+    f::HORIZON_CTOR,
+    f::HORIZON_TXN,
+    f::HORIZON_SESSION,
+    f::HORIZON_QUERY,
+    f::HORIZON_SINCE,
+];

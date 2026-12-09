@@ -360,6 +360,20 @@ impl Prepared {
         self.tally.as_deref()
     }
 
+    /// Returns the row of `catalog::registered` of the call and its fingerprint: a registered
+    /// call's as its statistics count it, else one over the fingerprint of each item.
+    pub(super) fn fingerprint(&self) -> (Option<i64>, [u8; 8]) {
+        use std::hash::{Hash, Hasher};
+        if let Some(t) = &self.tally {
+            return t.key();
+        }
+        let mut h = std::hash::DefaultHasher::new();
+        for t in self.items() {
+            self.terms.fingerprint(*t).hash(&mut h);
+        }
+        (None, h.finish().to_be_bytes())
+    }
+
     /// Returns the functions the text names.
     pub(super) fn functions(&self) -> &BTreeSet<FnId> {
         &self.functions

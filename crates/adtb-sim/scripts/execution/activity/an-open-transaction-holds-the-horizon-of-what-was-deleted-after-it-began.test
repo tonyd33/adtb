@@ -1,0 +1,42 @@
+# An interactive transaction in process belongs to the program's session, 2, which shows it as in
+# transaction, and holds the horizon of the constructor relation whose row was deleted after it
+# began; both go once it ends.
+migrate
+  module app
+  add module app
+  add type Item = { id: Key items, value: I64 }
+  add relation items : Item key id generate sequence
+
+run
+  insert items { value: 100 }
+  insert items { value: 200 }
+
+begin a id A
+
+in a query
+  count(1 for i in items)
+----
+2
+
+run
+  delete i in items where i.id == items.key(1)
+
+query
+  from s in sys::sessions where s.state == InTransaction { txn: $A } select s.id
+----
+sessions.key(2)
+
+query
+  from h in sys::horizons select { relation: h.relation, ctor: h.ctor, txn: h.txn, session: h.session, query: h.query }
+----
+{ ctor: constructors.key(1025), query: None, relation: relations.key(1026), session: sessions.key(2), txn: $A }
+
+rollback a
+
+query
+  from s in sys::sessions where s.state == InTransaction { txn: $A } select s.id
+----
+
+query
+  from h in sys::horizons select h.txn
+----

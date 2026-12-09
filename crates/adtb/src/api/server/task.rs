@@ -19,6 +19,7 @@ use crate::runtime::Runtime;
 use super::super::admitted::Admitted;
 use super::super::{CallOptions, CancelToken, Error, Limit, RejectReason, RetryReason};
 use super::RoleSession;
+use super::activity::{Facts, Wait};
 use super::call::{Call, RoleCall, Work};
 use super::result::{Completion, Format, Layout, ResultBatch};
 
@@ -48,12 +49,14 @@ pub(super) enum Request {
     Cancel,
     Idle(Duration),
     Drop,
+    Terminate,
 }
 
 impl Request {
     pub(super) fn error(self) -> Error {
         match self {
             Request::Cancel | Request::Drop => Error::rejected(RejectReason::Cancelled),
+            Request::Terminate => Error::rejected(RejectReason::Terminated),
             Request::Idle(limit) => Error::Retry {
                 reason: RetryReason::StreamIdle { limit },
             },
@@ -91,6 +94,8 @@ pub(super) struct State {
     granted: bool,
     /// Wakers a step of the call notifies once it has left the engine.
     pub(super) deferred: Vec<Waker>,
+    /// What the call waits for, `None` while it runs a step or has returned.
+    waiting: Option<Wait>,
 }
 
 impl State {
@@ -98,6 +103,7 @@ impl State {
     pub(super) fn granted(&mut self, grant: &Arc<Grant>) {
         self.grant = Arc::downgrade(grant);
         self.granted = true;
+        self.waiting = None;
     }
 
     /// Record that the call no longer holds its grant.
@@ -142,6 +148,33 @@ pub(super) struct Shared<R: Runtime> {
 }
 
 impl<R: Runtime> Shared<R> {
+    /// Returns whether the call has started, what it waits for and the bytes of the grant it
+    /// holds.
+    pub(super) fn observed(&self) -> (bool, Option<Wait>, usize) {
+        let s = self.state.lock(&self.rt);
+        let grant = s.grant.upgrade().filter(|_| s.granted);
+        (s.started, s.waiting.clone(), grant.map_or(0, |g| g.limit()))
+    }
+
+    /// Record that the call waits for `wait`, keeping the instant it queued for its grant.
+    pub(super) fn waits(&self, wait: Wait) {
+        let mut s = self.state.lock(&self.rt);
+        if !matches!(
+            (&s.waiting, &wait),
+            (Some(Wait::Admission { .. }), Wait::Admission { .. })
+        ) {
+            s.waiting = Some(wait);
+        }
+    }
+
+    /// Record that the call runs a step, still queued for its grant if it was.
+    pub(super) fn resumed(&self) {
+        let mut s = self.state.lock(&self.rt);
+        if !matches!(s.waiting, Some(Wait::Admission { .. })) {
+            s.waiting = None;
+        }
+    }
+
     /// Run `f` on the state, then wake the wakers it returns once the lock is released.
     pub(super) fn with<T>(&self, f: impl FnOnce(&mut State) -> (T, [Option<Waker>; 2])) -> T {
         let (t, wakers) = f(&mut self.state.lock(&self.rt));
@@ -228,7 +261,7 @@ impl Drop for Unmarked {
 
 /// The waker that cancels a call once its caller's token is cancelled, only the token of the
 /// call's own statements until the call is admitted.
-struct Stopper<R: Runtime> {
+pub(super) struct Stopper<R: Runtime> {
     shared: Weak<Shared<R>>,
     /// The call's admission, set once the scheduler admits the call.
     admitted: OnceLock<exec::Admitted<R>>,
@@ -242,10 +275,23 @@ impl<R: Runtime> Wake for Stopper<R> {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
+        self.stop(Request::Cancel);
+    }
+}
+
+impl<R: Runtime> Stopper<R> {
+    /// Stop the call as its owner's request `r` does, cancelling only its statements' token until
+    /// it is admitted.
+    fn stop(&self, r: Request) {
         let _inside = adtb_sys::panics::inside();
         match (self.shared.upgrade(), self.admitted.get()) {
-            (Some(shared), Some(admitted)) => {
-                shared.request(admitted, Request::Cancel, &self.cancel);
+            (Some(shared), Some(admitted)) => shared.request(admitted, r, &self.cancel),
+            (Some(shared), None) if r == Request::Terminate => {
+                shared.with(|s| {
+                    s.request.get_or_insert(r);
+                    ((), [None, None])
+                });
+                self.cancel.cancel();
             }
             _ => self.cancel.cancel(),
         }
@@ -280,7 +326,16 @@ impl<R: Runtime> std::fmt::Debug for Task<R> {
 /// The calls of role sessions that have not ended.
 pub(in super::super) struct Running<R: Runtime> {
     next: i64,
-    calls: BTreeMap<i64, (u64, Arc<Stopper<R>>)>,
+    calls: BTreeMap<i64, (Weak<Facts>, Arc<Stopper<R>>)>,
+}
+
+impl<R: Runtime> Clone for Running<R> {
+    fn clone(&self) -> Self {
+        Running {
+            next: self.next,
+            calls: self.calls.clone(),
+        }
+    }
 }
 
 impl<R: Runtime> Default for Running<R> {
@@ -293,26 +348,46 @@ impl<R: Runtime> Default for Running<R> {
 }
 
 impl<R: Runtime> Running<R> {
-    /// Returns the key of a new call of `session`, forgetting those that have ended.
-    fn add(&mut self, session: u64, stopper: Arc<Stopper<R>>) -> i64 {
-        self.calls.retain(|_, (_, s)| s.shared.strong_count() > 0);
+    /// Returns the key of a new call `facts` describe, forgetting those that have ended.
+    pub(super) fn add(&mut self, facts: &Arc<Facts>, stopper: Arc<Stopper<R>>) -> i64 {
+        self.calls.retain(|_, (f, _)| f.strong_count() > 0);
         let id = self.next;
         self.next += 1;
-        self.calls.insert(id, (session, stopper));
+        self.calls.insert(id, (Arc::downgrade(facts), stopper));
         id
     }
 
     /// Returns the session of call `id`, unless the call has ended.
     pub(in super::super) fn session(&self, id: i64) -> Option<u64> {
-        let (session, s) = self.calls.get(&id)?;
-        s.shared.upgrade().map(|_| *session)
+        let (facts, _) = self.calls.get(&id)?;
+        facts.upgrade().map(|f| f.session().id())
+    }
+
+    /// Stop call `id` as its owner's request `r` does, unless the call has ended.
+    pub(super) fn stop(&self, id: i64, r: Request) {
+        if let Some((_, s)) = self.calls.get(&id) {
+            s.stop(r);
+        }
     }
 
     /// Cancel call `id` unless the call has ended.
-    pub(in super::super) fn stop(&self, id: i64) {
-        if let Some((_, s)) = self.calls.get(&id) {
-            s.wake_by_ref();
-        }
+    pub(in super::super) fn cancel(&self, id: i64) {
+        self.stop(id, Request::Cancel);
+    }
+
+    /// Returns the keys of the calls of session `session` that have not ended.
+    pub(super) fn of(&self, session: u64) -> Vec<i64> {
+        self.live()
+            .filter(|(_, f, _)| f.session().id() == session)
+            .map(|(id, ..)| id)
+            .collect()
+    }
+
+    /// Returns each call that has not ended, with its key and what it shares with its handle.
+    pub(super) fn live(&self) -> impl Iterator<Item = (i64, Arc<Facts>, Arc<Shared<R>>)> + '_ {
+        self.calls
+            .iter()
+            .filter_map(|(id, (f, s))| Some((*id, f.upgrade()?, s.shared.upgrade()?)))
     }
 }
 
@@ -455,6 +530,15 @@ pub(super) fn submit<R: Runtime>(
     let sched = e.scheduler();
     let rt = &e.rt;
     let entry = admitted.entry();
+    let facts = role_call.as_ref().map(|c| {
+        Arc::new(Facts::new(
+            c.session.clone(),
+            admitted.prepared().fingerprint(),
+            e.clock(),
+            entry.priority,
+            opts.call.deadline.map(super::super::micros),
+        ))
+    });
     let shared = Arc::new(Shared {
         rt: rt.clone(),
         state: Lock::new(State::default()),
@@ -465,14 +549,24 @@ pub(super) fn submit<R: Runtime>(
         admitted: OnceLock::new(),
         cancel: cancel.clone(),
     });
-    let call_id = role_call
-        .as_ref()
-        .map(|c| e.calls.lock(rt).add(c.session, stopper.clone()));
+    let call_id = match &facts {
+        Some(f) => {
+            e.sample_waits();
+            Some(e.activity.add_call(f, stopper.clone())?)
+        }
+        None => None,
+    };
     let caller = opts.call.cancel.replace(cancel.clone()).map(|t| {
         let id = t.on_cancel(Waker::from(stopper.clone()));
         (t, id)
     });
-    let call = Call::new(handle, shared.clone(), (admitted, work), role_call, opts);
+    let call = Call::new(
+        handle,
+        shared.clone(),
+        (admitted, work),
+        (role_call, facts),
+        opts,
+    );
     match sched.admit(entry, Box::new(call)) {
         Ok(admitted) => {
             if stopper.admitted.set(admitted.clone()).is_err() {
@@ -667,12 +761,12 @@ mod tests {
             .expect("checks");
         let call = RoleCall {
             role: "w".to_owned(),
-            session: 0,
+            session: super::super::activity::Live::detached("w"),
             origin: CallOrigin::AdHoc([0; 32]),
             args: [0; 32],
             readmission: Some(Readmission::Text {
                 session: RoleSession {
-                    serial: 0,
+                    live: super::super::activity::Live::detached("w"),
                     engine: adtb_sys::gated::GatedWeak::new(),
                     id: RoleId(1),
                     name: "w".to_owned(),

@@ -75,7 +75,10 @@ pub enum Broken {
     NoSettingOutcome,
     NoPointOutcome,
     NoTrialOutcome,
-    CallKeyNotInt,
+    /// A key of the named engine relation was another value than an `I64`.
+    KeyNotInt {
+        relation: &'static str,
+    },
     ExportNotSetTyped,
     ExportNotSet,
     SettingNotRecord,
@@ -305,7 +308,7 @@ impl fmt::Display for Broken {
                 f.write_str("a statement of one item has one outcome")
             }
             Broken::NoTrialOutcome => f.write_str("a trial of one statement has one outcome"),
-            Broken::CallKeyNotInt => f.write_str("a key of `sys::calls` is an I64"),
+            Broken::KeyNotInt { relation } => write!(f, "a key of `{relation}` is an I64"),
             Broken::ExportNotSetTyped | Broken::ExportNotSet => {
                 f.write_str("an export's source is a set")
             }

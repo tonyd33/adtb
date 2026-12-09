@@ -1,4 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use adtb_sys::lock::Lock;
+use adtb_sys::runtime::Threads;
 
 use super::Xid;
 
@@ -23,21 +28,65 @@ impl Scope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SnapshotId(u64);
 
+/// Words a caller attaches to a transaction to name its holder, kept with its snapshot's hold and
+/// its serializer entry. The store never reads them.
+#[derive(Debug)]
+pub struct Label(Lock<Option<[u64; 4]>>);
+
+impl Default for Label {
+    fn default() -> Label {
+        Label(Lock::new(None))
+    }
+}
+
+impl Label {
+    pub fn set(&self, threads: &impl Threads, words: [u64; 4]) {
+        *self.0.lock(threads) = Some(words);
+    }
+
+    pub fn get(&self, threads: &impl Threads) -> Option<[u64; 4]> {
+        *self.0.lock(threads)
+    }
+}
+
 /// The snapshots and replica reports that bound reclamation, heap by heap.
 #[derive(Debug, Default)]
 pub struct Holds {
     issued: u64,
-    snapshots: BTreeMap<SnapshotId, (Xid, Scope)>,
+    /// Each snapshot's xmin, scope, the wall instant it was taken and its holder's label.
+    snapshots: BTreeMap<SnapshotId, (Xid, Scope, SystemTime, Arc<Label>)>,
     replicas: BTreeMap<u64, BTreeMap<u32, Xid>>,
 }
 
 impl Holds {
-    /// Hold back every heap in `scope` at `xmin` until the returned id is released.
-    pub fn hold(&mut self, xmin: Xid, scope: Scope) -> SnapshotId {
+    /// Hold back every heap in `scope` at `xmin`, for a snapshot taken at wall instant `at` by
+    /// the holder `label` names, until the returned id is released.
+    pub fn hold(
+        &mut self,
+        xmin: Xid,
+        scope: Scope,
+        at: SystemTime,
+        label: Arc<Label>,
+    ) -> SnapshotId {
         self.issued += 1;
         let id = SnapshotId(self.issued);
-        self.snapshots.insert(id, (xmin, scope));
+        self.snapshots.insert(id, (xmin, scope, at, label));
         id
+    }
+
+    /// Returns the xmin of the snapshot holding back `heap` that was taken first, when it was
+    /// taken and its holder's label. No snapshot taken later has an older xmin.
+    pub fn first(&self, heap: u32) -> Option<(Xid, SystemTime, Arc<Label>)> {
+        (self.snapshots.values())
+            .find(|(_, scope, _, _)| scope.covers(heap))
+            .map(|(xmin, _, at, label)| (*xmin, *at, label.clone()))
+    }
+
+    /// Returns the label of each snapshot held.
+    pub fn labels(&self) -> Vec<Arc<Label>> {
+        (self.snapshots.values())
+            .map(|(_, _, _, l)| l.clone())
+            .collect()
     }
 
     /// Panics:
@@ -64,8 +113,8 @@ impl Holds {
         let local = self
             .snapshots
             .values()
-            .filter(|(_, scope)| scope.covers(heap))
-            .map(|(xmin, _)| *xmin);
+            .filter(|(_, scope, _, _)| scope.covers(heap))
+            .map(|(xmin, _, _, _)| *xmin);
         let remote = self.replicas.values().filter_map(|r| r.get(&heap).copied());
         local.chain(remote).fold(next, Xid::min)
     }

@@ -62,6 +62,10 @@ pub(super) struct Settings {
     /// The share of time vacuum and the scrub may spend working: the least of the fractions of
     /// `VacuumBudget`.
     pub(super) budget: F64,
+    /// The rows `sys::conflicts` keeps.
+    conflicts: u64,
+    /// The interval between samples of waits and how long a sample is kept.
+    sampling: (Duration, Duration),
     statement: Option<Duration>,
     transaction: Option<Duration>,
     idle: Option<Duration>,
@@ -86,6 +90,16 @@ fn micros(d: NonNegative) -> Duration {
 }
 
 impl Settings {
+    /// Returns the interval between samples of waits and how long a sample is kept.
+    pub(super) fn sampling(&self) -> (Duration, Duration) {
+        self.sampling
+    }
+
+    /// Returns the rows `sys::conflicts` keeps.
+    pub(super) fn conflict_log(&self) -> u64 {
+        self.conflicts
+    }
+
     /// Returns how long each statement of a call that states no limit may run.
     pub(super) fn statement(&self) -> Option<Duration> {
         self.statement
@@ -112,6 +126,8 @@ impl Settings {
             window: Duration::ZERO,
             scrub: None,
             budget: F64::new(0.0),
+            conflicts: 0,
+            sampling: (Duration::ZERO, Duration::ZERO),
             statement: None,
             transaction: None,
             idle: None,
@@ -157,6 +173,8 @@ impl Settings {
             S::StatementLimit(l) => self.statement = l.map(micros),
             S::TransactionLimit(l) => self.transaction = l.map(micros),
             S::IdleLimit(l) => self.idle = l.map(micros),
+            S::ConflictLog(n) => self.conflicts = n.unsigned(),
+            S::WaitSampling { every, keep } => self.sampling = (micros(every), micros(keep)),
             S::StreamIdleLimit(_)
             | S::RequestWindow(_)
             | S::SafePointDelay(_)
@@ -164,8 +182,6 @@ impl Settings {
             | S::FeedRetention(_)
             | S::StatsWindow(_)
             | S::StatsRetention(_)
-            | S::WaitSampling { .. }
-            | S::ConflictLog(_)
             | S::BlockingNoticePeriod(_)
             | S::ReplicaVacuumWait(_) => return Effect::NotYet,
         }

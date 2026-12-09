@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use std::ops::Bound;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::StopsEarly;
 use super::clog::{Directory, Root, directory_capacity, locate, per_page, set_status, status_at};
@@ -249,7 +251,11 @@ fn the_watermark_never_passes_a_live_snapshot() {
                 } else {
                     Scope::Heaps((0..rng.below(3)).map(|_| rng.below(6) as u32).collect())
                 };
-                live.push((holds.hold(xmin, scope.clone()), xmin, scope));
+                live.push((
+                    holds.hold(xmin, scope.clone(), SystemTime::UNIX_EPOCH, Arc::default()),
+                    xmin,
+                    scope,
+                ));
             }
             3 | 4 if !live.is_empty() => {
                 let (id, _, _) = live.swap_remove(rng.below(live.len() as u64) as usize);
@@ -289,10 +295,15 @@ fn the_watermark_never_passes_a_live_snapshot() {
 #[test]
 fn a_scoped_reader_holds_back_only_its_heaps() {
     let mut holds = Holds::default();
-    let report = holds.hold(Xid(5), Scope::Heaps(BTreeSet::from([1])));
+    let report = holds.hold(
+        Xid(5),
+        Scope::Heaps(BTreeSet::from([1])),
+        SystemTime::UNIX_EPOCH,
+        Arc::default(),
+    );
     assert_eq!(Xid(5), holds.watermark(1, Xid(50)));
     assert_eq!(Xid(50), holds.watermark(2, Xid(50)));
-    let interactive = holds.hold(Xid(9), Scope::Every);
+    let interactive = holds.hold(Xid(9), Scope::Every, SystemTime::UNIX_EPOCH, Arc::default());
     assert_eq!(Xid(9), holds.watermark(2, Xid(50)));
     holds.release(report);
     assert_eq!(Xid(9), holds.watermark(1, Xid(50)));

@@ -1,0 +1,40 @@
+# A call of a registered query names that query in sys::calls, and its session names the bundle
+# it bound in sys::sessions. The program's session, 2, has the owner's principal and no bundle,
+# and is in a transaction while a query in process reads it.
+bundle shop-1.0 pins 1 edition "2026-10"
+  import shop
+  query all () -> Set I64 = from i in items select i.n
+
+migrate
+  module shop
+  add module shop
+  add type Item = { id: Key items, n: I64 }
+  add relation items : Item key id generate sequence
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop-1.0 1
+
+supply t 1
+
+observe t batch
+
+query
+  from c in sys::calls, r in catalog::registered where c.query == Some { value: key r } select { id: c.id, session: c.session, query: r.name, ordinal: r.ordinal }
+----
+{ id: calls.key(1), ordinal: 1, query: "all", session: sessions.key(3) }
+
+query
+  from s in sys::sessions, b in catalog::bundles where s.bundle == Some { value: key b } select { id: s.id, bundle: b.name }
+----
+{ bundle: "shop-1.0", id: sessions.key(3) }
+
+query
+  from s in sys::sessions where s.id == sys::sessions.key(2) select { principal: s.principal, bundle: s.bundle, state: (match s.state | Idle -> "idle" | Busy -> "busy" | InTransaction t -> "in a transaction") }
+----
+{ bundle: None, principal: "owner", state: "in a transaction" }
+
+cancel t drop

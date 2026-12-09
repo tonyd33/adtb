@@ -558,7 +558,13 @@ fn call_broken_rows() -> Vec<Row> {
             c,
             "a trial of one statement has one outcome",
         ),
-        broken_row(B::CallKeyNotInt, c, "a key of `sys::calls` is an I64"),
+        broken_row(
+            B::KeyNotInt {
+                relation: "sys::calls",
+            },
+            c,
+            "a key of `sys::calls` is an I64",
+        ),
         broken_row(B::ExportNotSetTyped, c, "an export's source is a set"),
         broken_row(B::ExportNotSet, c, "an export's source is a set"),
         broken_row(B::SettingNotRecord, c, "a setting's value is a record"),
@@ -727,7 +733,7 @@ fn slot(e: &write::Error) -> usize {
             B::NoSettingOutcome => 56,
             B::NoPointOutcome => 57,
             B::NoTrialOutcome => 58,
-            B::CallKeyNotInt => 59,
+            B::KeyNotInt { .. } => 59,
             B::ExportNotSetTyped => 60,
             B::ExportNotSet => 61,
             B::SettingNotRecord => 62,

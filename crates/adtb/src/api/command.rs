@@ -56,6 +56,7 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::RetireBundle(_)
         | Command::SupersedeBundle(..)
         | Command::CancelCall(_)
+        | Command::TerminateSession(_)
         | Command::PrintSchema
         | Command::Export { .. }
         | Command::Restore { .. }
@@ -63,6 +64,22 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Backup { .. } => Ok(()),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
+}
+
+/// Returns the result of `cancel call` or `terminate session` that stopped the calls `stopped`.
+fn stopped_calls(schema: &Schema, stopped: Vec<i64>) -> DynRows {
+    let ty = Ty::Record(Fields::new([(
+        "call".into(),
+        Ty::Key {
+            rel: RelRef::Declared(engine_relation(schema, engine_rel::CALLS)),
+            ctors: KeyCtors::All,
+        },
+    )]));
+    let rows_of = stopped
+        .into_iter()
+        .map(|id| Val::record(vec![Val::Int(id)]))
+        .collect();
+    rows(schema, ty, rows_of)
 }
 
 /// Returns the one row of an explain's result, of `document` and `text`.
@@ -154,6 +171,7 @@ pub(super) fn changes_data(c: &Command) -> bool {
             | Command::Vacuum(_)
             | Command::Reindex { .. }
             | Command::CancelCall(_)
+            | Command::TerminateSession(_)
             | Command::PrintSchema
             | Command::Export { .. }
             | Command::Backup { .. }
@@ -291,6 +309,7 @@ pub(super) fn outside_transaction(c: &Command) -> Result<(), Error> {
         | Command::Verify(_)
         | Command::Reindex { .. }
         | Command::CancelCall(_)
+        | Command::TerminateSession(_)
         | Command::PrintSchema
         | Command::Export { .. }
         | Command::Backup { .. }
@@ -446,9 +465,12 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<DynRows, write::Error> {
         let schema = p.schema();
         let Val::Int(id) = self.value_of(tx, p, key, local, bounds)? else {
-            return Err(write::Broken::CallKeyNotInt.into());
+            return Err(write::Broken::KeyNotInt {
+                relation: "sys::calls",
+            }
+            .into());
         };
-        let calls = self.calls.lock(&self.rt);
+        let calls = self.activity.calls();
         let session = calls.session(id);
         if let Some(issuer) = &p.issuer
             && !issuer.holds.as_ref().is_some_and(|h| h.cancel)
@@ -458,17 +480,12 @@ impl<R: Runtime> Engine<R> {
             let detail = format!("role `{}` lacks `cancel` for this call", issuer.role);
             return Err(write::Error::Denied(detail));
         }
-        calls.stop(id);
+        calls.cancel(id);
         drop(calls);
-        let ty = Ty::Record(Fields::new([(
-            "call".into(),
-            Ty::Key {
-                rel: RelRef::Declared(engine_relation(schema, engine_rel::CALLS)),
-                ctors: KeyCtors::All,
-            },
-        )]));
-        let stopped = session.map(|_| Val::record(vec![Val::Int(id)]));
-        Ok(rows(schema, ty, stopped.into_iter().collect()))
+        Ok(stopped_calls(
+            schema,
+            session.map(|_| id).into_iter().collect(),
+        ))
     }
 
     /// Write the rows of `source` to `path` by its extension.
@@ -757,6 +774,9 @@ impl<R: Runtime> Engine<R> {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
             self.background.configure(&settings);
+            self.db.keep_conflicts(settings.conflict_log());
+            let (every, keep) = settings.sampling();
+            self.activity.waits().configure(every, keep);
             settings.window
         };
         held.set_retention(window)?;
@@ -915,6 +935,16 @@ impl<R: Runtime> Entered<'_, R> {
                 self.set_setting(tx, p, (*setting, *value), local, bounds, &held)
             }
             Command::CancelCall(key) => self.cancel_call(tx, p, *key, local, bounds),
+            Command::TerminateSession(key) => {
+                let Val::Int(id) = self.value_of(tx, p, *key, local, bounds)? else {
+                    return Err(write::Broken::KeyNotInt {
+                        relation: "sys::sessions",
+                    }
+                    .into());
+                };
+                let stopped = self.activity.terminate(id)?;
+                Ok(stopped_calls(schema, stopped))
+            }
             Command::Export {
                 source,
                 path,

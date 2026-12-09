@@ -49,7 +49,13 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
         state: Lock::new(State::default()),
     });
     let work = (admitted(e, p), Work::Text);
-    let mut call = Call::new(&db.engine, shared, work, None, TaskOptions::default());
+    let mut call = Call::new(
+        &db.engine,
+        shared,
+        work,
+        (None, None),
+        TaskOptions::default(),
+    );
     assert_eq!(
         Step::Wait,
         call.run(Waker::noop()),
@@ -120,7 +126,7 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             &db.engine,
             shared.clone(),
             work,
-            None,
+            (None, None),
             TaskOptions::default(),
         );
         let mut call = Box::new(call);

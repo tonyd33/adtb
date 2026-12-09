@@ -17,8 +17,10 @@ use super::{Database, EngineRow, Error};
 pub(crate) type QueryKey = (Option<i64>, [u8; 8], Option<i64>);
 
 /// What the calls of one key did.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct QueryTally {
+    query: Option<i64>,
+    fingerprint: [u8; 8],
     calls: AtomicU64,
     rows: AtomicU64,
     micros: AtomicU64,
@@ -27,6 +29,23 @@ pub(crate) struct QueryTally {
 }
 
 impl QueryTally {
+    fn new(query: Option<i64>, fingerprint: [u8; 8]) -> QueryTally {
+        QueryTally {
+            query,
+            fingerprint,
+            calls: AtomicU64::new(0),
+            rows: AtomicU64::new(0),
+            micros: AtomicU64::new(0),
+            serialization_failures: AtomicU64::new(0),
+            retries: AtomicU64::new(0),
+        }
+    }
+
+    /// Returns the row of `catalog::registered` and the fingerprint the calls it counts have.
+    pub(crate) fn key(&self) -> (Option<i64>, [u8; 8]) {
+        (self.query, self.fingerprint)
+    }
+
     /// Count `n` rows the call returned.
     pub(crate) fn returned(&self, n: usize) {
         self.rows.fetch_add(n as u64, Ordering::Relaxed);
@@ -76,7 +95,7 @@ impl<R: Runtime> Database<R> {
         let mut tallies = q.tallies.lock(&self.rt);
         let tally = tallies
             .entry((query, fingerprint, plan))
-            .or_default()
+            .or_insert_with(|| Arc::new(QueryTally::new(query, fingerprint)))
             .clone();
         tally.calls.fetch_add(1, Ordering::Relaxed);
         tally

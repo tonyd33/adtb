@@ -1,0 +1,62 @@
+# Each interval of the WaitSampling setting samples what a held call waits for into
+# sys::wait_samples, which keeps a sample for the setting's keep, and sys::wait_totals sums the
+# samples per reason, query and fingerprint and over every call, each crediting the time since the
+# one before. A call that ended is sampled no more.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+command
+  set setting WaitSampling = { every: 1s, keep: 1h }
+----
+WaitSampling { id: settings.key(205), every: 1s, keep: 1h }
+
+submit t call shop 1
+
+supply t 1
+
+observe t batch
+
+advance 3s
+
+query
+  count(1 for w in sys::wait_samples)
+----
+3
+
+query
+  from w in sys::wait_samples select { call: w.call, session: w.session, query: w.query, on: w.on }
+----
+{ call: calls.key(1), on: Internal { what: "capacity for its next batch" }, query: None, session: sessions.key(3) }
+
+query
+  from w in sys::wait_totals where w.fingerprint == None select { reason: w.reason, query: w.query, count: w.count, within_the_advance: w.time >= 3s and w.time < 4s }
+----
+{ count: 3, query: None, reason: Internal { what: "capacity for its next batch" }, within_the_advance: true }
+
+query
+  count(1 for w in sys::wait_totals where w.fingerprint != None)
+----
+1
+
+cancel t drop
+
+command
+  set setting WaitSampling = { every: 1s, keep: 2s }
+----
+WaitSampling { id: settings.key(205), every: 1s, keep: 2s }
+
+advance 3s
+
+query
+  count(1 for w in sys::wait_samples)
+----
+0
+
+query
+  from w in sys::wait_totals where w.fingerprint == None select w.count
+----
+3

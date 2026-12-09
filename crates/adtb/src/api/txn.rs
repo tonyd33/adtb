@@ -165,6 +165,7 @@ impl<R: Runtime> Database<R> {
         } else {
             e.begin(id)?
         };
+        e.db.tag(&tx, id.0, e.process.id(), true);
         Ok(AdHocTransaction {
             engine: &self.engine,
             id,

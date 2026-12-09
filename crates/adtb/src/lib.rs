@@ -29,10 +29,11 @@ pub use adtb_sys::runtime;
 
 pub use api::{
     AdHocTransaction, Appender, ArrowSchema, ArrowStream, CallOptions, Called, CancelToken,
-    Capability, Committed, ConflictOn, CreateOptions, Database, Determinism, Durability, DynRows,
-    Error, FatalReason, Fault, Field, HostFns, InTxn, Limit, Load, LoadOptions, LoadReport, Log,
-    OpenError, OpenOptions, Position, RecordBatch, Registered, Registration, RejectReason,
-    RetryReason, RoleAuthority, RoleSession, TxnCallOptions, TxnId, TxnOptions,
+    Capability, Committed, ConflictOn, CreateOptions, CtorMetrics, Database, Determinism,
+    Durability, DynRows, Error, FatalReason, Fault, Field, HostFns, InTxn, Limit, Load,
+    LoadOptions, LoadReport, Log, Metrics, MetricsCallback, OpenError, OpenOptions, Position,
+    RecordBatch, Registered, Registration, RejectReason, RetryReason, RoleAuthority, RoleSession,
+    TxnCallOptions, TxnId, TxnOptions,
 };
 pub use api::{
     ArchiveTarget, Proof, RestorePoint, Restored, proof_in, prove_in, restore_in, restore_report_in,

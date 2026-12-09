@@ -1,11 +1,13 @@
 //! Run the write path: change sets, constraint checks, schema changes and reindexing.
 
+mod activity;
 mod admit;
 mod apply;
 mod broken;
 mod change;
 mod check;
 mod class;
+mod conflicts;
 mod engine_row;
 mod error;
 mod eval;
@@ -13,6 +15,7 @@ mod explain;
 mod finish;
 mod fresh;
 mod grant;
+mod holders;
 mod input;
 mod insert;
 mod items;
@@ -80,13 +83,15 @@ use crate::vacuum;
 
 pub(crate) use adtb_lang::schema::Stage;
 
+pub(crate) use activity::Activity;
 pub(crate) use broken::{Broken, TermKind, detail};
 #[cfg(any(test, feature = "testing"))]
 pub use check::idle_deltas_checked;
 pub(crate) use class::Met;
-pub(crate) use engine_row::EngineRow;
+pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::either;
+use holders::Tag;
 pub(crate) use input::Local;
 pub(crate) use items::Items;
 pub(crate) use past::position;
@@ -94,6 +99,7 @@ pub(crate) use quarantine::{By, Mapped, Mapping, named};
 pub(crate) use query_stats::QueryTally;
 pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
 pub(crate) use rot::Rot;
+pub use stats::{CtorMetrics, Metrics};
 pub(crate) use stream::{Produced, Production};
 pub(crate) use vacuums::Due;
 pub(crate) use verify::{Found, VerifyScope};
@@ -216,6 +222,8 @@ pub(crate) struct Txn {
     taken: Taken,
     /// What its statements that succeeded wrote into the file.
     written: RefCell<quarantine::Touched>,
+    /// How `sys::conflicts` names it, once its caller names it.
+    tag: Cell<Option<Tag>>,
     held: Held,
 }
 
@@ -561,6 +569,8 @@ pub(crate) struct Database<R: Runtime> {
     volatile: Lock<BTreeMap<RelId, BTreeSet<Val>>>,
     /// The log archive `sys::archive` shows, once the engine gives it.
     archive: OnceLock<Arc<storage::Archiver<R>>>,
+    activity: OnceLock<Arc<dyn Activity>>,
+    conflicts: conflicts::Conflicts,
     stats: stats::Stats,
 }
 
@@ -687,6 +697,8 @@ impl<R: Runtime> Database<R> {
             hosts: Arc::default(),
             volatile: Lock::default(),
             archive: OnceLock::new(),
+            activity: OnceLock::new(),
+            conflicts: conflicts::Conflicts::default(),
             stats: stats::Stats::default(),
             rt,
         })
@@ -969,7 +981,7 @@ impl<R: Runtime> Database<R> {
                 Ok(()) => {}
                 Err(Halt::Failed(error)) => {
                     local.restore_temps(before);
-                    let error = self.conflicted(error);
+                    let error = self.conflicted(tx.named(), error);
                     let f = self.taken_back(tx, &ran, Failed::new(item, error));
                     return Err(Stopped::Failed(f));
                 }
@@ -1041,7 +1053,7 @@ impl<R: Runtime> Database<R> {
                 Ok(o) => out.push(o),
                 Err(error) => {
                     local.restore_temps(before);
-                    let error = self.conflicted(error);
+                    let error = self.conflicted(tx.named(), error);
                     return Err(self.taken_back(tx, &ran, Failed::new(item, error)));
                 }
             }

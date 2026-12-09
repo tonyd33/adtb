@@ -1,0 +1,40 @@
+# A role session's call shows in sys::calls, and its session, 3, as busy in sys::sessions, while
+# the call is held; both go once the call ends. The engine's session, 1, and the program's, 2,
+# stay; a query in process runs in a transaction of the program's session.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop 1
+
+supply t 1
+
+observe t batch
+
+query
+  from s in sys::sessions where s.id != sys::sessions.key(2) select { id: s.id, principal: s.principal, bundle: s.bundle, state: s.state }
+----
+{ bundle: None, id: sessions.key(1), principal: "owner", state: Idle }
+{ bundle: None, id: sessions.key(3), principal: "owner", state: Busy }
+
+query
+  from c in sys::calls select { id: c.id, session: c.session, query: c.query, state: c.state, priority: c.priority, deadline: c.deadline }
+----
+{ deadline: None, id: calls.key(1), priority: Regular, query: None, session: sessions.key(3), state: Waiting { on: Internal { what: "capacity for its next batch" } } }
+
+cancel t drop
+
+advance 1s
+
+query
+  from s in sys::sessions select s.id
+----
+sessions.key(1)
+sessions.key(2)
+
+query
+  from c in sys::calls select c.id
+----

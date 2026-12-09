@@ -218,6 +218,8 @@ pub(super) type RelHeaps = BTreeMap<RelId, Vec<(HeapId, u32)>>;
 pub(super) struct Dead {
     /// The versions made dead in each heap and not yet freed by a vacuum.
     heaps: BTreeMap<HeapId, u64>,
+    /// An id above that of each transaction that made a version dead in each heap.
+    below: BTreeMap<HeapId, Xid>,
     /// The pages of each relation's heaps after its last finished vacuum. A relation absent has
     /// not been vacuumed since open and is due.
     pages: BTreeMap<RelId, u64>,
@@ -233,17 +235,29 @@ pub(super) struct Dead {
 
 impl Dead {
     /// Count the versions `changed` made dead: those it deleted on a commit, those it inserted
-    /// on an abort, and those taken back either way.
-    pub(super) fn add(&mut self, changed: &Changed, committed: bool) {
+    /// on an abort, and those taken back either way. `next` is above the id of the transaction
+    /// that made them dead.
+    pub(super) fn add(&mut self, changed: &Changed, committed: bool, next: Xid) {
         for (heap, c) in changed {
             let dead = if committed { c.deleted } else { c.inserted };
             *self.heaps.entry(*heap).or_default() += dead + c.undone;
+            if dead + c.undone > 0 {
+                self.below.insert(*heap, next);
+            }
         }
     }
 
     /// Returns the versions made dead in heap `h` and not yet freed by a vacuum since the open.
     pub(super) fn of(&self, h: HeapId) -> u64 {
         self.heaps.get(&h).copied().unwrap_or(0)
+    }
+
+    /// Returns an id above that of each transaction that made a version not yet freed dead in
+    /// heap `h`, `None` when it holds none.
+    pub(super) fn made_below(&self, h: HeapId) -> Option<Xid> {
+        (self.of(h) > 0)
+            .then(|| self.below.get(&h).copied())
+            .flatten()
     }
 
     /// Mark the worker woken if it is idle. Returns the worker to unpark.

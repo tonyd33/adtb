@@ -1,0 +1,43 @@
+# terminate session fails each call of a role session with Terminated, returns the calls it
+# stopped and ends the session. The engine's session and the program's in process, 1 and 2, end
+# only with the database.
+use tasks
+
+run
+  insert items from (
+    from a in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], b in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], c in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], d in [0, 1, 2]
+    select { n: d * 1000 + c * 100 + b * 10 + a })
+
+submit t call shop 1
+
+supply t 1
+
+observe t batch
+
+command
+  terminate session sys::sessions.key(3)
+----
+{ call: calls.key(1) }
+
+observe t error Terminated
+----
+
+query
+  from s in sys::sessions select s.id
+----
+sessions.key(1)
+sessions.key(2)
+
+query
+  from c in sys::calls select c.id
+----
+
+command
+  terminate session sys::sessions.key(3)
+----
+
+adhoc error Invalid { detail: "session 1 is that of the engine's own work, which ends with the database" }
+  terminate session sys::sessions.key(1)
+
+adhoc error Invalid { detail: "session 2 is that of the program's calls in process, which ends with the database" }
+  terminate session sys::sessions.key(2)

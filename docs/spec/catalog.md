@@ -1497,7 +1497,7 @@ Every serialization failure is logged in a bounded relation:
 
 ```adt
 type Conflict = { aborted: TxnId, at: Instant, aborted_query: Option Key catalog::registered,
-                  other: TxnId, other_query: Option Key catalog::registered,
+                  other: Option TxnId, other_query: Option Key catalog::registered,
                   relation: Key catalog::relations, ctor: Key catalog::constructors,
                   keys: Text, detail: Text }
 relation conflicts : Conflict volatile key (aborted, at)
@@ -1507,6 +1507,8 @@ relation conflicts : Conflict volatile key (aborted, at)
 conflicting dependency, `keys` its key range in the textual syntax
 (a range may be wider than the keys the transactions read or wrote),
 and `detail` the dependency structure in implementation-defined text.
+`other` is `None` when the other transaction was read-only or is no
+longer tracked.
 The log holds at most the `ConflictLog` setting's `rows`; older rows
 are dropped first. Serialization failures are also counted per query
 (`sys::query_stats`) and per constructor relation (`sys::ctor_stats`).

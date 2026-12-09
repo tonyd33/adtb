@@ -24,6 +24,7 @@ mod host;
 mod instances;
 mod load;
 mod maintenance;
+mod metrics;
 mod migrate;
 #[cfg(test)]
 mod open_tests;
@@ -41,6 +42,7 @@ mod stop;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 mod text;
+mod ticker;
 mod txn;
 pub mod typed;
 mod value;
@@ -55,7 +57,6 @@ use failed_open::{failed_create, finish_create, open_damage};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use std::task::Waker;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -79,6 +80,7 @@ use crate::write::{self, Setup};
 
 use entered::Entered;
 
+pub use crate::write::{CtorMetrics, Metrics};
 pub use arrow::{ArrowSchema, ArrowStream, Field, RecordBatch};
 pub use backup::{
     ArchiveTarget, Proof, RestorePoint, Restored, proof_in, prove_in, restore_in, restore_report_in,
@@ -90,6 +92,7 @@ pub use error::{
 };
 pub use host::{Determinism, HostFns};
 pub use load::{Appender, Load, LoadOptions, LoadReport};
+pub use metrics::MetricsCallback;
 pub use registered::{Called, InTxn, Registered, Registration};
 pub use server::{
     Binding, CallDescriptor, CallKind, Capability, Completion, Format, Layout, Observation, Pins,
@@ -172,6 +175,7 @@ pub struct OpenOptions {
     pub registrations: Vec<Registration>,
     /// The bodies of the schema's host functions, bound before migrations run.
     pub host_fns: HostFns,
+    pub on_metrics: Option<MetricsCallback>,
     #[cfg(any(test, feature = "testing"))]
     pub testing: crate::testing::Knobs,
 }
@@ -382,10 +386,12 @@ struct Engine<R: Runtime> {
     /// successful registrations, as the latest commit holds them.
     deployed: bundle::StoredLock,
     deployment: catalog::Deployment,
-    /// The number the next role session takes.
-    sessions: AtomicU64,
-    /// The calls of role sessions, by the key of their row of `sys::calls`.
-    calls: Lock<server::Running<R>>,
+    /// The role sessions and their calls.
+    activity: Arc<server::Activity<R>>,
+    /// The session of the program's own calls, ended at shut.
+    process: Arc<server::Live>,
+    /// The thread sampling the waits of role sessions' calls, started by the first.
+    sampler: std::sync::OnceLock<Arc<ticker::Ticker<R>>>,
     /// The file settings, as the latest commit holds them.
     settings: Lock<Settings>,
     role_mentions: BTreeSet<String>,
@@ -395,6 +401,8 @@ struct Engine<R: Runtime> {
     verifier: Arc<verify::Verifier<R>>,
     /// The engine's background worker.
     background: Arc<maintenance::Background<R>>,
+    /// The thread calling the program's metrics callback, when open gave one.
+    reporter: Option<Arc<ticker::Ticker<R>>>,
     archiver: Option<Arc<storage::Archiver<R>>>,
     /// Whether the engine is open. A call holds it shared while it runs; close holds it
     /// exclusively.
@@ -492,6 +500,7 @@ impl<R: Runtime> Engine<R> {
         });
         self.db.stop_rebuilds();
         self.background.stop();
+        self.stop_reporter();
         if let Some(a) = &self.archiver {
             a.stop();
         }
@@ -522,6 +531,7 @@ impl<R: Runtime> Engine<R> {
     fn halt(&self) {
         self.db.stop_rebuilds();
         self.background.stop();
+        self.stop_reporter();
         if let Some(a) = &self.archiver {
             a.stop();
         }
@@ -991,6 +1001,18 @@ impl<R: Runtime> Engine<R> {
         } = opened;
         let role_mentions = server::mentioned(catalog.source());
         let db = Arc::new(db);
+        let started = micros(pager.wall());
+        let activity = Arc::new(server::Activity::new(
+            rt.clone(),
+            started,
+            pager.steps().clone(),
+        ));
+        db.watch_activity(activity.clone());
+        let process = activity.issue_process(started);
+        let (every, keep) = parts.settings.sampling();
+        activity.waits().configure(every, keep);
+
+        db.keep_conflicts(parts.settings.conflict_log());
         let catalog = Arc::new(catalog);
         let verifier = Arc::new(verify::Verifier {
             rt: rt.clone(),
@@ -1011,6 +1033,14 @@ impl<R: Runtime> Engine<R> {
         if let Some(a) = &archiver {
             db.set_archive(a.clone());
         }
+        let reporter = options.on_metrics.clone().map(|cb| {
+            metrics::report(
+                rt.clone(),
+                db.clone(),
+                parts.compiled.shared_schema().clone(),
+                cb,
+            )
+        });
         let hash = entered::call_hashes(
             catalog.version_hash(),
             db.clone(),
@@ -1027,8 +1057,9 @@ impl<R: Runtime> Engine<R> {
             registered: Lock::new(parts.registered.into_iter().map(Arc::new).collect()),
             deployed: bundle::StoredLock::new(parts.deployed),
             deployment: catalog.deployment(),
-            sessions: AtomicU64::new(1),
-            calls: Lock::new(server::Running::default()),
+            activity,
+            process,
+            sampler: std::sync::OnceLock::new(),
             settings: Lock::new(parts.settings),
             role_mentions,
             pager,
@@ -1036,6 +1067,7 @@ impl<R: Runtime> Engine<R> {
             catalog,
             verifier,
             background,
+            reporter,
             archiver,
             open: RwLock::new(true),
             closing: Lock::new(()),
@@ -1240,6 +1272,22 @@ impl<R: Runtime> Engine<R> {
                 }))
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Start the thread sampling the waits of role sessions' calls, unless it runs.
+    fn sample_waits(&self) {
+        let start = || server::sample(self.rt.clone(), self.activity.clone());
+        self.sampler.get_or_init(start);
+    }
+
+    fn stop_reporter(&self) {
+        self.activity.end(self.process.id());
+        if let Some(s) = self.sampler.get() {
+            s.stop();
+        }
+        if let Some(r) = &self.reporter {
+            r.stop();
         }
     }
 

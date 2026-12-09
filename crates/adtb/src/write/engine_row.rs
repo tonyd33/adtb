@@ -76,3 +76,26 @@ impl<const N: usize> EngineRow<N> {
         Val::ctor(self.ctor, placed.into_iter().map(|(_, v)| v).collect())
     }
 }
+
+/// Returns the value of engine constructor `ctor` holding `fields`, in its declared order.
+///
+/// Fail with `Broken` when `schema` declares no constructor `ctor`, or it declares another number
+/// of fields.
+pub(crate) fn engine_value(
+    schema: &Schema,
+    ctor: CatCtorId,
+    fields: Vec<Val>,
+) -> Result<Val, Error> {
+    let broken = |detail: String| Error::from(Broken::EngineCtor { ctor, detail });
+    let c = (schema.ids().ctor_of(ctor)).ok_or_else(|| broken("is not declared".into()))?;
+    let declared = (schema.ids().type_field_ids(c.def()))
+        .filter(|(f, _)| f.ctor().is_none_or(|own| own == c.index()))
+        .count();
+    if declared != fields.len() {
+        return Err(broken(format!(
+            "declares {declared} fields, given {}",
+            fields.len()
+        )));
+    }
+    Ok(Val::ctor(c.index(), fields))
+}

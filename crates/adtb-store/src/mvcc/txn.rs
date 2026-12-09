@@ -16,7 +16,7 @@ use crate::storage::{Damage, Lsn, PageError, Pager, Pid, Position};
 
 use super::past::{Commit, Marker, Past};
 use super::{
-    CommitLog, Error, Holds, Scope, Serializer, Snapshot, SnapshotId, Standing, Status,
+    CommitLog, Error, Holds, Label, Scope, Serializer, Snapshot, SnapshotId, Standing, Status,
     StatusError, Waits, Writers, Xid,
 };
 
@@ -291,6 +291,11 @@ impl<R: Runtime> Transactions<R> {
     }
 
     /// Returns the id the next transaction gets.
+    /// Returns an id above that of every transaction begun so far, read without a lock.
+    pub fn begun_below(&self) -> Xid {
+        Xid(self.begun_below.load(Ordering::Acquire))
+    }
+
     pub fn next(&self) -> Xid {
         self.state.lock(&self.rt).next
     }
@@ -627,12 +632,22 @@ impl<R: Runtime> Transactions<R> {
     /// Errors:
     /// - The database is quarantined.
     pub fn take(&self, scope: Scope) -> Result<Hold, Error> {
+        self.take_labelled(scope, Arc::default())
+    }
+
+    /// Take a snapshot as [`Transactions::take`] does, its holder named by `label`.
+    ///
+    /// Errors:
+    /// - The database is quarantined.
+    pub fn take_labelled(&self, scope: Scope, label: Arc<Label>) -> Result<Hold, Error> {
         self.admit()?;
         let mut st = self.state.lock(&self.rt);
         let in_progress: Vec<Xid> = st.running.iter().copied().collect();
         let xmin = in_progress.first().copied().unwrap_or(st.next);
         let snapshot = Snapshot::new(xmin, st.next, in_progress);
-        let id = st.holds.hold(xmin, scope.clone());
+        let id = st
+            .holds
+            .hold(xmin, scope.clone(), self.pager.wall(), label.clone());
         let taken = Taken {
             upto: st.last_commit,
             time: st.last_time,
@@ -641,6 +656,7 @@ impl<R: Runtime> Transactions<R> {
         let txns: Weak<dyn Release> = Arc::<Shared<R>>::downgrade(&self.0);
         Ok(Hold(Arc::new(Holding {
             id,
+            label,
             scope,
             snapshot,
             taken,
@@ -729,6 +745,17 @@ impl<R: Runtime> Transactions<R> {
     #[cfg(test)]
     pub fn with_holds<T>(&self, f: impl FnOnce(&mut Holds) -> T) -> T {
         f(&mut self.state.lock(&self.rt).holds)
+    }
+
+    /// Returns the xmin of the snapshot holding back `heap` that was taken first, the wall
+    /// instant it was taken and its holder's label.
+    pub fn first_hold(&self, heap: u32) -> Option<(Xid, SystemTime, Arc<Label>)> {
+        self.state.lock(&self.rt).holds.first(heap)
+    }
+
+    /// Returns the label of each snapshot held.
+    pub fn held_labels(&self) -> Vec<Arc<Label>> {
+        self.state.lock(&self.rt).holds.labels()
     }
 
     /// Returns the watermark of `heap`: the oldest snapshot xmin any snapshot or replica holding
@@ -1109,6 +1136,7 @@ pub struct Hold(Arc<Holding>);
 
 struct Holding {
     id: SnapshotId,
+    label: Arc<Label>,
     scope: Scope,
     snapshot: Snapshot,
     taken: Taken,
@@ -1120,6 +1148,10 @@ impl Hold {
     /// Returns the latest commit the held snapshot reads.
     pub fn taken(&self) -> Taken {
         self.0.taken
+    }
+
+    pub fn label(&self) -> &Arc<Label> {
+        &self.0.label
     }
 
     pub fn snapshot(&self) -> &Snapshot {

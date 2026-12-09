@@ -1,0 +1,34 @@
+# Reading sys::sessions, sys::horizons, sys::wait_totals or sys::conflicts needs monitor; the keys of a conflict also
+# need a read of every row.
+seed 628
+use adhoc
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from s in sys::sessions select s.id
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from c in sys::conflicts select c.aborted
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from h in sys::horizons select h.txn
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from w in sys::wait_totals select w.count
+
+grant
+  grant monitor to bare
+
+as bare run
+  from s in sys::sessions select s.id
+
+as bare run
+  from h in sys::horizons select h.txn
+
+as bare run
+  from w in sys::wait_totals select w.count
+
+as bare run
+  from c in sys::conflicts select { aborted: c.aborted, detail: c.detail }
+
+as bare error Denied { detail: "role `bare` may not run this text" }
+  from c in sys::conflicts select c.keys

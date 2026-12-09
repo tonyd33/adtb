@@ -1,0 +1,42 @@
+# A write skew's serialization failure is logged in sys::conflicts, naming the aborted transaction,
+# the other side and the constructor relation of the conflicting dependency.
+migrate
+  module app
+  add module app
+  add type Item = { id: Key items, value: I64 }
+  add relation items : Item key id generate sequence
+
+run
+  insert items { value: 100 }
+  insert items { value: 200 }
+
+begin a id A
+
+begin b id B
+
+in a query
+  from i in items select i.value
+----
+100
+200
+
+in b query
+  from i in items select i.value
+----
+100
+200
+
+in a run
+  update i in items where i.id == items.key(1) set { i with value: 1 }
+
+in b run
+  update i in items where i.id == items.key(2) set { i with value: 2 }
+
+commit a
+
+commit b retry Serialization { txn: $B, on: "app::items.Item" }
+
+query
+  from c in sys::conflicts select { aborted: c.aborted, aborted_query: c.aborted_query, other: c.other, other_query: c.other_query, relation: c.relation, ctor: c.ctor }
+----
+{ aborted: $B, aborted_query: None, ctor: constructors.key(1025), other: Some { value: $A }, other_query: None, relation: relations.key(1026) }

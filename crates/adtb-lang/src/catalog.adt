@@ -321,7 +321,7 @@ type Horizon = { relation: Key catalog::relations, ctor: Key catalog::constructo
 relation horizons : Horizon volatile key (relation, ctor)
 
 type Conflict = { aborted: TxnId, at: Instant, aborted_query: Option Key catalog::registered,
-                  other: TxnId, other_query: Option Key catalog::registered,
+                  other: Option TxnId, other_query: Option Key catalog::registered,
                   relation: Key catalog::relations, ctor: Key catalog::constructors,
                   keys: Text, detail: Text }
 relation conflicts : Conflict volatile key (aborted, at)

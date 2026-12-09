@@ -84,8 +84,11 @@ const COMMANDS: &[Row] = &[
     Row {
         spec: "`terminate session s`",
         capability: "`cancel`",
-        forms: &[],
-        unsupported: &["terminate session sys::sessions.key(1)"],
+        forms: &[(
+            "terminate session sys::sessions.key(987654)",
+            &[Capability::Cancel],
+        )],
+        unsupported: &[],
     },
     Row {
         spec: "`vacuum r`",

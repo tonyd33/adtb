@@ -86,12 +86,11 @@ specification describes:
 - Reading the past across a migration that rebuilt the relation read:
   the engine refuses it with `HistoryUnavailable`.
 - The rest of the in-process API: feeds, notices, encryption and key
-  sources, the metrics callback, `finalize_upgrade`, log shipping and
-  embedded replicas.
+  sources, `finalize_upgrade`, log shipping and embedded replicas.
 - File settings the engine does not read yet: `set setting` of
   `StreamIdleLimit`, `RequestWindow`, `SafePointDelay`, `ReplicaWait`,
-  `FeedRetention`, `StatsWindow`, `StatsRetention`, `WaitSampling`,
-  `ConflictLog`, `BlockingNoticePeriod` or `ReplicaVacuumWait` is
+  `FeedRetention`, `StatsWindow`, `StatsRetention`,
+  `BlockingNoticePeriod` or `ReplicaVacuumWait` is
   refused with "setting S does not take effect in this engine yet".
 - Operations: `compact`, `export` to anything but CSV, dump, restoring a
   dump and incremental backups, which the engine refuses today with

@@ -717,6 +717,9 @@ pub mod engine_rel {
             QUERY_STATS "query_stats",
             SESSIONS "sessions",
             CALLS "calls",
+            WAIT_SAMPLES "wait_samples",
+            WAIT_TOTALS "wait_totals",
+            HORIZONS "horizons",
             CONFLICTS "conflicts",
             JOBS "jobs",
             PROCESS_OPTIONS "process_options",
@@ -753,7 +756,58 @@ pub mod engine_field {
             FIELD_VALUES_VALUE "value" 271,
             FIELD_VALUES_FREQUENCY "frequency" 272,
         }
-        "sys" "Conflict" { CONFLICTS_KEYS "keys" 345 }
+        "sys" "Session" {
+            SESSION_ID "id" 301,
+            SESSION_PRINCIPAL "principal" 302,
+            SESSION_BUNDLE "bundle" 303,
+            SESSION_STARTED "started" 304,
+            SESSION_STATE "state" 305,
+        }
+        "sys" "Call" {
+            CALL_ID "id" 312,
+            CALL_SESSION "session" 313,
+            CALL_QUERY "query" 314,
+            CALL_FINGERPRINT "fingerprint" 315,
+            CALL_STARTED "started" 316,
+            CALL_STATE "state" 317,
+            CALL_PRIORITY "priority" 318,
+            CALL_GRANT "grant" 319,
+            CALL_DEADLINE "deadline" 320,
+        }
+        "sys" "WaitSample" {
+            WAIT_SAMPLE_AT "at" 321,
+            WAIT_SAMPLE_CALL "call" 322,
+            WAIT_SAMPLE_SESSION "session" 323,
+            WAIT_SAMPLE_QUERY "query" 324,
+            WAIT_SAMPLE_FINGERPRINT "fingerprint" 325,
+            WAIT_SAMPLE_ON "on" 326,
+        }
+        "sys" "WaitTotal" {
+            WAIT_TOTAL_REASON "reason" 327,
+            WAIT_TOTAL_QUERY "query" 328,
+            WAIT_TOTAL_FINGERPRINT "fingerprint" 329,
+            WAIT_TOTAL_COUNT "count" 330,
+            WAIT_TOTAL_TIME "time" 331,
+        }
+        "sys" "Horizon" {
+            HORIZON_RELATION "relation" 332,
+            HORIZON_CTOR "ctor" 333,
+            HORIZON_TXN "txn" 334,
+            HORIZON_SESSION "session" 335,
+            HORIZON_QUERY "query" 336,
+            HORIZON_SINCE "since" 337,
+        }
+        "sys" "Conflict" {
+            CONFLICTS_ABORTED "aborted" 338,
+            CONFLICTS_AT "at" 339,
+            CONFLICTS_ABORTED_QUERY "aborted_query" 340,
+            CONFLICTS_OTHER "other" 341,
+            CONFLICTS_OTHER_QUERY "other_query" 342,
+            CONFLICTS_RELATION "relation" 343,
+            CONFLICTS_CTOR "ctor" 344,
+            CONFLICTS_KEYS "keys" 345,
+            CONFLICTS_DETAIL "detail" 346,
+        }
         "sys" "Finding" { VERIFY_FINDINGS_WITNESS "witness" 386 }
         "sys" "CommitTime" { COMMIT_TIME_POSITION "position" 417, COMMIT_TIME_AT "at" 418 }
         "sys" "SafeSnapshotMark" { SAFE_SNAPSHOT_POSITION "position" 419 }
@@ -874,6 +928,24 @@ pub mod engine_ctor {
         "sys" "FieldStats" { FIELD_STATS "FieldStats" }
         "sys" "FieldValue" { FIELD_VALUE "FieldValue" }
         "sys" "QueryStats" { QUERY_STATS "QueryStats" }
+        "sys" "Session" { SESSION "Session" }
+        "sys" "SessionState" {
+            SESSION_IDLE "Idle",
+            SESSION_BUSY "Busy",
+            SESSION_IN_TRANSACTION "InTransaction",
+        }
+        "sys" "Call" { CALL "Call" }
+        "sys" "CallState" { CALL_QUEUED "Queued", CALL_RUNNING "Running", CALL_WAITING "Waiting" }
+        "sys" "WaitReason" {
+            WAIT_INTERNAL "Internal",
+            WAIT_SAFE_SNAPSHOT "SafeSnapshot",
+            WAIT_INSERTER "Inserter",
+            WAIT_ADMISSION "Admission",
+        }
+        "sys" "WaitSample" { WAIT_SAMPLE "WaitSample" }
+        "sys" "WaitTotal" { WAIT_TOTAL "WaitTotal" }
+        "sys" "Horizon" { HORIZON "Horizon" }
+        "sys" "Conflict" { CONFLICT "Conflict" }
         "catalog" "Plan" { PLAN "Plan" }
         "catalog" "PlanState" { PLAN_CURRENT "Current", PLAN_SUPERSEDED "Superseded" }
         "sys" "CommitTime" { COMMIT_TIME "CommitTime" }

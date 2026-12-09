@@ -967,7 +967,11 @@ impl Database {
     pub fn metrics(&self) -> Metrics;
 }
 
-pub struct MetricsCallback { pub interval: Duration, pub f: Box<dyn Fn(&Metrics) + Send + Sync> }
+pub struct MetricsCallback { /* private */ }
+
+impl MetricsCallback {
+    pub fn new(interval: Duration, f: impl Fn(&Metrics) + Send + Sync + 'static) -> Self;
+}
 ```
 
 Rulings: ops/expose/callback

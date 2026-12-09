@@ -161,7 +161,7 @@ impl<R: Runtime> RoleSession<R> {
         });
         let call = RoleCall {
             role: self.name.clone(),
-            session: self.serial,
+            session: self.live.clone(),
             origin,
             args,
             readmission,
@@ -230,7 +230,7 @@ impl<R: Runtime> RoleBinding<R> {
         };
         let call = RoleCall {
             role: session.name.clone(),
-            session: session.serial,
+            session: session.live.clone(),
             origin,
             args: hash,
             readmission: Some(Readmission::Registered {
@@ -377,7 +377,7 @@ impl<R: Runtime> RoleAuthority<R> {
         Ok(Some(Issuer {
             role: session.name.clone(),
             text: *text,
-            session: session.serial,
+            session: session.live.id(),
             holds: None,
         }))
     }

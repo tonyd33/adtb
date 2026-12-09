@@ -1,3 +1,7 @@
+mod activity;
+mod waits;
+pub(super) use activity::{Activity, Live};
+pub(super) use waits::sample;
 mod adhoc;
 mod binding;
 mod call;
@@ -20,7 +24,6 @@ mod task;
 use crate::api::entered::Enters;
 use adtb_sys::gated::GatedWeak;
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 
 use super::text::Prepared;
 use adtb_lang::ast::{AdhocItem, OperatorKind, Revoke};
@@ -47,7 +50,6 @@ pub(super) use adhoc::{Holds, holds_monitor, monitored};
 pub use binding::{Binding, CallDescriptor, CallKind, Pins, RoleBinding};
 pub use result::{Completion, Format, Layout, ResultBatch};
 pub use session::RoleSession;
-pub(super) use task::Running;
 pub use task::{Observation, Task, TaskOptions};
 
 #[derive(Clone, Debug)]
@@ -74,7 +76,7 @@ impl<R: Runtime> RoleAuthority<R> {
             let t = Tables::new(e.schema(), id, None);
             let role = t.role(e, tx, &name)?;
             Ok(RoleSession {
-                serial: e.sessions.fetch_add(1, Ordering::Relaxed),
+                live: e.activity.issue(&role.name, e.clock()),
                 engine: self.engine.clone(),
                 id: role.id,
                 name: role.name,
@@ -346,6 +348,7 @@ impl<R: Runtime> RoleAuthority<R> {
         if !self.engine.ptr_eq(&session.engine) {
             return Err(denied("the role session belongs to another database"));
         }
+        session.live.open()?;
         if t.role(e, tx, &session.name)?.id != session.id {
             return Err(denied(
                 "the role session no longer names its authenticated role",

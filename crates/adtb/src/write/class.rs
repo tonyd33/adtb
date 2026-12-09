@@ -143,7 +143,7 @@ impl Broken {
             | Broken::NoSettingOutcome
             | Broken::NoPointOutcome
             | Broken::NoTrialOutcome
-            | Broken::CallKeyNotInt
+            | Broken::KeyNotInt { .. }
             | Broken::ExportNotSetTyped
             | Broken::ExportNotSet
             | Broken::SettingNotRecord

@@ -36,7 +36,7 @@ pub use txn::{Begun, Committed, Hold, PastError, Pinned, Taken, Transactions};
 pub use vacuuming::{Busy, Holder, Vacuuming};
 pub use wait::{Gate, Gated, Waits, Watch};
 use watermark::SnapshotId;
-pub use watermark::{Holds, Scope};
+pub use watermark::{Holds, Label, Scope};
 pub use writers::Writers;
 
 /// A transaction id. Ids are assigned in increasing order and never reused.

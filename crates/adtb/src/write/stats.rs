@@ -10,9 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f, held_id};
+use adtb_lang::schema::Schema;
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::{Lock, RwLock};
 
@@ -151,6 +152,91 @@ const FIELD_VALUES: [adtb_lang::ids::CatFieldId; 5] = [
     f::FIELD_VALUES_FREQUENCY,
 ];
 
+/// The counters of `sys::ctor_stats` of every constructor relation, at one instant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Metrics {
+    at: SystemTime,
+    ctors: Vec<CtorMetrics>,
+}
+
+impl Metrics {
+    /// Returns the instant the counters were read.
+    pub fn at(&self) -> SystemTime {
+        self.at
+    }
+
+    /// Returns the counters of each constructor relation.
+    pub fn ctors(&self) -> &[CtorMetrics] {
+        &self.ctors
+    }
+}
+
+/// The counters of one constructor relation, its row of `sys::ctor_stats`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CtorMetrics {
+    relation: String,
+    ctor: String,
+    live_rows: u64,
+    dead_versions: u64,
+    serialization_failures: u64,
+    quarantined: bool,
+    last_vacuum: Option<SystemTime>,
+}
+
+impl CtorMetrics {
+    /// Returns the relation's qualified name, `module::name`.
+    pub fn relation(&self) -> &str {
+        &self.relation
+    }
+
+    /// Returns the constructor's name.
+    pub fn ctor(&self) -> &str {
+        &self.ctor
+    }
+
+    pub fn live_rows(&self) -> u64 {
+        self.live_rows
+    }
+
+    pub fn dead_versions(&self) -> u64 {
+        self.dead_versions
+    }
+
+    pub fn serialization_failures(&self) -> u64 {
+        self.serialization_failures
+    }
+
+    pub fn quarantined(&self) -> bool {
+        self.quarantined
+    }
+
+    pub fn last_vacuum(&self) -> Option<SystemTime> {
+        self.last_vacuum
+    }
+}
+
+/// A constructor relation's heap id, an id above that of each transaction that made a version
+/// dead in it that no vacuum has freed, and the keys of its relation and constructor in the
+/// catalog.
+pub(super) type Dead = (u32, Option<crate::mvcc::Xid>, (Val, Val));
+
+/// What `sys::ctor_stats` counts of one constructor relation.
+#[derive(Clone, Debug)]
+struct CtorCounts {
+    relation: RelId,
+    /// The constructor's place in the relation's sum.
+    ctor: u32,
+    live_rows: u64,
+    dead_versions: u64,
+    /// The wall instant of its last vacuum, in microseconds.
+    last_vacuum: Option<i64>,
+    serialization_failures: u64,
+    quarantined: bool,
+    /// The pages its last gather found, `None` before one.
+    pages: Option<usize>,
+    heap: HeapId,
+}
+
 /// One constructor relation: its relation, its constructor's position and its heap.
 #[derive(Clone, Copy)]
 struct Of {
@@ -161,16 +247,26 @@ struct Of {
 
 impl<R: Runtime> Database<R> {
     /// Returns `e`, counting a serialization failure against the constructor relation whose heap
-    /// it names.
-    pub(super) fn conflicted(&self, e: Error) -> Error {
+    /// it names, and logging it in `sys::conflicts` for the transaction `tag` names.
+    pub(super) fn conflicted(&self, named: super::holders::Named, e: Error) -> Error {
         if let Error::Exec(exec::Error::Serialization(c)) = &e
             && let On::Heap(id) = c.on()
             && let Some(h) = (self.bindings.heaps().iter())
                 .find(|(_, b)| b.heap.id().0 == id)
                 .map(|(h, _)| *h)
         {
-            let mut heaps = self.stats.heaps.lock(&self.rt);
-            heaps.entry(h).or_default().serialization_failures += 1;
+            self.stats
+                .heaps
+                .lock(&self.rt)
+                .entry(h)
+                .or_default()
+                .serialization_failures += 1;
+            let of = (self.constructor_relations().into_iter()).find(|o| o.heap == h);
+            if let (Some(tag), Some(of)) = (self.tag_of(named), of)
+                && let Ok(keys) = self.keys(of)
+            {
+                self.log_conflict(tag, c, keys);
+            }
         }
         e
     }
@@ -267,29 +363,76 @@ impl<R: Runtime> Database<R> {
         out
     }
 
+    /// Returns what `sys::ctor_stats` counts of each constructor relation.
+    fn ctor_counts(&self) -> Vec<CtorCounts> {
+        (self.constructor_relations().into_iter())
+            .map(|of| {
+                let dead = self.session.dead.lock(&self.rt).of(of.heap);
+                let last_vacuum = self.stats.vacuumed.lock(&self.rt).get(&of.rel).copied();
+                let held = self.stats.heaps.lock(&self.rt);
+                let kept = held.get(&of.heap);
+                CtorCounts {
+                    relation: of.rel,
+                    ctor: of.ctor,
+                    live_rows: kept.map_or(0, Kept::live),
+                    dead_versions: dead,
+                    last_vacuum,
+                    serialization_failures: kept.map_or(0, |k| k.serialization_failures),
+                    quarantined: self.quarantined_heap(of.heap),
+                    pages: (kept.and_then(|k| k.gathered.as_ref())).map(|g| g.pages),
+                    heap: of.heap,
+                }
+            })
+            .collect()
+    }
+
+    /// Returns the counters of `sys::ctor_stats` of every constructor relation, its relations
+    /// named by `schema`.
+    pub(crate) fn metrics(&self, schema: &Schema) -> Metrics {
+        let ctors = (self.ctor_counts().into_iter())
+            .map(|c| {
+                let rel = schema.relation(c.relation);
+                let ctor = (schema.ty(rel.elem_def).ctors().get(c.ctor as usize))
+                    .map_or_else(String::new, |d| d.name.clone());
+                CtorMetrics {
+                    relation: format!("{}::{}", schema.module(rel.module).name, rel.name),
+                    ctor,
+                    live_rows: c.live_rows,
+                    dead_versions: c.dead_versions,
+                    serialization_failures: c.serialization_failures,
+                    quarantined: c.quarantined,
+                    last_vacuum: c.last_vacuum.map(super::past::wall),
+                }
+            })
+            .collect();
+        Metrics {
+            at: self.pager.wall(),
+            ctors,
+        }
+    }
+
     /// Returns the rows of `sys::ctor_stats`.
     pub(super) fn ctor_stats(&self) -> Result<BTreeSet<Val>, Error> {
         let layout = EngineRow::new(&self.schema, k::CTOR_STATS, CTOR_STATS)?;
         let mut out = BTreeSet::new();
-        for of in self.constructor_relations() {
-            let (rel, ctor) = self.keys(of)?;
-            let dead = self.session.dead.lock(&self.rt).of(of.heap);
-            let vacuumed = self.stats.vacuumed.lock(&self.rt).get(&of.rel).copied();
-            let held = self.stats.heaps.lock(&self.rt);
-            let kept = held.get(&of.heap);
-            let live = kept.map_or(0, Kept::live);
-            let failures = kept.map_or(0, |k| k.serialization_failures);
-            let storage = (kept.and_then(|k| k.gathered.as_ref()))
-                .map_or_else(|| "not gathered".into(), |g| format!("{} pages", g.pages));
+        for c in self.ctor_counts() {
+            let (rel, ctor) = self.keys(Of {
+                rel: c.relation,
+                ctor: c.ctor,
+                heap: c.heap,
+            })?;
+            let storage = c
+                .pages
+                .map_or_else(|| "not gathered".into(), |p| format!("{p} pages"));
             out.insert(layout.row([
                 rel,
                 ctor,
-                Val::Int(saturated(live)),
-                Val::Int(saturated(dead)),
+                Val::Int(saturated(c.live_rows)),
+                Val::Int(saturated(c.dead_versions)),
                 Val::text(&storage),
-                vacuumed.map_or_else(Val::none, |at| Val::some(Val::Instant(at))),
-                Val::Int(saturated(failures)),
-                Val::bool(self.quarantined_heap(of.heap)),
+                (c.last_vacuum).map_or_else(Val::none, |at| Val::some(Val::Instant(at))),
+                Val::Int(saturated(c.serialization_failures)),
+                Val::bool(c.quarantined),
             ]));
         }
         Ok(out)
@@ -354,6 +497,19 @@ impl<R: Runtime> Database<R> {
             }
         }
         Ok(out)
+    }
+
+    /// Returns each constructor relation's heap id and an id above that of each transaction
+    /// that made a version dead in it that no vacuum has freed, `None` when it holds none, with
+    /// the keys of its relation and constructor in the catalog.
+    pub(super) fn dead_by_ctor(&self) -> Result<Vec<Dead>, Error> {
+        let heaps = self.bindings.heaps();
+        (self.constructor_relations().into_iter())
+            .map(|of| {
+                let below = self.session.dead.lock(&self.rt).made_below(of.heap);
+                Ok((heaps[&of.heap].heap.id().0, below, self.keys(of)?))
+            })
+            .collect()
     }
 
     /// Returns the keys of `of`'s relation and constructor in the catalog.

@@ -1,3 +1,4 @@
+mod activity;
 mod api;
 mod api_real_file;
 mod bundles;
@@ -6,6 +7,7 @@ mod embedding;
 mod entry_paths;
 mod files;
 mod host_fns;
+mod metrics;
 mod name_oracle;
 mod principal;
 mod registered;
