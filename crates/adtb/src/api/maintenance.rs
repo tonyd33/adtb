@@ -20,7 +20,7 @@ use crate::exec::{self, F64, saturated};
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
 use crate::storage::{Pid, RetainedLog};
 use crate::verify::Mended;
-use crate::write::{self, Due, Found};
+use crate::write::{self, Due, Found, Target};
 
 use super::Engine;
 use super::settings::Settings;
@@ -58,6 +58,9 @@ struct Control {
     owed: bool,
     /// Whether the worker runs the mend pass owed.
     mends: bool,
+    /// The ids assigned past the commit log's truncation bound past which every heap not
+    /// vacuumed past the aborted id holding it is due; `None` for one status page of ids.
+    lag: Option<u64>,
     /// What the mend pass of this process did, once it has run.
     mended: Option<Mended>,
 }
@@ -147,6 +150,7 @@ impl<R: Runtime> Background<R> {
                 vacuums: true,
                 owed: false,
                 mends: false,
+                lag: None,
                 mended: None,
             }),
         }))
@@ -162,9 +166,14 @@ impl<R: Runtime> Background<R> {
         self
     }
 
-    /// Returns the workers, starting the vacuum worker only if `on`.
-    pub(super) fn vacuuming(self: Arc<Self>, on: bool) -> Arc<Self> {
-        self.control.lock(&self.rt).vacuums = on;
+    /// Returns the workers, starting the vacuum worker only if `on`, which makes heaps due a
+    /// vacuum for the truncation of the commit log once more than `lag` ids are assigned past its
+    /// bound, or one status page of ids with `None`.
+    pub(super) fn vacuuming(self: Arc<Self>, (on, lag): (bool, Option<u64>)) -> Arc<Self> {
+        let mut c = self.control.lock(&self.rt);
+        c.vacuums = on;
+        c.lag = lag;
+        drop(c);
         self
     }
 
@@ -269,13 +278,17 @@ impl<R: Runtime> Background<R> {
         }
     }
 
-    /// Vacuum each relation as it falls due, within the budget. A relation whose vacuum fails
-    /// is not vacuumed again by this process.
+    /// Vacuum each relation and the catalog's rows heap as it falls due, within the budget,
+    /// truncating the commit log as far as the vacuums let it before each look, a failed
+    /// truncation tried again at the next. A target whose vacuum fails is not vacuumed again by
+    /// this process.
     fn vacuums(&self) {
         let db = &self.verifier.db;
         let mut io = self.rt.io();
         let mut skipped = BTreeSet::new();
         let mut last = None;
+        let lag = self.control.lock(&self.rt).lag;
+        let lag = lag.unwrap_or_else(|| db.txns().commit_log().ids_per_page());
         loop {
             let (stop, budget, window) = {
                 let c = self.control.lock(&self.rt);
@@ -284,10 +297,11 @@ impl<R: Runtime> Background<R> {
             if stop {
                 return;
             }
+            db.truncate_log(lag).ok();
             let until = match db.due_vacuum(window, &skipped, last) {
-                Due::Now(rel) if budget > 0.0 => match self.vacuum(rel) {
+                Due::Now(target) if budget > 0.0 => match self.vacuum(target) {
                     Ok(Some(_)) => {
-                        last = Some(rel);
+                        last = Some(target);
                         continue;
                     }
                     Ok(None) => self.rt.now() + VACUUM_YIELD,
@@ -296,7 +310,7 @@ impl<R: Runtime> Background<R> {
                         continue;
                     }
                     Err(_) => {
-                        skipped.insert(rel);
+                        skipped.insert(target);
                         continue;
                     }
                 },
@@ -307,12 +321,12 @@ impl<R: Runtime> Background<R> {
         }
     }
 
-    /// Vacuum `rel` in the background, a pass of its own, and replan the stored plans of the
+    /// Vacuum `target` in the background, a pass of its own, and replan the stored plans of the
     /// engine when the vacuum gathered statistics or an earlier replan failed. A failed replan
     /// leaves the vacuum's outcome as it was and is owed to the next vacuum.
-    fn vacuum(&self, rel: RelId) -> Result<Option<write::Vacuumed>, write::Error> {
+    fn vacuum(&self, target: Target) -> Result<Option<write::Vacuumed>, write::Error> {
         let _pass = self.verifier.db.mapping();
-        let done = self.verifier.db.vacuum_background(rel)?;
+        let done = self.verifier.db.vacuum_background(target)?;
         let engine = self.engine.lock(&self.rt).upgrade();
         let gathered = done.as_ref().is_some_and(write::Vacuumed::gathered);
         if (gathered || self.replan_owed.load(Ordering::Acquire))

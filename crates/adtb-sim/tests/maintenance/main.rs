@@ -1,10 +1,12 @@
 mod background_vacuum;
+mod bounded_growth;
 mod catalog_root;
 mod maintenance_faults;
 mod reindex;
 mod reindex_interleavings;
 mod reindex_review;
 mod scrub;
+mod truncation_search;
 mod vacuum_budget;
 mod vacuum_exclusion;
 mod vacuum_progress;

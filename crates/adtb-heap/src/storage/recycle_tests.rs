@@ -174,9 +174,10 @@ fn envelope() -> Envelope {
 fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
     let (mut sim, pages) = created(8);
     session(&mut sim, |pager, _| fill(pager, &pages, 3 * SEGMENT));
-    let (during, backup, after) = session(&mut sim, |pager, _| {
+    let (during, backup, after) = session(&mut sim, |pager, rt| {
         storage::recycle_at_open(pager, None);
         let mut during = Vec::new();
+        let mut held = Vec::new();
         let mut visit = |pid: Pid, _: &mut [u8]| {
             let at = match pid {
                 Pid(0) => "first page",
@@ -190,6 +191,7 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
                     pager.checkpoint();
                     during.push((at, pager.recycle_log()));
                 }
+                held = segments(&rt.files());
             }
             true
         };
@@ -202,7 +204,10 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
         let backup = pager
             .backup(run, &adtb_store::testing::held_by_nothing)
             .map(|m| (m.start, m.end));
-        (during, backup, pager.recycle_log())
+        pager.recycle_log();
+        let left = segments(&rt.files());
+        let after = held.iter().filter(|s| !left.contains(s)).count();
+        (during, backup, after)
     });
     let removed =
         |at: &str| -> Vec<usize> { during.iter().filter(|r| r.0 == at).map(|r| r.1).collect() };

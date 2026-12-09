@@ -422,6 +422,44 @@ remaining version names an aborted xid below the bound. The bound is
 recorded in the commit log's root page, in the same change that drops
 the prefix; the commit log pages that held only ids below it are freed.
 
+`Transactions::truncate_swept(pager, swept)` is the one call that
+truncates. It truncates below the bound the call before set aside, once
+no snapshot held and no marker pinned at that call is held,
+and then sets aside the next bound, unless one waits: the least of the
+oldest running id, the oldest unresolved id, and the greater of `swept`
+and the first id at or past the current bound whose status is not
+committed. It returns the bound and that first id when it lies below
+the oldest running and unresolved ids: an aborted id holding the bound.
+
+Precondition: no version of any heap names an aborted or unresolved id
+below `swept`, as inserter or as deleter.
+
+The write path's background vacuum calls it before each look for a
+vacuum due, and tries again at the next look when it fails, with
+`swept` the least, over every heap the catalog records (each
+constructor heap of each relation, and the catalog's rows heap), of the
+`clean_below` of its last finished vacuum since open (§10.1), or the
+first id for a heap not vacuumed since open, and the first id when the
+catalog could not be read. A history heap holds only versions whose
+inserter and deleter both committed (§10.3) and does not count. While
+an aborted id holds the bound and more ids than one status page holds
+are assigned past it, every heap whose last vacuum did not pass that id
+is due a vacuum.
+
+What holds the bound:
+
+- a running transaction, and an unresolved one until the next open;
+- an aborted id, until every heap has been vacuumed past it;
+- a snapshot held or a marker pinned by a read of the past when the
+  bound was set aside, until it is released, so no reader judges, after
+  the truncation, a version it read before vacuum removed it.
+
+A backup, an archive and a physical replica read the commit log as
+pages and log, where the truncation is a logged change of the root and
+directory pages after the commit and abort records of every id below
+the bound; none of them holds the bound. No replica serves reads yet;
+one that does must hold the bound as a local snapshot does.
+
 Rulings: mvcc/xid-clog, mvcc/xid-width/xid64, mvcc/status/clog-lookup
 
 ### 4.5 Transactions of the write path

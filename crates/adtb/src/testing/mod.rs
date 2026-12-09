@@ -67,6 +67,8 @@ pub mod create {
 pub struct Knobs {
     no_background_vacuum: bool,
     segment_size: Option<u64>,
+    checkpoint_every: Option<u64>,
+    sweep_lag: Option<u64>,
     limits: Option<Limits>,
     morsel_rows: Option<usize>,
     range_pages: Option<usize>,
@@ -91,6 +93,24 @@ impl Knobs {
     pub fn with_segment_size(self, bytes: u64) -> Knobs {
         Knobs {
             segment_size: Some(bytes),
+            ..self
+        }
+    }
+
+    /// Returns these knobs taking a checkpoint once `bytes` of log are forced past the last one.
+    pub fn with_checkpoint_every(self, bytes: u64) -> Knobs {
+        Knobs {
+            checkpoint_every: Some(bytes),
+            ..self
+        }
+    }
+
+    /// Returns these knobs making each heap not vacuumed past the aborted id that holds the
+    /// commit log's truncation bound due a background vacuum once more than `ids` ids are
+    /// assigned past the bound.
+    pub fn with_sweep_lag(self, ids: u64) -> Knobs {
+        Knobs {
+            sweep_lag: Some(ids),
             ..self
         }
     }
@@ -154,12 +174,16 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn background_vacuum(&self) -> bool {
-        !self.no_background_vacuum
+    pub(crate) fn background_vacuum(&self) -> (bool, Option<u64>) {
+        (!self.no_background_vacuum, self.sweep_lag)
     }
 
-    pub(crate) fn segment_size(&self) -> Option<u64> {
-        self.segment_size
+    pub(crate) fn storage(&self, defaults: crate::storage::Options) -> crate::storage::Options {
+        crate::storage::Options {
+            segment_size: self.segment_size.unwrap_or(defaults.segment_size),
+            checkpoint_every: self.checkpoint_every.unwrap_or(defaults.checkpoint_every),
+            ..defaults
+        }
     }
 
     /// Returns the thresholds at which the serializer's read locks promote.
@@ -254,6 +278,12 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.txn_probe().next_xid()
     }
 
+    /// Returns how many times a bound set aside for the commit log's truncation was found still
+    /// held back by a snapshot or a pin from before it.
+    pub fn truncation_deferrals(self) -> u64 {
+        self.db.tested_db().txns().truncation_deferrals()
+    }
+
     /// Returns the damage that quarantined the database through its commit log, if any.
     pub fn commit_log_damage(self) -> Option<PageError> {
         self.txn_probe().commit_log_damage()
@@ -274,6 +304,12 @@ impl<'a, R: Runtime> Testing<'a, R> {
     /// bytes they spilled.
     pub fn charged_peak(self) -> (usize, usize) {
         self.db.tested_db().charged()
+    }
+
+    /// Returns the vacuums of the catalog's rows heap finished since open, and the slots they
+    /// freed.
+    pub fn rows_vacuumed(self) -> (u64, u64) {
+        self.db.tested_db().rows_vacuumed()
     }
 
     /// Returns how many pauses calls have made at a rebuild's gate or for the vacuum lock.

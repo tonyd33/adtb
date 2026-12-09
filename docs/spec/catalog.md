@@ -2387,7 +2387,10 @@ Background vacuum runs per relation variable when its dead versions
 justify it, by an implementation-defined measure. A dead version a
 snapshot on a replica can still see is not removed
 ([replication.md](replication.md#12-reads-on-a-replica)). An operator may start
-one at once with `vacuum r`. All vacuum work, background or started,
+one at once with `vacuum r`, which vacuums the relation variable `r`
+alone. The engine's own storage of the catalog, which also holds the rows
+of volatile relations, is vacuumed in the background only, by the same
+measure. All vacuum work, background or started,
 runs within the `VacuumBudget` setting, which bounds vacuum and the
 background scrub together. Progress is in `sys::vacuums`
 (§6.5).

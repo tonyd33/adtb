@@ -82,6 +82,19 @@ impl Holds {
             .map(|(xmin, _, at, label)| (*xmin, *at, label.clone()))
     }
 
+    /// Returns the number of snapshots held so far, released or not.
+    pub(super) fn issued(&self) -> u64 {
+        self.issued
+    }
+
+    /// Returns whether a snapshot is held that was among the first `issued` held.
+    pub(super) fn holds_any_of(&self, issued: u64) -> bool {
+        self.snapshots
+            .keys()
+            .next()
+            .is_some_and(|id| id.0 <= issued)
+    }
+
     /// Returns the label of each snapshot held.
     pub fn labels(&self) -> Vec<Arc<Label>> {
         (self.snapshots.values())

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
@@ -59,7 +60,11 @@ pub(crate) struct Structures {
     root: Pid,
     counters: Option<Pid>,
     rows: Option<Arc<Heap>>,
+    /// The versions written to the rows heap since open, counted by every handle on it.
+    rows_written: Option<Arc<AtomicU64>>,
     sums: Vec<Listed>,
+    /// The sums of `sums` that hold current versions, the first of them; history follows.
+    current: usize,
     trees: Vec<(Holder, BTree, &'static str)>,
 }
 
@@ -92,13 +97,16 @@ impl Catalog {
             root: self.root,
             counters: self.sequences(),
             rows: None,
+            rows_written: None,
             sums: Vec::new(),
+            current: 0,
             trees: Vec::new(),
         };
         if self.is_unread() {
             return out;
         }
         out.rows = Some(self.roots.verified());
+        out.rows_written = Some(self.roots.written());
         let schema = &self.schema();
         for (r, _) in schema.ids().relation_ids() {
             let mut listed = Listed::default();
@@ -114,6 +122,7 @@ impl Catalog {
             }
             out.sums.push(listed);
         }
+        out.current = out.sums.len();
         let (past, record) = self.kept.structures(schema);
         out.sums.extend(past);
         out.trees
@@ -135,6 +144,14 @@ impl Structures {
             (rows, read.commit_log)
         });
         Unopened { root, named }
+    }
+
+    /// Returns the id of the catalog's rows heap and of each constructor heap of each relation
+    /// the catalog records. History heaps are left out: they hold only versions whose inserter and
+    /// deleter both committed.
+    pub(crate) fn current_heaps(&self) -> impl Iterator<Item = u32> {
+        let heaps = self.sums[..self.current].iter().flat_map(|s| &s.heaps);
+        (self.rows.iter().map(|h| h.id().0)).chain(heaps.map(|(_, _, h, _)| h.id().0))
     }
 
     /// Returns the heap or index each relation's heap and index holders name, current or
@@ -215,8 +232,13 @@ impl Structures {
         }
     }
 
+    /// Returns the versions inserted or deleted in the rows heap since open, a write that failed
+    /// included; 0 for a catalog that could not be read.
+    pub(crate) fn rows_written(&self) -> u64 {
+        (self.rows_written.as_ref()).map_or(0, |n| n.load(Ordering::Relaxed))
+    }
+
     /// Returns the heap of the catalog's rows, which also holds the kept rows.
-    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn rows(&self) -> Option<Arc<Heap>> {
         self.rows.clone()
     }

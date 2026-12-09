@@ -1139,7 +1139,7 @@ fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
         }
         clog.reserve(&pager, Xid(2 * per), Xid(per)).unwrap();
         let old = clog.status_pages()[&0];
-        clog.truncate(&pager, Xid(per)).unwrap();
+        clog.truncate_tested(&pager, Xid(per)).unwrap();
         first = Some((clog.root(), old, per));
         pager.close();
     });

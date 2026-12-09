@@ -1,6 +1,7 @@
 //! The roots heap: rows written and read only as [`RootsRow`].
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::heap::{self, Heap, LargeStore, Version};
 use crate::key::{Tid, Value};
@@ -13,19 +14,16 @@ use super::admit::{RootsAdmitted, admit_roots};
 use super::roots::{self, RootsRow};
 use super::{Abandoning, Error, LARGE, Migrating, ROOTS, delete_rows};
 
-/// The roots heap of a catalog.
+/// The roots heap of a catalog, with the versions written to it since open, which every clone
+/// counts together.
 #[derive(Clone)]
-pub(super) struct Roots(Arc<Heap>);
+pub(super) struct Roots(Arc<Heap>, Arc<AtomicU64>);
 
 impl Roots {
     /// Create an empty roots heap in `pager`, its large-value store of heap id `LARGE`.
     pub(super) fn create<R: Runtime>(pager: &Pager<R>) -> Result<Roots, Error> {
-        Ok(Roots(Arc::new(Heap::create(
-            pager,
-            ROOTS,
-            LARGE,
-            roots::row_type(),
-        )?)))
+        let heap = Heap::create(pager, ROOTS, LARGE, roots::row_type())?;
+        Ok(Roots(Arc::new(heap), Arc::default()))
     }
 
     /// Returns the roots heap of id `id` rooted at `at`.
@@ -34,13 +32,8 @@ impl Roots {
         (id, at): (u32, Pid),
         large: LargeStore,
     ) -> Result<Roots, Error> {
-        Ok(Roots(Arc::new(Heap::open(
-            pager,
-            id,
-            at,
-            roots::row_type(),
-            large,
-        )?)))
+        let heap = Heap::open(pager, id, at, roots::row_type(), large)?;
+        Ok(Roots(Arc::new(heap), Arc::default()))
     }
 
     /// Returns the id and root page the catalog root names it by.
@@ -59,6 +52,16 @@ impl Roots {
 
     pub(super) fn id(&self) -> u32 {
         self.0.id().0
+    }
+
+    /// Returns the count of the versions inserted or deleted in the heap since open, a write
+    /// that failed included.
+    pub(super) fn written(&self) -> Arc<AtomicU64> {
+        self.1.clone()
+    }
+
+    fn count(&self, versions: usize) {
+        self.1.fetch_add(versions as u64, Ordering::Relaxed);
     }
 
     /// Returns the heap, for a verifier that reads its pages.
@@ -152,6 +155,7 @@ impl Roots {
         x: Xid,
         rows: &RootsAdmitted,
     ) -> Result<(), Error> {
+        self.count(rows.rows().len());
         for row in rows.rows() {
             let mut judge = txns.judge_now(pager, self.id());
             let put = self.0.insert_pruning(pager, x, row, &mut judge);
@@ -166,6 +170,7 @@ impl Roots {
         m: &Migrating<'_, R>,
         rows: &RootsAdmitted,
     ) -> Result<(), Error> {
+        self.count(rows.rows().len());
         m.insert_all(&self.0, rows.rows().iter().map(Ok), |_, _| Ok(()))
     }
 
@@ -175,6 +180,7 @@ impl Roots {
         m: &Migrating<'_, R>,
         rows: &[RootsRow],
     ) -> Result<(), Error> {
+        self.count(rows.len());
         let rows: Vec<Vec<Value>> = rows.iter().map(RootsRow::encode).collect();
         delete_rows(m, &self.0, &rows)
     }
@@ -186,6 +192,7 @@ impl Roots {
         v: &Version,
         x: Xid,
     ) -> Result<(), Error> {
+        self.count(1);
         self.0
             .delete(pager, heap::WriteTarget::checked(v.tid, v.header), x)
             .kept(&Abandoning(()))?

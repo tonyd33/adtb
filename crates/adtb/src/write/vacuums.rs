@@ -9,14 +9,14 @@ use adtb_lang::types::RelId;
 
 use adtb_sys::lock::Lock;
 
-use crate::exec::{F64, Val, saturated};
+use crate::exec::{self, F64, Val, saturated};
 use crate::key::CtorId;
-use crate::mvcc::Xid;
+use crate::mvcc::{Truncation, Xid};
 use crate::plan::HeapId;
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
-use crate::vacuum::{Pacer, Phase, Progress, Step};
+use crate::vacuum::{self, Pacer, Phase, Progress, Step};
 
-use super::{Database, EngineRow, Error, Stop, VacuumHold};
+use super::{Database, EngineRow, Error, Stop, VacuumHold, Vacuumed};
 
 /// The longest a vacuum sleeps before it looks again at what stops it.
 const NAP: Duration = Duration::from_millis(100);
@@ -228,6 +228,19 @@ pub(super) struct Dead {
     horizon: BTreeMap<RelId, Xid>,
     /// When the last finished vacuum of each relation that left versions in history began.
     kept: BTreeMap<RelId, Instant>,
+    /// The versions written to the catalog's rows heap when its last finished vacuum began, the
+    /// pages it left and the watermark it began under; `None` while it has not been vacuumed
+    /// since open.
+    rows: Option<(u64, u64, Xid)>,
+    /// The vacuums of the rows heap finished since open, and the slots they freed.
+    rows_freed: (u64, u64),
+    /// For each heap, by its watermark's id, an id below which no version of the heap names an
+    /// aborted transaction or one ended with its abort unrecorded: the bound of its last finished
+    /// vacuum.
+    swept: BTreeMap<u32, Xid>,
+    /// The aborted id the truncation of the commit log waits on while the ids assigned past its
+    /// bound pass their lag: each heap not swept past it is due.
+    sweeping: Option<Xid>,
     worker: Option<ThreadId>,
     /// Whether the worker found nothing due and sleeps.
     idle: bool,
@@ -267,9 +280,9 @@ impl Dead {
             .flatten()
     }
 
-    /// Returns whether `rel`, of `heaps`, is due a vacuum: never vacuumed since open, or with
-    /// dead versions past its pages and past `LEAST_DEAD` and `horizon` past the watermark its
-    /// last vacuum began under.
+    /// Returns whether `rel`, of `heaps`, is due a vacuum: never vacuumed since open, with a
+    /// heap the truncation of the commit log waits on, or with dead versions past its pages and
+    /// past `LEAST_DEAD` and `horizon` past the watermark its last vacuum began under.
     pub(super) fn due(
         &self,
         rel: RelId,
@@ -279,17 +292,57 @@ impl Dead {
         let Some(&pages) = self.pages.get(&rel) else {
             return true;
         };
+        if self.sweeps(heaps.iter().map(|(_, id)| *id)) {
+            return true;
+        }
         let count: u64 = (heaps.iter())
             .map(|(h, _)| self.heaps.get(h).copied().unwrap_or(0))
             .sum();
         count >= pages.max(LEAST_DEAD) && self.horizon.get(&rel) < Some(&horizon())
     }
+
+    /// Returns whether the catalog's rows heap, whose watermark's id is `id` and to which
+    /// `written` versions have been written since open, is due a vacuum: with the truncation of
+    /// the commit log waiting on it, or by the rule of [`Dead::due`] for dead versions, every
+    /// version written counting as dead. Not vacuumed since open, it counts from the open with no
+    /// pages.
+    fn rows_due(&self, id: u32, written: u64, horizon: impl FnOnce() -> Xid) -> bool {
+        let (at, pages, began) = self.rows.unwrap_or((0, 0, Xid::FIRST));
+        self.sweeps([id])
+            || (written.saturating_sub(at) >= pages.max(LEAST_DEAD) && began < horizon())
+    }
+
+    /// Returns whether the truncation of the commit log waits on a vacuum of one of `heaps`, by
+    /// their watermarks' ids.
+    fn sweeps(&self, heaps: impl IntoIterator<Item = u32>) -> bool {
+        self.sweeping.is_some_and(|aborted| {
+            (heaps.into_iter()).any(|h| self.swept.get(&h).is_none_or(|&s| s <= aborted))
+        })
+    }
+
+    /// Record that a vacuum of `heaps`, by their watermarks' ids, left no version naming an
+    /// aborted or unresolved id below `clean`.
+    fn swept(&mut self, heaps: impl IntoIterator<Item = u32>, clean: Xid) {
+        for h in heaps {
+            let at = self.swept.entry(h).or_insert(clean);
+            *at = (*at).max(clean);
+        }
+    }
 }
 
-/// A relation due a background vacuum, else when the next one is due by the clock.
+/// What a vacuum runs over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Target {
+    /// The constructor relations of one relation.
+    Rel(RelId),
+    /// The catalog's rows heap, which also holds the kept rows.
+    Rows,
+}
+
+/// What is due a background vacuum, else when the next is due by the clock.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Due {
-    Now(RelId),
+    Now(Target),
     At(Option<Instant>),
 }
 
@@ -319,32 +372,85 @@ impl<R: Runtime> Database<R> {
         self.session.dead.lock(&self.rt).worker = Some(worker);
     }
 
-    /// Returns the first relation outside `skipped` after `last`, in turn, due a background
-    /// vacuum at `now`: by its dead versions, or, under a retention window of `window`, by a
-    /// quarter of the window passing since its last vacuum that left history began. Marks the
-    /// worker idle when none is due.
+    /// Returns the first target outside `skipped` after `last`, in turn, due a background
+    /// vacuum at `now`: by its dead versions or the truncation of the commit log, or, for a
+    /// relation under a retention window of `window`, by a quarter of the window passing since
+    /// its last vacuum that left history began. Marks the worker idle when none is due.
     pub(crate) fn due_vacuum(
         &self,
         window: Duration,
-        skipped: &BTreeSet<RelId>,
-        last: Option<RelId>,
+        skipped: &BTreeSet<Target>,
+        last: Option<Target>,
     ) -> Due {
         let mut d = self.session.dead.lock(&self.rt);
         let now = self.rt.now();
         let mut next = None;
-        let (after, before): (Vec<_>, Vec<_>) = (self.rels.values())
-            .filter(|r| !skipped.contains(&r.id))
-            .partition(|r| last.is_some_and(|l| r.id > l));
-        for rel in after.into_iter().chain(before) {
-            let clock = d.kept.get(&rel.id).map(|&at| at + window / 4);
-            if self.session.dead_due(&d, rel.id) || clock.is_some_and(|at| at <= now) {
+        let rows = self.structures.rows().map(|_| Target::Rows);
+        let (after, before): (Vec<_>, Vec<_>) = (self.rels.keys().map(|&r| Target::Rel(r)))
+            .chain(rows)
+            .filter(|t| !skipped.contains(t))
+            .partition(|t| last.is_some_and(|l| *t > l));
+        for target in after.into_iter().chain(before) {
+            let (due, clock) = match target {
+                Target::Rel(rel) => (
+                    self.session.dead_due(&d, rel),
+                    d.kept.get(&rel).map(|&at| at + window / 4),
+                ),
+                Target::Rows => (self.rows_due(&d), None),
+            };
+            if due || clock.is_some_and(|at| at <= now) {
                 d.idle = false;
-                return Due::Now(rel.id);
+                return Due::Now(target);
             }
             next = [next, clock].into_iter().flatten().min();
         }
         d.idle = true;
         Due::At(next)
+    }
+
+    /// Record that a vacuum of `heaps`, by their watermarks' ids, left no version naming an
+    /// aborted or unresolved id below `clean`.
+    pub(super) fn swept(&self, heaps: impl IntoIterator<Item = u32>, clean: Xid) {
+        self.session.dead.lock(&self.rt).swept(heaps, clean);
+    }
+
+    /// Returns the vacuums of the catalog's rows heap finished since open, and the slots they
+    /// freed.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn rows_vacuumed(&self) -> (u64, u64) {
+        self.session.dead.lock(&self.rt).rows_freed
+    }
+
+    /// Returns whether the catalog's rows heap is due a vacuum by what `d` counts.
+    fn rows_due(&self, d: &Dead) -> bool {
+        let Some(rows) = self.structures.rows() else {
+            return false;
+        };
+        let id = rows.id().0;
+        d.rows_due(id, self.structures.rows_written(), || {
+            self.session.txns.watermark(id)
+        })
+    }
+
+    /// Truncate the commit log below what every heap's last finished vacuum swept, as
+    /// [`crate::mvcc::Transactions::truncate_swept`] does, and make each heap not vacuumed past
+    /// the aborted id that holds the bound due while more than `lag` ids are assigned past it.
+    /// Fail as [`Database::admit_database`] does, writing nothing.
+    pub(crate) fn truncate_log(&self, lag: u64) -> Result<Truncation, Error> {
+        self.admit_database()?;
+        let txns = &self.session.txns;
+        let heaps = self.structures.current_heaps();
+        let swept = {
+            let d = self.session.dead.lock(&self.rt);
+            heaps
+                .map(|h| d.swept.get(&h).copied().unwrap_or(Xid::FIRST))
+                .min()
+                .unwrap_or(Xid::FIRST)
+        };
+        let truncation = txns.truncate_swept(&self.pager, swept)?;
+        let lagging = txns.next().0.saturating_sub(truncation.bound().0) > lag;
+        self.session.dead.lock(&self.rt).sweeping = truncation.aborted().filter(|_| lagging);
+        Ok(truncation)
     }
 
     /// Record a vacuum of `rel` that began at `began` under watermark `horizon`, freed `freed`
@@ -379,6 +485,55 @@ impl<R: Runtime> Database<R> {
 }
 
 impl<'d, R: Runtime> VacuumHold<'d, R> {
+    /// Vacuum the catalog's rows heap under this lock, within the budget of
+    /// [`Database::pacer`], stopping as `stop` says.
+    ///
+    /// Panics:
+    /// - The database lists no rows heap; a catalog that could not be read names none to vacuum.
+    pub(super) fn vacuum_rows(&self, stop: &Stop) -> Result<Vacuumed, Error> {
+        let db = self.db();
+        db.admit_database()?;
+        let rows = (db.structures.rows())
+            .expect("only a catalog that lists its rows heap names it due a vacuum");
+        let id = rows.id().0;
+        let written = db.structures.rows_written();
+        let horizon = db.session.txns.watermark(id);
+        let sum = vacuum::Sum {
+            heaps: vec![(CtorId(0), &*rows)],
+            indexes: Vec::new(),
+        };
+        let mut began = db.rt.now();
+        let mut io = None;
+        let halted = std::cell::Cell::new(None);
+        let ran = vacuum::vacuum(
+            self.vacuuming(),
+            &sum,
+            db.grant,
+            &db.vacuums.progress,
+            &mut || {
+                let paced = db.pace(stop, &mut began, &mut io);
+                paced.map_err(|e| halted.set(Some(e))).is_ok()
+            },
+        );
+        db.pacer.charge(&db.rt, began);
+        let report = ran.map_err(|e| match e {
+            vacuum::Error::Stopped => halted.take().unwrap_or(Error::Exec(exec::Error::Cancelled)),
+            e => e.into(),
+        })?;
+        let pages = (report.scanned - report.removed) as u64;
+        let mut d = db.session.dead.lock(&db.rt);
+        d.rows = Some((written, pages, horizon));
+        d.rows_freed.0 += 1;
+        d.rows_freed.1 += report.freed as u64;
+        d.swept([id], report.clean_below);
+        drop(d);
+        Ok(Vacuumed {
+            ctors: Vec::new(),
+            report,
+            gathered: false,
+        })
+    }
+
     /// Show a vacuum of the constructor relations `ctors`, each its id with its heap, of the
     /// relation whose catalog key is `relation`, under this lock, until the guard returned drops.
     pub(super) fn show_vacuum(&self, relation: u64, ctors: &[(CtorId, u32)]) -> ShownVacuum<'d, R> {

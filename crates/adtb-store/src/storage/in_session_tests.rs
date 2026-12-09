@@ -255,6 +255,37 @@ fn an_archive_behind_keeps_every_segment_it_has_not_archived_within_a_session() 
     assert!(caught_up > archived && caught_up <= later, "{caught_up:#x}");
 }
 
+/// A pin that held the log through the checkpointer's cycles: once it drops, the checkpointer
+/// recycles what the pin held with no more log forced.
+#[test]
+fn a_recycle_a_pin_stopped_runs_once_the_pin_drops() {
+    let (mut sim, pages) = created(16, false);
+    let (pinned, held, end, after) = session(&mut sim, false, |pager, rt| {
+        storage::recycle_at_open(pager, None);
+        let (pin, at, _) = pager.pinned_checkpoint();
+        paced(pager, rt, &pages, 6 * EVERY);
+        let held = listed(rt, false)[0];
+        let end = Probe::of(pager).appended().0;
+        drop(pin);
+        settle(rt);
+        let after = (listed(rt, false)[0], Probe::of(pager).appended().0);
+        (at.0, held, end, after)
+    });
+    let (first, appended) = after;
+    assert!(
+        held <= pinned,
+        "the pin at {pinned:#x} held the log from {held:#x}"
+    );
+    assert!(
+        appended - end < EVERY,
+        "no threshold of log was forced after the pin dropped: {end:#x} to {appended:#x}"
+    );
+    assert!(
+        first > pinned,
+        "the log the pin held at {pinned:#x} is recycled once it drops: it starts at {first:#x}"
+    );
+}
+
 #[test]
 fn a_scrub_snapshot_taken_before_recycles_within_the_session_finds_nothing() {
     let (mut sim, pages) = created(16, false);

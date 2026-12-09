@@ -661,6 +661,39 @@ impl CommitLog {
         Ok(self.read_status(pager, n, |p| p.status(i))?)
     }
 
+    /// Returns the first id from the bound below `to`, or below the reservation when less, whose
+    /// status page does not say committed, else the lesser of `to` and the reservation.
+    ///
+    /// Fail with the damage of a status page that fails verification, as [`CommitLog::status`]
+    /// does.
+    pub(crate) fn committed_until<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        to: Xid,
+    ) -> Result<Xid, PageError> {
+        let to = to.min(self.root.reserved);
+        let mut x = self.root.bound.0;
+        while x < to.0 {
+            let (n, _) = locate(Xid(x), self.per_page);
+            let base = n * self.per_page;
+            let ids = x..to.0.min(base + self.per_page);
+            let end = ids.end;
+            let first = self.read_status(pager, n, |p| {
+                for y in ids.clone() {
+                    if p.status((y - base) as usize)? != Status::Committed {
+                        return Ok(Some(y));
+                    }
+                }
+                Ok(None)
+            })?;
+            if let Some(y) = first {
+                return Ok(Xid(y));
+            }
+            x = end;
+        }
+        Ok(to)
+    }
+
     /// Returns what `judge` decodes of status page `n`. Refuses, from then on, the directory
     /// page naming it when the page it names is no status page, else the page when it is out of
     /// shape as status page `n` or `judge` refuses it, under the exclusive latch too.
@@ -776,6 +809,17 @@ impl CommitLog {
         Ok((self.page(n), i))
     }
 
+    /// Truncate below `bound` as [`CommitLog::truncate`] does, in a commit log no transactions
+    /// hold.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn truncate_tested<R: Runtime>(
+        &mut self,
+        pager: &Pager<R>,
+        bound: Xid,
+    ) -> Result<(), PageError> {
+        self.truncate(pager, bound)
+    }
+
     /// Drop the status of every id below `bound`, which then counts as committed, and free the
     /// status and directory pages that held only such ids.
     ///
@@ -784,8 +828,11 @@ impl CommitLog {
     ///
     /// Panics:
     /// - `bound` is past the reservation.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn truncate<R: Runtime>(&mut self, pager: &Pager<R>, bound: Xid) -> Result<(), PageError> {
+    pub(super) fn truncate<R: Runtime>(
+        &mut self,
+        pager: &Pager<R>,
+        bound: Xid,
+    ) -> Result<(), PageError> {
         assert!(
             bound <= self.root.reserved,
             "truncation to {bound:?} passes the reservation"

@@ -165,7 +165,10 @@ impl<R: Runtime> Pager<R> {
         };
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
-            if !segments.may_recycle(self.log().needed().0.min(archived)) {
+            if !self
+                .log()
+                .recyclable(archived, |floor| segments.may_recycle(floor))
+            {
                 return None;
             }
             self.io(|d| segments.try_load(d)).ok()?
@@ -260,7 +263,11 @@ fn run<R: Runtime>(shared: &Weak<Shared<R>>) {
         if pager.checkpointer().lock(pager.rt()).stop || pager.stop().stopped().is_some() {
             return;
         }
-        if pager.log().checkpoint_due() {
+        let due = {
+            let mut log = pager.log();
+            log.take_owed_recycle() || log.checkpoint_due()
+        };
+        if due {
             pager.flush_pages(usize::MAX);
             if !pager.recycles_in_session() || pager.recycle().is_none() {
                 pager.checkpoint();

@@ -39,6 +39,9 @@ pub(crate) struct Log {
     session: Option<Lsn>,
     /// The LSNs readers of the log hold it from, each with its number of holders.
     pins: BTreeMap<Lsn, usize>,
+    /// Whether the last recycle removed nothing only because a pin held the log: the
+    /// checkpointer recycles again once no pin holds it.
+    owed: bool,
 }
 
 /// A batch taken from the appender, to be written and forced by the one flusher.
@@ -97,6 +100,7 @@ impl Log {
             due: false,
             session: Some(Lsn(0)),
             pins: BTreeMap::new(),
+            owed: false,
         }
     }
 
@@ -212,8 +216,36 @@ impl Log {
     /// Returns the least LSN still needed: by recovery, the durable checkpoint's redo LSN; by a
     /// reader, a pin; until [`Log::release_session`], the start of this open's log.
     pub(crate) fn needed(&self) -> Lsn {
-        let kept = self.session.map_or(self.redo, |s| s.min(self.redo));
+        let kept = self.unpinned();
         self.pins.keys().next().map_or(kept, |&p| p.min(kept))
+    }
+
+    /// Returns the least LSN still needed as [`Log::needed`] does, no pin counted.
+    fn unpinned(&self) -> Lsn {
+        self.session.map_or(self.redo, |s| s.min(self.redo))
+    }
+
+    /// Returns whether `may_recycle` lets a segment go below the least LSN still needed, or
+    /// `archived` when less. When only a pin stops it, owe a recycle, which the checkpointer runs
+    /// once no pin holds the log.
+    pub(crate) fn recyclable(&mut self, archived: u64, may_recycle: impl Fn(u64) -> bool) -> bool {
+        let may = may_recycle(self.needed().0.min(archived));
+        self.owed = !may && may_recycle(self.unpinned().0.min(archived));
+        may
+    }
+
+    /// Returns whether a recycle a pin stopped is owed, no pin holds the log any more and
+    /// checkpoints fall due.
+    pub(crate) fn recycle_owed(&self) -> bool {
+        self.owed && self.pins.is_empty() && self.every.is_some()
+    }
+
+    /// Returns whether a recycle is owed as [`Log::recycle_owed`] says, and forgets it: the
+    /// checkpointer runs the cycle owed now.
+    pub(crate) fn take_owed_recycle(&mut self) -> bool {
+        let owed = self.recycle_owed();
+        self.owed &= !owed;
+        owed
     }
 
     /// Stop holding the log from the start of this open, once every reader of it the open found
@@ -618,7 +650,14 @@ impl<'p, R: Runtime> LogPin<'p, R> {
 impl<R: Runtime> Drop for LogPin<'_, R> {
     fn drop(&mut self) {
         if let Some(pinned) = self.pinned.take() {
-            self.pager.log().unpin(pinned);
+            let owed = {
+                let mut log = self.pager.log();
+                log.unpin(pinned);
+                log.recycle_owed()
+            };
+            if owed {
+                self.pager.wake_checkpointer();
+            }
         }
     }
 }

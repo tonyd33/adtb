@@ -749,7 +749,40 @@ floor then comes from the checkpoint before it. Without a pin, an archive behind
 a refused page holding it, the log retained after a cycle starts at the
 segment holding the redo LSN of the checkpoint before the one the
 header names. The checkpointer never recycles while the database is
-quarantined whole.
+quarantined whole. A cycle whose recycle removes nothing only because a
+pin holds the log owes one: once no pin holds the log, the checkpointer
+runs a cycle again without waiting for the threshold.
+
+Under a steady write load, with no pin, archive, backup or refused page
+holding the log, three terms bound what the file and its log hold, each
+the same after any number of rounds of writes:
+
+- Log segments: at most the segments of two thresholds of log (the log
+  from the redo LSN of the checkpoint before the one the header names),
+  those of what was forced since the last cycle, and the segment being
+  written.
+- Pages of each heap and index: those its live versions fill, times one
+  plus the versions it may hold dead over its live ones. A relation is
+  due a vacuum once its dead versions reach the greater of its pages and
+  50, so it holds at most those dead versions and the ones written while
+  its due vacuum waits for its turn.
+- Ids past the commit log's truncation bound: at most the sweep lag
+  ([mvcc.md §4.4](mvcc.md#44-truncation)), the ids assigned while the vacuums the sweep makes due
+  run, and those assigned until the snapshots and pins held when the
+  bound was set aside are released.
+
+The truncation bound stays at or below the oldest id any reader can
+still ask about. A reader asks the status of an id only when a version
+it reads names it, as inserter or deleter. Below the bound every id has
+resolved, and no version names an aborted one: each heap's last vacuum
+has removed every version whose inserter aborted below the bound and
+reset every deleter that aborted below it. So every id below the bound a
+version names committed, and the commit log answers committed for it. A
+reader that copied a version before the vacuum removed it holds a
+snapshot or a pin that was held when the bound was set aside, and the
+truncation waits for it ([mvcc.md §4.4](mvcc.md#44-truncation)). A
+backup, an archive and a replica copy the commit log's pages and the log
+that truncates it, and ask no status of the open database.
 
 ```text
 checkpoint record

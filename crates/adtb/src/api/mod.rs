@@ -199,13 +199,6 @@ pub struct OpenOptions {
 }
 
 impl OpenOptions {
-    fn segment_size(&self) -> Option<u64> {
-        #[cfg(any(test, feature = "testing"))]
-        return self.testing.segment_size();
-        #[cfg(not(any(test, feature = "testing")))]
-        None
-    }
-
     fn limits(&self) -> Limits {
         #[cfg(any(test, feature = "testing"))]
         return self.testing.limits();
@@ -220,11 +213,13 @@ impl OpenOptions {
         options
     }
 
-    fn background_vacuum(&self) -> bool {
+    /// Returns whether the background vacuum runs, with the lag of the commit log's truncation
+    /// past which it vacuums for it, or one status page of ids with `None`.
+    fn background_vacuum(&self) -> (bool, Option<u64>) {
         #[cfg(any(test, feature = "testing"))]
         return self.testing.background_vacuum();
         #[cfg(not(any(test, feature = "testing")))]
-        true
+        (true, None)
     }
 
     fn archive_dir(&self) -> Option<String> {
@@ -251,15 +246,16 @@ impl OpenOptions {
             let object = format!("page size {bytes}");
             return Err(OpenError::PastLimits { object });
         }
-        let defaults = storage::Options::new(name);
-        Ok(storage::Options {
+        let options = storage::Options {
             page_size: PAGE_SIZE,
             pool_frames: self.pool_frames(),
             threads: self.workers(),
             after: self.create.as_ref().and_then(|c| c.after),
-            segment_size: self.segment_size().unwrap_or(defaults.segment_size),
-            ..defaults
-        })
+            ..storage::Options::new(name)
+        };
+        #[cfg(any(test, feature = "testing"))]
+        let options = self.testing.storage(options);
+        Ok(options)
     }
 
     /// Returns [`storage`](Self::storage) for a restore, its refusal as `Invalid` with the text

@@ -105,7 +105,7 @@ pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
 pub(crate) use rot::Rot;
 pub use stats::{CtorMetrics, Metrics};
 pub(crate) use stream::{Produced, Production};
-pub(crate) use vacuums::Due;
+pub(crate) use vacuums::{Due, Target};
 pub(crate) use verify::{Found, VerifyScope};
 pub(crate) use violation::{Violated, Violator};
 pub(crate) use writing::{Writing, outside_writer};
@@ -1116,14 +1116,17 @@ impl<R: Runtime> Database<R> {
         one.vacuum(rel, &stop)
     }
 
-    /// Vacuum `rel` as the background worker, if no one holds the vacuum lock, stopping with
+    /// Vacuum `target` as the background worker, if no one holds the vacuum lock, stopping with
     /// `Cancelled` once another caller waits for the lock. Returns `None` if one holds it.
-    pub(crate) fn vacuum_background(&self, rel: RelId) -> Result<Option<Vacuumed>, Error> {
+    pub(crate) fn vacuum_background(&self, target: Target) -> Result<Option<Vacuumed>, Error> {
         let stop = Stop::default();
         let Some(one) = self.try_hold_yielding(stop.cancel.clone()) else {
             return Ok(None);
         };
-        one.vacuum(rel, &stop).map(Some)
+        match target {
+            Target::Rel(rel) => one.vacuum(rel, &stop).map(Some),
+            Target::Rows => one.vacuum_rows(&stop).map(Some),
+        }
     }
 
     /// Returns term `t`, item `item` of `text`, as a statement of `tx` bounded by `bounds`,
@@ -1419,6 +1422,7 @@ impl<R: Runtime> VacuumHold<'_, R> {
             .collect();
         let pages = (report.scanned - report.removed) as u64;
         db.vacuumed(rel, started, horizon, &freed, pages, kept);
+        db.swept(shown.iter().map(|(_, h)| *h), report.clean_below);
         let mut began = db.rt.now();
         let gathered = self.gather_stale(rel, &mut || {
             let paced = db.pace(stop, &mut began, &mut io);

@@ -75,6 +75,36 @@ struct State {
     /// The schema version the migration of each running transaction that applies one brings the
     /// database to.
     migrating: BTreeMap<Xid, u64>,
+    /// The pins of markers taken so far, and the number of each one still held.
+    pinned: (u64, BTreeSet<u64>),
+    /// The bound the commit log is next truncated below, with the snapshots held and the markers
+    /// pinned so far when it was set aside: it is due once none of them is held.
+    truncating: Option<(Xid, u64, u64)>,
+    /// The looks at a bound set aside that found a snapshot or a pin from before it still held.
+    deferred: u64,
+}
+
+/// What [`Transactions::truncate_swept`] left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Truncation {
+    /// The truncation bound.
+    bound: Xid,
+    /// The first id at or past the bound that neither committed, runs nor is unresolved, when
+    /// it is below the oldest running or unresolved id: an aborted id, which holds the bound
+    /// until every heap is vacuumed past it.
+    aborted: Option<Xid>,
+}
+
+impl Truncation {
+    /// Returns the truncation bound.
+    pub fn bound(&self) -> Xid {
+        self.bound
+    }
+
+    /// Returns the aborted id holding the bound, if any.
+    pub fn aborted(&self) -> Option<Xid> {
+        self.aborted
+    }
 }
 
 /// Why a read of the past is refused.
@@ -251,6 +281,9 @@ impl<R: Runtime> Transactions<R> {
             pins: BTreeMap::new(),
             window: Duration::ZERO,
             migrating: BTreeMap::new(),
+            pinned: (0, BTreeSet::new()),
+            truncating: None,
+            deferred: 0,
         };
         Transactions(Arc::new(Shared {
             waits: Waits::new(rt.clone()),
@@ -758,11 +791,24 @@ impl<R: Runtime> Transactions<R> {
         self.state.lock(&self.rt).holds.labels()
     }
 
+    /// Returns how many times a bound set aside for truncation was found still held back by a
+    /// snapshot or a pin from before it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn truncation_deferrals(&self) -> u64 {
+        self.state.lock(&self.rt).deferred
+    }
+
     /// Returns the watermark of `heap`: the oldest snapshot xmin any snapshot or replica holding
     /// `heap` has, or the next id when none holds it.
     pub fn watermark(&self, heap: u32) -> Xid {
         let st = self.state.lock(&self.rt);
         st.holds.watermark(heap, st.next)
+    }
+
+    /// Truncate the commit log below `bound`, as [`Transactions::truncate_to`] does.
+    #[cfg(test)]
+    pub(crate) fn truncate(&self, pager: &Pager<R>, bound: Xid) -> Result<(), Error> {
+        self.truncate_to(pager, bound)
     }
 
     /// Truncate the commit log below `bound`.
@@ -771,8 +817,7 @@ impl<R: Runtime> Transactions<R> {
     ///
     /// Panic if a transaction below `bound` is running or unresolved, or if `bound` is not
     /// assigned yet.
-    #[cfg(test)]
-    pub fn truncate(&self, pager: &Pager<R>, bound: Xid) -> Result<(), Error> {
+    fn truncate_to(&self, pager: &Pager<R>, bound: Xid) -> Result<(), Error> {
         self.admit()?;
         let st = self.state.lock(&self.rt);
         assert!(bound <= st.next, "{bound:?} is not assigned yet");
@@ -783,6 +828,60 @@ impl<R: Runtime> Transactions<R> {
         );
         let truncated = self.clog.write(&self.rt).truncate(pager, bound);
         self.checked(truncated)
+    }
+
+    /// Truncate the commit log below the bound the call before set aside, once no snapshot held
+    /// and no marker pinned at that call is held any more, then set aside the next bound unless one waits: the least
+    /// of the oldest running id, the oldest unresolved id, and the greater of `swept` and the
+    /// first id at or past the bound that did not commit.
+    ///
+    /// Preconditions: no version of any heap names an aborted id, or one ended with its abort
+    /// unrecorded, below `swept`, as its inserter or its deleter.
+    ///
+    /// Fail with [`Error::Corrupt`] once a commit log page fails verification, quarantining the
+    /// database as every status lookup does.
+    pub fn truncate_swept(&self, pager: &Pager<R>, swept: Xid) -> Result<Truncation, Error> {
+        self.admit()?;
+        let due = {
+            let mut st = self.state.lock(&self.rt);
+            let st = &mut *st;
+            let held = |&(_, issued, pinned): &(Xid, u64, u64)| {
+                st.holds.holds_any_of(issued) || st.pinned.1.first().is_some_and(|&p| p < pinned)
+            };
+            match st.truncating {
+                Some(t) if held(&t) => {
+                    st.deferred += 1;
+                    None
+                }
+                Some((bound, ..)) => {
+                    st.truncating = None;
+                    Some(bound)
+                }
+                None => None,
+            }
+        };
+        if let Some(bound) = due {
+            self.truncate_to(pager, bound)?;
+        }
+        let (ended, issued, pinned) = {
+            let st = self.state.lock(&self.rt);
+            let ended = st.resolved(&self.unresolved.lock(&self.rt));
+            (ended, st.holds.issued(), st.pinned.0)
+        };
+        let clog = self.clog.read(&self.rt);
+        let bound = clog.bound();
+        let committed = clog.committed_until(pager, ended);
+        drop(clog);
+        let committed = self.checked(committed)?;
+        let next = ended.min(committed.max(swept));
+        if next > bound {
+            let mut st = self.state.lock(&self.rt);
+            st.truncating.get_or_insert((next, issued, pinned));
+        }
+        Ok(Truncation {
+            bound,
+            aborted: (committed < ended).then_some(committed),
+        })
     }
     /// Keep history in `past` from now on, for a retention window of `window`: record the time
     /// of every commit and keep every safe snapshot marker logged.
@@ -913,9 +1012,16 @@ impl<R: Runtime> Transactions<R> {
             return Ok(None);
         };
         *st.pins.entry(m.time).or_default() += 1;
+        let seq = st.pinned.0;
+        st.pinned.0 += 1;
+        st.pinned.1.insert(seq);
         drop(st);
         let txns: Weak<dyn Release> = Arc::<Shared<R>>::downgrade(&self.0);
-        Ok(Some(Pinned(Arc::new(Pinning { marker: m, txns }))))
+        Ok(Some(Pinned(Arc::new(Pinning {
+            marker: m,
+            seq,
+            txns,
+        }))))
     }
 
     fn unavailable(&self, pager: &Pager<R>) -> PastError {
@@ -1043,7 +1149,7 @@ trait Release: Send + Sync {
     /// Release a pin [`Transactions::pin`] took on `marker`.
     ///
     /// Panic if `marker` is not pinned.
-    fn unpin(&self, marker: &Marker);
+    fn unpin(&self, marker: &Marker, seq: u64);
 
     /// Abort `x` best effort: take it out of the running transactions and, unless the thread is
     /// panicking or a fatal I/O failure has stopped the database, attempt its record.
@@ -1055,8 +1161,9 @@ impl<R: Runtime> Release for Shared<R> {
         self.state.lock(&self.rt).holds.release(id);
     }
 
-    fn unpin(&self, marker: &Marker) {
+    fn unpin(&self, marker: &Marker, seq: u64) {
         let mut st = self.state.lock(&self.rt);
+        st.pinned.1.remove(&seq);
         let n = st
             .pins
             .get_mut(&marker.time)
@@ -1192,6 +1299,8 @@ pub struct Pinned(Arc<Pinning>);
 
 struct Pinning {
     marker: Marker,
+    /// The number of the pin among those taken since open.
+    seq: u64,
     /// Empty once the transactions are gone, when nothing is left to release.
     txns: Weak<dyn Release>,
 }
@@ -1223,7 +1332,7 @@ impl std::fmt::Debug for Pinned {
 impl Drop for Pinning {
     fn drop(&mut self) {
         if let Some(txns) = self.txns.upgrade() {
-            txns.unpin(&self.marker);
+            txns.unpin(&self.marker, self.seq);
         }
     }
 }
