@@ -15,6 +15,7 @@ in f run
 commit f position first
 
 option query_memory_bytes 32768
+option per_query_memory_bytes 32768
 option spill_bytes 0
 reopen
 
@@ -24,6 +25,7 @@ query
 101
 
 option query_memory_bytes default
+option per_query_memory_bytes default
 option spill_bytes default
 reopen
 
@@ -35,6 +37,7 @@ run
   delete s in stock
 
 option query_memory_bytes 32768
+option per_query_memory_bytes 32768
 option spill_bytes 0
 reopen
 
@@ -42,6 +45,7 @@ error StatementLimit { limit: Memory { bytes: 32768 } }
   count(v for v in (at commit $first { from s in stock select s.v }))
 
 option query_memory_bytes default
+option per_query_memory_bytes default
 option spill_bytes default
 reopen
 

@@ -1,5 +1,7 @@
 //! Compile physical plans and run them on morsels of batches.
 
+#[cfg(test)]
+mod admission_tests;
 mod broken;
 mod class;
 mod code;
@@ -40,7 +42,9 @@ pub use draws::Draws;
 pub use host::admit;
 pub use host::{HostBody, HostError, Hosts};
 pub use ir::{Bound, Program, compile};
-pub use memory::{Arena, Budget, Footprint, Grant, Held, Released, Requested, Shared, Ticket};
+pub use memory::{
+    Arena, Budget, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
+};
 pub use meter::{Meters, Tallies, Tally};
 pub use prim::print;
 #[cfg(any(test, feature = "testing"))]

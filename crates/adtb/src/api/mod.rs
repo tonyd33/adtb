@@ -35,11 +35,13 @@ mod open_tests;
 mod pinned;
 #[cfg(test)]
 mod prove_tests;
+mod quota;
 mod reads;
 mod registered;
 mod reindex;
 mod server;
 mod settings;
+mod sized;
 mod stated;
 mod statements;
 mod stop;
@@ -80,7 +82,7 @@ use crate::exec::{self, Budget, Priority, Scheduler, Val, saturated};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
-use crate::storage::{self, LATCHES_PER_THREAD, Opening, Pager};
+use crate::storage::{self, Opening, Pager};
 use crate::write::{self, Setup};
 
 use entered::Entered;
@@ -104,12 +106,14 @@ pub use server::{
     Binding, CallDescriptor, CallKind, Capability, Completion, Format, Layout, Observation, Pins,
     ResultBatch, RoleAuthority, RoleBinding, RoleSession, Task, TaskOptions,
 };
+pub use sized::QueryMemory;
 pub use stop::CancelToken;
 pub use text::DynRows;
 pub use txn::{AdHocTransaction, Committed, TxnCallOptions, TxnOptions};
 pub use typed::{BundleDef, Callable, CtorRelation, Key, Pending, Rows};
 
 use settings::Settings;
+use sized::Sized;
 use statements::Halted;
 use stop::Stops;
 use text::Prepared;
@@ -120,16 +124,11 @@ use crate::catalog::OWNER_ROLE;
 const OWNER_ID: i64 = 1;
 
 const PAGE_SIZE: u32 = 8192;
-const DEFAULT_POOL_FRAMES: usize = 1024;
-const DEFAULT_WORKERS: usize = 8;
 /// The threads of a database beside its workers that latch pages: the checkpointer, the
 /// background scrub and the background vacuum.
 const DAEMONS: usize = 3;
-const DEFAULT_QUERY_MEMORY: usize = 256 << 20;
-const STATEMENT_GRANT: usize = 64 << 20;
-/// The most bytes of one new text, a 1024th of the default query memory, refused before it is
-/// parsed.
-pub(crate) const TEXT_BYTES: usize = DEFAULT_QUERY_MEMORY >> 10;
+/// The most bytes of one new text, refused before it is parsed.
+pub(crate) const TEXT_BYTES: usize = 256 << 10;
 /// The submission entries of the io_uring an open tries first.
 #[cfg(target_os = "linux")]
 const URING_ENTRIES: u32 = 256;
@@ -176,7 +175,7 @@ pub struct OpenOptions {
     /// Create the file when it does not exist; `None` fails open with `NotFound` instead.
     pub create: Option<CreateOptions>,
     pub pool_bytes: Option<u64>,
-    pub query_memory_bytes: Option<u64>,
+    pub query_memory: QueryMemory,
     pub workers: Option<usize>,
     /// The rounds a fixpoint may take before its statement is rejected for its limit.
     pub fix_rounds: Option<usize>,
@@ -229,25 +228,10 @@ impl OpenOptions {
         self.log_archive.as_ref().map(|p| p.display().to_string())
     }
 
-    fn workers(&self) -> usize {
-        self.workers.unwrap_or(DEFAULT_WORKERS).max(1)
-    }
-
-    fn pool_frames(&self) -> usize {
-        let frames = self.pool_bytes.map_or(DEFAULT_POOL_FRAMES, |b| {
-            usize::try_from(b / u64::from(PAGE_SIZE)).unwrap_or(usize::MAX)
-        });
-        frames.max(self.latching() * LATCHES_PER_THREAD)
-    }
-
-    /// Returns the threads that may latch pages at once: the workers and the daemons.
-    fn latching(&self) -> usize {
-        self.workers() + DAEMONS
-    }
-
-    /// Returns the storage options of the file `name`, or `PastLimits` naming the page size the
-    /// create options state when this build does not write it.
-    fn storage(&self, name: &str) -> Result<storage::Options, OpenError> {
+    /// Returns the storage options of the file `name` with the pool's default size, or
+    /// `PastLimits` naming the page size the create options state when this build does not
+    /// write it.
+    fn files(&self, name: &str) -> Result<storage::Options, OpenError> {
         if let Some(bytes) = self.create.as_ref().and_then(|c| c.page_size)
             && bytes != PAGE_SIZE
         {
@@ -256,8 +240,6 @@ impl OpenOptions {
         }
         let options = storage::Options {
             page_size: PAGE_SIZE,
-            pool_frames: self.pool_frames(),
-            threads: self.latching(),
             after: self.create.as_ref().and_then(|c| c.after),
             ..storage::Options::new(name)
         };
@@ -266,57 +248,10 @@ impl OpenOptions {
         Ok(options)
     }
 
-    /// Returns [`storage`](Self::storage) for a restore, its refusal as `Invalid` with the text
-    /// of the open's.
+    /// Returns [`files`](Self::files) for a restore, its refusal as `Invalid` with the text of
+    /// the open's.
     fn restore_storage(&self, name: &str) -> Result<storage::Options, Error> {
-        self.storage(name)
-            .map_err(|e| Error::invalid(e.to_string()))
-    }
-
-    /// Returns each setting as `sys::process_options` shows it.
-    fn shown(&self) -> Vec<settings::Shown> {
-        let shown = |name, value: String, given: bool| settings::Shown {
-            name,
-            value,
-            derived: !given,
-        };
-        let pool = self.pool_frames() as u64 * u64::from(PAGE_SIZE);
-        let memory = self
-            .query_memory_bytes
-            .unwrap_or(DEFAULT_QUERY_MEMORY as u64);
-        let rounds = self.exec().fix_rounds;
-        let root = self
-            .file_root
-            .as_ref()
-            .map_or_else(|| ".".to_owned(), |p| p.display().to_string());
-        let roots: Vec<String> = self
-            .file_roots
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
-        let roots = roots.join(", ");
-        vec![
-            shown("pool_bytes", pool.to_string(), self.pool_bytes.is_some()),
-            shown(
-                "query_memory_bytes",
-                memory.to_string(),
-                self.query_memory_bytes.is_some(),
-            ),
-            shown(
-                "workers",
-                self.workers().to_string(),
-                self.workers.is_some(),
-            ),
-            shown("fix_rounds", rounds.to_string(), self.fix_rounds.is_some()),
-            shown("file_root", root, self.file_root.is_some()),
-            shown("file_roots", roots, !self.file_roots.is_empty()),
-            shown("host_fns", self.host_fns.names().join(", "), true),
-            shown(
-                "log_archive",
-                self.archive_dir().unwrap_or_default(),
-                self.log_archive.is_some(),
-            ),
-        ]
+        self.files(name).map_err(|e| Error::invalid(e.to_string()))
     }
 }
 
@@ -630,6 +565,7 @@ impl<R: Runtime> Database<R> {
         options: &OpenOptions,
     ) -> Result<Database<R>, OpenError> {
         entry(move |marked| {
+            let options = &Sized::of(options, || rt.host())?;
             let engine = Engine::open(rt, name, log, options, &mut |_| Ok(()), marked)?;
             Ok(Database::of(engine))
         })
@@ -744,6 +680,7 @@ impl Database<adtb_sys::os::OsRuntime> {
         entry(|marked| {
             let path = path.as_ref();
             let (mut held, dir, name) = file::Held::take(path, options.create.is_some())?;
+            let options = &Sized::of(options, adtb_sys::os::host)?;
             let rt = os_runtime(&dir, options.workers());
             let opened = Engine::open(
                 rt,
@@ -845,14 +782,6 @@ struct Parts {
     findings: verify::Findings,
 }
 
-fn query_memory(options: &OpenOptions) -> usize {
-    options
-        .query_memory_bytes
-        .map_or(DEFAULT_QUERY_MEMORY, |b| {
-            usize::try_from(b).unwrap_or(usize::MAX)
-        })
-}
-
 /// Returns the setup of the write path over `catalog`.
 fn setup_of<R: Runtime>(
     catalog: &Catalog,
@@ -860,9 +789,9 @@ fn setup_of<R: Runtime>(
     normal: norm::NormalProgram,
     pager: &Pager<R>,
     txns: Transactions<R>,
-    options: &OpenOptions,
+    options: &Sized<'_>,
 ) -> Setup<R> {
-    let memory = query_memory(options);
+    let (memory, grant) = options.query_memory();
     let bindings = catalog.bindings();
     Setup {
         schema,
@@ -872,7 +801,7 @@ fn setup_of<R: Runtime>(
         txns: Arc::new(txns),
         bindings,
         budget: Budget::new(memory),
-        grant: STATEMENT_GRANT.min(memory),
+        grant,
         pool: None,
         options: options.exec(),
         limits: options.limits(),
@@ -887,7 +816,7 @@ impl<R: Runtime> Engine<R> {
         rt: R,
         name: &str,
         log: &Log,
-        options: &OpenOptions,
+        options: &Sized<'_>,
         hold: storage::Hold<'_>,
         _marked: &Inside,
     ) -> Result<Engine<R>, OpenError> {
@@ -964,7 +893,7 @@ impl<R: Runtime> Engine<R> {
     fn unread(
         rt: R,
         pager: Pager<R>,
-        options: &OpenOptions,
+        options: &Sized<'_>,
         damage: storage::PageError,
     ) -> Result<Opened<R>, OpenError> {
         let catalog = Catalog::unread(&pager).map_err(corrupt)?;
@@ -1004,7 +933,7 @@ impl<R: Runtime> Engine<R> {
     fn of(
         opened: Opened<R>,
         opening: Opening,
-        options: &OpenOptions,
+        options: &Sized<'_>,
         file: &str,
     ) -> Result<Engine<R>, OpenError> {
         let owed = opening.unclean();
@@ -1103,7 +1032,7 @@ impl<R: Runtime> Engine<R> {
             targets: Lock::new(options.file_root.clone()),
             #[cfg(target_os = "linux")]
             held: Lock::new(None),
-            options: options.clone(),
+            options: OpenOptions::clone(options),
             next: std::sync::OnceLock::new(),
         })
     }
@@ -1133,7 +1062,7 @@ impl<R: Runtime> Engine<R> {
         pager: Pager<R>,
         opening: &Opening,
         log: &Log,
-        options: &OpenOptions,
+        options: &Sized<'_>,
         unapplied: &mut Option<u64>,
     ) -> Result<Opened<R>, OpenError> {
         let (mut catalog, txns) = Catalog::open(rt.clone(), &pager).map_err(corrupt)?;
@@ -1144,7 +1073,7 @@ impl<R: Runtime> Engine<R> {
         drop(mark_open_damage(&pager, opening, &catalog, &txns));
         let clog_damaged = pager.whole_cause().is_some();
         let writable = !pager.opens_unwritten();
-        catalog.set_query_memory(query_memory(options));
+        catalog.set_query_memory(options.query_memory().0);
         diverged(&catalog, log)?;
         let (mut stored, settings) = settings::deployed_state(&catalog, &pager, &txns)?;
         let opened = micros(pager.wall());

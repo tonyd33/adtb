@@ -96,6 +96,7 @@ pub(crate) use compacting::KEPT_LIMIT;
 pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::either;
+pub(crate) use grant::{Ask, Share};
 use holders::Tag;
 pub(crate) use input::Local;
 pub(crate) use items::Items;

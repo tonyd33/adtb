@@ -1413,7 +1413,7 @@ fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
         let spills = Match::kind(OpKind::Write).prefixed("spill/");
         rt.plan(Plan::new().rule(spills, Action::Fail(IoError::Failed)));
         let options = OpenOptions {
-            query_memory_bytes: Some(512 << 10),
+            query_memory: crate::QueryMemory::default().with_budget(Some(512 << 10)),
             ..open::options(2)
         };
         let failed = match open::open(&rt, FILE, &Log::new([APP, unique]), &options) {

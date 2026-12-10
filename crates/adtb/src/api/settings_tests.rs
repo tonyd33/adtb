@@ -18,7 +18,14 @@ fn a_negative_count_setting_stored_refuses_the_open_naming_the_setting_and_value
         pool_bytes: Some(4 * 1024 * 1024),
         ..OpenOptions::default()
     };
-    let pager = Pager::create(rt.clone(), &options.storage("s.adt").unwrap()).unwrap();
+    let pager = Pager::create(
+        rt.clone(),
+        &crate::api::Sized::of(&options, adtb_sys::os::host)
+            .unwrap()
+            .storage("s.adt")
+            .unwrap(),
+    )
+    .unwrap();
     let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
     deploy_fields(
         &catalog,

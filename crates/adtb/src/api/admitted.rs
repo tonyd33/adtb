@@ -4,9 +4,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::exec::{self, Entry, Priority};
-use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::write::{Bounds, Leave, Stop};
+use crate::write::{Ask, Bounds, Leave, Stop, Txn};
 
 use super::server::Judged;
 use super::text::{Issuer, Prepared};
@@ -20,6 +19,7 @@ pub(super) const CALL_BYTES: usize = 256;
 pub(super) struct Admitted {
     prepared: Prepared,
     entry: Entry,
+    ask: Ask,
     leave: &'static Leave,
 }
 
@@ -38,6 +38,10 @@ impl Admitted {
 
     pub(super) fn entry(&self) -> Entry {
         self.entry
+    }
+
+    pub(super) fn ask(&self) -> &Ask {
+        &self.ask
     }
 
     pub(super) fn leave(&self) -> &'static Leave {
@@ -64,6 +68,7 @@ pub(super) struct Queued {
     deadline: Option<SystemTime>,
     /// The bytes the call holds while it waits.
     bytes: usize,
+    ask: Ask,
 }
 
 impl Queued {
@@ -78,6 +83,24 @@ impl Queued {
             rank,
             deadline,
             bytes,
+            ask: Ask::default(),
+        }
+    }
+
+    /// Returns where a call of the bundle `h` heads queues, in the bundle's priority class,
+    /// asking of the budget what its header states.
+    pub(super) fn of_bundle(
+        h: &super::bundle::Header,
+        rank: Option<u8>,
+        deadline: Option<SystemTime>,
+        bytes: usize,
+    ) -> Queued {
+        Queued {
+            class: h.priority,
+            rank,
+            deadline,
+            bytes,
+            ask: Ask::bundle(&h.name, h.share()),
         }
     }
 }
@@ -119,26 +142,32 @@ impl<R: Runtime> Entered<'_, R> {
         Ok(Admitted {
             prepared,
             entry,
+            ask: queued.ask.clone(),
             leave: Leave::admitted(),
         })
     }
 
-    /// Returns `bounds` holding a grant of the call `admitted` of transaction `me`, taken from
-    /// the budget in its place in the queue, the calling thread waiting there until the stops of
-    /// `bounds` end the wait. A call that `bounds` already grants keeps its grant.
+    /// Returns `bounds` holding a grant of the call `admitted` of the interactive transaction
+    /// `tx`, if any, taken from the budget in its place in the queue, by the start of `tx` when
+    /// given, the calling thread waiting there until the stops of `bounds` end the wait. A call
+    /// that `bounds` already grants keeps its grant.
     pub(super) fn granted(
         &self,
         admitted: &Admitted,
-        me: Option<Xid>,
+        tx: Option<&Txn>,
         bounds: Bounds,
     ) -> Result<Bounds, Error> {
         if bounds.grant.is_some() {
             return Ok(bounds);
         }
         let stop = Stop::of(&bounds, None, None);
+        let entry = Entry {
+            start: tx.map_or(admitted.entry.start, Txn::began),
+            ..admitted.entry
+        };
         let grant: Arc<exec::Grant> = self
             .db
-            .admit_entry(&admitted.entry, me, &stop)
+            .admit_entry((&entry, &admitted.ask), tx.and_then(Txn::xid), &stop)
             .map_err(|e| self.write_error(TxnId(0), e))?;
         Ok(Bounds {
             grant: Some(grant),

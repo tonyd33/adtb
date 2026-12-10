@@ -1,0 +1,17 @@
+# Each call's memory grant is the per-query bound, 64 MiB of a 256 MiB budget here, cut to its
+# bundle's memory quota when that is smaller, and catalog::plans shows it as the plan's
+# memory_grant: 67108864 for a bundle stating no budget, 0.1 * 268435456 = 26843545.6, cut to
+# 26843545 bytes, for a quota of 0.1, and the bound for a quota of 0.5, 134217728 bytes.
+seed 43
+use auth
+reopen
+register free-1.0 pins 1 edition "2026-10" use plan-grants
+register tenth-1.0 pins 1 edition "2026-10" budget { memory: 0.1 } use plan-grants
+register half-1.0 pins 1 edition "2026-10" budget { memory: 0.5 } use plan-grants
+
+query
+  from p in catalog::plans select { bundle: p.query.bundle.name, grant: p.memory_grant }
+----
+{ bundle: "free-1.0", grant: 67108864 }
+{ bundle: "half-1.0", grant: 67108864 }
+{ bundle: "tenth-1.0", grant: 26843545 }

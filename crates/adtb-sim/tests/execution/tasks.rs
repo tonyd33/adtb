@@ -23,7 +23,7 @@ use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::seeds::sweep;
 
-const SCHEMA: &str = r#"module shop
+pub(super) const SCHEMA: &str = r#"module shop
 add module shop
 add type Item = { id: Key items, n: I64 }
 add relation items : Item key id generate sequence
@@ -33,7 +33,7 @@ define fn seen (n: I64) -> I64 = host "seen" version "1.0" deterministic
 define fn gate (n: I64) -> I64 = host "gate" version "1.0" deterministic
 "#;
 
-const CALLS: &str = "import shop
+pub(super) const CALLS: &str = "import shop
 query all () -> Set I64 = from i in items select seen(i.n)
 query count () -> I64 = count(i for i in items)
 txn bump () -> Key items =
@@ -51,6 +51,7 @@ query residues () -> Set I64 = from i in items select i.n % 7 + i.n / 3999 * 7
 query pairs () -> Set I64 =
   (from i in items select i.n % 100 + 100)
     union (from i in items, j in items where j.n == i.n + 1 select j.n % 100)
+query keyed (k: I64) -> Set I64 = from n in [k] select gate(n)
 ";
 
 const UPDATE: &str = "update c in counters set { c with value: c.value + 1 }";
@@ -62,26 +63,30 @@ const ROWS: usize = 4_000;
 
 /// The rows the host function `seen` is called on, and the threads it runs on.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     rows: AtomicUsize,
     threads: std::sync::Mutex<BTreeSet<ThreadId>>,
 }
 
-/// Holds every call of the host function `gate` until released.
+/// Holds every call of the host function `gate` until released, or until each value it is
+/// called on is let through.
 #[derive(Default)]
-struct Gate {
+pub(super) struct Gate {
     entered: AtomicBool,
     open: AtomicBool,
+    /// The values calls entered with and the values let through.
+    keys: std::sync::Mutex<(BTreeSet<i64>, BTreeSet<i64>)>,
     waiters: std::sync::Mutex<Vec<ThreadId>>,
 }
 
 impl Gate {
-    fn pass<R: Runtime>(&self, rt: &R) {
+    fn pass<R: Runtime>(&self, rt: &R, keys: &BTreeSet<i64>) {
+        self.keys.lock().unwrap().0.extend(keys);
         self.entered.store(true, Ordering::Release);
         let me = rt.current();
         loop {
             self.waiters.lock().unwrap().push(me);
-            if self.open.load(Ordering::Acquire) {
+            if self.open.load(Ordering::Acquire) || self.keys.lock().unwrap().1.is_superset(keys) {
                 return;
             }
             rt.park();
@@ -90,10 +95,25 @@ impl Gate {
 
     fn release<R: Runtime>(&self, rt: &R) {
         self.open.store(true, Ordering::Release);
+        self.wake(rt);
+    }
+
+    pub(super) fn let_through<R: Runtime>(&self, rt: &R, key: i64) {
+        self.keys.lock().unwrap().1.insert(key);
+        self.wake(rt);
+    }
+
+    fn wake<R: Runtime>(&self, rt: &R) {
         let waiters = std::mem::take(&mut *self.waiters.lock().unwrap());
         for t in waiters {
             rt.unpark(t);
         }
+    }
+
+    /// Returns the values calls entered with that are not let through.
+    pub(super) fn held(&self) -> BTreeSet<i64> {
+        let keys = self.keys.lock().unwrap();
+        keys.0.difference(&keys.1).copied().collect()
     }
 }
 
@@ -105,7 +125,13 @@ fn host_fns<R: Runtime>(rt: &R, seen: &Arc<Seen>, gate: &Arc<Gate>) -> HostFns {
         "1.0",
         Determinism::Deterministic,
         move |b: &Batch| {
-            gate.pass(&grt);
+            let keys = (0..b.len())
+                .map(|i| match b.value(0, i) {
+                    adtb::key::Value::I64(n) => n,
+                    v => panic!("the gate is called on an integer, not {v:?}"),
+                })
+                .collect();
+            gate.pass(&grt, &keys);
             let mut out = BatchBuilder::new(batch::Schema::new(vec![Type::Scalar(Scalar::I64)]));
             for i in 0..b.len() {
                 out.push_row(&[b.value(0, i)])?;
@@ -131,7 +157,12 @@ fn host_fns<R: Runtime>(rt: &R, seen: &Arc<Seen>, gate: &Arc<Gate>) -> HostFns {
     fns
 }
 
-fn options<R: Runtime>(rt: &R, seen: &Arc<Seen>, gate: &Arc<Gate>, workers: usize) -> OpenOptions {
+pub(super) fn options<R: Runtime>(
+    rt: &R,
+    seen: &Arc<Seen>,
+    gate: &Arc<Gate>,
+    workers: usize,
+) -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
         workers: Some(workers),
@@ -162,7 +193,9 @@ fn open_under<R: Runtime>(rt: &R, rows: usize, workers: usize, memory: Option<u6
         "shop.adt",
         &Log::new([SCHEMA]),
         &OpenOptions {
-            query_memory_bytes: memory,
+            query_memory: adtb::QueryMemory::default()
+                .with_budget(memory)
+                .with_per_query(memory),
             testing: Knobs::without_background_vacuum(),
             ..options(rt, &seen, &gate, workers)
         },
@@ -265,7 +298,7 @@ fn next<R: Runtime>(rt: &R, task: &Task<R>, waker: &Waker) -> Observation {
 
 /// Supply unbounded capacity, take every batch, acknowledge the drain and return the elements
 /// with the completion.
-fn drive<R: Runtime>(rt: &R, task: &Task<R>) -> (Vec<Value>, Completion) {
+pub(super) fn drive<R: Runtime>(rt: &R, task: &Task<R>) -> (Vec<Value>, Completion) {
     let (_, waker) = wakes(rt);
     task.supply(usize::MAX);
     let mut rows = Vec::new();
@@ -280,7 +313,7 @@ fn drive<R: Runtime>(rt: &R, task: &Task<R>) -> (Vec<Value>, Completion) {
     }
 }
 
-fn sleep<R: Runtime>(rt: &R, d: Duration) {
+pub(super) fn sleep<R: Runtime>(rt: &R, d: Duration) {
     let mut io = rt.io();
     let ticket = io.submit(Op::Timer { at: rt.now() + d });
     loop {
@@ -293,7 +326,7 @@ fn sleep<R: Runtime>(rt: &R, d: Duration) {
 }
 
 /// Return once `done` holds, checking it each millisecond.
-fn wait_for<R: Runtime>(rt: &R, done: impl Fn() -> bool) {
+pub(super) fn wait_for<R: Runtime>(rt: &R, done: impl Fn() -> bool) {
     while !done() {
         sleep(rt, Duration::from_millis(1));
     }
@@ -318,7 +351,7 @@ fn sim_once(body: impl Fn(&SimRuntime)) {
     assert_eq!(Outcome::Finished, sim.run(|rt| body(&rt)));
 }
 
-fn sim_seeds_in(seeds: Range<u64>, body: impl Fn(&SimRuntime)) {
+pub(super) fn sim_seeds_in(seeds: Range<u64>, body: impl Fn(&SimRuntime)) {
     for seed in sweep(seeds) {
         let mut sim = Sim::new(seed, Config::default());
         let outcome = sim.run(|rt| body(&rt));
@@ -337,7 +370,7 @@ fn ints(vs: &[Value]) -> BTreeSet<i64> {
     vs.iter().map(|v| v.int().unwrap()).collect()
 }
 
-fn read_opts() -> TaskOptions {
+pub(super) fn read_opts() -> TaskOptions {
     TaskOptions::default()
 }
 
@@ -912,6 +945,123 @@ fn a_grant_wait_that_closes_a_cycle_refuses_one_blocked_write() {
         for w in writers {
             rt.join(w);
         }
+    });
+}
+
+/// A bundle stating one worker runs one call at a time: its second call waits while the first
+/// holds the worker, a call of a bundle with no budget runs past it, and the second runs once
+/// the first ends.
+#[test]
+fn a_bundles_workers_budget_holds_its_second_call_and_lets_another_bundle_pass() {
+    sim_once(|rt| {
+        let (seen, gate) = (Arc::new(Seen::default()), Arc::new(Gate::default()));
+        let file = format!(
+            "bundle slow-1.0 pins 1 ({}) edition \"2026-10\" budget {{ workers: 1 }}\n{CALLS}",
+            version_hash(SCHEMA)
+        );
+        let slow = Registration::bundle(file).expect("the bundle file parses");
+        let db = Database::open_in(
+            rt.clone(),
+            "shop.adt",
+            &Log::new([SCHEMA]),
+            &OpenOptions {
+                registrations: vec![Registration::new("shop", CALLS), slow],
+                testing: Knobs::without_background_vacuum(),
+                ..options(rt, &seen, &gate, 4)
+            },
+        )
+        .unwrap();
+        text(&db, "insert counters { value: 0 }");
+        let owner = db.role_authority().session("owner").unwrap();
+        let bind = |name: &str| {
+            db.role_authority()
+                .bind(&owner, name, &Pins::default())
+                .unwrap()
+        };
+        let (slow, shop) = (bind("slow-1.0"), bind("shop"));
+        let first = slow.submit(4, Vec::new(), read_opts()).unwrap();
+        wait_for(rt, || gate.entered.load(Ordering::Acquire));
+        let second = slow.submit(2, Vec::new(), read_opts()).unwrap();
+        wait_for(rt, || db.testing().granted_and_waiting().1 == 1);
+        let other = shop.submit(2, Vec::new(), read_opts()).unwrap();
+        let (rows, done) = drive(rt, &other);
+        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+        assert_eq!(vec![Value::Int(0)], rows);
+        assert_eq!(
+            1,
+            db.testing().granted_and_waiting().1,
+            "the second call still waits"
+        );
+        gate.release(rt);
+        let (_, done) = drive(rt, &first);
+        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+        let (rows, done) = drive(rt, &second);
+        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+        assert_eq!(vec![Value::Int(0)], rows);
+    });
+}
+
+/// Returns the version hash of the log of `migration` alone, as 64 hex digits.
+pub(super) fn version_hash(migration: &str) -> String {
+    let file = adtb_lang::parse::parse_migration(migration, adtb_lang::parse::Options::default())
+        .ok()
+        .expect("the migration parses");
+    let source = adtb_lang::evolve::Source::default()
+        .migrate(&file, migration)
+        .expect("the migration applies");
+    adtb::version_hash(&source)
+        .expect("the log resolves")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Under a budget of one grant, two calls of interactive transactions queued for it are admitted
+/// in the order their transactions began, not the order they queued.
+#[test]
+fn calls_queued_for_a_grant_run_in_the_order_their_transactions_began() {
+    sim_seeds_in(0..4, |rt| {
+        let f = open_under(rt, 0, 2, Some(64 << 20));
+        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (began, go) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let spawn = |name: &'static str, began: Arc<AtomicBool>, go: Arc<AtomicBool>| {
+            let (db, ran, clock) = (f.db.clone(), ran.clone(), rt.clone());
+            rt.spawn(name, move || {
+                let mut t = db.begin(&TxnOptions::default()).unwrap();
+                began.store(true, Ordering::Release);
+                wait_for(&clock, || go.load(Ordering::Acquire));
+                t.query_text(
+                    "count(c for c in counters)",
+                    &[],
+                    &TxnCallOptions::default(),
+                )
+                .unwrap();
+                ran.lock().unwrap().push(name);
+                t.commit(None).unwrap();
+            })
+        };
+        let older = spawn("older", began.clone(), go.clone());
+        wait_for(rt, || began.load(Ordering::Acquire));
+        sleep(rt, Duration::from_millis(5));
+        let held = f.submit(4, read_opts());
+        wait_for(rt, || f.db.testing().granted_and_waiting() == (64 << 20, 0));
+        let newer = spawn(
+            "newer",
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(true)),
+        );
+        wait_for(rt, || f.db.testing().granted_and_waiting() == (64 << 20, 1));
+        go.store(true, Ordering::Release);
+        wait_for(rt, || f.db.testing().granted_and_waiting() == (64 << 20, 2));
+        f.gate.release(rt);
+        let (_, done) = drive(rt, &held);
+        assert!(matches!(done, Completion::Read { .. }), "{done:?}");
+        rt.join(older);
+        rt.join(newer);
+        assert_eq!(vec!["older", "newer"], *ran.lock().unwrap());
     });
 }
 

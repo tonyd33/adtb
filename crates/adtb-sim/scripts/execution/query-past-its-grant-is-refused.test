@@ -2,12 +2,14 @@
 # under the default grant.
 use stocked
 option query_memory_bytes 4096
+option per_query_memory_bytes 4096
 reopen
 
 error StatementLimit { limit: Memory { bytes: 4096 } }
   from s in stock select s
 
 option query_memory_bytes default
+option per_query_memory_bytes default
 reopen
 
 query

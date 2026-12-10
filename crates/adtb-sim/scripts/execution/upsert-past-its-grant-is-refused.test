@@ -12,6 +12,7 @@ run
     select { id: posts.key(a * 100 + b * 10 + c + 1), body: "post" ++ print(a * 100 + b * 10 + c + 1) })
 
 option query_memory_bytes 8192
+option per_query_memory_bytes 8192
 reopen
 
 error StatementLimit { limit: Memory { bytes: 8192 } }
@@ -20,6 +21,7 @@ error StatementLimit { limit: Memory { bytes: 8192 } }
   else update old set { old with body: new.body }
 
 option query_memory_bytes default
+option per_query_memory_bytes default
 reopen
 
 query

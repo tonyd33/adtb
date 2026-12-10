@@ -1669,7 +1669,8 @@ under §1.4.
 Registered queries and transactions are planned at registration, and
 their plans are stored in `catalog::plans`. The row whose `state` is
 `Current` or `Pinned` is the plan every call runs; reading it shows
-what calls run, not a fresh plan.
+what calls run, not a fresh plan. Its `memory_grant` is the grant, in
+bytes, each call of it takes ([§8.1](#81-admission)).
 
 ```adt
 from p in catalog::plans
@@ -1818,10 +1819,23 @@ bundle batch-1.2 pins 9 (5d0e...) edition "2026-10" priority background budget {
 
 - `priority` is `background` or `regular` (the default).
 - `memory` is the largest fraction of the query memory budget the
-  grants of the bundle's running calls may hold together; a call that
-  would exceed it waits in the queue.
+  grants of the bundle's running calls may hold together, above 0 and
+  at most 1; a call that would exceed it waits in the queue, and a
+  call's grant is never more than it.
 - `workers` is the largest number of worker threads the bundle's
-  calls may occupy at once.
+  calls may occupy at once, a whole number from 1. A running call
+  occupies the threads its pipelines run on, at least one; a call
+  fans out over no more of them than its bundle has free when it is
+  admitted, and waits only while its bundle has none free.
+
+A call whose grant fits the query memory budget but not its bundle's
+budget waits, and so does every later call of its bundle in the
+queue's order; it does not hold back the calls of other bundles behind
+it. A call that does not fit the query memory budget holds back every
+call behind it. `catalog::bundles` shows the clause as `memory_share`
+and `workers`, `None` where the header states none. A budget out of
+these ranges, naming another field or stating one twice is refused
+with `Rejected { reason: Invalid {..} }`.
 
 ### 8.3 Limits and deadlines
 
@@ -2092,14 +2106,21 @@ Open settings are given when the file is opened, through the
 in-process API or the tool's options, and are fixed for the life of
 the process. They include the page pool size (by default 25% of the
 host's memory), the number of worker threads (by default one per
-core), the query memory budget and per-query bound (`query_memory`),
+core), the query memory budget and per-query bound (`query_memory`:
+by default the budget is another 25% of the host's memory, apart from
+the pool, and the per-query bound a quarter of the budget, never more
+than the budget),
 the I/O path, the log archive destination, `file_roots` (the
 directories a server may read files from, empty by default;
 [interop.md](interop.md#3-file-scans)), `export_roots` (the directories
 a server may export into, empty by default;
 [interop.md](interop.md#51-export)), the telemetry endpoint and trace
 sampling (§13). They are shown read-only in a volatile relation,
-with whether each value was derived or given:
+with whether each value was derived or given: a value is derived when
+the program gave none or the engine changed the one it gave, as a pool
+raised to the least the worker threads need, and given otherwise.
+`query_memory` shows as two rows, `query_memory_bytes` the budget and
+`per_query_memory_bytes` the bound:
 
 The log archive's state shows in a volatile relation: one row while an
 archive destination is set, none otherwise. `archived` is the position

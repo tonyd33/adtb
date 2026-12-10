@@ -30,13 +30,39 @@ struct Queue {
     held: usize,
     /// The grants admitted to calls that left the queue and have not taken them.
     admitted: BTreeMap<u64, Arc<Grant>>,
+    /// What the running calls of each bundle with a quota hold: bytes of grants and workers.
+    bundles: BTreeMap<u32, (usize, usize)>,
+    /// The key of each bundle named in a quota.
+    keys: BTreeMap<String, u32>,
 }
 
 #[derive(Debug)]
 struct Waiting {
     grant: usize,
     bytes: usize,
+    quota: Option<Quota>,
     waker: Option<Waker>,
+}
+
+/// What the running calls of one bundle may hold together: at most `bytes` of grants, and at
+/// most `workers` worker threads, each running call occupying at least one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quota {
+    bundle: u32,
+    bytes: Option<usize>,
+    workers: Option<usize>,
+}
+
+impl Quota {
+    /// Returns the quota of bundle `bundle`, a key no other bundle shares, of `bytes` of grants
+    /// and `workers` workers, each unbounded when `None`.
+    pub fn new(bundle: u32, bytes: Option<usize>, workers: Option<usize>) -> Quota {
+        Quota {
+            bundle,
+            bytes,
+            workers: workers.map(|w| w.max(1)),
+        }
+    }
 }
 
 /// How a request for a grant ended.
@@ -74,6 +100,13 @@ impl Budget {
         self.limit
     }
 
+    /// Returns the key of the bundle `name` within this budget, the same for every call.
+    pub fn bundle(&self, name: &str) -> u32 {
+        let mut q = self.lock();
+        let next = u32::try_from(q.keys.len()).expect("fewer than 2^32 bundles");
+        *q.keys.entry(name.to_owned()).or_insert(next)
+    }
+
     /// Returns the bound of the queue's bytes.
     pub fn queue_bytes(&self) -> usize {
         self.bound.bytes
@@ -96,8 +129,13 @@ impl Budget {
     }
 
     fn grant(self: &Arc<Budget>, bytes: usize) -> Arc<Grant> {
+        self.grant_of(bytes, None)
+    }
+
+    fn grant_of(self: &Arc<Budget>, bytes: usize, share: Option<(u32, usize)>) -> Arc<Grant> {
         Arc::new(Grant {
             budget: self.clone(),
+            share,
             limit: bytes,
             used: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
@@ -119,25 +157,26 @@ impl Budget {
         Some(self.grant(bytes))
     }
 
-    /// Request a grant of `bytes` for the call `entry` describes: granted at once when it fits
-    /// and no call waits, else queued by the entry's priority, rank and start.
+    /// Request a grant of `bytes` for the call `entry` describes, of a bundle holding `quota`
+    /// when given: granted at once when no call ahead of it in the queue's order waits, else
+    /// queued by the entry's priority, rank and start. A grant past the quota's bytes is cut to
+    /// them.
     ///
     /// Refuse, queueing nothing: with `TooLarge` when the call's bytes alone pass the queue's
     /// byte bound or `bytes` pass the budget, and with `Overloaded` when the queue would pass its
     /// bounds.
-    pub fn request(self: &Arc<Budget>, entry: &Entry, bytes: usize) -> Result<Requested, Refusal> {
+    pub fn request(
+        self: &Arc<Budget>,
+        entry: &Entry,
+        bytes: usize,
+        quota: Option<Quota>,
+    ) -> Result<Requested, Refusal> {
         if entry.bytes > self.bound.bytes || bytes > self.limit {
             return Err(Refusal::TooLarge);
         }
+        let grant = quota.and_then(|q| q.bytes).map_or(bytes, |b| bytes.min(b));
+        let mut woken = Vec::new();
         let mut q = self.lock();
-        if q.waiting.is_empty() && q.granted + bytes <= self.limit {
-            q.granted += bytes;
-            drop(q);
-            return Ok(Requested::Granted(self.grant(bytes)));
-        }
-        if q.waiting.len() >= self.bound.entries || q.held + entry.bytes > self.bound.bytes {
-            return Err(Refusal::Overloaded);
-        }
         let order = (
             Reverse(entry.priority),
             Reverse(entry.rank),
@@ -145,28 +184,48 @@ impl Budget {
             q.next,
         );
         q.next += 1;
+        let full = q.waiting.len() >= self.bound.entries || q.held + entry.bytes > self.bound.bytes;
         q.held += entry.bytes;
-        q.waiting.insert(
-            order,
-            Waiting {
-                grant: bytes,
-                bytes: entry.bytes,
-                waker: None,
-            },
-        );
-        Ok(Requested::Queued(Ticket {
-            budget: self.clone(),
-            order,
-        }))
+        let waiting = Waiting {
+            grant,
+            bytes: entry.bytes,
+            quota,
+            waker: None,
+        };
+        q.waiting.insert(order, waiting);
+        let heads = self.heads(&q);
+        if full && !heads.iter().any(|(o, _)| *o == order) {
+            q.waiting.remove(&order);
+            q.held -= entry.bytes;
+            return Err(Refusal::Overloaded);
+        }
+        self.admit_all(&mut q, heads, &mut woken);
+        let requested = match q.admitted.remove(&order.3) {
+            Some(g) => Ok(Requested::Granted(g)),
+            None => Ok(Requested::Queued(Ticket {
+                budget: self.clone(),
+                order,
+            })),
+        };
+        drop(q);
+        for w in woken {
+            w.wake();
+        }
+        requested
     }
 
-    /// Return `bytes` of released grants, then admit the head of the queue while its grant
-    /// fits, waking each call admitted.
-    fn release(self: &Arc<Budget>, bytes: usize) {
+    /// Return `bytes` of a released grant and what it held of its bundle's quota, then admit
+    /// the queue's heads as [`Budget::admit_heads`] does, waking each call admitted.
+    fn release(self: &Arc<Budget>, bytes: usize, share: Option<(u32, usize)>) {
         let mut woken = Vec::new();
         {
             let mut q = self.lock();
             q.granted -= bytes;
+            if let Some((bundle, workers)) = share {
+                let held = q.bundles.entry(bundle).or_default();
+                held.0 -= bytes;
+                held.1 -= workers;
+            }
             self.admit_heads(&mut q, &mut woken);
         }
         for w in woken {
@@ -174,16 +233,66 @@ impl Budget {
         }
     }
 
+    /// Admit the waiting calls [`Budget::heads`] returns, waking each.
     fn admit_heads(self: &Arc<Budget>, q: &mut Queue, woken: &mut Vec<Waker>) {
-        while let Some(entry) = q.waiting.first_entry() {
-            let grant = entry.get().grant;
-            if q.granted + grant > self.limit {
+        let heads = self.heads(q);
+        self.admit_all(q, heads, woken);
+    }
+
+    /// Returns the waiting calls to admit now, in the queue's order while the head's grant fits
+    /// the budget, each with the bundle and the workers it takes of its quota. A call whose grant
+    /// fits the budget but not its bundle's quota, in bytes or in free workers, waits, and so
+    /// does every later call of its bundle; calls of other bundles pass it. A call admitted with
+    /// a workers quota occupies every free worker of its bundle.
+    fn heads(&self, q: &Queue) -> Vec<(Order, Option<(u32, usize)>)> {
+        let mut out = Vec::new();
+        let mut granted = q.granted;
+        let mut bundles = q.bundles.clone();
+        let mut blocked = BTreeSet::new();
+        for (order, w) in &q.waiting {
+            if w.quota.is_some_and(|k| blocked.contains(&k.bundle)) {
+                continue;
+            }
+            if granted + w.grant > self.limit {
                 break;
             }
-            let (order, w) = entry.remove_entry();
-            q.granted += grant;
+            let share = match w.quota {
+                None => None,
+                Some(k) => {
+                    let held = bundles.entry(k.bundle).or_default();
+                    let free = k.workers.map(|most| most.saturating_sub(held.1));
+                    if k.bytes.is_some_and(|most| held.0 + w.grant > most) || free == Some(0) {
+                        blocked.insert(k.bundle);
+                        continue;
+                    }
+                    let workers = free.unwrap_or(0);
+                    held.0 += w.grant;
+                    held.1 += workers;
+                    Some((k.bundle, workers))
+                }
+            };
+            granted += w.grant;
+            out.push((*order, share));
+        }
+        out
+    }
+
+    fn admit_all(
+        self: &Arc<Budget>,
+        q: &mut Queue,
+        heads: Vec<(Order, Option<(u32, usize)>)>,
+        woken: &mut Vec<Waker>,
+    ) {
+        for (order, share) in heads {
+            let w = q.waiting.remove(&order).expect("a head waits");
+            q.granted += w.grant;
             q.held -= w.bytes;
-            q.admitted.insert(order.3, self.grant(grant));
+            if let Some((bundle, workers)) = share {
+                let held = q.bundles.entry(bundle).or_default();
+                held.0 += w.grant;
+                held.1 += workers;
+            }
+            q.admitted.insert(order.3, self.grant_of(w.grant, share));
             woken.extend(w.waker);
         }
     }
@@ -228,6 +337,8 @@ impl Drop for Ticket {
 #[derive(Debug)]
 pub struct Grant {
     budget: Arc<Budget>,
+    /// The bundle whose quota the grant counts against, and the workers it occupies of it.
+    share: Option<(u32, usize)>,
     limit: usize,
     used: AtomicUsize,
     peak: AtomicUsize,
@@ -237,6 +348,12 @@ pub struct Grant {
 impl Grant {
     pub fn limit(&self) -> usize {
         self.limit
+    }
+
+    /// Returns the most worker threads the query may occupy at once, `None` when its bundle
+    /// bounds none.
+    pub fn workers(&self) -> Option<usize> {
+        self.share.filter(|(_, w)| *w > 0).map(|(_, w)| w)
     }
 
     pub fn used(&self) -> usize {
@@ -298,7 +415,7 @@ impl Grant {
 
 impl Drop for Grant {
     fn drop(&mut self) {
-        self.budget.release(self.limit);
+        self.budget.release(self.limit, self.share);
     }
 }
 
@@ -756,7 +873,7 @@ mod tests {
     }
 
     fn queued(b: &Arc<Budget>, e: &Entry) -> Ticket {
-        match b.request(e, 10) {
+        match b.request(e, 10, None) {
             Ok(Requested::Queued(t)) => t,
             other => panic!("{other:?}"),
         }
@@ -772,21 +889,25 @@ mod tests {
             },
         );
         let held: Vec<_> = (0..2)
-            .map(|i| match b.request(&entry(Priority::AdHoc, i, 0), 10) {
-                Ok(Requested::Granted(g)) => g,
-                other => panic!("{other:?}"),
-            })
+            .map(
+                |i| match b.request(&entry(Priority::AdHoc, i, 0), 10, None) {
+                    Ok(Requested::Granted(g)) => g,
+                    other => panic!("{other:?}"),
+                },
+            )
             .collect();
         let late = queued(&b, &entry(Priority::AdHoc, 5, 10));
         let early = queued(&b, &entry(Priority::AdHoc, 1, 10));
         let high = queued(&b, &entry(Priority::Regular, 9, 10));
         assert_eq!(
             Refusal::Overloaded,
-            b.request(&entry(Priority::Regular, 0, 0), 10).unwrap_err()
+            b.request(&entry(Priority::Regular, 0, 0), 10, None)
+                .unwrap_err()
         );
         assert_eq!(
             Refusal::TooLarge,
-            b.request(&entry(Priority::Regular, 0, 31), 10).unwrap_err()
+            b.request(&entry(Priority::Regular, 0, 31), 10, None)
+                .unwrap_err()
         );
         assert!(b.admit(10).is_none());
         let mut taken = Vec::new();

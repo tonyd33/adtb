@@ -671,6 +671,22 @@ impl Row<'_> {
         })
     }
 
+    /// Returns the integer an `Option I32` field holds, widened.
+    pub(crate) fn optional_int32(&self, f: Field) -> Result<Option<i64>, Rot> {
+        self.optional(f, |v| match v {
+            Value::I32(n) => Some(i64::from(*n)),
+            _ => None,
+        })
+    }
+
+    /// Returns the float an `Option F64` field holds.
+    pub(crate) fn optional_f64(&self, f: Field) -> Result<Option<f64>, Rot> {
+        self.optional(f, |v| match v {
+            Value::F64(x) => Some(x.get()),
+            _ => None,
+        })
+    }
+
     /// Returns the text an `Option Text` field holds.
     pub(crate) fn optional_text(&self, f: Field) -> Result<Option<&str>, Rot> {
         self.optional(f, |v| match v {

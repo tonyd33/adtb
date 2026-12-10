@@ -2,6 +2,7 @@
 # its grant with no spill space or past a spill bound of 4096 bytes.
 use stocked
 option query_memory_bytes 32768
+option per_query_memory_bytes 32768
 option morsel_rows 16
 reopen
 

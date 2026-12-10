@@ -865,9 +865,9 @@ bundle `shelter-1.1` is superseded
 | `create` | Create the file when it does not exist. |
 | `registrations` | The bundles to register; all of them register, or the open fails. |
 | `host_fns` | The bodies of the schema's host functions. |
-| `pool_bytes` | The size of the page cache. |
-| `query_memory_bytes` | The memory queries may use before they spill to disk. |
-| `workers` | The worker threads. |
+| `pool_bytes` | The size of the page cache; a quarter of the host's memory by default. |
+| `query_memory` | The memory the running queries may use together before they wait, a quarter of the host's memory by default, and the memory one query may use before it spills to disk, a quarter of that by default. |
+| `workers` | The worker threads; one per core by default. |
 | `fix_rounds` | The rounds a fixpoint may take before its statement is stopped. |
 | `file_root` | The directory a file scan resolves a relative path against; the working directory by default. |
 

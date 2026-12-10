@@ -328,7 +328,7 @@ impl<R: Runtime> Call<R> {
                     start: self.phase.began().unwrap_or(self.admitted.entry().start),
                     ..self.admitted.entry()
                 };
-                match e.db.request_grant(&entry) {
+                match e.db.request_grant(&entry, self.admitted.ask()) {
                     Ok(Requested::Granted(g)) => {
                         self.take_grant(g);
                         return Ok(true);

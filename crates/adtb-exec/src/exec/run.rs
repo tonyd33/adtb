@@ -626,6 +626,7 @@ impl<R: Runtime> Ctx<R> {
     ) -> Result<(), Error> {
         let mut small = Vec::new();
         let mut scans = Vec::new();
+        let mut jobs: Vec<Job<R>> = Vec::new();
         for (p, env) in chosen {
             let Source::Scan { heap, .. } = &p.source else {
                 small.push((p, env, None));
@@ -639,16 +640,16 @@ impl<R: Runtime> Ctx<R> {
             let read = Arc::new(Lock::new(Vec::new()));
             for range in listing.pages.chunks(self.options.range_pages.max(1)) {
                 let (p, env, range, read) = (p.clone(), env.clone(), range.to_vec(), read.clone());
-                self.spawn(pool, run, move |cx, run| {
+                jobs.push(Box::new(move |cx, run| {
                     cx.range_task(run, &p, &env, &range, &read)
-                });
+                }));
             }
             scans.push((listing, read));
         }
         let small = Arc::new(Lock::new(small));
         if !small.lock(&self.rt).is_empty() {
             let small = small.clone();
-            self.spawn(pool, run, move |cx, run| {
+            jobs.push(Box::new(move |cx, run| {
                 let mut out = run.out(&cx.grant);
                 let taken = std::mem::take(&mut *small.lock(&cx.rt));
                 for (p, env, listing) in taken {
@@ -656,8 +657,9 @@ impl<R: Runtime> Ctx<R> {
                 }
                 run.emit(&cx.rt, &cx.spill, out)?;
                 Ok(())
-            });
+            }));
         }
+        self.fan_out(pool, run, jobs);
         while run.pending.load(Ordering::Acquire) > 0 {
             if !pool.help() {
                 self.rt.yield_now();
@@ -682,6 +684,32 @@ impl<R: Runtime> Ctx<R> {
         match run.error.lock(&self.rt).take() {
             Some(e) => Err(e),
             None => Ok(()),
+        }
+    }
+
+    /// Submit `jobs` as work of `run`: each a task of its own, or, when the grant bounds the
+    /// workers the call may occupy, as many tasks as that bound, each running jobs in turn
+    /// until none is left.
+    fn fan_out(self: &Arc<Self>, pool: &Arc<Scheduler<R>>, run: &Arc<Run>, jobs: Vec<Job<R>>) {
+        let Some(most) = self.grant.workers() else {
+            for job in jobs {
+                self.spawn(pool, run, job);
+            }
+            return;
+        };
+        let tasks = most.min(jobs.len());
+        let left = Arc::new(Lock::new(std::collections::VecDeque::from(jobs)));
+        for _ in 0..tasks {
+            let left = left.clone();
+            self.spawn(pool, run, move |cx, run| {
+                loop {
+                    let job = left.lock(&cx.rt).pop_front();
+                    match job {
+                        Some(job) => job(cx, run)?,
+                        None => return Ok(()),
+                    }
+                }
+            });
         }
     }
 
@@ -1086,6 +1114,9 @@ impl<R: Runtime> Ctx<R> {
 
 /// What an index end passes each entry it reads to.
 type Each<'a> = dyn FnMut(Named) -> Result<(), Error> + 'a;
+
+/// One part of a parallel run's work.
+type Job<R> = Box<dyn FnOnce(&Arc<Ctx<R>>, &Arc<Run>) -> Result<(), Error> + Send>;
 
 /// An index end's probe: its index, each row's key values, its variable and its routes.
 struct IndexEnd<'a> {

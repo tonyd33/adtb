@@ -32,8 +32,8 @@ pub use api::{
     Capability, Committed, ConflictOn, CreateOptions, CtorMetrics, Database, Determinism,
     Durability, DynRows, Error, FatalReason, Fault, Field, HostFns, InTxn, Limit, Load,
     LoadOptions, LoadReport, Log, Metrics, MetricsCallback, OpenError, OpenOptions, Position,
-    RecordBatch, Registered, Registration, RejectReason, RetryReason, RoleAuthority, RoleSession,
-    TxnCallOptions, TxnId, TxnOptions,
+    QueryMemory, RecordBatch, Registered, Registration, RejectReason, RetryReason, RoleAuthority,
+    RoleSession, TxnCallOptions, TxnId, TxnOptions,
 };
 pub use api::{
     ArchiveTarget, CompactError, Proof, RestorePoint, Restored, compact_in, proof_in, prove_in,

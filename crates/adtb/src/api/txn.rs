@@ -333,7 +333,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             ..bounds
         };
         let bounds = e
-            .granted(admitted, tx.xid(), bounds)
+            .granted(admitted, Some(tx), bounds)
             .map_err(|error| Failed {
                 ends: expired(&error),
                 error,

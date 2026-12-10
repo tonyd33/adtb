@@ -13,6 +13,7 @@ run
     select { id: posts.key(b * 10 + c + 1), body: "post" ++ print(b * 10 + c + 1) })
 
 option query_memory_bytes 16384
+option per_query_memory_bytes 16384
 reopen
 
 begin t

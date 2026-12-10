@@ -4,7 +4,8 @@
 //!
 //! - `seed N`, first: the simulator's seed, 0 without it.
 //! - `use NAME`: the directives of `fixtures/NAME.fixture`, in place.
-//! - `option query_memory_bytes N`: the open option for each later open; `default` clears it.
+//! - `option query_memory_bytes N`, `option per_query_memory_bytes N`: the query memory budget
+//!   and the per-query bound of each later open; `default` clears it.
 //! - `option workers N`, `option morsel_rows N`, `option range_pages N`, `option spill_bytes N`,
 //!   `option fix_rounds N`: the threads of each later open, and the rows of a morsel, the heap
 //!   pages of one task of a parallel scan, the bytes of a statement's spill file and the rounds
@@ -302,6 +303,7 @@ use adtb_script::{Block, Unread};
 #[derive(Clone, Copy, Debug)]
 enum Knob {
     Workers,
+    PerQueryMemory,
     MorselRows,
     RangePages,
     SpillBytes,

@@ -23,6 +23,7 @@ fn option(rest: &str) -> Option<Head> {
         ("query_memory_bytes", "default") => Head::QueryMemory(None),
         ("query_memory_bytes", bytes) => Head::QueryMemory(Some(bytes.parse().ok()?)),
         ("workers", n) => Head::Knob(Knob::Workers, size(n)?),
+        ("per_query_memory_bytes", n) => Head::Knob(Knob::PerQueryMemory, size(n)?),
         ("morsel_rows", n) => Head::Knob(Knob::MorselRows, size(n)?),
         ("range_pages", n) => Head::Knob(Knob::RangePages, size(n)?),
         ("spill_bytes", n) => Head::Knob(Knob::SpillBytes, size(n)?),

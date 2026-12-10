@@ -1,0 +1,16 @@
+seed 104
+use auth
+bundle web-1.0 pins 1 edition "2026-10" budget { memory: 0 } use names refused Invalid { detail: "a bundle's budget `memory` is a fraction above 0 and at most 1" }
+bundle web-1.0 pins 1 edition "2026-10" budget { memory: 1.5 } use names refused Invalid { detail: "a bundle's budget `memory` is a fraction above 0 and at most 1" }
+bundle web-1.0 pins 1 edition "2026-10" budget { workers: 0 } use names refused Invalid { detail: "a bundle's budget `workers` is a whole number from 1 below 2^31" }
+bundle web-1.0 pins 1 edition "2026-10" budget { workers: 2, workers: 3 } use names refused Invalid { detail: "a bundle's budget states `workers` twice" }
+bundle web-1.0 pins 1 edition "2026-10" budget { cpu: 0.5 } use names refused Invalid { detail: "a bundle's budget has no field `cpu`: it states `memory` and `workers`" }
+bundle batch-1.2 pins 1 edition "2026-10" priority background budget { memory: 0.25, workers: 2 } use names
+bundle web-1.0 pins 1 edition "2026-10" budget { workers: 1 } use names
+reopen
+
+query rowsort
+  from b in catalog::bundles select { name: b.name, memory: b.memory_share, workers: b.workers }
+----
+{ memory: None, name: "web-1.0", workers: Some { value: 1 } }
+{ memory: Some { value: 0.25 }, name: "batch-1.2", workers: Some { value: 2 } }

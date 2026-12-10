@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use adtb::batch::{Datum, Type};
 use adtb::key::{Scalar, Value as Stored};
-use adtb::runtime::{Clock, Done, Io, Op, Runtime, Threads};
+use adtb::runtime::{Clock, Done, HostSize, HostUnread, Io, Op, Runtime, Threads};
 use adtb::{
-    CallOptions, Called, CancelToken, Database, Error, Field, LoadOptions, Log, OpenOptions,
-    Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
+    CallOptions, Called, CancelToken, Database, Error, Field, LoadOptions, Log, OpenError,
+    OpenOptions, Registration, RejectReason, TxnCallOptions, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 
@@ -583,6 +583,69 @@ fn the_open_time_settings_show_read_only_in_sys_process_options() {
                 },
             },
             &format!("denied: {detail}"),
+        );
+    });
+}
+
+/// Returns the pool, the query memory and the workers `sys::process_options` of `db` shows, each
+/// with whether it is derived.
+fn sizes(db: &Database<SimRuntime>) -> Vec<String> {
+    let mut got = printed(result(
+        db,
+        r#"from o in sys::process_options where o.name == "pool_bytes" or o.name == "workers"
+             or o.name == "query_memory_bytes" or o.name == "per_query_memory_bytes"
+           select o.name ++ "=" ++ o.value ++ (if o.derived then " derived" else "")"#,
+    ));
+    got.sort();
+    got
+}
+
+#[test]
+fn the_pool_the_query_memory_and_the_workers_derive_from_the_host_unless_given() {
+    once(18, |rt| {
+        rt.set_host(Ok(HostSize::new(64 << 20, 6)));
+        let derived = OpenOptions {
+            pool_bytes: None,
+            workers: None,
+            ..with_app()
+        };
+        let db = open::opened(&rt, open::FILE, &log(), &derived);
+        let (quarter, sixteenth) = (16 << 20, 4 << 20);
+        assert_eq!(
+            sizes(&db),
+            [
+                format!(r#""per_query_memory_bytes={sixteenth} derived""#),
+                format!(r#""pool_bytes={quarter} derived""#),
+                format!(r#""query_memory_bytes={quarter} derived""#),
+                r#""workers=6 derived""#.to_owned()
+            ]
+        );
+        db.close().expect("the database closes");
+        let given = OpenOptions {
+            pool_bytes: Some(12 << 20),
+            query_memory: adtb::QueryMemory::default().with_budget(Some(20 << 20)),
+            workers: Some(3),
+            ..with_app()
+        };
+        rt.set_host(Err(HostUnread::new("memory size", "unanswered")));
+        let db = open::opened(&rt, open::FILE, &log(), &given);
+        let (twelve, twenty, five) = (12 << 20, 20 << 20, 5 << 20);
+        assert_eq!(
+            sizes(&db),
+            [
+                format!(r#""per_query_memory_bytes={five} derived""#),
+                format!(r#""pool_bytes={twelve}""#),
+                format!(r#""query_memory_bytes={twenty}""#),
+                r#""workers=3""#.to_owned()
+            ]
+        );
+        db.close().expect("the database closes");
+        let Err(OpenError::Io(e)) = open::open(&rt, open::FILE, &log(), &derived) else {
+            panic!("an open that derives a size from a host it cannot read is refused");
+        };
+        assert_eq!(
+            e.to_string(),
+            "the host's memory size could not be read: unanswered"
         );
     });
 }

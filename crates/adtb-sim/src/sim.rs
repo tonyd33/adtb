@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 use adtb_sys::pages;
 use adtb_sys::panics;
 use adtb_sys::runtime::{
-    AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, Instant, Io, IoError, Op, OpKind,
-    Runtime, ThreadId, Threads, Ticket,
+    AlignedBuf, Clock, Completion, Done, Entropy, Faults, FileId, HostSize, HostUnread, Instant,
+    Io, IoError, Op, OpKind, Runtime, ThreadId, Threads, Ticket,
 };
 
 use crate::Trace;
@@ -171,7 +171,11 @@ struct State {
     /// The switches in a row that gave the processor to a daemon while no other thread could run
     /// and no event but a daemon's was pending.
     daemons_alone: u64,
+    host: Result<HostSize, HostUnread>,
 }
+
+/// The host a simulation reports until a run states another.
+const HOST: HostSize = HostSize::new(1 << 30, 8);
 
 /// The most switches in a row a run gives to daemons alone, every other thread blocked with no
 /// event of its own pending, before it ends: finished when every other thread has returned, else
@@ -272,6 +276,7 @@ impl Sim {
             roots: BTreeMap::new(),
             next_ticket: 0,
             daemons_alone: 0,
+            host: Ok(HOST),
         };
         Sim {
             shared: Arc::new(Shared {
@@ -1038,6 +1043,11 @@ impl SimRuntime {
         st.crash_at = Some(st.now + after);
     }
 
+    /// Report `host` as the host's size, or its failure, to every later read of it.
+    pub fn set_host(&self, host: Result<HostSize, HostUnread>) {
+        lock(&self.shared.state).host = host;
+    }
+
     /// Change the faults the device injects from now on, from inside a run.
     ///
     /// Panic if `faults` changes the device's sector or atomic unit.
@@ -1297,6 +1307,10 @@ impl Runtime for SimRuntime {
             ring: st.rings.len() - 1,
             unrun: VecDeque::new(),
         }
+    }
+
+    fn host(&self) -> Result<HostSize, HostUnread> {
+        lock(&self.shared.state).host.clone()
     }
 }
 

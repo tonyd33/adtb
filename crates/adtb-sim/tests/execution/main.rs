@@ -9,6 +9,7 @@ mod loads;
 mod longkey;
 mod noise;
 mod plans;
+mod queue;
 mod scheduler;
 mod ssi;
 mod system_writes;

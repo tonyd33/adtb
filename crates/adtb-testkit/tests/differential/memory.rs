@@ -67,7 +67,9 @@ fn points() -> Vec<Point> {
 fn options(grant: Option<usize>, spill: Option<usize>) -> OpenOptions {
     OpenOptions {
         create: Some(CreateOptions::default()),
-        query_memory_bytes: grant.map(|g| g as u64),
+        query_memory: adtb::QueryMemory::default()
+            .with_budget(grant.map(|g| g as u64))
+            .with_per_query(grant.map(|g| g as u64)),
         testing: Knobs::without_background_vacuum()
             .with_morsel_rows(Some(MORSEL))
             .with_spill_bytes(spill),

@@ -686,7 +686,9 @@ impl Script {
     /// Run a step that needs no open database.
     fn closed(&mut self, step: &Step) {
         match &step.head {
-            Head::QueryMemory(bytes) => self.options.query_memory_bytes = *bytes,
+            Head::QueryMemory(bytes) => {
+                self.options.query_memory = self.options.query_memory.with_budget(*bytes);
+            }
             Head::Knob(knob, size) => set(&mut self.options, *knob, *size),
             Head::ExportRoots(paths) => {
                 self.options.export_roots = paths.iter().map(PathBuf::from).collect();
@@ -930,6 +932,10 @@ fn set(options: &mut OpenOptions, knob: Knob, size: Option<usize>) {
     options.testing = match knob {
         Knob::Workers => {
             options.workers = Some(size.unwrap_or(WORKERS));
+            testing
+        }
+        Knob::PerQueryMemory => {
+            options.query_memory = options.query_memory.with_per_query(size.map(|b| b as u64));
             testing
         }
         Knob::MorselRows => testing.with_morsel_rows(size),

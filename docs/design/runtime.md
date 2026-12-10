@@ -29,7 +29,8 @@ trait Threads { fn spawn(&self, name, body) -> ThreadId; fn spawn_daemon(&self, 
                 fn park(&self); fn unpark(&self, ThreadId); fn yield_now(&self);
                 fn join(&self, ThreadId); }
 trait Entropy { fn next_u64(&self) -> u64; fn fill(&self, &mut [u8]); }
-trait Runtime: Clock + Threads + Entropy + Clone + Send + Sync { type Io: Io; fn io(&self) -> Self::Io; }
+trait Runtime: Clock + Threads + Entropy + Clone + Send + Sync { type Io: Io; fn io(&self) -> Self::Io;
+                fn host(&self) -> Result<HostSize, HostUnread>; }
 ```
 
 Postconditions every runtime must meet:
@@ -49,6 +50,11 @@ Postconditions every runtime must meet:
 - A panic in any thread crashes the process
   ([README.md §4](README.md#4-errors)), except a `FatalIo` payload on a
   thread the engine spawned, which ends only that thread (§4).
+- `host` returns the machine's physical memory in bytes and the cores
+  the process may run on, at least one, or a `HostUnread` naming which
+  of them could not be read and why. It never answers a guess. The
+  simulator answers what the run last stated, 1 GiB and 8 cores until
+  it states another or a failure.
 
 Preconditions on the engine:
 

@@ -2,6 +2,7 @@
 # fit a grant of 8192 bytes, and a morsel of 16 rows does.
 use stocked
 option query_memory_bytes 8192
+option per_query_memory_bytes 8192
 option morsel_rows 1000
 reopen
 

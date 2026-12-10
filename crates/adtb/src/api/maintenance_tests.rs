@@ -18,7 +18,14 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
         pool_bytes: Some(4 * 1024 * 1024),
         ..OpenOptions::default()
     };
-    let pager = Pager::create(rt.clone(), &options.storage("m.adt").unwrap()).unwrap();
+    let pager = Pager::create(
+        rt.clone(),
+        &crate::api::Sized::of(&options, adtb_sys::os::host)
+            .unwrap()
+            .storage("m.adt")
+            .unwrap(),
+    )
+    .unwrap();
     let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
     deploy_fields(
         &catalog,
@@ -62,7 +69,14 @@ fn a_file_of_an_older_catalog_format_is_refused_at_open_naming_its_format() {
     for format in [1u16, 2, 3, 4] {
         let file = format!("f{format}.adt");
         let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
-        let pager = Pager::create(rt.clone(), &options.storage(&file).unwrap()).unwrap();
+        let pager = Pager::create(
+            rt.clone(),
+            &crate::api::Sized::of(&options, adtb_sys::os::host)
+                .unwrap()
+                .storage(&file)
+                .unwrap(),
+        )
+        .unwrap();
         let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
         let root = pager.catalog_root();
         let edit = storage::header_edit(format, PageKind::Catalog, 0, 0);

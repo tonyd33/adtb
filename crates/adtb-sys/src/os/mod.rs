@@ -30,7 +30,8 @@ pub use self::uring::Unavailable;
 use self::uring::Uring;
 pub use crate::runtime::Faults;
 use crate::runtime::{
-    Clock, Completion, Entropy, Instant, Io, Op, Runtime, ThreadId, Threads, Ticket,
+    Clock, Completion, Entropy, HostSize, HostUnread, Instant, Io, Op, Runtime, ThreadId, Threads,
+    Ticket,
 };
 
 /// How an [`OsRuntime`] performs I/O.
@@ -412,4 +413,29 @@ impl Runtime for OsRuntime {
             next: 0,
         }
     }
+
+    fn host(&self) -> Result<HostSize, HostUnread> {
+        host()
+    }
+}
+
+/// Returns the host's physical memory and the cores this process may run on, or what of them
+/// the host did not answer.
+pub fn host() -> Result<HostSize, HostUnread> {
+    let cores = thread::available_parallelism()
+        .map_err(|e| HostUnread::new("core count", e.to_string()))?;
+    let memory = sysconf(libc::_SC_PHYS_PAGES, "physical page count")?
+        .checked_mul(sysconf(libc::_SC_PAGESIZE, "page size")?)
+        .ok_or_else(|| HostUnread::new("memory size", "it overflows 64 bits"))?;
+    Ok(HostSize::new(memory, cores.get()))
+}
+
+/// Returns the host's value of `name`, read as `what`, refusing an answer of none or below one.
+fn sysconf(name: libc::c_int, what: &'static str) -> Result<u64, HostUnread> {
+    // SAFETY: sysconf reads a configuration value and touches no memory of the caller's.
+    let n = unsafe { libc::sysconf(name) };
+    u64::try_from(n)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| HostUnread::new(what, format!("sysconf answered {n}")))
 }

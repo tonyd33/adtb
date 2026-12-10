@@ -17,6 +17,7 @@ run
              body: "post" ++ print(a * 100 + b * 10 + c + 1) })
 
 option query_memory_bytes 8192
+option per_query_memory_bytes 8192
 reopen
 
 query
@@ -38,6 +39,7 @@ query
 300
 
 option query_memory_bytes default
+option per_query_memory_bytes default
 reopen
 
 run

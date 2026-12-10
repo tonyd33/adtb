@@ -1168,14 +1168,10 @@ impl<R: Runtime> Registered<R> {
         deadline: Option<SystemTime>,
     ) -> Queued {
         let bytes = CALL_BYTES + args.iter().map(Val::size).sum::<usize>();
-        Queued::new(self.priority(), rank, deadline, bytes)
-    }
-
-    fn priority(&self) -> Priority {
-        self.checked
-            .header
-            .as_ref()
-            .map_or(Priority::Regular, |h| h.priority)
+        match &self.checked.header {
+            Some(h) => Queued::of_bundle(h, rank, deadline, bytes),
+            None => Queued::new(Priority::Regular, rank, deadline, bytes),
+        }
     }
 
     fn admitted(

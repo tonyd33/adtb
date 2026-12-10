@@ -2,12 +2,55 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Waker;
 
-use crate::exec::{self, Budget, Entry, Priority, Refusal, Requested};
+use crate::exec::{self, Budget, Entry, Priority, Quota, Refusal, Requested};
 use crate::runtime::{Instant, Runtime};
 
 use crate::mvcc::{Conflict, Gate, Waits, Watch, Xid};
 
 use super::{Bounds, Database, Error, Stop, Txn};
+
+/// What a call asks of the query memory budget besides its place in the queue: the budget a
+/// bundle states for its calls, when the call is a bundle's.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ask {
+    bundle: Option<(Arc<str>, Share)>,
+}
+
+/// The largest fraction of the query memory budget a bundle's running calls may hold together,
+/// and the most worker threads they may occupy, each unbounded when `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Share {
+    memory: Option<exec::F64>,
+    workers: Option<usize>,
+}
+
+impl Share {
+    /// Returns the share of `memory`, a fraction in `(0, 1]`, and `workers`, at least one.
+    pub(crate) fn new(memory: Option<f64>, workers: Option<usize>) -> Share {
+        Share {
+            memory: memory.map(exec::F64::new),
+            workers,
+        }
+    }
+
+    pub(crate) fn memory(self) -> Option<f64> {
+        self.memory.map(exec::F64::get)
+    }
+
+    pub(crate) fn workers(self) -> Option<usize> {
+        self.workers
+    }
+}
+
+impl Ask {
+    /// Returns the ask of a call of bundle `name`, which states `share`.
+    pub(crate) fn bundle(name: &str, share: Share) -> Ask {
+        let bounded = share.memory.is_some() || share.workers.is_some();
+        Ask {
+            bundle: bounded.then(|| (Arc::from(name), share)),
+        }
+    }
+}
 
 /// The most the last run of statements to end held of its grant at once, and the bytes it
 /// spilled.
@@ -120,18 +163,18 @@ impl<R: Runtime> Database<R> {
             bytes: 0,
             deadline: None,
         };
-        self.admit_entry(&entry, me, stop)
+        self.admit_entry((&entry, &Ask::default()), me, stop)
     }
 
     /// Returns a grant of the database's per-call memory for the call `entry` describes, of
     /// transaction `me`, waiting in the budget's queue as [`Database::admit_grant`] does.
     pub(crate) fn admit_entry(
         &self,
-        entry: &Entry,
+        (entry, ask): (&Entry, &Ask),
         me: Option<Xid>,
         stop: &Stop,
     ) -> Result<Arc<exec::Grant>, Error> {
-        let ticket = match self.request_grant(entry)? {
+        let ticket = match self.request_grant(entry, ask)? {
             Requested::Granted(g) => return Ok(g),
             Requested::Queued(t) => t,
         };
@@ -192,16 +235,43 @@ impl<R: Runtime> Database<R> {
         self.session.waits().left_queue(me);
     }
 
-    /// Request a grant of the database's per-call memory for the call `entry` describes.
+    /// Request a grant of the database's per-call memory for the call `entry` describes, asking
+    /// `ask` of the budget.
     ///
     /// Fail, queueing nothing, with `Overloaded` when the budget's queue is full, and with the
     /// statement limit of the queue's byte bound when the call alone passes it.
-    pub(crate) fn request_grant(&self, entry: &Entry) -> Result<Requested, Error> {
+    pub(crate) fn request_grant(&self, entry: &Entry, ask: &Ask) -> Result<Requested, Error> {
         self.within_byte_bound(entry.bytes)?;
-        self.budget.request(entry, self.grant).map_err(|r| match r {
-            Refusal::Overloaded | Refusal::ShutDown => Error::Exec(exec::Error::Overloaded),
-            Refusal::TooLarge => self.past_byte_bound(),
-        })
+        let quota = ask.bundle.as_ref().map(|(name, share)| {
+            let bytes = self.quota_bytes(*share);
+            Quota::new(self.budget.bundle(name), bytes, share.workers)
+        });
+        self.budget
+            .request(entry, self.grant, quota)
+            .map_err(|r| match r {
+                Refusal::Overloaded | Refusal::ShutDown => Error::Exec(exec::Error::Overloaded),
+                Refusal::TooLarge => self.past_byte_bound(),
+            })
+    }
+
+    /// Returns the grant each call of a bundle stating `share` takes, `None` for a call of no
+    /// bundle: the per-query bound, cut to the bundle's memory quota when smaller.
+    pub(crate) fn call_grant(&self, share: Option<Share>) -> usize {
+        share
+            .and_then(|s| self.quota_bytes(s))
+            .map_or(self.grant, |b| b.min(self.grant))
+    }
+
+    /// Returns the bytes of the budget the memory fraction of `share` allows, if it states one.
+    fn quota_bytes(&self, share: Share) -> Option<usize> {
+        let limit = self.budget.limit();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "permanent: a share in (0, 1] of the budget is at most the budget"
+        )]
+        share.memory().map(|m| (m * limit as f64) as usize)
     }
 
     /// Refuse a call holding `bytes` while it waits with the statement limit of the queue's byte

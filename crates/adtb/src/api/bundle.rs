@@ -19,12 +19,13 @@ use crate::catalog::codec::{
     payload, relation, sum,
 };
 use crate::catalog::{self, Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout};
-use crate::exec::{self, Val};
+use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::storage::Pager;
 use crate::write;
+use crate::write::Share;
 
 use super::cause::Corruption;
 use super::error::{Error, RejectReason};
@@ -54,6 +55,8 @@ pub(super) struct Header {
     pub(super) lease: Option<i64>,
     pub(super) hides_new: bool,
     pub(super) priority: exec::Priority,
+    /// What the budget clause states of the bundle's running calls.
+    share: Share,
 }
 
 impl Header {
@@ -80,6 +83,7 @@ impl Header {
             lease: None,
             hides_new: false,
             priority: exec::Priority::Regular,
+            share: Share::default(),
         };
         for clause in &h.clauses {
             match clause {
@@ -95,12 +99,15 @@ impl Header {
                         })?;
                 }
                 HeaderClause::HideNewConstructors => header.hides_new = true,
-                HeaderClause::Budget(_) => {
-                    return Err(super::unsupported("a bundle's budget clause"));
-                }
+                HeaderClause::Budget(r) => header.share = super::quota::share(r)?,
             }
         }
         Ok(header)
+    }
+
+    /// Returns what the budget clause states of the bundle's running calls.
+    pub(super) fn share(&self) -> Share {
+        self.share
     }
 
     /// Returns the lease duration, in microseconds, under the file settings `s`.
@@ -471,6 +478,10 @@ fn bundle_row(r: &codec::Row<'_>) -> Result<Row, Rot> {
         k::PRIORITY_REGULAR => exec::Priority::Regular,
         other => return Err(r.unlisted(PRIORITY, other)),
     };
+    let workers = match r.optional_int32(WORKERS)? {
+        Some(w) => Some(usize::try_from(w).map_err(|_| r.bad(WORKERS))?),
+        None => None,
+    };
     let state = match r.ctor(STATE)? {
         (k::BUNDLE_ACTIVE, _) => State::Active,
         (k::BUNDLE_SUPERSEDED, at) => State::Superseded(r.payload_instant(STATE, at)?),
@@ -490,6 +501,7 @@ fn bundle_row(r: &codec::Row<'_>) -> Result<Row, Rot> {
             lease: r.optional_duration(LEASE)?,
             hides_new: r.flag(HIDES_NEW)?,
             priority,
+            share: Share::new(r.optional_f64(MEMORY_SHARE)?, workers),
         },
         owner: r.text(OWNER)?.to_owned(),
         renewed: r.instant(RENEWED)?,
@@ -642,8 +654,16 @@ impl<'s> Tables<'s> {
                 ),
                 (RENEWED, Val::Instant(row.renewed)),
                 (PRIORITY.field(), Val::ctor(priority, Vec::new())),
-                (MEMORY_SHARE, Val::none()),
-                (WORKERS, Val::none()),
+                (
+                    MEMORY_SHARE,
+                    (h.share.memory()).map_or_else(Val::none, |m| Val::some(Val::F64(F64::new(m)))),
+                ),
+                (
+                    WORKERS,
+                    (h.share.workers()).map_or_else(Val::none, |w| {
+                        Val::some(Val::Int(i64::try_from(w).unwrap_or(i64::MAX)))
+                    }),
+                ),
                 (STATE.field(), state),
             ],
         );

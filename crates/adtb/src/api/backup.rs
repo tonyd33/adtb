@@ -250,7 +250,9 @@ pub(super) fn host_runtime(
 ) -> Result<(adtb_sys::os::OsRuntime, String), Error> {
     let absolute = std::path::absolute(path).map_err(|e| Error::invalid(e.to_string()))?;
     let dir = absolute.parent().unwrap_or(std::path::Path::new("/"));
-    let rt = super::os_runtime(dir, options.workers());
+    let sized =
+        super::Sized::of(options, adtb_sys::os::host).map_err(|e| Error::invalid(e.to_string()))?;
+    let rt = super::os_runtime(dir, sized.workers());
     Ok((rt, absolute.to_string_lossy().into_owned()))
 }
 

@@ -21,7 +21,7 @@ use super::super::entered::Handle;
 use super::super::statements::Refusal;
 use super::super::text::{DynRows, Prepared};
 use super::super::verify::{Job, Started};
-use super::super::{Database, Engine, Error, Log, OpenError, OpenOptions, TxnId, entry};
+use super::super::{Database, Engine, Error, Log, OpenError, OpenOptions, Sized, TxnId, entry};
 
 /// How long the job waits between looks for a moment with no call running and no transaction
 /// open.
@@ -637,11 +637,12 @@ impl<R: Runtime> Engine<R> {
             ..self.options.clone()
         };
         entry(|marked| {
+            let options = &Sized::of(&options, || self.rt.host())?;
             Engine::open(
                 self.rt.clone(),
                 &self.file,
                 &Log::default(),
-                &options,
+                options,
                 &mut |_| Ok(()),
                 marked,
             )

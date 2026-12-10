@@ -151,7 +151,9 @@ fn filled(rt: &SimRuntime, form: &Form, n: usize) -> Database<SimRuntime> {
         &format!("{}-{n}.adt", form.name),
         &Log::new([SCHEMA]),
         &OpenOptions {
-            query_memory_bytes: Some(GRANT),
+            query_memory: adtb::QueryMemory::default()
+                .with_budget(Some(GRANT))
+                .with_per_query(Some(GRANT)),
             ..open::options(1)
         },
     );

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "sim")]
+pub mod admission;
 pub mod backends;
 pub mod cases;
 #[cfg(feature = "sim")]

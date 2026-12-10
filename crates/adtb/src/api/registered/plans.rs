@@ -11,6 +11,7 @@ use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::write::{self, EngineRow};
 
+use super::super::bundle::Header;
 use super::super::command::Old;
 use super::super::{Engine, OpenError, TxnId};
 use super::{Callable, Checked, prepared};
@@ -31,7 +32,7 @@ const PLAN: [CatFieldId; 8] = [
 /// Which queries and transactions a replan writes rows for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum Owed {
-    /// Those with no `Current` row.
+    /// Those with no `Current` row, or one whose grant is not the one their calls take.
     Missing,
     /// Those with a `Current` row whose plan changed.
     Changed,
@@ -114,10 +115,10 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Plan in `tx` each query and transaction of `served` whose id `call_id` gives and that
-    /// `owed` covers. For each that has no `Current` row of `catalog::plans`, or whose plan
-    /// differs from its row's, pass to `write` that row's deletion, the row marked `Superseded`
-    /// and its plan as its new `Current` row. Returns the `Current` plan of each, as `tx`
-    /// commits them.
+    /// `owed` covers. For each that has no `Current` row of `catalog::plans`, or whose plan or
+    /// grant differs from its row's, pass to `write` that row's deletion, the row marked
+    /// `Superseded` and its plan as its new `Current` row. Returns the `Current` plan of each, as
+    /// `tx` commits them.
     ///
     /// A query or transaction the engine cannot plan yet has no row.
     pub(in super::super) fn replan_in(
@@ -138,18 +139,27 @@ impl<R: Runtime> Engine<R> {
             plan_of.extend(stored.iter().map(|(call, s)| (*call, s.id)));
         }
         let created = Val::Instant(self.clock());
-        let wants = |call: i64| match owed {
-            Owed::Missing => !stored.contains_key(&call),
+        let wants = |call: i64, grant: &Val| match owed {
+            Owed::Missing => stored
+                .get(&call)
+                .is_none_or(|s| layout.get(&s.row, 5) != Some(grant)),
             Owed::Changed => stored.contains_key(&call),
             Owed::Both => true,
         };
         for c in served {
+            let grant = self.db.call_grant(c.header.as_ref().map(Header::share));
+            let grant = Val::Int(i64::try_from(grant).unwrap_or(i64::MAX));
             for (call, node) in
-                self.planned(tx, c, |name| call_id(c, name).filter(|i| wants(*i)))?
+                self.planned(tx, c, |name| call_id(c, name).filter(|i| wants(*i, &grant)))?
             {
                 let (text, document) = (node.text(), node.document(&[]));
                 let was = stored.get(&call);
-                if let Some(s) = was.filter(|s| s.text == text && s.document == document) {
+                let same = |s: &&Stored| {
+                    s.text == text
+                        && s.document == document
+                        && layout.get(&s.row, 5) == Some(&grant)
+                };
+                if let Some(s) = was.filter(same) {
                     plan_of.insert(call, s.id);
                     continue;
                 }
@@ -166,7 +176,7 @@ impl<R: Runtime> Engine<R> {
                         Val::text(env!("CARGO_PKG_VERSION")),
                         created.clone(),
                         current.clone(),
-                        Val::Int(0),
+                        grant.clone(),
                         Val::text(&text),
                         Val::text(&document),
                     ]),

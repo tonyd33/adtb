@@ -675,7 +675,7 @@ change them.
 pub struct OpenOptions {
     pub create: Option<CreateOptions>,
     pub pool_bytes: Option<u64>,
-    pub query_memory_bytes: Option<u64>,
+    pub query_memory: QueryMemory,
     pub workers: Option<usize>,
     pub temp_dir: Option<PathBuf>,
     pub key: Option<KeySource>,
@@ -685,6 +685,11 @@ pub struct OpenOptions {
 }
 
 pub struct CreateOptions { pub encrypted: bool }
+
+impl QueryMemory {
+    pub fn with_budget(self, bytes: Option<u64>) -> QueryMemory;
+    pub fn with_per_query(self, bytes: Option<u64>) -> QueryMemory;
+}
 
 impl CreateOptions {
     pub fn with_page_size(self, bytes: u32) -> CreateOptions;
@@ -698,7 +703,14 @@ pub enum KeySource {
 ```
 
 By default the page pool is 25% of physical memory and there is one
-worker per core.
+worker per core. `query_memory` holds the query memory budget, by
+default another 25% of physical memory, and the per-query bound, the
+most one call's grant may hold of it, by default a quarter of the
+budget and never more than the budget
+([catalog.md §8.1](catalog.md#81-admission)); `QueryMemory::default()`
+gives neither. An open that must derive
+a size from the host and cannot read the host's memory or core count
+fails with `Io` naming which.
 
 ### 8.2 Other scopes
 

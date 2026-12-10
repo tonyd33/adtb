@@ -291,7 +291,7 @@ fn case(seed: u64, d: Dependent, via: Via, body: Body, reopen: &OpenOptions) -> 
             }
             Err(e) => panic!("{at}: refused otherwise: {e:?}"),
             Ok(db) => {
-                let rows = reopen.query_memory_bytes.is_none().then(|| {
+                let rows = (reopen.query_memory == crate::QueryMemory::default()).then(|| {
                     let findings = printed(db.verify(Some("app::items")).expect("verify runs"));
                     assert_eq!(Vec::<String>::new(), findings, "{at}: the index keys");
                     let text = format!(

@@ -643,7 +643,9 @@ fn rebuilt_past_its_grant(spill: Option<usize>) -> (Vec<String>, Vec<String>) {
         );
         db.close().unwrap();
         let options = OpenOptions {
-            query_memory_bytes: Some(32768),
+            query_memory: adtb::QueryMemory::default()
+                .with_budget(Some(32768))
+                .with_per_query(Some(32768)),
             testing: adtb::testing::Knobs::default().with_spill_bytes(spill),
             ..open::options(2)
         };

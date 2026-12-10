@@ -1,0 +1,2 @@
+import auth
+query named () -> Set Text = from u in users select u.name

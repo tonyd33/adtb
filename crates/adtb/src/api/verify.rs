@@ -27,7 +27,7 @@ use crate::write::{self, Found, HoldWait, VerifyScope};
 
 use super::cause::Corruption;
 use super::text::{DynRows, rows};
-use super::{Engine, Entered, Error, OpenError, OpenOptions, corrupt, micros};
+use super::{Engine, Entered, Error, OpenError, corrupt, micros};
 
 /// The group of the kept row holding the next run number and finding id.
 const COUNTERS: &str = "counters";
@@ -1177,7 +1177,7 @@ pub(super) fn held_rows<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
     schema: &Schema,
-    options: &OpenOptions,
+    options: &super::Sized<'_>,
     clog_damaged: bool,
 ) -> Result<(Findings, BTreeMap<RelId, BTreeSet<Val>>), OpenError> {
     let kept = if clog_damaged {

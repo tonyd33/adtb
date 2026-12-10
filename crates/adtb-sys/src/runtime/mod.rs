@@ -313,9 +313,65 @@ pub trait Io: Send {
     fn poll(&mut self) -> Option<Completion>;
 }
 
+/// The physical memory and the cores of the machine a process runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostSize {
+    memory: u64,
+    cores: usize,
+}
+
+impl HostSize {
+    /// Returns a host of `memory` bytes and `cores` cores, at least one.
+    pub const fn new(memory: u64, cores: usize) -> HostSize {
+        let cores = if cores == 0 { 1 } else { cores };
+        HostSize { memory, cores }
+    }
+
+    /// Returns the bytes of physical memory.
+    pub fn memory(self) -> u64 {
+        self.memory
+    }
+
+    pub fn cores(self) -> usize {
+        self.cores
+    }
+}
+
+/// What of the host's size a runtime could not read, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostUnread {
+    what: &'static str,
+    why: String,
+}
+
+impl HostUnread {
+    /// Returns the failure to read `what` of the host, for `why`.
+    pub fn new(what: &'static str, why: impl Into<String>) -> HostUnread {
+        HostUnread {
+            what,
+            why: why.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for HostUnread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the host's {} could not be read: {}",
+            self.what, self.why
+        )
+    }
+}
+
+impl std::error::Error for HostUnread {}
+
 pub trait Runtime: Clock + Threads + Entropy + Clone + Send + Sync + 'static {
     type Io: Io;
 
     /// Returns a new, empty I/O queue.
     fn io(&self) -> Self::Io;
+
+    /// Returns the size of the host, or what of it could not be read.
+    fn host(&self) -> Result<HostSize, HostUnread>;
 }

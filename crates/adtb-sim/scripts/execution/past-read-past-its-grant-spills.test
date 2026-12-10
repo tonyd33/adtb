@@ -21,6 +21,7 @@ run
   delete s in stock
 
 option query_memory_bytes 32768
+option per_query_memory_bytes 32768
 reopen
 
 query

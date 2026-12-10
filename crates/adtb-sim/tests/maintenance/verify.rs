@@ -1187,7 +1187,9 @@ fn verify_r_runs_only_the_constraints_that_read_r() {
 fn a_constraint_over_the_query_memory_is_a_structure_finding() {
     process::once(67, |rt| {
         let options = adtb::OpenOptions {
-            query_memory_bytes: Some(4096),
+            query_memory: adtb::QueryMemory::default()
+                .with_budget(Some(4096))
+                .with_per_query(Some(4096)),
             ..open::options(2)
         };
         let log = "module app

@@ -715,7 +715,7 @@
 "crates/adtb-sys/src/runtime/mod.rs" = 2
 "crates/adtb-testkit/src/crash.rs" = 3
 "crates/adtb-testkit/src/rng.rs" = 1
-"crates/adtb/src/api/admitted.rs" = 2
+"crates/adtb/src/api/admitted.rs" = 1
 "crates/adtb/src/api/server/task.rs" = 1
 "crates/adtb/src/catalog/mod.rs" = 1
 "crates/adtb/src/catalog/readers.rs" = 1
