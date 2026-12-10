@@ -58,6 +58,9 @@ fn made() -> Files {
                 .collect();
             api::results(&db, &rows.join("\n"));
         }
+        // Close the window of query statistics and open none, so the close writes no commit
+        // past the recycle.
+        api::results(&db, "set setting StatsWindow = { length: 0s }");
         db.testing().flush();
         db.testing().checkpoint();
         assert!(

@@ -147,3 +147,32 @@ pub fn damaged_dump_part<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
         other => panic!("not DumpDamaged: {other:?}"),
     }
 }
+
+/// Returns the failure of a close whose write of the windows of `sys::query_windows` failed
+/// with `detail`.
+#[cfg(test)]
+pub(crate) fn windows_unwritten(detail: &str) -> Error {
+    Error::Fatal {
+        reason: crate::FatalReason::Storage {
+            detail: format!("the windows of sys::query_windows were not written: {detail}"),
+        },
+    }
+}
+
+/// Close `db`, each page of `pages` refused as failing its checksum, and assert the close fails
+/// naming one of them, as the write of its open window of query statistics meets it.
+#[cfg(test)]
+pub(crate) fn close_meeting_one_of(db: Database<SimRuntime>, pages: &[crate::storage::Pid]) {
+    let closed = db.close();
+    let named = |page: &crate::storage::Pid| {
+        closed
+            == Err(windows_unwritten(&format!(
+                "page {} fails its checksum",
+                page.0
+            )))
+    };
+    assert!(
+        pages.iter().any(named),
+        "{closed:?} names no page of {pages:?}"
+    );
+}

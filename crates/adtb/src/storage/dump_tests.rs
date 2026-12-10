@@ -1019,15 +1019,15 @@ fn a_dump_missing_a_setting_row_is_refused_naming_settings() {
     assert_eq!(Answer::Damaged("settings".to_owned()), got);
 }
 
-/// A dump whose `settings` holds `StatsWindow`, a setting the engine does not act on, at another
+/// A dump whose `settings` holds `FeedRetention`, a setting the engine does not act on, at another
 /// value than its default is refused naming the setting, writing nothing.
 #[test]
 fn a_dump_holding_a_setting_not_in_effect_at_another_value_is_refused_naming_it() {
     let fixture = dumped_fixture();
     let held = |text: &str| {
-        let from = "StatsWindow { id: settings.key(203), length: 1min }";
+        let from = "FeedRetention { id: settings.key(202), keep: 7d }";
         assert!(text.contains(from), "the dump holds the default row");
-        text.replace(from, "StatsWindow { id: settings.key(203), length: 2min }")
+        text.replace(from, "FeedRetention { id: settings.key(202), keep: 8d }")
     };
     let files = reissued(
         &fixture.files,
@@ -1041,7 +1041,7 @@ fn a_dump_holding_a_setting_not_in_effect_at_another_value_is_refused_naming_it(
         },
     );
     let refused =
-        Answer::Invalid("setting StatsWindow does not take effect in this engine yet".into());
+        Answer::Invalid("setting FeedRetention does not take effect in this engine yet".into());
     assert_eq!(refused, answered(&files).0);
 }
 

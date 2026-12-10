@@ -3,6 +3,12 @@
 seed 27
 use stock
 
+# No window of query statistics is written, so the commits listed are the script's own.
+run
+  set setting StatsWindow = { length: 0s }
+
+advance 1m
+
 run
   set setting RetentionWindow = { length: 1h }
 

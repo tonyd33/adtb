@@ -25,6 +25,7 @@ mod mend;
 mod past;
 mod quarantine;
 mod query_stats;
+mod query_windows;
 mod reindex;
 mod restore;
 mod rot;
@@ -103,6 +104,7 @@ pub(crate) use items::Items;
 pub(crate) use past::position;
 pub(crate) use quarantine::{By, Mapped, Mapping, named};
 pub(crate) use query_stats::QueryTally;
+pub(crate) use query_windows::{WindowLayout, WindowRow, WindowSource};
 pub(crate) use reindex::{Failure, HoldWait, Rebuild, RebuildTurn, VacuumHold};
 pub(crate) use rot::Rot;
 pub use stats::{CtorMetrics, Metrics};
@@ -593,6 +595,7 @@ pub(crate) struct Database<R: Runtime> {
     /// The log archive `sys::archive` shows, once the engine gives it.
     archive: OnceLock<Arc<storage::Archiver<R>>>,
     activity: OnceLock<Arc<dyn Activity>>,
+    windows: OnceLock<Arc<dyn WindowSource>>,
     conflicts: conflicts::Conflicts,
     stats: stats::Stats,
     /// What commits changed since a running compaction last took it.
@@ -725,6 +728,7 @@ impl<R: Runtime> Database<R> {
             volatile: Lock::default(),
             archive: OnceLock::new(),
             activity: OnceLock::new(),
+            windows: OnceLock::new(),
             conflicts: conflicts::Conflicts::default(),
             stats: stats::Stats::default(),
             rt,

@@ -109,6 +109,33 @@ pub(super) fn put<R: Runtime>(
     unrivalled(pager, &reader, roots, (w.x, key))
 }
 
+/// Make the rows of `key` that `part` holds `rows`, leaving its other rows as they are, given
+/// the rows it holds at the snapshot of `w` with the writes of `w`.
+///
+/// Fail with a conflict as [`put`] does.
+pub(super) fn put_part<R: Runtime>(
+    pager: &Pager<R>,
+    txns: &Transactions<R>,
+    roots: &Roots,
+    w: Writer<'_>,
+    (key, part): (&Key, impl Fn(&RootsRow) -> bool),
+    rows: Vec<RootsRow>,
+) -> Result<(), Error> {
+    let reader = txns.reader(pager, w.hold, Some(w.x));
+    let held = seen(pager, &reader, roots, (w.x, key))?;
+    let held: Vec<(Version, RootsRow)> = held.into_iter().filter(|(_, r)| part(r)).collect();
+    for (v, row) in &held {
+        if !rows.contains(row) {
+            roots.delete_version(pager, v, w.x)?;
+        }
+    }
+    let fresh = rows
+        .into_iter()
+        .filter(|r| !held.iter().any(|(_, h)| h == r));
+    roots.insert(pager, txns, w.x, &roots.admit(fresh)?)?;
+    unrivalled(pager, &reader, roots, (w.x, key))
+}
+
 /// Returns each version of `key` in `roots` that `reader` sees, with its row. Fail with a
 /// conflict when a transaction other than `x` deletes one and is running or committed after
 /// the snapshot of `reader`.

@@ -1556,13 +1556,15 @@ more than 64 kept rows are left after 8 passes, after 8 looks that found
 no moment, or when a commit kept no rows: the database stays the old
 file, the new one is removed, and a finding says why, that writes
 outpaced the copy or that no moment came with no call running.
-Otherwise, while calls wait, it copies the at most 64 kept rows left, the
+Otherwise, while calls wait, it closes the open window of
+`sys::query_windows` early and copies the at most 64 kept rows left, the
 key generators, and whole the deployment facts and the kept rows of
-`verify`, with the counters the engine holds and without the rows of
-groups the database no longer holds. A deployment fact replaces the
-fact of its key in the new file, and a lease latched expired keeps the
-later renewal. The keyed storage holds one deployment fact per bundle
-and family and the findings of `verify`. The memory a compaction holds
+`verify` and of `sys::query_windows`, with the counters the engine holds
+and without the rows of groups the database no longer holds. A
+deployment fact replaces the fact of its key in the new file, and a lease
+latched expired keeps the later renewal. The keyed storage holds one
+deployment fact per bundle and family, the findings of `verify` and the
+windows of `sys::query_windows`. The memory a compaction holds
 is the base copy, every live row of the database at once, and at most
 64 MiB of kept rows.
 

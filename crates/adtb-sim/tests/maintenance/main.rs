@@ -3,6 +3,7 @@ mod bounded_growth;
 mod catalog_root;
 mod frame_reserve;
 mod maintenance_faults;
+mod query_windows;
 mod reindex;
 mod reindex_interleavings;
 mod reindex_review;

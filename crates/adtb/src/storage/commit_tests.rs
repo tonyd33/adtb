@@ -486,7 +486,11 @@ fn public_commits_preserve_acknowledged_pairs_under_crashes_at_sampled_events() 
                 acks.lock().unwrap().push(rt.recorded());
             }
             rt.disarm();
-            acks.lock().unwrap().clone()
+            let acked = acks.lock().unwrap().clone();
+            acked
+                .into_iter()
+                .chain(attempts.lock().unwrap().clone())
+                .collect()
         }),
         &mut |at, image| {
             let acknowledged = acks.lock().unwrap().iter().filter(|&&e| e <= at).count();

@@ -1,0 +1,59 @@
+# sys::query_windows holds a row of each key that counted anything while a window of the
+# StatsWindow length was open, written as the window closes: the window's start and length, the
+# calls admitted in it, the rows they returned, the mean and p99 of the durations of the attempts
+# that ended in it, and its serialization failures. The open window has no row. Calls of `pause`
+# waiting 10ms, 20ms and 60ms share a fingerprint in the first window, and one waiting 40ms is
+# in the second. Under 100 attempts the nearest rank 99 in 100 is the last, so p99 is the longest:
+# 60ms and 40ms. The mean of 10ms, 20ms and 60ms is 30ms.
+host pause:sleeps
+migrate
+  module app
+  add module app
+  define fn pause (ms: I64) -> Text = host "pause" version "1.0"
+
+query
+  pause(10)
+----
+"pause"
+
+query
+  pause(20)
+----
+"pause"
+
+query
+  pause(60)
+----
+"pause"
+
+query
+  count(w for w in sys::query_windows)
+----
+0
+
+advance 1m
+
+query
+  pause(40)
+----
+"pause"
+
+query
+  from w in sys::query_windows
+  select { start: w.start, length: w.length, calls: w.calls, rows: w.rows, mean: w.mean,
+           p99: w.p99, serialization_failures: w.serialization_failures }
+----
+{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 1, serialization_failures: 0, start: t1 }
+{ calls: 3, length: 1min, mean: 30ms, p99: 60ms, rows: 3, serialization_failures: 0, start: t1 }
+
+advance 1m
+
+query
+  from w in sys::query_windows
+  select { start: w.start, length: w.length, calls: w.calls, rows: w.rows, mean: w.mean,
+           p99: w.p99, serialization_failures: w.serialization_failures }
+----
+{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 1, serialization_failures: 0, start: t1 }
+{ calls: 1, length: 1min, mean: 0s, p99: 0s, rows: 2, serialization_failures: 0, start: t2 }
+{ calls: 1, length: 1min, mean: 40ms, p99: 40ms, rows: 1, serialization_failures: 0, start: t2 }
+{ calls: 3, length: 1min, mean: 30ms, p99: 60ms, rows: 3, serialization_failures: 0, start: t1 }

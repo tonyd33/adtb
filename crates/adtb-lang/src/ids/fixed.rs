@@ -716,6 +716,7 @@ pub mod engine_rel {
             FIELD_VALUES "field_values",
             QUERY_STATS "query_stats",
             QUERY_CTOR_STATS "query_ctor_stats",
+            QUERY_WINDOWS "query_windows",
             SESSIONS "sessions",
             CALLS "calls",
             WAIT_SAMPLES "wait_samples",
@@ -883,6 +884,18 @@ pub mod engine_field {
             QUERY_CTOR_STATS_ROWS_READ "rows_read" 288,
             QUERY_CTOR_STATS_PRUNED "pruned" 289,
         }
+        "sys" "QueryWindow" {
+            QUERY_WINDOW_QUERY "query" 290,
+            QUERY_WINDOW_FINGERPRINT "fingerprint" 291,
+            QUERY_WINDOW_PLAN "plan" 292,
+            QUERY_WINDOW_START "start" 293,
+            QUERY_WINDOW_LENGTH "length" 294,
+            QUERY_WINDOW_CALLS "calls" 295,
+            QUERY_WINDOW_ROWS "rows" 296,
+            QUERY_WINDOW_MEAN "mean" 297,
+            QUERY_WINDOW_P99 "p99" 298,
+            QUERY_WINDOW_SERIALIZATION_FAILURES "serialization_failures" 299,
+        }
         "sys" "PendingDrop" {
             PENDING_DROP_OBJECT "object" 360,
             PENDING_DROP_DROPPED "dropped" 361,
@@ -955,6 +968,7 @@ pub mod engine_ctor {
         "sys" "FieldValue" { FIELD_VALUE "FieldValue" }
         "sys" "QueryStats" { QUERY_STATS "QueryStats" }
         "sys" "QueryCtorStats" { QUERY_CTOR_STATS "QueryCtorStats" }
+        "sys" "QueryWindow" { QUERY_WINDOW "QueryWindow" }
         "sys" "PendingDrop" { PENDING_DROP "PendingDrop" }
         "sys" "Session" { SESSION "Session" }
         "sys" "SessionState" {

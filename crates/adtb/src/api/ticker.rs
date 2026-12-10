@@ -47,7 +47,8 @@ impl<R: Runtime> Ticker<R> {
             name,
             serving(move || {
                 let mut last = run.rt.now();
-                while let Some(now) = run.wait(every().unwrap_or(IDLE)) {
+                let mut io = run.rt.io();
+                while let Some(now) = run.wait(&mut io, every().unwrap_or(IDLE)) {
                     if every().is_some() && run.enter_step() {
                         step(now.saturating_since(last));
                         run.control.lock(&run.rt).stepping = false;
@@ -79,9 +80,8 @@ impl<R: Runtime> Ticker<R> {
         self.control.lock(&self.rt).paused = false;
     }
 
-    /// Wait `d`. Returns the instant it woke, `None` once stopped.
-    fn wait(&self, d: Duration) -> Option<Instant> {
-        let mut io = self.rt.io();
+    /// Wait `d` on `io`. Returns the instant it woke, `None` once stopped.
+    fn wait(&self, io: &mut R::Io, d: Duration) -> Option<Instant> {
         io.submit(Op::Timer {
             at: self.rt.now() + d,
         });

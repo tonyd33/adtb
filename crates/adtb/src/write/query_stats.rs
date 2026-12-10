@@ -12,6 +12,7 @@ use crate::exec::{RowsRead, Val, saturated};
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
+use super::query_windows::Open;
 use super::{Database, EngineRow, Error};
 
 /// The key of a row of `sys::query_stats`: the call's row of `catalog::registered`, its
@@ -31,6 +32,7 @@ pub(crate) struct QueryTally {
     /// The rows the calls read of each heap, and the calls that read none of a heap their
     /// programs list.
     heaps: Lock<BTreeMap<HeapId, (u64, u64)>>,
+    window: Open,
 }
 
 impl QueryTally {
@@ -44,7 +46,12 @@ impl QueryTally {
             serialization_failures: AtomicU64::new(0),
             retries: AtomicU64::new(0),
             heaps: Lock::new(BTreeMap::new()),
+            window: Open::default(),
         }
+    }
+
+    pub(super) fn window(&self) -> &Open {
+        &self.window
     }
 
     /// Returns the row of `catalog::registered` and the fingerprint the calls it counts have.
@@ -55,16 +62,19 @@ impl QueryTally {
     /// Count `n` rows the call returned.
     pub(crate) fn returned(&self, n: usize) {
         self.rows.fetch_add(n as u64, Ordering::Relaxed);
+        self.window.returned(n as u64);
     }
 
     /// Count `micros` microseconds an attempt of the call ran.
-    pub(crate) fn ran(&self, micros: u64) {
+    pub(crate) fn ran(&self, rt: &impl Runtime, micros: u64) {
         self.micros.fetch_add(micros, Ordering::Relaxed);
+        self.window.ran(rt, micros);
     }
 
     /// Count a serialization failure of an attempt, and a retry when `retried`.
     pub(crate) fn conflicted(&self, retried: bool) {
         self.serialization_failures.fetch_add(1, Ordering::Relaxed);
+        self.window.conflicted();
         if retried {
             self.retries.fetch_add(1, Ordering::Relaxed);
         }
@@ -126,6 +136,14 @@ pub(super) struct Queries {
     plans: Lock<BTreeMap<i64, i64>>,
 }
 
+impl Queries {
+    /// Returns each key's tally.
+    pub(super) fn tallies(&self, rt: &impl Runtime) -> Vec<(QueryKey, Arc<QueryTally>)> {
+        let tallies = self.tallies.lock(rt);
+        tallies.iter().map(|(k, t)| (*k, t.clone())).collect()
+    }
+}
+
 /// The fields of a row of `sys::query_ctor_stats`, in the order [`Database::query_ctor_stats`]
 /// gives them.
 const QUERY_CTOR_STATS: [CatFieldId; 7] = [
@@ -164,6 +182,7 @@ impl<R: Runtime> Database<R> {
             .or_insert_with(|| Arc::new(QueryTally::new(query, fingerprint)))
             .clone();
         tally.calls.fetch_add(1, Ordering::Relaxed);
+        tally.window.called();
         tally
     }
 

@@ -1,0 +1,52 @@
+# Setting StatsWindow to 0s closes the open window at once, and from then no call is counted in
+# any window, before or after a reopen: a call right after the set counts nowhere. Setting 1min
+# again opens a window from then, holding only the calls made after it, not those made while the
+# length was 0s, even with no wait between. `pause` waits 10ms while the length is 0s and 20ms
+# after it is 1min again; the setting commands are calls of their own, which the means of 10ms
+# or more leave out.
+host pause:sleeps
+migrate
+  module app
+  add module app
+  define fn pause (ms: I64) -> Text = host "pause" version "1.0"
+
+command
+  set setting StatsWindow = { length: 0s }
+----
+StatsWindow { id: settings.key(203), length: 0s }
+
+query
+  pause(10)
+----
+"pause"
+
+advance 2m
+
+query
+  count(w for w in sys::query_windows where w.mean >= 10ms)
+----
+0
+
+reopen
+
+query
+  pause(10)
+----
+"pause"
+
+command
+  set setting StatsWindow = { length: 1min }
+----
+StatsWindow { id: settings.key(203), length: 1min }
+
+query
+  pause(20)
+----
+"pause"
+
+advance 2m
+
+query
+  from w in sys::query_windows where w.mean >= 10ms select { length: w.length, mean: w.mean }
+----
+{ length: 1min, mean: 20ms }

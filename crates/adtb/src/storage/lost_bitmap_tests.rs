@@ -43,6 +43,8 @@ const HEADER_REGION: usize = 4096;
 const DATA: DataFile = DataFile::new(FILE, PAGE);
 const SMALL: DataFile = DataFile::new(FILE, SMALL_PAGE);
 const ROOTS_HEAP: u32 = 2;
+/// The owner of the free space and visibility maps of the roots heap.
+const ROOTS_MAPS: u32 = (1 << 30) + 1;
 
 fn options(frames: u64) -> OpenOptions {
     OpenOptions {
@@ -114,7 +116,8 @@ fn assert_quarantined<T: std::fmt::Debug>(got: &Result<T, Error>, what: &str) {
 /// What a refused call wrote before it met the damage, each page keeping its kind and owner.
 #[derive(Clone, Copy, PartialEq)]
 enum Writes {
-    /// Only status pages at open, and scrub cursor rows in the roots heap while unmarked.
+    /// Only status pages at open, and scrub cursor rows and the windows of query statistics in the
+    /// roots heap and its maps while unmarked.
     Open,
     /// Also the heap, every index, the counters and the first bitmap, for a row and its entries.
     Row,
@@ -139,6 +142,7 @@ impl Kept {
         let index = kind == PageKind::IndexLeaf as u16 || kind == PageKind::IndexInner as u16;
         kind == PageKind::CommitLog as u16
             || owner == ROOTS_HEAP
+            || owner == ROOTS_MAPS
             || self.writes != Writes::Open && owner == self.users
             || self.writes == Writes::Row
                 && (index || page == self.counters || page == Pid::FIRST_DATA)

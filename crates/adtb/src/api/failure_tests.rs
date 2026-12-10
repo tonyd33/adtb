@@ -162,7 +162,7 @@ fn damage_met_writing_a_lapsed_lease_fails_as_storage_and_marks_nothing() {
         );
         assert_eq!(BTreeSet::new(), db.testing().probe().marks());
         assert_eq!(0, db.tested().db.txns().unrecorded_aborts() - unrecorded);
-        db.close().expect("the database closes");
+        crate::test_world::api::close_meeting_one_of(db, &pages);
     });
 }
 
@@ -196,7 +196,13 @@ fn a_deployment_row_that_does_not_decode_fails_a_dump_as_storage() {
         };
         assert_eq!(Err(storage), got);
         assert_eq!(BTreeSet::new(), db.testing().probe().marks());
-        db.close().expect("the database closes");
+        assert_eq!(
+            Err(crate::test_world::api::windows_unwritten(
+                "registration origin 7"
+            )),
+            db.close(),
+            "the close's write of the open window meets the row"
+        );
     });
 }
 

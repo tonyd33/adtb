@@ -53,6 +53,7 @@ mod txn;
 pub mod typed;
 mod value;
 mod verify;
+mod windows;
 
 use admitted::{Authority, CALL_BYTES, Queued};
 use adtb_sys::panics::Inside;
@@ -330,7 +331,8 @@ struct LastHandle<R: Runtime>(Handle<R>);
 impl<R: Runtime> Drop for LastHandle<R> {
     fn drop(&mut self) {
         if !std::thread::panicking() {
-            self.0.enter().shut();
+            // A drop has no caller to name a failed close to; `Database::close` names it.
+            drop(self.0.enter().shut());
         }
     }
 }
@@ -368,7 +370,7 @@ struct Engine<R: Runtime> {
     /// The session of the program's own calls, ended at shut.
     process: Arc<server::Live>,
     /// The thread sampling the waits of role sessions' calls, started by the first.
-    sampler: std::sync::OnceLock<Arc<ticker::Ticker<R>>>,
+    sampler: Lock<Option<Arc<ticker::Ticker<R>>>>,
     /// The file settings, as the latest commit holds them.
     settings: Lock<Settings>,
     role_mentions: BTreeSet<String>,
@@ -380,6 +382,7 @@ struct Engine<R: Runtime> {
     verifier: Arc<verify::Verifier<R>>,
     /// The engine's background worker.
     background: Arc<maintenance::Background<R>>,
+    windows: Arc<windows::Windows<R>>,
     reaper: Arc<expiry::Reaper<R>>,
     /// The thread calling the program's metrics callback, when open gave one.
     reporter: Option<Arc<ticker::Ticker<R>>>,
@@ -431,7 +434,8 @@ impl<R: Runtime> Drop for Engine<R> {
         if self.pager.stop().stopped().is_some() {
             self.halt();
         } else if !std::thread::panicking() {
-            self.shut();
+            // A drop has no caller to name a failed close to; `Database::close` names it.
+            drop(self.shut());
         }
     }
 }
@@ -451,13 +455,16 @@ impl<R: Runtime> Engine<R> {
     ///
     /// Stop and join the threads of a database a fatal I/O failure stopped instead, writing
     /// nothing, and raise the failure as [`Engine::enter`] does.
-    fn shut(&self) {
+    ///
+    /// Fail with `Storage` naming the windows of `sys::query_windows` owed to the file when their
+    /// write fails; the close runs to its end first.
+    fn shut(&self) -> Result<(), Error> {
         if self.pager.stop().stopped().is_some() {
             self.halt();
             if !std::thread::panicking() {
                 self.pager.stop().check();
             }
-            return;
+            return Ok(());
         }
         let me = self.rt.current();
         if self
@@ -466,7 +473,7 @@ impl<R: Runtime> Engine<R> {
             .as_ref()
             .is_some_and(|c| c.by == me)
         {
-            return;
+            return Ok(());
         }
         let on_worker = self
             .sched
@@ -475,7 +482,7 @@ impl<R: Runtime> Engine<R> {
             .is_some_and(|s| s.runs_on(me));
         let closing = if on_worker {
             let Some(closing) = self.closing.try_lock() else {
-                return;
+                return Ok(());
             };
             closing
         } else {
@@ -500,7 +507,9 @@ impl<R: Runtime> Engine<R> {
             s.shutdown();
         }
         self.stop_reindexing();
+        let mut windows = Ok(());
         if was_open {
+            windows = self.windows.close_early();
             self.pager.close_owing(self.background.owes_mend());
             if let Some(a) = &self.archiver {
                 a.archive();
@@ -514,8 +523,9 @@ impl<R: Runtime> Engine<R> {
             w.wake();
         }
         if let Some(next) = self.successor() {
-            next.enter().shut();
+            next.enter().shut()?;
         }
+        windows
     }
 
     /// Stop and join every thread of a database a fatal I/O failure stopped, writing nothing more.
@@ -658,9 +668,12 @@ impl<R: Runtime> Database<R> {
     ///
     /// A close on a thread that runs submitted tasks, or on the thread already closing the
     /// database, returns at once while another close runs, before the file is released.
+    ///
+    /// Errors:
+    /// - `Storage` naming the windows of `sys::query_windows` owed to the file when their write
+    ///   fails; the close still runs to its end.
     pub fn close(self) -> Result<(), Error> {
-        self.engine.enter().shut();
-        Ok(())
+        self.engine.enter().shut()
     }
 }
 
@@ -780,6 +793,7 @@ struct Parts {
     deployed: bundle::Stored,
     settings: Settings,
     findings: verify::Findings,
+    windows: windows::Held,
 }
 
 /// Returns the setup of the write path over `catalog`.
@@ -901,7 +915,7 @@ impl<R: Runtime> Engine<R> {
         let compiled = catalog.checking().clone();
         let schema = compiled.shared_schema().clone();
         let normal = migrate::normal(&compiled)?;
-        let (findings, volatile) =
+        let (findings, windows, volatile) =
             verify::held_rows(&catalog, &pager, &txns, &schema, options, true)?;
         let setup = setup_of(&catalog, schema, normal, &pager, txns, options);
         let db = write::Database::new(
@@ -920,6 +934,7 @@ impl<R: Runtime> Engine<R> {
                 deployed: bundle::Stored::default(),
                 settings: Settings::default(),
                 findings,
+                windows,
             },
             pager,
             db,
@@ -971,6 +986,7 @@ impl<R: Runtime> Engine<R> {
             parts.findings,
             schema,
         );
+        let windows = windows::Windows::opened(&verifier, parts.windows, schema, &parts.settings)?;
         let background = maintenance::Background::new(
             verifier.clone(),
             parts.compiled.shared_schema().clone(),
@@ -1010,7 +1026,7 @@ impl<R: Runtime> Engine<R> {
             deployment: catalog.deployment(),
             activity,
             process,
-            sampler: std::sync::OnceLock::new(),
+            sampler: Lock::new(None),
             settings: Lock::new(parts.settings),
             role_mentions,
             file: file.to_owned(),
@@ -1019,6 +1035,7 @@ impl<R: Runtime> Engine<R> {
             catalog,
             verifier,
             background,
+            windows,
             reaper,
             reporter,
             archiver,
@@ -1157,7 +1174,7 @@ impl<R: Runtime> Engine<R> {
         for c in &registered {
             c.explained(&mut bundles);
         }
-        let (findings, mut volatile) = migrated
+        let (findings, windows, mut volatile) = migrated
             .then(|| verify::held_rows(&catalog, &pager, &txns, &schema, options, clog_damaged))?;
         volatile.extend([deployed.pending_drops(&schema, &catalog)?]);
         let retained = if writable {
@@ -1201,6 +1218,7 @@ impl<R: Runtime> Engine<R> {
                 deployed,
                 settings,
                 findings,
+                windows,
             },
             pager,
             db,
@@ -1239,13 +1257,17 @@ impl<R: Runtime> Engine<R> {
 
     /// Start the thread sampling the waits of role sessions' calls, unless it runs.
     fn sample_waits(&self) {
-        let start = || server::sample(self.rt.clone(), self.activity.clone());
-        self.sampler.get_or_init(start);
+        let mut sampler = self.sampler.lock(&self.rt);
+        if sampler.is_none() {
+            *sampler = Some(server::sample(self.rt.clone(), self.activity.clone()));
+        }
     }
 
     fn stop_reporter(&self) {
+        self.windows.stop();
         self.activity.end(self.process.id());
-        if let Some(s) = self.sampler.get() {
+        let sampler = self.sampler.lock(&self.rt).clone();
+        if let Some(s) = sampler {
             s.stop();
         }
         if let Some(r) = &self.reporter {

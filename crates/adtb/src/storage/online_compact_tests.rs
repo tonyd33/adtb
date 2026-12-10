@@ -113,6 +113,7 @@ fn compact_starts_a_job_and_the_database_moves_to_the_new_file() {
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &Log::default(), &no_create());
         let old = file_id_at(&rt, FILE).unwrap();
+        let mut older = Some(insert_uncommitted(&db, 2 * SEEDED));
         let job = printed(&db, r#"compact into "copy.adt""#);
         assert_eq!(vec!["{ job: jobs.key(1) }".to_owned()], job);
         let text = "from j in sys::jobs where j.id == sys::jobs.key(1) \
@@ -132,11 +133,21 @@ fn compact_starts_a_job_and_the_database_moves_to_the_new_file() {
             );
             assert_eq!(&whole, row);
             let done: f64 = done.parse().unwrap();
+            if phase.starts_with("waiting")
+                && let Some(t) = older.take()
+            {
+                t.rollback().unwrap();
+            }
             if seen.last().is_none_or(|(p, d)| *p != phase || *d != done) {
                 seen.push((phase, done));
             }
             nap(&rt, Duration::from_millis(1));
         }
+        assert!(
+            older.is_none(),
+            "the job never waited for the older transaction"
+        );
+        drop(older);
         assert_reached("a phase of the job", seen.len(), 2);
         for pair in seen.windows(2) {
             assert!(pair[0].1 <= pair[1].1, "the job's progress fell: {seen:?}");

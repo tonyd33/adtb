@@ -384,6 +384,7 @@ impl<R: Runtime> Engine<R> {
                     .resume_sequence(r, self.db.sequence_next(r))
                     .map_err(|w| qe.write_error(TxnId(0), w))?;
             }
+            self.windows.close_early()?;
             let kept = self.verifier.carried_rows(schema);
             qe.verifier
                 .carry_rows(&kept.map_err(|e| failed(e.into()))?)?;

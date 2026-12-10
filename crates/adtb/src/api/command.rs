@@ -812,15 +812,16 @@ impl<R: Runtime> Engine<R> {
             writer.latch_expired()?;
         }
         self.swap_rows(schema, settings, Old::Ctor(setting), [row.clone()].into())?;
-        let window = {
+        let (window, stats) = {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
             self.background.configure(&settings);
             self.db.keep_conflicts(settings.conflict_log());
             let (every, keep) = settings.sampling();
             self.activity.waits().configure(every, keep);
-            settings.window
+            (settings.window, settings.stats())
         };
+        self.windows.configure(stats);
         held.set_retention(window)?;
         let elem = Ty::Data {
             def,

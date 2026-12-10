@@ -162,7 +162,7 @@ impl<R: Runtime> Entered<'_, R> {
             .statements_with(admitted.leave(), tx, text, local, items, &mut between);
         if let Some(t) = p.tally() {
             let micros = self.rt.now().saturating_since(began).as_micros();
-            t.ran(u64::try_from(micros).unwrap_or(u64::MAX));
+            t.ran(&self.rt, u64::try_from(micros).unwrap_or(u64::MAX));
         }
         let commanded = !ran.is_empty();
         let failed = |error, ends, violated| {

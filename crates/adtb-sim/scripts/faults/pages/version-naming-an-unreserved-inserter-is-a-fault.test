@@ -6,4 +6,4 @@ scribble heap app::notes Note
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.015251Z, where: "heap app::notes Note of app::notes.Note: slot 0 names unreserved inserter the first id past the reservation" }
+Structure { id: verify_findings.key(1), run: RunId(1), at: 2026-01-01T00:00:00.016054Z, where: "heap app::notes Note of app::notes.Note: slot 0 names unreserved inserter the first id past the reservation" }

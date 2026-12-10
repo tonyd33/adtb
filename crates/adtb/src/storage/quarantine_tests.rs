@@ -816,7 +816,15 @@ fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_inco
         assert_eq!(BTreeSet::new(), marks(&db));
         assert_eq!(None, t.probe().mapped_to(times), "the unreadable page");
         assert_eq!(None, t.probe().mapped_to(orphan), "the page no walk holds");
-        db.close().unwrap();
+        let damaged = format!(
+            "the record of the retention window is damaged: page {} is unreadable",
+            times.0
+        );
+        assert_eq!(
+            Err(api::windows_unwritten(&damaged)),
+            db.close(),
+            "the close's write of the open window meets the page"
+        );
     });
 }
 
@@ -878,7 +886,8 @@ fn a_checkpoint_meeting_an_unreadable_list_page_leaves_the_database_writable_and
         api::results(&db, r#"insert users { id: users.key(99), name: "x" }"#);
         assert_eq!(BTreeSet::new(), marks(&db));
         assert_eq!(None, t.probe().mapped_to(list));
-        db.close().unwrap();
+        let pages = t.pages(Object::CatalogRows).unwrap();
+        api::close_meeting_one_of(db, &pages);
     });
 }
 

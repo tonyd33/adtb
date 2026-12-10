@@ -29,6 +29,7 @@ const FIELD_STATS: CatRelId = engine_rel::FIELD_STATS.id();
 const FIELD_VALUES: CatRelId = engine_rel::FIELD_VALUES.id();
 const QUERY_STATS: CatRelId = engine_rel::QUERY_STATS.id();
 const QUERY_CTOR_STATS: CatRelId = engine_rel::QUERY_CTOR_STATS.id();
+const QUERY_WINDOWS: CatRelId = engine_rel::QUERY_WINDOWS.id();
 const ARCHIVE: CatRelId = engine_rel::ARCHIVE.id();
 const CONFLICTS: CatRelId = engine_rel::CONFLICTS.id();
 const HORIZONS: CatRelId = engine_rel::HORIZONS.id();
@@ -193,7 +194,7 @@ impl<R: Runtime> Database<R> {
     /// Returns the rows of volatile relation `rel` now.
     ///
     /// Fail with `Unsupported` naming `rel` when nothing fills it: no filler of this engine, an
-    /// activity filler not watching, or rows the open did not hold.
+    /// activity or window filler not watching, or rows the open did not hold.
     pub(super) fn volatile_rows(&self, rel: RelId) -> Result<BTreeSet<Val>, Error> {
         let id = held_id(self.schema.ids().relation_id(rel));
         let unfilled = || {
@@ -223,6 +224,7 @@ impl<R: Runtime> Database<R> {
             }
             JOBS => held(Some(BTreeSet::new())),
             VERIFY_FINDINGS | FORMAT | PROCESS_OPTIONS | PENDING_DROPS => held(None),
+            QUERY_WINDOWS => self.window_rows().unwrap_or_else(|| Err(unfilled())),
             COMMIT_TIMES | SAFE_SNAPSHOTS => self.past_marks(rel, id),
             _ => Err(unfilled()),
         }

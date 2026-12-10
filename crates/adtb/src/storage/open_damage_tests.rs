@@ -1000,7 +1000,8 @@ fn the_roots_heap_marks_the_database_at_open_and_nothing_once_running() {
             db.testing().probe().marks(),
             "once running"
         );
-        db.close().unwrap();
+        let pages = db.testing().pages(Object::CatalogRows).unwrap();
+        api::close_meeting_one_of(db, &pages);
     });
     let mut sim2 = Sim::with_files(42, Config::default(), files.clone());
     finished(&mut sim2, |rt| {

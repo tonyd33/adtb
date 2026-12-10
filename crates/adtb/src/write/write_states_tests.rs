@@ -560,7 +560,8 @@ fn registration_finds_stale_exactly_the_readers_that_refuse_the_enable() {
 }
 
 /// A lost write of a leaf of the unique `web-2` holds pending: a later migration meets the stale
-/// leaf and applies, and the open that settles the drop succeeds and frees the leaf.
+/// leaf and applies, and the open that settles the drop succeeds and frees the leaf, which a later
+/// write may reuse.
 #[test]
 fn a_lost_write_under_a_pending_drop_is_met_by_a_migration_and_freed_by_the_settling_open() {
     use adtb_testkit::damage::DataFile;
@@ -634,5 +635,22 @@ fn a_lost_write_under_a_pending_drop_is_met_by_a_migration_and_freed_by_the_sett
         pager.close();
         got
     });
-    assert_eq!((0, false), after, "the drop settled and the leaf is free");
+    let files = sim.files();
+    let held = DATA.page(&files, leaf);
+    let unique = (storage::kind(&old), owner(&old));
+    let freed = !after.1 || (storage::kind(held), owner(held)) != unique;
+    assert_eq!(
+        (0, true),
+        (after.0, freed),
+        "the drop settled and the leaf is free or another object's"
+    );
+}
+
+/// Returns the owner a page's header names.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "reads the owner from a file image, which has no guard"
+)]
+fn owner(page: &[u8]) -> u32 {
+    storage::owner(page)
 }

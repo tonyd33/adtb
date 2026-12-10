@@ -143,6 +143,8 @@ pub(super) enum Failure {
     Stopped(FatalIo),
     /// The database's file did not open after a compaction's switch, as stated.
     Lost(String),
+    /// The write of the windows of `sys::query_windows` owed to the file failed, as stated.
+    Windows(String),
 }
 
 impl fmt::Display for Failure {
@@ -160,6 +162,12 @@ impl fmt::Display for Failure {
             Failure::Aside { path, refused } => write!(f, "`{path}`: {refused}"),
             Failure::Stopped(failure) => write!(f, "{failure}"),
             Failure::Lost(why) => write!(f, "{why}"),
+            Failure::Windows(why) => {
+                write!(
+                    f,
+                    "the windows of sys::query_windows were not written: {why}"
+                )
+            }
         }
     }
 }

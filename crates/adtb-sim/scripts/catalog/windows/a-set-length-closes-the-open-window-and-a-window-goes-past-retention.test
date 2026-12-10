@@ -1,0 +1,71 @@
+# Setting StatsWindow to another length closes the open window at once, its length cut to the
+# set, and the next window takes the new length: after a whole 1min window, the set to 2min
+# closes the window holding only the set, and the window from the set lasts 2min. The engine
+# deletes a window once it ended more than StatsRetention ago, at the next window's close: with a
+# retention of 3min, the 1min window that ended about 4min before the third window closes is gone
+# and the 2min window that ended 2min before it stays. `pause` waits 10ms in the first window,
+# 20ms in the 2min one and 30ms in the next; the setting commands are calls of their own, which
+# the means of 10ms or more leave out. The deleted window is gone from the file too, so a reopen
+# does not read it.
+host pause:sleeps
+migrate
+  module app
+  add module app
+  define fn pause (ms: I64) -> Text = host "pause" version "1.0"
+
+query
+  pause(10)
+----
+"pause"
+
+advance 1m
+
+command
+  set setting StatsWindow = { length: 2min }
+----
+StatsWindow { id: settings.key(203), length: 2min }
+
+query
+  pause(20)
+----
+"pause"
+
+advance 2m
+
+query
+  from w in sys::query_windows where w.mean >= 10ms select { length: w.length, mean: w.mean }
+----
+{ length: 1min, mean: 10ms }
+{ length: 2min, mean: 20ms }
+
+query
+  from a in sys::query_windows, b in sys::query_windows
+  where a.mean == 10ms and b.mean == 20ms select b.start >= a.start + a.length
+----
+True
+
+command
+  set setting StatsRetention = { keep: 3min }
+----
+StatsRetention { id: settings.key(204), keep: 3min }
+
+query
+  pause(30)
+----
+"pause"
+
+advance 2m
+
+query
+  from w in sys::query_windows where w.mean >= 10ms select { length: w.length, mean: w.mean }
+----
+{ length: 2min, mean: 20ms }
+{ length: 2min, mean: 30ms }
+
+reopen
+
+query
+  from w in sys::query_windows where w.mean >= 10ms select { length: w.length, mean: w.mean }
+----
+{ length: 2min, mean: 20ms }
+{ length: 2min, mean: 30ms }

@@ -1333,9 +1333,13 @@ fn rot_open(rt: SimRuntime, seen: &mut Seen) -> Result<Option<Database<SimRuntim
     }
 }
 
+/// Close `db`. A close may fail as a refusal naming damage, or as the storage failure naming the
+/// page its write of the open window of query statistics met, which marks nothing.
 fn rot_close<R: Runtime>(db: Database<R>) -> Result<(), String> {
     match db.close() {
-        Err(e) if !is_damage_refusal(&e) => Err(format!("close: {e:?}")),
+        Err(e) if !is_damage_refusal(&e) && !e.to_string().contains("not written: page ") => {
+            Err(format!("close: {e:?}"))
+        }
         _ => Ok(()),
     }
 }

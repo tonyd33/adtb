@@ -235,6 +235,18 @@ open and holds them in memory for reads. Group `marks` is never written: the ope
 of the finding that set it leaves the mark named, and the end of a rebuild drops each row whose
 object is no longer quarantined.
 
+`sys::query_windows` keeps each window as group `window S`, S the window's start in
+microseconds, one row of constructor `QueryWindow` per key, its fields the presence flag and key
+of `query`, the fingerprint as one integer, the presence flag and key of `plan`, the start as an
+instant, then the length, calls, rows, mean, p99 and serialization failures as integers, times in
+microseconds. A reader refuses at open a row of the relation with other fields or a group other
+than its start's. The windows' writer holds the same lock as the writers of `verify`, writes the
+group of a window as it closes and deletes the group of a window past `StatsRetention` at a
+later close; a compaction carries every group as it carries those of `verify`. A read of
+`sys::query_windows` reads the groups from the file; the engine holds in memory only the open
+window and each closed window whose write has not yet committed, and drops a closed window at
+once while the file keeps nothing.
+
 ## 6. The background scrub
 
 The engine has one background worker: one thread through the runtime's

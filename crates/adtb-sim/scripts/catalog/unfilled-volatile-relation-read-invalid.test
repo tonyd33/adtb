@@ -2,9 +2,6 @@
 # empty.
 use empty
 
-error Invalid { detail: "a read of `sys::query_windows` does not run in this engine yet" }
-  from w in sys::query_windows select w
-
 error Invalid { detail: "a read of `sys::collations` does not run in this engine yet" }
   from c in sys::collations select c
 

@@ -16,12 +16,6 @@ adhoc error Invalid { detail: "setting ReplicaWait does not take effect in this 
 adhoc error Invalid { detail: "setting FeedRetention does not take effect in this engine yet" }
   set setting FeedRetention = { keep: 1s }
 
-adhoc error Invalid { detail: "setting StatsWindow does not take effect in this engine yet" }
-  set setting StatsWindow = { length: 1s }
-
-adhoc error Invalid { detail: "setting StatsRetention does not take effect in this engine yet" }
-  set setting StatsRetention = { keep: 1s }
-
 adhoc error Invalid { detail: "setting BlockingNoticePeriod does not take effect in this engine yet" }
   set setting BlockingNoticePeriod = { period: 1s }
 

@@ -1,0 +1,71 @@
+# Windows are kept in the database file: they are read again after a reopen and after an online
+# compaction switches to its new file, which leaves no job running and no finding, and a dump
+# does not hold them, so a restore of it has none of the source's: only those of the calls the
+# restore made itself, whose means are under 10ms. A close and a compaction's switch each close
+# the open window early and write it, its length the time it was open. `pause` waits 10ms in the
+# first window, 30ms in the window open at the reopen and 50ms in the window open at the
+# compaction.
+host pause:sleeps
+migrate
+  module app
+  add module app
+  define fn pause (ms: I64) -> Text = host "pause" version "1.0"
+
+query
+  pause(10)
+----
+"pause"
+
+advance 1m
+
+query
+  pause(30)
+----
+"pause"
+
+reopen
+
+query
+  from w in sys::query_windows where w.mean >= 10ms
+  select { whole: w.length == 1min, mean: w.mean, p99: w.p99 }
+----
+{ mean: 10ms, p99: 10ms, whole: true }
+{ mean: 30ms, p99: 30ms, whole: false }
+
+query
+  pause(50)
+----
+"pause"
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(1) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs) + count(f for f in sys::verify_findings)
+----
+0
+
+query
+  from w in sys::query_windows where w.mean >= 10ms
+  select { whole: w.length == 1min, mean: w.mean, p99: w.p99 }
+----
+{ mean: 10ms, p99: 10ms, whole: true }
+{ mean: 30ms, p99: 30ms, whole: false }
+{ mean: 50ms, p99: 50ms, whole: false }
+
+run
+  dump to "out/d"
+
+restore out/d to r.adt
+----
+
+reopen
+
+query
+  count(w for w in sys::query_windows where w.mean >= 10ms)
+----
+0

@@ -50,6 +50,11 @@ pub fn fail(site: Site, occurrence: usize) {
     });
 }
 
+/// Returns whether the run [`fail`] named on this thread has not been failed yet.
+pub fn pending() -> bool {
+    STATE.with(|s| s.borrow().fail.is_some())
+}
+
 /// Returns every run of a step on this thread since the last call, and starts the count
 /// again. No run is counted or failed on a thread before its first call or [`fail`].
 pub fn reached() -> Vec<Run> {

@@ -241,7 +241,7 @@ fn bundle_file(header: &str, body: &str, log: &[String]) -> Result<String, Strin
 }
 
 /// Advance the simulated clock by `d`.
-fn sleep(rt: &SimRuntime, d: Duration) {
+pub(super) fn sleep(rt: &SimRuntime, d: Duration) {
     let mut io = rt.io();
     let ticket = io.submit(Op::Timer { at: rt.now() + d });
     loop {
@@ -389,6 +389,8 @@ struct Script {
     clock: clock::Clock,
     faults: fault::State,
     out: Vec<Differs>,
+    /// The runtime of the process running, which a sleeping host function waits in.
+    running: role::Running,
 }
 
 impl Script {
@@ -399,6 +401,7 @@ impl Script {
         let first = self.steps[self.next].clone();
         self.next += 1;
         rt.disarm();
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(rt.clone());
         self.handles = Handles::default();
         self.tasks = task::Tasks::default();
         let (log, refused, stored) = match &first.head {
@@ -698,7 +701,12 @@ impl Script {
             Head::Log => self.log.extend(read::migrations(&step.body)),
             Head::Bundle { .. } | Head::Loose(_) => self.bundles.push(step.clone()),
             Head::Host(names) if names.is_empty() => self.options.host_fns = HostFns::new(),
-            Head::Host(names) => names.iter().for_each(|n| role::host(&mut self.options, n)),
+            Head::Host(names) => {
+                let running = &self.running;
+                names
+                    .iter()
+                    .for_each(|n| role::host(&mut self.options, n, running));
+            }
             _ => unreachable!("session runs only these before an open"),
         }
     }
@@ -1003,6 +1011,7 @@ fn run_steps(root: &Path, path: &Path, mut steps: Vec<Step>, clock: clock::Clock
         clock,
         faults: fault::State::new(FILE),
         out: Vec::new(),
+        running: role::Running::default(),
     };
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut sim = Sim::new(seed, Config::default());

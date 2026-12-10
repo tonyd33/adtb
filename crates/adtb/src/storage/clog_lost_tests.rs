@@ -702,8 +702,8 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
     assert_eq!(before, names(&sim));
 }
 
-/// Returns what each page of the commit log, the sequence counters and `app::users` is, and the
-/// mark its damage takes.
+/// Returns what each page of the commit log, the sequence counters, the roots heap and
+/// `app::users` is, and the mark its damage takes.
 fn kinds(db: &Database<SimRuntime>) -> BTreeMap<Pid, (&'static str, Quarantine)> {
     let t = db.testing();
     let clog = t.commit_log();
@@ -716,6 +716,9 @@ fn kinds(db: &Database<SimRuntime>) -> BTreeMap<Pid, (&'static str, Quarantine)>
     }
     for &p in clog.directory() {
         kinds.insert(p, ("directory", Quarantine::Database));
+    }
+    for p in t.owned(Object::CatalogRows).unwrap() {
+        kinds.insert(p, ("roots", Quarantine::Database));
     }
     let heap = t.heap("app::users", "User").unwrap();
     for p in t.owned(heap).unwrap() {
@@ -822,6 +825,7 @@ fn a_lost_write_of_each_page_an_insert_changes_is_refused_on_read_and_reported_b
         ("heap", 2),
         ("index", 1),
         ("root", 1),
+        ("roots", 2),
         ("status", 1),
     ];
     assert_eq!(BTreeMap::from(want), reached);

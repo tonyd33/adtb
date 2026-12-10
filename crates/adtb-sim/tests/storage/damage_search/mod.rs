@@ -1066,18 +1066,18 @@ const PINNED: &[Pinned] = {
         (LostCurrent, Kind::Engine, 5, 852, (Damaged, CatalogRoot, Opening)),
         (LostCurrent, Kind::Engine, 5, 860, (Damaged, Counters, Opening)),
         (LostCurrent, Kind::Engine, 5, 853, (Damaged, CommitTimes, Opening)),
-        (LostCurrent, Kind::CommitLog, 1001, 885, (Damaged, CommitLog, Opening)),
+        (LostCurrent, Kind::CommitLog, 1001, 889, (Damaged, CommitLog, Opening)),
         (LostCurrent, Kind::CommitLog, 5, 902, (Settled, CommitLog, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 904, (Damaged, LsnMap, Opening)),
-        (LostCurrent, Kind::LsnMap, 5, 904, (Unarmed, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 906, (Damaged, LsnMap, Opening)),
+        (LostCurrent, Kind::LsnMap, 5, 906, (Unarmed, LsnMap, Opening)),
         (LostCurrent, Kind::Bitmap, 5, 891, (Damaged, Bitmap, Opening)),
         (LostCurrent, Kind::Marks, 5, 899, (Damaged, MarksPage, Opening)),
-        (LostCurrent, Kind::Heap, 1001, 886, (Damaged, Relation, Running)),
+        (LostCurrent, Kind::Heap, 1001, 890, (Damaged, Relation, Running)),
         (Recycled, Kind::Heap, 1001, 870, (Damaged, Relation, Running)),
         (Recycled, Kind::CommitLog, 2, 854, (Damaged, CommitLog, Running)),
-        (Flipped, Kind::Heap, 3, 866, (Damaged, Relation, Opening)),
+        (Flipped, Kind::Heap, 3, 868, (Damaged, Relation, Opening)),
         (Flipped, Kind::CommitLog, 5, 854, (Damaged, CommitLog, Opening)),
-        (UnreadableLasting, Kind::LsnMap, 5, 904, (Unread, LsnMap, Opening)),
+        (UnreadableLasting, Kind::LsnMap, 5, 906, (Unread, LsnMap, Opening)),
     ]
 };
 
@@ -1574,7 +1574,7 @@ enum Shows {
 /// page unreadable for good, which opens for verify; a lost write of an engine page past a
 /// recycle beside a damage list page unreadable for good, whose open meets the stale page and
 /// opens; a lost write of a status page whose
-/// settle's rewrite the crash after the tear of an engine page at 968 tears; and a lost write of a
+/// settle's rewrite the crash after the tear of an engine page at 972 tears; and a lost write of a
 /// status page beside the LSN map page unreadable for good, which verify reports from the log.
 const PINNED_PAIRS: &[PinnedPair] = &[
     (
@@ -1599,9 +1599,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         6,
-        (962, Kind::CommitLog),
+        (966, Kind::CommitLog),
         Point {
-            at: 968,
+            at: 972,
             injection: Injection::Torn,
         },
         Kind::Engine,
@@ -1609,9 +1609,9 @@ const PINNED_PAIRS: &[PinnedPair] = &[
     ),
     (
         3,
-        (971, Kind::CommitLog),
+        (975, Kind::CommitLog),
         Point {
-            at: 972,
+            at: 976,
             injection: Injection::Unreadable { lasting: true },
         },
         Kind::LsnMap,

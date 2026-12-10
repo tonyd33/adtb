@@ -1,0 +1,37 @@
+# A serialization failure of a call's attempt counts in the window open as the attempt ends, under
+# the call's key. The submitted update waits for transaction a's update of the same row, fails
+# once a commits, and commits on its rerun: one failure.
+migrate
+  module app
+  add module app
+  add type Item = { id: Key items, value: I64 }
+  add relation items : Item key id generate sequence
+
+run
+  insert items { value: 1 }
+
+begin a id A
+
+in a run
+  update i in items where i.id == items.key(1) set { i with value: 5 }
+
+submit t
+  update i in items where i.id == items.key(1) set { i with value: 7 }
+
+commit a
+
+observe t end
+----
+
+query
+  from i in items select i.value
+----
+7
+
+advance 1m
+
+query
+  from w in sys::query_windows where w.serialization_failures > 0
+  select w.serialization_failures
+----
+1

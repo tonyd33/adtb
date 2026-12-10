@@ -2,8 +2,9 @@
 //! grants and revokes, and the host functions of an open.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Wake, Waker};
+use std::time::Duration;
 
 use adtb::batch::{Batch, BatchBuilder, Schema, Type};
 use adtb::key::Scalar;
@@ -17,7 +18,7 @@ use adtb_lang::types::Ty;
 use adtb_sim::SimRuntime;
 
 use super::plan;
-use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected};
+use super::session::{Answer, Differs, arguments, call_rows, compare, refused, rejected, sleep};
 use super::txn::{Txns, asserted, named, pending};
 use super::{Head, Step};
 
@@ -240,21 +241,44 @@ pub(super) fn sent(
     })
 }
 
+/// The runtime of the process a script runs, once one runs.
+pub(super) type Running = Arc<Mutex<Option<SimRuntime>>>;
+
 /// Supply host function `name`, deterministic, answering its own name as text for each row: of
-/// version `V` when `name` is written `NAME@V`, else `1.0`.
-pub(super) fn host(options: &mut OpenOptions, name: &str) {
+/// version `V` when `name` is written `NAME@V`, else `1.0`. When `name` is written
+/// `NAME:sleeps`, supply instead `NAME` of version `1.0`, volatile, which waits in `running` the
+/// milliseconds its one `I64` argument states for each row before it answers.
+pub(super) fn host(options: &mut OpenOptions, name: &str, running: &Running) {
+    let (name, sleeps) = match name.strip_suffix(":sleeps") {
+        Some(name) => (name, Some(running.clone())),
+        None => (name, None),
+    };
     let (name, version) = name.split_once('@').unwrap_or((name, "1.0"));
     let reply = name.to_owned();
+    let det = if sleeps.is_some() {
+        Determinism::Volatile
+    } else {
+        Determinism::Deterministic
+    };
     let answer = move |b: &Batch| {
         let mut out = BatchBuilder::new(Schema::new(vec![Type::Scalar(Scalar::Text)]));
-        for _ in 0..b.len() {
+        for i in 0..b.len() {
+            if let Some(running) = &sleeps {
+                let adtb::key::Value::I64(ms) = b.value(0, i) else {
+                    panic!("a sleeping host function takes one I64");
+                };
+                let rt = running
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let rt = rt.expect("a host function runs in a process");
+                sleep(&rt, Duration::from_millis(ms.unsigned_abs()));
+            }
             out.push_row(&[adtb::key::Value::Text(reply.clone())])?;
         }
         Ok(out.finish())
     };
-    options
-        .host_fns
-        .register(name, version, Determinism::Deterministic, answer);
+    options.host_fns.register(name, version, det, answer);
 }
 
 /// Give or revoke each statement of the step's body in order as its role, the last refusal

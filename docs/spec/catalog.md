@@ -1434,9 +1434,24 @@ relation query_windows : QueryWindow volatile key (query, fingerprint, plan, sta
 
 The window length and retention are the file settings `StatsWindow`
 and `StatsRetention` (§10.2). A window is written when it closes; a
-crash may lose the window open at the time. Windows older than the
-retention are deleted by the engine. Rows survive restart, compaction
-and replica promotion, and are not part of a dump.
+close of the database, the switch of an online compaction and a set of
+`StatsWindow` to another length close the open window early, its
+length cut to that instant, and the next window takes the new length.
+While `StatsWindow` is `0s` no call is counted in any window. Each
+write of windows is a commit and shows in `sys::commit_times`. A close
+whose write of windows fails returns `Fatal { reason: Storage {..} }`
+naming the windows and the failure, after the close has ended; a
+compaction's switch fails with it. A crash may lose the
+window open at the time. While the file is unarmed or quarantined no
+window is kept. A window that ended more than the retention ago is
+deleted within one window length, within a second while `StatsWindow`
+is `0s`. Rows survive restart, compaction and replica promotion, and
+are not part of a dump.
+
+`mean` is the mean of the durations of the attempts that ended in the
+window. `p99` is at least the duration of nearest rank 99 in 100 of
+those attempts and exceeds it by at most a sixteenth of it; with at
+most 99 attempts that rank is the longest.
 
 ```adt
 query login_history (since: Instant) -> Set ({ start: Instant, plan: Option Key catalog::plans, p99: Duration }) =
@@ -2092,7 +2107,7 @@ settings.
 | `BlockingNoticePeriod` | how long after a refused migration or revoke the engine sends `BlockingMigration` to the sessions of each blocking bundle (§4.5) | `24h` |
 | `ReplicaVacuumWait` | the longest a replica's log replay waits for a read whose snapshot sees a row version the replay would remove, before cancelling it with `Retry { reason: ReplayConflict {..} }` ([replication.md](replication.md#12-reads-on-a-replica)) | `30s` |
 | `FeedRetention` | how long the log is kept for change streams ([interop.md](interop.md#52-change-streams)) | `7d` |
-| `StatsWindow` | the length of a query statistics window (§5.4) | `1min` |
+| `StatsWindow` | the length of a query statistics window (§5.4); at `0s` no window is recorded | `1min` |
 | `StatsRetention` | how long windows are kept (§5.4) | `30d` |
 | `WaitSampling` | the sampling interval and retention of wait samples (§6.2) | `every: 1s`, `keep` equal to `StatsRetention` |
 | `ConflictLog` | rows kept in `sys::conflicts` (§6.4) | `10000` |

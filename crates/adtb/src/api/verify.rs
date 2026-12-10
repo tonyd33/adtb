@@ -811,6 +811,16 @@ impl<R: Runtime> Verifier<R> {
         })
     }
 
+    /// Run `write`, a change of kept rows of a relation other than `sys::verify_findings`, as one
+    /// transaction of the write path, holding the one lock of every write of kept rows.
+    pub(super) fn write_kept(
+        &self,
+        write: impl FnOnce(catalog::Writer<'_>) -> Result<(), catalog::Error>,
+    ) -> Result<(), String> {
+        let held = self.findings.lock(&self.rt);
+        self.in_kept_transaction(&held, write)
+    }
+
     /// Run `write`, a change of kept rows, as one transaction of the write path.
     ///
     /// Precondition: the caller holds the findings, the one lock of every write of kept rows.
@@ -1170,8 +1180,17 @@ impl<R: Runtime> Entered<'_, R> {
 #[path = "verify_tests.rs"]
 mod tests;
 
-/// Returns what `verify` holds of the file and the rows of the volatile relations, with no kept
-/// rows when the commit log's damage leaves them unreadable.
+/// What `verify` holds of the file, the windows of query statistics the file holds, and the rows
+/// of the volatile relations.
+pub(super) type HeldRows = (
+    Findings,
+    super::windows::Held,
+    BTreeMap<RelId, BTreeSet<Val>>,
+);
+
+/// Returns what the file holds of `verify` and of the windows of query statistics, and the rows
+/// of the volatile relations, with no kept rows when the commit log's damage leaves them
+/// unreadable.
 pub(super) fn held_rows<R: Runtime>(
     catalog: &Catalog,
     pager: &Pager<R>,
@@ -1179,16 +1198,17 @@ pub(super) fn held_rows<R: Runtime>(
     schema: &Schema,
     options: &super::Sized<'_>,
     clog_damaged: bool,
-) -> Result<(Findings, BTreeMap<RelId, BTreeSet<Val>>), OpenError> {
+) -> Result<HeldRows, OpenError> {
     let kept = if clog_damaged {
         Vec::new()
     } else {
         catalog.kept(pager, txns).map_err(corrupt)?
     };
     let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
+    let windows = super::windows::Held::of(&kept, schema)?;
     let findings = Findings::of(kept, schema, table)?;
     let mut volatile =
         super::settings::process_options(schema, &options.shown()).map_err(corrupt)?;
     volatile.insert(table, findings.vals());
-    Ok((findings, volatile))
+    Ok((findings, windows, volatile))
 }

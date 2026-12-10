@@ -280,12 +280,20 @@ fn ranked(rt: &SimRuntime, what: &str) -> usize {
 const NOTE_IDS: &str = "from n in notes select n.id";
 
 /// Open the file at the migrations `texts`. Returns the failure of the open, or of a read of
-/// `notes` on the database it answers.
+/// `notes` on the database it answers. Fail unless the close fails exactly when the armed
+/// failure strikes it.
 fn told_at(rt: &SimRuntime, texts: &[&str]) -> (Option<String>, Option<Error>) {
     match open::open(rt, FILE, &log(texts), &options(1)) {
         Ok(db) => {
             let answered = call(&db, NOTE_IDS).err();
-            db.close().expect("the database closes");
+            let pending = armed::pending();
+            let closed = db.close().err();
+            assert_eq!(
+                pending && !armed::pending(),
+                closed.is_some(),
+                "the close fails exactly when the failure struck its write of the open window: \
+                 {closed:?}"
+            );
             (None, answered)
         }
         Err(e) => (Some(e.to_string()), None),

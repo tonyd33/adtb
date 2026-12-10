@@ -66,6 +66,8 @@ pub(super) struct Settings {
     conflicts: u64,
     /// The interval between samples of waits and how long a sample is kept.
     sampling: (Duration, Duration),
+    /// The length of a window of query statistics and how long a window is kept.
+    stats: (Duration, Duration),
     statement: Option<Duration>,
     transaction: Option<Duration>,
     idle: Option<Duration>,
@@ -93,6 +95,11 @@ impl Settings {
     /// Returns the interval between samples of waits and how long a sample is kept.
     pub(super) fn sampling(&self) -> (Duration, Duration) {
         self.sampling
+    }
+
+    /// Returns the length of a window of query statistics and how long a window is kept.
+    pub(super) fn stats(&self) -> (Duration, Duration) {
+        self.stats
     }
 
     /// Returns the rows `sys::conflicts` keeps.
@@ -128,6 +135,7 @@ impl Settings {
             budget: F64::new(0.0),
             conflicts: 0,
             sampling: (Duration::ZERO, Duration::ZERO),
+            stats: (Duration::ZERO, Duration::ZERO),
             statement: None,
             transaction: None,
             idle: None,
@@ -175,13 +183,13 @@ impl Settings {
             S::IdleLimit(l) => self.idle = l.map(micros),
             S::ConflictLog(n) => self.conflicts = n.unsigned(),
             S::WaitSampling { every, keep } => self.sampling = (micros(every), micros(keep)),
+            S::StatsWindow(l) => self.stats.0 = micros(l),
+            S::StatsRetention(k) => self.stats.1 = micros(k),
             S::StreamIdleLimit(_)
             | S::RequestWindow(_)
             | S::SafePointDelay(_)
             | S::ReplicaWait(_)
             | S::FeedRetention(_)
-            | S::StatsWindow(_)
-            | S::StatsRetention(_)
             | S::BlockingNoticePeriod(_)
             | S::ReplicaVacuumWait(_) => return Effect::NotYet,
         }
