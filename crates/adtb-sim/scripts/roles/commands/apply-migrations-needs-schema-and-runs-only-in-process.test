@@ -1,0 +1,30 @@
+# Through a session, `apply migrations` needs `schema`: a role without it is refused and audited.
+# Holding it, the command is still refused, since it runs only in process as a text of its own,
+# and the database stays at its version.
+seed 53
+option file_root ../fixtures/files
+use auth
+reopen
+role web
+
+grant
+  grant adhoc to web
+
+as web error Denied { detail: "role `web` lacks `schema`" }
+  apply migrations "migrations/0002-hash.adt"
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "web")
+----
+1
+
+grant
+  grant schema to web
+
+as web failed Invalid { detail: "`apply migrations` runs only in process, as a text of its own" }
+  apply migrations "migrations/0002-hash.adt"
+
+query
+  count(m for m in catalog::migrations)
+----
+1

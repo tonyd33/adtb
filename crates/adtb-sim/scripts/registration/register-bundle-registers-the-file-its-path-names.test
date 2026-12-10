@@ -1,0 +1,36 @@
+# `register bundle` registers the bundle file its path names, resolved against the file root, as
+# the schema owner, and returns the bundle's row of `catalog::bundles`. The registration is
+# durable, its calls run, and presenting the same file again returns the same row.
+seed 46
+option file_root ../fixtures/files
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+
+command
+  register bundle "bundles/web-1.0.adb"
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x8c51cb1119c443dca8943c1b8a1307c3c3595a343380c1cbc48d689dd1f429ba, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Active }
+
+call web-1.0 1
+----
+"ann"
+
+call web-1.0 2 committed
+  "bo"
+----
+users.key(2)
+
+reopen
+
+call web-1.0 1 rowsort
+----
+"ann"
+"bo"
+
+command
+  register bundle "bundles/web-1.0.adb"
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x8c51cb1119c443dca8943c1b8a1307c3c3595a343380c1cbc48d689dd1f429ba, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Active }

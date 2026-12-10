@@ -524,11 +524,28 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns this engine's open flag held exclusively at a moment when no call runs and no
+    /// transaction is open, `None` once [`TRIES`] looks of [`QUIET`] each found none. Calls that
+    /// start meanwhile wait for it.
+    ///
+    /// Fail with `Cancelled` once the engine closes.
+    pub(in crate::api) fn quiet(
+        &self,
+        mapping: &write::Mapping<'_, R>,
+    ) -> Result<Option<std::sync::RwLockWriteGuard<'_, bool>>, Error> {
+        for _ in 0..TRIES {
+            if let Some(open) = self.quiesce(mapping)? {
+                return Ok(Some(open));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns this engine's open flag held exclusively at a moment when no call runs and no
     /// transaction is open, `None` when [`QUIET`] passes without one. Calls that start while it
     /// waits for the calls running to end wait for it.
     ///
     /// Fail with `Cancelled` once the engine closes.
-    fn quiesce(
+    pub(in crate::api) fn quiesce(
         &self,
         mapping: &write::Mapping<'_, R>,
     ) -> Result<Option<std::sync::RwLockWriteGuard<'_, bool>>, Error> {
@@ -580,7 +597,7 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Run no metrics callback until the guard drops, waiting for the one running to end.
-    fn pause_reporter(&self) -> impl Drop + '_ {
+    pub(in crate::api) fn pause_reporter(&self) -> impl Drop + '_ {
         struct Paused<'a, R: Runtime>(Option<&'a super::super::ticker::Ticker<R>>);
         impl<R: Runtime> Drop for Paused<'_, R> {
             fn drop(&mut self) {
@@ -600,7 +617,7 @@ impl<R: Runtime> Engine<R> {
     /// leaving the engine to its successor.
     ///
     /// Precondition: the caller holds the open flag exclusively.
-    fn close_for_switch(&self) {
+    pub(in crate::api) fn close_for_switch(&self) {
         self.stop_reindexing();
         self.background.stop();
         self.stop_reporter();
@@ -618,7 +635,7 @@ impl<R: Runtime> Engine<R> {
     #[cfg(target_os = "linux")]
     fn reopen(&self, held: Option<super::super::file::Held>, why: &str) {
         let targets = self.targets.lock(&self.rt).clone();
-        let next = self.reopened().inspect(|engine| {
+        let next = self.reopened(&Log::default()).inspect(|engine| {
             *engine.held.lock(&engine.rt) = held;
             *engine.targets.lock(&engine.rt) = targets;
         });
@@ -629,10 +646,11 @@ impl<R: Runtime> Engine<R> {
     /// lost to every later call, with `why` and the failure.
     #[cfg(not(target_os = "linux"))]
     fn reopen(&self, why: &str) {
-        self.succeed(self.reopened(), why);
+        self.succeed(self.reopened(&Log::default()), why);
     }
 
-    fn reopened(&self) -> Result<Engine<R>, OpenError> {
+    /// Returns this engine's file opened again with `log`, as its successor would open.
+    pub(in crate::api) fn reopened(&self, log: &Log) -> Result<Engine<R>, OpenError> {
         let options = OpenOptions {
             create: None,
             ..self.options.clone()
@@ -642,7 +660,7 @@ impl<R: Runtime> Engine<R> {
             Engine::open(
                 self.rt.clone(),
                 &self.file,
-                &Log::default(),
+                log,
                 options,
                 &mut |_| Ok(()),
                 marked,
@@ -656,7 +674,7 @@ impl<R: Runtime> Engine<R> {
         Error::of_write(&self.db, self.schema(), TxnId(0), mapping.fail(w))
     }
 
-    fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {
+    pub(in crate::api) fn succeed(&self, next: Result<Engine<R>, OpenError>, why: &str) {
         let next = next.map(Handle::started).map_err(|e| format!("{why}: {e}"));
         if let Err(_twice) = self.next.set(next) {
             panic!("an engine switches to a successor once");

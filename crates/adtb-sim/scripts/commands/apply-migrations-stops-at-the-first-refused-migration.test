@@ -1,0 +1,26 @@
+# `apply migrations` applies its files in order, each as its own schema change, and stops at the
+# first refused: the refusal reaches the caller with its reason, and the versions produced before
+# it remain, the database serving calls at the last of them.
+seed 52
+option file_root ../fixtures/files
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+
+adhoc error SchemaRefused { operator: "add constraint no_ann = from u in users where u.name == \"ann\" select u", detail: "constraint auth::no_ann is violated by User { id: users.key(1), name: \"ann\", tier: Free }" }
+  apply migrations "migrations/0002-hash.adt" "migrations/0003-notes.adt" "migrations/0004-no-ann.adt"
+
+query
+  count(m for m in catalog::migrations)
+----
+3
+
+run
+  insert notes { body: "kept" }
+
+query
+  from n in notes select n.body
+----
+"kept"

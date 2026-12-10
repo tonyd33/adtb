@@ -1,0 +1,46 @@
+# `apply migrations` applies each file of the set beyond the database's version as the version its
+# name numbers, and returns one row of `catalog::migrations` per version produced, its hash the one
+# an open applying the same text gives. Later calls run at the new version, and a bundle
+# registered before keeps serving its calls. Presenting the set again applies nothing, and a
+# reopen with the shorter log keeps every version.
+seed 50
+option file_root ../fixtures/files
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+
+command
+  register bundle "bundles/web-1.0.adb"
+----
+Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pins: migrations.key(1), hash: 0x8c51cb1119c443dca8943c1b8a1307c3c3595a343380c1cbc48d689dd1f429ba, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Active }
+
+command
+  apply migrations "migrations/0002-hash.adt" "migrations/0003-notes.adt"
+----
+Migration { version: migrations.key(2), hash: 0x312af5a22883e1f34eb93175f522db97ad1b0699ecd929e6fb5d491c340624c3, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t2 }
+Migration { version: migrations.key(3), hash: 0xfdb2e8e624f9e61bc0864b9688c36e93c210222190b657e16aa5ec3153de2640, text: "module auth\nadd type Note = { id: Key notes, body: Text }\nadd relation notes : Note key id generate sequence\n", applied: t3 }
+
+call web-1.0 1
+----
+"ann"
+
+run
+  insert notes { body: "first" }
+
+query
+  from n in notes select n.body
+----
+"first"
+
+command
+  apply migrations "migrations/0002-hash.adt" "migrations/0003-notes.adt"
+----
+
+reopen
+
+query
+  { notes: count(n for n in notes), versions: count(m for m in catalog::migrations) }
+----
+{ notes: 1, versions: 3 }

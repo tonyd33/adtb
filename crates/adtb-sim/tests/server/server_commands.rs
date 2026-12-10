@@ -157,13 +157,13 @@ const COMMANDS: &[Row] = &[
         spec: "`register bundle \"file\"`",
         capability: "as registration requires",
         forms: &[],
-        unsupported: &["register bundle \"x.adb\""],
+        unsupported: &[],
     },
     Row {
         spec: "`apply migrations \"file\" ...`",
         capability: "`schema`",
         forms: &[],
-        unsupported: &["apply migrations \"x\""],
+        unsupported: &[],
     },
     Row {
         spec: "`print schema`",
@@ -337,8 +337,7 @@ fn grant_all(db: &Database<SimRuntime>, role: &str) {
 }
 
 /// The commands the engine does not run that no capability lets a role issue.
-const OWNER_ONLY_UNSUPPORTED: &[&str] =
-    &["register bundle \"x.adb\"", "restore from \"a\" to \"b\""];
+const OWNER_ONLY_UNSUPPORTED: &[&str] = &["restore from \"a\" to \"b\""];
 
 #[test]
 fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() {

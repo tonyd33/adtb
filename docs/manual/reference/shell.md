@@ -357,10 +357,10 @@ on: after a compaction, start a new chain with a full backup.
 `adtb explain FILE TEXT` prints the plan of a query, a write or a
 registered call, as `explain` does at a prompt (see Commands below).
 
-`adtb register FILE BUNDLE` registers the bundle file `BUNDLE` with the
-database as its owner, and prints the bundle's row of
-`catalog::bundles`. Its queries can then be explained with
-`adtb explain FILE 'B::q(args)'`.
+`adtb register FILE BUNDLE` runs the command `register bundle` on the
+database, registering the bundle file `BUNDLE` as the database's owner,
+and prints the bundle's row of `catalog::bundles`. Its queries can then
+be explained with `adtb explain FILE 'B::q(args)'`.
 
 `adtb upgrade FILE --finalize` finalizes an upgrade to this release's
 file format, which cannot be undone, and prints the row of `sys::format`.
@@ -370,14 +370,16 @@ $ adtb upgrade shelter.db --finalize
 Format { id: format.key(1), file: "shelter.db", page_size: 8192, format: 6, readable_by: "0.1.0", finalized: True, release: "0.1.0" }
 ```
 
-`adtb migrate FILE MIGRATION...` and `adtb serve FILE` are part of the
-specification and refused by this release. Give migrations with
-`--schema` instead, and open a file from one process.
+`adtb migrate FILE MIGRATION...` runs the command `apply migrations`
+on the database with the migration files `MIGRATION`, each named by its
+number, such as `0003-age.adt`, and prints a row of
+`catalog::migrations` for each version it produced.
 
-<!-- exit 1 2 -->
+`adtb serve FILE` is part of the specification and refused by this
+release. Open a file from one process.
+
+<!-- exit 2 -->
 ```console
-$ adtb migrate shelter.db age.adt
-`apply migrations` does not run in this engine yet
 $ adtb serve shelter.db --pool 8GiB
 `serve` does not run in this engine yet
 ```
@@ -440,12 +442,17 @@ VacuumBudget { id: settings.key(207), io: 0.2, cpu: 0.5 }
 adtb> \q
 ```
 
-`retire bundle B` runs too, on a bundle a program registered
-([the Rust API](rust-api.md#supersede-and-retire)). `supersede bundle`
-needs a live bundle to supersede by, and the shell has none. The
-specification lists more commands, among them `pin plan`, `register
-bundle` and `export` to anything but CSV. The engine does not run them
-yet and answers, for example, `` `pin plan` does not run in this engine
-yet ``; the tools above register a bundle. The commands and
+`register bundle "PATH"` registers the bundle file at `PATH`, a relative
+path read from the working directory, and prints its row of
+`catalog::bundles`, as `adtb register` does. `apply migrations "PATH"
+...` applies migration files read likewise, as `adtb migrate` does,
+while other calls wait. `retire bundle B` runs
+too, on a registered bundle
+([the Rust API](rust-api.md#supersede-and-retire)), and `supersede
+bundle B by B2` supersedes it by another live bundle of its family. The
+specification lists more commands, among them `pin plan` and `export`
+to anything but CSV. The engine does not run
+them yet and answers, for example, `` `pin plan` does not run in this
+engine yet ``. The commands and
 their privileges are in
 [the specification](../../spec/catalog.md#9-operational-commands).

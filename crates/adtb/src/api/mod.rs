@@ -1,6 +1,9 @@
 //! The public interface: open a `Database`, run texts and calls, and read their results.
 
 mod admitted;
+mod apply;
+#[cfg(test)]
+mod apply_tests;
 mod arrow;
 mod backup;
 mod bundle;
@@ -180,8 +183,8 @@ pub struct OpenOptions {
     pub workers: Option<usize>,
     /// The rounds a fixpoint may take before its statement is rejected for its limit.
     pub fix_rounds: Option<usize>,
-    /// The directory a file scan resolves a relative path against; the working directory when
-    /// `None`.
+    /// The directory a file scan and `register bundle` resolve a relative path against; the
+    /// working directory when `None`.
     pub file_root: Option<PathBuf>,
     /// The directories a server reads files from, none when empty. A relative one resolves as a
     /// file scan's path does. The in-process API is not confined to them.
@@ -393,6 +396,8 @@ struct Engine<R: Runtime> {
     /// Set while a compaction waits to hold `open` exclusively: a call entering from outside
     /// every call waits until it clears.
     pausing: std::sync::atomic::AtomicBool,
+    /// Set while an `apply migrations` runs.
+    applying: Arc<std::sync::atomic::AtomicBool>,
     /// Held across a whole close, the files' release included.
     closing: Lock<()>,
     /// The close in progress, shared with every submitted call.
@@ -581,7 +586,8 @@ impl<R: Runtime> Database<R> {
         })
     }
 
-    /// Returns the schema ad hoc text is checked against.
+    /// Returns the schema of the version the database opened at. Ad hoc text is checked
+    /// against the version the database is at, later after an `apply migrations`.
     pub fn schema(&self) -> &CommittedSchema {
         &self.schema
     }
@@ -598,30 +604,50 @@ impl<R: Runtime> Database<R> {
     /// more.
     ///
     /// A database without replicas commits at `local` whatever level the options name.
+    ///
+    /// Text that is `apply migrations` alone runs in no transaction: once no call runs and no
+    /// transaction is open, calls that start meanwhile waiting, it opens the file again with the
+    /// migrations applied, and those calls then run at the new version. Another `apply
+    /// migrations` presented meanwhile fails with `MigrationInProgress`.
     pub fn query_text(
         &self,
         text: &str,
         params: &[(&str, Ty, Val)],
         opts: &CallOptions,
     ) -> Result<Vec<DynRows>, Error> {
-        let e = &self.engine.call()?;
-        let caller = e.principal(opts.assert.as_ref())?;
-        let p = e.admit_text(Prepared::new(
-            &e.compiled,
-            &e.hash,
-            &e.explained(),
-            text,
-            params,
-            caller,
-        ))?;
-        let queued = Queued::new(
-            Priority::AdHoc,
-            opts.priority,
-            opts.deadline,
-            CALL_BYTES + text.len() + p.bytes(),
-        );
-        let admitted = e.admit_program(p, &queued, Authority::Owner)?;
-        e.call(&admitted, opts, || {}).map(|done| done.value)
+        let claim = apply::presented(text)
+            .then(|| self.claim_applying())
+            .transpose()?;
+        let paths = {
+            let e = &self.engine.call()?;
+            let caller = e.principal(opts.assert.as_ref())?;
+            let p = e.admit_text(Prepared::new(
+                &e.compiled,
+                &e.hash,
+                &e.explained(),
+                text,
+                params,
+                caller,
+            ))?;
+            match apply::paths(&p)? {
+                Some(paths) => paths,
+                None => {
+                    let queued = Queued::new(
+                        Priority::AdHoc,
+                        opts.priority,
+                        opts.deadline,
+                        CALL_BYTES + text.len() + p.bytes(),
+                    );
+                    let admitted = e.admit_program(p, &queued, Authority::Owner)?;
+                    return e.call(&admitted, opts, || {}).map(|done| done.value);
+                }
+            }
+        };
+        let claim = match claim {
+            Some(claim) => claim,
+            None => self.claim_applying()?,
+        };
+        self.apply_migrations(&paths, claim)
     }
 
     /// Run `verify` over relation variable `relation`, or the whole database, while the database
@@ -960,7 +986,6 @@ impl<R: Runtime> Engine<R> {
             db,
             catalog,
         } = opened;
-        let role_mentions = server::mentioned(catalog.source());
         let schema = parts.compiled.committed();
         let format = settings::format_row(schema, &pager, file).map_err(corrupt)?;
         db.set_volatile(
@@ -1028,7 +1053,7 @@ impl<R: Runtime> Engine<R> {
             process,
             sampler: Lock::new(None),
             settings: Lock::new(parts.settings),
-            role_mentions,
+            role_mentions: server::mentioned(catalog.source()),
             file: file.to_owned(),
             pager,
             db,
@@ -1041,6 +1066,7 @@ impl<R: Runtime> Engine<R> {
             archiver,
             open: RwLock::new(true),
             pausing: std::sync::atomic::AtomicBool::new(false),
+            applying: Arc::default(),
             closing: Lock::new(()),
             close: Arc::default(),
             sched: Lock::new(None),

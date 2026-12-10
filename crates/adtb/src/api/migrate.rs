@@ -1,4 +1,5 @@
-//! The migrations an open applies beyond the file's own.
+//! The migrations an open applies beyond the file's own, and those `apply migrations` applies by
+//! opening the file again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +18,7 @@ use crate::write;
 
 use super::cause::{Broken, corrupt};
 use super::text::parse_new;
-use super::{Error, FatalReason, Log, OpenError, Opened, TxnId, registered};
+use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
 /// An open of `pager` past its migrations, each durable once it committed. A later step of the
 /// open runs through [`Migrated::then`] and fails the open with its own failure, every migration
@@ -196,4 +197,122 @@ pub(super) fn normal(compiled: &Compiled) -> Result<NormalProgram, OpenError> {
 
 fn stored_not_normal(e: norm::Error) -> catalog::Error {
     catalog::Error::Internal(Box::new(catalog::Broken::StoredNotNormal(e)))
+}
+
+impl<R: Runtime> Engine<R> {
+    /// Returns the log of this file's migrations before the first of `set`, then `set`.
+    ///
+    /// Fail with `Invalid` when the numbers of `set` have a gap, when its first migration above
+    /// the current version is not the next, and when one at or below it differs from the log.
+    fn log_with(&self, set: &[(u64, String)]) -> Result<Log, Error> {
+        let current = self.catalog.source().version();
+        for pair in set.windows(2) {
+            let ((a, _), (b, _)) = (&pair[0], &pair[1]);
+            if *b != a + 1 {
+                return Err(Error::invalid(format!(
+                    "the migration set has a gap: {b} follows {a}"
+                )));
+            }
+        }
+        let first = set.first().map_or(current + 1, |(n, _)| *n);
+        if first > current + 1 {
+            return Err(Error::invalid(format!(
+                "the first migration of the set above version {current} is {first}, not {}",
+                current + 1
+            )));
+        }
+        let kept = usize::try_from(first - 1).expect("a version below the current fits a usize");
+        let stored = self.catalog.source().log().iter().take(kept);
+        let log = Log::new(
+            stored
+                .map(|m| m.text().to_owned())
+                .chain(set.iter().map(|(_, t)| t.clone())),
+        );
+        match diverged(&self.catalog, &log) {
+            Ok(()) => Ok(log),
+            Err(OpenError::Diverged { version }) => Err(Error::invalid(format!(
+                "migration {version} differs from version {version} of the log: the log has \
+                 diverged"
+            ))),
+            Err(OpenError::MigrationRefused { reason, .. }) => Err(reason),
+            Err(other) => Err(Error::invalid(other.to_string())),
+        }
+    }
+
+    /// Apply `set`, each migration file's number and text, as `apply migrations` does: hold this
+    /// engine with no call running and no transaction open, check the set against the log and
+    /// open the file again with the migrations beyond it as this engine's successor. Returns the
+    /// versions produced, empty when none.
+    ///
+    /// Postconditions:
+    /// - A refused set changes nothing and keeps this engine.
+    /// - Once the file opens again, every version produced before a refused migration remains,
+    ///   and the successor serves calls at the last of them.
+    ///
+    /// Fail with `Invalid` naming what kept calls running or transactions open when no moment
+    /// came without them, or when a compaction or reindex job runs; with the refusal of
+    /// [`Engine::log_with`]; and with the refusal of the first migration refused.
+    pub(super) fn switch_applying(
+        &self,
+        set: &[(u64, String)],
+    ) -> Result<std::ops::RangeInclusive<u64>, Error> {
+        let mapping = self.db.mapping();
+        let _paused = self.pause_reporter();
+        let Some(mut open) = self.quiet(&mapping)? else {
+            let running: Vec<String> = self.db.holding().iter().map(i64::to_string).collect();
+            let held = if running.is_empty() {
+                "calls kept running".to_owned()
+            } else {
+                format!("transactions {} stayed open", running.join(", "))
+            };
+            return Err(Error::invalid(format!(
+                "{held}; `apply migrations` applied nothing"
+            )));
+        };
+        self.join_finished();
+        if !self.reindexing.threads.lock(&self.rt).is_empty() {
+            return Err(Error::invalid(
+                "a compaction or reindex job runs; `apply migrations` applied nothing",
+            ));
+        }
+        let from = self.catalog.source().version() + 1;
+        let log = self.log_with(set)?;
+        let through = set.last().map_or(0, |(n, _)| *n);
+        if through < from {
+            return Ok(from..=through);
+        }
+        self.close_for_switch();
+        #[cfg(target_os = "linux")]
+        let held = self.held.lock(&self.rt).take();
+        let targets = self.targets.lock(&self.rt).clone();
+        let (next, refused) = match self.reopened(&log) {
+            Ok(engine) => (Ok(engine), None),
+            Err(OpenError::MigrationRefused { reason, .. }) => {
+                (self.reopened(&Log::default()), Some(reason))
+            }
+            Err(e) => (
+                self.reopened(&Log::default()),
+                Some(Error::invalid(format!(
+                    "the database does not open with the migrations: {e}"
+                ))),
+            ),
+        };
+        let next = next.inspect(|engine| {
+            #[cfg(target_os = "linux")]
+            {
+                *engine.held.lock(&engine.rt) = held;
+            }
+            *engine.targets.lock(&engine.rt) = targets;
+        });
+        self.succeed(
+            next,
+            "the database did not open again after `apply migrations`",
+        );
+        *open = false;
+        drop(open);
+        if let Some(s) = self.sched.lock(&self.rt).clone() {
+            s.shutdown();
+        }
+        refused.map_or(Ok(from..=through), Err)
+    }
 }

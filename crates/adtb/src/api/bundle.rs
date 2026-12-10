@@ -1254,17 +1254,22 @@ impl<R: Runtime> Entered<'_, R> {
         Ok(())
     }
 
-    /// Run `c` when it is a command on deployment state, `retire bundle` or `supersede
-    /// bundle`, which no transaction holds, its audit row charged to the call's `grant`. Returns
-    /// its rows, `None` for any other command.
+    /// Run `c` when it is a command on deployment state, `retire bundle`, `supersede bundle` or
+    /// `register bundle`, which no transaction holds, its audit row charged to the call's
+    /// `grant`, a file it reads read within the file roots when `confined`, or refuse `apply
+    /// migrations`, which runs in no call. Returns its rows, `None` for any other command.
     pub(super) fn deployment_command(
         &self,
         c: &Command,
         p: &Prepared,
-        grant: Option<&Arc<exec::Grant>>,
+        (grant, confined): (Option<&Arc<exec::Grant>>, bool),
     ) -> Option<Result<DynRows, Error>> {
         match c {
             Command::RetireBundle(b) => Some(self.retire(&bundle_name(b), p, grant)),
+            Command::RegisterBundle(path) => Some(self.register_file(path, p, confined)),
+            Command::ApplyMigrations(_) => Some(Err(Error::invalid(
+                "`apply migrations` runs only in process, as a text of its own",
+            ))),
             Command::SupersedeBundle(b, by) => {
                 Some(self.supersede(&bundle_name(b), &bundle_name(by)))
             }

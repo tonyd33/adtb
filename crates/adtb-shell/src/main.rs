@@ -252,7 +252,8 @@ fn main() -> ExitCode {
             Tool::Explain { file, text } => ran(file, &format!("explain {text}")),
             Tool::Upgrade { file, .. } => ran(file, "finalize upgrade"),
             Tool::Serve { .. } => Err("`serve` does not run in this engine yet".to_owned()),
-            Tool::Register { file, bundle } => registered(file, bundle),
+            Tool::Register { file, bundle } => quoted(std::slice::from_ref(bundle))
+                .and_then(|path| ran(file, &format!("register bundle {path}"))),
             Tool::Migrate { file, migrations } => {
                 quoted(migrations).and_then(|files| ran(file, &format!("apply migrations {files}")))
             }
@@ -335,30 +336,6 @@ fn quoted(paths: &[PathBuf]) -> Result<String, String> {
         out.push(format!("{:?}", absolute.display().to_string()));
     }
     Ok(out.join(" "))
-}
-
-/// Register the bundle file `bundle` with the database `file` as its schema owner and print the
-/// bundle's row. Returns true, or why it could not run.
-fn registered(file: &Path, bundle: &Path) -> Result<bool, String> {
-    let in_bundle = |e: &dyn std::fmt::Display| format!("{}: {e}", bundle.display());
-    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
-    let text = std::fs::read_to_string(bundle).map_err(|e| in_bundle(&e))?;
-    let registration = adtb::Registration::bundle(text).map_err(|e| in_bundle(&e))?;
-    let db = adtb::open(file, &Log::default(), &OpenOptions::default()).map_err(|e| failed(&e))?;
-    let authority = db.role_authority();
-    let rows = authority
-        .session(adtb_lang::evolve::OWNER_ROLE)
-        .and_then(|owner| authority.register(&owner, &registration))
-        .map_err(|e| failed(&e))?;
-    let form = rows.form().clone();
-    let mut out = io::stdout();
-    for row in rows {
-        let v = row.map_err(|e| failed(&e))?;
-        let line = print(&v, &form).map_err(|e| failed(&e))?;
-        writeln!(out, "{line}").map_err(|e| failed(&e))?;
-    }
-    db.close().map_err(|e| failed(&e))?;
-    Ok(true)
 }
 
 /// Check the database `file` while holding it and print each finding. Returns whether it has

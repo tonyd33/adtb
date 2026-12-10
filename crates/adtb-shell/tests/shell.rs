@@ -1030,16 +1030,96 @@ fn compact_refuses_a_target_on_another_file_system_and_a_file_another_process_ho
 }
 
 #[test]
-fn register_refuses_a_file_that_is_not_a_bundle_naming_it() {
+fn register_runs_the_command_on_the_file_and_prints_the_bundles_row() {
+    let (dir, schema, file) = scratch("register");
+    create(&schema, &file);
+    let hash = run(&file, "from m in catalog::migrations select m.hash");
+    let hash = stdout(&hash);
+    let [hash] = hash.as_slice() else {
+        panic!("one migration: {hash:?}");
+    };
+    let bundle = dir.join("web.adb");
+    std::fs::write(
+        &bundle,
+        format!(
+            "bundle web-1.0 pins 1 ({}) edition \"2026-10\"\nimport test\nquery names () -> Set Text = from u in users select u.name\n",
+            hash.trim_start_matches("0x")
+        ),
+    )
+    .unwrap();
+    let out = adtb(
+        &["register", file.to_str().unwrap(), bundle.to_str().unwrap()],
+        "",
+    );
+    assert_eq!(Some(0), out.status.code(), "{out:?}");
+    let printed = stdout(&out);
+    let [row] = printed.as_slice() else {
+        panic!("one row: {out:?}");
+    };
+    let (head, tail) = row
+        .split_once(", renewed: ")
+        .expect("the row states when it was renewed");
+    assert_eq!(
+        format!(
+            "Bundle {{ id: bundles.key(1), name: \"web-1.0\", family: \"web\", owner: \"owner\", pins: migrations.key(1), hash: {hash}, edition: \"2026-10\", catalog: None, hides_new: False, lease: None"
+        ),
+        head
+    );
+    assert_eq!(
+        Some("priority: Regular, memory_share: None, workers: None, state: Active }"),
+        tail.split_once(", ").map(|(_, after)| after)
+    );
+    let names = run(&file, "from b in catalog::bundles select b.name");
+    assert_eq!(vec![r#""web-1.0""#], stdout(&names));
+}
+
+#[test]
+fn register_refuses_a_file_that_is_not_a_bundle() {
     let (_dir, schema, file) = scratch("register_refused");
     create(&schema, &file);
     let out = adtb(
         &["register", file.to_str().unwrap(), schema.to_str().unwrap()],
         "",
     );
-    assert_eq!(Some(2), out.status.code(), "{out:?}");
+    assert_eq!(Some(1), out.status.code(), "{out:?}");
     assert_eq!(
         "BUNDLE: expected `bundle`, found `module`\n",
         stderr(&out).replace(schema.to_str().unwrap(), "BUNDLE")
     );
+    let names = run(&file, "count(b for b in catalog::bundles)");
+    assert_eq!(vec!["0"], stdout(&names));
+}
+
+#[test]
+fn migrate_runs_the_command_and_prints_a_row_per_version_produced() {
+    let (dir, schema, file) = scratch("migrate");
+    create(&schema, &file);
+    let notes = dir.join("0002-notes.adt");
+    std::fs::write(
+        &notes,
+        "module test\nadd type Note = { id: Key notes, body: Text }\nadd relation notes : Note key id generate sequence\n",
+    )
+    .unwrap();
+    let gap = dir.join("0003-gap.adt");
+    std::fs::write(&gap, "module test\nadd type Tag = { name: Text }\n").unwrap();
+    let file_arg = file.to_str().unwrap();
+    let refused = adtb(&["migrate", file_arg, gap.to_str().unwrap()], "");
+    assert_eq!(Some(1), refused.status.code(), "{refused:?}");
+    assert_eq!(
+        "the first migration of the set above version 1 is 3, not 2\n",
+        stderr(&refused)
+    );
+    let out = adtb(&["migrate", file_arg, notes.to_str().unwrap()], "");
+    assert_eq!(Some(0), out.status.code(), "{out:?}");
+    let printed = stdout(&out);
+    let [row] = printed.as_slice() else {
+        panic!("one row: {out:?}");
+    };
+    assert!(
+        row.starts_with("Migration { version: migrations.key(2), hash: 0x"),
+        "{row}"
+    );
+    let versions = run(&file, "count(m for m in catalog::migrations)");
+    assert_eq!(vec!["2"], stdout(&versions));
+    run(&file, r#"insert notes { body: "kept" }"#);
 }

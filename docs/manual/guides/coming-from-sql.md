@@ -385,7 +385,5 @@ there for now:
 - Migration scripts. A change that needs a `script` is refused today.
 - Views stored for speed. `store` is accepted, but reads still evaluate
   the query.
-- Registering queries from the shell. `register bundle` runs only from
-  a program.
 
 The full list is [Not yet in this manual](../README.md#not-yet-in-this-manual).

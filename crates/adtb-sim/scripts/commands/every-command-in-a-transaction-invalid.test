@@ -49,10 +49,10 @@ in t error Invalid { detail: "`supersede bundle` does not run inside a transacti
 in t error Invalid { detail: "`export` does not run inside a transaction" }
   export (from u in users select u.name) to "names.csv"
 
-in t error Invalid { detail: "`register bundle` does not run in this engine yet" }
+in t error Invalid { detail: "`register bundle` does not run inside a transaction" }
   register bundle "web.adb"
 
-in t error Invalid { detail: "`apply migrations` does not run in this engine yet" }
+in t error Invalid { detail: "`apply migrations` does not run inside a transaction" }
   apply migrations "0013.adt"
 
 in t error Invalid { detail: "`print schema` does not run inside a transaction" }

@@ -155,14 +155,10 @@ once, at that version, and knows which constructors every live
 program reads. A program registers its bundles when it opens the
 database in process, as [the Rust API](../reference/rust-api.md)
 shows; that open is also when it applies the migrations it ships. The
-shell runs ad hoc text at the current version and registers no
-bundles, and the `register bundle` command is refused:
-
-<!-- exit 1 -->
-```console
-$ adtb shop.db -c 'register bundle "web.adb"'
-`register bundle` does not run in this engine yet
-```
+shell runs ad hoc text at the current version, and its command
+`register bundle "web.adb"` registers the bundle file `web.adb`, a
+relative path read from the working directory, as
+[`adtb register`](../reference/shell.md#other-tools) does.
 
 A bundle pinned at an earlier version than the database's keeps
 working: the engine translates each call from the pinned version to

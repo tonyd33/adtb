@@ -1,0 +1,2 @@
+module auth
+add constraint no_ann = from u in users where u.name == "ann" select u

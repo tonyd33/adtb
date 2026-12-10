@@ -1,0 +1,2 @@
+module auth
+add type Tag = { name: Text }

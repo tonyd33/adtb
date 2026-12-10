@@ -55,6 +55,8 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::SetSetting { .. }
         | Command::RetireBundle(_)
         | Command::SupersedeBundle(..)
+        | Command::RegisterBundle(_)
+        | Command::ApplyMigrations(_)
         | Command::CancelCall(_)
         | Command::TerminateSession(_)
         | Command::PrintSchema

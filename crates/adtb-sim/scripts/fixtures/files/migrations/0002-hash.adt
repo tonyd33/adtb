@@ -1,0 +1,2 @@
+module auth
+add field Identity.EmailPass.hash: Text fill "none"

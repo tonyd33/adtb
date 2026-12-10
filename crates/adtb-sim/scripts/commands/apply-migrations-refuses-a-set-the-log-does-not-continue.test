@@ -1,0 +1,33 @@
+# `apply migrations` refuses a whole set, applying none of it, when its numbers have a gap, when
+# its first file above the current version is not the next version, and when a file at or below
+# the current version differs from the log, naming its number. A file not named by its number and
+# a path naming no file are refused alike.
+seed 51
+option file_root ../fixtures/files
+use auth
+reopen
+
+adhoc error Invalid { detail: "the migration set has a gap: 4 follows 2" }
+  apply migrations "migrations/0002-hash.adt" "migrations/0004-no-ann.adt"
+
+adhoc error Invalid { detail: "the first migration of the set above version 1 is 3, not 2" }
+  apply migrations "migrations/0003-notes.adt"
+
+command
+  apply migrations "migrations/0002-hash.adt"
+----
+Migration { version: migrations.key(2), hash: 0x312af5a22883e1f34eb93175f522db97ad1b0699ecd929e6fb5d491c340624c3, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t1 }
+
+adhoc error Invalid { detail: "migration 2 differs from version 2 of the log: the log has diverged" }
+  apply migrations "migrations/0002-other.adt" "migrations/0003-notes.adt"
+
+adhoc error Invalid { detail: "the migration file `bundles/web-1.0.adb` is not named by its number" }
+  apply migrations "bundles/web-1.0.adb"
+
+adhoc error BadInput { source: "migrations/0003-absent.adt", line: 0, detail: "migrations/0003-absent.adt: No such file or directory (os error 2)" }
+  apply migrations "migrations/0003-absent.adt"
+
+query
+  count(m for m in catalog::migrations)
+----
+2

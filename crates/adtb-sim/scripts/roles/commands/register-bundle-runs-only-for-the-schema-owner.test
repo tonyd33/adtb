@@ -1,0 +1,33 @@
+# Through a session, `register bundle` runs only for the schema owner's role: a role holding
+# `adhoc` and `schema` is refused, the refusal audited, and registers nothing. The owner's session
+# reads the file as a server reads files, only within `file_roots`, which are empty here.
+seed 48
+option file_root ../fixtures/files
+use auth
+reopen
+role web
+
+grant
+  grant adhoc to web
+  grant schema to web
+
+as web error Denied { detail: "this command as written runs only for the embedded owner's role" }
+  register bundle "bundles/web-1.0.adb"
+
+query
+  count(a for a in catalog::audit.Denied where a.role == "web")
+----
+1
+
+query
+  count(b for b in catalog::bundles)
+----
+0
+
+as owner failed Denied { detail: "file `bundles/web-1.0.adb` is outside file_roots" }
+  register bundle "bundles/web-1.0.adb"
+
+query
+  count(b for b in catalog::bundles)
+----
+0

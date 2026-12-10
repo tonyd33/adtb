@@ -101,6 +101,16 @@ impl<R: Runtime> Database<R> {
         label.get(&self.rt).map(Tag::of)
     }
 
+    /// Returns the id its caller knows each transaction holding a snapshot by, of those it named.
+    pub(crate) fn holding(&self) -> BTreeSet<i64> {
+        self.session
+            .txns
+            .held_labels()
+            .iter()
+            .filter_map(|label| self.holder(label).map(Tag::txn))
+            .collect()
+    }
+
     /// Returns the interactive transaction each session has open, the first begun, by session.
     pub(super) fn open_transactions(&self) -> BTreeMap<u64, i64> {
         let mut open = BTreeMap::new();

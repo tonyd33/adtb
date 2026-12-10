@@ -53,6 +53,11 @@ impl Drop for Depth {
     }
 }
 
+/// The calls of the process that found their engine closed by a switch and ran on its successor.
+#[cfg(test)]
+pub(crate) static MOVED_TO_SUCCESSOR: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// The engine every handle on a database shares, reached only with the calling thread marked as
 /// running engine code. A compaction's switch closes the engine and names the engine of the new
 /// file its successor; a handle reaches the last successor.
@@ -118,7 +123,10 @@ impl<R: Runtime> Handle<R> {
         loop {
             let (engine, inside) = self.enter().detach();
             match open(engine) {
-                Err(_) if engine.successor().is_some() => {}
+                Err(_) if engine.successor().is_some() => {
+                    #[cfg(test)]
+                    MOVED_TO_SUCCESSOR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 Err(_) if let Some(lost) = engine.lost() => {
                     return Err(Error::storage(cause::Failure::Lost(lost.to_owned())));
                 }

@@ -3,11 +3,14 @@ use std::sync::Arc;
 use crate::api::entered::Enters;
 use crate::catalog::Origin;
 use crate::runtime::Runtime;
+use crate::write::Txn;
 
 use super::super::bundle::{self, BundleWriter, Claim, Registrant, Stored};
+use super::super::error::RejectReason;
 use super::super::registered::{self, Checked, Over, Owed, Registration};
 use super::super::text::DynRows;
-use super::super::{Engine, Error, OWNER_ID};
+use super::super::text::Prepared;
+use super::super::{Engine, Entered, Error, OWNER_ID, OWNER_ROLE};
 use super::store;
 use super::tables::{self, Tables};
 use super::{RoleAuthority, RoleSession, denied};
@@ -34,17 +37,39 @@ impl<R: Runtime> RoleAuthority<R> {
     ) -> Result<DynRows, Error> {
         let e = self.engine.upgrade().ok_or_else(Error::closed)?;
         let e = &e.call()?;
+        let by = Registrant {
+            id: session.id.0,
+            name: &session.name,
+        };
+        e.register(by, bundle, &|t, e, tx| self.checked(session, t, e, tx))
+    }
+}
+
+/// What a registration confirms in its transaction before it writes.
+type Confirm<'c, R> = dyn Fn(&Tables<'_>, &Entered<'_, R>, &Txn) -> Result<(), Error> + 'c;
+
+impl<R: Runtime> Entered<'_, R> {
+    /// Register the bundle file `bundle` as [`RoleAuthority::register`] does, as the role `by`,
+    /// once `confirm` passes in the registration's transaction. Returns its row of
+    /// `catalog::bundles`.
+    fn register(
+        &self,
+        by: Registrant<'_>,
+        bundle: &Registration,
+        confirm: &Confirm<'_, R>,
+    ) -> Result<DynRows, Error> {
+        let e = self;
         let writer = e.bundle_writer();
         let stored = e.deployed.read(&e.rt);
         let _spend = registered::spend(bundle)?;
-        let (checked, claim) = decide(e, session, bundle, &stored)?;
+        let (checked, claim) = decide(e, by, bundle, &stored)?;
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
         let plans = store::run(e, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
-            self.checked(session, &t, e, tx)?;
-            let by = session.id.0;
+            confirm(&t, e, tx)?;
+            let by = by.id;
             let roles = t.role_names(e, tx)?;
             let bundle = &claim.row.header.name;
             let name = |id, owned: &str| registered::role_name(&roles, id, owned);
@@ -100,11 +125,44 @@ impl<R: Runtime> RoleAuthority<R> {
     }
 }
 
-/// Returns the checked registration of `bundle` over `stored` as the role of `session`, and
-/// its writes.
+impl<R: Runtime> Entered<'_, R> {
+    /// Register the bundle file at `path` as the schema owner, the issuer of `p`, the file read
+    /// within the file roots when `confined`. Returns its row of `catalog::bundles`.
+    ///
+    /// Fail with `Denied` when `p` has another issuer; as [`Engine::read_text`] fails; with
+    /// `Invalid` naming `path` when the file is no bundle file this engine registers; and as
+    /// [`Entered::register`] fails.
+    pub(in crate::api) fn register_file(
+        &self,
+        path: &str,
+        p: &Prepared,
+        confined: bool,
+    ) -> Result<DynRows, Error> {
+        if let Some(issuer) = &p.issuer {
+            return Err(denied(format!(
+                "`register bundle` runs only for the schema owner, not role `{}`",
+                issuer.role
+            )));
+        }
+        let text = self.read_text(path, confined)?;
+        let bundle = Registration::bundle(text.as_str()).map_err(|e| match e {
+            Error::Rejected {
+                reason: RejectReason::Invalid { detail },
+            } => Error::invalid(format!("{path}: {detail}")),
+            other => other,
+        })?;
+        let owner = Registrant {
+            id: OWNER_ID,
+            name: OWNER_ROLE,
+        };
+        self.register(owner, &bundle, &|_, _, _| Ok(()))
+    }
+}
+
+/// Returns the checked registration of `bundle` over `stored` as the role `by`, and its writes.
 fn decide<R: Runtime>(
     e: &Engine<R>,
-    session: &RoleSession<R>,
+    by: Registrant<'_>,
     bundle: &Registration,
     stored: &Stored,
 ) -> Result<(Checked, Claim), Error> {
@@ -122,10 +180,6 @@ fn decide<R: Runtime>(
     let passed = checked
         .passed()
         .expect("a bundle's registration has a header");
-    let by = Registrant {
-        id: session.id.0,
-        name: &session.name,
-    };
     let claim = bundle::claim(stored, &passed, by, Origin::Command, now, &s);
     Ok((checked, claim))
 }
