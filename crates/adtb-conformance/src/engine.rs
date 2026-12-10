@@ -203,7 +203,7 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
             match results.len() {
                 0 => compare(
                     d.line(),
-                    &Form::of(db.schema(), &Ty::Unit),
+                    &Form::of(&db.schema(), &Ty::Unit),
                     vec![Value::record(Vec::new())],
                     *rowsort,
                     rows,
@@ -236,7 +236,7 @@ fn ran<R: Runtime>(
     };
     let (form, vals) = match got.pop() {
         None => (
-            Form::of(db.schema(), &Ty::Unit),
+            Form::of(&db.schema(), &Ty::Unit),
             vec![Value::record(Vec::new())],
         ),
         Some(last) => (

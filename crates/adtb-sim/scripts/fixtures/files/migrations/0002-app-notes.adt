@@ -1,0 +1,3 @@
+module app
+add type Note = { id: I64 }
+add relation notes : Note key id

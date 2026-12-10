@@ -1,0 +1,41 @@
+# Through a session, `register bundle` registers as the session's role under the rules of
+# registration: a role lacking the grants the bundle uses with grant option is refused, naming
+# each, and registers nothing; a role holding them registers the bundle as its owner, and its
+# calls run; another role holding them is refused a bundle of the family the first owns. The file
+# is read only within `file_roots`.
+seed 48
+option file_root ../../fixtures/files
+option file_roots bundles
+use granted
+reopen
+
+grant
+  grant adhoc to app
+  grant adhoc to web
+  grant adhoc to ops
+
+run
+  insert customers { name: "ann", email: "ann@example.com" }
+
+as app failed Denied { detail: "names reads customers.Customer; app lacks read with grant option\nnames reads customers.Customer (id); app lacks read with grant option\nnames reads customers.Customer (name); app lacks read with grant option" }
+  register bundle "bundles/shop-names.adb"
+
+query
+  count(b for b in catalog::bundles)
+----
+0
+
+as web query
+  register bundle "bundles/shop-names.adb"
+----
+Bundle { id: bundles.key(1), name: "shop-1.0", family: "shop", owner: "web", pins: migrations.key(2), hash: 0x20abe6a76df32ee5c58f4959ba1247288e35bb3b7fa9cad282de0ad08f3aca2e, edition: "2026-10", catalog: None, hides_new: False, lease: None, renewed: t1, priority: Regular, memory_share: None, workers: None, state: Active }
+
+call shop-1.0 1
+----
+"ann"
+
+as ops failed Denied { detail: "family shop is owned by role web" }
+  register bundle "bundles/shop-names-1.1.adb"
+
+as web failed Denied { detail: "file `migrations/0002-hash.adt` is outside file_roots" }
+  register bundle "migrations/0002-hash.adt"

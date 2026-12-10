@@ -1,7 +1,7 @@
-# `apply migrations` refuses a whole set, applying none of it, when its numbers have a gap, when
-# its first file above the current version is not the next version, and when a file at or below
-# the current version differs from the log, naming its number. A file not named by its number and
-# a path naming no file are refused alike.
+# `apply migrations` refuses a whole set, applying none of it, when its numbers are out of order,
+# repeat or have a gap, when its first file above the current version is not the next version,
+# and when a file at or below the current version differs from the log, naming its number. A
+# file not named by its number and a path naming no file are refused alike.
 seed 51
 option file_root ../fixtures/files
 use auth
@@ -9,6 +9,12 @@ reopen
 
 adhoc error Invalid { detail: "the migration set has a gap: 4 follows 2" }
   apply migrations "migrations/0002-hash.adt" "migrations/0004-no-ann.adt"
+
+adhoc error Invalid { detail: "the migration set is out of order: 2 follows 3" }
+  apply migrations "migrations/0003-notes.adt" "migrations/0002-hash.adt"
+
+adhoc error Invalid { detail: "the migration set repeats a number: 2 follows 2" }
+  apply migrations "migrations/0002-hash.adt" "migrations/0002-other.adt"
 
 adhoc error Invalid { detail: "the first migration of the set above version 1 is 3, not 2" }
   apply migrations "migrations/0003-notes.adt"

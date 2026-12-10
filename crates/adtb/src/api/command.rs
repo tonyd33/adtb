@@ -104,6 +104,9 @@ fn explained(schema: &Schema, document: &str, text: &str) -> DynRows {
 pub(super) enum Need<'c> {
     Capabilities(&'static [Capability]),
     BundleOwner(&'c BundleName),
+    /// What registration checks of the issuing role: the grants the bundle uses, held with grant
+    /// option, and its family's and bundle's owners.
+    Registrant,
     /// More than capabilities decide: reads the role must hold, the calls it owns, or a value that
     /// may read a relation. No role issues it.
     SchemaOwner,
@@ -134,6 +137,7 @@ pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
             Need::Capabilities(&[Maintain, WriteFiles])
         }
         C::RetireBundle(b) | C::SupersedeBundle(b, _) => Need::BundleOwner(b),
+        C::RegisterBundle(_) => Need::Registrant,
         C::Explain {
             target: ast::ExplainTarget::Registered { .. },
             ..
@@ -148,7 +152,6 @@ pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
         | C::SetSetting(..)
         | C::ArchiveAudit { .. }
         | C::CancelCall(_)
-        | C::RegisterBundle(_)
         | C::Restore { .. } => Need::SchemaOwner,
     }
 }

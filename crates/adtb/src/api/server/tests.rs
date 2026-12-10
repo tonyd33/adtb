@@ -184,10 +184,9 @@ fn dormant_and_other_target_grants_never_authorize_a_capability() {
             authority.require(&session, Capability::Assert, false)
         );
         replace_grant(&authority, "target", Val::none());
-        let module = db.schema().module_named("catalog").unwrap();
-        let def = db
-            .schema()
-            .ty(db.schema().module(module).types["GrantKind"]);
+        let schema = db.schema();
+        let module = schema.module_named("catalog").unwrap();
+        let def = schema.ty(schema.module(module).types["GrantKind"]);
         replace_grant(
             &authority,
             "kind",

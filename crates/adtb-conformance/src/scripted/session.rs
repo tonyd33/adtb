@@ -468,6 +468,7 @@ impl Script {
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::FileRoots(_)
             | Head::FileRoot(_)
             | Head::Archive(_)
             | Head::Knob(..)
@@ -696,6 +697,9 @@ impl Script {
             Head::ExportRoots(paths) => {
                 self.options.export_roots = paths.iter().map(PathBuf::from).collect();
             }
+            Head::FileRoots(paths) => {
+                self.options.file_roots = paths.iter().map(PathBuf::from).collect();
+            }
             Head::FileRoot(path) => self.options.file_root = Some(PathBuf::from(path)),
             Head::Archive(path) => self.options.log_archive = path.as_ref().map(PathBuf::from),
             Head::Log => self.log.extend(read::migrations(&step.body)),
@@ -731,6 +735,7 @@ impl Script {
             }
             Head::QueryMemory(_)
             | Head::ExportRoots(_)
+            | Head::FileRoots(_)
             | Head::FileRoot(_)
             | Head::Archive(_)
             | Head::Knob(..)

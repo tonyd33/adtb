@@ -46,6 +46,9 @@ fn option(rest: &str) -> Option<Head> {
         ("export_roots", paths) => {
             Head::ExportRoots(paths.split_whitespace().map(str::to_owned).collect())
         }
+        ("file_roots", paths) => {
+            Head::FileRoots(paths.split_whitespace().map(str::to_owned).collect())
+        }
         _ => return None,
     })
 }

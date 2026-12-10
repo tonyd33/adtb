@@ -1005,7 +1005,7 @@ wire's 32-bit epoch and 64-bit log position.
 | `UnknownDatabase` | a Hello names a database the process does not serve | [wire.md](wire.md#32-hello) |
 | `EditionLocked` | a Hello asks for an edition on a bound connection, whose edition is its bundle's | [wire.md](wire.md#32-hello) |
 | `UnknownEdition` | a Hello asks for an edition the server does not implement | [wire.md](wire.md#32-hello) |
-| `MigrationInProgress` | a migration set was presented while a staged migration is pending | [evolution.md](evolution.md#23-applying-a-migration-set) |
+| `MigrationInProgress` | a migration set was presented while a staged migration is pending or another `apply migrations` runs | [evolution.md](evolution.md#23-applying-a-migration-set) |
 | `DumpDamaged` | a restore found a part whose bytes do not match its checksum, could not authenticate or decode the dump, or found two parts in disagreement, its `ids` with the replayed log among them; `part` names the first part that fails, by its path in the dump or `manifest` | [interop.md](interop.md#64-damage-and-edits) |
 | `BackupDamaged` | a restore or a test restore found a part of a backup that fails its check; `part` names the first, by its path in the backup or `manifest` | [interop.md](interop.md#71-backup) |
 | `RestorePointUnavailable` | the source of a restore cannot reach the chosen point; `oldest` and `newest` bound what it can | [interop.md](interop.md#72-point-in-time-restore) |
@@ -1932,7 +1932,7 @@ transaction, a function or a constraint.
 | `supersede bundle B by B2` | [applications.md](applications.md#44-supersession) | `B`'s owner or the schema owner |
 | `export (q) to "path"` | [interop.md](interop.md#51-export) | `write_files`, through a server |
 | `register bundle "file"` | [applications.md](applications.md#41-registration) | as registration requires |
-| `apply migrations "file" ...` | [evolution.md](evolution.md#23-applying-a-migration-set) | `schema` |
+| `apply migrations "file" ...` | [evolution.md](evolution.md#23-applying-a-migration-set) | `schema`; through a server it is refused with `Rejected { reason: Invalid }` naming that it runs only in process |
 | `print schema` | [applications.md](applications.md#9-the-printed-schema) | none beyond reading the catalog |
 | `archive audit through n to "path"` | [security.md](security.md#8-audit) | `maintain` and `write_files` |
 | `rotate key kek "uri"`, `rotate key dek` | [security.md](security.md#94-rotation) | `configure` |

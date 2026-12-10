@@ -16,7 +16,7 @@ use crate::storage::policy::Pageless;
 use crate::storage::{MarkFailure, Opening, Pager, Quarantine};
 use crate::write;
 
-use super::cause::{Broken, corrupt};
+use super::cause::{Broken, Failure, corrupt};
 use super::text::parse_new;
 use super::{Engine, Error, FatalReason, Log, OpenError, Opened, TxnId, diverged, registered};
 
@@ -202,17 +202,26 @@ fn stored_not_normal(e: norm::Error) -> catalog::Error {
 impl<R: Runtime> Engine<R> {
     /// Returns the log of this file's migrations before the first of `set`, then `set`.
     ///
-    /// Fail with `Invalid` when the numbers of `set` have a gap, when its first migration above
-    /// the current version is not the next, and when one at or below it differs from the log.
+    /// Fail with `Invalid` naming the numbers when those of `set` are out of order, repeat or
+    /// have a gap, when its first migration above the current version is not the next, and when
+    /// one at or below it differs from the log; and as [`lifted`] states when the log's hashes do
+    /// not read.
     fn log_with(&self, set: &[(u64, String)]) -> Result<Log, Error> {
         let current = self.catalog.source().version();
         for pair in set.windows(2) {
             let ((a, _), (b, _)) = (&pair[0], &pair[1]);
-            if *b != a + 1 {
-                return Err(Error::invalid(format!(
-                    "the migration set has a gap: {b} follows {a}"
-                )));
-            }
+            let wrong = if b < a {
+                "is out of order"
+            } else if b == a {
+                "repeats a number"
+            } else if *b != a + 1 {
+                "has a gap"
+            } else {
+                continue;
+            };
+            return Err(Error::invalid(format!(
+                "the migration set {wrong}: {b} follows {a}"
+            )));
         }
         let first = set.first().map_or(current + 1, |(n, _)| *n);
         if first > current + 1 {
@@ -228,19 +237,12 @@ impl<R: Runtime> Engine<R> {
                 .map(|m| m.text().to_owned())
                 .chain(set.iter().map(|(_, t)| t.clone())),
         );
-        match diverged(&self.catalog, &log) {
-            Ok(()) => Ok(log),
-            Err(OpenError::Diverged { version }) => Err(Error::invalid(format!(
-                "migration {version} differs from version {version} of the log: the log has \
-                 diverged"
-            ))),
-            Err(OpenError::MigrationRefused { reason, .. }) => Err(reason),
-            Err(other) => Err(Error::invalid(other.to_string())),
-        }
+        diverged(&self.catalog, &log).map_err(lifted)?;
+        Ok(log)
     }
 
-    /// Apply `set`, each migration file's number and text, as `apply migrations` does: hold this
-    /// engine with no call running and no transaction open, check the set against the log and
+    /// Apply `set`, each migration file's number and text, as `apply migrations` does: check the
+    /// set against the log, hold this engine with no call running and no transaction open, and
     /// open the file again with the migrations beyond it as this engine's successor. Returns the
     /// versions produced, empty when none.
     ///
@@ -249,16 +251,33 @@ impl<R: Runtime> Engine<R> {
     /// - Once the file opens again, every version produced before a refused migration remains,
     ///   and the successor serves calls at the last of them.
     ///
-    /// Fail with `Invalid` naming what kept calls running or transactions open when no moment
-    /// came without them, or when a compaction or reindex job runs; with the refusal of
-    /// [`Engine::log_with`]; and with the refusal of the first migration refused.
+    /// Fail with the refusal of [`Engine::log_with`] before waiting for calls; with `Invalid`
+    /// naming what kept calls running or transactions open when no moment came without them,
+    /// and when a compaction switched the database or a compaction or reindex job runs; with
+    /// the failure of the close's write of the query windows, the file opened again with no
+    /// migration; with the refusal of the first migration refused; and with `Storage` naming
+    /// the refused migration when the file does not open again after it.
     pub(super) fn switch_applying(
         &self,
         set: &[(u64, String)],
     ) -> Result<std::ops::RangeInclusive<u64>, Error> {
+        let from = self.catalog.source().version() + 1;
+        let log = self.log_with(set)?;
+        let through = set.last().map_or(0, |(n, _)| *n);
         let mapping = self.db.mapping();
         let _paused = self.pause_reporter();
-        let Some(mut open) = self.quiet(&mapping)? else {
+        let quiet = self.quiet(&mapping).map_err(|e| {
+            let open = *self.open.write(&self.rt);
+            if !open && self.successor().is_some() {
+                Error::invalid(
+                    "a compaction switched the database to its compacted file while \
+                     `apply migrations` waited; it applied nothing",
+                )
+            } else {
+                e
+            }
+        })?;
+        let Some(mut open) = quiet else {
             let running: Vec<String> = self.db.holding().iter().map(i64::to_string).collect();
             let held = if running.is_empty() {
                 "calls kept running".to_owned()
@@ -275,28 +294,38 @@ impl<R: Runtime> Engine<R> {
                 "a compaction or reindex job runs; `apply migrations` applied nothing",
             ));
         }
-        let from = self.catalog.source().version() + 1;
-        let log = self.log_with(set)?;
-        let through = set.last().map_or(0, |(n, _)| *n);
         if through < from {
             return Ok(from..=through);
         }
-        self.close_for_switch();
+        let closed = self.close_for_switch();
         #[cfg(target_os = "linux")]
         let held = self.held.lock(&self.rt).take();
         let targets = self.targets.lock(&self.rt).clone();
-        let (next, refused) = match self.reopened(&log) {
-            Ok(engine) => (Ok(engine), None),
-            Err(OpenError::MigrationRefused { reason, .. }) => {
-                (self.reopened(&Log::default()), Some(reason))
-            }
+        let (next, refused) = match closed {
             Err(e) => (
                 self.reopened(&Log::default()),
-                Some(Error::invalid(format!(
-                    "the database does not open with the migrations: {e}"
-                ))),
+                Some(("the query windows were not written".to_owned(), e)),
             ),
+            Ok(()) => match self.reopened(&log) {
+                Ok(engine) => (Ok(engine), None),
+                Err(OpenError::MigrationRefused { version, reason }) => (
+                    self.reopened(&Log::default()),
+                    Some((format!("migration {version} was refused"), reason)),
+                ),
+                Err(e) => (
+                    self.reopened(&Log::default()),
+                    Some(("the migrations did not open".to_owned(), lifted(e))),
+                ),
+            },
         };
+        let why = refused.as_ref().map_or_else(
+            || "the database did not open again after `apply migrations`".to_owned(),
+            |(what, _)| format!("the database did not open again after {what}"),
+        );
+        let lost = next
+            .as_ref()
+            .err()
+            .map(|e| Error::storage(Failure::Lost(format!("{why}: {e}"))));
         let next = next.inspect(|engine| {
             #[cfg(target_os = "linux")]
             {
@@ -304,15 +333,46 @@ impl<R: Runtime> Engine<R> {
             }
             *engine.targets.lock(&engine.rt) = targets;
         });
-        self.succeed(
-            next,
-            "the database did not open again after `apply migrations`",
-        );
+        self.succeed(next, &why);
         *open = false;
         drop(open);
         if let Some(s) = self.sched.lock(&self.rt).clone() {
             s.shutdown();
         }
-        refused.map_or(Ok(from..=through), Err)
+        match (lost, refused) {
+            (Some(lost), _) => Err(lost),
+            (None, Some((_, reason))) => Err(reason),
+            (None, None) => Ok(from..=through),
+        }
+    }
+}
+
+/// Returns the error a caller of `apply migrations` gets for open error `e`, of the same class:
+/// a divergence and a refused program as `Invalid`, a refused migration or bundle as its
+/// refusal, a missing host function as `MissingFunction` and a file that does not open or read
+/// as `Storage`.
+fn lifted(e: OpenError) -> Error {
+    match e {
+        OpenError::Diverged { version } => Error::invalid(format!(
+            "migration {version} differs from version {version} of the log: the log has diverged"
+        )),
+        OpenError::MigrationRefused { reason, .. }
+        | OpenError::RegistrationRefused { reason, .. } => reason,
+        OpenError::HostFnMissing { name } => Error::Fatal {
+            reason: FatalReason::MissingFunction { function: name },
+        },
+        e @ (OpenError::HostFnMismatch { .. } | OpenError::DowngradeRefused { .. }) => {
+            Error::invalid(e.to_string())
+        }
+        e @ (OpenError::Locked { .. }
+        | OpenError::AlreadyOpen
+        | OpenError::NotFound
+        | OpenError::KeyRequired
+        | OpenError::WrongKey
+        | OpenError::FormatTooNew { .. }
+        | OpenError::FormatTooOld { .. }
+        | OpenError::Corrupt { .. }
+        | OpenError::PastLimits { .. }
+        | OpenError::Io(_)) => Error::storage(Failure::Reopen(e)),
     }
 }

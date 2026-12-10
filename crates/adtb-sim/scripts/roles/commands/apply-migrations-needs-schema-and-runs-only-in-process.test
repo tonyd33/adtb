@@ -2,7 +2,7 @@
 # Holding it, the command is still refused, since it runs only in process as a text of its own,
 # and the database stays at its version.
 seed 53
-option file_root ../fixtures/files
+option file_root ../../fixtures/files
 use auth
 reopen
 role web

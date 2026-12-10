@@ -443,7 +443,18 @@ impl<R: Runtime> Engine<R> {
             return Err(Ended::before(e));
         }
         self.db.untrack_writes();
-        self.close_for_switch();
+        if let Err(e) = self.close_for_switch() {
+            let detail = format!("{e}; the database stays the old file");
+            #[cfg(target_os = "linux")]
+            self.reopen(self.held.lock(&self.rt).take(), &detail);
+            #[cfg(not(target_os = "linux"))]
+            self.reopen(&detail);
+            *open = false;
+            return Err(Ended {
+                detail,
+                closed: true,
+            });
+        }
         #[cfg(target_os = "linux")]
         let mut held = self.held.lock(&self.rt).take();
         #[cfg(target_os = "linux")]
@@ -553,8 +564,10 @@ impl<R: Runtime> Engine<R> {
         let deadline = self.rt.now() + QUIET;
         let mut io = None;
         loop {
-            let stopped = self.db.rebuild_stopped();
-            stopped.map_err(|w| self.job_error(mapping, w))?;
+            if let Err(w) = self.db.rebuild_stopped() {
+                self.pausing.store(false, SeqCst);
+                return Err(self.job_error(mapping, w));
+            }
             self.pausing.store(true, SeqCst);
             if let Some(open) = self.open.try_write() {
                 self.pausing.store(false, SeqCst);
@@ -613,21 +626,34 @@ impl<R: Runtime> Engine<R> {
         Paused(reporter)
     }
 
-    /// Stop every thread of this engine that reads its file and close the file, as a close does,
-    /// leaving the engine to its successor.
+    /// Stop every thread of this engine that reads its file and close the file as
+    /// [`Engine::close_file`] does, leaving the engine to its successor.
     ///
     /// Precondition: the caller holds the open flag exclusively.
-    pub(in crate::api) fn close_for_switch(&self) {
+    ///
+    /// Fail as [`Engine::close_file`] fails; the file is closed all the same.
+    pub(in crate::api) fn close_for_switch(&self) -> Result<(), Error> {
         self.stop_reindexing();
         self.background.stop();
         self.stop_reporter();
         if let Some(a) = &self.archiver {
             a.stop();
         }
+        self.close_file()
+    }
+
+    /// Keep the open query window and those owed in the file, close the file owing the mends
+    /// due, and archive the log, as every close and switch does.
+    ///
+    /// Fail with `Storage` naming the windows when their write fails; the file is closed all the
+    /// same.
+    pub(in crate::api) fn close_file(&self) -> Result<(), Error> {
+        let windows = self.windows.close_early();
         self.pager.close_owing(self.background.owes_mend());
         if let Some(a) = &self.archiver {
             a.archive();
         }
+        windows
     }
 
     /// Open this engine's file again, as its successor, holding `held`. When it does not open,

@@ -505,7 +505,8 @@ fn granted(
     rs: &ReadSet,
     observed: &BTreeSet<Charge>,
 ) -> Result<usize, String> {
-    let engine: &Schema = db.schema();
+    let engine = db.schema();
+    let engine: &Schema = &engine;
     let target = |r: RelId, c: u32| {
         let name = &schema.relation(r).name;
         let at = engine

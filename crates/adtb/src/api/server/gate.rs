@@ -366,6 +366,7 @@ impl<R: Runtime> RoleAuthority<R> {
                         ));
                     }
                 }
+                Need::Registrant => {}
                 Need::SchemaOwner => {
                     return refuse(
                         "this command as written runs only for the embedded owner's role"

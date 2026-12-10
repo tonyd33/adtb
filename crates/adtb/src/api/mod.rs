@@ -514,11 +514,7 @@ impl<R: Runtime> Engine<R> {
         self.stop_reindexing();
         let mut windows = Ok(());
         if was_open {
-            windows = self.windows.close_early();
-            self.pager.close_owing(self.background.owes_mend());
-            if let Some(a) = &self.archiver {
-                a.archive();
-            }
+            windows = self.close_file();
             #[cfg(target_os = "linux")]
             drop(self.held.lock(&self.rt).take());
         }
@@ -586,10 +582,10 @@ impl<R: Runtime> Database<R> {
         })
     }
 
-    /// Returns the schema of the version the database opened at. Ad hoc text is checked
-    /// against the version the database is at, later after an `apply migrations`.
-    pub fn schema(&self) -> &CommittedSchema {
-        &self.schema
+    /// Returns the schema of the version the database is at, the version an `apply migrations`
+    /// produced once it has run.
+    pub fn schema(&self) -> Arc<CommittedSchema> {
+        self.engine.enter().schema().clone()
     }
 
     /// Run ad hoc text as one transaction, each free name of it bound by `params` to a value of

@@ -504,7 +504,7 @@ fn expr_text(e: &Expr) -> String {
 /// Returns each line of the shape of module `app` on `db`, as [`schemas::Case::shape`] writes
 /// it.
 fn shape(db: &Database<SimRuntime>) -> Vec<String> {
-    let mut out = schema_shape(db.schema());
+    let mut out = schema_shape(&db.schema());
     let grants = engine_eval(
         db,
         &format!(

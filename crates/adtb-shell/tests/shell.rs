@@ -1111,13 +1111,17 @@ fn migrate_runs_the_command_and_prints_a_row_per_version_produced() {
     );
     let out = adtb(&["migrate", file_arg, notes.to_str().unwrap()], "");
     assert_eq!(Some(0), out.status.code(), "{out:?}");
-    let printed = stdout(&out);
-    let [row] = printed.as_slice() else {
-        panic!("one row: {out:?}");
-    };
-    assert!(
-        row.starts_with("Migration { version: migrations.key(2), hash: 0x"),
-        "{row}"
+    let applied = run(
+        &file,
+        "from m in catalog::migrations where m.version == catalog::migrations.key(2) select m.applied",
+    );
+    let [applied] = stdout(&applied).try_into().expect("one instant");
+    let text = r"module test\nadd type Note = { id: Key notes, body: Text }\nadd relation notes : Note key id generate sequence\n";
+    assert_eq!(
+        vec![format!(
+            "Migration {{ version: migrations.key(2), hash: 0x9e15e61d8a023dbc11d734458c7c1e0a453e2b0d20ec76a38693bf22d1105bc9, text: \"{text}\", applied: {applied} }}"
+        )],
+        stdout(&out)
     );
     let versions = run(&file, "count(m for m in catalog::migrations)");
     assert_eq!(vec!["2"], stdout(&versions));

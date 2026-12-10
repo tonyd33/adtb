@@ -274,7 +274,8 @@ fn valid_integer_limits_and_anonymous_and_owner_controls_remain_accepted() {
         let db = open_with(rt, "", "level: I8");
         accepted_by_every_entry(&db, Value::Int(-128));
         accepted_by_every_entry(&db, Value::Int(127));
-        let principal = db.schema().ty(db.schema().principal);
+        let schema = db.schema();
+        let principal = schema.ty(schema.principal);
         let anonymous = Value::tag(principal.ctor_index("Anonymous").unwrap());
         assert!(outcomes(&db, anonymous).iter().all(Result::is_ok));
         let expected = Value::ctor(

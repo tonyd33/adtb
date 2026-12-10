@@ -195,11 +195,14 @@ There is no merge of migrations.
 A deploy presents an ordered set of migration files with the command
 `apply migrations "file" ...`, which needs `schema`
 ([catalog.md](catalog.md#9-operational-commands)); the CLI and the
-embedding API wrap it. The engine:
+embedding API wrap it. A migration file's number is the decimal digits
+its name starts with; a file whose name starts with none is refused
+with `Rejected { reason: Invalid }`. The engine:
 
 1. refuses the whole set, before any migration of it applies, when its
-   numbers have a gap, or when the first file numbered above the
-   current version is not numbered the current version plus one;
+   numbers are out of order, repeat or have a gap, or when the first
+   file numbered above the current version is not numbered the current
+   version plus one;
 2. compares each file numbered at or below the current version with
    the log, by hash, and refuses the whole set at the first mismatch,
    naming the number (the log has diverged);
@@ -208,8 +211,25 @@ embedding API wrap it. The engine:
 4. stops at the first refused migration; versions already produced
    remain.
 
+A refusal of item 1 or 2 is `Rejected { reason: Invalid }`, its detail
+naming the number and what failed: numbers out of order, repeated or
+with a gap, a first file that is not the next version, or a hash that
+differs from the log's. A set refused so waits for nothing.
+
+`apply migrations` runs in no transaction and is the only item of its
+text; beside another item, or inside a transaction, it is refused with
+`Rejected { reason: Invalid }`. Calls that arrive while it applies wait
+and then run at the version it produced. It first waits for every
+transaction open to end, for a bounded time; when one stays open it
+applies nothing and is refused with `Rejected { reason: Invalid }`
+naming the open transactions. It applies nothing and is refused the
+same way, naming the cause, while a compaction or reindex job runs, and
+when a compaction switches the database to its compacted file while it
+waits.
+
 While a staged migration is pending (§3.4), applying a migration is
-refused with `Rejected { reason: MigrationInProgress }`.
+refused with `Rejected { reason: MigrationInProgress }`, as is an
+`apply migrations` presented while another runs.
 
 ### 2.4 Versions are never reused
 

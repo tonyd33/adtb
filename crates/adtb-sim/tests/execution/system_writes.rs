@@ -84,7 +84,8 @@ fn every_system_relation_refuses_even_an_empty_delete_and_appender() {
                     ),
                     &name,
                 );
-                let sum = db.schema().ty(db.schema().relation(*rel).elem_def);
+                let schema = db.schema();
+                let sum = schema.ty(schema.relation(*rel).elem_def);
                 for ctor in sum.ctors() {
                     denied(
                         load.appender(format!("{name}.{}", ctor.name).as_str()),

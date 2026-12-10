@@ -1,0 +1,24 @@
+# `apply migrations` keeps the open window of `sys::query_windows` in the file as a close does,
+# so a call before it is counted after it.
+seed 54
+host pause:sleeps
+option file_root ../fixtures/files
+migrate
+  module app
+  add module app
+  define fn pause (ms: I64) -> Text = host "pause" version "1.0"
+
+query
+  pause(30)
+----
+"pause"
+
+command
+  apply migrations "migrations/0002-app-notes.adt"
+----
+Migration { version: migrations.key(2), hash: 0x1b3113fc88a13f64aeffd050cffac52749c5c169283fc24756c8388fb90f8890, text: "module app\nadd type Note = { id: I64 }\nadd relation notes : Note key id\n", applied: t1 }
+
+query
+  from w in sys::query_windows where w.mean >= 10ms select w.mean
+----
+30ms

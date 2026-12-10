@@ -48,7 +48,7 @@ fn planned(f: &Fixture) -> Fixture {
         let mut sim = Sim::new(0, Config::default());
         finished(&mut sim, |rt| {
             let db = load::open(&rt, f.decls());
-            out = Some((db.schema().clone(), db.testing().plan_catalog()));
+            out = Some(((*db.schema()).clone(), db.testing().plan_catalog()));
         });
         let got = out.expect("the run finished");
         PLANNED.with_borrow_mut(|p| p.insert(f.decls().to_owned(), got.clone()));

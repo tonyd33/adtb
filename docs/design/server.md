@@ -543,7 +543,9 @@ with no constructor identifiers until the wire conversion exists.
 `RoleSession::submit_text` runs a query, a write or a
 command that names a statement only for the embedded owner's role, and
 refuses every other role with `Denied`; any other role holding `adhoc` submits
-commands that capabilities or bundle ownership alone decide, and the
+commands that capabilities or bundle ownership alone decide, and
+`register bundle`, which registers as the submitting role under
+registration's checks, and the
 engine decides each from the parsed text at submit, before checking it
 against the schema. A command value counts when it computes from
 literals and the call's parameters alone, reading no relation; any other

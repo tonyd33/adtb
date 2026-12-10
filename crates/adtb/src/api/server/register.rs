@@ -126,24 +126,20 @@ impl<R: Runtime> Entered<'_, R> {
 }
 
 impl<R: Runtime> Entered<'_, R> {
-    /// Register the bundle file at `path` as the schema owner, the issuer of `p`, the file read
-    /// within the file roots when `confined`. Returns its row of `catalog::bundles`.
+    /// Register the bundle file at `path` as the role issuing `p`, the schema owner when no role
+    /// issues it, the file read within the file roots when `confined`. Returns its row of
+    /// `catalog::bundles`.
     ///
-    /// Fail with `Denied` when `p` has another issuer; as [`Engine::read_text`] fails; with
-    /// `Invalid` naming `path` when the file is no bundle file this engine registers; and as
-    /// [`Entered::register`] fails.
+    /// Fail as [`Engine::read_text`] fails; with `Invalid` naming `path` when the file is no
+    /// bundle file this engine registers; with `Denied` when the issuing role no longer exists or
+    /// another role takes its name before the registration commits; and as
+    /// [`Entered::register`] fails for the role.
     pub(in crate::api) fn register_file(
         &self,
         path: &str,
         p: &Prepared,
         confined: bool,
     ) -> Result<DynRows, Error> {
-        if let Some(issuer) = &p.issuer {
-            return Err(denied(format!(
-                "`register bundle` runs only for the schema owner, not role `{}`",
-                issuer.role
-            )));
-        }
         let text = self.read_text(path, confined)?;
         let bundle = Registration::bundle(text.as_str()).map_err(|e| match e {
             Error::Rejected {
@@ -151,11 +147,27 @@ impl<R: Runtime> Entered<'_, R> {
             } => Error::invalid(format!("{path}: {detail}")),
             other => other,
         })?;
-        let owner = Registrant {
-            id: OWNER_ID,
-            name: OWNER_ROLE,
+        let Some(issuer) = &p.issuer else {
+            let owner = Registrant {
+                id: OWNER_ID,
+                name: OWNER_ROLE,
+            };
+            return self.register(owner, &bundle, &|_, _, _| Ok(()));
         };
-        self.register(owner, &bundle, &|_, _, _| Ok(()))
+        let name = issuer.role.as_str();
+        let id = store::run(self, false, &mut |e, tx, txn, _| {
+            Ok(Tables::new(e.schema(), txn, None).role(e, tx, name)?.id)
+        })?;
+        let by = Registrant { id: id.0, name };
+        self.register(by, &bundle, &|t, e, tx| {
+            if t.role(e, tx, name)?.id == id {
+                Ok(())
+            } else {
+                Err(denied(
+                    "the role session no longer names its authenticated role",
+                ))
+            }
+        })
     }
 }
 

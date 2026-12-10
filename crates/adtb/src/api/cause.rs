@@ -143,6 +143,8 @@ pub(super) enum Failure {
     Stopped(FatalIo),
     /// The database's file did not open after a compaction's switch, as stated.
     Lost(String),
+    /// The database's file, read or opened again by `apply migrations`, failed with this error.
+    Reopen(OpenError),
     /// The write of the windows of `sys::query_windows` owed to the file failed, as stated.
     Windows(String),
 }
@@ -162,6 +164,7 @@ impl fmt::Display for Failure {
             Failure::Aside { path, refused } => write!(f, "`{path}`: {refused}"),
             Failure::Stopped(failure) => write!(f, "{failure}"),
             Failure::Lost(why) => write!(f, "{why}"),
+            Failure::Reopen(refused) => write!(f, "the database file: {refused}"),
             Failure::Windows(why) => {
                 write!(
                     f,

@@ -38,7 +38,8 @@ pub fn rows_with_noise<'a, R: Runtime>(
     schema: &Schema,
     rows: &adtb_reference::Database,
 ) -> AdHocTransaction<'a, R> {
-    load::load(&Api(db), schema, rows, Running::Left).expect("the running transaction is returned")
+    load::load(&Api(db, db.schema()), schema, rows, Running::Left)
+        .expect("the running transaction is returned")
 }
 
 /// Load `rows`, the rows of a reference database over `schema`, into `db` by relation name, as
@@ -48,7 +49,7 @@ pub fn committed_noise<R: Runtime>(
     schema: &Schema,
     rows: &adtb_reference::Database,
 ) {
-    load::load(&Api(db), schema, rows, Running::None);
+    load::load(&Api(db, db.schema()), schema, rows, Running::None);
 }
 
 /// Begin a transaction over `db`, loaded with `rows` as [`committed_noise`] loads them, as
@@ -58,7 +59,7 @@ pub fn running_noise<'a, R: Runtime>(
     schema: &Schema,
     rows: &adtb_reference::Database,
 ) -> AdHocTransaction<'a, R> {
-    load::running(&Api(db), schema, rows)
+    load::running(&Api(db, db.schema()), schema, rows)
 }
 
 thread_local! {
@@ -89,13 +90,16 @@ pub fn files(
     )
 }
 
-struct Api<'a, R: Runtime>(&'a Database<R>);
+struct Api<'a, R: Runtime>(
+    &'a Database<R>,
+    std::sync::Arc<adtb_lang::schema::Committed>,
+);
 
 impl<'a, R: Runtime> Session for Api<'a, R> {
     type Txn = AdHocTransaction<'a, R>;
 
     fn schema(&self) -> &Schema {
-        self.0.schema()
+        &self.1
     }
 
     fn begin(&self) -> AdHocTransaction<'a, R> {
@@ -114,7 +118,7 @@ impl<'a, R: Runtime> Session for Api<'a, R> {
     }
 
     fn run(&self, tx: &mut AdHocTransaction<'a, R>, text: &str, params: &[(&str, Ty, Value)]) {
-        let schema = self.0.schema();
+        let schema = &self.1;
         let params: Vec<_> = params
             .iter()
             .map(|(n, t, v)| (*n, t.clone(), convert(schema, t, v)))

@@ -161,7 +161,8 @@ const COMMANDS: &[Row] = &[
     },
     Row {
         spec: "`apply migrations \"file\" ...`",
-        capability: "`schema`",
+        capability: "`schema`; through a server it is refused with `Rejected { reason: Invalid }` \
+                     naming that it runs only in process",
         forms: &[],
         unsupported: &[],
     },

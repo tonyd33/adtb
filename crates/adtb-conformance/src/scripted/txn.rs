@@ -27,7 +27,7 @@ pub(super) fn asserted(db: &Database<SimRuntime>, step: &Step) -> Result<Option<
         args: Vec::new(),
         ctors: None,
     };
-    textual::parse(printed, &Form::of(schema, &ty))
+    textual::parse(printed, &Form::of(&schema, &ty))
         .map(Some)
         .map_err(|e| Differs::at(step, format!("`{printed}` is no principal: {e}")))
 }
