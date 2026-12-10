@@ -12,9 +12,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Clock, OpKind, Runtime, Threads};
 use adtb::{CreateOptions, Database, Error, FatalReason, Log, OpenOptions};
-use adtb_sim::{Config, Outcome, Sim, SimRuntime};
+use adtb_sim::{Config, Match, Outcome, Sim, SimRuntime};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_testkit::common;
@@ -108,6 +108,21 @@ fn flush<R: Runtime>(db: &Database<R>) {
 fn found(db: &Database<SimRuntime>) -> Vec<String> {
     api::sorted(api::result(db, FINDINGS))
 }
+
+/// Returns the `where` of each row of `rows` an open keeps for an object quarantined, and the
+/// other rows.
+pub(super) fn marks_apart(rows: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let marked = |r: &String| r.starts_with("Structure {") && r.ends_with(" is quarantined\" }");
+    let (marks, rest): (Vec<_>, Vec<_>) = rows.into_iter().partition(marked);
+    let at = |r: &String| {
+        r.split_once("where: \"")
+            .map(|(_, w)| w.replace("\" }", ""))
+    };
+    (marks.iter().filter_map(at).collect(), rest)
+}
+
+/// The `where` of the row an open keeps for the mark of `users`.
+const USERS_MARKED: &str = "app::users.User is quarantined";
 
 fn quarantined<T: std::fmt::Debug>(got: Result<T, Error>) -> String {
     match got {
@@ -252,9 +267,11 @@ fn findings_of_a_scrub_are_kept_across_a_reopen_with_no_second_row() {
     });
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
-        assert_eq!(before, found(&db), "the row is kept");
+        let marked = (vec![USERS_MARKED.to_owned()], before.clone());
+        assert_eq!(marked, marks_apart(found(&db)), "the row is kept");
         nap(&rt, Duration::from_secs(1800));
-        assert_eq!(before, found(&db), "the pass after a reopen adds no row");
+        let after = marks_apart(found(&db));
+        assert_eq!(marked, after, "the pass after a reopen adds no row");
     });
 }
 
@@ -273,7 +290,9 @@ fn a_full_pass_drops_a_row_it_no_longer_finds() {
     let mut sim = Sim::with_files(16, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
-        assert_eq!(1, found(&db).len(), "the row outlives the reopen");
+        let (marks, rows) = marks_apart(found(&db));
+        assert_eq!(vec![USERS_MARKED], marks);
+        assert_eq!(1, rows.len(), "the row outlives the reopen");
         let t = db.testing();
         let from = t
             .plant(Plant::Orphan {
@@ -291,7 +310,8 @@ fn a_full_pass_drops_a_row_it_no_longer_finds() {
         .unwrap();
         t.plant(Plant::Replace { page, from }).unwrap();
         nap(&rt, Duration::from_secs(660));
-        assert_eq!(Vec::<String>::new(), found(&db), "the page reads clean now");
+        let marked = (vec![USERS_MARKED.to_owned()], Vec::new());
+        assert_eq!(marked, marks_apart(found(&db)), "the page reads clean now");
     });
 }
 
@@ -313,14 +333,16 @@ fn a_pass_resumed_after_a_restart_keeps_what_its_first_part_found() {
     let mut sim = Sim::with_files(17, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
-        let before = found(&db);
+        let (marks, before) = marks_apart(found(&db));
+        assert_eq!(vec![USERS_MARKED], marks);
         assert_eq!(1, before.len(), "the row was kept: {before:?}");
         let resumed = db.testing().scrub().flatten().expect("an unfinished pass");
         assert!(resumed > page, "the page lies behind the cursor");
         set_io(&db, "1.0");
         nap(&rt, Duration::from_secs(30));
         assert_eq!(None, db.testing().scrub().flatten(), "the pass has ended");
-        assert_eq!(before, found(&db), "the rest of the pass does not drop it");
+        let after = marks_apart(found(&db)).1;
+        assert_eq!(before, after, "the rest of the pass does not drop it");
     });
 }
 
@@ -352,7 +374,7 @@ fn a_database_marked_whole_writes_nothing_past_the_mark() {
             db.testing().probe().marked(Quarantine::Database),
             "the page no relation holds marks the database"
         );
-        held = db.testing().held_findings();
+        held = db.testing().held_findings().len();
         assert_eq!(
             1, held,
             "the finding alone, held in memory with no failed write"
@@ -370,7 +392,7 @@ fn a_database_marked_whole_writes_nothing_past_the_mark() {
         rot(&rt, users_page(&db));
         nap(&rt, Duration::from_secs(3600));
         assert!(
-            db.testing().held_findings() >= 2,
+            db.testing().held_findings().len() >= 2,
             "another pass finds them both"
         );
         assert_eq!(
@@ -518,6 +540,34 @@ fn short_opens_complete_a_pass() {
     );
     let moving: Vec<Pid> = seen.iter().flatten().copied().collect();
     assert!(moving.is_sorted(), "the cursor moves on: {moving:?}");
+}
+
+/// A pass due when the file opens checks its pages against what the open read of the retained
+/// log: from the open's end to the pass's end the log is read no more.
+#[test]
+fn a_pass_due_at_open_reads_no_log_past_the_opens_reading() {
+    let (files, _) = seeded(13, 5, &[("Some { value: 1h }", "0")]);
+    let mut sim = Sim::with_files(13, Config::default(), files);
+    finished(&mut sim, |rt| {
+        nap(&rt, Duration::from_secs(3700));
+        let log = rt.logged(Match::kind(OpKind::Read).prefixed(&format!("{FILE}-log/")));
+        let data = rt.logged(Match::kind(OpKind::Read).path(FILE));
+        let db = open::opened(&rt, FILE, &app(), &unvacuumed());
+        assert_eq!(None, db.testing().scrub(), "no pass ran before");
+        let (opened, read) = (log.len(), data.len());
+        set_io(&db, "1.0");
+        for _ in 0..120 {
+            if db.testing().scrub() == Some(None) {
+                break;
+            }
+            nap(&rt, Duration::from_secs(60));
+        }
+        assert_eq!(Some(None), db.testing().scrub(), "the pass ended");
+        assert_eq!(opened, log.len(), "reads of the log since the open");
+        let pages = data.len() - read;
+        profile::assert_reached("data pages the pass read", pages, 1);
+        db.close().expect("the close");
+    });
 }
 
 #[test]
@@ -983,7 +1033,7 @@ fn rot_on_a_free_page_is_no_finding() {
         flush(&db);
         rot(&rt, page);
         nap(&rt, Duration::from_secs(1300));
-        assert_eq!(0, db.testing().held_findings());
+        assert_eq!(Vec::<String>::new(), db.testing().held_findings());
         assert_eq!(BTreeSet::new(), t.probe().marks());
     });
 }
@@ -1016,7 +1066,11 @@ fn rot_on_a_free_page_then_reused_is_no_finding_and_no_mark() {
             set_interval(&db, "Some { value: 0s }");
             set_io(&db, "1.0");
             nap(&rt, Duration::from_secs(1));
-            assert_eq!(0, db.testing().held_findings(), "seed {seed}");
+            assert_eq!(
+                Vec::<String>::new(),
+                db.testing().held_findings(),
+                "seed {seed}"
+            );
             assert_eq!(BTreeSet::new(), t.probe().marks(), "seed {seed}");
             assert_eq!(
                 next,
@@ -1042,7 +1096,8 @@ fn a_budget_too_small_to_compute_waits_and_rechecks() {
                 api::sorted(api::result(&db, USERS)).len(),
                 "{io}: the engine runs"
             );
-            assert_eq!(0, db.testing().held_findings(), "{io}: {:?}", found(&db));
+            let held = db.testing().held_findings();
+            assert_eq!(Vec::<String>::new(), held, "{io}: {:?}", found(&db));
             set_io(&db, "1.0");
             nap(&rt, Duration::from_secs(120));
             assert_eq!(
@@ -1097,8 +1152,10 @@ fn a_panic_in_the_workers_read_ends_the_run_with_no_call_after_it() {
     assert!(!after.load(Ordering::Relaxed), "a call ran past the panic");
 }
 
+/// A panic in the worker's write of a finding, after the mark its page sets holds in the file,
+/// ends the run with no call after it, and the next open has a finding naming the mark.
 #[test]
-fn a_panic_in_a_kept_write_of_the_worker_ends_the_run_with_no_call_after_it() {
+fn a_panic_between_a_mark_and_its_finding_ends_the_run_and_the_next_open_names_the_mark() {
     let mut sim = Sim::new(53, Config::default());
     let after = AtomicBool::new(false);
     let run = catch_unwind(AssertUnwindSafe(|| {
@@ -1126,12 +1183,12 @@ fn a_panic_in_a_kept_write_of_the_worker_ends_the_run_with_no_call_after_it() {
     assert!(!after.load(Ordering::Relaxed), "a call ran past the panic");
     finished(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
+        let marked = (vec![USERS_MARKED.to_owned()], Vec::new());
+        let open = "the open names the mark the panic left with no row";
+        assert_eq!(marked, marks_apart(found(&db)), "{open}");
         nap(&rt, Duration::from_secs(3600 + 60));
-        assert_eq!(
-            Vec::<String>::new(),
-            found(&db),
-            "recovery restored the page"
-        );
+        let pass = "recovery restored the page, so the pass finds nothing";
+        assert_eq!(marked, marks_apart(found(&db)), "{pass}");
         assert!(quarantined(reads(&db, USERS)).contains("users"));
         reads(&db, OTHERS).expect("what the mark does not cover still reads");
     });

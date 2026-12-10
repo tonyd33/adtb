@@ -440,8 +440,9 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.db.saved_scrub_page()
     }
 
-    /// Returns how many rows of `sys::verify_findings` the engine holds in memory.
-    pub fn held_findings(self) -> usize {
+    /// Returns the text fields of each row of `sys::verify_findings` the engine holds in memory,
+    /// one per line.
+    pub fn held_findings(self) -> Vec<String> {
         self.db.held_findings()
     }
 }

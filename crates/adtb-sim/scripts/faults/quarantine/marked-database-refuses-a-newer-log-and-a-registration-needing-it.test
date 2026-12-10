@@ -24,4 +24,4 @@ reopen
 command rowsort
   verify
 ----
-Structure { id: verify_findings.key(1), run: RunId(1), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Structure { id: verify_findings.key(2), run: RunId(2), at: t1, where: "the database: quarantined whole, so the findings of this run are not kept" }

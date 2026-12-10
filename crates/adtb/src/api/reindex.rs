@@ -220,6 +220,7 @@ impl<R: Runtime> Engine<R> {
                 )),
             );
         }
+        self.verifier.keep_marks(schema, false);
     }
 
     /// Replace the findings of the last rebuild of `index` with one saying what `failed` says.

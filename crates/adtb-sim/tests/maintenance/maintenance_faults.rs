@@ -2275,13 +2275,12 @@ fn scrubbed<T>(
     Ok(got)
 }
 
-/// Returns whether a finding of `db` names page `at`.
+/// Returns whether a finding of `db` names page `at`, read from the rows the engine holds when
+/// the database is quarantined whole.
 fn names_page<R: Runtime>(db: &Database<R>, at: usize) -> Result<bool, String> {
     let named = format!("where: \"page {at} ");
-    Ok(match rot_read(db, FINDINGS)? {
-        Ok(rows) => rows.iter().any(|r| r.contains(&named)),
-        Err(_) => db.testing().held_findings() > 0,
-    })
+    let rows = rot_read(db, FINDINGS)?.unwrap_or_else(|_| scrub::held_wheres(db));
+    Ok(rows.iter().any(|r| r.contains(&named)))
 }
 
 /// What a scrub search saw: the open refusing, the open marking, the scrub alone naming the page.

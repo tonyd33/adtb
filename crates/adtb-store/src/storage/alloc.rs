@@ -221,7 +221,7 @@ impl<R: Runtime> Pager<R> {
                     || pid == map
                     || bits.is_set(pid)
                     || state.is_held(pid)
-                    || self.refusal(pid) == Some(Damage::Unreadable)
+                    || self.evidence().read_failed(pid)
             };
             let Some(pid) = (first..first + span).map(Pid).find(|&p| !taken(p)) else {
                 g += 1;

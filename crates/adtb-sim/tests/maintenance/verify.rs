@@ -57,6 +57,9 @@ fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String> {
     api::printed(db.verify(relation).expect("verify runs"))
 }
 
+/// The `where` of the row an open keeps for the mark of the key index of `users`.
+const USERS_KEY_MARKED: &str = "app::users key id is quarantined";
+
 fn findings(db: &Database<SimRuntime>) -> Vec<String> {
     api::sorted(api::result(db, "from f in sys::verify_findings select f"))
 }
@@ -853,7 +856,8 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
     let mut sim = Sim::with_files(51, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
         let db = open_app(rt);
-        assert_eq!(kept, findings(&db));
+        let marked = vec![USERS_KEY_MARKED.to_owned()];
+        assert_eq!((marked, kept), crate::scrub::marks_apart(findings(&db)));
         let ix = index(&db, "app::users", "key id");
         db.testing()
             .plant(Plant::DropEntry {
@@ -867,7 +871,9 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
     let mut sim = Sim::with_files(51, Config::default(), sim.files());
     process::run(&mut sim, |rt| {
         let db = open_app(rt);
-        assert_eq!(Vec::<String>::new(), findings(&db));
+        let marked = vec![USERS_KEY_MARKED.to_owned()];
+        let found = crate::scrub::marks_apart(findings(&db));
+        assert_eq!((marked, Vec::new()), found, "the mark outlives the run");
     });
 }
 

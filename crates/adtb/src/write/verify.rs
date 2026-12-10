@@ -217,9 +217,10 @@ impl<R: Runtime> Database<R> {
         Ok(out)
     }
 
-    /// Returns what the retained log says of every page, for a scrub to check pages against.
+    /// Returns what the retained log says of every page, for a scrub to check pages against: as
+    /// of the open for the first pass of an armed open, as of now after it.
     pub(crate) fn scrub_log(&self) -> storage::RetainedLog {
-        self.pager.read_log(true)
+        self.pager.scrub_log()
     }
 
     /// Returns what the check of one page against `log` finds, while writers run.

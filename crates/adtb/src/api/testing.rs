@@ -92,9 +92,9 @@ impl<R: Runtime> Database<R> {
         Some(self.tested().verifier.cursor()?.next)
     }
 
-    /// Returns the rows of `sys::verify_findings` the engine holds, which a read of a database
-    /// quarantined whole cannot show.
-    pub(crate) fn held_findings(&self) -> usize {
+    /// Returns the text fields of each row of `sys::verify_findings` the engine holds, one per
+    /// line, which a read of a database quarantined whole cannot show.
+    pub(crate) fn held_findings(&self) -> Vec<String> {
         self.tested().verifier.held_findings()
     }
 

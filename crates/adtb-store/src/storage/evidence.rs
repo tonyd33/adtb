@@ -18,6 +18,7 @@ use super::policy::{Fault, Pageless};
 use super::quarantine::Quarantine;
 use super::record::Record;
 use super::recovery::Replaying;
+use super::verify::{LogReading, RetainedLog};
 use super::{Lsn, Pid};
 
 /// What a page read in from the file is checked against.
@@ -494,6 +495,9 @@ pub(super) struct Evidence {
     gate: Gate,
     /// Why the gate is not armed for this open, once an arm failed.
     unarmed: Option<Unarmed>,
+    /// What the retained log said of every page when the gate was last armed, until a scrub
+    /// takes it.
+    armed_log: Option<RetainedLog>,
     /// The end of the log recovery kept when the pager opened, or zero for a pager created empty.
     recovered: Lsn,
     /// Whether a detection logs its record. Off until the open's recovery ends.
@@ -529,6 +533,8 @@ pub(super) struct Evidence {
     walked: u64,
     /// The pages read for use with no check of their LSN, since recovery left the gate unproven.
     unchecked: BTreeSet<Pid>,
+    /// The pages whose last read from the file the device failed.
+    unread: BTreeSet<Pid>,
     /// The refused pages a read or latch has met this open.
     #[cfg(any(test, feature = "testing"))]
     met: BTreeSet<Pid>,
@@ -541,6 +547,7 @@ impl Evidence {
             pages: BTreeMap::new(),
             gate: Gate::Recovering,
             unarmed: None,
+            armed_log: None,
             recovered: Lsn(0),
             logging: false,
             named,
@@ -557,9 +564,15 @@ impl Evidence {
             epoch: Epoch(0),
             walked: 0,
             unchecked: BTreeSet::new(),
+            unread: BTreeSet::new(),
             #[cfg(any(test, feature = "testing"))]
             met: BTreeSet::new(),
         }
+    }
+
+    /// Returns what the retained log said of every page when the gate was last armed, once.
+    pub(super) fn take_armed_log(&mut self) -> Option<RetainedLog> {
+        self.armed_log.take()
     }
 
     /// Returns the flag of whether a record is unmapped, read without the meta lock.
@@ -1183,11 +1196,21 @@ impl Evidence {
         self.recovered
     }
 
-    fn note_read(&mut self, pid: Pid, against: Against) {
+    fn note_read(&mut self, pid: Pid, against: Against, failed: bool) {
         let gated = !matches!(self.gate, Gate::Recovering) && !self.proven();
         if gated && matches!(against, Against::Read(_)) {
             self.unchecked.insert(pid);
         }
+        if failed {
+            self.unread.insert(pid);
+        } else {
+            self.unread.remove(&pid);
+        }
+    }
+
+    /// Returns whether the device failed the last read of `pid`, or recovery refused it so.
+    pub(super) fn read_failed(&self, pid: Pid) -> bool {
+        self.unread.contains(&pid) || self.refusal(pid) == Some(Damage::Unreadable)
     }
 
     /// Count a change of `pid`: one starting a new chain, when `start`, leaves no unchecked copy.

@@ -2235,7 +2235,9 @@ relation sys::verify_findings : Finding volatile key id
 text. `StalePage` is a lost write. `witness` is the first violating row
 in the textual syntax. Findings are kept in the file. A run replaces only the
 findings of the last run over its scope: the whole database, one
-relation variable, or the scrub.
+relation variable, or the scrub. Each open also holds, outside the file,
+one `Structure` finding naming each object quarantined as it opens; a
+rebuild that lifts the quarantine removes it.
 
 On a quarantined database, `verify` writes no findings to the file. It
 answers at least one `Structure` row naming the quarantine. When the

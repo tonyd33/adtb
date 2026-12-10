@@ -98,7 +98,7 @@ impl<R: Runtime> Pager<R> {
         // `against` may latch the page, which must not happen under the evidence lock.
         let (against, end) = (against(), self.file_end(pid));
         let mut evidence = self.evidence();
-        evidence.note_read(pid, against);
+        evidence.note_read(pid, against, read.is_err());
         let judged = evidence.judge(pid, file, against, end);
         (seen, JudgedRead { judged, copy: read })
     }
@@ -110,26 +110,31 @@ impl<R: Runtime> Pager<R> {
     /// first case. Unproven when the log cannot prove a record before the end recovery kept.
     pub(in crate::storage) fn arm(&self) -> Arming {
         match self.expected() {
-            Ok((expected, arming)) => {
-                self.evidence().gate = Gate::Armed(expected);
+            Ok((expected, arming, log)) => {
+                let mut e = self.evidence();
+                e.gate = Gate::Armed(expected);
+                e.armed_log = Some(log);
                 arming
             }
             Err(why) => self.unarmed_by(why),
         }
     }
 
-    /// Returns the expected LSNs [`arm`](Self::arm) sets and what it returns, or the read of the
-    /// log that failed.
-    fn expected(&self) -> Result<(Expected, Arming), Unarmed> {
+    /// Returns the expected LSNs [`arm`](Self::arm) sets, what it returns and what the retained
+    /// log says of every page as of the end of the log recovery kept, or the read of the log that
+    /// failed.
+    fn expected(&self) -> Result<(Expected, Arming, RetainedLog), Unarmed> {
         let (folded, map) = match self.map_entries() {
             Ok(folded) => (folded, Ok(())),
             Err(e) => (Vec::new(), Err(e)),
         };
         let end = self.evidence().recovered();
-        let log = match self.load_log() {
-            Ok((_pin, mut img)) => retained(&mut img, end),
+        let mut reading = LogReading::default();
+        let (log, findings) = match self.load_log() {
+            Ok((_pin, mut img)) => retained(&mut img, end, &mut reading),
             Err((path, error)) => return Err(Unarmed::Log { path, error }),
         };
+        let read = reading.into_log(end, findings.iter(), true).for_pages();
         if let Some(lsn) = log.unreadable {
             return Err(Unarmed::LogBlock(lsn));
         }
@@ -150,7 +155,7 @@ impl<R: Runtime> Pager<R> {
             Ok(()) if gapless => Arming::Proven,
             Ok(()) => Arming::Unproven(None),
         };
-        Ok((expected, arming))
+        Ok((expected, arming, read))
     }
 
     fn unarmed_by(&self, why: Unarmed) -> Arming {
@@ -187,7 +192,7 @@ impl<R: Runtime> Pager<R> {
                 self.read(e.pid).err().map(Unarmed::Page)
             }
             _ => match self.expected() {
-                Ok((_, Arming::Failed(why))) | Err(why) => Some(why),
+                Ok((_, Arming::Failed(why), _)) | Err(why) => Some(why),
                 Ok(_) => None,
             },
         };
@@ -214,20 +219,26 @@ struct Retained {
 /// Returns what the retained log of `img` holds before `end`, the end of the log recovery kept,
 /// reading only each page record's page. Past a gap the records read go on; past a batch that
 /// does not decode none do.
-fn retained<S: LogSource>(img: &mut LogImage<S>, end: Lsn) -> Retained {
+fn retained<S: LogSource>(
+    img: &mut LogImage<S>,
+    end: Lsn,
+    reading: &mut LogReading,
+) -> (Retained, Vec<LogFinding>) {
     let mut last = BTreeMap::new();
     let Some(first) = img.first_batch() else {
         let gap = (end != Lsn(0)).then_some(end);
-        return Retained {
+        let none = Retained {
             last,
             first: None,
             gap,
             unreadable: None,
         };
+        return (none, Vec::new());
     };
     let block = img.block;
     let mut undecoded = None;
-    let s = scan(img, first, Mode::Verify, |batch, _| {
+    let s = scan(img, first, Mode::Verify, |batch, after_gap| {
+        reading.visit(batch, after_gap, block);
         if batch.start >= end || undecoded.is_some() {
             return;
         }
@@ -240,10 +251,11 @@ fn retained<S: LogSource>(img: &mut LogImage<S>, end: Lsn) -> Retained {
     let unreadable = |f: &&LogFinding| f.problem == LogProblem::Unreadable;
     let found = before().filter(|f| !unreadable(f)).map(|f| f.lsn);
     let short = (s.end < end).then_some(s.end);
-    Retained {
+    let retained = Retained {
         last,
         first: Some(first),
         gap: found.chain(short).chain(undecoded).max(),
         unreadable: before().filter(unreadable).map(|f| f.lsn).min(),
-    }
+    };
+    (retained, s.findings)
 }

@@ -1248,6 +1248,12 @@ impl<R: Runtime> Pager<R> {
         };
         let buf = match (refused, read) {
             (None, Ok(buf)) => buf,
+            (Some(Damage::Unreadable), _) | (None, Err(Damage::Unreadable)) => {
+                drop(g);
+                self.unreserve(pid);
+                let damage = Damage::Unreadable;
+                return Err(PageError { pid, damage });
+            }
             (Some(damage), _) | (None, Err(damage)) => return Err(self.refuse_latched(g, damage)),
         };
         g.read_in(&buf);

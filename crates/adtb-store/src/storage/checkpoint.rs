@@ -183,6 +183,7 @@ impl<R: Runtime> Pager<R> {
         let mut segments = self.segments().lock(self.rt());
         let needed = self.log().needed();
         let floor = if needed.0 < floor {
+            self.log().owe_recycle();
             let Some(start) = img.batch_start(needed) else {
                 return Some(0);
             };

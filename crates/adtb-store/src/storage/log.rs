@@ -234,6 +234,11 @@ impl Log {
         may
     }
 
+    /// Owe a recycle that a pin taken while it ran stopped short of its floor.
+    pub(crate) fn owe_recycle(&mut self) {
+        self.owed = true;
+    }
+
     /// Returns whether a recycle a pin stopped is owed, no pin holds the log any more and
     /// checkpoints fall due.
     pub(crate) fn recycle_owed(&self) -> bool {
@@ -772,8 +777,10 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns the log as its segments hold it now, pinned from its first segment while the pin
-    /// lives, or the path and failure of what it cannot read.
+    /// lives, or the path and failure of what it cannot read. Wait for a recycle under way to end
+    /// first, so no pin lowers the floor it found.
     pub(crate) fn load_log(&self) -> Result<PinnedLog<'_, R>, (String, IoError)> {
+        drop(self.recycling().lock(self.rt()));
         let mut segments = self.segments().lock(self.rt());
         let img = self.io(|d| segments.try_load(d))?;
         let at = img.first().unwrap_or(Lsn(0));

@@ -1027,14 +1027,11 @@ impl<R: Runtime> Engine<R> {
 
         db.keep_conflicts(parts.settings.conflict_log());
         let catalog = Arc::new(catalog);
-        let verifier = Arc::new(verify::Verifier {
-            rt: rt.clone(),
-            pager: pager.clone(),
-            db: db.clone(),
-            catalog: catalog.clone(),
-            findings: Lock::new(parts.findings),
-            fail_kept: Lock::new(None),
-        });
+        let verifier = verify::Verifier::opened(
+            (rt.clone(), pager.clone(), db.clone(), catalog.clone()),
+            parts.findings,
+            schema,
+        );
         let background = maintenance::Background::new(
             verifier.clone(),
             parts.compiled.shared_schema().clone(),

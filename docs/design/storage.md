@@ -277,7 +277,9 @@ Postconditions:
 - `read`, `update` and `change` hand out no page that fails
   verification (§3); they fail with `PageError` instead, and the page
   is refused from then on. The caller quarantines the heap or index it
-  maps the page to (§8).
+  maps the page to (§8). A page the device fails to read is not
+  refused: the call fails with `Unreadable`, and the next read of the
+  page reads it from the file again.
 - `read_decoded` returns what its judge decodes of the page, and
   refuses the page with the shape the judge gives when the judge fails
   under the page's exclusive latch too; a page that changed before that
@@ -298,7 +300,8 @@ Postconditions:
 - `reservation.page` holds a free page that no other reservation or
   allocation gets, and marks nothing; it fails when an allocation
   bitmap page it reads is damaged. It never reads the free page, and
-  takes one refused while free unless the device could not read it.
+  takes one refused while free unless the device failed its last read
+  of it.
   The reservations of a damage list move and of a page LSN map fold
   skip each group whose bitmap page the device cannot read, starting
   a new group when no other has a free page, so neither a fold nor a
@@ -750,8 +753,11 @@ a refused page holding it, the log retained after a cycle starts at the
 segment holding the redo LSN of the checkpoint before the one the
 header names. The checkpointer never recycles while the database is
 quarantined whole. A cycle whose recycle removes nothing only because a
-pin holds the log owes one: once no pin holds the log, the checkpointer
-runs a cycle again without waiting for the threshold.
+pin holds the log, or removes less because a pin taken while it ran
+lowers its floor, owes one: once no pin holds the log, the checkpointer
+runs a cycle again without waiting for the threshold. A reader of the log
+starting while a recycle runs waits for it to end, so readers run back to
+back never hold the log from below a recycle's floor.
 
 Under a steady write load, with no pin, archive, backup or refused page
 holding the log, three terms bound what the file and its log hold, each
@@ -841,9 +847,9 @@ fold covers only pages below the file's end and grows the tree by a
 level above the root when the file outgrows it. A map page that fails
 its checksum, is no map page, or has an LSN below the one its parent,
 or for the root the checkpoint, gives it quarantines the whole database
-(§8). One the device cannot read is refused unmarked, as any page is. A
-read of the map that meets either fails, and so does the listing of
-allocated pages.
+(§8). One the device cannot read fails the read and is neither marked
+nor refused, as any page is. A read of the map that meets either
+fails, and so does the listing of allocated pages.
 
 Postconditions of a recycle:
 

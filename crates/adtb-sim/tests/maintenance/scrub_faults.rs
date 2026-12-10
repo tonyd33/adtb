@@ -70,6 +70,73 @@ fn a_page_the_scrub_cannot_read_is_filed_unreadable_and_marks_nothing() {
     assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
 }
 
+/// Returns the first failure of the call `text`, raised by the query or mid-stream, or its rows.
+fn first_failure<R: Runtime>(db: &Database<R>, text: &str) -> Result<usize, Error> {
+    let mut rows = 0;
+    for results in query(db, text)? {
+        for row in results {
+            row?;
+            rows += 1;
+        }
+    }
+    Ok(rows)
+}
+
+/// A read the device fails is a storage failure of the call that met it alone: the next read of
+/// the page reads it from the file again, nothing is marked, and every read is exact after it
+/// and after a reopen. Space: the first page of every fourth object of the rot fixture, of every
+/// object under `deep`.
+#[test]
+fn a_page_read_the_device_fails_refuses_that_call_alone_and_marks_nothing() {
+    hook_rot_panics();
+    let (pristine, _, objects) = rot_fixture();
+    let (mut defects, mut cases) = (Vec::new(), 0);
+    for o in sampled(&objects, 0) {
+        let at = pages_of(&pristine[FILE], &o)[0];
+        let (image, all) = (pristine.clone(), objects.clone());
+        cases += 1;
+        let answer = rot_bounded(ROT_CASE_LIMIT, move || {
+            let mut sim = Sim::with_files(SEED, Config::default(), image);
+            finished_run(&mut sim, |rt| -> Result<(), String> {
+                let options = OpenOptions {
+                    testing: Knobs::without_background_vacuum(),
+                    ..no_create(REINDEX)
+                };
+                let db = Database::open_in(rt.clone(), FILE, &rot_log(), &options)
+                    .map_err(|e| format!("open: {e:?}"))?;
+                let watch = watch(&rt, at as u64, 0, &[true]);
+                let want = Error::Fatal {
+                    reason: FatalReason::Storage {
+                        detail: format!("page {at} is unreadable"),
+                    },
+                };
+                let text = &o.reads[0].text;
+                match first_failure(&db, text) {
+                    Err(e) if e == want => {}
+                    other => return Err(format!("the read {text:.80} gave {other:?}")),
+                }
+                if watch.left() != 0 {
+                    return Err("the planned failure never struck".to_owned());
+                }
+                all_exact(&db, &all)?;
+                rot_close(db)
+            })??;
+            let mut sim = Sim::with_files(SEED, Config::default(), sim.files());
+            finished_run(&mut sim, |rt| {
+                let db = Database::open_in(rt, FILE, &rot_log(), &no_create(REINDEX))
+                    .map_err(|e| format!("reopen: {e:?}"))?;
+                all_exact(&db, &all)?;
+                rot_close(db)
+            })?
+        });
+        if let Err(defect) = answer {
+            defects.push(format!("page {at}: {defect:.600}"));
+        }
+    }
+    assert_eq!(Vec::<String>::new(), defects, "{} defects", defects.len());
+    assert_reached("an object whose page read failed", cases, 1);
+}
+
 /// Returns whether the first `reads` reads of the page, and the read after a failure, ran within one
 /// second, as one check of the page and its rechecks do.
 fn one_check(touched: &[(Instant, bool)], reads: usize) -> bool {
@@ -161,6 +228,34 @@ fn a_crash_during_a_scrub_pass_leaves_the_damage_filed_after_the_next_pass() {
     );
 }
 
+/// Returns each text of each row of `sys::verify_findings` `db` holds, as a read prints a `where`.
+pub(super) fn held_wheres<R: Runtime>(db: &Database<R>) -> Vec<String> {
+    let held = db.testing().held_findings();
+    let texts = held.iter().flat_map(|r| r.lines());
+    texts.map(|t| format!("where: \"{t}\"")).collect()
+}
+
+/// Returns the rows of `sys::verify_findings` the engine holds, each as its texts joined, apart
+/// from the one naming the mark of `object`, or an error naming them unless each other one names
+/// page `at` damaged by `rot`.
+fn held_naming<R: Runtime>(
+    db: &Database<R>,
+    at: usize,
+    rot: Rot,
+    object: &RotObject,
+) -> Result<(bool, usize), String> {
+    let (held, marked) = (
+        db.testing().held_findings(),
+        format!("{} is quarantined", object.name),
+    );
+    let (marks, rows): (Vec<_>, Vec<_>) = held.iter().partition(|r| **r == marked);
+    let named = rot_named(at, rot).replace("where: \"", "").replace('"', "");
+    match rows.iter().all(|r| r.contains(&named)) {
+        true => Ok((!marks.is_empty(), rows.len())),
+        false => Err(format!("held {held:?}")),
+    }
+}
+
 /// Returns the relation the first read of `object` names, empty for an object no read crosses.
 fn relation_of(object: &RotObject) -> &str {
     let Some(read) = object.reads.first() else {
@@ -175,7 +270,7 @@ fn relation_of(object: &RotObject) -> &str {
 /// Fail unless the scrub filed damage of page `at` of `object` as a read would: one finding naming
 /// the page, `object` alone marked, a write to it refused naming it, reads of it refused naming it
 /// unless it is an index, and every read of another relation exact. A database marked whole by its
-/// open holds no finding.
+/// open holds no finding of the page. A mark the open met has the one finding naming it.
 #[rustfmt::skip]
 pub(super) fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at: usize, rot: Rot, object: &RotObject, objects: &[RotObject]) -> Result<(), String> {
     let whole = object.mark == Quarantine::Database;
@@ -184,9 +279,11 @@ pub(super) fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quara
         return Err(format!("marks {:?}", marks(db)));
     }
     let named = rot_named(at, rot);
-    match rot_read(db, FINDINGS)? {
-        Ok(rows) if rows.len() == 1 && rows[0].contains(&named) => {}
-        Err(what) if whole && what == object.name && db.testing().held_findings() == usize::from(early.is_empty()) => {}
+    let marked = !early.is_empty();
+    let marks = Vec::from_iter(marked.then(|| format!("{} is quarantined", object.name)));
+    match rot_read(db, FINDINGS)?.map(crate::scrub::marks_apart) {
+        Ok((m, rows)) if m == marks && rows.len() == 1 && rows[0].contains(&named) => {}
+        Err(what) if whole && what == object.name && held_naming(db, at, rot, object)? == (marked, usize::from(!marked)) => {}
         other => return Err(format!("findings {other:?}")),
     }
     for o in objects {

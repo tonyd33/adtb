@@ -4,7 +4,9 @@ use crate::runtime::Runtime;
 
 use super::alloc::Bitmapped;
 use super::arming::Unarmed;
-use super::block::{LogFinding, LogProblem, Mode, Resolutions, Unsettled, resolutions_from, scan};
+use super::block::{
+    Batch, LogFinding, LogProblem, Mode, Resolutions, Unsettled, resolutions_from, scan,
+};
 use super::error::Damage;
 use super::evidence::Judged;
 use super::log::parse_segment;
@@ -55,6 +57,15 @@ pub struct RetainedLog {
 }
 
 impl RetainedLog {
+    /// Returns what this says of pages alone, without the commits and safe snapshots.
+    pub(super) fn for_pages(self) -> RetainedLog {
+        RetainedLog {
+            commits: Vec::new(),
+            safe_snapshots: Vec::new(),
+            ..self
+        }
+    }
+
     /// Returns a log that says nothing of any page and reports the segment `what`, or the log's
     /// start when `what` names none, as unreadable.
     fn unreadable(end: Lsn, what: &str) -> RetainedLog {
@@ -77,6 +88,83 @@ fn unlogged_at(pid: Pid, lsn: Lsn, page: Lsn) -> Finding {
         lsn,
         problem: LogProblem::Unlogged { pid, page },
     })
+}
+
+/// What a scan of the retained log has read so far of every page.
+#[derive(Default)]
+pub(super) struct LogReading {
+    commits: Vec<u64>,
+    safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
+    last: BTreeMap<Pid, Lsn>,
+    broken: BTreeMap<Pid, Damage>,
+    settled: BTreeMap<Pid, Damage>,
+}
+
+impl LogReading {
+    /// Read `batch`, the next batch of the scan, which follows a gap when `after_gap`.
+    pub(super) fn visit(&mut self, batch: &Batch, after_gap: bool, block: usize) {
+        if after_gap {
+            self.last.clear();
+        }
+        let Ok(records) = batch.records(block) else {
+            return;
+        };
+        for (lsn, record) in records {
+            match &record {
+                Record::Commit { xid, .. } => self.commits.push(*xid),
+                Record::SafeSnapshot { at, snapshot } => {
+                    self.safe_snapshots.push((lsn, *at, snapshot.clone()));
+                }
+                Record::Damaged {
+                    pid,
+                    damage: Damage::Settled { expected, found },
+                } => {
+                    let (expected, found) = (*expected, *found);
+                    self.settled.insert(*pid, Damage::Stale { expected, found });
+                }
+                _ => {}
+            }
+            let Some((pid, prev)) = record.page() else {
+                continue;
+            };
+            if prev == Lsn::UNCHAINED {
+                self.broken.remove(&pid);
+                self.settled.remove(&pid);
+            }
+            let chained = prev != Lsn::UNCHAINED;
+            let before = self.last.insert(pid, lsn);
+            if let Some(expected) = before.filter(|&l| chained && l != prev) {
+                let damage = Damage::Stale {
+                    expected,
+                    found: prev,
+                };
+                if self.settled.get(&pid) != Some(&damage) {
+                    self.broken.entry(pid).or_insert(damage);
+                }
+            }
+        }
+    }
+
+    /// Returns the log read, as of `end`, with the scan's `findings`, none at or past `end` when
+    /// `live`.
+    pub(super) fn into_log<'f>(
+        self,
+        end: Lsn,
+        findings: impl Iterator<Item = &'f LogFinding>,
+        live: bool,
+    ) -> RetainedLog {
+        let findings = findings
+            .filter(|f| !live || f.lsn < end)
+            .map(|f| Finding::Log(*f))
+            .collect();
+        RetainedLog {
+            end,
+            broken: self.broken,
+            findings,
+            commits: self.commits,
+            safe_snapshots: self.safe_snapshots,
+        }
+    }
 }
 
 /// Returns the log finding of a copy of `pid` judged `judged`.
@@ -234,69 +322,22 @@ impl<R: Runtime> Pager<R> {
             Ok(loaded) => loaded,
             Err((what, _)) => return RetainedLog::unreadable(end, &what),
         };
-        let mut commits = Vec::new();
-        let mut safe_snapshots = Vec::new();
-        let mut last: BTreeMap<Pid, Lsn> = BTreeMap::new();
-        let mut broken: BTreeMap<Pid, Damage> = BTreeMap::new();
-        let mut settled: BTreeMap<Pid, Damage> = BTreeMap::new();
+        let mut reading = LogReading::default();
         let block = img.block;
         let first = img.first_batch();
         let s = first.map(|first| {
             scan(&mut img, first, Mode::Verify, |batch, after_gap| {
-                if after_gap {
-                    last.clear();
-                }
-                let Ok(records) = batch.records(block) else {
-                    return;
-                };
-                for (lsn, record) in records {
-                    match &record {
-                        Record::Commit { xid, .. } => commits.push(*xid),
-                        Record::SafeSnapshot { at, snapshot } => {
-                            safe_snapshots.push((lsn, *at, snapshot.clone()));
-                        }
-                        Record::Damaged {
-                            pid,
-                            damage: Damage::Settled { expected, found },
-                        } => {
-                            let (expected, found) = (*expected, *found);
-                            settled.insert(*pid, Damage::Stale { expected, found });
-                        }
-                        _ => {}
-                    }
-                    let Some((pid, prev)) = record.page() else {
-                        continue;
-                    };
-                    if prev == Lsn::UNCHAINED {
-                        broken.remove(&pid);
-                        settled.remove(&pid);
-                    }
-                    let chained = prev != Lsn::UNCHAINED;
-                    if let Some(expected) = last.insert(pid, lsn).filter(|&l| chained && l != prev)
-                    {
-                        let damage = Damage::Stale {
-                            expected,
-                            found: prev,
-                        };
-                        if settled.get(&pid) != Some(&damage) {
-                            broken.entry(pid).or_insert(damage);
-                        }
-                    }
-                }
+                reading.visit(batch, after_gap, block);
             })
         });
-        let findings = s.iter().flat_map(|s| &s.findings);
-        let findings = findings
-            .filter(|f| !live || f.lsn < end)
-            .map(|f| Finding::Log(*f))
-            .collect();
-        RetainedLog {
-            end,
-            broken,
-            findings,
-            commits,
-            safe_snapshots,
-        }
+        reading.into_log(end, s.iter().flat_map(|s| &s.findings), live)
+    }
+
+    /// Returns what the retained log said of every page when the open armed its read-in gate,
+    /// the first time a scrub asks after it, or else what it says as of now.
+    pub fn scrub_log(&self) -> RetainedLog {
+        let armed = self.evidence().take_armed_log();
+        armed.unwrap_or_else(|| self.read_log(true))
     }
 
     /// Returns the end of the page numbers to check: past the file, every page with an expected

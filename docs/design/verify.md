@@ -230,7 +230,10 @@ scope of `spec/verify-scope/per-scope`, one row of group `counters`
 holding the next run number and finding id, so both rise across a clean
 run and a reopen, and one of group `scrub cursor` (section 6). Any run
 removes the rows of a group `relation N` when the schema no longer has N. The engine loads kept rows at
-open and holds them in memory for reads.
+open and holds them in memory for reads. Group `marks` is never written: the open makes it one
+`Structure` row naming each object the pager quarantines, so a crash between a mark and the row
+of the finding that set it leaves the mark named, and the end of a rebuild drops each row whose
+object is no longer quarantined.
 
 ## 6. The background scrub
 
@@ -242,8 +245,10 @@ state and no strong or weak hold on the engine, so a dropped `Database`
 releases the file once the worker's current step returns.
 
 A pass reads every data page from the file by `Pager::check_page`, one at
-a time, against one reading of the retained log from the start of the
-pass or its resume.
+a time, against one reading of the retained log: for the first pass of an
+open that armed its read-in gate, the reading that armed it, so a pass
+due at open reads no log of its own; for every later pass, one from its
+start or resume.
 
 Postconditions:
 

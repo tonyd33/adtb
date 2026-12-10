@@ -38,6 +38,10 @@ const SCRUB: &str = "scrub";
 /// The group of the kept row holding where the background scrub is.
 const CURSOR: &str = "scrub cursor";
 
+/// The group of the rows, held in memory alone, naming each object quarantined as the database
+/// opened.
+const MARKS: &str = "marks";
+
 /// Where the background scrub is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Cursor {
@@ -477,6 +481,25 @@ impl<R: Runtime> Drop for Job<'_, R> {
 }
 
 impl<R: Runtime> Verifier<R> {
+    /// Returns the verifier of an engine ending its open, holding `findings` and the rows
+    /// [`keep_marks`](Self::keep_marks) keeps.
+    pub(super) fn opened(
+        (rt, pager, db, catalog): (R, Pager<R>, Arc<write::Database<R>>, Arc<Catalog>),
+        findings: Findings,
+        schema: &Schema,
+    ) -> Arc<Verifier<R>> {
+        let verifier = Arc::new(Verifier {
+            rt,
+            pager,
+            db,
+            catalog,
+            findings: Lock::new(findings),
+            fail_kept: Lock::new(None),
+        });
+        verifier.keep_marks(schema, true);
+        verifier
+    }
+
     fn clock(&self) -> i64 {
         micros(self.pager.wall())
     }
@@ -522,8 +545,16 @@ impl<R: Runtime> Verifier<R> {
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub(super) fn held_findings(&self) -> usize {
-        self.findings.lock(&self.rt).rows.len()
+    pub(super) fn held_findings(&self) -> Vec<String> {
+        let held = self.findings.lock(&self.rt);
+        let texts = |r: &KeptRow| {
+            let texts = r.fields.iter().filter_map(|f| match f {
+                KeptField::Text(t) => Some(t.as_str()),
+                KeptField::Int(_) | KeptField::Instant(_) => None,
+            });
+            texts.collect::<Vec<_>>().join("\n")
+        };
+        held.rows.values().map(|(r, _)| texts(r)).collect()
     }
 
     /// Returns the codec of `sys::verify_findings` the findings are read with.
@@ -610,21 +641,59 @@ impl<R: Runtime> Verifier<R> {
         kept.is_ok()
     }
 
+    /// Make the rows of group `marks`, in memory alone, one naming each object quarantined now
+    /// when `opening`, of a new run, or else drop each naming an object no longer quarantined.
+    pub(super) fn keep_marks(&self, schema: &Schema, opening: bool) {
+        let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
+        let stamp = || (self.next_run(), self.clock());
+        let mut marked: BTreeSet<Found> = (self.pager.quarantined().into_iter())
+            .map(|object| {
+                let at = format!("{} is quarantined", self.db.quarantined_name(object));
+                Found::Structure { at }
+            })
+            .collect();
+        if !opening {
+            let held = self.findings.lock(&self.rt);
+            let rows: Vec<&KeptRow> = held.rows.values().map(|(r, _)| r).collect();
+            let kept = |f: &Found| {
+                rows.iter()
+                    .any(|r| r.group == MARKS && fields(f.clone()).states(r))
+            };
+            marked.retain(kept);
+        }
+        let group = (MARKS, false);
+        self.keep_group(schema, (table, group), stamp, &marked, false);
+    }
+
     /// Make the findings of the scrub the rows `old_stays` keeps and those of `found` no row
-    /// states yet, and mark what the latter implicate. Writes nothing when that changes no row,
-    /// and only in memory on a database quarantined whole.
+    /// states yet, as [`keep_group`](Self::keep_group) does.
     pub(super) fn keep_scrub(
         &self,
         schema: &Schema,
         table: RelId,
-        (run, at): (i64, i64),
+        stamp: (i64, i64),
+        found: &BTreeSet<Found>,
+        old_stays: bool,
+    ) {
+        let group = (SCRUB, self.keeps());
+        self.keep_group(schema, (table, group), || stamp, found, old_stays);
+    }
+
+    /// Make the findings of `group` the rows `old_stays` keeps and those of `found` no row states
+    /// yet, of the run and instant `stamp` returns, in the file too when `keep`. Writes nothing
+    /// when that changes no row.
+    fn keep_group(
+        &self,
+        schema: &Schema,
+        (table, (group, keep)): (RelId, (&str, bool)),
+        stamp: impl FnOnce() -> (i64, i64),
         found: &BTreeSet<Found>,
         old_stays: bool,
     ) {
         let old: Vec<KeptRow> = {
             let held = self.findings.lock(&self.rt);
-            let of_scrub = held.rows.values().filter(|(r, _)| r.group == SCRUB);
-            of_scrub.map(|(r, _)| r.clone()).collect()
+            let of_group = held.rows.values().filter(|(r, _)| r.group == group);
+            of_group.map(|(r, _)| r.clone()).collect()
         };
         let states = |f: &Found, r: &KeptRow| fields(f.clone()).states(r);
         let fresh: BTreeSet<Found> = found
@@ -640,9 +709,8 @@ impl<R: Runtime> Verifier<R> {
         if fresh.is_empty() && retained.len() == old.len() {
             return;
         }
-        let keep = self.keeps();
         let rows = Replacement { fresh, retained };
-        self.replace_findings(schema, table, SCRUB, (run, at), rows, keep);
+        self.replace_findings(schema, table, group, stamp(), rows, keep);
     }
 
     /// Make `found` the findings of `group`, of run `run` at instant `at`, and drop those of

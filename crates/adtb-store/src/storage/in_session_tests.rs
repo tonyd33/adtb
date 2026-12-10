@@ -715,67 +715,217 @@ fn a_crash_at_any_step_of_a_list_move_keeps_the_record_and_leaks_at_most_one_lis
     );
 }
 
-/// Space: seeds 1 to 3, eight times as many under `deep`, each two writers forcing 144 KiB of
-/// page writes, checkpoints due every 16 KiB over 8 KiB segments, while the checkpointer recycles
-/// within the session and a third thread runs `verify_live` until they end. No run finds anything,
-/// a checkpoint lands during at least three runs and the checkpointer recycles.
-#[test]
-fn verify_beside_writes_checkpoints_and_recycles_finds_nothing() {
-    const EVERY: u64 = 16 * 1024;
-    let options = Options {
+/// The threshold of log forced that makes a checkpoint due under [`verifies_beside_writes`].
+const VERIFIED_EVERY: u64 = 16 * 1024;
+
+/// Returns the options of [`verifies_beside_writes`]: 8 KiB segments, a checkpoint due every
+/// [`VERIFIED_EVERY`].
+fn verified_options() -> Options {
+    Options {
         segment_size: 8 * 1024,
-        checkpoint_every: EVERY,
+        checkpoint_every: VERIFIED_EVERY,
         ..options(false)
-    };
+    }
+}
+
+/// What runs of `verify_live` beside writers found: the runs, those a checkpoint landed during,
+/// the findings, whether the checkpointer recycled and the most segments the log held after a run.
+struct Verified {
+    runs: usize,
+    overlapped: usize,
+    found: Vec<Finding>,
+    recycled: bool,
+    most: usize,
+}
+
+/// Run two writers forcing `thresholds` times 16 KiB of page writes, checkpoints due every 16 KiB
+/// over 8 KiB segments, while the checkpointer recycles within the session and the calling thread
+/// runs `verify_live` until they end, sleeping `pause` between runs when given.
+fn verifies_beside_writes(
+    seed: u64,
+    (files, pages): &(Files, Vec<Pid>),
+    pause: Option<Duration>,
+    thresholds: u64,
+) -> Verified {
+    const EVERY: u64 = VERIFIED_EVERY;
+    let options = verified_options();
+    let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+    let mut out = None;
+    harness::finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+        storage::recycle_at_open(&pager, None);
+        let writing = Arc::new(AtomicU64::new(2));
+        let writers: Vec<_> = pages
+            .chunks(pages.len() / 2)
+            .map(|half| {
+                let (pager, rt2, half, writing) =
+                    (pager.clone(), rt.clone(), half.to_vec(), writing.clone());
+                rt.spawn("writer", move || {
+                    let start = Probe::of(&pager).appended().0;
+                    while Probe::of(&pager).appended().0 < start + thresholds * EVERY {
+                        load(&pager, &half, EVERY / 4);
+                        common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(1));
+                    }
+                    writing.fetch_sub(1, Ordering::Relaxed);
+                })
+            })
+            .collect();
+        let oldest = listed(&rt, false)[0];
+        let mut v = Verified {
+            runs: 0,
+            overlapped: 0,
+            found: Vec::new(),
+            recycled: false,
+            most: 0,
+        };
+        while writing.load(Ordering::Relaxed) > 0 {
+            let before = Probe::of(&pager).checkpoint();
+            v.found.extend(pager.verify_live().findings);
+            v.overlapped += usize::from(Probe::of(&pager).checkpoint() > before);
+            v.runs += 1;
+            v.most = v.most.max(listed(&rt, false).len());
+            if let Some(pause) = pause {
+                common::sleep(&rt, &mut rt.io(), pause);
+            }
+        }
+        for w in writers {
+            rt.join(w);
+        }
+        v.recycled = listed(&rt, false)[0] > oldest;
+        pager.close();
+        out = Some(v);
+    });
+    out.expect("the run ended")
+}
+
+/// Returns the closed file of 16 data pages the runs of [`verifies_beside_writes`] open, and
+/// the pages.
+fn sixteen_pages() -> (Files, Vec<Pid>) {
     let mut sim = Sim::new(3, Config::default());
     let mut pages = Vec::new();
     harness::finished(&mut sim, |rt| {
-        let pager = Pager::create(rt, &options).unwrap();
+        let pager = Pager::create(rt, &verified_options()).unwrap();
         pages = (0..16)
             .map(|_| pager.allocate(1, PageKind::HeapSlotted, 7).unwrap())
             .collect();
         pager.close();
     });
-    let files = sim.files();
+    (sim.files(), pages)
+}
+
+/// Space: seeds 1 to 3, eight times as many under `deep`, each running
+/// [`verifies_beside_writes`] with a millisecond between runs. No run finds anything, a checkpoint
+/// lands during at least three runs and the checkpointer recycles.
+#[test]
+fn verify_beside_writes_checkpoints_and_recycles_finds_nothing() {
+    let files = sixteen_pages();
     for seed in profile::sweep(1..4) {
-        let mut sim = Sim::with_files(seed, Config::default(), files.clone());
-        harness::finished(&mut sim, |rt| {
-            let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
-            storage::recycle_at_open(&pager, None);
-            let writing = Arc::new(AtomicU64::new(2));
-            let writers: Vec<_> = pages
-                .chunks(pages.len() / 2)
-                .map(|half| {
-                    let (pager, rt2, half, writing) =
-                        (pager.clone(), rt.clone(), half.to_vec(), writing.clone());
-                    rt.spawn("writer", move || {
-                        let start = Probe::of(&pager).appended().0;
-                        while Probe::of(&pager).appended().0 < start + 9 * EVERY {
-                            load(&pager, &half, EVERY / 4);
-                            common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(1));
-                        }
-                        writing.fetch_sub(1, Ordering::Relaxed);
-                    })
-                })
-                .collect();
-            let oldest = listed(&rt, false)[0];
-            let (mut runs, mut overlapped, mut found) = (0, 0, Vec::new());
-            while writing.load(Ordering::Relaxed) > 0 {
-                let before = Probe::of(&pager).checkpoint();
-                found.extend(pager.verify_live().findings);
-                overlapped += usize::from(Probe::of(&pager).checkpoint() > before);
-                runs += 1;
-                common::sleep(&rt, &mut rt.io(), Duration::from_millis(1));
-            }
-            for w in writers {
-                rt.join(w);
-            }
-            assert_eq!(Vec::<Finding>::new(), found, "seed {seed}");
-            let recycled = listed(&rt, false)[0] > oldest;
-            assert!(recycled, "seed {seed}: the checkpointer recycled nothing");
-            let what = format!("seed {seed}: runs of {runs} a checkpoint landed during");
-            profile::assert_reached(&what, overlapped, 3);
-            pager.close();
-        });
+        let v = verifies_beside_writes(seed, &files, Some(Duration::from_millis(1)), 9);
+        assert_eq!(Vec::<Finding>::new(), v.found, "seed {seed}");
+        assert!(v.recycled, "seed {seed}: the checkpointer recycled nothing");
+        let what = format!("seed {seed}: runs of {} a checkpoint landed during", v.runs);
+        profile::assert_reached(&what, v.overlapped, 3);
     }
+}
+
+/// Space: seed 1, eight seeds under `deep`, each running [`verifies_beside_writes`] with a
+/// millisecond between runs over 9 thresholds of log and over 18, so a new run pins the log while
+/// the recycle its last run stopped is under way. The checkpointer recycles, and the most segments
+/// the log holds after a run over 18 thresholds is at most one more than over 9.
+#[test]
+fn back_to_back_verifies_keep_the_log_within_a_bound() {
+    let files = sixteen_pages();
+    for seed in profile::sweep(1..2) {
+        let pause = Some(Duration::from_millis(1));
+        let n = verifies_beside_writes(seed, &files, pause, 9);
+        let twice = verifies_beside_writes(seed, &files, pause, 18);
+        for v in [&n, &twice] {
+            assert_eq!(Vec::<Finding>::new(), v.found, "seed {seed}");
+            assert!(v.recycled, "seed {seed}: the checkpointer recycled nothing");
+        }
+        assert!(
+            twice.most <= n.most + 1,
+            "seed {seed}: the log held up to {} segments over 9 thresholds, {} over 18",
+            n.most,
+            twice.most
+        );
+    }
+}
+
+/// Space: each of the first six writes of each header copy after an open that records damage of
+/// a page and of its damage list page, crashed before its force with only its first atomic unit
+/// landed or all but it, as checkpoints run between forced writes of seven other pages. Each
+/// reopen finds the damage recorded alone and holds each page's value at or past the last one
+/// acknowledged, and a crash that leaves the copy failing its check, the checkpoint moving the
+/// damage list having changed another unit of it, is reached.
+#[test]
+fn a_crash_tearing_a_header_write_loses_nothing_and_passes_over_a_copy_failing_its_check() {
+    use crate::storage::header::FileHeader;
+    let (created, mut pages) = created(8, false);
+    let damaged = pages.pop().expect("eight pages");
+    let units = harness::PAGE / Config::default().faults.sector as usize;
+    let lone = |first: bool| (0..units).map(|u| (u == 0) == first).collect::<Vec<bool>>();
+    let (mut cases, mut torn) = (0, 0);
+    for (copy, n, first) in
+        (0..2).flat_map(|c| (0..6).flat_map(move |n| [(c, n, true), (c, n, false)]))
+    {
+        let case = format!("copy {copy}, write {n}, first unit alone {first}");
+        let mut sim = Sim::with_files(9, Config::default(), created.files());
+        let acked: Arc<Mutex<BTreeMap<Pid, u64>>> = Arc::default();
+        let outcome = sim.run(|rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options(false)).unwrap();
+            pager.damage(pager.damage_list_page(), Damage::Unreadable);
+            pager.damage(damaged, Damage::Checksum);
+            let header = Match::kind(OpKind::Write)
+                .path(harness::NAME)
+                .offset(copy * harness::PAGE as u64);
+            rt.arm(header);
+            let rt2 = rt.clone();
+            let crash = move || {
+                let syncs = Match::kind(OpKind::Sync).path(harness::NAME);
+                rt2.extend(Plan::new().rule(syncs, Action::Hold).lasting());
+                rt2.crash_after(Duration::from_millis(1));
+            };
+            rt.plan(Plan::new().at(n, Action::Tear(lone(first), Box::new(crash))));
+            for n in 0..64 * 64 {
+                let (pid, value) = (pages[n % pages.len()], n as u64 + 1);
+                put(&pager, pid, value);
+                acked.lock().unwrap().insert(pid, value);
+                if n % 64 == 63 {
+                    pager.checkpoint();
+                }
+            }
+        });
+        assert_eq!(adtb_sim::Outcome::Crashed, outcome, "{case}");
+        cases += 1;
+        let image = sim.files();
+        let at = copy as usize * harness::PAGE;
+        let copied = &image[harness::NAME][at..at + harness::PAGE];
+        torn += usize::from(FileHeader::decode(copy, copied).is_none());
+        let acked = acked.lock().unwrap().clone();
+        let mut sim = Sim::with_files(9, Config::default(), image);
+        let (findings, values) = session(&mut sim, false, |pager, _| {
+            let values: BTreeMap<Pid, u64> =
+                acked.keys().map(|&p| (p, value_of(pager, p))).collect();
+            (pager.verify().findings, values)
+        });
+        let found = vec![Finding::Page {
+            pid: damaged,
+            damage: Damage::Checksum,
+        }];
+        assert_eq!(found, findings, "{case}");
+        for (pid, v) in values {
+            assert!(
+                v >= acked[&pid],
+                "{case}: {pid:?} holds {v}, acknowledged {}",
+                acked[&pid]
+            );
+        }
+    }
+    profile::assert_reached("a crash tearing a header write", cases, 24);
+    profile::assert_reached(
+        "a crash leaving a header copy that fails its check",
+        torn,
+        1,
+    );
 }
