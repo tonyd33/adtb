@@ -581,7 +581,11 @@ Postconditions of the simulator:
 - A daemon's timer is nothing a thread that is no daemon may wait on: a
   non-daemon joining a daemon on a timer, or parked for a daemon to wake
   it after one, fails the run as a deadlock.
-- A daemon that stays runnable hides a deadlock and keeps the run going.
+- Past 2^20 switches in a row that only daemons can take, with every other
+  thread blocked and no completion pending that is not a daemon's, the
+  run ends: as a deadlock naming the blocked threads, or finished when
+  every thread that is no daemon has returned. A thread that is no daemon
+  waits on daemons for fewer switches than that.
 - A thread a daemon spawns is no daemon.
 
 After the crash and recovery of every round, the harness's crash loop

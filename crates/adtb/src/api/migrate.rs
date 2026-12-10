@@ -11,7 +11,8 @@ use crate::catalog::{self, Catalog};
 use crate::faults::{self, Step};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::{Opening, Pager, Quarantine};
+use crate::storage::policy::Pageless;
+use crate::storage::{MarkFailure, Opening, Pager, Quarantine};
 use crate::write;
 
 use super::cause::{Broken, corrupt};
@@ -96,7 +97,12 @@ pub(super) fn migrate<'p, R: Runtime>(
             | catalog::Error::Heap(_)
             | catalog::Error::Index(_)
             | catalog::Error::Txn(_)) => {
-                quarantined(catalog, (pager, txns, opening), &marked).map_or(corrupt(e), refused)
+                quarantined(catalog, (pager, txns, opening), &marked, BTreeMap::new())
+                    .map_or(corrupt(e), refused)
+            }
+            e @ catalog::Error::Corrupt(catalog::Rot::Orphaned(owner)) => {
+                orphaned(catalog, (pager, txns, opening), &marked, owner)
+                    .map_or(corrupt(e), refused)
             }
             e @ (catalog::Error::Missing(_)
             | catalog::Error::Corrupt(_)
@@ -110,15 +116,36 @@ pub(super) fn migrate<'p, R: Runtime>(
     Ok(Migrated { pager })
 }
 
-/// Map the damage the open recorded. Returns the refusal naming what it marked that `marked`
-/// lacks, the database alone when it marked the database, each with why its mark holds only in
-/// memory if it does; `None` when it marked nothing new.
+/// Mark the index whose tree `owner` owns, which holds an entry naming no version, then refuse as
+/// [`quarantined`] does. Returns `None` when no index of `catalog` has that tree.
+fn orphaned<R: Runtime>(
+    catalog: &Catalog,
+    (pager, txns, opening): (&Pager<R>, &Transactions<R>, &Opening),
+    marked: &BTreeSet<Quarantine>,
+    owner: u32,
+) -> Option<Error> {
+    let holder = catalog.structures().tree_holder(owner)?;
+    let set = pager
+        .map_pageless(Pageless::Finding, holder, opening)
+        .ok()?;
+    let failed = set
+        .into_iter()
+        .filter_map(|(object, set)| set.err().map(|e| (object, e)))
+        .collect();
+    quarantined(catalog, (pager, txns, opening), marked, failed)
+}
+
+/// Map the damage the open recorded. Returns the refusal naming what it or `failed`, the marks set
+/// before it that failed, marked that `marked` lacks, the database alone when it marked the
+/// database, each with why its mark holds only in memory if it does; `None` when it marked
+/// nothing new.
 fn quarantined<R: Runtime>(
     catalog: &Catalog,
     (pager, txns, opening): (&Pager<R>, &Transactions<R>, &Opening),
     marked: &BTreeSet<Quarantine>,
+    mut failed: BTreeMap<Quarantine, MarkFailure>,
 ) -> Option<Error> {
-    let failed = super::mark_open_damage(pager, opening, catalog, txns);
+    failed.extend(super::mark_open_damage(pager, opening, catalog, txns));
     let mut new: BTreeSet<Quarantine> = pager.quarantined();
     new.extend(failed.keys());
     new.retain(|m| !marked.contains(m));

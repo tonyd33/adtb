@@ -168,7 +168,15 @@ struct State {
     /// The path of each root held open, by the id its open took among the handles.
     roots: BTreeMap<FileId, String>,
     next_ticket: u64,
+    /// The switches in a row that gave the processor to a daemon while no other thread could run
+    /// and no event but a daemon's was pending.
+    daemons_alone: u64,
 }
+
+/// The most switches in a row a run gives to daemons alone, every other thread blocked with no
+/// event of its own pending, before it ends: finished when every other thread has returned, else
+/// deadlocked.
+const DAEMONS_ALONE: u64 = 1 << 20;
 
 /// Lock order: `plan` is never taken while `state` is held.
 struct Shared {
@@ -263,6 +271,7 @@ impl Sim {
             handles: Vec::new(),
             roots: BTreeMap::new(),
             next_ticket: 0,
+            daemons_alone: 0,
         };
         Sim {
             shared: Arc::new(Shared {
@@ -346,12 +355,14 @@ impl Sim {
     }
 
     /// Run `body` as the first thread of a new process, until every thread but the idle daemons has
-    /// returned or the process crashes. A daemon's timer left pending at the end does not move the
-    /// clock.
+    /// returned, or every thread but the daemons has returned and only daemons took the last
+    /// [`DAEMONS_ALONE`] switches, or the process crashes. A daemon's timer left pending at the end
+    /// does not move the clock.
     ///
     /// Panics:
     /// - A thread panics, with its payload.
-    /// - A live thread that is no daemon is blocked and only a daemon's timer can still fire.
+    /// - A live thread that is no daemon is blocked and only a daemon's timer can still fire, or
+    ///   only daemons took the last [`DAEMONS_ALONE`] switches.
     /// - Its threads return with an op held, whether or not a crash is scheduled.
     // Keep inline: box `body` in the caller's codegen unit.
     #[inline]
@@ -373,6 +384,7 @@ impl Sim {
                 turn: Arc::new(Condvar::new()),
             }];
             st.current = 0;
+            st.daemons_alone = 0;
             st.rings.clear();
             st.handles.clear();
             st.roots.clear();
@@ -502,11 +514,13 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
         let runnable: Vec<usize> = (0..st.threads.len())
             .filter(|&i| st.threads[i].status == Status::Runnable)
             .collect();
-        if !runnable.is_empty() {
+        let alone_too_long = !runnable.is_empty() && st.daemons_too_long(&runnable);
+        if !runnable.is_empty() && !alone_too_long {
             let i = st.sched.below(runnable.len() as u64) as usize;
             break runnable[i];
         }
-        if st.events.values().any(|e| !st.is_daemon_timer(e))
+        if !alone_too_long
+            && st.events.values().any(|e| !st.is_daemon_timer(e))
             && let Some((&(due, _), _)) = st.events.first_key_value()
         {
             if !st.advance(due) {
@@ -520,6 +534,7 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
             .iter()
             .all(|t| t.daemon || t.status == Status::Done);
         if !ended
+            && !alone_too_long
             && !st.held.is_empty()
             && let Some(crash) = st.crash_at
         {
@@ -552,7 +567,12 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
                 .filter(|(_, t)| t.status != Status::Done)
                 .map(|(i, t)| format!("thread {i} {:?} {:?}", t.name, t.status))
                 .collect();
-            st.phase = Phase::Deadlocked(blocked.join(", "));
+            let alone = if alone_too_long {
+                format!("only daemons ran for {DAEMONS_ALONE} switches; ")
+            } else {
+                String::new()
+            };
+            st.phase = Phase::Deadlocked(format!("{alone}{}", blocked.join(", ")));
         }
         wake_all(shared, &st);
         return Err(Halt);
@@ -584,6 +604,18 @@ fn switch<'a>(shared: &'a Shared, mut st: Guard<'a>, me: usize) -> Result<Guard<
 impl State {
     fn is_daemon_timer(&self, event: &Event) -> bool {
         matches!(event.op, Op::Timer { .. }) && self.threads[event.submitter].daemon
+    }
+
+    /// Count a switch among `runnable` toward the run of daemons alone. Returns whether the run
+    /// has gone past [`DAEMONS_ALONE`].
+    fn daemons_too_long(&mut self, runnable: &[usize]) -> bool {
+        let alone = runnable.iter().all(|&i| self.threads[i].daemon)
+            && self
+                .events
+                .values()
+                .all(|e| self.threads[e.submitter].daemon);
+        self.daemons_alone = if alone { self.daemons_alone + 1 } else { 0 };
+        self.daemons_alone > DAEMONS_ALONE
     }
 
     /// Move the clock to `target`, delivering every event due by then.

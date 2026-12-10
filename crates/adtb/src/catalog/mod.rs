@@ -773,17 +773,16 @@ impl Catalog {
             }
             return Catalog::create(rt, pager);
         }
-        let root = {
-            let page = pager.read(pid)?;
-            let found = (storage::kind(&page), storage::format(&page));
-            if found.0 != PageKind::Catalog as u16 {
-                return Err(Rot::RootPage { pid, found }.into());
+        let (format, root) = pager.read_decoded(pid, |page| {
+            if storage::kind(page) == PageKind::Catalog as u16 {
+                Ok((storage::format(page), Root::read(page)))
+            } else {
+                Err(storage::kind_fault(page))
             }
-            if found.1 != root::FORMAT {
-                return Err(Error::FormatTooOld(found.1));
-            }
-            Root::read(&page)
-        };
+        })?;
+        if format != root::FORMAT {
+            return Err(Error::FormatTooOld(format));
+        }
         let txns = Transactions::open(rt, pager, root.commit_log)?;
         let marked = pager.opens_unwritten();
         if root.roots.1 == Pid(0) {

@@ -169,6 +169,14 @@ impl Structures {
             .collect()
     }
 
+    /// Returns the holder of the index whose tree `owner` owns, `None` when no index of a
+    /// relation has it.
+    pub(crate) fn tree_holder(&self, owner: u32) -> Option<Holder> {
+        let mut indexes = self.sums.iter().flat_map(|s| &s.indexes);
+        let (holder, ..) = indexes.find(|(_, i, _)| i.tree().owner() == owner)?;
+        Some(*holder)
+    }
+
     /// Returns the page of the database's generated counters.
     pub(crate) fn counters(&self) -> Option<Pid> {
         self.counters

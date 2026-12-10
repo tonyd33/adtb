@@ -630,6 +630,25 @@ fn assert_findings(found: &[String], checksum: Option<Pid>) {
     }
 }
 
+/// Assert `found` names blank page `page`: as stale at LSN 0 when the open knows `expected`, the
+/// LSN the log expects of it, else as out of shape.
+fn assert_blank_named(found: &[String], page: Pid, expected: Option<Lsn>) {
+    let named = match expected {
+        Some(lsn) => (
+            "StalePage".to_owned(),
+            format!(
+                "page {} is stale: it holds LSN 0, not the {} the log expects",
+                page.0, lsn.0
+            ),
+        ),
+        None => (
+            "Checksum".to_owned(),
+            format!("page {} is out of shape: it is blank", page.0),
+        ),
+    };
+    assert!(places(found).contains(&named), "{page:?}: {found:?}");
+}
+
 pub(super) const NOT_KEPT: &str =
     "the database: quarantined whole, so the findings of this run are not kept";
 pub(super) const UNREAD: &str = "the database: only the pages and the log were checked";
@@ -1407,10 +1426,11 @@ fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
 }
 
 /// Space: every read of the damage list page or of a page LSN map page failing, each beside a flip
-/// of the catalog's root, the catalog's rows and the status page. Verify names the flipped page
-/// and the unreadable one.
+/// or a blanking of the catalog's root, the catalog's rows and the status page. Verify names the
+/// unreadable page and the damaged one, a blanked one as stale at LSN 0 when the LSN map was read
+/// and as out of shape when it was not.
 #[test]
-fn an_unarmed_open_meeting_a_flipped_page_no_relation_holds_opens_and_verify_names_it() {
+fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_names_it() {
     let seed = 63;
     let options = OpenOptions {
         testing: crate::testing::Knobs::default().with_segment_size(PAGE as u64),
@@ -1436,20 +1456,27 @@ fn an_unarmed_open_meeting_a_flipped_page_no_relation_holds_opens_and_verify_nam
     let files = sim.files();
     let mut maps = page_kinds(&files[FILE]).into_iter();
     let map = maps.find(|(_, (kind, _))| *kind == crate::storage::PageKind::LsnMap as u16);
-    let unarming = [pages.pop().unwrap(), map.expect("a page LSN map page").0];
-    for (unread, page) in unarming
+    let map = map.expect("a page LSN map page").0;
+    let unarming = [pages.pop().unwrap(), map];
+    let cases = unarming
         .into_iter()
         .flat_map(|u| pages.iter().map(move |p| (u, *p)))
-    {
+        .flat_map(|(u, p)| [(u, p, false), (u, p, true)]);
+    for (unread, page, blanked) in cases {
         let mut files = files.clone();
-        DATA.flip(&mut files, page, 300 - HEADER_LEN);
+        let written = files.clone();
+        if blanked {
+            DATA.zero(&mut files, page);
+        } else {
+            DATA.flip(&mut files, page, 300 - HEADER_LEN);
+        }
         let mut sim = Sim::with_files(seed, Config::default(), files);
         finished(&mut sim, |rt| {
             let reads = Match::kind(OpKind::Read).path(FILE);
             let reads = reads.covers(DATA.range(unread).start as u64);
             rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
             let db = open::open(&rt, FILE, &app(), &open::options(2))
-                .unwrap_or_else(|e| panic!("{unread:?} unread, {page:?} flipped: {e:?}"));
+                .unwrap_or_else(|e| panic!("{unread:?} unread, {page:?} blanked {blanked}: {e:?}"));
             let detail = format!("page {} is unreadable", unread.0);
             let storage = Error::Fatal {
                 reason: FatalReason::Storage { detail },
@@ -1458,17 +1485,22 @@ fn an_unarmed_open_meeting_a_flipped_page_no_relation_holds_opens_and_verify_nam
             assert_eq!(
                 Some(storage),
                 call.err(),
-                "{unread:?} unread, {page:?} flipped"
+                "{unread:?} unread, {page:?} blanked {blanked}"
             );
             let found = api::printed(db.verify(None).unwrap());
-            assert_findings(&found, Some(page));
+            if blanked {
+                let lsn = crate::storage::lsn(DATA.page_mut(&mut written.clone(), page));
+                assert_blank_named(&found, page, (unread != map).then_some(lsn));
+            } else {
+                assert_findings(&found, Some(page));
+            }
             let unkept = format!(
                 "the database: page {} is unreadable, so the findings of this run are not kept",
                 unread.0
             );
             assert!(
                 structure_places(&found).contains(&unkept.as_str()),
-                "{unread:?} unread, {page:?} flipped: {found:?}"
+                "{unread:?} unread, {page:?} blanked {blanked}: {found:?}"
             );
             db.close().unwrap();
         });

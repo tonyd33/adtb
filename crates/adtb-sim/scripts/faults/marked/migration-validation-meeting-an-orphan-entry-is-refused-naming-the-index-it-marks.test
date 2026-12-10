@@ -1,0 +1,38 @@
+# A migration whose constraint validation at open meets an index entry naming no version is refused
+# with the quarantine of that index, which it marks durably; the same migration then applies, as a
+# quarantined index refuses no migration.
+use verify
+
+begin t
+
+in t run
+  insert users { id: users.key(1000), name: "x" }
+
+scribble index app::users key id
+  entry 20 again at slot 400
+
+rollback t
+
+migrate refused MigrationRefused { version: 2, reason: Fatal { reason: Quarantined { what: "app::users key id" } } }
+  module app
+  add constraint probed =
+    from u in users
+    where u.id == users.key(1000) and scalar_len(u.name) == 0
+    select u
+
+reopen
+
+probe marks
+----
+app::users key id
+
+migrate
+  module app
+  add constraint probed =
+    from u in users
+    where u.id == users.key(1000) and scalar_len(u.name) == 0
+    select u
+
+probe marks
+----
+app::users key id

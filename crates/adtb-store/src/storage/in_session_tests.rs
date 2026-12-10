@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::runtime::{Done, IoError, Op, OpKind, Runtime};
+use crate::runtime::{Done, IoError, Op, OpKind, Runtime, Threads};
 use crate::steps::{Checkpoint, Step};
 use crate::storage::Bitmapped;
 use crate::storage::order::ordered_for_test;
@@ -17,9 +17,9 @@ use crate::storage::{
 };
 use crate::test_world as harness;
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
-use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::search::each_crash_image;
+use adtb_testkit::{common, profile};
 
 const PAGER: DataFile = DataFile::new(harness::NAME, harness::PAGE);
 
@@ -412,7 +412,7 @@ fn crash_through_recycles_in_session(atomic: bool) {
             let mut log = Vec::new();
             let start = Probe::of(&pager).appended().0;
             for n in 0.. {
-                if Probe::of(&pager).appended().0 >= start + 6 * EVERY {
+                if Probe::of(&pager).appended().0 >= start + 9 * EVERY {
                     break;
                 }
                 let pid = pages[n % pages.len()];
@@ -713,4 +713,69 @@ fn a_crash_at_any_step_of_a_list_move_keeps_the_record_and_leaks_at_most_one_lis
         "crashes before the header names the new page, before the old one's free, and after it: \
          {reached:?}"
     );
+}
+
+/// Space: seeds 1 to 3, eight times as many under `deep`, each two writers forcing 144 KiB of
+/// page writes, checkpoints due every 16 KiB over 8 KiB segments, while the checkpointer recycles
+/// within the session and a third thread runs `verify_live` until they end. No run finds anything,
+/// a checkpoint lands during at least three runs and the checkpointer recycles.
+#[test]
+fn verify_beside_writes_checkpoints_and_recycles_finds_nothing() {
+    const EVERY: u64 = 16 * 1024;
+    let options = Options {
+        segment_size: 8 * 1024,
+        checkpoint_every: EVERY,
+        ..options(false)
+    };
+    let mut sim = Sim::new(3, Config::default());
+    let mut pages = Vec::new();
+    harness::finished(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options).unwrap();
+        pages = (0..16)
+            .map(|_| pager.allocate(1, PageKind::HeapSlotted, 7).unwrap())
+            .collect();
+        pager.close();
+    });
+    let files = sim.files();
+    for seed in profile::sweep(1..4) {
+        let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+        harness::finished(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+            storage::recycle_at_open(&pager, None);
+            let writing = Arc::new(AtomicU64::new(2));
+            let writers: Vec<_> = pages
+                .chunks(pages.len() / 2)
+                .map(|half| {
+                    let (pager, rt2, half, writing) =
+                        (pager.clone(), rt.clone(), half.to_vec(), writing.clone());
+                    rt.spawn("writer", move || {
+                        let start = Probe::of(&pager).appended().0;
+                        while Probe::of(&pager).appended().0 < start + 9 * EVERY {
+                            load(&pager, &half, EVERY / 4);
+                            common::sleep(&rt2, &mut rt2.io(), Duration::from_millis(1));
+                        }
+                        writing.fetch_sub(1, Ordering::Relaxed);
+                    })
+                })
+                .collect();
+            let oldest = listed(&rt, false)[0];
+            let (mut runs, mut overlapped, mut found) = (0, 0, Vec::new());
+            while writing.load(Ordering::Relaxed) > 0 {
+                let before = Probe::of(&pager).checkpoint();
+                found.extend(pager.verify_live().findings);
+                overlapped += usize::from(Probe::of(&pager).checkpoint() > before);
+                runs += 1;
+                common::sleep(&rt, &mut rt.io(), Duration::from_millis(1));
+            }
+            for w in writers {
+                rt.join(w);
+            }
+            assert_eq!(Vec::<Finding>::new(), found, "seed {seed}");
+            let recycled = listed(&rt, false)[0] > oldest;
+            assert!(recycled, "seed {seed}: the checkpointer recycled nothing");
+            let what = format!("seed {seed}: runs of {runs} a checkpoint landed during");
+            profile::assert_reached(&what, overlapped, 3);
+            pager.close();
+        });
+    }
 }

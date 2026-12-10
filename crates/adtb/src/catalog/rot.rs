@@ -2,7 +2,6 @@ use std::fmt;
 
 use crate::exec;
 use crate::key::{Value, hex, listed};
-use crate::storage::Pid;
 use crate::storage::policy::Holder;
 use crate::verify::Finding;
 
@@ -38,10 +37,6 @@ pub enum Rot {
     /// A search for leaked pages could not read these structures whole.
     Unfinished(Vec<Finding>),
     MarkedNoCatalog,
-    RootPage {
-        pid: Pid,
-        found: (u16, u16),
-    },
     /// A stored index has this id, which no index takes.
     IndexOwner(u64),
     /// A row of a catalog relation, `row` naming the relation and its constructor when it has one,
@@ -119,7 +114,6 @@ impl Rot {
             | Rot::OrderKeyOrder(_)
             | Rot::Unfinished(_)
             | Rot::MarkedNoCatalog
-            | Rot::RootPage { .. }
             | Rot::IndexOwner(_)
             | Rot::CatalogRow { .. }
             | Rot::OutOfRange { .. }
@@ -225,11 +219,6 @@ impl fmt::Display for Rot {
             Rot::MarkedNoCatalog => {
                 f.write_str("a marked database has no whole catalog and writes none")
             }
-            Rot::RootPage { pid, found } => write!(
-                f,
-                "the header's catalog root, page {}, has kind {} and format {}",
-                pid.0, found.0, found.1
-            ),
             Rot::IndexOwner(id) => write!(f, "a stored index has id {id}, which no index takes"),
             Rot::CatalogRow { row, detail } => write!(f, "a row of {row} {detail}"),
             Rot::OutOfRange { row, field } => {

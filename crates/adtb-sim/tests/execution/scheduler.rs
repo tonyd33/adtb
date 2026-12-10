@@ -323,3 +323,34 @@ fn a_panic_in_a_daemon_fails_the_run() {
         sleep(&rt, &mut rt.io(), Duration::from_secs(1));
     });
 }
+
+#[test]
+#[should_panic(
+    expected = "deadlock: only daemons ran for 1048576 switches; thread 0 \"main\" Parked"
+)]
+fn a_busy_daemon_does_not_hide_a_parked_main() {
+    let mut sim = Sim::new(39, Config::default());
+    sim.run(|rt| {
+        let rt2 = rt.clone();
+        rt.spawn_daemon("daemon", move || {
+            loop {
+                rt2.yield_now();
+            }
+        });
+        rt.park();
+    });
+}
+
+#[test]
+fn a_run_ends_once_main_returns_beside_a_busy_daemon() {
+    let mut sim = Sim::new(40, Config::default());
+    let outcome = sim.run(|rt| {
+        let rt2 = rt.clone();
+        rt.spawn_daemon("daemon", move || {
+            loop {
+                rt2.yield_now();
+            }
+        });
+    });
+    assert_eq!(Outcome::Finished, outcome);
+}
