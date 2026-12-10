@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::runtime::Runtime;
 
 pub(super) use self::owner::{Allocation, Hold};
@@ -74,6 +76,43 @@ impl<R: Runtime> PageExclusive<'_, R> {
 }
 
 impl<R: Runtime> Pager<R> {
+    /// Run `f` with exclusive latches on `pids`, taken in page order, passing them in the order
+    /// given.
+    pub(crate) fn with_latched<'s, T>(
+        &'s self,
+        pids: &[Pid],
+        f: impl FnOnce(&'s Self, &mut [&mut PageExclusive<'s, R>]) -> T,
+    ) -> Result<T, PageError> {
+        self.with_latched_by(pids, |pid| self.exclusive(pid), f)
+    }
+
+    /// Run `f` as [`Pager::with_latched`] does, taking each latch through `latch`.
+    pub(crate) fn with_latched_by<'s, T>(
+        &'s self,
+        pids: &[Pid],
+        latch: impl Fn(Pid) -> Result<PageExclusive<'s, R>, PageError>,
+        f: impl FnOnce(&'s Self, &mut [&mut PageExclusive<'s, R>]) -> T,
+    ) -> Result<T, PageError> {
+        let distinct: BTreeSet<Pid> = pids.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            pids.len(),
+            "a page appears twice in one change"
+        );
+        assert!(
+            pids.len() <= self.pool_frames(),
+            "a change needs more frames than the pool has"
+        );
+        let mut held: BTreeMap<Pid, PageExclusive<'s, R>> = BTreeMap::new();
+        for &pid in &distinct {
+            held.insert(pid, latch(pid)?);
+        }
+        let mut ordered: Vec<PageExclusive<'s, R>> =
+            pids.iter().map(|p| held.remove(p).unwrap()).collect();
+        let mut refs: Vec<&mut PageExclusive<'s, R>> = ordered.iter_mut().collect();
+        Ok(f(self, &mut refs))
+    }
+
     /// Returns the number of pages one allocation bitmap page covers.
     fn bitmap_span(&self) -> u64 {
         ((self.page_size() - HEADER_LEN) * 8) as u64

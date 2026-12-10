@@ -1,4 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -168,6 +167,7 @@ impl<'a, R: Runtime> Append<'a, R> {
         let m = &mut *self.meta;
         let prev = page::lsn(g);
         let lsn = log.next_lsn();
+        m.evidence.changing(pid, start);
         m.table.changing(
             &self.witness,
             pid,
@@ -978,6 +978,10 @@ impl<R: Runtime> Pager<R> {
         self.pool_frames / LATCHES_PER_THREAD
     }
 
+    pub(super) fn pool_frames(&self) -> usize {
+        self.pool_frames
+    }
+
     pub fn rt(&self) -> &R {
         &self.rt
     }
@@ -1162,8 +1166,21 @@ impl<R: Runtime> Pager<R> {
         }
     }
 
-    /// Returns the exclusive latch on page `pid`, reading and verifying it if it is not resident.
+    /// Returns the exclusive latch on page `pid` for a change, reading and verifying it if it is
+    /// not resident. Fail with [`Damage::Unchecked`] on a page this open read with no check of its
+    /// LSN.
     pub fn exclusive(&self, pid: Pid) -> Result<PageExclusive<'_, R>, PageError> {
+        let page = self.judging(pid)?;
+        if self.evidence().is_unchecked(pid) {
+            let damage = Damage::Unchecked;
+            return Err(PageError { pid, damage });
+        }
+        Ok(page)
+    }
+
+    /// Returns the exclusive latch on page `pid` for a judgement of it, as [`Pager::exclusive`]
+    /// does whether or not the open checked its read.
+    pub(super) fn judging(&self, pid: Pid) -> Result<PageExclusive<'_, R>, PageError> {
         assert!(pid >= Pid::FIRST_DATA, "a change writes a file header page");
         loop {
             if let Some(held) = self.resident(pid)? {
@@ -1423,43 +1440,6 @@ impl<R: Runtime> Pager<R> {
             Some(record) => append.record(&record),
             None => last,
         }
-    }
-
-    /// Run `f` with exclusive latches on `pids`, taken in page order, passing them in the order
-    /// given.
-    pub(crate) fn with_latched<'s, T>(
-        &'s self,
-        pids: &[Pid],
-        f: impl FnOnce(&'s Self, &mut [&mut PageExclusive<'s, R>]) -> T,
-    ) -> Result<T, PageError> {
-        self.with_latched_by(pids, |pid| self.exclusive(pid), f)
-    }
-
-    /// Run `f` as [`Pager::with_latched`] does, taking each latch through `latch`.
-    pub(crate) fn with_latched_by<'s, T>(
-        &'s self,
-        pids: &[Pid],
-        latch: impl Fn(Pid) -> Result<PageExclusive<'s, R>, PageError>,
-        f: impl FnOnce(&'s Self, &mut [&mut PageExclusive<'s, R>]) -> T,
-    ) -> Result<T, PageError> {
-        let distinct: BTreeSet<Pid> = pids.iter().copied().collect();
-        assert_eq!(
-            distinct.len(),
-            pids.len(),
-            "a page appears twice in one change"
-        );
-        assert!(
-            pids.len() <= self.pool_frames,
-            "a change needs more frames than the pool has"
-        );
-        let mut held: BTreeMap<Pid, PageExclusive<'s, R>> = BTreeMap::new();
-        for &pid in &distinct {
-            held.insert(pid, latch(pid)?);
-        }
-        let mut ordered: Vec<PageExclusive<'s, R>> =
-            pids.iter().map(|p| held.remove(p).unwrap()).collect();
-        let mut refs: Vec<&mut PageExclusive<'s, R>> = ordered.iter_mut().collect();
-        Ok(f(self, &mut refs))
     }
 
     /// Close as [`Pager::close`] does, logging no closed record when `owing`.

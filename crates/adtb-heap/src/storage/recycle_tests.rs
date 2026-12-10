@@ -514,8 +514,8 @@ fn across_a_gap<T, U>(
 }
 
 /// Space: an open held by a gap in its retained log that touches nothing, sets a mark on a marks
-/// page it read unchecked, folds a damage list it read unchecked, or releases a mark by a swap;
-/// then the open after the gap is filled.
+/// page it read unchecked, folds a damage list it read unchecked, or swaps a page it read
+/// unchecked, which fails before it changes anything; then the open after the gap is filled.
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list_it_read_unchecked()
@@ -618,18 +618,21 @@ fn an_open_held_by_a_log_gap_quarantines_the_database_and_writes_no_mark_or_list
         put(pager, from, 9);
         fill(pager, &pages[2..], 3 * SEGMENT);
     });
-    let swap = |pager: &Pager<SimRuntime>| {
-        pager
-            .replace_contents(to, from, Some(Quarantine::Index(3)))
-            .unwrap();
-        (value_of(pager, to), Probe::of(pager).marks())
-    };
+    let swap =
+        |pager: &Pager<SimRuntime>| pager.replace_contents(to, from, Some(Quarantine::Index(3)));
     let read = |pager: &Pager<SimRuntime>| (value_of(pager, to), Probe::of(pager).marks());
-    let (held, _, again) = across_a_gap(&sim.files(), None, swap, read);
-    let all = BTreeSet::from([Quarantine::Database, Quarantine::Index(3)]);
+    let (held, after, again) = across_a_gap(&sim.files(), None, swap, read);
+    let unchecked = PageError {
+        pid: to,
+        damage: Damage::Unchecked,
+    };
     assert_eq!(
-        ((9, all), (9, BTreeSet::from([Quarantine::Index(3)]))),
-        (held, again),
+        (
+            Err(unchecked),
+            lsn_of(&sim.files(), to),
+            (0, BTreeSet::from([Quarantine::Index(3)]))
+        ),
+        (held, lsn_of(&after, to), again),
         "a swap releasing a mark"
     );
 }

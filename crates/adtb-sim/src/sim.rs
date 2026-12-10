@@ -297,6 +297,11 @@ impl Sim {
         lock(&self.shared.state).disk.files()
     }
 
+    /// Returns each file whose path `keep` holds, as [`Sim::files`] does.
+    pub fn files_where(&self, keep: &dyn Fn(&str) -> bool) -> BTreeMap<String, Vec<u8>> {
+        lock(&self.shared.state).disk.files_where(keep)
+    }
+
     /// Returns every directory as a reader would see it now.
     pub fn dirs(&self) -> BTreeSet<String> {
         lock(&self.shared.state).disk.dirs()

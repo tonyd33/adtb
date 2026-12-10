@@ -879,7 +879,9 @@ fn kind(damage: &Damage) -> String {
         Damage::Stale { .. } => "Stale".into(),
         Damage::LogUnproven { .. } => "LogUnproven".into(),
         Damage::Settled { .. } => "Settled".into(),
-        Damage::Checksum | Damage::Unreadable | Damage::Shape(_) => format!("{damage:?}"),
+        Damage::Checksum | Damage::Unreadable | Damage::Unchecked | Damage::Shape(_) => {
+            format!("{damage:?}")
+        }
     }
 }
 

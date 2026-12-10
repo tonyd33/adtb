@@ -132,7 +132,7 @@ pub fn mark(fault: Fault, holder: Holder, phase: Phase) -> Mark {
         Fault::Page(damage) => damage,
     };
     match holder {
-        _ if damage == Damage::Unreadable => Mark::NOTHING,
+        _ if matches!(damage, Damage::Unreadable | Damage::Unchecked) => Mark::NOTHING,
         Holder::Relation {
             object,
             engine_module: false,

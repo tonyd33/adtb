@@ -93,7 +93,9 @@ impl Found {
     pub(crate) fn of_page(e: PageError) -> Found {
         let at = e.to_string();
         match e.damage {
-            Damage::Shape(Shape::Format) | Damage::LogUnproven { .. } => Found::Structure { at },
+            Damage::Shape(Shape::Format) | Damage::LogUnproven { .. } | Damage::Unchecked => {
+                Found::Structure { at }
+            }
             Damage::Checksum | Damage::Shape(_) => Found::Checksum {
                 at,
                 page: Some(e.pid),

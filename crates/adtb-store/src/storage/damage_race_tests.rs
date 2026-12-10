@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::runtime::{Entropy, ThreadId, Threads};
+use crate::storage::ordered_for_test;
 use crate::storage::{
     Damage, Finding, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine, Shape,
 };
@@ -317,10 +318,23 @@ fn every_refusal_race_refuses_as_checksum(files: &Files, pid: Pid, whole: bool) 
 #[test]
 fn a_reader_racing_the_refusal_of_a_changed_page_is_refused_as_the_refusal_says() {
     let w = written();
-    let gap = without_segment(w.files.clone(), SEGMENT);
-    for (files, whole) in [(&w.files, false), (&gap, true)] {
+    let marked = marked_whole(&w.files);
+    for (files, whole) in [(&w.files, false), (&marked, true)] {
         every_refusal_race_refuses_as_checksum(files, w.pid, whole);
     }
+}
+
+/// Returns `files` after a process marked the database and closed.
+fn marked_whole(files: &Files) -> Files {
+    let mut sim = Sim::with_files(1, Config::default(), files.clone());
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt, &options()).unwrap();
+        pager
+            .quarantine(Quarantine::Database, &ordered_for_test())
+            .unwrap();
+        pager.close();
+    });
+    sim.files()
 }
 
 /// What the main thread does on the pager while the reader reads.

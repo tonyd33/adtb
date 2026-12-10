@@ -226,6 +226,31 @@ impl Heap {
         Ok(Ok(found))
     }
 
+    /// Returns each chunk an out-of-line pointer of a version on page `pid`, or a chunk of its
+    /// value, names on a page whose header claims the store but which holds no chunk there in
+    /// the role named, with the page holding the pointer, when the two pages differ. Refuse
+    /// nothing.
+    pub fn chunks_named_unheld<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        pid: Pid,
+    ) -> Result<Vec<(Tid, Pid)>, PageError> {
+        let pointers = match HeapPage::any(&pager.read(pid)?) {
+            Some(page) if page.owner() == self.id => self.held_on(page).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let mut out = Vec::new();
+        for p in pointers {
+            if let Some((t, namer)) = self.large.named_unheld(pager, p)? {
+                let namer = namer.map_or(pid, |n| Pid(n.page()));
+                if namer.0 != t.page() {
+                    out.push((t, namer));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Refuse what [`Heap::refuse_bad`] blames when a version on page `pid` holds a row that does
     /// not decode. A page that is not a page of this heap with sound slots is skipped.
     pub fn check_rows<R: Runtime>(&self, pager: &Pager<R>, pid: Pid) -> Result<(), PageError> {

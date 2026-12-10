@@ -562,6 +562,12 @@ impl<R: Runtime> Pager<R> {
         self.whole_cause().is_some() || self.is_quarantined(Quarantine::Database)
     }
 
+    /// Returns whether every page this open reads in is checked against the LSN the retained log
+    /// proves it must have.
+    pub fn checks_reads(&self) -> bool {
+        self.evidence().proven()
+    }
+
     /// Returns whether this open writes nothing past recovery and its checkpoint: the database is
     /// refused whole, or the read-in gate is unarmed.
     pub fn opens_unwritten(&self) -> bool {
@@ -742,7 +748,9 @@ impl<R: Runtime> Pager<R> {
     fn latch_overwriting(&self, pid: Pid) -> Result<(PageExclusive<'_, R>, bool), PageError> {
         match self.exclusive(pid) {
             Ok(g) => Ok((g, false)),
-            Err(e) if e.pid == pid && e.damage != Damage::Unreadable => {
+            Err(e)
+                if e.pid == pid && !matches!(e.damage, Damage::Unreadable | Damage::Unchecked) =>
+            {
                 Ok((self.latch_overwritten(pid), true))
             }
             Err(e) => Err(e),

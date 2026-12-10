@@ -172,6 +172,11 @@ pub struct ChunkCheck {
     pub overcounted: Vec<(Tid, u32, u32)>,
 }
 
+/// Returns whether `c` heads a value of no version that `writer` wrote.
+fn freeable(c: Chunk, writer: Xid) -> bool {
+    c.head && c.count == 0 && c.writer == writer
+}
+
 /// Returns `page` as a page of store `owner`.
 fn store_page(page: &impl Owned, owner: u32) -> Option<HeapPage<'_>> {
     HeapPage::any(page).filter(|p| p.owner() == owner)
@@ -195,6 +200,52 @@ fn tuple_in(page: HeapPage<'_>, slot: usize) -> Option<&[u8]> {
         Slot::Normal { at, .. } => Some(&page.bytes()[at]),
         _ => None,
     }
+}
+
+/// Who is wrong when a pointer names a chunk that the page it names does not hold as named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Liar {
+    /// The named page, out of this shape.
+    Named(Shape),
+    /// The page holding the pointer. When `claimed`, the named page's header claims the store and
+    /// the named page may be wrong as well.
+    Namer { claimed: bool },
+}
+
+/// What vouches for a pointer before the chunk it names is read.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Vouched {
+    /// A read of the same call found the chunk it names, or the store's own walk named its page.
+    ByRead,
+    /// Nothing, in an open that does or does not check every page it reads in.
+    No { checked: bool },
+}
+
+/// Returns who is wrong when slot `slot` of `page`, named by a pointer `vouched` vouches for,
+/// holds no chunk of store `owner` in the role `head` gives, any role for `None`. Returns `None`
+/// when it holds one. The named page is wrong when its header claims the store and its slots are
+/// out of frame, when a read vouched for the pointer, or when its header claims nothing of the
+/// store in an open that does not check its reads, since its copy may be stale; the page holding
+/// the pointer is wrong otherwise.
+fn liar(
+    page: &impl Owned,
+    owner: u32,
+    slot: usize,
+    head: Option<bool>,
+    vouched: Vouched,
+) -> Option<Liar> {
+    let found = chunk_at(page, owner, slot).filter(|c| head.is_none_or(|h| c.head == h));
+    if found.is_some() {
+        return None;
+    }
+    let claimed = Kinded::of(page).is_some_and(|k| k.owner() == owner);
+    let named = Liar::Named(chunk_fault(page, owner, slot).unwrap_or(Shape::Frame));
+    Some(match vouched {
+        _ if claimed && HeapPage::any(page).is_none() => named,
+        Vouched::ByRead | Vouched::No { checked: false } if !claimed => named,
+        Vouched::ByRead => named,
+        Vouched::No { .. } => Liar::Namer { claimed },
+    })
 }
 
 /// Returns how `page` is out of shape where slot `slot` holds a chunk of store `owner`.
@@ -405,35 +456,42 @@ impl LargeStore {
     }
 
     /// Returns the value `pointer` names, or [`Misnamed`] when its chunks end, with no next chunk,
-    /// at another length than `pointer.len`, or the chunk it names is not a head. Refuse the page
-    /// of a chunk holding no bytes as [`Undecoded::Cut`], of a chunk reaching `pointer.len` while
-    /// naming a next chunk as [`Undecoded::Trailing`], and of a chunk naming no tail on a page of
-    /// the store as [`Undecoded::Pointer`].
+    /// at another length than `pointer.len`, or the chunk it names is not a head on a page of the
+    /// store. Refuse a page whose header claims the store but whose slots are out of frame, or
+    /// claims nothing of the store in an open that does not check its reads, the
+    /// page of a chunk holding no bytes as [`Undecoded::Cut`], of a chunk reaching `pointer.len`
+    /// while naming a next chunk as [`Undecoded::Trailing`], and of a chunk naming no tail on a
+    /// page of the store as [`Undecoded::Pointer`].
     pub(super) fn read<R: Runtime>(
         &self,
         pager: &Pager<R>,
         pointer: Pointer,
     ) -> Result<Result<Vec<u8>, Misnamed>, PageError> {
         let len = pointer.len as usize;
+        let vouched = Vouched::No {
+            checked: pager.checks_reads(),
+        };
         'read: loop {
             let mut out = Vec::new();
             let mut namer: Option<(Tid, Vec<u8>)> = None;
             let mut at = pointer.first;
             loop {
                 let (pid, slot) = (Pid(at.page()), usize::from(at.slot()));
-                let page = pager.read_formatted(pid)?;
-                let Some(store) = store_page(&page, self.id()) else {
+                let page = pager.read(pid)?;
+                let head = Some(namer.is_none());
+                let liar = liar(&page, self.id(), slot, head, vouched);
+                let Some(tuple) = tuple_at(&page, self.id(), slot).filter(|_| liar.is_none())
+                else {
                     drop(page);
-                    self.refuse_chunk(pager, pid, slot)?;
-                    continue 'read;
-                };
-                let found = tuple_in(store, slot).filter(|t| chunk(t).head == namer.is_none());
-                let Some(tuple) = found else {
-                    drop(page);
-                    let Some((t, named)) = namer else {
-                        return Ok(Err(Misnamed));
-                    };
-                    self.refuse_tuple(pager, t, &named, Undecoded::Pointer)?;
+                    match (liar, namer) {
+                        (Some(Liar::Named(_)), _) => {
+                            self.refuse_named(pager, at, head, vouched)?;
+                        }
+                        (_, None) => return Ok(Err(Misnamed)),
+                        (_, Some((t, named))) => {
+                            self.refuse_tuple(pager, t, &named, Undecoded::Pointer)?;
+                        }
+                    }
                     continue 'read;
                 };
                 let (bytes, next) = (&tuple[BYTES..], chunk(tuple).next);
@@ -458,6 +516,33 @@ impl LargeStore {
                 at = next;
             }
         }
+    }
+
+    /// Returns the chunk `pointer` or a chunk of its value names on a page whose header claims the
+    /// store but which holds no chunk there in the role named, with the chunk naming it, `None`
+    /// for the pointer itself. Returns `None` when none does or the value is wrong elsewhere.
+    /// Refuse nothing.
+    pub(super) fn named_unheld<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        pointer: Pointer,
+    ) -> Result<Option<(Tid, Option<Tid>)>, PageError> {
+        let (mut at, mut namer, mut seen) = (pointer.first, None, BTreeSet::new());
+        while seen.insert(at) {
+            let page = pager.read(Pid(at.page()))?;
+            match self.liar(pager, &page, at, Some(namer.is_none())) {
+                Some(Liar::Namer { claimed: true }) => return Ok(Some((at, namer))),
+                Some(_) => return Ok(None),
+                None => {}
+            }
+            let Some(next) =
+                chunk_at(&page, self.id(), usize::from(at.slot())).and_then(|c| c.next)
+            else {
+                return Ok(None);
+            };
+            (at, namer) = (next, Some(at));
+        }
+        Ok(None)
     }
 
     /// Returns the chunk of the value `pointer` names that holds its byte `at`, its last chunk
@@ -517,7 +602,7 @@ impl LargeStore {
             let page = pager.read_formatted(pid)?;
             let Some(c) = chunk_at(&page, self.id(), slot) else {
                 drop(page);
-                self.refuse_chunk(pager, pid, slot)?;
+                self.refuse_named(pager, t, None, Vouched::ByRead)?;
                 continue;
             };
             out.push((t, c));
@@ -540,7 +625,8 @@ impl LargeStore {
     }
 
     /// Change the chunk at `tid` by `f` in `stage`, latching its page. Refuses the page when no
-    /// chunk is there or `f` refuses it.
+    /// chunk is there or `f` refuses it: every caller's pointer was vouched for by a read of the
+    /// same call or the store's own walk, so [`liar`] blames the page.
     fn update<'p, R: Runtime>(
         &self,
         stage: &mut Stage<'p, R>,
@@ -550,23 +636,54 @@ impl LargeStore {
     ) -> Result<(), PageError> {
         let pid = Pid(tid.page());
         let copy = stage.page(pager, Rank::Store(pid))?;
-        let shape = chunk_fault(copy, self.id(), usize::from(tid.slot()));
+        let liar = liar(
+            copy,
+            self.id(),
+            usize::from(tid.slot()),
+            None,
+            Vouched::ByRead,
+        );
         if update_chunk(copy, self.id(), tid, f) {
             return Ok(());
         }
-        Err(stage.refuse(pid, shape.unwrap_or(Shape::Frame)))
+        let shape = match liar {
+            Some(Liar::Named(shape)) => shape,
+            Some(Liar::Namer { .. }) | None => Shape::Frame,
+        };
+        Err(stage.refuse(pid, shape))
     }
 
-    /// Refuse page `pid` as out of shape when, under its exclusive latch, slot `slot` holds no
-    /// chunk of the store. Returns `Ok` when it holds one: the caller reads it again.
-    fn refuse_chunk<R: Runtime>(
+    /// Refuse the page of `at` as out of shape when, under its exclusive latch, [`liar`] still
+    /// finds it wrong about the chunk a pointer `vouched` vouches for names there in the role
+    /// `head` gives. Returns `Ok` when it does not: the caller reads it again.
+    fn refuse_named<R: Runtime>(
         &self,
         pager: &Pager<R>,
-        pid: Pid,
-        slot: usize,
+        at: Tid,
+        head: Option<bool>,
+        vouched: Vouched,
     ) -> Result<(), PageError> {
-        let judge = |p: &PageExclusive<'_, R>| chunk_fault(p, self.id(), slot);
-        pager.refuse_if(pid, judge).map_or(Ok(()), Err)
+        let slot = usize::from(at.slot());
+        let judge = |p: &PageExclusive<'_, R>| match liar(p, self.id(), slot, head, vouched) {
+            Some(Liar::Named(shape)) => Some(shape),
+            _ => None,
+        };
+        pager.refuse_if(Pid(at.page()), judge).map_or(Ok(()), Err)
+    }
+
+    /// Returns who is wrong when the page of `at`, as `page` holds it, holds no chunk in the role
+    /// `head` gives where a pointer nothing vouches for names one, `None` when it holds one.
+    pub(super) fn liar(
+        &self,
+        pager: &Pager<impl Runtime>,
+        page: &impl Owned,
+        at: Tid,
+        head: Option<bool>,
+    ) -> Option<Liar> {
+        let vouched = Vouched::No {
+            checked: pager.checks_reads(),
+        };
+        liar(page, self.id(), usize::from(at.slot()), head, vouched)
     }
 
     /// Count one version fewer pointing at `pointer`, in an update of its own. A head left at
@@ -685,14 +802,28 @@ impl LargeStore {
         let mut freed = 0;
         loop {
             let here = Pid(at.page());
-            let next = {
+            let (next, tuple) = {
                 let page = pager.read_formatted(here)?;
-                match chunk_at(&page, self.id(), usize::from(at.slot())) {
-                    Some(c) if c.head && c.count == 0 && c.writer == writer => c.next,
+                match tuple_at(&page, self.id(), usize::from(at.slot())) {
+                    Some(t) if freeable(chunk(t), writer) => (chunk(t).next, t.to_vec()),
                     _ => return Ok(Walk::Done(freed)),
                 }
             };
             if let Some(n) = next {
+                let liar = self.liar(pager, &pager.read(Pid(n.page()))?, n, Some(false));
+                let vouched = Vouched::No {
+                    checked: pager.checks_reads(),
+                };
+                match liar {
+                    Some(Liar::Named(_)) => self.refuse_named(pager, n, Some(false), vouched)?,
+                    Some(Liar::Namer { .. }) => {
+                        self.refuse_tuple(pager, at, &tuple, Undecoded::Pointer)?;
+                    }
+                    None => {}
+                }
+                if liar.is_some() {
+                    continue;
+                }
                 self.touch_page(pager, Pid(n.page()))?;
             }
             let mut write = HeapWrite::new(pager);
@@ -824,11 +955,11 @@ impl LargeStore {
         let mut lower = Vec::new();
         for &(slot, count) in heads {
             let Some(chunk) = chunk_at(page, self.id(), usize::from(slot)) else {
-                let shape = chunk_fault(page, self.id(), usize::from(slot));
-                return Err(write
-                    .stage()
-                    .refuse(pid, shape.unwrap_or(Shape::Frame))
-                    .into());
+                let shape = match liar(page, self.id(), usize::from(slot), None, Vouched::ByRead) {
+                    Some(Liar::Named(shape)) => shape,
+                    Some(Liar::Namer { .. }) | None => Shape::Frame,
+                };
+                return Err(write.stage().refuse(pid, shape).into());
             };
             if chunk.head && chunk.count > count {
                 lower.push((slot, count));

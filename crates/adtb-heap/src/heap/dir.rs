@@ -523,7 +523,7 @@ impl Space {
 
     /// Returns the directory pages, the root first, and the pages of the space in position order,
     /// failing with what `fault` makes of a directory page that cannot be read or has an entry at a
-    /// position of [`POSITIONS`] or more.
+    /// position of [`POSITIONS`] or more, or that names a directory page the walk met already.
     fn walk<R: Runtime, E>(
         &self,
         pager: &Pager<R>,
@@ -534,7 +534,14 @@ impl Space {
             return Ok(out);
         };
         let mut todo = vec![(root, None, 0)];
+        let mut seen = BTreeSet::new();
         while let Some((pid, parent, base)) = todo.pop() {
+            if !seen.insert(pid)
+                && let Some((p, l, _)) = parent
+            {
+                let blame = Blame::new(self.rank(p, l), Shape::Frame, Holds::Names(pid));
+                return Err(fault(Fault::Shape(blame)));
+            }
             let node = self
                 .read(&mut Stage::new(), pager, pid, parent)
                 .map_err(&fault)?;

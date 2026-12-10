@@ -10,6 +10,7 @@ mod judge;
 mod ledger;
 mod logical;
 mod migrated;
+mod misnamed;
 mod plans;
 mod pool;
 mod reshaped;
@@ -1200,12 +1201,14 @@ fn a_torn_write_is_restored_from_its_image() {
 
 #[test]
 fn a_page_unreadable_once_is_a_storage_failure_then_intact() {
+    adtb_heap_cap::raise_cap(4 << 30);
     eprintln!("{}", shard(Fault::UnreadableOnce));
     reruns(Fault::UnreadableOnce);
 }
 
 #[test]
 fn a_page_unreadable_for_good_is_a_storage_failure_that_marks_nothing() {
+    adtb_heap_cap::raise_cap(4 << 30);
     eprintln!("{}", shard(Fault::UnreadableLasting));
     reruns(Fault::UnreadableLasting);
 }

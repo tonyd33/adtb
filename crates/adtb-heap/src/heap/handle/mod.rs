@@ -11,7 +11,7 @@ use crate::vacuum::Vacuuming;
 use super::blame::unchanged;
 use super::dir::planted::fanout;
 use super::dir::{Space, need_category, page_category};
-use super::large::{self, LargeStore};
+use super::large::{self, LargeStore, Liar};
 use super::page::{Arrangement, HeapPage, HeapPageMut, Kinded, Owned, PageCopy, Slot};
 use super::row::{FieldType, Layout, POINTER_LEN, Pointer, Stored, value_limit};
 use super::stage::Stage;
@@ -794,8 +794,9 @@ impl Heap {
     /// When `mark` holds, the page's all-visible bit is set if every version left is judged
     /// all-visible and no dead slot is left. The directory entry takes the page's free space. A
     /// page left empty leaves the directory and is freed in the same pager update. Each
-    /// out-of-line value a freed version pointed at is counted one version fewer afterwards. A
-    /// page no longer of this heap is left alone.
+    /// out-of-line value a freed version pointed at is counted one version fewer afterwards; a
+    /// pointer whose head [`LargeStore::liar`] blames on the pointer refuses this page. A page
+    /// no longer of this heap is left alone.
     ///
     /// Panics:
     /// - A slot in `cleaned` still leads to a version `judge` keeps.
@@ -836,6 +837,15 @@ impl Heap {
                     Ok(pointers) => released.extend(pointers),
                     Err(cause) => return Err(write.stage().refuse(pid, Shape::Row(cause)).into()),
                 }
+            }
+        }
+        for p in &released {
+            let head = write
+                .stage()
+                .read_any(pager, Rank::Store(Pid(p.first.page())))?;
+            if let Some(Liar::Namer { .. }) = self.large.liar(pager, &head, p.first, Some(true)) {
+                let shape = Shape::Row(Undecoded::Pointer);
+                return Err(write.stage().refuse(pid, shape).into());
             }
         }
         let visible = if mark {

@@ -15,6 +15,8 @@ pub enum Damage {
     Checksum,
     /// The device refused to read it.
     Unreadable,
+    /// The open read the page with no check of its LSN and changes nothing on it. Never recorded.
+    Unchecked,
     /// The page's LSN is not the one the log says it must be: a lost page write when `found` is
     /// before `expected`, a lost log record when past it.
     Stale { expected: Lsn, found: Lsn },
@@ -125,6 +127,9 @@ impl fmt::Display for Damage {
         match self {
             Damage::Checksum => f.write_str("fails its checksum"),
             Damage::Unreadable => f.write_str("is unreadable"),
+            Damage::Unchecked => {
+                f.write_str("was read with no check of its LSN, so this open changes nothing on it")
+            }
             Damage::Stale { expected, found } => write!(
                 f,
                 "is stale: it holds LSN {}, not the {} the log expects",

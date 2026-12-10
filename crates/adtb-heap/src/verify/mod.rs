@@ -265,6 +265,29 @@ impl<'p, R: Runtime> Walk<'p, R> {
         self.found(pid, Problem::Structure(owner, what.into()));
     }
 
+    /// Report each chunk a pointer on heap page `pid` names on a store page holding no chunk
+    /// there, on that page and naming the page holding the pointer: either may be wrong. Returns
+    /// whether the pages read, reporting the damage that stopped them otherwise.
+    fn named_unheld(&mut self, heap: &Heap, pid: Pid) -> bool {
+        let owner = Owner::Heap(heap.id());
+        let named = match heap.chunks_named_unheld(self.pager, pid) {
+            Ok(named) => named,
+            Err(e) => {
+                self.damaged(e);
+                return false;
+            }
+        };
+        for (t, namer) in named {
+            let what = format!(
+                "slot {} holds no chunk that page {} names",
+                t.slot(),
+                namer.0
+            );
+            self.structure(Pid(t.page()), owner, what);
+        }
+        true
+    }
+
     fn damaged(&mut self, e: PageError) {
         self.found(e.pid, Problem::Damaged(e.damage));
         self.complete = false;
@@ -367,6 +390,9 @@ impl<'p, R: Runtime> Walk<'p, R> {
         match heap.pages(self.pager) {
             Ok(pages) => {
                 for pid in pages.into_iter().filter(|_| contents) {
+                    if !self.named_unheld(heap, pid) {
+                        continue;
+                    }
                     if let Err(e) = heap.check_rows(self.pager, pid) {
                         self.damaged(e);
                     }

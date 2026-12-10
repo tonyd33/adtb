@@ -70,7 +70,7 @@ impl<R: Runtime> Pager<R> {
         pid: Pid,
         judge: impl FnOnce(&PageExclusive<'_, R>) -> Option<Shape>,
     ) -> Option<PageError> {
-        let page = match self.exclusive(pid) {
+        let page = match self.judging(pid) {
             Ok(page) => page,
             Err(e) => return Some(e),
         };

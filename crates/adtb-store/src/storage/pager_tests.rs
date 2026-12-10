@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::runtime::{Entropy, FatalIo, IoError, OpKind, Runtime};
 use crate::storage::{
     Damage, Edit, Finding, HEADER_LEN, LATCHES_PER_THREAD, LogFinding, LogProblem, Lsn, OpenError,
-    Options, PageError, PageKind, Pager, Pid, Quarantine,
+    Options, PageError, PageKind, Pager, Pid,
 };
 use adtb_sim::{
     Action, Config, Fate, FindingKind, Ledger, Match, Outcome, Plan, Recovered, Sim, SimRuntime,
@@ -176,12 +176,13 @@ fn setup(sim: &mut Sim, client: &Client, layout: Layout) {
 }
 
 /// Open the database and run random transactions, flushes and checkpoints for `steps` steps,
-/// none on an open that holds the whole database.
+/// none on an open that writes
+/// nothing past recovery: one that holds the whole database or is unarmed.
 fn workload<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, steps: usize) {
     let Ok((mut pager, _)) = Pager::open(rt, &options(layout)) else {
         return;
     };
-    if pager.is_quarantined(Quarantine::Database) {
+    if pager.opens_unwritten() {
         return;
     }
     let pages = client.world.lock().unwrap().pages.clone();
@@ -365,12 +366,12 @@ fn worker<R: Runtime>(pager: &Pager<R>, rt: &R, host: &Host, client: &Client, st
 }
 
 /// Open the database and run `layout.threads` workers over it for `steps` steps each, none on an
-/// open that holds the whole database.
+/// open that writes nothing past recovery.
 fn concurrent<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, steps: usize) {
     let Ok((pager, _)) = Pager::open(rt.clone(), &options(layout)) else {
         return;
     };
-    if pager.is_quarantined(Quarantine::Database) {
+    if pager.opens_unwritten() {
         return;
     }
     let workers: Vec<_> = (0..layout.threads)

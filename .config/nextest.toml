@@ -48,6 +48,16 @@ threads-required = 3
 filter = "test(=a_raised_cap_lets_the_test_pass_the_default)"
 threads-required = 3
 
+# A page unreadable once or for good can grow the file by a bitmap group, which each of the four
+# cases holds as a dense copy; the deep tier peaked at 3.1 GiB.
+[[profile.default.overrides]]
+filter = "test(=damage_search::a_page_unreadable_once_is_a_storage_failure_then_intact)"
+threads-required = 3
+
+[[profile.default.overrides]]
+filter = "test(=damage_search::a_page_unreadable_for_good_is_a_storage_failure_that_marks_nothing)"
+threads-required = 3
+
 # The comparison of the migration model with the operator layer runs on four threads.
 [[profile.default.overrides]]
 filter = "package(=adtb-lang) and test(=evolve::tests::laws::the_migration_model_agrees_with_the_layer_on_the_cases_and_the_script_corpus)"

@@ -1,0 +1,249 @@
+use super::*;
+
+impl<R: Runtime> Pager<R> {
+    /// Returns the pages refused so far, each with what is wrong with it.
+    pub fn damaged(&self) -> BTreeMap<Pid, Damage> {
+        self.evidence().refusals()
+    }
+
+    pub(in crate::storage) fn refusal(&self, pid: Pid) -> Option<Damage> {
+        self.evidence().refusal(pid)
+    }
+
+    /// Returns the refusal of `pid` that a read or latch of it meets.
+    pub(in crate::storage) fn met_refusal(&self, pid: Pid) -> Option<Damage> {
+        let refusal = self.refusal(pid);
+        #[cfg(any(test, feature = "testing"))]
+        if refusal.is_some() {
+            self.evidence().met.insert(pid);
+        }
+        refusal
+    }
+
+    /// Returns whether a read or latch of `pid` has met its refusal this open.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn refusal_met(&self, pid: Pid) -> bool {
+        self.evidence().met.contains(&pid)
+    }
+
+    /// Returns the judgement of `file`, a copy of `pid` the file holds, as a read's against
+    /// [`Pager::file_end`].
+    ///
+    /// Preconditions: as for [`Pager::file_end`].
+    pub(in crate::storage) fn judge(&self, pid: Pid, file: FileCopy) -> Judged {
+        let end = self.file_end(pid);
+        self.evidence().judge(pid, file, Against::Read(None), end)
+    }
+
+    /// Returns the judgement of `lsn`, the LSN of the pool's copy of `pid`, as `verify`'s.
+    pub(in crate::storage) fn judge_resident(&self, pid: Pid, lsn: Lsn) -> Judged {
+        let file = Ok((lsn, Verdict::Valid));
+        self.evidence()
+            .judge(pid, file, Against::Verify, Lsn(u64::MAX))
+    }
+
+    /// Returns the file's copy of `pid` with a read's judgement of it.
+    ///
+    /// Preconditions: as for [`Pager::file_end`].
+    pub(in crate::storage) fn read_judged(&self, pid: Pid) -> JudgedRead {
+        self.read_seen(pid, |_| (), || None).1
+    }
+
+    /// Returns the file's copy of `pid` and its judgement as [`Pager::read_judged`] does.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn read_judged_tested(&self, pid: Pid) -> (Judged, Result<AlignedBuf, Damage>) {
+        self.read_judged(pid).parts()
+    }
+
+    /// Returns the file's copy of `pid` with `verify`'s judgement of it, which checks the copy
+    /// while the database is held quarantined as well.
+    ///
+    /// Preconditions: as for [`Pager::file_end`].
+    pub(in crate::storage) fn read_verified(&self, pid: Pid) -> JudgedRead {
+        self.read_as(pid, |_| (), || Against::Verify).1
+    }
+
+    /// Returns what `see` returns of the file's copy of `pid` as read, empty when it cannot be
+    /// read, and the copy as `see` left it with a read's judgement of it, behind when below the
+    /// LSN `pool` returns, that of the pool's copy the caller holds latched.
+    ///
+    /// Preconditions: as for [`Pager::file_end`].
+    pub(in crate::storage) fn read_seen<T>(
+        &self,
+        pid: Pid,
+        see: impl FnOnce(&mut [u8]) -> T,
+        pool: impl FnOnce() -> Option<Lsn>,
+    ) -> (T, JudgedRead) {
+        self.read_as(pid, see, || Against::Read(pool()))
+    }
+
+    fn read_as<T>(
+        &self,
+        pid: Pid,
+        see: impl FnOnce(&mut [u8]) -> T,
+        against: impl FnOnce() -> Against,
+    ) -> (T, JudgedRead) {
+        let size = self.page_size();
+        let mut read = self
+            .io(|d| d.read(self.data(), pid.0 * size as u64, size))
+            .map_err(|_| Damage::Unreadable);
+        let seen = match &mut read {
+            Ok(buf) => see(buf),
+            Err(_) => see(&mut []),
+        };
+        let file = match &read {
+            Ok(buf) => Ok((page::lsn(buf), page::verify(pid, buf))),
+            Err(damage) => Err(*damage),
+        };
+        // `against` may latch the page, which must not happen under the evidence lock.
+        let (against, end) = (against(), self.file_end(pid));
+        let mut evidence = self.evidence();
+        evidence.note_read(pid, against);
+        let judged = evidence.judge(pid, file, against, end);
+        (seen, JudgedRead { judged, copy: read })
+    }
+
+    /// End recovery: set each page's expected LSN from the page LSN map, then the retained log,
+    /// a record before a gap or a damaged batch as a least LSN. Turn the gate off, setting none,
+    /// when the log directory, a segment or a block of the retained log cannot be read. Set only
+    /// the retained log's, unproven, when a map page cannot be read or is refused, failing in the
+    /// first case. Unproven when the log cannot prove a record before the end recovery kept.
+    pub(in crate::storage) fn arm(&self) -> Arming {
+        match self.expected() {
+            Ok((expected, arming)) => {
+                self.evidence().gate = Gate::Armed(expected);
+                arming
+            }
+            Err(why) => self.unarmed_by(why),
+        }
+    }
+
+    /// Returns the expected LSNs [`arm`](Self::arm) sets and what it returns, or the read of the
+    /// log that failed.
+    fn expected(&self) -> Result<(Expected, Arming), Unarmed> {
+        let (folded, map) = match self.map_entries() {
+            Ok(folded) => (folded, Ok(())),
+            Err(e) => (Vec::new(), Err(e)),
+        };
+        let end = self.evidence().recovered();
+        let log = match self.load_log() {
+            Ok((_pin, mut img)) => retained(&mut img, end),
+            Err((path, error)) => return Err(Unarmed::Log { path, error }),
+        };
+        if let Some(lsn) = log.unreadable {
+            return Err(Unarmed::LogBlock(lsn));
+        }
+        let gapless = log.gap.is_none();
+        let mut expected = Expected {
+            folded,
+            logged: HashMap::new(),
+            proven: gapless && map.is_ok(),
+            covered: (gapless && log.first.is_none_or(|f| f <= end)).then_some(end),
+            complete: gapless && log.first.is_none_or(|f| f == Lsn(0)),
+        };
+        for (pid, lsn) in log.last {
+            expected.raise(pid, read_past(log.gap, lsn));
+        }
+        let arming = match map {
+            Err(err) if err.damage == Damage::Unreadable => Arming::Failed(Unarmed::Page(err)),
+            Err(err) => Arming::Unproven(Some(err)),
+            Ok(()) if gapless => Arming::Proven,
+            Ok(()) => Arming::Unproven(None),
+        };
+        Ok((expected, arming))
+    }
+
+    fn unarmed_by(&self, why: Unarmed) -> Arming {
+        self.evidence().gate = Gate::Off;
+        Arming::Failed(why)
+    }
+
+    /// Keep `why` as the reason the gate is not armed for this open, unless one is kept, and
+    /// write neither the marks nor the damage list from now on.
+    pub(crate) fn keep_unarmed(&self, why: Unarmed) {
+        self.evidence().unarmed.get_or_insert(why);
+        self.marks().unarm(self.rt());
+    }
+
+    /// Returns why every call but `verify` and `dump` fails on this open, `None` once the open
+    /// armed the read-in gate and read the damage list.
+    pub fn unarmed(&self) -> Option<Unarmed> {
+        self.evidence().unarmed.clone()
+    }
+
+    /// Returns [`Pager::unarmed`] after one more attempt at what failed: the reads of the arm, or
+    /// the read of the damage list. A page whose read failed is read from the file again. An
+    /// attempt that succeeds leaves [`Unarmed::Late`] and the gate off.
+    pub fn rearm(&self) -> Option<Unarmed> {
+        let failed = self.unarmed()?;
+        if let Unarmed::Page(e) = failed
+            && self.refusal(e.pid) == Some(Damage::Unreadable)
+        {
+            self.evidence().lift(e.pid);
+        }
+        let again = match failed {
+            Unarmed::Late => return Some(Unarmed::Late),
+            Unarmed::Page(e) if e.pid == self.damage_list_page() => {
+                self.read(e.pid).err().map(Unarmed::Page)
+            }
+            _ => match self.expected() {
+                Ok((_, Arming::Failed(why))) | Err(why) => Some(why),
+                Ok(_) => None,
+            },
+        };
+        let now = again.unwrap_or(Unarmed::Late);
+        self.evidence().unarmed = Some(now.clone());
+        Some(now)
+    }
+}
+
+/// What the retained log holds of every page to the end of the log recovery kept.
+#[derive(Debug)]
+struct Retained {
+    /// The LSN of the last record read of each page.
+    last: BTreeMap<Pid, Lsn>,
+    /// The LSN of the first batch.
+    first: Option<Lsn>,
+    /// The last LSN before the end that the log cannot prove: a gap, a missing or damaged block,
+    /// or a batch whose records do not decode.
+    gap: Option<Lsn>,
+    /// The first LSN before the end in a block the device could not read.
+    unreadable: Option<Lsn>,
+}
+
+/// Returns what the retained log of `img` holds before `end`, the end of the log recovery kept,
+/// reading only each page record's page. Past a gap the records read go on; past a batch that
+/// does not decode none do.
+fn retained<S: LogSource>(img: &mut LogImage<S>, end: Lsn) -> Retained {
+    let mut last = BTreeMap::new();
+    let Some(first) = img.first_batch() else {
+        let gap = (end != Lsn(0)).then_some(end);
+        return Retained {
+            last,
+            first: None,
+            gap,
+            unreadable: None,
+        };
+    };
+    let block = img.block;
+    let mut undecoded = None;
+    let s = scan(img, first, Mode::Verify, |batch, _| {
+        if batch.start >= end || undecoded.is_some() {
+            return;
+        }
+        match batch.pages(block) {
+            Ok(pages) => last.extend(pages.into_iter().map(|(lsn, pid)| (pid, lsn))),
+            Err(_) => undecoded = Some(batch.start),
+        }
+    });
+    let before = || s.findings.iter().filter(|f| f.lsn < end);
+    let unreadable = |f: &&LogFinding| f.problem == LogProblem::Unreadable;
+    let found = before().filter(|f| !unreadable(f)).map(|f| f.lsn);
+    let short = (s.end < end).then_some(s.end);
+    Retained {
+        last,
+        first: Some(first),
+        gap: found.chain(short).chain(undecoded).max(),
+        unreadable: before().filter(unreadable).map(|f| f.lsn).min(),
+    }
+}

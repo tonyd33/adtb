@@ -14,7 +14,7 @@ use adtb_simkit::open;
 use adtb_testkit::profile::{assert_reached, every_case};
 
 const FILE: &str = "directory_damage.adt";
-const PAGE: usize = 8192;
+pub(super) const PAGE: usize = 8192;
 const APP: &str = r"module app
 add module app
 add type User = { id: Key users, name: Text, tag: I64 }
@@ -23,30 +23,30 @@ add relation users : User key id generate sequence
 add type Other = { id: Key others, name: Text }
 add relation others : Other key id generate sequence
 ";
-const OTHERS: &str = "from o in others select o.name";
+pub(super) const OTHERS: &str = "from o in others select o.name";
 /// The name a refusal gives the holder of every target: users' constructor relation, whose heap
 /// owns its large-value store.
-const HOLDER: &str = "app::users.User";
+pub(super) const HOLDER: &str = "app::users.User";
 const KIND: usize = 14;
 
-type Files = BTreeMap<String, Vec<u8>>;
+pub(super) type Files = BTreeMap<String, Vec<u8>>;
 
-fn text(db: &Database<SimRuntime>, query: &str) -> Result<Vec<String>, Error> {
+pub(super) fn text(db: &Database<SimRuntime>, query: &str) -> Result<Vec<String>, Error> {
     db.query_text(query, &[], &CallOptions::default())
         .map(|mut r| r.pop().map(api::printed).unwrap_or_default())
 }
 
-fn large() -> String {
+pub(super) fn large() -> String {
     "l".repeat(3 * PAGE)
 }
 
-fn insert(id: u32, name: &str) -> String {
+pub(super) fn insert(id: u32, name: &str) -> String {
     format!(r#"insert users {{ id: users.key({id}), name: "{name}", tag: {id} }}"#)
 }
 
 /// Returns the files of a database whose users hold a row with a small and a row with a large
 /// value, and whose others hold one row.
-fn fixture() -> Files {
+pub(super) fn fixture() -> Files {
     let mut sim = Sim::new(1, Config::default());
     finished(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &Log::new([APP]), &open::options(2));
@@ -59,7 +59,7 @@ fn fixture() -> Files {
 }
 
 /// Run `body` on an open of `files` and returns the files it leaves.
-fn run_on(files: &Files, body: impl FnOnce(&Database<SimRuntime>)) -> Files {
+pub(super) fn run_on(files: &Files, body: impl FnOnce(&Database<SimRuntime>)) -> Files {
     let mut sim = Sim::with_files(1, Config::default(), files.clone());
     finished(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &Log::new([APP]), &open::options(2));
@@ -69,7 +69,7 @@ fn run_on(files: &Files, body: impl FnOnce(&Database<SimRuntime>)) -> Files {
     sim.files()
 }
 
-fn quarantined(got: Result<Vec<String>, Error>, what: &str) -> String {
+pub(super) fn quarantined(got: Result<Vec<String>, Error>, what: &str) -> String {
     match got {
         Err(Error::Fatal {
             reason: FatalReason::Quarantined { what },
@@ -253,7 +253,7 @@ fn every_call_over_a_foreign_page_in_a_directory_answers_in_bounded_time() {
 }
 
 /// Make the one entry of directory page `dir` naming `from` name `to`.
-fn point(db: &Database<SimRuntime>, dir: Pid, from: Pid, to: Pid) {
+pub(super) fn point(db: &Database<SimRuntime>, dir: Pid, from: Pid, to: Pid) {
     let page = db.testing().probe().page(dir).unwrap();
     let id = |pid: Pid| pid.0.to_le_bytes()[..6].to_vec();
     let found: Vec<usize> = (FIRST_EDITABLE..page.len() - 6)

@@ -137,7 +137,7 @@ const _: () = {
 
 /// Returns the kind of `damage` and its two LSNs, zero where it has none.
 ///
-/// Panic on [`Damage::Unreadable`].
+/// Panic on [`Damage::Unreadable`] and [`Damage::Unchecked`].
 pub(crate) fn damage_words(damage: Damage) -> (u8, Lsn, Lsn) {
     match damage {
         Damage::Checksum => (CHECKSUM, Lsn(0), Lsn(0)),
@@ -151,7 +151,9 @@ pub(crate) fn damage_words(damage: Damage) -> (u8, Lsn, Lsn) {
                 .expect("every shape is listed");
             (SHAPE, Lsn(code), Lsn(0))
         }
-        Damage::Unreadable => panic!("an unreadable page is never recorded as damaged"),
+        Damage::Unreadable | Damage::Unchecked => {
+            panic!("an unreadable or unchecked page is never recorded as damaged")
+        }
     }
 }
 

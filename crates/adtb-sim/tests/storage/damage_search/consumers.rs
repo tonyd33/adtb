@@ -116,7 +116,7 @@ pub(super) struct Observed {
     pub walked: BTreeMap<Pid, Option<BTreeSet<Holder>>>,
     /// A panic of the engine, by its message.
     pub panic: Option<String>,
-    /// The files once every consumer ran, after the recovery their open ran.
+    /// The database file and its log once every consumer ran, after the recovery their open ran.
     pub files: Files,
 }
 
@@ -239,7 +239,9 @@ pub(super) fn run(
             consume(&rt, version, keys, damaged, &mut opened, &mut seen);
         });
         if lasting {
-            seen.reopened = Some(reopen(seed, sim.files(), version));
+            let log = format!("{FILE}-log/");
+            let files = sim.files_where(&|path| path == FILE || path.starts_with(&log));
+            seen.reopened = Some(reopen(seed, files, version));
         }
     }));
     seen.met_in_open = lasting && failed_in_open > 0;
@@ -251,7 +253,8 @@ pub(super) fn run(
             .unwrap_or_else(|| "a panic".to_owned());
         seen.panic = Some(text);
     }
-    seen.files = sim.files();
+    let log = format!("{FILE}-log/");
+    seen.files = sim.files_where(&|path| path == FILE || path.starts_with(&log));
     seen
 }
 

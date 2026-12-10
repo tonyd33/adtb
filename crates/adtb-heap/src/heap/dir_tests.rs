@@ -369,6 +369,31 @@ fn vacating_a_page_reads_no_directory_page_ranked_before_the_level_0_page_it_lat
 }
 
 #[test]
+fn a_directory_page_named_twice_refuses_the_page_naming_it_again_and_keeps_the_named_page() {
+    let scratch = Scratch::new("heap-dir", "twice");
+    let pager = pager(&scratch);
+    let s = space(&pager, 4);
+    let root = pager.read(s.root()).unwrap().to_vec();
+    assert_eq!(
+        (1, 2),
+        (level(&root), super::count(&root)),
+        "a root over two leaves"
+    );
+    let first = entry(&root, 0).0;
+    pager
+        .update(&[s.root()], |p| set_word(p[0], 1, first, 0, false))
+        .unwrap();
+    assert!(matches!(s.held(&pager), Err(Stopped::Shape)));
+    assert!(pager.damaged().is_empty(), "{:?}", pager.damaged());
+    assert_eq!(refused(s.root(), Shape::Frame), s.pages(&pager));
+    assert_eq!(
+        BTreeMap::from([(s.root(), Damage::Shape(Shape::Frame))]),
+        pager.damaged()
+    );
+    pager.close();
+}
+
+#[test]
 fn a_space_opened_at_page_zero_reads_nothing_and_takes_no_page() {
     let scratch = Scratch::new("heap-dir", "placeholder");
     let pager = pager(&scratch);

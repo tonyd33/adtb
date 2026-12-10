@@ -264,8 +264,13 @@ impl Disk {
     }
 
     pub(crate) fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        self.files_where(&|_| true)
+    }
+
+    pub(crate) fn files_where(&self, keep: &dyn Fn(&str) -> bool) -> BTreeMap<String, Vec<u8>> {
         self.names
             .iter()
+            .filter(|(path, _)| keep(path))
             .map(|(path, &ino)| (path.clone(), self.inodes[ino].visible.to_vec()))
             .collect()
     }
@@ -925,18 +930,22 @@ mod sparse {
             self.len
         }
 
-        /// Store `data` at `offset`, growing the file with zeros up to it when it ends before.
+        /// Store `data` at `offset`, growing the file with zeros up to it when it ends before. Zeros
+        /// landing in a chunk the file does not hold stay a hole.
         pub(crate) fn put(&mut self, offset: usize, data: &[u8]) {
             let mut at = offset;
             let mut rest = data;
             while !rest.is_empty() {
                 let (n, within) = (at / CHUNK, at % CHUNK);
                 let take = rest.len().min(CHUNK - within);
-                let chunk = self
-                    .chunks
-                    .entry(n)
-                    .or_insert_with(|| Arc::new(vec![0; CHUNK]));
-                Arc::make_mut(chunk)[within..within + take].copy_from_slice(&rest[..take]);
+                let zeros = rest[..take].iter().all(|&b| b == 0);
+                if let Some(chunk) = self.chunks.get_mut(&n) {
+                    Arc::make_mut(chunk)[within..within + take].copy_from_slice(&rest[..take]);
+                } else if !zeros {
+                    let mut chunk = vec![0; CHUNK];
+                    chunk[within..within + take].copy_from_slice(&rest[..take]);
+                    self.chunks.insert(n, Arc::new(chunk));
+                }
                 at += take;
                 rest = &rest[take..];
             }

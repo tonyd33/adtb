@@ -33,6 +33,9 @@ struct Case {
     /// The page the damage is found on.
     blamed: On,
     expect: Expect,
+    /// The chunk whose page verify also reports as holding no chunk where the chunk or version
+    /// it pairs with names one, when the two pages differ and either may be wrong.
+    also: Option<(On, On)>,
 }
 
 /// A version of the row, or a chunk of its out-of-line value.
@@ -122,6 +125,7 @@ fn cases() -> Vec<Case> {
     let mut cases = row_cases();
     cases.extend(frame_cases());
     cases.extend(chunk_cases());
+    cases.extend(misnaming_cases());
     cases.extend(domain_cases());
     cases
 }
@@ -138,6 +142,7 @@ fn domain_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Domain),
+            also: None,
         },
         Case {
             kind: "time before midnight",
@@ -148,6 +153,7 @@ fn domain_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Domain),
+            also: None,
         },
         Case {
             kind: "decimal of 39 digits",
@@ -158,6 +164,7 @@ fn domain_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Domain),
+            also: None,
         },
     ]
 }
@@ -179,6 +186,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Tag),
+            also: None,
         },
         Case {
             kind: "tag of a split sum",
@@ -189,6 +197,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Tag),
+            also: None,
         },
         Case {
             kind: "tag of a packed sum",
@@ -199,6 +208,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Tag),
+            also: None,
         },
         Case {
             kind: "tag of a packed sum wider than 32 bits",
@@ -211,6 +221,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Tag),
+            also: None,
         },
         Case {
             kind: "text of a variable-width field",
@@ -221,6 +232,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Text),
+            also: None,
         },
         Case {
             kind: "end offset of a variable-width field",
@@ -231,6 +243,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Cut),
+            also: None,
         },
         Case {
             kind: "length of packed text",
@@ -241,6 +254,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Trailing),
+            also: None,
         },
         Case {
             kind: "chunk of an out-of-line pointer",
@@ -251,6 +265,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "out-of-line bit of an inline field",
@@ -261,6 +276,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "length of an out-of-line pointer",
@@ -271,6 +287,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "body shorter than its fixed part and offsets",
@@ -281,6 +298,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Cut),
+            also: None,
         },
         Case {
             kind: "varint running past its field",
@@ -291,6 +309,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Cut),
+            also: None,
         },
         Case {
             kind: "zone of a zoned date-time",
@@ -304,6 +323,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Text),
+            also: None,
         },
         Case {
             kind: "text of an out-of-line value",
@@ -314,6 +334,7 @@ fn row_cases() -> Vec<Case> {
             marked: On::Chunk(0),
             blamed: On::Chunk(0),
             expect: Expect::Row(Undecoded::Text),
+            also: None,
         },
     ]
 }
@@ -330,6 +351,7 @@ fn frame_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Frame(|_| "slot 1 has state 9".into()),
+            also: None,
         },
         Case {
             kind: "slot shorter than a version header",
@@ -346,6 +368,7 @@ fn frame_cases() -> Vec<Case> {
                     t.start + HEADER_LEN - 1
                 )
             }),
+            also: None,
         },
         Case {
             kind: "slot running past the page",
@@ -361,6 +384,7 @@ fn frame_cases() -> Vec<Case> {
             expect: Expect::Frame(|t| {
                 format!("slot 1 holds bytes {}..{}", PAGE - 8, PAGE - 8 + t.len())
             }),
+            also: None,
         },
         Case {
             kind: "tuples longer than the page",
@@ -378,6 +402,7 @@ fn frame_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Frame(|_| "slots 1 and 0 overlap".into()),
+            also: None,
         },
     ]
 }
@@ -394,6 +419,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "length of an out-of-line value short of its chunks",
@@ -404,6 +430,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Row,
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "next of a chunk naming itself",
@@ -417,6 +444,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Last,
             blamed: On::Last,
             expect: Expect::Row(Undecoded::Trailing),
+            also: None,
         },
         Case {
             kind: "next of a chunk naming an unused slot",
@@ -431,6 +459,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Chunk(0),
             blamed: On::Chunk(0),
             expect: Expect::Row(Undecoded::Pointer),
+            also: None,
         },
         Case {
             kind: "role of a later chunk",
@@ -445,6 +474,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Chunk(1),
             blamed: On::Chunk(0),
             expect: Expect::Row(Undecoded::Pointer),
+            also: Some((On::Chunk(1), On::Chunk(0))),
         },
         Case {
             kind: "role of a first chunk",
@@ -455,6 +485,7 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Chunk(0),
             blamed: On::Row,
             expect: Expect::Row(Undecoded::Pointer),
+            also: Some((On::Chunk(0), On::Row)),
         },
         Case {
             kind: "text of a middle chunk",
@@ -469,8 +500,45 @@ fn chunk_cases() -> Vec<Case> {
             marked: On::Chunk(1),
             blamed: On::Chunk(1),
             expect: Expect::Row(Undecoded::Text),
+            also: None,
         },
     ]
+}
+
+/// Returns one case for each pointer to a value's chunk that names a page of no store.
+fn misnaming_cases() -> Vec<Case> {
+    vec![
+        Case {
+            kind: "out-of-line pointer naming the allocation bitmap",
+            row: vec![scalar(Scalar::Text)],
+            value: vec![Value::Text("x".repeat(9001))],
+            marker: 9001u64.to_le_bytes().to_vec(),
+            edit: |page, m| page[m.at + 8..m.at + 16].copy_from_slice(&bitmap_tid()),
+            marked: On::Row,
+            blamed: On::Row,
+            expect: Expect::Row(Undecoded::Pointer),
+            also: None,
+        },
+        Case {
+            kind: "next of a chunk naming the allocation bitmap",
+            row: vec![scalar(Scalar::Text)],
+            value: vec![Value::Text(format!("nextmark{}", "x".repeat(9000)))],
+            marker: b"nextmark".to_vec(),
+            edit: |page, m| {
+                let next = m.tuple.start;
+                page[next..next + 8].copy_from_slice(&bitmap_tid());
+            },
+            marked: On::Chunk(0),
+            blamed: On::Chunk(0),
+            expect: Expect::Row(Undecoded::Pointer),
+            also: None,
+        },
+    ]
+}
+
+/// Returns the bytes of a TID on page 2, the first allocation bitmap page.
+fn bitmap_tid() -> [u8; 8] {
+    tid_bits(Tid::new(2, 1).unwrap()).to_le_bytes()
 }
 
 /// Returns where `marker` starts in `bytes`, which hold it once.
@@ -508,6 +576,8 @@ struct Broken {
     /// The page the case blames, and the bytes of the marked tuple before the edit.
     blamed: Pid,
     tuple: Range<usize>,
+    /// The row's version and the chunks of its value, in order.
+    tids: Vec<Tid>,
 }
 
 /// Returns each page holding the row at `tid` or a chunk of its out-of-line value, the row's
@@ -591,6 +661,7 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
                 beside: None,
                 blamed,
                 tuple,
+                tids,
             });
             return;
         };
@@ -621,6 +692,7 @@ fn broken(case: &Case, via: Option<Via>) -> Broken {
             beside,
             blamed,
             tuple,
+            tids,
         });
     });
     out.expect("the run finished")
@@ -653,12 +725,30 @@ fn reached(case: &Case, via: Via) -> Shape {
             Problem::Structure(Owner::Heap(HeapNo(10)), found(v.tuple.clone())),
         ),
     };
-    let finding = Finding {
+    let mut findings = vec![Finding {
         pid: v.blamed,
         problem,
-    };
+    }];
+    if let Some((named, namer)) = case.also {
+        let place = |on| match on {
+            On::Row => v.tids[0],
+            On::Chunk(k) => v.tids[k + 1],
+            On::Last => *v.tids.last().unwrap(),
+        };
+        let (named, namer) = (place(named), place(namer));
+        let what = format!(
+            "slot {} holds no chunk that page {} names",
+            named.slot(),
+            namer.page()
+        );
+        findings.push(Finding {
+            pid: Pid(named.page()),
+            problem: Problem::Structure(Owner::Heap(HeapNo(10)), what),
+        });
+        findings.sort_by_key(|f| f.pid);
+    }
     let report = v.report.expect("verify ran");
-    assert_eq!(vec![finding], report.findings, "{}: verify", case.kind);
+    assert_eq!(findings, report.findings, "{}: verify", case.kind);
     let damage = Damage::Shape(shape);
     let b = broken(case, Some(via));
     assert_eq!(
@@ -715,6 +805,64 @@ fn each_caller_family_refuses_the_page_of_a_row_that_does_not_decode() {
 fn a_prune_refuses_the_page_of_a_version_it_frees_that_does_not_decode() {
     let case = case("end offset of a variable-width field");
     assert_eq!(Shape::Row(Undecoded::Cut), reached(&case, Via::Prune));
+}
+
+#[test]
+fn a_pointer_naming_a_page_of_no_store_refuses_the_page_holding_it_through_every_caller() {
+    let named = [
+        "out-of-line pointer naming the allocation bitmap",
+        "next of a chunk naming the allocation bitmap",
+    ];
+    for kind in named {
+        for via in [Via::Scan, Via::Chain, Via::Update] {
+            let shape = reached(&case(kind), via);
+            assert_eq!(Shape::Row(Undecoded::Pointer), shape, "{kind} {via:?}");
+        }
+    }
+    let shape = reached(&case(named[0]), Via::Prune);
+    assert_eq!(Shape::Row(Undecoded::Pointer), shape, "{} Prune", named[0]);
+}
+
+#[test]
+fn a_sweep_meeting_a_next_chunk_on_a_page_of_no_store_refuses_the_chunk_naming_it() {
+    let mut sim = Sim::new(1, Config::default());
+    finished(&mut sim, |rt| {
+        let pager = Pager::create(rt.clone(), &options(FRAMES)).unwrap();
+        let txns = Transactions::create(rt, &pager).unwrap();
+        let large = LargeStore::create(&pager, 9).unwrap();
+        let pointer = large
+            .write(&pager, (Xid(1), HeapNo(10)), &[7; 9001])
+            .unwrap();
+        let head = pointer.first;
+        assert_eq!(
+            3,
+            large.chunks(&pager, pointer).unwrap().len(),
+            "three chunks"
+        );
+        let pid = Pid(head.page());
+        let start = {
+            let guard = pager.read(pid).unwrap();
+            let Slot::Normal { at, .. } =
+                HeapPage::any(&guard).unwrap().get(usize::from(head.slot()))
+            else {
+                panic!("the head's slot holds a chunk");
+            };
+            at.start
+        };
+        pager
+            .update(&[pid], |p| {
+                p[0][start..start + 8].copy_from_slice(&bitmap_tid());
+            })
+            .unwrap();
+        let got = large.sweep(
+            &crate::vacuum::Vacuuming::unheld(&pager, &txns),
+            |_| Ok(true),
+            &mut || true,
+        );
+        let damage = Damage::Shape(Shape::Row(Undecoded::Pointer));
+        assert_eq!(Err::<Walk, _>(PageError { pid, damage }), got);
+        assert_eq!(BTreeMap::from([(pid, damage)]), pager.damaged());
+    });
 }
 
 #[test]
