@@ -396,6 +396,7 @@ impl fmt::Display for Struck {
 #[derive(Clone, Debug, Default)]
 pub struct Numbered {
     kinds: Vec<OpKind>,
+    paths: Vec<Option<String>>,
     struck: Option<Struck>,
     armed_at: usize,
 }
@@ -404,6 +405,11 @@ impl Numbered {
     /// Returns the kind of each numbered op, by number.
     pub fn kinds(&self) -> &[OpKind] {
         &self.kinds
+    }
+
+    /// Returns the path of each numbered op, by number: a rename's new name.
+    pub fn paths(&self) -> &[Option<String>] {
+        &self.paths
     }
 
     pub fn struck(&self) -> Option<&Struck> {
@@ -694,6 +700,7 @@ impl Planner {
         }
         let at = self.seen.kinds.len() as u64;
         self.seen.kinds.push(op.kind());
+        self.seen.paths.push(path.map(str::to_owned));
         let action = self.numbered.remove(&at)?;
         assert!(
             !(matches!(action, Action::Fail(_)) && op.kind() == OpKind::Close),

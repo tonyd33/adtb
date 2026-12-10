@@ -783,13 +783,16 @@ impl Recording {
             .collect()
     }
 
-    /// Returns each prefix length of the recording that ends with a rename.
-    pub fn renames(&self) -> Vec<usize> {
+    /// Returns each prefix length of the recording that ends with a rename, with the rename's old
+    /// and new name.
+    pub fn renames(&self) -> Vec<(usize, &str, &str)> {
         self.events
             .iter()
             .enumerate()
-            .filter(|(_, e)| matches!(e, Event::Rename { .. }))
-            .map(|(i, _)| i + 1)
+            .filter_map(|(i, e)| match e {
+                Event::Rename { from, to, .. } => Some((i + 1, from.as_str(), to.as_str())),
+                _ => None,
+            })
             .collect()
     }
 

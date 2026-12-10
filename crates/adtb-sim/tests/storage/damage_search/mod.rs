@@ -222,7 +222,11 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
             | Held::Counters
             | Held::CommitTimes,
             _,
-        ) => Some(SERIAL),
+        ) => Some(
+            "no operation of a sequence frees a page of the catalog or of an engine structure: \
+             background vacuum is off, each vacuum, alone or beside a write, is of a user \
+             relation, and a migration drops only a user relation",
+        ),
         (
             Fault::LostEarlier,
             _,
@@ -234,10 +238,6 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
         (_, Class::Damaged, Held::MarksPage | Held::DamageList | Held::LsnMap, Running) => Some(
             "the open reads this page into memory and maps a damaged copy of it, and no call \
              reads it from the device again",
-        ),
-        (Fault::Recycled, Class::Damaged, Held::CommitLog, Running) => Some(
-            "gap: past a recycle the search cannot judge whether the commit log settles a status \
-             page, so it judges no mark of one",
         ),
         (_, Class::Damaged, Held::CatalogRoot | Held::CatalogRows, Running) => Some(
             "gap: a call reads a catalog page from the device only after the pool evicts it, \
@@ -298,10 +298,6 @@ fn unasked(fault: Fault, row: Row) -> Option<&'static str> {
         _ => None,
     }
 }
-
-/// The rule of the rows only the tier with a vacuum beside each write asks.
-const SERIAL: &str = "no sequence without a vacuum beside its writes frees a page of the catalog or of an engine \
-     structure";
 
 /// Returns every row of the stated table for the classes of `fault`.
 fn rows_of(fault: Fault) -> impl Iterator<Item = Row> {
@@ -1056,8 +1052,8 @@ type Pinned = (Fault, Kind, u64, usize, Row);
 
 /// The cases the default profile runs: a lost write of each structure whose damage is refused and
 /// marked, a settled status page, a flipped byte, an LSN map page stale at the open, which leaves
-/// it unproven, an LSN map page unreadable at the open and a lost write past a recycle and past
-/// the map's entry of its page.
+/// it unproven, an LSN map page unreadable at the open, a lost write past a recycle and past
+/// the map's entry of its page, and a status page's lost write past a recycle a call meets.
 #[rustfmt::skip]
 const PINNED: &[Pinned] = {
     use Class::{Damaged, Settled, Unarmed, Unread};
@@ -1078,6 +1074,7 @@ const PINNED: &[Pinned] = {
         (LostCurrent, Kind::Marks, 5, 899, (Damaged, MarksPage, Opening)),
         (LostCurrent, Kind::Heap, 1001, 886, (Damaged, Relation, Running)),
         (Recycled, Kind::Heap, 1001, 870, (Damaged, Relation, Running)),
+        (Recycled, Kind::CommitLog, 2, 854, (Damaged, CommitLog, Running)),
         (Flipped, Kind::Heap, 3, 866, (Damaged, Relation, Opening)),
         (Flipped, Kind::CommitLog, 5, 854, (Damaged, CommitLog, Opening)),
         (UnreadableLasting, Kind::LsnMap, 5, 904, (Unread, LsnMap, Opening)),
@@ -1250,7 +1247,7 @@ fn vacuum(of: impl Fn(Fault) -> bool) -> String {
         );
         text += &format!("concurrent {fault:?} rows asked: {:?}\n", s.rows);
         let came: Vec<Row> = rows_of(fault)
-            .filter(|r| unasked(fault, *r).is_some_and(|u| u != SERIAL))
+            .filter(|r| unasked(fault, *r).is_some())
             .filter(|r| s.rows.contains_key(r))
             .collect();
         came_rows.extend(came.into_iter().map(|r| (fault, r)));

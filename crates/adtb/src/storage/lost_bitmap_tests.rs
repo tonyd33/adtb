@@ -6,8 +6,11 @@ use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::open_damage_tests::{NOT_KEPT, UNREAD, places};
+use crate::heap::{Slot, slots_of};
 use crate::key::Value;
+use crate::mvcc::{Status, statuses_of};
 use crate::runtime::Threads;
+use crate::sequence::reservations;
 use crate::storage::policy::{Holder, Phase};
 use crate::storage::{
     self, Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
@@ -18,7 +21,7 @@ use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::damage::{DataFile, Files};
-use adtb_testkit::profile::sweep;
+use adtb_testkit::profile::{assert_reached, sweep};
 
 const FILE: &str = "lost_bitmap.adt";
 const PAGE: usize = 8192;
@@ -142,7 +145,11 @@ impl Kept {
     }
 
     /// Assert every byte of every page of `before` stands in `after`, leaving out the header copies,
-    /// the marks page, the damage list and the pages `may_change` names.
+    /// the marks page, the damage list and the pages `may_change` names. Each page `may_change`
+    /// names keeps its kind and owner and only gains what a write adds: the bitmap sets bits, a
+    /// status page resolves ids in progress, a counter's reservation rises, and a heap page of
+    /// `users` keeps every version it held. A page of the roots heap may lose a version an update
+    /// of a scrub cursor row superseded.
     #[expect(
         clippy::disallowed_methods,
         reason = "reads owners from file images, which have no guard"
@@ -158,11 +165,62 @@ impl Kept {
             if self.may_change(page, x) {
                 let shape = |p: &[u8]| (storage::kind(p), storage::owner(p));
                 assert_eq!(shape(x), shape(y), "{what}: page {i} was reused");
+                self.only_gains(page, x, y, &format!("{what}: page {i}"));
             } else {
                 assert!(x == y, "{what}: page {i} changed");
             }
         }
     }
+
+    /// Assert `after`, page `page` as a call left it, holds all `before` held, as [`Kept::check`]
+    /// states.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reads owners from file images, which have no guard"
+    )]
+    fn only_gains(&self, page: Pid, before: &[u8], after: &[u8], what: &str) {
+        if page == Pid::FIRST_DATA {
+            let (x, y) = (&before[HEADER_LEN..], &after[HEADER_LEN..]);
+            let cleared = x.iter().zip(y).filter(|(x, y)| *x & !*y != 0).count();
+            assert_eq!(0, cleared, "{what}: bytes of the bitmap lost a bit");
+        } else if page == self.counters {
+            let (x, y) = (reservations(before), reservations(after));
+            let (Ok(x), Ok(y)) = (&x, &y) else {
+                panic!("{what}: counters out of shape: {x:?} {y:?}");
+            };
+            for (id, r) in x {
+                assert!(
+                    y.get(id).is_some_and(|s| s >= r),
+                    "{what}: counter {id}: {x:?} {y:?}"
+                );
+            }
+        } else if let Some(x) = statuses_of(before) {
+            let y = statuses_of(after).unwrap_or_else(|| panic!("{what}: no longer a status page"));
+            let changed = x
+                .iter()
+                .zip(&y)
+                .position(|(x, y)| *x != Some(Status::InProgress) && x != y);
+            assert_eq!(None, changed, "{what}: a resolved status changed");
+        } else if storage::owner(before) == self.users && is_heap(before) {
+            let (x, y) = (slots_of(before), slots_of(after));
+            let (Some(x), Some(y)) = (x, y) else {
+                panic!("{what}: a heap page of users out of shape");
+            };
+            for (s, slot) in x.iter().enumerate() {
+                if let Slot::Normal { at, .. } = slot {
+                    let kept = matches!(y.get(s), Some(Slot::Normal { at: a, .. })
+                        if after[a.clone()] == before[at.clone()]);
+                    assert!(kept, "{what}: slot {s} was {slot:?}, now {:?}", y.get(s));
+                }
+            }
+        }
+    }
+}
+
+/// Returns whether `page` is a page of a heap.
+fn is_heap(page: &[u8]) -> bool {
+    let kind = storage::kind(page);
+    kind == PageKind::HeapFixed as u16 || kind == PageKind::HeapSlotted as u16
 }
 
 /// Run `body` on an open of `files`, and assert it changed no page beyond `writes`. Returns the
@@ -651,11 +709,13 @@ fn a_crash_in_recovery_then_a_cut_never_reuses_a_named_page() {
     }
 }
 
-/// Allocate into the second group, free, flush and checkpoint in the orders a crash can split.
+/// Allocate into the second group, free, flush and checkpoint in the orders a crash can split, the
+/// second group's pages written before the checkpoint that stores its count.
 fn cross_a_group(pager: &Pager<SimRuntime>) {
     let first = take(pager);
     pager.flush_log();
     let second = take(pager);
+    pager.flush_pages(usize::MAX);
     pager.checkpoint();
     pager.flush_pages(usize::MAX);
     pager.free(first).unwrap();
@@ -670,6 +730,7 @@ fn cross_a_group(pager: &Pager<SimRuntime>) {
 #[test]
 fn no_crash_while_crossing_a_group_refuses_a_healthy_file() {
     adtb_heap_cap::raise_cap(2 << 30);
+    let mut shapes: BTreeMap<(bool, [u64; 2]), usize> = BTreeMap::new();
     for seed in sweep(0..1) {
         let mut sim = Sim::with_files(seed, Config::default(), full_group());
         sim.record();
@@ -678,6 +739,10 @@ fn no_crash_while_crossing_a_group_refuses_a_healthy_file() {
         for at in 0..=recording.len() {
             for image in recording.images(at, 4, seed + at as u64) {
                 let what = format!("seed {seed} crash at {at}");
+                let past = (SMALL.bytes(&image).len() / SMALL_PAGE) as u64 > SMALL_SPAN;
+                *shapes
+                    .entry((past, stored_groups(&image, SMALL)))
+                    .or_insert(0) += 1;
                 let mut sim = Sim::with_files(seed, Config::default(), image);
                 finished(&mut sim, |rt| {
                     let pager = pager_of(rt);
@@ -699,6 +764,12 @@ fn no_crash_while_crossing_a_group_refuses_a_healthy_file() {
             }
         }
     }
+    let past_one = shapes.get(&(true, [1, 1])).copied().unwrap_or(0);
+    assert_reached(
+        &format!("a file past the first group under a count of one group; shapes {shapes:?}"),
+        past_one,
+        1,
+    );
 }
 
 #[test]

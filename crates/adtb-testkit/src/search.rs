@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profile::{assert_reached, count, every_case, spread};
-use adtb_sim::{Action, Config, Outcome, Plan, Sim, SimRuntime, Struck};
+use adtb_sim::{Action, Config, Numbered, Outcome, Plan, Sim, SimRuntime, Struck};
 use adtb_sys::runtime::{IoError, OpKind};
 
 use crate::{crash, process};
@@ -47,12 +47,22 @@ fn distinct(kinds: &[OpKind]) -> BTreeSet<OpKind> {
     kinds.iter().copied().collect()
 }
 
-/// Returns the number of the first rename of `kinds`, or their count when none is.
-fn first_rename(kinds: &[OpKind]) -> usize {
-    kinds
+/// Picks the op a search at every name fails every op from, by its kind and path.
+pub type Tail<'a> = &'a dyn Fn(OpKind, Option<&str>) -> bool;
+
+/// Returns whether an op is a rename, the default start of a search's every-op tail.
+fn is_rename(kind: OpKind, _: Option<&str>) -> bool {
+    kind == OpKind::Rename
+}
+
+/// Returns the number of the first op of `ops` that `tail` accepts, or their count when none is.
+fn tail_start(ops: &Numbered, tail: Tail<'_>) -> usize {
+    let paths = ops.paths().iter().map(Option::as_deref);
+    ops.kinds()
         .iter()
-        .position(|&k| k == OpKind::Rename)
-        .unwrap_or(kinds.len())
+        .zip(paths)
+        .position(|(&k, p)| tail(k, p))
+        .unwrap_or(ops.kinds().len())
 }
 
 /// Returns whether an op of `kind` makes, removes, renames or forces a name.
@@ -69,10 +79,10 @@ fn names(kind: OpKind) -> bool {
 }
 
 /// Returns the op numbers a search at every name fails: every op that [`names`], and every op from
-/// the first rename on.
-fn every_named(kinds: &[OpKind]) -> BTreeSet<u64> {
+/// op `tail` on.
+fn every_named(kinds: &[OpKind], tail: usize) -> BTreeSet<u64> {
     let mut out: BTreeSet<u64> = numbered(kinds, names).into_iter().collect();
-    out.extend(first_rename(kinds) as u64..kinds.len() as u64);
+    out.extend(tail as u64..kinds.len() as u64);
     out
 }
 
@@ -94,8 +104,8 @@ impl Mode {
 }
 
 /// Returns the op numbers to fail: [`around_renames`]'s, and when `mode` fails at every name
-/// [`every_named`]'s and [`PER_KIND`] of each kind, evenly spread.
-fn chosen_ops(kinds: &[OpKind], most: u64, mode: Mode) -> Vec<u64> {
+/// [`every_named`]'s from op `tail` and [`PER_KIND`] of each kind, evenly spread.
+fn chosen_ops(kinds: &[OpKind], most: u64, mode: Mode, tail: usize) -> Vec<u64> {
     let mut out = around_renames(kinds, most);
     if !mode.at_every_name() {
         return out.into_iter().collect();
@@ -103,7 +113,7 @@ fn chosen_ops(kinds: &[OpKind], most: u64, mode: Mode) -> Vec<u64> {
     for kind in distinct(kinds) {
         out.extend(spread(&numbered(kinds, |k| k == kind), count(PER_KIND)));
     }
-    out.extend(every_named(kinds));
+    out.extend(every_named(kinds, tail));
     out.into_iter().collect()
 }
 
@@ -130,13 +140,13 @@ pub struct Failed<T> {
     pub dirs: BTreeSet<String>,
 }
 
-/// Returns the kind of each op `workload` numbers on a device holding `files`, run with no fault.
-fn eligible_ops<T>(files: &Files, seed: u64, workload: &dyn Fn(&SimRuntime) -> T) -> Vec<OpKind> {
+/// Returns the ops `workload` numbers on a device holding `files`, run with no fault.
+fn eligible_ops<T>(files: &Files, seed: u64, workload: &dyn Fn(&SimRuntime) -> T) -> Numbered {
     let mut sim = Sim::with_files(seed, Config::default(), files.clone());
     process::run(&mut sim, |rt| {
         workload(&rt);
     });
-    sim.numbered().kinds().to_vec()
+    sim.numbered()
 }
 
 /// Returns the error the failure search fails an op of `kind` with.
@@ -163,7 +173,7 @@ pub fn each_failure<T>(
         files,
         seed,
         most,
-        &[],
+        (&[], &is_rename),
         workload,
         Mode::Finishing,
         &mut |failed| {
@@ -189,16 +199,25 @@ pub fn each_fatal_failure<T>(
     workload: &dyn Fn(&SimRuntime) -> T,
     check: &mut dyn FnMut(Failed<Option<T>>),
 ) {
-    failure_runs(files, seed, most, also, workload, Mode::Fatal, check);
+    failure_runs(
+        files,
+        seed,
+        most,
+        (also, &is_rename),
+        workload,
+        Mode::Fatal,
+        check,
+    );
 }
 
-/// Search failures as [`each_fatal_failure`] does, failing in every profile each op that makes,
-/// removes, renames or forces a name and each op from the first rename on.
+/// Search failures as [`each_fatal_failure`] does, with the ops `also` names, failing in every
+/// profile each op that makes, removes, renames or forces a name and each op from the first one
+/// `tail` accepts on.
 pub fn each_fatal_failure_at_every_name<T>(
     files: &Files,
     seed: u64,
     most: u64,
-    also: &[u64],
+    (also, tail): (&[u64], Tail<'_>),
     workload: &dyn Fn(&SimRuntime) -> T,
     check: &mut dyn FnMut(Failed<Option<T>>),
 ) {
@@ -206,7 +225,7 @@ pub fn each_fatal_failure_at_every_name<T>(
         files,
         seed,
         most,
-        also,
+        (also, tail),
         workload,
         Mode::FatalAtEveryName,
         check,
@@ -218,16 +237,18 @@ fn failure_runs<T>(
     files: &Files,
     seed: u64,
     most: u64,
-    also: &[u64],
+    (also, tail): (&[u64], Tail<'_>),
     workload: &dyn Fn(&SimRuntime) -> T,
     mode: Mode,
     check: &mut dyn FnMut(Failed<Option<T>>),
 ) {
     let fatal = mode != Mode::Finishing;
-    let kinds = eligible_ops(files, seed, workload);
+    let ops = eligible_ops(files, seed, workload);
+    let kinds = ops.kinds();
     assert!(!kinds.is_empty(), "the workload arms the search");
     let total = kinds.len();
-    let mut positions: BTreeSet<_> = chosen_ops(&kinds, most, mode).into_iter().collect();
+    let tail = tail_start(&ops, tail);
+    let mut positions: BTreeSet<_> = chosen_ops(kinds, most, mode, tail).into_iter().collect();
     if fatal {
         positions.extend([0, (total - 1) as u64]);
         positions.extend(also);
@@ -273,15 +294,15 @@ fn failure_runs<T>(
     if !mode.at_every_name() {
         return;
     }
-    for at in every_named(&kinds) {
+    for at in every_named(kinds, tail) {
         assert_eq!(
             Some(&kinds[at as usize]),
             struck_at.get(&at),
             "op {at} of {total}, which a search at every name fails, failed as numbered"
         );
     }
-    for kind in distinct(&kinds) {
-        let present = numbered(&kinds, |k| k == kind);
+    for kind in distinct(kinds) {
+        let present = numbered(kinds, |k| k == kind);
         let reached = present
             .iter()
             .filter(|at| struck_at.get(at) == Some(&kind))
@@ -296,7 +317,8 @@ fn failure_runs<T>(
 
 /// Run `workload` once and give `check` each image a crash at each chosen device event after it arms
 /// the search can leave, up to `images` for each event, with the event's number. Fail unless the
-/// images include one `published` accepts and one it does not.
+/// images include one `published` accepts and one it does not. Returns the old and new name of
+/// each rename a crash just after which was checked.
 #[expect(clippy::too_many_arguments, reason = "group its arguments")]
 pub fn each_crash<T>(
     files: &Files,
@@ -306,13 +328,13 @@ pub fn each_crash<T>(
     workload: Box<dyn FnOnce(&SimRuntime) -> T + '_>,
     published: &dyn Fn(&Files) -> bool,
     check: &mut dyn FnMut(usize, Files),
-) {
+) -> Vec<(String, String)> {
     let (mut before, mut after) = (0, 0);
     let run = |rt: &SimRuntime| {
         workload(rt);
         Vec::new()
     };
-    each_crash_image(
+    let renamed = each_crash_image(
         files,
         seed,
         most,
@@ -329,6 +351,7 @@ pub fn each_crash<T>(
     );
     assert_reached("an image before the result is published", before, 1);
     assert_reached("an image with the result published", after, 1);
+    renamed
 }
 
 /// A workload that returns the armed device events a crash search must include.
@@ -336,7 +359,8 @@ pub type ArmedEvents<'a> = Box<dyn FnOnce(&SimRuntime) -> Vec<usize> + 'a>;
 
 /// Run `workload` once and give `check` each image a crash at each chosen device event after it arms
 /// the search can leave, up to `images` for each event, with the event's number. The chosen events
-/// include each armed one `workload` returns.
+/// include each armed one `workload` returns. Returns the old and new name of each rename a crash
+/// just after which was checked.
 pub fn each_crash_image(
     files: &Files,
     seed: u64,
@@ -344,7 +368,7 @@ pub fn each_crash_image(
     images: usize,
     workload: ArmedEvents<'_>,
     check: &mut dyn FnMut(usize, Files),
-) {
+) -> Vec<(String, String)> {
     each_crash_image_under(
         Config::default(),
         files,
@@ -353,7 +377,7 @@ pub fn each_crash_image(
         images,
         workload,
         check,
-    );
+    )
 }
 
 /// Search as [`each_crash_image`] does, running `workload` under `config`.
@@ -366,16 +390,17 @@ pub fn each_crash_image_under(
     images: usize,
     workload: ArmedEvents<'_>,
     check: &mut dyn FnMut(usize, Files),
-) {
+) -> Vec<(String, String)> {
     let mut sim = Sim::with_files(seed, config, files.clone());
     sim.record();
     let also = process::run(&mut sim, |rt| workload(&rt));
     let first = sim.numbered().armed_at();
     let recording = sim.recording();
     let every: Vec<u64> = (first as u64..=recording.len() as u64).collect();
-    let renames = recording.renames().into_iter().map(|at| at as u64);
+    let renames = recording.renames();
     let around: BTreeSet<u64> = renames
-        .flat_map(|at| [at - 1, at, at + 1])
+        .iter()
+        .flat_map(|&(at, _, _)| [at as u64 - 1, at as u64, at as u64 + 1])
         .filter(|at| every.contains(at))
         .collect();
     let points: BTreeSet<u64> = if every_case() {
@@ -391,7 +416,7 @@ pub fn each_crash_image_under(
     for at in &also {
         assert!(every.contains(&(*at as u64)), "event {at} is armed");
     }
-    for at in points {
+    for &at in &points {
         let drawn = if around.contains(&at) {
             images * RENAME_IMAGES
         } else {
@@ -402,6 +427,11 @@ pub fn each_crash_image_under(
             check(at, image);
         }
     }
+    renames
+        .into_iter()
+        .filter(|(at, _, _)| points.contains(&(*at as u64)))
+        .map(|(_, from, to)| (from.to_owned(), to.to_owned()))
+        .collect()
 }
 
 /// Run `workload` once with no op to act at, to count, then once per chosen op with its number. The
@@ -413,10 +443,11 @@ pub fn each_start(
     workload: &dyn Fn(&SimRuntime, Option<u64>),
     after: &mut dyn FnMut(u64, Files),
 ) {
-    let kinds = eligible_ops(files, seed, &|rt: &SimRuntime| workload(rt, None));
+    let ops = eligible_ops(files, seed, &|rt: &SimRuntime| workload(rt, None));
+    let kinds = ops.kinds();
     assert!(!kinds.is_empty(), "the workload arms the search");
     let total = kinds.len();
-    for at in chosen_starts(&kinds, most) {
+    for at in chosen_starts(kinds, most) {
         let mut sim = Sim::with_files(seed, Config::default(), files.clone());
         process::run(&mut sim, |rt| workload(&rt, Some(at)));
         assert!(

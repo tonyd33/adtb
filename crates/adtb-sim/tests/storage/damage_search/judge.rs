@@ -296,7 +296,8 @@ fn judged(
 /// holds no id in progress below the first id not reserved and from the truncation bound the
 /// plan's run had then, or the retained log holds a change or image of the page continuing from
 /// the copy up to `w`. Returns `false` for a page that is no status page that lost a write, and
-/// `None` when the search cannot judge that open: past a recycle of the log, beside a second
+/// `None` when the search cannot judge that open: for a copy holding an id in progress whose log a
+/// recycle passed only after that open read it, beside a second
 /// fault, a lost write to the log or a crash the fault caused, for a write-out during an open, or
 /// when the log the file retains begins past the copy and holds no such record.
 fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
@@ -304,11 +305,7 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     if !is_lost(fault) || !plan.ids.status.contains(&w.pid) {
         return Some(false);
     }
-    if fault == Fault::Recycled
-        || case.hits.len() > 1
-        || case.lost_log.is_some()
-        || case.ran.cut.is_some()
-    {
+    if case.hits.len() > 1 || case.lost_log.is_some() || case.ran.cut.is_some() {
         return None;
     }
     let last = plan.clog.len().checked_sub(1)?;
@@ -316,11 +313,14 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     if before.is_some_and(|open| During::Op(open.2) == w.during) {
         return None;
     }
-    let (outs, op) = plan
-        .opens
-        .iter()
-        .find(|open| open.0 > w.op)
-        .map_or((u64::MAX, last), |open| (open.0, open.1));
+    let after = plan.opens.iter().find(|open| open.0 > w.op);
+    let (outs, op) = after.map_or((u64::MAX, last), |open| (open.0, open.1));
+    let recycle = plan.ops.iter().position(|o| *o == Op::Recycle);
+    let read_recycled = match (fault, after) {
+        (Fault::Recycled, Some(open)) => recycle.is_some_and(|r| r < open.2),
+        (Fault::Recycled, None) => true,
+        _ => false,
+    };
     let writes = &plan.writes;
     if writes
         .iter()
@@ -336,6 +336,9 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     let (reserved, bound) = *plan.clog.get(op)?;
     if !ledger::in_progress(image, reserved, bound) {
         return Some(true);
+    }
+    if fault == Fault::Recycled && !read_recycled {
+        return None;
     }
     ledger::continues(&case.ran.files, w.pid, copy, w.lsn)
 }

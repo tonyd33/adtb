@@ -397,6 +397,23 @@ impl<'g> HeapPageMut<'g> {
     }
 }
 
+/// Returns each slot of `page` in order, `None` for a page of no heap kind or whose slot table does
+/// not fit it.
+#[cfg(any(test, feature = "testing"))]
+pub fn slots_of(page: &[u8]) -> Option<Vec<Slot>> {
+    if !has_heap_kind(page) || !framed(page) {
+        return None;
+    }
+    Some(match arrangement(page) {
+        Arrangement::Fixed { .. } => (0..fixed::count(page))
+            .map(|s| fixed::get(page, s))
+            .collect(),
+        Arrangement::Slotted => (0..slotted::count(page))
+            .map(|s| slotted::get(page, s))
+            .collect(),
+    })
+}
+
 fn has_heap_kind(page: &[u8]) -> bool {
     matches!(
         PageKind::from_u16(storage::kind(page)),

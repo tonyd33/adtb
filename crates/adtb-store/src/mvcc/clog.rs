@@ -122,6 +122,17 @@ pub(crate) fn status_at(page: &[u8], index: usize) -> Result<Status, Shape> {
     Status::from_bits(byte >> (index % 4 * 2) & 0b11).ok_or(Shape::Frame)
 }
 
+/// Returns the status the bits of each id of `page` record, `None` for a page that is no status
+/// page of the commit log.
+#[cfg(any(test, feature = "testing"))]
+pub fn statuses_of(page: &[u8]) -> Option<Vec<Option<Status>>> {
+    if kind(page) != PageKind::CommitLog as u16 || flags(page) != 0 {
+        return None;
+    }
+    let ids = (page.len() - STATUSES) * 4;
+    Some((0..ids).map(|i| status_at(page, i).ok()).collect())
+}
+
 /// Record `status` for the id at `index`.
 ///
 /// Preconditions: the id's bits read in progress.

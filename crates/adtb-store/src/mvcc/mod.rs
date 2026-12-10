@@ -22,6 +22,8 @@ mod tests;
 
 pub use clog::CommitLog;
 pub(crate) use clog::Settling;
+#[cfg(any(test, feature = "testing"))]
+pub use clog::statuses_of;
 pub use conflict::{Probe, Write};
 pub use fate::{Fate, Horizon, Rule};
 pub use past::{Marker, Past};

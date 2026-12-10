@@ -46,7 +46,7 @@ pub use large::LargeStore;
 pub use named::before_next_refusal;
 pub use named::{OrphanEntry, refuse_named, vacant};
 #[cfg(any(test, feature = "testing"))]
-pub use page::Slot;
+pub use page::{Slot, slots_of};
 #[cfg(any(test, feature = "testing"))]
 pub use row::Layout;
 #[cfg(any(test, feature = "testing"))]

@@ -1149,13 +1149,23 @@ fn is_aside(path: &str) -> bool {
     path.contains(".partial-")
 }
 
-/// Accept every op but a close, a timer and a rename out of a `.creating/` directory. A failure
-/// of such a rename, in the restored database's create or in the restore's publish, is not
-/// searched.
+/// Accept every op but a close and a timer.
 fn searched() -> Match {
-    Match::any()
-        .except(Match::kinds([OpKind::Close, OpKind::Timer]))
-        .except(Match::kind(OpKind::Rename).from_containing(".creating/"))
+    Match::any().except(Match::kinds([OpKind::Close, OpKind::Timer]))
+}
+
+/// Returns whether an op is a rename to a name of the restore's own, past the renames of the
+/// create of the file it restores into.
+fn publishes(kind: OpKind, path: Option<&str>) -> bool {
+    kind == OpKind::Rename && path.is_some_and(|p| !is_aside(p))
+}
+
+/// Returns whether a rename moves a name of the restored file's create out of its reserved
+/// directory: the log's when `log`, else the file's.
+fn leaves_creating(from: &str, log: bool) -> bool {
+    from.starts_with(&format!("{COPY}.partial-"))
+        && from.contains(".creating/")
+        && from.ends_with("-log") == log
 }
 
 /// Assert `files` holds no part of a restore at `COPY`, or a whole one answering as its source.
@@ -1198,7 +1208,7 @@ type Strikes = fn(&Struck) -> bool;
 const PINNED: [(u64, Strikes); 3] = [
     (63, reads_the_created_file),
     (74, reads_the_created_file),
-    (866, lists_the_restored_log),
+    (868, lists_the_restored_log),
 ];
 
 #[test]
@@ -1216,7 +1226,7 @@ fn a_restore_with_any_op_failed_publishes_all_or_nothing() {
         &base,
         11,
         FAILURES,
-        &pinned,
+        (&pinned, &publishes),
         &workload,
         &mut |failed| {
             let label = format!("op {} {}", failed.at, failed.struck);
@@ -1255,6 +1265,16 @@ fn a_restore_with_any_op_failed_publishes_all_or_nothing() {
         },
     );
     assert_publish_failed(&struck);
+    let failed_out = |log: bool| {
+        let out = |p: &String| is_aside(p) && p.ends_with("-log") == log;
+        struck.iter().any(|(k, p)| *k == OpKind::Rename && out(p))
+    };
+    assert_eq!(
+        (true, true),
+        (failed_out(true), failed_out(false)),
+        "failed renames of the log and the file out of the create's reserved directory: \
+         {struck:#?}"
+    );
 }
 
 /// Assert `struck`, the kind and path of each failed op of a restore in order, holds each step of
@@ -1286,6 +1306,9 @@ fn assert_publish_failed(struck: &[(OpKind, String)]) {
     at(OpKind::Rename, &|p| p == COPY);
 }
 
+/// Space: a crash at each event of a restore around every rename, the renames out of the
+/// restored file's reserved directory among them, and of a restore whose file's rename out of it
+/// fails, around the rename of the log back into it.
 #[test]
 fn a_restore_crashed_anywhere_leaves_nothing_or_the_whole_file() {
     let (base, _) = dumped();
@@ -1294,7 +1317,7 @@ fn a_restore_crashed_anywhere_leaves_nothing_or_the_whole_file() {
         restore_dump(rt).unwrap();
         rt.disarm();
     };
-    search::each_crash(
+    let renamed = search::each_crash(
         &base,
         12,
         CRASH_POINTS,
@@ -1302,6 +1325,54 @@ fn a_restore_crashed_anywhere_leaves_nothing_or_the_whole_file() {
         Box::new(workload),
         &|image| image.contains_key(COPY),
         &mut |at, image| assert_restored_or_absent(&image, at as u64, &format!("event {at}")),
+    );
+    let out = |log: bool| renamed.iter().any(|(from, _)| leaves_creating(from, log));
+    assert_eq!(
+        (true, true),
+        (out(true), out(false)),
+        "crashes at the renames of the log and the file out of the reserved directory: \
+         {renamed:#?}"
+    );
+    let undone = |rt: &SimRuntime| {
+        let file_out = Match::kind(OpKind::Rename)
+            .from_containing(".creating/")
+            .except(Match::any().suffixed("-log"));
+        let failed = rt.logged(file_out.clone());
+        rt.plan(Plan::new().rule(file_out, Action::Fail(IoError::Failed)));
+        rt.arm(searched());
+        let got = restore_dump(rt);
+        rt.disarm();
+        let renamed: Vec<String> = failed
+            .entries()
+            .iter()
+            .filter_map(|op| op.path().map(str::to_owned))
+            .collect();
+        let [aside] = &renamed[..] else {
+            panic!("one failed rename of the file: {renamed:?}");
+        };
+        let detail = format!("`{aside}`: other error");
+        let storage = Error::Fatal {
+            reason: FatalReason::Storage { detail },
+        };
+        assert_eq!(Err(storage), got);
+        Vec::new()
+    };
+    let renamed = search::each_crash_image(
+        &base,
+        12,
+        CRASH_POINTS,
+        CRASH_IMAGES,
+        Box::new(undone),
+        &mut |at, image| {
+            assert_restored_or_absent(&image, at as u64, &format!("undone, event {at}"));
+        },
+    );
+    let back = |(from, to): &(String, String)| {
+        is_aside(from) && from.ends_with("-log") && to.contains(".creating/")
+    };
+    assert!(
+        renamed.iter().any(back),
+        "a crash at the rename of the log back into the reserved directory: {renamed:#?}"
     );
 }
 
