@@ -35,24 +35,24 @@
 "xtask" = 29273
 
 [test]
-"crates/adtb" = 212572
+"crates/adtb" = 213478
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 48473
 "crates/adtb-exec" = 14741
 "crates/adtb-file" = 612
-"crates/adtb-heap" = 57984
+"crates/adtb-heap" = 58078
 "crates/adtb-heap-cap" = 4988
 "crates/adtb-lang" = 93672
 "crates/adtb-reference" = 29660
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 7715
-"crates/adtb-sim" = 306114
+"crates/adtb-sim" = 306222
 "crates/adtb-simkit" = 5378
-"crates/adtb-store" = 77621
+"crates/adtb-store" = 77705
 "crates/adtb-sys" = 8832
-"crates/adtb-testkit" = 152723
+"crates/adtb-testkit" = 152899
 "crates/adtb-tree-sitter" = 1237
 "xtask" = 7683
 
