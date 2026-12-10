@@ -814,7 +814,7 @@ fn reregistered<R: Runtime>(e: &Engine<R>) -> Result<(), OpenError> {
     let (stored, s) = super::settings::deployed_state(&e.catalog, &e.pager, e.db.txns())?;
     let now = e.clock();
     let regs = super::commanded(&[], &stored, now, &s)?;
-    let over = registered::Over::new(&e.source, &e.compiled, &e.hash);
+    let over = registered::Over::new((&e.source, &e.compiled), &e.hash, &e.held_keys);
     registered::register(&over, &regs, &stored, now, &s).map(drop)
 }
 

@@ -34,7 +34,7 @@ use super::arrow::{self, ArrowStream};
 use super::bundle::{self, CallRow, Callable, EDITION, Header, Passed, Stored};
 use super::cause::{Broken, internal};
 use super::entered::{Enters, Handle, WeakHandle};
-use super::error::{Error, FatalReason, RejectReason};
+use super::error::{Error, RejectReason};
 use super::pinned;
 use super::reads::Reads;
 use super::server::{holds_monitor, monitored};
@@ -47,9 +47,10 @@ use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
 mod plans;
+pub(super) use check::catalog_error;
 pub(super) use plans::Owed;
 
-use check::checked;
+use check::{checked, stale};
 
 /// The queries, transactions and imported schema functions one unit registers: a bundle file
 /// with its header, or the imports and items of one without.
@@ -515,14 +516,25 @@ pub(super) struct Over<'a> {
     pub(super) compiled: &'a Compiled,
     /// The hash of each version up to the one `source` is at.
     hash: &'a Hashes,
+    held: &'a catalog::HeldKeys,
 }
 
+/// The old keys a pin's own version holds pending: none.
+static NONE_HELD: catalog::HeldKeys = catalog::HeldKeys::new();
+
 impl<'a> Over<'a> {
-    pub(super) fn new(source: &'a Source, compiled: &'a Compiled, hash: &'a Hashes) -> Over<'a> {
+    /// Returns the schema `source` builds, checked as `compiled`, with the hash of each version
+    /// and the old keys `held` pending.
+    pub(super) fn new(
+        (source, compiled): (&'a Source, &'a Compiled),
+        hash: &'a Hashes,
+        held: &'a catalog::HeldKeys,
+    ) -> Over<'a> {
         Over {
             source,
             compiled,
             hash,
+            held,
         }
     }
 }
@@ -543,11 +555,7 @@ struct Pin {
 
 impl Pin {
     fn over(&self) -> Over<'_> {
-        Over {
-            source: &self.source,
-            compiled: &self.compiled,
-            hash: &self.hash,
-        }
+        Over::new((&self.source, &self.compiled), &self.hash, &NONE_HELD)
     }
 }
 
@@ -693,11 +701,8 @@ pub(super) fn downgrade(
     hash: &Hashes,
     regs: &[Registration],
 ) -> Result<(), OpenError> {
-    let now = Over {
-        source: catalog.source(),
-        compiled: catalog.compiled(),
-        hash,
-    };
+    let held = catalog.held_keys();
+    let now = Over::new((catalog.source(), catalog.compiled()), hash, &held);
     let version = catalog.source().version();
     for r in regs {
         let Some((h, at)) = r.header.as_ref().filter(|(h, _)| h.pins < version) else {
@@ -785,48 +790,6 @@ fn pinned(
     Ok(Some(pin))
 }
 
-/// Returns why the pin of bundle `c` is too old to register now, as [`catalog::stale`] does.
-fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<catalog::Stale>, Error> {
-    let Some(reader) = c.reader() else {
-        return Ok(None);
-    };
-    let schema = now.compiled.committed();
-    catalog::stale(now.source, schema, &reader).map_err(|e| catalog_error(schema, e))
-}
-
-/// Returns the failure of a registration over a database of `schema` whose catalog read or
-/// change fails with `e`: a refusal of the catalog as `Invalid`, a conflict as internal, and any
-/// other as a call meeting it would fail.
-pub(super) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error {
-    use catalog::Error as C;
-    match e {
-        C::Refused(why) | C::Unaccepted(_, why) => Error::invalid(why.join("\n")),
-        C::Quarantined(_, what) => Error::Fatal {
-            reason: FatalReason::Quarantined { what },
-        },
-        C::Conflict(c) => Error::internal(Broken::RegistrationConflict(c)),
-        e @ (C::Page(_)
-        | C::Heap(_)
-        | C::Index(_)
-        | C::Txn(_)
-        | C::Missing(_)
-        | C::PastLimits(_)
-        | C::RefusedBy { .. }
-        | C::Corrupt(_)
-        | C::Internal(_)
-        | C::MissingFunction(_)
-        | C::OtherVersion(_)
-        | C::FormatTooOld(_)
-        | C::Spill(_)
-        | C::Exec(_)) => Error::of_unmapped(
-            schema,
-            TxnId(0),
-            e.into(),
-            (|_: &BTreeMap<_, _>| String::new(), |_| None),
-        ),
-    }
-}
-
 /// A live bundle, checked at the version it pins, with the source of that version and its
 /// owner when that is not the schema owner.
 pub(super) struct Live {
@@ -856,11 +819,8 @@ pub(super) fn readers(
             bundle: r.name.clone(),
             reason,
         };
-        let now = Over {
-            source: catalog.source(),
-            compiled: &compiled,
-            hash,
-        };
+        let held = catalog.held_keys();
+        let now = Over::new((catalog.source(), &compiled), hash, &held);
         let (c, source) = match pinned(&now, (h, *at), &r.text, &mut pins).map_err(refused)? {
             Some(pin) => (checked(&pin.over(), r), pin.source.clone()),
             None => (checked(&now, r), catalog.source().clone()),

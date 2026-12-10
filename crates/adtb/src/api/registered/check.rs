@@ -14,9 +14,10 @@ use adtb_lang::types::{FnId, Ty};
 
 use crate::catalog;
 
+use super::super::TxnId;
 use super::super::bundle::CallRow;
 use super::super::cause::Broken;
-use super::super::error::Error;
+use super::super::error::{Error, FatalReason};
 use super::super::reads::Reads;
 use super::super::text::messages;
 use super::{Callable, Checked, Entry, EntryText, Over, Registration};
@@ -290,4 +291,46 @@ pub(super) fn pasts(
     let normal =
         norm::program(&c.compiled).map_err(|e| Err(Box::new(Broken::TranslationNotNormal(e))))?;
     Ok(vec![(version, Arc::new(normal))])
+}
+
+/// Returns why the pin of bundle `c` is too old to register now, as [`catalog::stale`] does.
+pub(super) fn stale(now: &Over<'_>, c: &Checked) -> Result<Option<catalog::Stale>, Error> {
+    let Some(reader) = c.reader() else {
+        return Ok(None);
+    };
+    let schema = now.compiled.committed();
+    catalog::stale(now.source, schema, &reader, now.held).map_err(|e| catalog_error(schema, e))
+}
+
+/// Returns the failure of a registration over a database of `schema` whose catalog read or
+/// change fails with `e`: a refusal of the catalog as `Invalid`, a conflict as internal, and any
+/// other as a call meeting it would fail.
+pub(in crate::api) fn catalog_error(schema: &Schema, e: catalog::Error) -> Error {
+    use catalog::Error as C;
+    match e {
+        C::Refused(why) | C::Unaccepted(_, why) => Error::invalid(why.join("\n")),
+        C::Quarantined(_, what) => Error::Fatal {
+            reason: FatalReason::Quarantined { what },
+        },
+        C::Conflict(c) => Error::internal(Broken::RegistrationConflict(c)),
+        e @ (C::Page(_)
+        | C::Heap(_)
+        | C::Index(_)
+        | C::Txn(_)
+        | C::Missing(_)
+        | C::PastLimits(_)
+        | C::RefusedBy { .. }
+        | C::Corrupt(_)
+        | C::Internal(_)
+        | C::MissingFunction(_)
+        | C::OtherVersion(_)
+        | C::FormatTooOld(_)
+        | C::Spill(_)
+        | C::Exec(_)) => Error::of_unmapped(
+            schema,
+            TxnId(0),
+            e.into(),
+            (|_: &BTreeMap<_, _>| String::new(), |_| None),
+        ),
+    }
 }

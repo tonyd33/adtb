@@ -990,7 +990,7 @@ wire's 32-bit epoch and 64-bit log position.
 | `CatalogMismatch` | a Hello binding names a catalog version other than the one the bundle pins; `catalog` is the pinned one | [wire.md](wire.md#32-hello) |
 | `Retired` | the bundle is retired; bound connections are refused too | [applications.md](applications.md#43-retirement) |
 | `BundleExpired` | a bind, call or lease renewal of an expired bundle, on the primary or a replica; or a registration of an expired or superseded bundle one of whose queries or transactions has no translation to the current version; evolution.md §7.3 lists the other refusals of an expired one | [evolution.md](evolution.md#73-expired-bundles), [applications.md](applications.md#42-leases) |
-| `BundleStale` | a bundle registering at a version before an enabled constructor it would read, or holding a constraint, check or unique whose drop has taken effect | [applications.md](applications.md#41-registration) |
+| `BundleStale` | a bundle registering at a version before an enabled constructor it would read, or holding a constraint, check, unique or old key whose drop has taken effect | [applications.md](applications.md#41-registration) |
 | `DowngradeRefused` | an embedded open with an older bundle whose reads include a constructor enabled since, or whose host function was redefined since; `cause` names it, and nothing is changed | [embedding.md](embedding.md) |
 | `BundleSuperseded` | a binding names a bundle an embedded open or `supersede bundle` superseded and that has not been registered again | [applications.md](applications.md#8-embedded-databases) |
 | `TooOld` | a feed position is older than retention; `oldest` is the oldest position kept | [wire.md](wire.md#9-feeds) |

@@ -650,7 +650,7 @@ impl fmt::Display for RejectReason {
                 write!(f, "the lease of bundle `{bundle}` expired before `{query}`")
             }
             R::BundleStale { bundle, ctor } => {
-                write!(f, "bundle `{bundle}` cannot read constructor `{ctor}`")
+                write!(f, "bundle `{bundle}` is pinned before a change to `{ctor}`")
             }
             R::BundleSuperseded { bundle } => write!(f, "bundle `{bundle}` is superseded"),
             R::DowngradeRefused { cause } => write!(f, "downgrade refused: {cause}"),

@@ -1,0 +1,25 @@
+# A bundle pinned at a version holding a check, or a unique, whose drop has taken effect is
+# refused at registration naming the dropped object after its kind.
+seed 54
+use auth
+log
+  module auth
+  add check ok on users (name != "")
+  add unique (name) in users
+bundle web-1.0 pins 2 edition "2026-10" use names
+reopen
+
+bundle web-1.0 pins 2 edition "2026-10" use names
+migrate
+  module auth
+  drop unique (name) in users
+
+reopen
+
+register api-1.0 pins 2 edition "2026-10" use names error BundleStale { bundle: "api-1.0", ctor: "auth::users unique (name)" }
+
+migrate
+  module auth
+  drop check ok
+
+register ops-1.0 pins 3 edition "2026-10" use names error BundleStale { bundle: "ops-1.0", ctor: "check auth::ok" }

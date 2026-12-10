@@ -15,6 +15,7 @@ use super::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatIndexId, CatRelId, CatSetId, ctor_id, ctor_index,
     rel_id, relation, type_ctor_id,
 };
+use super::pending::{held_key_index, key_fields};
 use super::steps::Stepped;
 use super::{Broken, Catalog, Checked, ElementTexts, Error, ctor_count};
 
@@ -864,10 +865,10 @@ impl Catalog {
                 continue;
             };
             let rel = self.schema().relation(r);
-            let Some(old) = super::pending::key_fields(self.schema(), r, &rel.key) else {
+            let Some(old) = key_fields(self.schema(), r, &rel.key) else {
                 continue;
             };
-            let new = super::pending::key_fields(next, after, &next.relation(after).key);
+            let new = key_fields(next, after, &next.relation(after).key);
             if new.is_some_and(|new| new.iter().all(|f| old.contains(f))) {
                 continue;
             }
@@ -881,7 +882,7 @@ impl Catalog {
             if blocking.is_empty() {
                 continue;
             }
-            let index = super::pending::held_key_index(&[pending, &out].concat());
+            let index = held_key_index(&[pending, &out].concat());
             let spec = super::IndexSpec::key(self.schema(), r, index, rel.key.clone());
             let named = (
                 self.schema().module(rel.module).name.clone(),
@@ -912,15 +913,32 @@ fn blocked(op: &str, bundle: &str, p: &Pinned, reads: &str) -> String {
 pub(crate) enum Stale {
     /// A constructor it would read, enabled since its version, as `relation.Ctor` or `Type.Ctor`.
     Enabled(String),
-    /// A constraint, check or unique of its version whose drop has taken effect since, as
+    /// A constraint, check, unique or key of its version whose drop has taken effect since, as
     /// [`dropped_since`] names it.
     Dropped(String),
 }
 
+/// The old keys of relaxing rekeys held pending, each by its relation and its fields.
+pub(crate) type HeldKeys = BTreeSet<(CatRelId, Vec<CatFieldId>)>;
+
+impl Catalog {
+    /// Returns the old keys of relaxing rekeys held pending.
+    pub(crate) fn held_keys(&self) -> HeldKeys {
+        (self.readers.pending.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Key {
+                    relation, fields, ..
+                } => Some((*relation, fields.clone())),
+                Kind::Constraint(_) | Kind::Check(_) | Kind::Unique(_) => None,
+            })
+            .collect()
+    }
+}
+
 /// Returns the constructor `reader` would read that is enabled now and absent at its
 /// version, under the rules by which a live reader blocks its enable, else the object of its
-/// version [`dropped_since`] returns, `source` holding the log and `now` its current schema
-/// keeping every pending drop.
+/// version [`dropped_since`] returns, `source` holding the log, `now` its current schema
+/// keeping every pending drop and `held` the old keys held pending.
 ///
 /// Fail with [`Error::Refused`] when the reader's version is not one of the log's or an id it
 /// reads or writes names nothing at its version.
@@ -928,6 +946,7 @@ pub(crate) fn stale(
     source: &Source,
     now: &Schema,
     reader: &Reader,
+    held: &HeldKeys,
 ) -> Result<Option<Stale>, Error> {
     let refused = |why: String| Error::Refused(vec![why]);
     let schema = schema_at(source, reader.version).ok_or_else(|| {
@@ -954,13 +973,20 @@ pub(crate) fn stale(
             return Ok(Some(Stale::Enabled(ctor)));
         }
     }
-    Ok(dropped_since(source, now, reader)?.map(Stale::Dropped))
+    Ok(dropped_since(source, now, reader, held)?.map(Stale::Dropped))
 }
 
-/// Returns the qualified name of a constraint or check of the version `reader` pins that `now`,
-/// the schema keeping every pending drop, lacks, or else the relation and clause of such a unique
-/// of a relation `now` holds: an object whose drop has taken effect since that version.
-fn dropped_since(source: &Source, now: &Schema, reader: &Reader) -> Result<Option<String>, Error> {
+/// Returns the name, after its kind, of a constraint or check of the version `reader` pins that
+/// `now`, the schema keeping every pending drop, lacks, else the relation and clause of such a
+/// unique of a relation `now` holds, else the relation and clause of the key it gives a relation
+/// whose key `now` relaxes and that `held` lacks: an object whose drop has taken effect since
+/// that version.
+fn dropped_since(
+    source: &Source,
+    now: &Schema,
+    reader: &Reader,
+    held: &HeldKeys,
+) -> Result<Option<String>, Error> {
     let pinned = source_at(source, reader.version).ok_or_else(|| {
         Error::Refused(vec![format!(
             "bundle {} is pinned at version {}, which the log does not hold",
@@ -974,21 +1000,21 @@ fn dropped_since(source: &Source, now: &Schema, reader: &Reader) -> Result<Optio
         ))
     })?;
     let ids = now.ids();
-    let held: BTreeSet<CatConstraintId> = (ids.constraint_ids().map(|(_, id)| id))
+    let kept_checks: BTreeSet<CatConstraintId> = (ids.constraint_ids().map(|(_, id)| id))
         .chain(ids.check_ids().map(|(_, id)| id))
         .collect();
     let named = |m, name: &str| format!("{}::{name}", schema.module(m).name);
     let pinned_ids = schema.ids();
     for (i, id) in pinned_ids.constraint_ids() {
-        if !held.contains(&id) {
+        if !kept_checks.contains(&id) {
             let c = schema.constraint(i);
-            return Ok(Some(named(c.module, &c.name)));
+            return Ok(Some(format!("constraint {}", named(c.module, &c.name))));
         }
     }
     for (i, id) in pinned_ids.check_ids() {
-        if !held.contains(&id) {
+        if !kept_checks.contains(&id) {
             let c = schema.check(i);
-            return Ok(Some(named(c.module, &c.name)));
+            return Ok(Some(format!("check {}", named(c.module, &c.name))));
         }
     }
     let kept = unique_ids(now);
@@ -997,10 +1023,27 @@ fn dropped_since(source: &Source, now: &Schema, reader: &Reader) -> Result<Optio
     let lost = uniques(&schema, &texts)
         .into_iter()
         .find(|(id, (r, _))| !kept.contains(id) && relations.contains(&rel_id(&schema, *r)));
-    Ok(lost.map(|(_, (r, clause))| {
+    if let Some((_, (r, clause))) = lost {
         let rel = schema.relation(r);
-        format!("{} {clause}", named(rel.module, &rel.name))
-    }))
+        return Ok(Some(format!("{} {clause}", named(rel.module, &rel.name))));
+    }
+    for (r, id) in pinned_ids.relation_ids() {
+        let rel = schema.relation(r);
+        let (Some(at), Some(old)) = (relation(now, id), key_fields(&schema, r, &rel.key)) else {
+            continue;
+        };
+        let new = key_fields(now, at, &now.relation(at).key);
+        if new.is_none_or(|new| !new.iter().all(|f| old.contains(f))) && !held.contains(&(id, old))
+        {
+            let spec = super::IndexSpec::key(&schema, r, held_key_index(&[]), rel.key.clone());
+            return Ok(Some(format!(
+                "{} {}",
+                named(rel.module, &rel.name),
+                spec.clause
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// Returns the schema of the version `v` of `source`'s log.

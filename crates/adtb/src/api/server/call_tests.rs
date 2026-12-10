@@ -196,3 +196,72 @@ fn admitted<R: crate::runtime::Runtime>(e: &super::super::Engine<R>, p: Prepared
         .admit_program(p, &queued, Authority::Owner)
         .expect("it is admitted")
 }
+
+/// Run a write call of `RENAME` whose commit fails on its unreadable status page, its owner
+/// asking it to stop as the commit records its end. Returns what the call left and how its abort
+/// record fails.
+fn stopped_while_committing() -> (Left, Error) {
+    let mut sim = adtb_sim::Sim::new(6, adtb_sim::Config::default());
+    adtb_testkit::process::run(&mut sim, |rt| {
+        let db = open::opened(
+            &rt,
+            crate::test_world::NAME,
+            &Log::new([APP]),
+            &open::options(2),
+        );
+        db.query_text(
+            r#"insert users { name: "a" }"#,
+            &[],
+            &CallOptions::default(),
+        )
+        .expect("the insert");
+        let e = db.tested();
+        let caller = e.principal(None).expect("principal");
+        let items = Prepared::parsed(RENAME).expect("parses");
+        let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)
+            .expect("checks");
+        let shared = Arc::new(Shared {
+            rt: e.rt.clone(),
+            state: Lock::new(State::default()),
+        });
+        let work = (admitted(e, p), Work::Text);
+        let mut call = Call::new(
+            &db.engine,
+            shared.clone(),
+            work,
+            (None, None),
+            TaskOptions::default(),
+        );
+        let pages = db.testing().commit_log().status().clone();
+        let page = *pages.values().next_back().expect("a status page");
+        let (requested, pager) = (shared.clone(), db.tested_pager().clone());
+        db.testing().on_step(move |step| {
+            if step == crate::testing::Step::Recording {
+                requested.state.lock(&requested.rt).request = Some(Request::Cancel);
+                pager.plant_damage(page, Damage::Unreadable);
+            }
+        });
+        let failed = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: format!(
+                    "a commit log page is damaged: page {} is unreadable",
+                    page.0
+                ),
+            },
+        };
+        let unrecorded = e.db.txns().unrecorded_aborts();
+        assert_eq!(Step::Done, call.run(Waker::noop()), "the call fails");
+        let settled = shared.state.lock(&e.rt).settled.clone();
+        let counted = e.db.txns().unrecorded_aborts() - unrecorded;
+        drop(call);
+        db.testing().on_step(|_| {});
+        db.close().expect("the database closes");
+        ((settled, counted), failed)
+    })
+}
+
+#[test]
+fn a_write_call_stopped_while_its_commit_and_abort_record_fail_settles_the_records_failure() {
+    let (left, failed) = stopped_while_committing();
+    assert_eq!((Some(Completion::Failed(failed)), 1), left);
+}

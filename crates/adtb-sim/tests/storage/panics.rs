@@ -2,8 +2,9 @@ use std::panic::{self, AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
+use std::time::Duration;
 
-use adtb::runtime::Threads;
+use adtb::runtime::{Runtime, Threads};
 use adtb::testing::Step;
 use adtb::{
     ArchiveTarget, CallOptions, Log, Observation, OpenOptions, RestorePoint, TaskOptions,
@@ -13,6 +14,8 @@ use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime};
 use adtb_simkit::{api, open};
 use adtb_sys::pages::PageMemory;
 use adtb_sys::runtime::{FatalIo, IoError, OpKind};
+use adtb_testkit::common;
+use adtb_testkit::crash::silence_fatal_panics;
 
 const PAGE: usize = 4096;
 const APP: &str = r"module app
@@ -585,5 +588,162 @@ fn a_fatal_io_failure_ending_a_thread_the_program_spawned_ends_the_run() {
     assert_eq!(
         Some("fatal I/O error: write: Failed".to_owned()),
         payload.downcast_ref::<FatalIo>().map(ToString::to_string)
+    );
+}
+
+const CHURNED: &str = r"module app
+add module app
+add type User = { id: Key users, n: I64, t: Text }
+add relation users : User key id generate sequence
+";
+
+/// The inserts a run makes at most before a failure stops its database.
+const STEPS: u32 = 60;
+
+/// What a run whose maintenance thread met a fatal I/O failure left.
+struct Halted {
+    /// The keys whose inserts returned.
+    acked: Vec<u32>,
+    /// The key of the insert that raised the failure instead, if one did.
+    refused: Option<u32>,
+    /// What each call after the stop raised or returned.
+    after: Vec<String>,
+    /// The keys a reopen reads.
+    reopened: Vec<u32>,
+    /// The failure struck an op of the thread.
+    struck: bool,
+}
+
+/// Insert a row and rewrite every row each step, with the scrub, the background vacuum and the
+/// checkpointer running, until a write or force of the thread named `thread` fails, then call
+/// the database again, drop it and reopen it.
+fn halt_on(seed: u64, thread: &str) -> Halted {
+    let mut sim = Sim::new(seed, Config::default());
+    let mut halted = None;
+    let outcome = sim.run(|rt| {
+        let options = OpenOptions {
+            pool_bytes: Some(32 * 8192),
+            testing: adtb::testing::Knobs::default()
+                .with_segment_size(64 * 1024)
+                .with_checkpoint_every(16 * 1024)
+                .with_sweep_lag(4),
+            ..open::options(1)
+        };
+        let log = Log::new([CHURNED]);
+        let db = open::opened(&rt, open::FILE, &log, &options);
+        api::results(
+            &db,
+            "set setting ScrubInterval = { every: Some { value: 1ms } }",
+        );
+        api::results(&db, "set setting VacuumBudget = { io: 1.0, cpu: 1.0 }");
+        let session = db
+            .role_authority()
+            .session("owner")
+            .expect("the owner's session");
+        rt.arm(Match::kinds([OpKind::Write, OpKind::Sync]).on_thread(thread));
+        rt.plan(Plan::new().at(0, Action::Fail(IoError::Failed)));
+        let (mut acked, mut refused, mut failure) = (Vec::new(), None, None);
+        for k in 1..=STEPS {
+            let text = format!(
+                "insert users {{ id: users.key({k}), n: 0, t: \"{}\" }}",
+                "x".repeat(4000)
+            );
+            let run = catch_unwind(AssertUnwindSafe(|| {
+                db.query_text(&text, &[], &CallOptions::default())
+            }));
+            match run {
+                Ok(Ok(_)) => acked.push(k),
+                Ok(Err(e)) => panic!("seed {seed}: insert {k} on {thread} returned {e:?}"),
+                Err(p) => match p.downcast::<FatalIo>() {
+                    Ok(f) => {
+                        refused = Some(k);
+                        failure = Some(f.to_string());
+                        break;
+                    }
+                    Err(p) => panic::resume_unwind(p),
+                },
+            }
+            let churn = "update u in users set User { u with n: u.n + 1 }";
+            if let Err(p) = catch_unwind(AssertUnwindSafe(|| {
+                db.query_text(churn, &[], &CallOptions::default())
+            })) {
+                failure = p.downcast_ref::<FatalIo>().map(ToString::to_string);
+                break;
+            }
+            common::sleep(&rt, &mut rt.io(), Duration::from_millis(20));
+        }
+        let failure = failure.unwrap_or_else(|| panic!("seed {seed}: {thread} met no failure"));
+        let after = vec![
+            raised(|| {
+                db.query_text("from u in users select u.id", &[], &CallOptions::default())
+                    .map(|r| r.len())
+            }),
+            raised(|| db.begin(&TxnOptions::default()).map(drop)),
+            raised(|| {
+                session
+                    .submit_text("from u in users select u.id", &[], TaskOptions::default())
+                    .map(drop)
+            }),
+            raised(move || drop(db)),
+        ];
+        let struck = rt.numbered().struck().is_some();
+        let db = open::opened(&rt, open::FILE, &log, &open::options(1));
+        let mut reopened: Vec<u32> = api::query(&db, "from u in users select value(u.id)")
+            .iter()
+            .map(|r| r.parse().expect("a key"))
+            .collect();
+        reopened.sort_unstable();
+        db.close().expect("the reopened database closes");
+        halted = Some((
+            failure,
+            Halted {
+                acked,
+                refused,
+                after,
+                reopened,
+                struck,
+            },
+        ));
+    });
+    assert_eq!(Outcome::Finished, outcome, "seed {seed}: {thread}");
+    let (failure, halted) = halted.expect("the run ended");
+    assert_eq!(vec![failure; 4], halted.after, "seed {seed}: {thread}");
+    halted
+}
+
+#[test]
+fn a_fatal_io_failure_on_a_maintenance_thread_stops_its_database_and_loses_no_acknowledged_commit()
+{
+    silence_fatal_panics();
+    let mut acked = 0;
+    for thread in ["background", "vacuum", "checkpoint"] {
+        let mut struck = 0;
+        for seed in adtb_testkit::profile::sweep(0..2) {
+            let h = halt_on(seed, thread);
+            let missing: Vec<_> = h.acked.iter().filter(|k| !h.reopened.contains(k)).collect();
+            assert_eq!(
+                Vec::<&u32>::new(),
+                missing,
+                "seed {seed}: {thread}: acknowledged and lost"
+            );
+            let unknown: Vec<_> = (h.reopened.iter())
+                .filter(|k| !h.acked.contains(k) && h.refused != Some(**k))
+                .collect();
+            assert_eq!(
+                Vec::<&u32>::new(),
+                unknown,
+                "seed {seed}: {thread}: never inserted"
+            );
+            struck += usize::from(h.struck);
+            acked += h.acked.len();
+        }
+        assert!(
+            struck >= 1,
+            "{thread}: a failure struck its op in {struck} runs, under 1"
+        );
+    }
+    assert!(
+        acked >= 1,
+        "{acked} acknowledged commits read back, under 1"
     );
 }

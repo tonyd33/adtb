@@ -21,6 +21,7 @@ pub struct Match {
     creating: bool,
     any_of: Vec<Match>,
     except: Vec<Match>,
+    thread: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +145,15 @@ impl Match {
         }
     }
 
+    /// Returns this match limited to ops a thread named `name` submits.
+    #[must_use]
+    pub fn on_thread(self, name: &str) -> Match {
+        Match {
+            thread: Some(name.to_owned()),
+            ..self
+        }
+    }
+
     /// Returns this match without the ops `other` matches.
     #[must_use]
     pub fn except(mut self, other: Match) -> Match {
@@ -151,7 +161,10 @@ impl Match {
         self
     }
 
-    fn matches(&self, op: &Op, path: Option<&str>) -> bool {
+    fn matches(&self, op: &Op, path: Option<&str>, thread: &str) -> bool {
+        if self.thread.as_ref().is_some_and(|t| t != thread) {
+            return false;
+        }
         if let Some(kinds) = &self.kinds
             && !kinds.contains(&op.kind())
         {
@@ -179,8 +192,8 @@ impl Match {
             && from
             && at
             && creating
-            && (self.any_of.is_empty() || self.any_of.iter().any(|m| m.matches(op, path)))
-            && !self.except.iter().any(|m| m.matches(op, path))
+            && (self.any_of.is_empty() || self.any_of.iter().any(|m| m.matches(op, path, thread)))
+            && !self.except.iter().any(|m| m.matches(op, path, thread))
     }
 
     fn is_kinds_only(&self) -> bool {
@@ -190,6 +203,7 @@ impl Match {
             && !self.creating
             && self.any_of.is_empty()
             && self.except.is_empty()
+            && self.thread.is_none()
     }
 
     /// Returns whether this match takes writes alone.
@@ -668,19 +682,19 @@ impl Planner {
 
     /// Count `op`. Returns the action of the first rule that matches it or, when none does and it
     /// is armed, the action at its number, with the logs it goes to.
-    pub(crate) fn decide(&mut self, op: &Op, path: Option<&str>) -> Decision {
+    pub(crate) fn decide(&mut self, op: &Op, path: Option<&str>, thread: &str) -> Decision {
         for (ops, count) in &self.counts {
-            if ops.matches(op, path) {
+            if ops.matches(op, path, thread) {
                 count.0.fetch_add(1, Ordering::SeqCst);
             }
         }
         let logs = self
             .logs
             .iter()
-            .filter(|(ops, _)| ops.matches(op, path))
+            .filter(|(ops, _)| ops.matches(op, path, thread))
             .map(|(_, log)| log.clone())
             .collect();
-        let action = self.act(op, path);
+        let action = self.act(op, path, thread);
         Decision {
             planned: action.as_ref().map(Action::planned),
             action,
@@ -688,14 +702,18 @@ impl Planner {
         }
     }
 
-    fn act(&mut self, op: &Op, path: Option<&str>) -> Option<Action> {
-        if let Some(i) = self.rules.iter().position(|r| r.ops.matches(op, path)) {
+    fn act(&mut self, op: &Op, path: Option<&str>, thread: &str) -> Option<Action> {
+        if let Some(i) = self
+            .rules
+            .iter()
+            .position(|r| r.ops.matches(op, path, thread))
+        {
             if self.rules[i].once {
                 return Some(self.rules.remove(i).action);
             }
             return Some(self.rules[i].action.again());
         }
-        if !self.armed.as_ref()?.matches(op, path) {
+        if !self.armed.as_ref()?.matches(op, path, thread) {
             return None;
         }
         let at = self.seen.kinds.len() as u64;

@@ -1,9 +1,10 @@
 //! Generated interleavings of writers, aborts, read-only transactions held across steps, reads
 //! of the past, `verify` and the background vacuum, which truncates the commit log: every read
-//! answers as a model that never truncates does, and history heaps, which no sweep reaches, do
-//! not hold the truncation back.
+//! answers as a model that never truncates does, and neither history heaps, which no sweep
+//! reaches, nor a transaction the program dropped as its panic unwound hold the truncation back.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
 use adtb::runtime::Runtime;
@@ -56,15 +57,24 @@ fn read(printed: &[String]) -> BTreeSet<i64> {
         .collect()
 }
 
+/// How a transaction of [`write`] is to end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    Commit,
+    Drop,
+    /// Drop it as a panic of the program unwinds.
+    Unwind,
+}
+
 /// Write a few changes of keys drawn from `rng` in one transaction, after changing every row
-/// when `rng` draws it, and commit it, or drop it when `abort` or when the serializer refuses a
+/// when `rng` draws it, and end it as `end` says, dropping it when the serializer refuses a
 /// statement or the commit. Returns the state the transaction leaves, the commit's position, and
 /// the id of the transaction aborted.
 fn write(
     db: &Database<SimRuntime>,
     rng: &mut Rng,
     state: &State,
-    abort: bool,
+    end: End,
 ) -> (State, Option<Position>, Option<Xid>) {
     let before = db.testing().next_xid();
     let mut tx = db.begin(&TxnOptions::default()).unwrap();
@@ -113,16 +123,27 @@ fn write(
             Err(e) => panic!("`{text}` fails: {e:?}"),
         }
     }
-    if !abort && !refused {
-        match tx.commit(None) {
+    match end {
+        End::Commit if !refused => match tx.commit(None) {
             Ok(at) => return (next, Some(at), None),
             Err(Error::Retry {
                 reason: RetryReason::Serialization { .. },
             }) => {}
             Err(e) => panic!("the commit fails: {e:?}"),
+        },
+        End::Unwind => {
+            let unwound = panic::catch_unwind(AssertUnwindSafe(move || {
+                let _held = tx;
+                panic!("the program's own panic");
+            }));
+            let payload = unwound.expect_err("the program's panic unwinds");
+            assert_eq!(
+                Some(&"the program's own panic"),
+                payload.downcast_ref::<&str>(),
+                "the panic that unwound"
+            );
         }
-    } else {
-        drop(tx);
+        End::Commit | End::Drop => drop(tx),
     }
     let after = db.testing().next_xid();
     let aborted: Vec<Xid> = (before.0..after.0)
@@ -146,6 +167,8 @@ struct Reached {
     /// The aborted ids, of those after a history heap first held a version, the commit log was
     /// truncated past.
     swept_beside_history: usize,
+    /// The ids of transactions dropped as a panic unwound that the commit log was truncated past.
+    unwound: usize,
 }
 
 /// Returns whether a history heap of `cells` holds a version.
@@ -174,6 +197,7 @@ fn case(seed: u64) -> Reached {
         let mut held: Vec<(AdHocTransaction<'_, SimRuntime>, BTreeSet<i64>)> = Vec::new();
         let mut commits: Vec<(Position, BTreeSet<i64>)> = Vec::new();
         let mut aborted = Vec::new();
+        let mut unwound = Vec::new();
         let mut history_from = None;
         let mut reached = Reached::default();
         let only = TxnOptions {
@@ -184,11 +208,16 @@ fn case(seed: u64) -> Reached {
         for step in 0..STEPS {
             match rng.below(8) {
                 0..=2 => {
-                    let abort = rng.below(3) == 0;
-                    let (next, at, x) = write(&db, &mut rng, &state, abort);
+                    let end = match rng.below(6) {
+                        0 => End::Drop,
+                        1 => End::Unwind,
+                        _ => End::Commit,
+                    };
+                    let (next, at, x) = write(&db, &mut rng, &state, end);
                     state = next;
                     commits.extend(at.map(|at| (at, rows(&state))));
                     aborted.extend(x);
+                    unwound.extend(x.filter(|_| end == End::Unwind));
                 }
                 3 => {
                     let mut tx = db.begin(&only).unwrap();
@@ -239,7 +268,7 @@ fn case(seed: u64) -> Reached {
         }
         drop(held);
         for _ in 0..4 {
-            state = write(&db, &mut rng, &state, false).0;
+            state = write(&db, &mut rng, &state, End::Commit).0;
             common::sleep(&rt, &mut rt.io(), Duration::from_millis(500));
         }
         assert_eq!(
@@ -252,6 +281,7 @@ fn case(seed: u64) -> Reached {
         reached.swept_beside_history = history_from.map_or(0, |from| {
             aborted[from..].iter().filter(|&&x| x < bound).count()
         });
+        reached.unwound = unwound.iter().filter(|&&x| x < bound).count();
         reached.deferrals = db.testing().truncation_deferrals();
         reached
     })
@@ -267,6 +297,7 @@ fn reads_answer_as_without_truncation_across_writers_aborts_snapshots_and_vacuum
         total.deferrals += r.deferrals;
         total.swept += r.swept;
         total.swept_beside_history += r.swept_beside_history;
+        total.unwound += r.unwound;
     }
     let floors = [
         (
@@ -285,6 +316,10 @@ fn reads_answer_as_without_truncation_across_writers_aborts_snapshots_and_vacuum
         (
             "an aborted id truncated while a history heap holds versions no sweep reaches",
             total.swept_beside_history as u64,
+        ),
+        (
+            "an id of a transaction dropped as a panic unwound truncated past",
+            total.unwound as u64,
         ),
     ];
     for (what, n) in floors {

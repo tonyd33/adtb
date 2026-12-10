@@ -1339,42 +1339,10 @@ impl Io for SimIo {
         };
         let path = st.path_of(&op);
         let unit = st.config.faults.atomic_unit;
+        let thread = st.threads[st.current].name.clone();
         drop(st);
-        let mut decision = lock(&self.rt.shared.plan).decide(&op, path.as_deref());
-        let (injected, hold) = match decision.take_action() {
-            None => (None, false),
-            Some(Action::Run(body)) => {
-                body();
-                (None, false)
-            }
-            Some(Action::Fail(error)) => (Some(Injected::Fail(error)), false),
-            Some(Action::Lose) => {
-                assert!(
-                    op.kind() == OpKind::Write,
-                    "only a write can be lost, not a {:?}",
-                    op.kind()
-                );
-                (Some(Injected::Lose), false)
-            }
-            Some(Action::Hold) => (None, true),
-            Some(Action::Tear(mask, body)) => {
-                body();
-                assert!(
-                    op.kind() == OpKind::Write,
-                    "only a write can be torn, not a {:?}",
-                    op.kind()
-                );
-                (Some(Injected::Tear(mask)), false)
-            }
-            Some(Action::Flip(at)) => {
-                assert!(
-                    op.kind() == OpKind::Write,
-                    "only a write can be flipped, not a {:?}",
-                    op.kind()
-                );
-                (Some(Injected::Flip(at)), false)
-            }
-        };
+        let mut decision = lock(&self.rt.shared.plan).decide(&op, path.as_deref(), &thread);
+        let (injected, hold) = injection(decision.take_action(), op.kind());
         if let (Some(injected), Op::Write { buf, .. }) = (&injected, &op) {
             injected.fits(buf.len(), unit);
         }
@@ -1440,6 +1408,41 @@ impl Io for SimIo {
         let st = self.rt.enter()?;
         let mut st = self.rt.reschedule(st);
         st.rings[self.ring].pop_front()
+    }
+}
+
+/// Returns what `action`, planned for an op of `kind`, injects, and whether it holds the op.
+fn injection(action: Option<Action>, kind: OpKind) -> (Option<Injected>, bool) {
+    match action {
+        None => (None, false),
+        Some(Action::Run(body)) => {
+            body();
+            (None, false)
+        }
+        Some(Action::Fail(error)) => (Some(Injected::Fail(error)), false),
+        Some(Action::Lose) => {
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be lost, not a {kind:?}"
+            );
+            (Some(Injected::Lose), false)
+        }
+        Some(Action::Hold) => (None, true),
+        Some(Action::Tear(mask, body)) => {
+            body();
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be torn, not a {kind:?}"
+            );
+            (Some(Injected::Tear(mask)), false)
+        }
+        Some(Action::Flip(at)) => {
+            assert!(
+                kind == OpKind::Write,
+                "only a write can be flipped, not a {kind:?}"
+            );
+            (Some(Injected::Flip(at)), false)
+        }
     }
 }
 

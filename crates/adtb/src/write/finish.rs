@@ -13,7 +13,13 @@ impl<R: Runtime> Database<R> {
     /// the rule that stops a statement. On any failure, abandon `tx` as [`Database::abandon`]
     /// does: fail with the commit's failure, or with the abort record's when it fails.
     pub(crate) fn commit(&self, tx: Txn) -> Result<Position, Error> {
-        let (sid, upto, tag) = (tx.serial()?, tx.taken.upto(), tx.named());
+        self.commit_ending(tx).map_err(either)
+    }
+
+    /// Commit `tx` as [`Database::commit`] does. On a failure, returns `Ok` with the commit's
+    /// failure once the abort is recorded, else `Err` with the abort record's failure.
+    pub(crate) fn commit_ending(&self, tx: Txn) -> Result<Position, Result<Error, Error>> {
+        let (sid, upto, tag) = (tx.serial().map_err(Ok)?, tx.taken.upto(), tx.named());
         let written = tx.written.take();
         let copied = tx.copied.take();
         let mut held = tx.end();
@@ -41,10 +47,14 @@ impl<R: Runtime> Database<R> {
                 self.session.count_dead(&changed, true, by);
                 Ok(self.pager.position(c.lsn()))
             }
-            Err(e) => {
+            Err(Ok(e)) => {
                 drop(gate);
                 let e = self.conflicted(tag, e);
-                Err(either(self.abandon_held(held, || e, |r| r)))
+                Err(self.abandon_held(held, || e, |r| r))
+            }
+            Err(Err(record)) => {
+                drop(gate);
+                Err(Err(either(self.abandon_held(held, || record, |r| r))))
             }
         }
     }

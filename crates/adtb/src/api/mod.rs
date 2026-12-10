@@ -122,6 +122,9 @@ const OWNER_ID: i64 = 1;
 const PAGE_SIZE: u32 = 8192;
 const DEFAULT_POOL_FRAMES: usize = 1024;
 const DEFAULT_WORKERS: usize = 8;
+/// The threads of a database beside its workers that latch pages: the checkpointer, the
+/// background scrub and the background vacuum.
+const DAEMONS: usize = 3;
 const DEFAULT_QUERY_MEMORY: usize = 256 << 20;
 const STATEMENT_GRANT: usize = 64 << 20;
 /// The most bytes of one new text, a 1024th of the default query memory, refused before it is
@@ -234,7 +237,12 @@ impl OpenOptions {
         let frames = self.pool_bytes.map_or(DEFAULT_POOL_FRAMES, |b| {
             usize::try_from(b / u64::from(PAGE_SIZE)).unwrap_or(usize::MAX)
         });
-        frames.max(self.workers() * LATCHES_PER_THREAD)
+        frames.max(self.latching() * LATCHES_PER_THREAD)
+    }
+
+    /// Returns the threads that may latch pages at once: the workers and the daemons.
+    fn latching(&self) -> usize {
+        self.workers() + DAEMONS
     }
 
     /// Returns the storage options of the file `name`, or `PastLimits` naming the page size the
@@ -249,7 +257,7 @@ impl OpenOptions {
         let options = storage::Options {
             page_size: PAGE_SIZE,
             pool_frames: self.pool_frames(),
-            threads: self.workers(),
+            threads: self.latching(),
             after: self.create.as_ref().and_then(|c| c.after),
             ..storage::Options::new(name)
         };
@@ -411,6 +419,8 @@ struct Engine<R: Runtime> {
     source: Source,
     /// The hash of each version up to the one the database is at.
     hash: stated::Hashes,
+    /// The old keys of relaxing rekeys held pending as the engine was put together.
+    held_keys: catalog::HeldKeys,
     /// The registered queries of the live bundles, which `explain B::q(args)` names.
     bundles: Lock<Arc<Bundles>>,
     registered: Lock<Vec<Arc<registered::Checked>>>,
@@ -1064,6 +1074,7 @@ impl<R: Runtime> Engine<R> {
             compiled: parts.compiled,
             source: catalog.source().clone(),
             hash,
+            held_keys: catalog.held_keys(),
             bundles: Lock::new(Arc::new(parts.bundles)),
             registered: Lock::new(parts.registered.into_iter().map(Arc::new).collect()),
             deployed: bundle::StoredLock::new(parts.deployed),
@@ -1185,7 +1196,8 @@ impl<R: Runtime> Engine<R> {
         let schema = compiled.shared_schema().clone();
         let now = micros(pager.wall());
         let hashes = opened_hashes(&catalog, regs)?;
-        let over = registered::Over::new(catalog.source(), &compiled, &hashes);
+        let held = catalog.held_keys();
+        let over = registered::Over::new((catalog.source(), &compiled), &hashes, &held);
         let registered = match unapplied {
             None => migrated.then(|| registered::register(&over, regs, &stored, now, &settings))?,
             Some(_) => Vec::new(),

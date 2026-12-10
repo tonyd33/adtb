@@ -116,7 +116,7 @@ fn decide<R: Runtime>(
     }
     let now = e.clock();
     let s = *e.settings.lock(&e.rt);
-    let over = Over::new(&e.source, &e.compiled, &e.hash);
+    let over = Over::new((&e.source, &e.compiled), &e.hash, &e.held_keys);
     let checked =
         registered::registration(&over, bundle, stored, now, &s, &mut Default::default())?;
     let passed = checked

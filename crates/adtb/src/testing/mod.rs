@@ -284,6 +284,11 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.db.tested_db().txns().truncation_deferrals()
     }
 
+    /// Returns how many page-ins found every frame of the pool latched and waited for one.
+    pub fn pool_exhausted(self) -> u64 {
+        self.db.tested_pager().exhausted()
+    }
+
     /// Returns the damage that quarantined the database through its commit log, if any.
     pub fn commit_log_damage(self) -> Option<PageError> {
         self.txn_probe().commit_log_damage()

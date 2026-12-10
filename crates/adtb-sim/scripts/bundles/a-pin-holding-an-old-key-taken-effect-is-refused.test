@@ -1,0 +1,29 @@
+# A bundle pinned at a version whose key a relaxing rekey has since dropped is refused, naming the
+# old key, once the drop has taken effect: at registration through the command and at an open. A
+# bundle pinned at the rekey registers.
+seed 49
+use auth
+log
+  module auth
+  add type Label = { name: Text, lang: Text }
+  add relation labels : Label key name
+bundle web-1.0 pins 2 edition "2026-10" use names
+reopen
+bundle web-1.0 pins 2 edition "2026-10" use names
+migrate
+  module auth
+  rekey relation labels key (name, lang)
+
+reopen
+
+register api-1.0 pins 2 edition "2026-10" use names error BundleStale { bundle: "api-1.0", ctor: "auth::labels key name" }
+
+bundle ops-1.0 pins 2 edition "2026-10" use names
+reopen refused RegistrationRefused { bundle: "ops-1.0", reason: Rejected { reason: BundleStale { bundle: "ops-1.0", ctor: "auth::labels key name" } } }
+
+bundle cli-1.0 pins 3 edition "2026-10" use names
+reopen
+
+run
+  insert labels { name: "hi", lang: "en" }
+  insert labels { name: "hi", lang: "fr" }

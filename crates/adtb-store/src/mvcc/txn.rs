@@ -394,6 +394,7 @@ impl<R: Runtime> Transactions<R> {
     /// its own to check or end in the serializer.
     pub fn commit(&self, pager: &Pager<R>, begun: Begun) -> Result<Committed<'_>, Error> {
         self.commit_with(pager, Some(begun), None, |_| Ok(()), |_| {})
+            .map_err(either)
     }
 
     /// Commit the transaction of `begun` as [`Transactions::commit`] does, changing the page
@@ -417,6 +418,7 @@ impl<R: Runtime> Transactions<R> {
             |_| {},
             (&[pid], |p: &mut [&mut [u8]]| also(&mut *p[0])),
         )
+        .map_err(either)
     }
 
     /// Commit the transaction of `begun` as [`Transactions::commit_changing`] does, changing the
@@ -429,6 +431,7 @@ impl<R: Runtime> Transactions<R> {
         also: impl FnOnce(&mut [&mut [u8]]),
     ) -> Result<Committed<'_>, Error> {
         self.commit_also(pager, Some(begun), None, |_| Ok(()), |_| {}, (pids, also))
+            .map_err(either)
     }
 
     /// Commit a transaction: a writer by `begun`, a reader by `begun` of `None`, whose snapshot
@@ -438,8 +441,9 @@ impl<R: Runtime> Transactions<R> {
     /// for a reader that read no commit, past the log's durable end.
     ///
     /// Fail with the failure of `check`, or with the commit's when the database is quarantined
-    /// or the record of the window is damaged. The writer is then aborted, and its abort
-    /// record's failure, as [`Transactions::abort`] fails, returned in place of either.
+    /// or the record of the window is damaged. The writer is then aborted: the failure is `Ok`
+    /// with either once its abort is recorded, else `Err` with the abort record's failure, as
+    /// [`Transactions::abort`] fails.
     ///
     /// Panic if `begun` did not begin in these transactions.
     pub fn commit_with<E: From<Error>>(
@@ -449,7 +453,7 @@ impl<R: Runtime> Transactions<R> {
         read: Option<Lsn>,
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
-    ) -> Result<Committed<'_>, E> {
+    ) -> Result<Committed<'_>, Result<E, E>> {
         self.commit_also(pager, begun, read, check, then, (&[], |_| {}))
     }
 
@@ -464,11 +468,11 @@ impl<R: Runtime> Transactions<R> {
         check: impl FnOnce(&mut Serializer) -> Result<(), E>,
         then: impl FnOnce(&mut Serializer),
         also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
-    ) -> Result<Committed<'_>, E> {
+    ) -> Result<Committed<'_>, Result<E, E>> {
         let mut ser = self.ser.lock(&self.rt);
         let checked = check(&mut ser);
         let own = match begun {
-            None => checked.map(|()| None)?,
+            None => checked.map(|()| None).map_err(Ok)?,
             Some(b) => Some(self.commit_running(pager, self.end(b), checked, also)?),
         };
         then(&mut ser);
@@ -490,15 +494,15 @@ impl<R: Runtime> Transactions<R> {
     /// End the running `x`: once `checked`, record its commit and publish it, else record its
     /// abort. Returns the LSN of its commit record.
     ///
-    /// Fail with the failure of `checked` or of the commit record once the abort is recorded,
-    /// else with the abort record's, counted.
+    /// Fail with `Ok` with the failure of `checked` or of the commit record once the abort is
+    /// recorded, else with `Err` with the abort record's, counted.
     fn commit_running<E: From<Error>>(
         &self,
         pager: &Pager<R>,
         x: Xid,
         checked: Result<(), E>,
         also: (&[Pid], impl FnOnce(&mut [&mut [u8]])),
-    ) -> Result<Lsn, E> {
+    ) -> Result<Lsn, Result<E, E>> {
         let ended = self.conclude(
             x,
             |st| {
@@ -518,10 +522,13 @@ impl<R: Runtime> Transactions<R> {
                 }
             },
         );
-        ended.unwrap_or_else(|unrecorded| {
-            self.count_unrecorded();
-            Err(E::from(unrecorded))
-        })
+        match ended {
+            Ok(done) => done.map_err(Ok),
+            Err(unrecorded) => {
+                self.count_unrecorded();
+                Err(Err(E::from(unrecorded)))
+            }
+        }
     }
 
     /// Abort the transaction of `begun` after its work failed, as a failed commit is aborted:
@@ -1383,4 +1390,9 @@ pub(super) fn settles(status: Option<Status>, logged: bool) -> Option<bool> {
         Some(Status::Aborted) => Some(false),
         Some(Status::InProgress) | None => logged.then_some(true),
     }
+}
+
+/// Returns the value either arm of `r` holds.
+fn either<E>(r: Result<E, E>) -> E {
+    r.unwrap_or_else(|e| e)
 }

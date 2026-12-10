@@ -57,7 +57,11 @@ impl<'e, R: Runtime> Calls<'e, R> {
         let mark = self.stored.deployed.registered.get(&row.id)?;
         let mut reread = self.reread.borrow_mut();
         let got = reread.entry(name.clone()).or_insert_with(|| {
-            let over = Over::new(&self.e.source, &self.e.compiled, &self.e.hash);
+            let over = Over::new(
+                (&self.e.source, &self.e.compiled),
+                &self.e.hash,
+                &self.e.held_keys,
+            );
             registered::reread(&over, &mark.text)
                 .map(Arc::new)
                 .map_err(|why| why.to_string())

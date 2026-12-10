@@ -789,7 +789,7 @@ impl<R: Runtime> Call<R> {
         if let Some(r) = requested {
             return Err(either(self.abandon(e, id, tx, || r.error())));
         }
-        let done = e.db.commit(tx);
+        let done = self.commit_ending(e, id, tx);
         if done.is_ok() {
             self.role_call = None;
         }
@@ -819,12 +819,31 @@ impl<R: Runtime> Call<R> {
                 });
                 Ok(Then::Next)
             }
-            Err(err) => {
-                self.retry(&mut w, e.write_error(id, err), commanded)?;
+            Err(Ok(err)) => {
+                self.retry(&mut w, err, commanded)?;
                 self.phase = Phase::Writing(w);
                 Ok(Then::Next)
             }
+            Err(Err(record)) => Err(record),
         }
+    }
+
+    /// Commit `tx`, the transaction `id`. On a failure, returns `Ok` with the commit's failure
+    /// once the abort is recorded, else `Err` with the abort record's failure, which no request
+    /// of the call's owner replaces.
+    fn commit_ending(
+        &self,
+        e: &Entered<'_, R>,
+        id: TxnId,
+        tx: Txn,
+    ) -> Result<crate::storage::Position, Result<Error, Error>> {
+        e.db.commit_ending(tx).map_err(|ended| match ended {
+            Ok(err) => Ok(e.write_error(id, err)),
+            Err(record) => {
+                self.unrecorded.set(true);
+                Err(e.write_error(id, record))
+            }
+        })
     }
 
     /// Form batches while capacity remains, then wait for more or end the output. On a failure,
@@ -979,7 +998,7 @@ impl<R: Runtime> Call<R> {
             return Ok(Then::Step(Step::Wait));
         }
         if let Some((id, tx)) = tx {
-            let at = e.db.commit(tx).map_err(|err| e.write_error(id, err))?;
+            let at = self.commit_ending(e, id, tx).map_err(either)?;
             self.audit(e, None)?;
             self.settle(Completion::Read {
                 snapshot: Position::from(at),

@@ -72,6 +72,8 @@ pub(super) struct Meta {
     /// Resident pages and pages being read in, in clock order.
     resident: Vec<Pid>,
     hand: usize,
+    /// The page-ins that found every frame latched.
+    exhausted: u64,
 }
 
 /// The dirty page table, under the meta lock.
@@ -892,6 +894,7 @@ impl<R: Runtime> Pager<R> {
                 evidence,
                 resident: Vec::new(),
                 hand: 0,
+                exhausted: 0,
             }),
             alloc,
             marks,
@@ -980,6 +983,11 @@ impl<R: Runtime> Pager<R> {
 
     pub(super) fn pool_frames(&self) -> usize {
         self.pool_frames
+    }
+
+    /// Returns how many page-ins found every frame latched and waited for one.
+    pub fn exhausted(&self) -> u64 {
+        self.own_meta().exhausted
     }
 
     pub fn rt(&self) -> &R {
@@ -1343,6 +1351,7 @@ impl<R: Runtime> Pager<R> {
                     }
                     m.hand = i + 1;
                 }
+                m.exhausted += u64::from(found.is_none() && since.is_none());
                 found
             };
             match victim {

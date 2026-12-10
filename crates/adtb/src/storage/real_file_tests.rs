@@ -9,7 +9,6 @@ use adtb_testkit::scratch::Scratch;
 use crate::catalog::Catalog;
 use crate::runtime::FatalIo;
 use crate::storage::{OpenError, Options, Pager};
-use crate::testing::Knobs;
 use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions, verify};
 use adtb_lang::schema::ValueDef;
 use adtb_lang::textual::print;
@@ -178,8 +177,8 @@ fn answers(db: &Database<OsRuntime>, text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Insert one customer per commit into a new database on `backend` under failing writes and
-/// forces until a fatal I/O failure, then crash it.
+/// Insert one customer per commit into a new database on `backend`, with the background scrub
+/// and vacuum running, under failing writes and forces until a fatal I/O failure, then crash it.
 fn commit_under_faults(dir: &Path, backend: Backend, seed: u64) -> Commits {
     let rt = OsRuntime::with_faults(
         dir,
@@ -193,11 +192,13 @@ fn commit_under_faults(dir: &Path, backend: Backend, seed: u64) -> Commits {
         create: Some(CreateOptions::default()),
         workers: Some(2),
         pool_bytes: Some(POOL_BYTES),
-        testing: Knobs::without_background_vacuum(),
         ..OpenOptions::default()
     };
     let db = Database::open_in(rt.clone(), "shop.adt", &Log::new([CUSTOMERS]), &create)
         .unwrap_or_else(|e| panic!("seed {seed}: create: {e:?}"));
+    let scrub = "set setting ScrubInterval = { every: Some { value: 1ms } }";
+    db.query_text(scrub, &[], &CallOptions::default())
+        .unwrap_or_else(|e| panic!("seed {seed}: the scrub's setting: {e:?}"));
     rt.set_faults(Faults {
         seed,
         fail_p: 0.05,
