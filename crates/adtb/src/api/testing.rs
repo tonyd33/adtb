@@ -119,14 +119,18 @@ impl<R: Runtime> Database<R> {
 
 impl<R: Runtime> Engine<R> {
     /// Panic, while the engine is still open, if a transaction ended by being dropped since a
-    /// test last took the count.
+    /// test last took the count, unless a fatal I/O failure has stopped the engine and a panic
+    /// dropped it as it unwound.
     ///
-    /// Precondition: the calling thread is closing the engine and has not yet refused calls.
+    /// Precondition: the calling thread is closing the engine, has stopped the background
+    /// threads and has not yet refused calls.
     pub(super) fn assert_none_dropped(&self) {
         if *self.open.read(&self.rt) {
+            let (calm, unwound) = self.db.take_drops();
+            let stopped = self.pager.stop().stopped().is_some();
             assert_eq!(
-                0,
-                self.db.take_ends_by_drop(),
+                (0, 0),
+                (calm, if stopped { 0 } else { unwound }),
                 "every transaction ended before the close was committed or aborted, none dropped"
             );
         }

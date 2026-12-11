@@ -60,6 +60,8 @@ impl<R: Runtime> Session<R> {
             heaps,
             #[cfg(any(test, feature = "testing"))]
             dropped: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(any(test, feature = "testing"))]
+            unwound: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -237,7 +239,13 @@ impl<R: Runtime> Release for Session<R> {
 
     fn count_drop(&self) {
         #[cfg(any(test, feature = "testing"))]
-        self.dropped.fetch_add(1, Ordering::Relaxed);
+        {
+            if std::thread::panicking() {
+                self.unwound.fetch_add(1, Ordering::Relaxed);
+            } else {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 }
 

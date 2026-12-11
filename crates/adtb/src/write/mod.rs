@@ -276,9 +276,12 @@ struct Session<R: Runtime> {
     dead: Ranked<vacuums::Dead>,
     heaps: vacuums::RelHeaps,
     steps: Arc<crate::steps::Steps>,
-    /// How many transactions ended by being dropped.
+    /// How many transactions ended by being dropped, but for those a panic dropped.
     #[cfg(any(test, feature = "testing"))]
     dropped: std::sync::atomic::AtomicUsize,
+    /// How many transactions a panic dropped as it unwound.
+    #[cfg(any(test, feature = "testing"))]
+    unwound: std::sync::atomic::AtomicUsize,
 }
 
 impl std::fmt::Debug for Txn {
@@ -1311,7 +1314,17 @@ impl<R: Runtime> Database<R> {
     /// having failed, since the count was last taken, and starts the count again.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn take_ends_by_drop(&self) -> usize {
-        self.session.dropped.swap(0, Ordering::Relaxed)
+        let (calm, unwound) = self.take_drops();
+        calm + unwound
+    }
+
+    /// Returns how many transactions have ended by being dropped, none of their operations
+    /// having failed, other than by a panic as it unwound, and how many a panic dropped as it
+    /// unwound, since the counts were last taken, and starts both counts again.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn take_drops(&self) -> (usize, usize) {
+        let unwound = self.session.unwound.swap(0, Ordering::Relaxed);
+        (self.session.dropped.swap(0, Ordering::Relaxed), unwound)
     }
 
     #[cfg(any(test, feature = "testing"))]

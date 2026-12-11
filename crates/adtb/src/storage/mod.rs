@@ -31,4 +31,6 @@ mod pitr_tests;
 #[cfg(test)]
 mod quarantine_tests;
 #[cfg(test)]
+mod real_faults_tests;
+#[cfg(test)]
 mod real_file_tests;

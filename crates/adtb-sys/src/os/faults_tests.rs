@@ -1,0 +1,379 @@
+//! Interleavings of the injector's admission, the device and its completion that io_uring allows,
+//! driven one step at a time.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::faults::Lasting;
+use super::files::{Files, Outcome};
+use crate::runtime::{AlignedBuf, Done, Faults, FileId, IoError, Op};
+
+const SECTOR: usize = 4096;
+
+/// A directory under the workspace's `target/tmp`, on a file system that takes direct I/O,
+/// removed when dropped.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(label: &str) -> Dir {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/injector")
+            .join(format!("{label}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("a scratch directory");
+        Dir(path)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            std::fs::remove_dir_all(&self.0).expect("the scratch directory is removed");
+        }
+    }
+}
+
+fn faults(seed: u64) -> Faults {
+    Faults {
+        seed,
+        ..Faults::none(SECTOR as u64)
+    }
+}
+
+fn block(byte: u8) -> AlignedBuf {
+    AlignedBuf::from_slice(&[byte; SECTOR])
+}
+
+/// Run `op` with its admission, the device and its completion back to back.
+fn run(files: &Files, op: Op) -> Outcome {
+    match files.admit(op) {
+        Ok((op, after)) => {
+            let out = files.perform(op);
+            files.complete(after, out)
+        }
+        Err(out) => out,
+    }
+}
+
+fn ok(files: &Files, op: Op) -> Done {
+    let (_, done) = run(files, op);
+    done.expect("the op succeeds")
+}
+
+/// Open `f`, created and forced with `block(1)` at its start.
+fn forced(files: &Files) -> FileId {
+    let Done::Opened { file, .. } = ok(
+        files,
+        Op::Open {
+            path: "f".to_owned(),
+            create: true,
+        },
+    ) else {
+        panic!("an open answers the file")
+    };
+    ok(files, Op::SyncDir { dir: String::new() });
+    ok(
+        files,
+        Op::Write {
+            file,
+            offset: 0,
+            buf: block(1),
+        },
+    );
+    ok(files, Op::Sync { file });
+    file
+}
+
+/// Fail unless `kept` holds for some seed and fails for another, searching the first 64 seeds
+/// until it has seen both.
+fn both_ways(what: &str, kept: impl Fn(u64) -> bool) {
+    let mut seen = [false; 2];
+    for seed in (0..).take(64) {
+        seen[usize::from(kept(seed))] = true;
+        if seen == [true; 2] {
+            return;
+        }
+    }
+    panic!("{what}: seen undone and kept {seen:?} over 64 seeds");
+}
+
+fn stored(dir: &Dir) -> Option<Vec<u8>> {
+    std::fs::read(dir.0.join("f")).ok()
+}
+
+/// A `Remove` the device finished before its completion: the crash neither panics nor keeps its
+/// file's unforced writes pending, and the removal, unforced, survives in some seeds and is undone
+/// in others.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_crash_settles_a_removal_the_device_finished_before_its_completion() {
+    both_ways("the removal", |seed| {
+        let dir = Dir::new("remove");
+        let files = Files::new(dir.0.clone(), Some(faults(seed)));
+        let file = forced(&files);
+        ok(
+            &files,
+            Op::Write {
+                file,
+                offset: 0,
+                buf: block(2),
+            },
+        );
+        let Ok((op, _after)) = files.admit(Op::Remove {
+            path: "f".to_owned(),
+        }) else {
+            panic!("seed {seed}: the removal is admitted")
+        };
+        assert_eq!(Ok(Done::Removed), files.perform(op).1, "seed {seed}");
+        files.crash();
+        stored(&dir).is_none()
+    });
+}
+
+/// A creation the device finished before its completion is unforced, so a crash may undo it.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_crash_may_undo_a_creation_the_device_finished_before_its_completion() {
+    both_ways("the creation", |seed| {
+        let dir = Dir::new("create");
+        let files = Files::new(dir.0.clone(), Some(faults(seed)));
+        let Ok((op, _after)) = files.admit(Op::Open {
+            path: "f".to_owned(),
+            create: true,
+        }) else {
+            panic!("seed {seed}: the open is admitted")
+        };
+        let (_, Ok(Done::Opened { .. })) = files.perform(op) else {
+            panic!("seed {seed}: the device opens it")
+        };
+        files.crash();
+        stored(&dir).is_some()
+    });
+}
+
+/// A read that rots a bit, with a write completed between the device's read and the read's
+/// completion: the file holds that write, with at most the one bit flipped.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_rotted_bit_never_reverts_a_write_completed_after_the_read() {
+    let dir = Dir::new("rot");
+    let files = Files::new(dir.0.clone(), Some(faults(0)));
+    let file = forced(&files);
+    files.set_faults(Faults {
+        corrupt_p: 1.0,
+        ..faults(0)
+    });
+    let Ok((op, after)) = files.admit(Op::Read {
+        file,
+        offset: 0,
+        buf: AlignedBuf::zeroed(SECTOR),
+    }) else {
+        panic!("the read is admitted")
+    };
+    let read = files.perform(op);
+    ok(
+        &files,
+        Op::Write {
+            file,
+            offset: 0,
+            buf: block(2),
+        },
+    );
+    let (buf, done) = files.complete(after, read);
+    assert_eq!(Ok(Done::Read(SECTOR)), done);
+    let flipped =
+        |bytes: &[u8], from: u8| -> u32 { bytes.iter().map(|b| (b ^ from).count_ones()).sum() };
+    assert_eq!(1, flipped(&buf.expect("the buffer"), 1));
+    let now = stored(&dir).expect("the file");
+    assert!(flipped(&now, 2) <= 1, "the later write was reverted");
+}
+
+/// Write `block(2)` over the forced `f`, in flight across `between`, then crash. Returns whether
+/// the crash kept the write.
+fn in_flight_across(seed: u64, between: impl FnOnce(&Files, FileId)) -> bool {
+    let dir = Dir::new("in-flight");
+    let files = Files::new(dir.0.clone(), Some(faults(seed)));
+    let file = forced(&files);
+    let Ok((op, after)) = files.admit(Op::Write {
+        file,
+        offset: 0,
+        buf: block(2),
+    }) else {
+        panic!("seed {seed}: the write is admitted")
+    };
+    between(&files, file);
+    let out = files.perform(op);
+    assert_eq!(
+        Ok(Done::Written),
+        files.complete(after, out).1,
+        "seed {seed}"
+    );
+    files.crash();
+    let now = stored(&dir).expect("the file");
+    assert!(
+        now == *block(1) || now == *block(2),
+        "seed {seed}: the write lands whole or not at all"
+    );
+    now == *block(2)
+}
+
+/// A `Sync` admitted while a write is in flight does not force it: a crash after the write
+/// completes, with no later `Sync`, may lose it.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_force_leaves_a_write_still_in_flight_unforced() {
+    both_ways("the write", |seed| {
+        in_flight_across(seed, |files, file| {
+            assert_eq!(Ok(Done::Synced), run(files, Op::Sync { file }).1);
+        })
+    });
+}
+
+/// A `Sync` that fails while a write is in flight leaves the write unforced and its landing
+/// unrestored: a crash after it completes may lose it.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_failed_force_leaves_a_write_still_in_flight_unforced() {
+    both_ways("the write", |seed| {
+        in_flight_across(seed, |files, file| {
+            files.set_faults(Faults {
+                fail_p: 1.0,
+                ..faults(seed)
+            });
+            assert_eq!(Err(IoError::Failed), run(files, Op::Sync { file }).1);
+            files.set_faults(faults(seed));
+        })
+    });
+}
+
+/// Two forces of one file in flight at a crash, each over a write to the same sector: the crash
+/// may lose both writes, putting back what the sector held before the first.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_crash_may_lose_the_writes_of_two_forces_in_flight() {
+    both_ways("the first write", |seed| {
+        let dir = Dir::new("two-forces");
+        let files = Files::new(dir.0.clone(), Some(faults(seed)));
+        let file = forced(&files);
+        for byte in [2, 3] {
+            ok(
+                &files,
+                Op::Write {
+                    file,
+                    offset: 0,
+                    buf: block(byte),
+                },
+            );
+            let Ok(_in_flight) = files.admit(Op::Sync { file }) else {
+                panic!("seed {seed}: the force is admitted")
+            };
+        }
+        files.crash();
+        let now = stored(&dir).expect("the file");
+        assert!(
+            [1, 2, 3].iter().any(|&b| now == *block(b)),
+            "seed {seed}: each write lands whole or not at all"
+        );
+        now == *block(1)
+    });
+}
+
+/// A read that would rot a bit of a sector a write in flight covers leaves the device as it is:
+/// the read answers the stored bytes, no damage is reported, and the write lands.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_read_rots_no_sector_a_write_in_flight_covers() {
+    let dir = Dir::new("rot-in-flight");
+    let files = Files::new(dir.0.clone(), Some(faults(0)));
+    let file = forced(&files);
+    files.set_faults(Faults {
+        corrupt_p: 1.0,
+        ..faults(0)
+    });
+    let Ok((op, read_after)) = files.admit(Op::Read {
+        file,
+        offset: 0,
+        buf: AlignedBuf::zeroed(SECTOR),
+    }) else {
+        panic!("the read is admitted")
+    };
+    let read = files.perform(op);
+    let Ok((op, write_after)) = files.admit(Op::Write {
+        file,
+        offset: 0,
+        buf: block(2),
+    }) else {
+        panic!("the write is admitted")
+    };
+    let (buf, done) = files.complete(read_after, read);
+    assert_eq!(Ok(Done::Read(SECTOR)), done);
+    assert_eq!(*block(1), *buf.expect("the buffer"));
+    let out = files.perform(op);
+    assert_eq!(Ok(Done::Written), files.complete(write_after, out).1);
+    assert_eq!(Vec::<super::Damage>::new(), files.damage());
+    assert_eq!(Some((*block(2)).to_vec()), stored(&dir));
+}
+
+/// A bit rotted on the forced `f`, then an unforced rewrite: the damage lasts after a crash
+/// exactly when the crash loses the rewrite, and the crash loses it in some seeds and keeps it in
+/// others.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_crash_that_loses_the_rewrite_of_a_rotted_sector_brings_its_damage_back() {
+    both_ways("the rewrite", |seed| {
+        let dir = Dir::new("rot-rewrite");
+        let files = Files::new(dir.0.clone(), Some(faults(seed)));
+        let file = forced(&files);
+        files.set_faults(Faults {
+            corrupt_p: 1.0,
+            ..faults(seed)
+        });
+        let read = Op::Read {
+            file,
+            offset: 0,
+            buf: AlignedBuf::zeroed(SECTOR),
+        };
+        let (rotted, _) = run(&files, read);
+        let rotted = rotted.expect("the buffer");
+        files.set_faults(faults(seed));
+        let buf = block(2);
+        ok(
+            &files,
+            Op::Write {
+                file,
+                offset: 0,
+                buf,
+            },
+        );
+        assert_eq!(
+            Vec::<Lasting>::new(),
+            files.lasting(),
+            "seed {seed}: a rewrite ends it"
+        );
+        files.crash();
+        let now = stored(&dir).expect("the file");
+        let kept = now == *block(2);
+        assert!(
+            kept || now == *rotted,
+            "seed {seed}: the rewrite lands whole or not at all"
+        );
+        let lasting: Vec<_> = files.lasting().iter().map(|l| l.bytes().to_vec()).collect();
+        let expected = if kept {
+            vec![]
+        } else {
+            vec![vec![lasting_byte(&rotted)]]
+        };
+        assert_eq!(
+            expected, lasting,
+            "seed {seed}: the damage lasts only on the rotted bytes"
+        );
+        kept
+    });
+}
+
+/// Returns the one-byte range of the byte of `rotted` that differs from `block(1)`.
+fn lasting_byte(rotted: &[u8]) -> std::ops::Range<u64> {
+    let at = rotted.iter().position(|&b| b != 1).expect("a rotted byte") as u64;
+    at..at + 1
+}

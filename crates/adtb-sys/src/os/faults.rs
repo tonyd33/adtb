@@ -16,6 +16,10 @@ pub(crate) struct Injector {
     faults: Faults,
     rng: SplitMix,
     crashed: bool,
+    /// The number of ops admitted.
+    admitted: u64,
+    /// What follows the completion of each op the device runs, by the number of its admission.
+    inflight: BTreeMap<u64, Hook>,
     /// The path of each file open in this process and not removed.
     paths: HashMap<FileId, String>,
     /// Each file's writes since its last force.
@@ -26,13 +30,102 @@ pub(crate) struct Injector {
     entries: Vec<Entry>,
     /// The path, offset and length of each write the faults lost, in admission order.
     lost: Vec<(String, u64, u64)>,
+    /// Each fault that damaged the device, in the order caused.
+    caused: Vec<Caused>,
+    /// The unreadable sectors each unforced write made readable, by path and sector index,
+    /// unreadable again if a crash loses the write.
+    ended: BTreeMap<u64, Vec<(String, u64)>>,
+    /// The sectors of the faults that hold bytes, by fault index and sector index, each unforced
+    /// write rewrote as meant, held again if a crash loses the write.
+    ended_held: BTreeMap<u64, Vec<(usize, u64)>>,
+    /// The path prefixes of the files no read or write damages.
+    spared: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 struct Pending {
     /// The contents of each sector written since the last force, as the force left it.
     base: BTreeMap<u64, Vec<u8>>,
-    writes: Vec<(u64, Vec<u8>)>,
+    /// The number of each write's admission, its offset and its bytes.
+    writes: Vec<(u64, u64, Vec<u8>)>,
+}
+
+/// A fault the injector caused that damages the device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Damage {
+    op: u64,
+    path: String,
+    kind: DamageKind,
+}
+
+impl Damage {
+    /// Returns the number of ops the runtime admitted before the one that caused it.
+    pub fn op(&self) -> u64 {
+        self.op
+    }
+
+    /// Returns the file the op named, as it was named then.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn kind(&self) -> DamageKind {
+        self.kind
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageKind {
+    /// Sector number `sector` fails every read until it is written again.
+    Latent { sector: u64 },
+    /// The stored byte at offset `byte` had the bits `bit` flipped.
+    Corrupt { byte: u64, bit: u8 },
+    /// A write of `len` bytes meant for offset `offset` landed at offset `target` instead, and
+    /// left what `offset` held before.
+    Misdirected { offset: u64, target: u64, len: u64 },
+}
+
+/// A damage the device still holds and the bytes that still hold it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lasting {
+    damage: Damage,
+    path: String,
+    bytes: Vec<Range<u64>>,
+}
+
+impl Lasting {
+    pub fn damage(&self) -> &Damage {
+        &self.damage
+    }
+
+    /// Returns the path of the damaged file now.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Returns the byte ranges of the file that still hold the damage.
+    pub fn bytes(&self) -> &[Range<u64>] {
+        &self.bytes
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Caused {
+    damage: Damage,
+    /// The damaged file's path now, `None` once it is removed or replaced.
+    now: Option<String>,
+    mark: Mark,
+    /// The sectors of a mark that holds bytes a later write rewrote as meant.
+    rewritten: BTreeSet<u64>,
+}
+
+/// What on the device shows a fault still lasts.
+#[derive(Clone, Debug)]
+enum Mark {
+    /// The sector of this number is unreadable.
+    Unreadable(u64),
+    /// Each run of bytes the fault left, from its offset.
+    Holds(Vec<(u64, Vec<u8>)>),
 }
 
 #[derive(Debug)]
@@ -50,6 +143,9 @@ enum Undo {
     Restore {
         path: String,
         bytes: Vec<u8>,
+        /// The faults whose file it was, by index, and its unreadable sectors.
+        caused: Vec<usize>,
+        unreadable: Vec<u64>,
     },
     RemovedDir {
         path: String,
@@ -58,6 +154,9 @@ enum Undo {
         from: String,
         to: String,
         over: Over,
+        /// The faults of the file it replaced, by index, and its unreadable sectors.
+        caused: Vec<usize>,
+        unreadable: Vec<u64>,
     },
 }
 
@@ -78,9 +177,9 @@ pub struct Loss {
     pub torn: usize,
 }
 
-/// What the injector does once the device completes an op it admitted.
+/// The number of an op's admission, by which the injector finds what follows its completion.
 #[derive(Debug)]
-pub(crate) struct After(Hook);
+pub(crate) struct After(u64);
 
 #[derive(Debug)]
 enum Hook {
@@ -91,12 +190,12 @@ enum Hook {
     },
     Read {
         path: String,
-        file: FileId,
         offset: u64,
     },
+    /// A write in flight over these bytes of the file at `path`.
     Written {
         path: String,
-        sectors: Range<u64>,
+        bytes: Range<u64>,
     },
     /// The writes the force covers, returned to pending if the device fails it.
     Forced(Option<(String, Pending)>),
@@ -185,12 +284,201 @@ impl Injector {
             faults,
             rng: SplitMix(faults.seed),
             crashed: false,
+            admitted: 0,
+            inflight: BTreeMap::new(),
             paths: HashMap::new(),
             pending: BTreeMap::new(),
             bad: BTreeSet::new(),
             entries: Vec::new(),
             lost: Vec::new(),
+            caused: Vec::new(),
+            ended: BTreeMap::new(),
+            ended_held: BTreeMap::new(),
+            spared: Vec::new(),
         }
+    }
+
+    /// Damage no file whose path starts with one of `prefixes` from now on, nor any spared
+    /// before.
+    pub(crate) fn spare(&mut self, prefixes: Vec<String>) {
+        self.spared.extend(prefixes);
+    }
+
+    /// Returns the faults an op on the file at `path` draws from: none that damage the device
+    /// when the file is spared.
+    fn faults_for(&self, path: &str) -> Faults {
+        if self.spared.iter().any(|p| path.starts_with(p.as_str())) {
+            Faults {
+                latent_p: 0.0,
+                corrupt_p: 0.0,
+                misdirect_p: 0.0,
+                ..self.faults
+            }
+        } else {
+            self.faults
+        }
+    }
+
+    pub(crate) fn damage(&self) -> Vec<Damage> {
+        self.caused.iter().map(|c| c.damage.clone()).collect()
+    }
+
+    /// Returns each damage whose fault the device still holds: a sector still unreadable, or
+    /// the sectors' worth of bytes a rotted bit or a misdirected write left that still hold what
+    /// the fault left and that no later write has rewritten as meant.
+    pub(crate) fn lasting(&self, files: &Files) -> Vec<Lasting> {
+        self.caused
+            .iter()
+            .filter_map(|c| {
+                let path = c.now.clone()?;
+                let bytes = self.lasts(files, &path, &c.mark, &c.rewritten);
+                (!bytes.is_empty()).then(|| Lasting {
+                    damage: c.damage.clone(),
+                    path,
+                    bytes,
+                })
+            })
+            .collect()
+    }
+
+    /// Returns the byte ranges of the file at `now` that still hold what `mark` says, each
+    /// within one sector, but for the sectors in `rewritten`.
+    fn lasts(
+        &self,
+        files: &Files,
+        now: &str,
+        mark: &Mark,
+        rewritten: &BTreeSet<u64>,
+    ) -> Vec<Range<u64>> {
+        let size = self.faults.sector;
+        match mark {
+            Mark::Unreadable(sector) => {
+                let start = sector * size;
+                if self.bad.contains(&(now.to_owned(), *sector)) {
+                    std::iter::once(start..start + size).collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            Mark::Holds(runs) => {
+                let Ok(f) = File::open(files.path(now)) else {
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                for (at, bytes) in runs {
+                    let end = at + bytes.len() as u64;
+                    let mut from = *at;
+                    while from < end {
+                        let to = ((from / size + 1) * size).min(end);
+                        let held = &bytes[(from - at) as usize..(to - at) as usize];
+                        let mut found = vec![0; held.len()];
+                        if !rewritten.contains(&(from / size))
+                            && f.read_exact_at(&mut found, from).is_ok()
+                            && found == held
+                        {
+                            out.push(from..to);
+                        }
+                        from = to;
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// Make readable the unreadable sectors the bytes `bytes` of the file at `path` cover, and end
+    /// there every fault holding bytes caused before its admission, as the write admitted as `id`
+    /// reaches them.
+    fn rewritten(&mut self, id: u64, path: &str, bytes: Range<u64>) {
+        let sectors = self.sectors(bytes.start, bytes.end - bytes.start);
+        let mut ended = Vec::new();
+        for s in sectors.clone() {
+            let key = (path.to_owned(), s);
+            if self.bad.remove(&key) {
+                ended.push(key);
+            }
+        }
+        let mut held = Vec::new();
+        for (k, c) in self.caused.iter_mut().enumerate() {
+            if c.damage.op >= id || c.now.as_deref() != Some(path) {
+                continue;
+            }
+            let Mark::Holds(runs) = &c.mark else {
+                continue;
+            };
+            let size = self.faults.sector;
+            let theirs = runs
+                .iter()
+                .flat_map(|(at, b)| *at / size..(at + b.len() as u64).div_ceil(size));
+            for s in theirs.filter(|s| sectors.contains(s)).collect::<Vec<_>>() {
+                if c.rewritten.insert(s) {
+                    held.push((k, s));
+                }
+            }
+        }
+        if self.faults.lose_unsynced && !ended.is_empty() {
+            self.ended.insert(id, ended);
+        }
+        if self.faults.lose_unsynced && !held.is_empty() {
+            self.ended_held.insert(id, held);
+        }
+    }
+
+    /// Make unreadable again the sectors the write admitted as `id` made readable, but for those
+    /// `kept` covers.
+    fn unended(&mut self, id: u64, kept: &[(u64, Vec<u8>)]) {
+        let size = self.faults.sector;
+        for (path, s) in self.ended.remove(&id).unwrap_or_default() {
+            let span = s * size..(s + 1) * size;
+            let covered = kept
+                .iter()
+                .any(|(at, b)| *at <= span.start && at + b.len() as u64 >= span.end);
+            if !covered {
+                self.bad.insert((path, s));
+            }
+        }
+        for (k, s) in self.ended_held.remove(&id).unwrap_or_default() {
+            let span = s * size..(s + 1) * size;
+            let covered = kept
+                .iter()
+                .any(|(at, b)| *at <= span.start && at + b.len() as u64 >= span.end);
+            if !covered {
+                self.caused[k].rewritten.remove(&s);
+            }
+        }
+    }
+
+    /// Returns an injector of no faults over the same sectors, whose device keeps the damage
+    /// this one's faults left and reports it, and fail every op this one admits from now on.
+    pub(crate) fn restart(&mut self) -> Injector {
+        self.crashed = true;
+        let mut next = Injector::new(Faults {
+            seed: self.faults.seed,
+            atomic_unit: self.faults.atomic_unit,
+            ..Faults::none(self.faults.sector)
+        });
+        next.admitted = self.admitted;
+        next.bad = self.bad.clone();
+        next.caused = self.caused.clone();
+        next
+    }
+
+    fn cause(&mut self, op: u64, path: &str, kind: DamageKind, mark: Mark) {
+        self.caused.push(Caused {
+            damage: Damage {
+                op,
+                path: path.to_owned(),
+                kind,
+            },
+            now: Some(path.to_owned()),
+            mark,
+            rewritten: BTreeSet::new(),
+        });
+    }
+
+    fn after(&mut self, id: u64, hook: Hook) -> After {
+        self.inflight.insert(id, hook);
+        After(id)
     }
 
     pub(crate) fn lost_writes(&self) -> Vec<(String, u64, u64)> {
@@ -226,6 +514,8 @@ impl Injector {
     /// Returns `op` as the device is to run it and what follows its completion, or its outcome
     /// when a fault completes it without the device.
     pub(crate) fn admit(&mut self, files: &Files, op: Op) -> Result<(Op, After), Outcome> {
+        let id = self.admitted;
+        self.admitted += 1;
         if self.crashed {
             return Err((buffer(op), Err(IoError::Failed)));
         }
@@ -242,14 +532,15 @@ impl Injector {
                 let hook = match self.paths.get(&file) {
                     Some(path) => Hook::Read {
                         path: path.clone(),
-                        file,
                         offset,
                     },
                     None => Hook::Nothing,
                 };
-                return Ok((Op::Read { file, offset, buf }, After(hook)));
+                return Ok((Op::Read { file, offset, buf }, self.after(id, hook)));
             }
-            Op::Write { file, offset, buf } => return self.admit_write(files, file, offset, buf),
+            Op::Write { file, offset, buf } => {
+                return self.admit_write(files, id, file, offset, buf);
+            }
             Op::Allocate { file, len } => {
                 let file_len = match files.file(file).metadata() {
                     Ok(m) => m.len(),
@@ -261,7 +552,7 @@ impl Injector {
                     AllocateFate::Run => Hook::Nothing,
                 }
             }
-            Op::Sync { file } => return self.admit_sync(files, file),
+            Op::Sync { file } => return self.admit_sync(files, id, file),
             Op::SyncDir { .. } if decide_force(&mut self.rng, &self.faults) == ForceFate::Fail => {
                 return Err((None, Err(IoError::Failed)));
             }
@@ -300,7 +591,7 @@ impl Injector {
             }
             _ => Hook::Nothing,
         };
-        Ok((op, After(hook)))
+        Ok((op, self.after(id, hook)))
     }
 
     /// Returns the outcome of an op [`Injector::admit`] passed to the device, given what the
@@ -309,8 +600,16 @@ impl Injector {
         if self.crashed {
             return (out.0, Err(IoError::Failed));
         }
-        match after.0 {
-            Hook::Read { path, file, offset } => return self.read(files, path, file, offset, out),
+        let hook = self.inflight.remove(&after.0).unwrap_or_else(|| {
+            panic!(
+                "op {} completes once, after its admission and before any crash",
+                after.0
+            )
+        });
+        match hook {
+            Hook::Read { path, offset } => {
+                return self.read(files, after.0, path, offset, out);
+            }
             Hook::Forced(Some((path, forced))) if out.1.is_err() => self.unforced(path, forced),
             _ if out.1.is_err() => {}
             Hook::Opened { path, existed } => {
@@ -321,21 +620,16 @@ impl Injector {
                     }
                 }
             }
-            Hook::Written { path, sectors } => {
-                for s in sectors {
-                    self.bad.remove(&(path.clone(), s));
+            Hook::Written { path, bytes } => self.rewritten(after.0, &path, bytes),
+            Hook::Forced(Some((_, forced))) => {
+                for (id, ..) in forced.writes {
+                    self.ended.remove(&id);
+                    self.ended_held.remove(&id);
                 }
             }
             Hook::SyncedDir { dir } => self.entries.retain(|e| e.parent != dir),
             Hook::Removed { path, bytes } => self.removed(path, bytes),
-            Hook::RemovedDir { path } => {
-                if self.faults.lose_unsynced {
-                    self.entries.push(Entry {
-                        parent: parent(&path).to_owned(),
-                        undo: Undo::RemovedDir { path },
-                    });
-                }
-            }
+            Hook::RemovedDir { path } => self.removed_dir(path),
             Hook::Renamed { from, to, over } => self.renamed(from, to, over),
             Hook::CreatedDir { dir, existed } => {
                 if !existed {
@@ -356,19 +650,95 @@ impl Injector {
         }
     }
 
+    /// Settle each op the device ran and whose completion a crash cut off, as the device left it:
+    /// a creation, removal or rename that reached the directory is unforced, and a force
+    /// covered nothing. Forces return their writes newest first, so each older force's contents
+    /// of a sector come out on top.
+    fn settle(&mut self, files: &Files) {
+        let exists = |p: &str| files.path(p).exists();
+        let mut forced = Vec::new();
+        for hook in std::mem::take(&mut self.inflight).into_values() {
+            match hook {
+                Hook::Opened {
+                    path,
+                    existed: false,
+                } if exists(&path) => self.created(path, false),
+                Hook::CreatedDir {
+                    dir,
+                    existed: false,
+                } if exists(&dir) => self.created(dir, true),
+                Hook::Removed { path, bytes } if !exists(&path) => self.removed(path, bytes),
+                Hook::RemovedDir { path } if !exists(&path) => self.removed_dir(path),
+                Hook::Renamed { from, to, over } if !exists(&from) && exists(&to) => {
+                    self.renamed(from, to, over);
+                }
+                Hook::Forced(Some(force)) => forced.push(force),
+                _ => {}
+            }
+        }
+        for (path, writes) in forced.into_iter().rev() {
+            self.unforced(path, writes);
+        }
+    }
+
+    fn removed_dir(&mut self, path: String) {
+        if self.faults.lose_unsynced {
+            self.entries.push(Entry {
+                parent: parent(&path).to_owned(),
+                undo: Undo::RemovedDir { path },
+            });
+        }
+    }
+
+    /// End the faults of the file at `path`, as it is removed or replaced. Returns the indexes
+    /// of those that were its faults and the sectors of it that were unreadable.
+    fn gone(&mut self, path: &str) -> (Vec<usize>, Vec<u64>) {
+        let mut caused = Vec::new();
+        for (k, c) in self.caused.iter_mut().enumerate() {
+            if c.now.as_deref() == Some(path) {
+                c.now = None;
+                caused.push(k);
+            }
+        }
+        let mut unreadable = Vec::new();
+        self.bad.retain(|(p, s)| {
+            let theirs = p == path;
+            if theirs {
+                unreadable.push(*s);
+            }
+            !theirs
+        });
+        (caused, unreadable)
+    }
+
     fn removed(&mut self, path: String, bytes: Option<Vec<u8>>) {
         self.pending.remove(&path);
         self.paths.retain(|_, p| *p != path);
-        self.bad.retain(|(p, _)| *p != path);
+        let (caused, unreadable) = self.gone(&path);
         if let Some(bytes) = bytes {
             self.entries.push(Entry {
                 parent: parent(&path).to_owned(),
-                undo: Undo::Restore { path, bytes },
+                undo: Undo::Restore {
+                    path,
+                    bytes,
+                    caused,
+                    unreadable,
+                },
             });
         }
     }
 
     fn renamed(&mut self, from: String, to: String, over: Over) {
+        let (caused, unreadable) = if matches!(over, Over::File(_)) {
+            self.gone(&to)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        for c in &mut self.caused {
+            if let Some(now) = c.now.as_deref().and_then(|p| moved(p, &from, &to)) {
+                c.now = Some(now);
+            }
+        }
         for path in self.paths.values_mut() {
             if let Some(now) = moved(path, &from, &to) {
                 *path = now;
@@ -389,7 +759,13 @@ impl Injector {
         if self.faults.lose_unsynced {
             self.entries.push(Entry {
                 parent: parent(&to).to_owned(),
-                undo: Undo::Renamed { from, to, over },
+                undo: Undo::Renamed {
+                    from,
+                    to,
+                    over,
+                    caused,
+                    unreadable,
+                },
             });
         }
     }
@@ -399,14 +775,7 @@ impl Injector {
         offset / s..(offset + len).div_ceil(s)
     }
 
-    fn read(
-        &mut self,
-        files: &Files,
-        path: String,
-        file: FileId,
-        offset: u64,
-        out: Outcome,
-    ) -> Outcome {
+    fn read(&mut self, files: &Files, id: u64, path: String, offset: u64, out: Outcome) -> Outcome {
         let (mut buf, n) = match out {
             (Some(buf), Ok(Done::Read(n))) => (buf, n),
             out => return out,
@@ -415,41 +784,88 @@ impl Injector {
         let unreadable = self
             .sectors(offset, n)
             .any(|s| self.bad.contains(&(path.clone(), s)));
-        match decide_read(&mut self.rng, &self.faults, offset, n, unreadable) {
+        let faults = self.faults_for(&path);
+        match decide_read(&mut self.rng, &faults, offset, n, unreadable) {
             ReadFate::Latent { sector } => {
-                self.bad.insert((path, sector));
+                self.bad.insert((path.clone(), sector));
+                self.cause(
+                    id,
+                    &path,
+                    DamageKind::Latent { sector },
+                    Mark::Unreadable(sector),
+                );
                 return (Some(buf), Err(IoError::Failed));
             }
             ReadFate::Unreadable => return (Some(buf), Err(IoError::Failed)),
-            ReadFate::Corrupt { byte, bit } => {
+            ReadFate::Corrupt { byte, bit } if !self.writing(&path, byte / self.faults.sector) => {
                 buf[(byte - offset) as usize] ^= bit;
-                let stored = AlignedBuf::from_slice(&buf[..n as usize]);
-                let Ok(()) = files.file(file).write_all_at(&stored, offset) else {
+                let Ok(left) = self.rot(files, &path, byte, bit) else {
                     return (Some(buf), Err(IoError::Failed));
                 };
-                let sector = self.faults.sector;
-                if let Some(base) = self
-                    .pending
-                    .get_mut(&path)
-                    .and_then(|p| p.base.get_mut(&(byte / sector)))
-                {
-                    base[(byte % sector) as usize] ^= bit;
-                }
+                self.cause(id, &path, DamageKind::Corrupt { byte, bit }, left);
             }
-            ReadFate::Clean => {}
+            ReadFate::Corrupt { .. } | ReadFate::Clean => {}
         }
         (Some(buf), Ok(Done::Read(n as usize)))
+    }
+
+    /// Returns whether a write in flight to the file at `path` covers sector number `sector`.
+    fn writing(&self, path: &str, sector: u64) -> bool {
+        let size = self.faults.sector;
+        self.inflight.values().any(|h| {
+            matches!(h, Hook::Written { path: p, bytes }
+                if p == path && bytes.start < (sector + 1) * size && sector * size < bytes.end)
+        })
+    }
+
+    /// Flip the bits `bit` of the stored byte at offset `byte` of the file at `path`, and of the
+    /// contents a crash may put back there. Returns the mark of the byte as it leaves it.
+    ///
+    /// Precondition: no write in flight covers the byte's sector.
+    fn rot(&mut self, files: &Files, path: &str, byte: u64, bit: u8) -> io::Result<Mark> {
+        let sector = self.faults.sector;
+        let start = byte / sector * sector;
+        let fd = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(files.path(path))?;
+        let mut stored = vec![0; sector as usize];
+        let n = fd.read_at(&mut stored, start)?;
+        stored.truncate(n);
+        let at = usize::try_from(byte - start).expect("a sector's offsets fit a usize");
+        let Some(b) = stored.get_mut(at) else {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        };
+        *b ^= bit;
+        let left = *b;
+        fd.write_all_at(&stored, start)?;
+        if let Some(p) = self.pending.get_mut(path) {
+            if let Some(base) = p.base.get_mut(&(byte / sector)) {
+                base[at] ^= bit;
+            }
+            for (_, offset, bytes) in &mut p.writes {
+                if let Some(b) = byte
+                    .checked_sub(*offset)
+                    .and_then(|k| bytes.get_mut(k as usize))
+                {
+                    *b ^= bit;
+                }
+            }
+        }
+        Ok(Mark::Holds(vec![(byte, vec![left])]))
     }
 
     fn admit_write(
         &mut self,
         files: &Files,
+        id: u64,
         file: FileId,
         offset: u64,
         buf: AlignedBuf,
     ) -> Result<(Op, After), Outcome> {
         let Some(path) = self.paths.get(&file).cloned() else {
-            return Ok((Op::Write { file, offset, buf }, After(Hook::Nothing)));
+            let after = self.after(id, Hook::Nothing);
+            return Ok((Op::Write { file, offset, buf }, after));
         };
         let fd = files.file(file);
         let len = buf.len() as u64;
@@ -457,13 +873,14 @@ impl Injector {
             Ok(m) => m.len(),
             Err(e) => return Err((Some(buf), Err(error(&e)))),
         };
-        let target = match decide_write(&mut self.rng, &self.faults, offset, len, file_len) {
+        let faults = self.faults_for(&path);
+        let target = match decide_write(&mut self.rng, &faults, offset, len, file_len) {
             WriteFate::Full => return Err((Some(buf), Err(IoError::Full))),
             WriteFate::Fail { landed } => {
                 for part in landed {
                     let at = (part.start - offset) as usize..(part.end - offset) as usize;
                     let part_buf = AlignedBuf::from_slice(&buf[at]);
-                    let Ok(()) = self.land(&fd, &path, part.start, &part_buf) else {
+                    let Ok(()) = self.land(&fd, &path, id, part.start, &part_buf) else {
                         break;
                     };
                 }
@@ -475,30 +892,84 @@ impl Injector {
             }
             WriteFate::At(target) => target,
         };
-        if self.record(&fd, &path, target, &buf).is_err() {
+        if target != offset {
+            let landed = target..target + len;
+            let read = |at: u64| {
+                let mut old = vec![0; buf.len()];
+                let n = fd.read_at(&mut old, at).unwrap_or(0);
+                old.truncate(n);
+                old
+            };
+            let mut runs = self.differing(target, &buf, &read(target));
+            let old = read(offset);
+            let stale = offset..offset + old.len() as u64;
+            if stale.end <= landed.start || landed.end <= stale.start {
+                runs.extend(self.differing(offset, &old, &buf));
+            }
+            let kind = DamageKind::Misdirected {
+                offset,
+                target,
+                len,
+            };
+            self.cause(id, &path, kind, Mark::Holds(runs));
+        }
+        if self.record(&fd, &path, id, target, &buf).is_err() {
             return Err((Some(buf), Err(IoError::Failed)));
         }
-        let sectors = self.sectors(target, len);
         let op = Op::Write {
             file,
             offset: target,
             buf,
         };
-        Ok((op, After(Hook::Written { path, sectors })))
+        let bytes = target..target + len;
+        let after = self.after(id, Hook::Written { path, bytes });
+        Ok((op, after))
     }
 
-    /// Write `bytes` at `offset` of the file at `path`, remembering what it replaces.
-    fn land(&mut self, fd: &File, path: &str, offset: u64, bytes: &[u8]) -> io::Result<()> {
-        self.record(fd, path, offset, bytes)?;
-        fd.write_all_at(bytes, offset)?;
-        for s in self.sectors(offset, bytes.len() as u64) {
-            self.bad.remove(&(path.to_owned(), s));
+    /// Returns the sectors' worth of `bytes`, from offset `at`, that differ from `other` at the
+    /// same positions, each with its offset; past `other`'s end every byte differs.
+    fn differing(&self, at: u64, bytes: &[u8], other: &[u8]) -> Vec<(u64, Vec<u8>)> {
+        let size = self.faults.sector;
+        let mut out = Vec::new();
+        let mut from = at;
+        let end = at + bytes.len() as u64;
+        while from < end {
+            let to = ((from / size + 1) * size).min(end);
+            let (lo, hi) = ((from - at) as usize, (to - at) as usize);
+            if other.get(lo..hi) != Some(&bytes[lo..hi]) {
+                out.push((from, bytes[lo..hi].to_vec()));
+            }
+            from = to;
         }
+        out
+    }
+
+    /// Write `bytes` at `offset` of the file at `path` for the op admitted as `id`, remembering
+    /// what it replaces.
+    fn land(
+        &mut self,
+        fd: &File,
+        path: &str,
+        id: u64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.record(fd, path, id, offset, bytes)?;
+        fd.write_all_at(bytes, offset)?;
+        self.rewritten(id, path, offset..offset + bytes.len() as u64);
         Ok(())
     }
 
-    /// Remember a write of `bytes` at `offset` of the file at `path` and what it replaces.
-    fn record(&mut self, fd: &File, path: &str, offset: u64, bytes: &[u8]) -> io::Result<()> {
+    /// Remember the write admitted as `id` of `bytes` at `offset` of the file at `path`, and what
+    /// it replaces.
+    fn record(
+        &mut self,
+        fd: &File,
+        path: &str,
+        id: u64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         if !self.faults.lose_unsynced {
             return Ok(());
         }
@@ -513,22 +984,72 @@ impl Injector {
             fd.read_at(&mut old, s * sector)?;
             pending.base.insert(s, old.to_vec());
         }
-        pending.writes.push((offset, bytes.to_vec()));
+        pending.writes.push((id, offset, bytes.to_vec()));
         Ok(())
     }
 
-    fn admit_sync(&mut self, files: &Files, file: FileId) -> Result<(Op, After), Outcome> {
+    fn admit_sync(&mut self, files: &Files, id: u64, file: FileId) -> Result<(Op, After), Outcome> {
         let path = self.paths.get(&file).cloned();
-        if decide_force(&mut self.rng, &self.faults) == ForceFate::Fail {
-            if let Some(path) = path
-                && let Some(pending) = self.pending.remove(&path)
-            {
-                self.lose(files, &path, pending);
+        let fate = decide_force(&mut self.rng, &self.faults);
+        let covered = path.and_then(|p| self.covered(&p).map(|c| (p, c)));
+        if fate == ForceFate::Fail {
+            if let Some((path, covered)) = covered {
+                self.lose(files, &path, covered);
             }
             return Err((None, Err(IoError::Failed)));
         }
-        let forced = path.and_then(|p| self.pending.remove(&p).map(|f| (p, f)));
-        Ok((Op::Sync { file }, After(Hook::Forced(forced))))
+        Ok((Op::Sync { file }, self.after(id, Hook::Forced(covered))))
+    }
+
+    /// Take from the writes to `path` no force covers those a force admitted now covers, with
+    /// the contents of their sectors: each completed write that shares no sector with a write in
+    /// flight, directly or through other writes sharing sectors.
+    fn covered(&mut self, path: &str) -> Option<Pending> {
+        let sector = self.faults.sector;
+        let span = |offset: u64, bytes: &[u8]| {
+            offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
+        };
+        let inflight = &self.inflight;
+        let pending = self.pending.get_mut(path)?;
+        let mut stays: Vec<bool> = pending
+            .writes
+            .iter()
+            .map(|(id, ..)| inflight.contains_key(id))
+            .collect();
+        let mut held: BTreeSet<u64> = BTreeSet::new();
+        for ((_, offset, bytes), _) in pending.writes.iter().zip(&stays).filter(|(_, s)| **s) {
+            held.extend(span(*offset, bytes));
+        }
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for ((_, offset, bytes), stay) in pending.writes.iter().zip(&mut stays) {
+                if !*stay && span(*offset, bytes).any(|s| held.contains(&s)) {
+                    *stay = true;
+                    held.extend(span(*offset, bytes));
+                    grew = true;
+                }
+            }
+        }
+        let mut covered = Pending::default();
+        for (write, stay) in std::mem::take(&mut pending.writes).into_iter().zip(stays) {
+            if stay {
+                pending.writes.push(write);
+            } else {
+                covered.writes.push(write);
+            }
+        }
+        for (s, contents) in std::mem::take(&mut pending.base) {
+            if held.contains(&s) {
+                pending.base.insert(s, contents);
+            } else {
+                covered.base.insert(s, contents);
+            }
+        }
+        if pending.writes.is_empty() {
+            self.pending.remove(path);
+        }
+        (!covered.writes.is_empty()).then_some(covered)
     }
 
     /// Return the writes a force that failed on the device took, ahead of any written since.
@@ -538,21 +1059,37 @@ impl Injector {
                 forced.base.entry(s).or_insert(contents);
             }
             forced.writes.extend(later.writes);
+            forced.writes.sort_by_key(|(id, ..)| *id);
         }
         self.pending.insert(path, forced);
     }
 
     /// Put back on the device any subset of `pending`'s writes, each whole or torn, over the
-    /// contents the last force left. Returns the writes it dropped and tore.
+    /// contents the last force left, and the unreadable sectors those not kept whole ended. Returns
+    /// the writes it dropped and tore.
+    ///
+    /// A file a removal or rename in flight took away lost its writes with it.
     fn lose(&mut self, files: &Files, path: &str, pending: Pending) -> Loss {
+        let full = files.path(path);
+        let fd = match OpenOptions::new().write(true).open(&full) {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.taking(path) => {
+                return Loss::default();
+            }
+            Err(e) => panic!("reopen {full:?} to lose its writes: {e}"),
+        };
         let unit = self.faults.atomic_unit;
         let mut kept = Vec::new();
         let mut loss = Loss::default();
-        for (offset, bytes) in pending.writes {
+        let mut partial = Vec::new();
+        for (id, offset, bytes) in pending.writes {
             let len = bytes.len() as u64;
             let before = kept.len();
             match decide_unforced(&mut self.rng, &self.faults, len, true) {
-                Landing::Whole => kept.push((offset, bytes)),
+                Landing::Whole => {
+                    self.ended.remove(&id);
+                    kept.push((offset, bytes));
+                }
                 Landing::Lost => {}
                 Landing::Torn(mask) => {
                     for (k, &lands) in (0u64..).zip(&mask) {
@@ -570,13 +1107,12 @@ impl Injector {
             if kept.len() == before {
                 loss.lost += 1;
             }
+            partial.push(id);
+        }
+        for id in partial {
+            self.unended(id, &kept);
         }
         let sector = self.faults.sector;
-        let full = files.path(path);
-        let fd = OpenOptions::new()
-            .write(true)
-            .open(&full)
-            .unwrap_or_else(|e| panic!("reopen {full:?} to lose its writes: {e}"));
         let end = fd.metadata().map_or(0, |m| m.len());
         for (s, mut contents) in pending.base {
             let start = s * sector;
@@ -600,11 +1136,35 @@ impl Injector {
         loss
     }
 
+    /// Move the faults and unreadable sectors of the files at or under `to` back under `from`,
+    /// as a crash undoes their rename.
+    fn moved_back(&mut self, to: &str, from: &str) {
+        for c in &mut self.caused {
+            if let Some(now) = c.now.as_deref().and_then(|p| moved(p, to, from)) {
+                c.now = Some(now);
+            }
+        }
+        self.bad = std::mem::take(&mut self.bad)
+            .into_iter()
+            .map(|(p, s)| (moved(&p, to, from).unwrap_or(p), s))
+            .collect();
+    }
+
+    /// Returns whether a removal or rename in flight takes the file at `path` away.
+    fn taking(&self, path: &str) -> bool {
+        self.inflight.values().any(|h| match h {
+            Hook::Removed { path: p, .. } => p == path,
+            Hook::Renamed { from, .. } => moved(path, from, from).is_some(),
+            _ => false,
+        })
+    }
+
     /// Stop the device as a power loss would, losing what the faults allow.
     ///
     /// Returns the unforced writes it dropped and tore.
     pub(crate) fn crash(&mut self, files: &Files) -> Loss {
         self.crashed = true;
+        self.settle(files);
         let mut loss = Loss::default();
         for (path, pending) in std::mem::take(&mut self.pending) {
             let file = self.lose(files, &path, pending);
@@ -612,18 +1172,47 @@ impl Injector {
             loss.torn += file.torn;
         }
         let keep = self.rng.below(self.entries.len() as u64 + 1) as usize;
-        for entry in self.entries.drain(keep..).rev() {
+        let undone: Vec<Entry> = self.entries.drain(keep..).rev().collect();
+        for entry in undone {
             let r = match entry.undo {
                 Undo::Create { path, dir: true } => fs::remove_dir_all(files.path(&path)),
-                Undo::Create { path, dir: false } => fs::remove_file(files.path(&path)),
-                Undo::Restore { path, bytes } => fs::write(files.path(&path), bytes),
+                Undo::Create { path, dir: false } => {
+                    let _ = self.gone(&path);
+                    fs::remove_file(files.path(&path))
+                }
+                Undo::Restore {
+                    path,
+                    bytes,
+                    caused,
+                    unreadable,
+                } => {
+                    for k in caused {
+                        self.caused[k].now = Some(path.clone());
+                    }
+                    self.bad
+                        .extend(unreadable.into_iter().map(|s| (path.clone(), s)));
+                    fs::write(files.path(&path), bytes)
+                }
                 Undo::RemovedDir { path } => fs::create_dir(files.path(&path)),
-                Undo::Renamed { from, to, over } => fs::rename(files.path(&to), files.path(&from))
-                    .and_then(|()| match over {
+                Undo::Renamed {
+                    from,
+                    to,
+                    over,
+                    caused,
+                    unreadable,
+                } => {
+                    self.moved_back(&to, &from);
+                    for k in caused {
+                        self.caused[k].now = Some(to.clone());
+                    }
+                    self.bad
+                        .extend(unreadable.into_iter().map(|s| (to.clone(), s)));
+                    fs::rename(files.path(&to), files.path(&from)).and_then(|()| match over {
                         Over::Nothing => Ok(()),
                         Over::EmptyDir => fs::create_dir(files.path(&to)),
                         Over::File(bytes) => fs::write(files.path(&to), bytes),
-                    }),
+                    })
+                }
             };
             match r {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {

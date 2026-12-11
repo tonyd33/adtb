@@ -148,7 +148,12 @@ OsRuntime::with_faults(root, backend, Faults {
   lose_unsynced: true, no_space, sector: 4096, atomic_unit: 4096,
 }) -> OsRuntime
 rt.set_faults(faults)   // from now on; what earlier faults left stays; the sector and atomic unit stay
-rt.crash()
+rt.crash() -> Loss { lost, torn }
+rt.damage() -> [Damage { op, path, kind: Latent { sector } | Corrupt { byte, bit }
+                                        | Misdirected { offset, target, len } }]
+rt.lasting() -> [Lasting { damage, path, bytes }]  // those the device still holds, and where
+rt.spare(prefixes)       // from now on, no damage to files under these paths
+rt.restarted() -> OsRuntime
 ```
 
 `Faults` is the one fault policy of §3, shared with the simulator
@@ -165,18 +170,49 @@ when the faults it is given change either.
 
 Postconditions of a runtime with faults:
 
+- The injector models a `Sync` as covering the writes to its file
+  completed before it was admitted, except one sharing a sector with a
+  write still in flight, directly or through other such writes; those
+  stay unforced even when the `Sync` succeeds. A device forces every
+  completed write.
 - A failed `Sync` leaves on the device any subset of the writes it
   would have forced, and a later `Sync` of the file succeeds without
   the rest, as ext4, XFS and Btrfs mark pages clean after a failed
   `fsync`.
+- `damage` returns each latent sector, flipped bit and misdirected
+  write the faults caused, in order: `op` is the number of ops the
+  runtime admitted before the one that caused it, and `path` the file
+  it named then. `byte`, `sector`, `offset` and `target` are positions
+  in that file; the page a position falls in is for the caller to
+  derive. A misdirected write damages both where it landed and the
+  offset it missed, which keeps what it held before. `lasting` returns
+  those the device still holds, with the file as now named and the byte
+  ranges that hold them: a sector still unreadable until a write reaches
+  it, a write a crash loses never having reached it; or the flipped
+  byte, or a sector's worth of bytes a misdirected write left at either
+  offset that differ from what was meant to be there, while they still
+  hold what the fault left and no write admitted after the fault has
+  reached them as meant, a write a crash loses never having reached
+  them.
+- `spare` stops reads and writes of files under the given path
+  prefixes from drawing a latent sector, a flipped bit or a misdirected
+  write; failures, lost writes and the losses of a crash still apply.
+- A read that flips a bit flips it in the sector as stored when the
+  read completes, never reverting a write completed since; a write in
+  flight over that sector leaves the read clean.
+- `restarted` returns a runtime over the same directory and backend,
+  as after a power cycle: it injects no faults, keeps the sectors left
+  unreadable and reports the same damage. Every op the old runtime
+  admits after it completes with `Failed`.
 - `crash` leaves the files as a crash stop does (§3): with
   `lose_unsynced`, any subset of the writes no completed `Sync` covers,
   each whole or, with `torn_p`, in any subset of its atomic units, and
   any prefix of the creations and removals no completed `SyncDir`
   covers. Every op admitted after it completes with `Failed`. An op
   the device runs across it completes with `Failed`: a write may land,
-  whole or in part, after the crash, and a directory op the device
-  finished before the crash may survive it. Dropping the runtime
+  whole or in part, after the crash; a creation, removal or rename the
+  device finished before the crash counts among the unforced ones, and
+  a `Sync` it did not complete forces nothing. Dropping the runtime
   returns once every admitted op has completed, so a new runtime over
   the directory, the restart, sees no later write.
 

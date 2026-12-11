@@ -733,18 +733,21 @@ impl<R: Runtime> Database<R> {
         Some(self.bindings.heaps().get(&id)?.heap.clone())
     }
 
-    /// Returns the history heap of heap `id`.
+    /// Returns the history heap of heap `id` the catalog keeps, loaded whether or not the open
+    /// may write.
     pub(crate) fn history_heap_of(&self, id: HeapId) -> Option<Arc<Heap>> {
-        Some(self.retained.as_ref()?.heaps.get(&id)?.heap.clone())
+        self.structures().history_heap(self.heap_of(id)?.id().0)
     }
 
     pub(crate) fn index_of(&self, id: IndexId) -> Option<Index> {
         Some(self.bindings.indexes().get(&id)?.index.clone())
     }
 
-    /// Returns the history key index of the relation whose key index is `key`.
+    /// Returns the history key index the catalog keeps of the relation whose key index is
+    /// `key`, loaded whether or not the open may write.
     pub(crate) fn history_index_of(&self, key: IndexId) -> Option<Index> {
-        self.retained.as_ref()?.indexes.get(&key).cloned()
+        let owner = self.index_of(key)?.tree().owner();
+        self.structures().history_index(owner)
     }
 
     /// Returns the holder of the pages of heap `id` and its history heap.

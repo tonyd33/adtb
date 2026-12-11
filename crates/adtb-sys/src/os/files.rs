@@ -7,7 +7,7 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use super::faults::{After, Injector, Loss};
+use super::faults::{After, Damage, Injector, Lasting, Loss};
 use crate::runtime::Faults;
 use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op};
 
@@ -109,6 +109,29 @@ impl Files {
 
     pub(crate) fn set_faults(&self, faults: Faults) {
         self.injector().set(faults);
+    }
+
+    pub(crate) fn damage(&self) -> Vec<Damage> {
+        self.injector().damage()
+    }
+
+    pub(crate) fn lasting(&self) -> Vec<Lasting> {
+        self.injector().lasting(self)
+    }
+
+    pub(crate) fn spare(&self, prefixes: Vec<String>) {
+        self.injector().spare(prefixes);
+    }
+
+    /// Returns the files under the same root, as the device leaves them after a power cycle: none
+    /// open, no faults injected, the damage these files' faults left kept and reported. Every op
+    /// these files admit from now on completes with `Failed`.
+    pub(crate) fn restarted(&self) -> Files {
+        Files {
+            root: self.root.clone(),
+            open: RwLock::new(Vec::new()),
+            faults: Some(Mutex::new(self.injector().restart())),
+        }
     }
 
     /// Run `op` to completion on the calling thread.

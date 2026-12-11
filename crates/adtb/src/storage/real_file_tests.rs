@@ -1,20 +1,14 @@
 //! A database on a real file under the host's runtime, with no simulator.
 
-use std::collections::BTreeSet;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::Catalog;
-use crate::runtime::FatalIo;
 use crate::storage::{OpenError, Options, Pager};
-use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions, verify};
+use crate::verify;
 use adtb_lang::schema::ValueDef;
-use adtb_lang::textual::print;
-use adtb_sys::os::{Backend, Faults, Loss, OsRuntime};
-use adtb_testkit::profile::deep;
-use adtb_testkit::seeds::assert_reached;
+use adtb_sys::os::{Backend, OsRuntime};
 
 const SCHEMA: &str = r"module shop
 add module shop
@@ -95,39 +89,6 @@ fn a_migrated_database_reopens_from_its_files() {
     migrated_database_reopens(scratch("reopen").path(), runtime);
 }
 
-/// Returns the name a backend's directories begin with.
-fn label(backend: Backend) -> &'static str {
-    match backend {
-        Backend::Pool { .. } => "pool",
-        Backend::Uring { .. } => "uring",
-    }
-}
-
-macro_rules! on_both_backends {
-    ($($name:ident),* $(,)?) => {
-        mod pool {
-            $(
-                #[test]
-                fn $name() {
-                    super::$name(adtb_sys::os::Backend::Pool { threads: 4 });
-                }
-            )*
-        }
-        mod uring {
-            $(
-                #[test]
-                fn $name() {
-                    if let Some(backend) = adtb_testkit::backends::uring(64) {
-                        super::$name(backend);
-                    }
-                }
-            )*
-        }
-    };
-}
-
-on_both_backends!(acknowledged_commits_survive_injected_failures_and_a_crash);
-
 #[test]
 fn a_failed_open_or_create_holds_no_file_open() {
     let held = scratch("failed-open");
@@ -145,152 +106,4 @@ fn a_failed_open_or_create_holds_no_file_open() {
         Err(OpenError::Exists)
     ));
     assert_eq!(Vec::<PathBuf>::new(), open_under(dir));
-}
-
-const POOL_BYTES: u64 = 256 * 1024;
-const NAME_PAD: usize = 1500;
-
-const CUSTOMERS: &str = r"module shop
-add module shop
-add type Customer = { id: Key customers, name: Text }
-add relation customers : Customer key id generate sequence
-";
-
-/// What one faulted workload left: the names of the commits acknowledged and of the one a fatal
-/// I/O failure ended, after which the process counts as crashed, how many such failures there
-/// were, and what the crash dropped and tore.
-#[derive(Default)]
-struct Commits {
-    acked: BTreeSet<String>,
-    refused: BTreeSet<String>,
-    storage: usize,
-    loss: Loss,
-}
-
-fn answers(db: &Database<OsRuntime>, text: &str) -> BTreeSet<String> {
-    let rows = db
-        .query_text(text, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
-        .remove(0);
-    let form = rows.form().clone();
-    rows.map(|r| print(&r.expect("a row"), &form).expect("a row prints"))
-        .collect()
-}
-
-/// Insert one customer per commit into a new database on `backend`, with the background scrub
-/// and vacuum running, under failing writes and forces until a fatal I/O failure, then crash it.
-fn commit_under_faults(dir: &Path, backend: Backend, seed: u64) -> Commits {
-    let rt = OsRuntime::with_faults(
-        dir,
-        backend,
-        Faults {
-            seed,
-            ..Faults::none(4096)
-        },
-    );
-    let create = OpenOptions {
-        create: Some(CreateOptions::default()),
-        workers: Some(2),
-        pool_bytes: Some(POOL_BYTES),
-        ..OpenOptions::default()
-    };
-    let db = Database::open_in(rt.clone(), "shop.adt", &Log::new([CUSTOMERS]), &create)
-        .unwrap_or_else(|e| panic!("seed {seed}: create: {e:?}"));
-    let scrub = "set setting ScrubInterval = { every: Some { value: 1ms } }";
-    db.query_text(scrub, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("seed {seed}: the scrub's setting: {e:?}"));
-    rt.set_faults(Faults {
-        seed,
-        fail_p: 0.05,
-        torn_p: 0.5,
-        ..Faults::none(4096)
-    });
-    let mut commits = Commits::default();
-    for i in 0..40 {
-        let name = format!("\"c{i}{}\"", "x".repeat(NAME_PAD));
-        let insert = format!("insert customers {{ name: {name} }}");
-        assert_eq!(
-            0,
-            db.testing().take_ends_by_drop(),
-            "seed {seed}: a transaction before commit {i} was dropped"
-        );
-        let run = panic::catch_unwind(AssertUnwindSafe(|| {
-            db.query_text(&insert, &[], &CallOptions::default())
-        }));
-        match run {
-            Ok(Ok(_)) => {
-                commits.acked.insert(name);
-            }
-            Ok(Err(e)) => panic!("seed {seed}: commit {i} returned {e:?}, not a crash"),
-            Err(payload) if payload.is::<FatalIo>() => {
-                let unwound = db.testing().take_ends_by_drop();
-                assert!(
-                    unwound <= 1,
-                    "seed {seed}: commit {i}'s fatal I/O failure ended {unwound} transactions by drop"
-                );
-                commits.storage += 1;
-                commits.refused.insert(name);
-                break;
-            }
-            Err(payload) => panic::resume_unwind(payload),
-        }
-    }
-    commits.loss = rt.crash();
-    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| drop(db)))
-        && !payload.is::<FatalIo>()
-    {
-        let message = payload.downcast_ref::<String>().map(String::as_str);
-        panic!(
-            "seed {seed}: the close fails: {}",
-            message.unwrap_or("a non-text panic")
-        );
-    }
-    commits
-}
-
-fn acknowledged_commits_survive_injected_failures_and_a_crash(backend: Backend) {
-    let (mut acked, mut storage, mut loss) = (0, 0, Loss::default());
-    for seed in 0..deep(2) {
-        let held = scratch(&format!("db-faults-{}-{seed}", label(backend)));
-        let dir = held.path();
-        let commits = commit_under_faults(dir, backend, seed);
-        let db = Database::open_in(
-            OsRuntime::new(dir, backend),
-            "shop.adt",
-            &Log::new([CUSTOMERS]),
-            &OpenOptions::default(),
-        )
-        .unwrap_or_else(|e| panic!("seed {seed}: reopen: {e:?}"));
-        let got = answers(&db, "from c in customers select c.name");
-        let missing: Vec<_> = commits.acked.difference(&got).collect();
-        assert!(
-            missing.is_empty(),
-            "seed {seed}: acknowledged and lost: {missing:?}"
-        );
-        let unknown: Vec<_> = got
-            .iter()
-            .filter(|n| !commits.acked.contains(*n) && !commits.refused.contains(*n))
-            .collect();
-        assert!(
-            unknown.is_empty(),
-            "seed {seed}: never committed: {unknown:?}"
-        );
-        let findings = db
-            .verify(None)
-            .unwrap_or_else(|e| panic!("seed {seed}: verify: {e:?}"));
-        assert_eq!(0, findings.count(), "seed {seed}: verify finds damage");
-        acked += commits.acked.len();
-        storage += commits.storage;
-        loss.lost += commits.loss.lost;
-        loss.torn += commits.loss.torn;
-    }
-    let floor = |n| deep(n) as usize;
-    assert_reached(
-        "an injected storage failure inside a commit",
-        storage,
-        floor(1),
-    );
-    assert_reached("an acknowledged commit read back", acked, floor(5));
-    assert_reached("an unforced write a crash dropped", loss.lost, floor(200));
-    assert_reached("an unforced write a crash tore", loss.torn, floor(140));
 }

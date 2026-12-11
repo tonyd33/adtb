@@ -33,6 +33,12 @@ pub(crate) fn index_holder(schema: &Schema, r: RelId, owner: u32) -> Holder {
     relation_holder(schema, r, Quarantine::Index(owner))
 }
 
+/// Returns whether `holder` is a relation's holder whose pages mark `object`.
+#[cfg(any(test, feature = "testing"))]
+fn marks(holder: &Holder, object: Quarantine) -> bool {
+    matches!(holder, Holder::Relation { object: o, .. } if *o == object)
+}
+
 /// The heaps and indexes of one sum, each with its holder and the name a client sees of it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Listed {
@@ -152,6 +158,22 @@ impl Structures {
     pub(crate) fn current_heaps(&self) -> impl Iterator<Item = u32> {
         let heaps = self.sums[..self.current].iter().flat_map(|s| &s.heaps);
         (self.rows.iter().map(|h| h.id().0)).chain(heaps.map(|(_, _, h, _)| h.id().0))
+    }
+
+    /// Returns the history heap kept for the heap whose mark is `Heap(of)`.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn history_heap(&self, of: u32) -> Option<Arc<Heap>> {
+        let mut past = self.sums[self.current..].iter().flat_map(|s| &s.heaps);
+        let found = past.find(|(_, holder, ..)| marks(holder, Quarantine::Heap(of)));
+        found.map(|(_, _, h, _)| h.clone())
+    }
+
+    /// Returns the history key index kept for the key index whose mark is `Index(owner)`.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn history_index(&self, owner: u32) -> Option<Index> {
+        let mut past = self.sums[self.current..].iter().flat_map(|s| &s.indexes);
+        let found = past.find(|(holder, ..)| marks(holder, Quarantine::Index(owner)));
+        found.map(|(_, i, _)| i.clone())
     }
 
     /// Returns the heap or index each relation's heap and index holders name, current or

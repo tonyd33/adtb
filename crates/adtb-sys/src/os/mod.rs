@@ -9,6 +9,8 @@ mod timer;
 mod uring;
 
 #[cfg(test)]
+mod faults_tests;
+#[cfg(test)]
 mod tests;
 
 use std::cell::OnceCell;
@@ -21,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, SystemTime};
 
-pub use self::faults::Loss;
+pub use self::faults::{Damage, DamageKind, Lasting, Loss};
 use self::files::Files;
 use self::pool::Pool;
 use self::queue::{Ring, Waiter};
@@ -62,6 +64,7 @@ impl fmt::Debug for OsRuntime {
 #[derive(Debug)]
 struct Shared {
     files: Arc<Files>,
+    kind: Backend,
     engine: Engine,
     timers: Arc<Timers>,
 }
@@ -131,6 +134,7 @@ impl OsRuntime {
             threads: Arc::default(),
             backend: Arc::new(Shared {
                 engine,
+                kind: backend,
                 files,
                 timers: Timers::start(),
             }),
@@ -161,6 +165,54 @@ impl OsRuntime {
     /// - The runtime was not made by [`OsRuntime::with_faults`].
     pub fn lost_writes(&self) -> Vec<(String, u64, u64)> {
         self.backend.files.injector().lost_writes()
+    }
+
+    /// Returns each fault that damaged the device, in the order caused: a sector a read made
+    /// unreadable, a stored bit a read flipped, a write that landed at another offset.
+    ///
+    /// Panics:
+    /// - The runtime was not made by [`OsRuntime::with_faults`] or [`OsRuntime::restarted`].
+    pub fn damage(&self) -> Vec<Damage> {
+        self.backend.files.damage()
+    }
+
+    /// Returns each of [`OsRuntime::damage`] that the device still holds, with the bytes that
+    /// hold it: a sector still unreadable, or the byte a flipped bit left, or each sector's worth
+    /// of bytes a misdirected write left at its target or at the offset it missed, that still
+    /// hold what the fault left.
+    ///
+    /// Panics:
+    /// - The runtime was not made by [`OsRuntime::with_faults`] or [`OsRuntime::restarted`].
+    pub fn lasting(&self) -> Vec<Lasting> {
+        self.backend.files.lasting()
+    }
+
+    /// Damage no file whose path starts with one of `prefixes` from now on, nor any spared
+    /// before: reads and writes of it draw no latent sector, flipped bit or misdirected write.
+    /// Every other fault still applies.
+    ///
+    /// Panics:
+    /// - The runtime was not made by [`OsRuntime::with_faults`].
+    pub fn spare(&self, prefixes: &[&str]) {
+        self.backend
+            .files
+            .spare(prefixes.iter().map(|p| (*p).to_owned()).collect());
+    }
+
+    /// Returns a runtime over the same directory on the same backend, as the device is after a
+    /// power cycle: it injects no faults, keeps the sectors this runtime left unreadable and
+    /// reports this runtime's damage as its own.
+    ///
+    /// Postconditions:
+    ///
+    /// - Every op this runtime admits from now on completes with `Failed`. An op its device runs
+    ///   across the call may still land.
+    ///
+    /// Panics:
+    /// - The runtime was not made by [`OsRuntime::with_faults`] or [`OsRuntime::restarted`].
+    pub fn restarted(&self) -> OsRuntime {
+        OsRuntime::start(self.backend.files.restarted(), self.backend.kind)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Inject `faults` from now on, keeping what earlier faults left.
