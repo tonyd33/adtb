@@ -30,12 +30,12 @@
 "crates/adtb-server" = 3216
 "crates/adtb-shell" = 3858
 "crates/adtb-store" = 112104
-"crates/adtb-sys" = 19064
+"crates/adtb-sys" = 22087
 "crates/adtb-tree-sitter" = 107
 "xtask" = 29273
 
 [test]
-"crates/adtb" = 216686
+"crates/adtb" = 220084
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 48740
@@ -48,10 +48,10 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 8149
-"crates/adtb-sim" = 311865
+"crates/adtb-sim" = 312469
 "crates/adtb-simkit" = 5378
 "crates/adtb-store" = 77723
-"crates/adtb-sys" = 8832
+"crates/adtb-sys" = 10495
 "crates/adtb-testkit" = 154086
 "crates/adtb-tree-sitter" = 1237
 "xtask" = 7683
@@ -77,4 +77,3 @@
 "crates/adtb-sim/tests/storage/io_contract/faults.rs: macro_rules! cases holds mod" = 1
 "crates/adtb/src/catalog/codec/mod.rs: macro_rules! coded holds mod" = 1
 "crates/adtb/src/catalog/operators.rs: macro_rules! payloads holds path" = 1
-"crates/adtb/src/storage/real_file_tests.rs: macro_rules! on_both_backends holds mod" = 1
