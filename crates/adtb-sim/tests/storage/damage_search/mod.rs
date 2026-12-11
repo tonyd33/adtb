@@ -1687,6 +1687,7 @@ fn holds(second: Second, p: Point) -> bool {
 
 #[test]
 fn two_faults_lose_no_acknowledged_row_and_hide_no_stale_page() {
+    adtb_heap_cap::raise_cap(5 << 30);
     eprintln!(
         "{}",
         pairs(&[

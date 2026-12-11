@@ -58,6 +58,12 @@ threads-required = 3
 filter = "test(=damage_search::a_page_unreadable_for_good_is_a_storage_failure_that_marks_nothing)"
 threads-required = 3
 
+# A pair whose second fault leaves a bitmap page unreadable grows the file by a bitmap group, and
+# its case holds two dense copies of the file, about 1.1 GB; four cases run at once.
+[[profile.default.overrides]]
+filter = "test(=damage_search::two_faults_lose_no_acknowledged_row_and_hide_no_stale_page)"
+threads-required = 4
+
 # The comparison of the migration model with the operator layer runs on four threads.
 [[profile.default.overrides]]
 filter = "package(=adtb-lang) and test(=evolve::tests::laws::the_migration_model_agrees_with_the_layer_on_the_cases_and_the_script_corpus)"

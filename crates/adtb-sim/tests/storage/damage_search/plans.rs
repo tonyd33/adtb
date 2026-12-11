@@ -431,7 +431,6 @@ fn encode(plan: &Plan) -> Vec<u8> {
     plan.held.put(&mut out);
     plan.clog.put(&mut out);
     plan.images.put(&mut out);
-    plan.opens.put(&mut out);
     out
 }
 
@@ -452,7 +451,6 @@ fn decode(seed: u64, concurrent: bool, bytes: &[u8]) -> Plan {
         held: Code::take(&mut input),
         clog: Code::take(&mut input),
         images: Code::take(&mut input),
-        opens: Code::take(&mut input),
     };
     assert!(
         input.is_empty(),

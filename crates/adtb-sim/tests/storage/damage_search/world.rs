@@ -598,9 +598,11 @@ pub(super) struct Ran {
     /// The first id not reserved and the commit log's truncation bound after each operation, by
     /// the observing run.
     pub clog: Vec<(u64, u64)>,
-    /// Each open of the run: the write-outs submitted before it, the operation after which its
-    /// commit log stands as it found it, and the operation its write-outs count as during.
-    pub opens: Vec<(u64, usize, usize)>,
+    /// Each open of the run, the consumers' open after its end last: the write-outs submitted
+    /// before it, the operation after which its commit log stands as it found it, the operation
+    /// its write-outs count as during, and whether the marks the run held before it held the
+    /// database's.
+    pub opens: Vec<(u64, usize, usize, bool)>,
     pub ids: Ids,
     /// Each operation's error, by its index, for one that failed.
     pub failed: BTreeMap<usize, String>,
@@ -659,7 +661,7 @@ struct Runner<'a> {
     acked: Acked,
     held: Vec<Holdings>,
     clog: Vec<(u64, u64)>,
-    opens: Vec<(u64, usize, usize)>,
+    opens: Vec<(u64, usize, usize, bool)>,
     ids: Ids,
     failed: BTreeMap<usize, String>,
     pending: Option<Op>,
@@ -733,14 +735,21 @@ impl Runner<'_> {
         }
     }
 
+    /// Note an open whose commit log stands as after operation `stands`, its write-outs counted as
+    /// during operation `during`.
+    fn note_opening(&mut self, stands: usize, during: usize) {
+        let whole = self.marks.contains(&Quarantine::Database);
+        self.opens
+            .push((self.writes.len() as u64, stands, during, whole));
+    }
+
     /// Open the file with the log the run acknowledged and settle from its catalog whether the
     /// migration whose open came back unread committed, before operation `i` opens it again.
     fn read_stored(&mut self, rt: &SimRuntime, i: usize) {
         if self.unknown.is_none() {
             return;
         }
-        self.opens
-            .push((self.writes.len() as u64, i.saturating_sub(1), i));
+        self.note_opening(i.saturating_sub(1), i);
         if let (Ok(db), _) = open_own(rt, self.acked.version, &options(), false) {
             self.settle(&db);
             if let Err(e) = db.close() {
@@ -849,8 +858,7 @@ impl Runner<'_> {
     fn process(&mut self, rt: &SimRuntime) -> bool {
         self.began.push((self.logged.len(), self.next));
         let crashed = self.next.saturating_sub(1);
-        self.opens
-            .push((self.writes.len() as u64, crashed, crashed));
+        self.note_opening(crashed, crashed);
         let opened = open_own(rt, self.acked.version, &options(), true);
         let Some((mut db, at)) = self.failing(opened, self.next.saturating_sub(1)) else {
             return false;
@@ -904,8 +912,7 @@ impl Runner<'_> {
                     } else {
                         self.acked.version
                     };
-                    self.opens
-                        .push((self.writes.len() as u64, i.saturating_sub(1), i));
+                    self.note_opening(i.saturating_sub(1), i);
                     let opened = open_own(rt, version, &options(), true);
                     let Some((again, opened_at)) = self.failing(opened, i) else {
                         return false;
@@ -1150,6 +1157,7 @@ pub(super) fn run(
             break;
         }
     }
+    runner.note_opening(ops.len().saturating_sub(1), ops.len());
     assert_eq!(
         runner.writes.len(),
         sim.numbered().kinds().len(),

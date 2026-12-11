@@ -291,15 +291,16 @@ fn judged(
 }
 
 /// Returns whether the commit log settles the status page `w` writes when `fault` lost the write,
-/// at the first open after the loss: the page is stale there, no later write-out of it having
-/// landed before it, and the copy the file holds, the one its last write-out before `w` wrote,
-/// holds no id in progress below the first id not reserved and from the truncation bound the
-/// plan's run had then, or the retained log holds a change or image of the page continuing from
-/// the copy up to `w`. Returns `false` for a page that is no status page that lost a write, and
-/// `None` when the search cannot judge that open: for a copy holding an id in progress whose log a
-/// recycle passed only after that open read it, beside a second
-/// fault, a lost write to the log or a crash the fault caused, for a write-out during an open, or
-/// when the log the file retains begins past the copy and holds no such record.
+/// at the faulted run's first open after the loss: the page is stale there, no later write-out of
+/// it in that run having landed before it, the database is not marked whole before it, and the
+/// copy the file holds, the one its last write-out before `w` wrote, holds no id in progress below
+/// the first id not reserved and from the truncation bound the plan's run had then, or the
+/// retained log holds a change or image of the page continuing from the copy up to `w`. Returns
+/// `false` for a page that is no status page that lost a write, and `None` when the search cannot
+/// judge that open: for a copy holding an id in progress whose log a recycle passed only after
+/// that open read it, beside a second fault, a lost write to the log or a crash the fault caused,
+/// for a write-out during an open, or when the log the file retains begins past the copy and
+/// holds no such record.
 fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     let plan = case.plan;
     if !is_lost(fault) || !plan.ids.status.contains(&w.pid) {
@@ -308,26 +309,18 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     if case.hits.len() > 1 || case.lost_log.is_some() || case.ran.cut.is_some() {
         return None;
     }
-    let last = plan.clog.len().checked_sub(1)?;
-    let before = plan.opens.iter().rev().find(|open| open.0 <= w.op);
+    let ran = case.ran;
+    let before = ran.opens.iter().rev().find(|open| open.0 <= w.op);
     if before.is_some_and(|open| During::Op(open.2) == w.during) {
         return None;
     }
-    let after = plan.opens.iter().find(|open| open.0 > w.op);
-    let (outs, op) = after.map_or((u64::MAX, last), |open| (open.0, open.1));
+    let &(outs, op, during, whole) = ran.opens.iter().find(|open| open.0 > w.op)?;
     let recycle = plan.ops.iter().position(|o| *o == Op::Recycle);
-    let read_recycled = match (fault, after) {
-        (Fault::Recycled, Some(open)) => recycle.is_some_and(|r| r < open.2),
-        (Fault::Recycled, None) => true,
-        _ => false,
-    };
-    let writes = &plan.writes;
-    if writes
-        .iter()
-        .any(|x| x.pid == w.pid && x.op > w.op && x.op < outs)
-    {
+    let mut written = ran.trace.writes.iter();
+    if whole || written.any(|x| x.pid == w.pid && x.op > w.op && x.op < outs) {
         return Some(false);
     }
+    let writes = &plan.writes;
     let Some(at) = writes.iter().rposition(|x| x.pid == w.pid && x.op < w.op) else {
         return Some(false);
     };
@@ -337,7 +330,7 @@ fn settles(case: &Case<'_>, w: &WriteOut, fault: Fault) -> Option<bool> {
     if !ledger::in_progress(image, reserved, bound) {
         return Some(true);
     }
-    if fault == Fault::Recycled && !read_recycled {
+    if fault == Fault::Recycled && recycle.is_none_or(|r| r >= during) {
         return None;
     }
     ledger::continues(&case.ran.files, w.pid, copy, w.lsn)

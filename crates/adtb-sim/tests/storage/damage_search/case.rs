@@ -132,9 +132,6 @@ pub(super) struct Plan {
     pub clog: Vec<(u64, u64)>,
     /// The image each write-out of a commit log page wrote, by its index in `writes`.
     pub images: BTreeMap<usize, Vec<u8>>,
-    /// Each open of the run: the write-outs submitted before it, the operation after which its
-    /// commit log stands as it found it, and the operation its write-outs count as during.
-    pub opens: Vec<(u64, usize, usize)>,
 }
 
 /// Returns the plan of `ops`: one run counting its write-outs, and one observing its holdings.
@@ -150,7 +147,6 @@ pub(super) fn plan(seed: u64, ops: Vec<Op>, concurrent: bool) -> Plan {
         list: ledger::list_page(&clean.files),
         writes: clean.trace.writes,
         images: clean.trace.images,
-        opens: clean.opens,
         log: clean.log,
         ids: observed.ids,
         held: observed.held,
