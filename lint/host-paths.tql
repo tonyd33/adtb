@@ -1,0 +1,37 @@
+-- host_paths: a reach of the host's files by path: a path naming a module `fs`, `std::fs` and
+-- `std::os::unix::fs` among them, or a `File::` or `OpenOptions` path, written in place, in a
+-- `use`, renamed or not, or in a macro's tokens; an `extern crate std`, under which an alias
+-- reaches `fs`; and a call of a `Path` method that reads the host by path (`read_dir`,
+-- `canonicalize`, `exists`, `try_exists`, `symlink_metadata`, `read_link`, `is_symlink`).
+-- Not seen: `is_file`, `is_dir` and `metadata`, which a file held open shares, a reach through a
+-- function of another crate, and a name a `use` of a module other than `fs` binds to a function
+-- of it. A path or macro inside another the row counts, or inside a `use`, is not counted again.
+
+host = r"\bfs\s*::|::\s*fs\b|\b(File|OpenOptions)\s*::|\bOpenOptions\b";
+
+counted a = (is_kind :use_declaration a) `or` (((is_kind :scoped_identifier a) `or` (is_kind :scoped_type_identifier a) `or` (is_kind :macro_invocation a)) `and` (text a ~ host));
+
+inside n = has (ancestors | keep counted) n;
+
+paths = do {
+  p <- descendants_of_kind :scoped_identifier `alt` descendants_of_kind :scoped_type_identifier `alt` descendants_of_kind :use_declaration `alt` descendants_of_kind :macro_invocation;
+  guard $ text p ~ host;
+  guard $ not (inside p);
+  return p;
+};
+
+externs = do {
+  e <- descendants_of_kind :extern_crate_declaration;
+  guard $ text e ~ r"\bcrate\s+std\b";
+  return e;
+};
+
+methods = do {
+  c <- descendants_of_kind :call_expression;
+  f <- pure c | #function;
+  m <- pure f | #field;
+  guard $ text m ~ r"^(read_dir|canonicalize|exists|try_exists|symlink_metadata|read_link|is_symlink)$";
+  return c;
+};
+
+main = paths `alt` externs `alt` methods | arr range;

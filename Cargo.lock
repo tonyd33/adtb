@@ -81,7 +81,7 @@ name = "adtb-file"
 version = "0.1.0"
 dependencies = [
  "adtb-lang",
- "libc",
+ "adtb-sys",
  "unicode-normalization",
 ]
 

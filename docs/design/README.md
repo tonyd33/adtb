@@ -56,7 +56,7 @@ tests live in it:
 | Crate | Contents | Depends on |
 | --- | --- | --- |
 | `adtb-lang` | Lexer, parser, type checker, exhaustiveness, desugaring to the kernel, the textual value syntax ([kernel.md §9](kernel.md#9-textual-syntax)); no I/O | standard library, Unicode normalisation and regular expression syntax |
-| `adtb-file` | The readers of CSV and NDJSON files at a declared row type, over any value type of the textual syntax, and the files a path names ([oracle.md §1](oracle.md#1-evaluation-contract)) | `adtb-lang`, Unicode normalisation |
+| `adtb-file` | The readers of CSV and NDJSON files at a declared row type, over any value type of the textual syntax, and the files a path names ([oracle.md §1](oracle.md#1-evaluation-contract)) | `adtb-lang`, `adtb-sys`, Unicode normalisation |
 | `adtb-reference` | The reference interpreter ([oracle.md](oracle.md)) | `adtb-lang`, `adtb-file`, Unicode, collation, regular expression and zone tables |
 | `adtb-sys` | Every `unsafe` block: page memory, direct I/O buffers, `io_uring`, atomic page reads, the CRC-32C instruction ([sys.md](sys.md)); the runtime interfaces: I/O, clock, threads, entropy ([runtime.md](runtime.md)) | `libc` and allowlisted system crates |
 | `adtb-store` | The store: keys and their encoding, the file, its pages, log and recovery, transactions and the commit log, B-link trees ([storage.md](storage.md), [mvcc.md](mvcc.md), [indexes.md](indexes.md)), over the I/O interface of [runtime.md](runtime.md); its `testing` feature adds the pager and transaction probes and the pager test world | `adtb-lang`, `adtb-sys`, the hashing, sealing and key derivation crates, Unicode normalisation and the zone tables; its unit tests run over `adtb-sim` and `adtb-testkit` |
@@ -83,6 +83,7 @@ draws it.
 | Textual value syntax | `adtb-lang` | `adtb`, `adtb-reference` | [kernel.md §9](kernel.md#9-textual-syntax) | `adtb_lang::textual` |
 | File records | `adtb-file` | `adtb`, `adtb-reference` | [oracle.md §1](oracle.md#1-evaluation-contract) | `adtb_file`: `Files`, `records` |
 | Safe page memory and I/O buffers | `adtb-sys` | `adtb` | [sys.md](sys.md) | `adtb_sys::pages`: `PageMemory`; `adtb_sys::buf`: `AlignedBuf` |
+| Paths confined to a root | `adtb-sys` | `adtb-file` | [sys.md](sys.md) | `adtb_sys::confined`: `Roots`, `Root` |
 | I/O, time, threads, randomness | I/O backends, `adtb-sim` | `adtb` | [runtime.md](runtime.md) | `adtb_sys::runtime`: `Runtime`, `Io`; `adtb_sim`: `Sim`, `SimRuntime` |
 | File, pages, log, recovery | pager and log | heaps, indexes, replication, backup, verify | [storage.md](storage.md) | `adtb_store::storage`: `Pager` |
 | Structural verification | `verify` | catalog, maintenance commands, test harnesses | [verify.md](verify.md) | `adtb_heap::verify`: `Inventory`, `Problem` |

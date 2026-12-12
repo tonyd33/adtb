@@ -141,6 +141,7 @@
   "runtime",
   "lock",
   "os",
+  "confined",
   "pages",
   "sync",
 ]

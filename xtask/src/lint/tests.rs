@@ -669,6 +669,17 @@ fn a_detach_by_method_or_path_is_a_site() {
 }
 
 #[test]
+fn a_host_path_through_fs_in_place_in_a_use_or_macro_an_extern_std_or_a_path_method_is_a_site() {
+    assert_eq!(
+        sites_of("host-paths.tql", "host_paths", "host_paths.rs.txt"),
+        lines_of(
+            "host_paths.rs.txt",
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 17, 18, 20, 21, 22],
+        )
+    );
+}
+
+#[test]
 fn a_raw_id_decode_by_path_qualified_path_value_macro_argument_rename_or_alias_is_a_site() {
     assert_eq!(
         sites_of("from-raw.tql", "from_raw", "fromraw.rs.txt"),

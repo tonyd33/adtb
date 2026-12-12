@@ -356,7 +356,10 @@ Through a server, a file read needs the `read_files` privilege
 ([catalog.md](catalog.md#93-capabilities)), held by the caller for ad
 hoc text and by the bundle's owner for a registered call, and is confined to the
 directories listed in the open setting `file_roots`; a path outside
-them is refused with `Rejected { reason: Denied {..} }`. `file_roots`
+them is refused with `Rejected { reason: Denied {..} }`. A path is
+inside a root when, `..` taken as written, it lies below the root and
+no entry below the root on its way is a symbolic link when the file is
+opened; a glob that matches a symbolic link is refused. `file_roots`
 is empty by default, so a server reads no files until it is set. A
 caller of the in-process API reads any path the process can.
 

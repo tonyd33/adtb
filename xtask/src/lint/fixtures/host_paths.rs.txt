@@ -1,0 +1,24 @@
+use std::fs;
+use std::fs::File;
+use std::os::unix::fs::symlink;
+fn f(root: &Root, at: &Path, file: &std::fs::File) {
+    let a = fs::read(at);
+    let b = std::fs::read_to_string(at);
+    let c = File::open(at);
+    let d = OpenOptions::new().open(at);
+    let e = at.read_dir();
+    let g = at.canonicalize();
+    let h = at.exists();
+    let i = root.read_only("a/b");
+    let j = file.metadata();
+    let k = root.list("a");
+    let l = refs::read(at);
+}
+extern crate std as s;
+use s::fs as f;
+fn g(at: &Path) {
+    let a = format!("{:?}", fs::read(at));
+    let b = at.is_symlink();
+    let c = vec![format!("{:?}", std::fs::read(at))];
+    let d = format!("{}", at.display());
+}

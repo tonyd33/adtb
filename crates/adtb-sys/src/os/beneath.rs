@@ -2,19 +2,57 @@
 
 use std::ffi::{CStr, CString};
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::files::{Files, Outcome, error};
 use crate::runtime::{Done, IoError, Op};
 
+/// Returns whether `e` is the failure of a path that leaves its root or passes a symbolic link.
+pub(crate) fn is_outside(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::ELOOP | libc::EXDEV))
+}
+
 /// Returns the directory `path` held open as a root.
-pub(super) fn open_root(path: &std::path::Path) -> Result<OwnedFd, IoError> {
-    let c = c_str(path.as_os_str().as_encoded_bytes()).map_err(|e| error(&e))?;
+pub(crate) fn held(path: &std::path::Path) -> io::Result<File> {
+    open_root(path).map(File::from)
+}
+
+/// Returns the file `path` names beneath `root` opened to read.
+pub(crate) fn read_only(root: &File, path: &str) -> io::Result<File> {
+    resolve(root, path, libc::O_RDONLY | libc::O_NONBLOCK).map(File::from)
+}
+
+/// Write `bytes` to a new file at `path` beneath `root`, which appears whole or not at all,
+/// leaving nothing else behind. Fail when an entry of any kind has the name.
+pub(crate) fn write_new(root: &File, path: &str, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (dir, name) = leaf(root, path)?;
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let partial = format!(
+        ".{}.{}.{n}.partial",
+        name.to_string_lossy(),
+        std::process::id()
+    );
+    let dir = File::from(dir);
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL;
+    let mut file = File::from(resolve(&dir, &partial, flags)?);
+    let partial = c_str(partial.as_bytes())?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let placed = written.and_then(|()| link(&dir, &partial, &name));
+    let removed = unlink(&dir, &partial, 0);
+    placed?;
+    removed
+}
+
+/// Returns the directory `path` held open as a root.
+pub(super) fn open_root(path: &std::path::Path) -> io::Result<OwnedFd> {
+    let c = c_str(path.as_os_str().as_encoded_bytes())?;
     let flags = libc::O_DIRECTORY | libc::O_PATH | libc::O_CLOEXEC;
     // SAFETY: `c` is a NUL-terminated path that outlives the call.
     let fd = unsafe { libc::open(c.as_ptr(), flags) };
-    owned(fd).map_err(|e| error(&e))
+    owned(fd)
 }
 
 /// Run the path op `op` with its paths resolved from `root`.
@@ -28,20 +66,20 @@ pub(super) fn perform(files: &Files, root: &File, op: Op) -> Outcome {
             open_file(files, root, &path, flags)
         }
         Op::CreateNew { path } => open_file(files, root, &path, libc::O_CREAT | libc::O_EXCL),
-        Op::SyncDir { dir } => resolve(root, &dir, libc::O_RDONLY | libc::O_DIRECTORY)
-            .and_then(|fd| io(File::from(fd).sync_all()))
-            .map(|()| Done::Synced),
-        Op::List { dir } => list(root, &dir).map(Done::Listed),
-        Op::Remove { path } => leaf(root, &path)
-            .and_then(|(dir, name)| unlink(&dir, &name, 0))
+        Op::SyncDir { dir } => io(resolve(root, &dir, libc::O_RDONLY | libc::O_DIRECTORY)
+            .and_then(|fd| File::from(fd).sync_all()))
+        .map(|()| Done::Synced),
+        Op::List { dir } => io(list(root, &dir)).map(Done::Listed),
+        Op::Remove { path } => io(leaf(root, &path).and_then(|(dir, name)| unlink(&dir, &name, 0)))
             .map(|()| Done::Removed),
-        Op::RemoveDir { path } => leaf(root, &path)
-            .and_then(|(dir, name)| unlink(&dir, &name, libc::AT_REMOVEDIR))
-            .map(|()| Done::Removed),
+        Op::RemoveDir { path } => {
+            io(leaf(root, &path).and_then(|(dir, name)| unlink(&dir, &name, libc::AT_REMOVEDIR)))
+                .map(|()| Done::Removed)
+        }
         Op::Rename { from, to, replace } => {
             rename(root, (&from, &to), replace).map(|()| Done::Renamed)
         }
-        Op::CreateDir { dir } => leaf(root, &dir).and_then(|(at, name)| create_dir(&at, &name)),
+        Op::CreateDir { dir } => io(leaf(root, &dir)).and_then(|(at, name)| create_dir(&at, &name)),
         other => panic!("a `Beneath` op runs a path op, not {:?}", other.kind()),
     };
     (None, result)
@@ -88,14 +126,19 @@ struct OpenHow {
     resolve: u64,
 }
 
+/// Returns the error of a path that leaves its root.
+fn outside() -> io::Error {
+    io::Error::from_raw_os_error(libc::EXDEV)
+}
+
 /// Returns `path` opened from `root` with `flags`, every component resolved beneath it and none
 /// a symbolic link.
-fn resolve(root: &File, path: &str, flags: libc::c_int) -> Result<OwnedFd, IoError> {
+fn resolve(root: &File, path: &str, flags: libc::c_int) -> io::Result<OwnedFd> {
     if path.starts_with('/') {
-        return Err(IoError::Outside);
+        return Err(outside());
     }
     let path = if path.is_empty() { "." } else { path };
-    let c = io(c_str(path.as_bytes()))?;
+    let c = c_str(path.as_bytes())?;
     let how = OpenHow {
         flags: u64::try_from(flags | libc::O_CLOEXEC).expect("open flags are positive"),
         mode: if flags & libc::O_CREAT == 0 { 0 } else { 0o644 },
@@ -114,21 +157,21 @@ fn resolve(root: &File, path: &str, flags: libc::c_int) -> Result<OwnedFd, IoErr
         )
     };
     let fd = libc::c_int::try_from(fd).expect("a descriptor or -1");
-    io(owned(fd))
+    owned(fd)
 }
 
 /// Returns the directory holding `path`, opened from `root`, and `path`'s last component.
-fn leaf(root: &File, path: &str) -> Result<(OwnedFd, CString), IoError> {
+fn leaf(root: &File, path: &str) -> io::Result<(OwnedFd, CString)> {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     if name.is_empty() || name == "." || name == ".." {
-        return Err(IoError::Outside);
+        return Err(outside());
     }
     let dir = resolve(root, dir, libc::O_PATH | libc::O_DIRECTORY)?;
-    Ok((dir, io(c_str(name.as_bytes()))?))
+    Ok((dir, c_str(name.as_bytes())?))
 }
 
 fn open_file(files: &Files, root: &File, path: &str, flags: libc::c_int) -> Result<Done, IoError> {
-    let fd = resolve(root, path, flags | libc::O_RDWR | libc::O_DIRECT)?;
+    let fd = io(resolve(root, path, flags | libc::O_RDWR | libc::O_DIRECT))?;
     let file = File::from(fd);
     let len = file.metadata().map_err(|e| error(&e))?.len();
     Ok(Done::Opened {
@@ -137,11 +180,16 @@ fn open_file(files: &Files, root: &File, path: &str, flags: libc::c_int) -> Resu
     })
 }
 
-fn unlink(dir: &OwnedFd, name: &CStr, flags: libc::c_int) -> Result<(), IoError> {
+/// Link the file `from` of `dir` under the new name `to` of `dir`.
+fn link(dir: &File, from: &CStr, to: &CStr) -> io::Result<()> {
+    let fd = dir.as_raw_fd();
+    // SAFETY: `fd` is an open descriptor and both names are NUL-terminated.
+    check(unsafe { libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0) })
+}
+
+fn unlink(dir: &impl AsRawFd, name: &CStr, flags: libc::c_int) -> io::Result<()> {
     // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated name.
-    io(check(unsafe {
-        libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags)
-    }))
+    check(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) })
 }
 
 /// Returns the file type bits of the entry `name` of `dir`, not following a symbolic link.
@@ -199,8 +247,8 @@ fn renameat(
 }
 
 fn rename(root: &File, (from, to): (&str, &str), replace: bool) -> Result<(), IoError> {
-    let (from_dir, from) = leaf(root, from)?;
-    let (to_dir, to) = leaf(root, to)?;
+    let (from_dir, from) = io(leaf(root, from))?;
+    let (to_dir, to) = io(leaf(root, to))?;
     let (a, b) = ((&from_dir, &*from), (&to_dir, &*to));
     if replace {
         return io(renameat(a, b, 0));
@@ -221,7 +269,7 @@ fn rename(root: &File, (from, to): (&str, &str), replace: bool) -> Result<(), Io
 }
 
 /// Returns the path from the root of each entry of `dir`.
-fn list(root: &File, dir: &str) -> Result<Vec<String>, IoError> {
+pub(crate) fn list(root: &File, dir: &str) -> io::Result<Vec<String>> {
     let fd = resolve(root, dir, libc::O_RDONLY | libc::O_DIRECTORY)?;
     let raw = std::os::fd::IntoRawFd::into_raw_fd(fd);
     // SAFETY: `raw` is an open directory descriptor whose ownership passes to the stream.
@@ -230,7 +278,7 @@ fn list(root: &File, dir: &str) -> Result<Vec<String>, IoError> {
         let e = io::Error::last_os_error();
         // SAFETY: the stream did not take `raw`, which this function still owns.
         drop(unsafe { OwnedFd::from_raw_fd(raw) });
-        return Err(beneath_error(&e));
+        return Err(e);
     }
     let mut out = Vec::new();
     loop {

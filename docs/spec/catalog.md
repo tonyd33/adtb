@@ -1925,7 +1925,7 @@ transaction, a function or a constraint.
 | `vacuum r` | §11.5 | `maintain` |
 | `verify`, `verify r` | §11.1 | `maintain` |
 | `reindex r`, `reindex r index (f) [in S]` | §11.4 | `maintain` |
-| `compact into "path"` | §11.3 | `maintain`, and `write_files` through a server |
+| `compact into "path"` | §11.3 | `maintain`; through a server it is refused with `Rejected { reason: Invalid }` naming that it runs only in process |
 | `finalize upgrade` | §12.2 | `maintain` |
 | `set setting S = v` | §10.2 | `configure` |
 | `retire bundle B` | [applications.md](applications.md#43-retirement) | the bundle's owner or the schema owner |
@@ -2399,7 +2399,10 @@ writes every live version into a new file:
   database file, so `path` must not exist, its directory must exist and
   it must be on the file system of the database file; it is refused
   otherwise, and while another compaction or a reindex of the database
-  runs, and a reindex is refused while a compaction runs. After the
+  runs, and a reindex is refused while a compaction runs. Through a
+  server it is refused with `Rejected { reason: Invalid {..} }`, naming
+  that it runs only in process, before it opens, creates or lists any
+  file. After the
   switch the database is the new file, under the database file's name,
   and the old file is removed once no reader holds it; a commit position
   of the old file reads on the new one. A crash before the switch leaves

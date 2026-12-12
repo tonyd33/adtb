@@ -1,7 +1,7 @@
 //! A backup and a dump through a role session on the host's file system, written beneath the
 //! export root they lie in, no symbolic link below it followed, while a directory of the path
 //! flips to a symbolic link out of the roots: each lands inside the root or is refused, and none
-//! writes outside it.
+//! writes outside it. A compaction through the session is refused and leaves no entry.
 
 use std::ffi::CString;
 use std::fs;
@@ -108,6 +108,44 @@ fn a_backup_or_dump_through_a_symlink_inside_the_export_root_is_refused() {
     }
     assert_eq!(Ok(()), run(&owner, "backup to \"out/real/b\""));
     assert_eq!(Ok(()), run(&owner, "dump to \"out/real/d\""));
+    db.close().expect("the file closes");
+}
+
+#[test]
+fn a_compaction_through_a_role_session_is_refused_and_leaves_no_entry() {
+    let dir = Scratch::new("export-swap", "compact");
+    let base = dir.path();
+    fs::create_dir_all(base.join("out/real")).expect("the export directory");
+    std::os::unix::fs::symlink(base.join("out/real"), base.join("out/link")).expect("the link");
+    let entries = |at: &str| -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = fs::read_dir(base.join(at))
+            .expect("the directory lists")
+            .map(|e| e.expect("an entry").file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let log = Log::new([SHOP]);
+    let db = adtb::open(base.join("shop.adt"), &log, &options(base)).expect("the file opens");
+    let owner = db
+        .role_authority()
+        .session("owner")
+        .expect("the owner's session");
+    let (top, out) = (entries("."), entries("out"));
+    for path in ["out/real/c.adt", "out/link/c.adt", "c.adt"] {
+        adtb_testkit::refused_as(
+            run(&owner, &format!("compact into \"{path}\"")),
+            &Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: "`compact into` runs only in process".to_owned(),
+                },
+            },
+            "`compact into` runs only in process",
+        );
+    }
+    assert_eq!(top, entries("."), "entries beside the database");
+    assert_eq!(out, entries("out"), "entries of the export root");
+    assert_eq!(Vec::<std::ffi::OsString>::new(), entries("out/real"));
     db.close().expect("the file closes");
 }
 

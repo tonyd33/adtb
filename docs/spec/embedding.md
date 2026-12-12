@@ -80,7 +80,9 @@ Linux is the tuned platform. macOS and Windows are supported at lower
 speed. Every guarantee of this
 specification holds on every supported platform: a platform on which
 the engine cannot bypass the OS page cache and force data to stable
-storage is not supported.
+storage is not supported. Through a server, a file read confined to
+`file_roots` and an export confined to `export_roots` run only on
+Linux; elsewhere each fails, naming the platform.
 
 Rulings: engine/embedded-server, surface/wire/embedded, project/nongoals/multi-process, project/concurrency/app-threads, buffer/platform/linux-first
 

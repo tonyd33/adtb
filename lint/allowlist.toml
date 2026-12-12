@@ -213,7 +213,6 @@
 "crates/adtb-sim/tests/server/server_adhoc.rs" = 1
 "crates/adtb-sim/tests/server/server_authority.rs" = 5
 "crates/adtb-sim/tests/server/server_commands.rs" = 3
-"crates/adtb-sim/tests/server/server_files.rs" = 1
 "crates/adtb-testkit/tests/differential.rs" = 1
 "crates/adtb/src/exec/exec_tests.rs" = 1
 "crates/adtb/src/history_tests.rs" = 1
@@ -674,7 +673,6 @@
 "crates/adtb-exec/src/batch/buffer.rs" = 1
 "crates/adtb-exec/src/batch/mod.rs" = 1
 "crates/adtb-exec/src/exec/mod.rs" = 1
-"crates/adtb-file/src/lib.rs" = 2
 "crates/adtb-heap/src/heap/blame.rs" = 1
 "crates/adtb-heap/src/heap/page.rs" = 4
 "crates/adtb-heap/src/heap/stage.rs" = 2

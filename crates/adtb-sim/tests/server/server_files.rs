@@ -37,8 +37,6 @@ txn load (p: Text) -> I64 =
     return 1
 ";
 
-const OUTSIDE: &str = "is outside file_roots";
-
 pub(super) fn tree(name: &str) -> Scratch {
     let at = Scratch::new("server-files", name);
     for dir in ["root/sub", "out"] {
@@ -158,8 +156,13 @@ impl Server {
         finish(&self.rt, &task)
     }
 
+    /// Assert the scan of `path` is refused naming `named` outside the file roots.
+    fn refused_naming(&self, path: &str, named: &str) {
+        assert_outside(named, self.scan(path));
+    }
+
     fn refused(&self, path: &str) {
-        assert_outside(path, self.scan(path));
+        self.refused_naming(path, path);
     }
 
     /// Returns ann's bundle's binding for `web`, its one transaction loading the file its
@@ -198,13 +201,18 @@ impl Server {
     }
 }
 
-fn assert_outside(path: &str, got: Result<Vec<String>, Error>) {
-    match got {
-        Err(Error::Rejected {
-            reason: RejectReason::Denied { detail },
-        }) => assert!(detail.contains(OUTSIDE), "{path}: {detail}"),
-        other => panic!("{path} is not denied: {other:?}"),
-    }
+/// Assert `got` is the refusal of a read naming `named` outside the file roots.
+fn assert_outside(named: &str, got: Result<Vec<String>, Error>) {
+    let detail = format!("file `{named}` is outside file_roots");
+    adtb_testkit::refused_as(
+        got,
+        &Error::Rejected {
+            reason: RejectReason::Denied {
+                detail: detail.clone(),
+            },
+        },
+        &format!("denied: {detail}"),
+    );
 }
 
 #[test]
@@ -282,18 +290,18 @@ fn a_symlink_inside_a_root_pointing_out_is_refused() {
         s.refused("root/link.csv");
         s.refused("root/dir/secret.csv");
         s.refused("root/dir/*.csv");
-        s.refused("root/*/nosuch.csv");
+        s.refused_naming("root/*/nosuch.csv", "root/dir/nosuch.csv");
     });
 }
 
 #[test]
-fn a_symlink_inside_a_root_pointing_inside_passes() {
+fn a_symlink_inside_a_root_pointing_inside_is_refused() {
     let base = tree("symlink-in");
     std::os::unix::fs::symlink(base.join("root/in.csv"), base.join("root/alias.csv"))
         .expect("the link");
     once(7, |rt| {
         let s = Server::new(rt, &base, vec!["root".into()]);
-        assert_eq!(1, s.scan("root/alias.csv").expect("inside").len());
+        s.refused("root/alias.csv");
     });
 }
 
@@ -304,7 +312,7 @@ fn a_glob_reaching_out_is_refused() {
         .expect("the link");
     once(8, |rt| {
         let s = Server::new(rt, &base, vec!["root".into()]);
-        s.refused("root/*.csv");
+        s.refused_naming("root/*.csv", "root/z.csv");
         s.refused("root/../out/*.csv");
         s.refused("*/secret.csv");
         s.refused("root/../out/nosuch*.csv");
@@ -312,12 +320,13 @@ fn a_glob_reaching_out_is_refused() {
 }
 
 #[test]
-fn a_symlinked_directory_a_pattern_matches_is_no_file_of_the_read() {
+fn a_directory_a_pattern_matches_is_no_file_of_the_read_and_a_symlinked_one_refuses_it() {
     let base = tree("glob-dir");
-    std::os::unix::fs::symlink(base.join("out"), base.join("root/away")).expect("the link");
     once(9, |rt| {
         let s = Server::new(rt, &base, vec!["root".into()]);
         assert_eq!(1, s.scan("root/*").expect("the directory is skipped").len());
+        std::os::unix::fs::symlink(base.join("out"), base.join("root/away")).expect("the link");
+        s.refused_naming("root/*", "root/away");
     });
 }
 

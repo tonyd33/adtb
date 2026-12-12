@@ -4,6 +4,7 @@
 extern crate adtb_heap_cap as _;
 
 pub mod buf;
+pub mod confined;
 pub mod crc32c;
 pub mod fatal;
 pub mod gated;

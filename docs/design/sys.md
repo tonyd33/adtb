@@ -7,7 +7,8 @@ CRC-32C instruction. It exposes safe types to `adtb`. Every other crate has
 
 ## 1. Safe types
 
-The safe types are `Frame`, `PageRef`, `AlignedBuf`, `Lock` and `RwLock`.
+The safe types are `Frame`, `PageRef`, `AlignedBuf`, `Lock`, `RwLock`,
+`confined::Roots` and `confined::Root`.
 
 `adtb-sys` states its contract in its documentation; this file states
 what `adtb` may rely on.
@@ -115,6 +116,32 @@ Preconditions:
 - A holder may block in the runtime, as for I/O, but never parks
   waiting for a thread that needs the lock.
 - A thread never asks for a lock it holds.
+
+`confined::Roots` holds the roots a configuration names, each relative
+one resolved against a base directory; `confined::Root` is one of them
+held open, opened at its first use with a symbolic link in its own path
+followed. No other way builds a `Root`:
+
+```text
+Roots::new(base, roots) -> Roots
+roots.deepest(path) -> Option<Below>                     // `..` taken as written; the deepest root
+below.configured() -> &Path
+below.below() -> &str
+below.root() -> io::Result<&Root>
+root.read_only(path) -> Result<File, RootError>
+root.list(dir) -> Result<Vec<String>, RootError>
+root.write_new(path, bytes) -> Result<(), RootError>    // whole or absent; an existing name fails
+```
+
+Invariants:
+
+- The kernel resolves each path beneath the root in the call that
+  opens it, following no symbolic link: a path that is absolute, ends in
+  `.` or `..`, leaves the root or passes a symbolic link fails with
+  `RootError::Outside`, whatever names below the root change meanwhile.
+- The runtime's `Beneath` ops resolve their paths the same way.
+- Off Linux, `below.root()` fails with `ErrorKind::Unsupported`, naming
+  the platform, so no confined op runs.
 
 `crc32c::update(register, bytes) -> u32` advances a CRC-32C (Castagnoli,
 reflected polynomial `0x82F63B78`) register over `bytes`, starting from

@@ -123,8 +123,11 @@ pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
         {
             Holds(&[Maintain], None)
         }
-        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade => Holds(&[Maintain], None),
-        C::Backup { .. } | C::Dump { .. } | C::Compact(_) => Holds(&[Maintain], Some(WriteFiles)),
+        // Compact is refused through a server before it opens a file.
+        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade | C::Compact(_) => {
+            Holds(&[Maintain], None)
+        }
+        C::Backup { .. } | C::Dump { .. } => Holds(&[Maintain], Some(WriteFiles)),
         C::TerminateSession(k) if key_value(k, params) => Holds(&[Cancel], None),
         C::SetSetting(_, v) if value(v, params) => Holds(&[Configure], None),
         C::RotateKek(_) | C::RotateDek | C::DestroyDek(_) => Holds(&[Configure], None),

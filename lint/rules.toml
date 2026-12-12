@@ -307,6 +307,16 @@ why = "A panic over a failed storage operation other than `fatal` loses the fail
 fix = "Pass the failure to `fatal`, or refuse it as a stated refusal; `.expect` or `.unwrap` of it through a helper does not count."
 
 [[rule]]
+query = "host-paths.tql"
+include = ["crates/adtb-file/src/**/*.rs"]
+exclude = ["crates/adtb-file/src/host.rs", "**/*_tests.rs"]
+
+[rule.rows.host_paths]
+kind = "zero"
+why = "A confined read or write that opens the host by path follows a name changed after its check outside its root."
+fix = "Open beneath a root that `adtb_sys::confined::Roots` holds, or move an in-process reach of any path into `host.rs`; a `std::fs` call under an alias or through a helper of another crate does not count."
+
+[[rule]]
 query = "replay.tql"
 include = ["crates/adtb/src/catalog/**/*.rs"]
 exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb/src/catalog/*_testing.rs"]

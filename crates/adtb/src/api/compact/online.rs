@@ -93,16 +93,22 @@ impl<R: Runtime> Engine<R> {
             .map(String::as_str)
     }
 
-    /// Run `c` when it is `compact`: start its job. Returns its rows, `None` for any other
-    /// command.
+    /// Run `c` when it is `compact`: start its job, or refuse it when `confined`, through a
+    /// server. Returns its rows, `None` for any other command.
     pub(in crate::api) fn compact_command(
         &self,
         c: &Command,
         p: &Prepared,
+        confined: bool,
     ) -> Option<Result<DynRows, Refusal>> {
         let Command::Compact(path) = c else {
             return None;
         };
+        if confined {
+            return Some(Err(Refusal::own(Error::invalid(
+                "`compact into` runs only in process",
+            ))));
+        }
         Some(self.compact_job(p.schema(), path).map_err(Refusal::own))
     }
 

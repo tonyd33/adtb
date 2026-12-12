@@ -6,7 +6,7 @@ use adtb_lang::schema::Committed;
 use adtb_lang::textual::Textual;
 use adtb_lang::types::Ty;
 
-use super::{
+use crate::{
     Found, Shape, Sum, allowed, ctor, key_value_ty, named, none, parse, record, shape, some, text,
 };
 
@@ -23,7 +23,7 @@ impl Cell {
 
 /// Returns each record of `text` after its header, as the file holds it, with its row read at
 /// `row` or why it does not convert. Fails when the text is not CSV.
-pub(super) fn records<V: Textual>(
+pub(crate) fn records<V: Textual>(
     schema: &Committed,
     text: &str,
     row: &Ty,

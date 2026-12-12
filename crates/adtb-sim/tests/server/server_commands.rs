@@ -113,11 +113,9 @@ const COMMANDS: &[Row] = &[
     },
     Row {
         spec: "`compact into \"path\"`",
-        capability: "`maintain`, and `write_files` through a server",
-        forms: &[(
-            "compact into \"c.adt\"",
-            &[Capability::Maintain, Capability::WriteFiles],
-        )],
+        capability: "`maintain`; through a server it is refused with `Rejected { reason: Invalid }` \
+                     naming that it runs only in process",
+        forms: &[],
         unsupported: &[],
     },
     Row {

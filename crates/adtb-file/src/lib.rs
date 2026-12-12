@@ -1,21 +1,19 @@
 //! File scans: the rows of CSV and NDJSON files, read at a declared row type.
 
-mod csv;
-mod json;
+#![forbid(unsafe_code)]
+
+mod formats;
+mod host;
 
 use std::collections::BTreeMap;
-use std::ffi::{CString, OsStr, OsString};
-use std::fs;
-use std::io::Write as _;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io::{ErrorKind, Read as _};
+use std::path::{Path, PathBuf};
 
 use adtb_lang::kernel::FileFormat;
 use adtb_lang::schema::{Committed, TypeDefKind, prelude};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
 use adtb_lang::types::{Base, CtorSet, RelId, Ty};
+use adtb_sys::confined::{Root, RootError, Roots};
 use unicode_normalization::UnicodeNormalization;
 
 /// The files a file scan reads.
@@ -29,8 +27,8 @@ pub trait Files: Send + Sync {
 #[derive(Clone, Debug, Default)]
 pub struct Disk {
     root: PathBuf,
-    roots: Vec<PathBuf>,
-    exports: Vec<PathBuf>,
+    roots: Roots,
+    exports: Roots,
 }
 
 /// Why a confined read returned no files.
@@ -45,8 +43,8 @@ impl Disk {
     pub fn new(root: impl Into<PathBuf>) -> Disk {
         Disk {
             root: root.into(),
-            roots: Vec::new(),
-            exports: Vec::new(),
+            roots: Roots::default(),
+            exports: Roots::default(),
         }
     }
 
@@ -54,7 +52,7 @@ impl Disk {
     /// `root`.
     #[must_use]
     pub fn within(mut self, roots: Vec<PathBuf>) -> Disk {
-        self.roots = roots;
+        self.roots = Roots::new(self.root.clone(), roots);
         self
     }
 
@@ -62,36 +60,26 @@ impl Disk {
     /// `root`.
     #[must_use]
     pub fn exporting(mut self, roots: Vec<PathBuf>) -> Disk {
-        self.exports = roots;
+        self.exports = Roots::new(self.root.clone(), roots);
         self
     }
 
-    /// Returns whether `path`, resolved against `root`, lies in the export roots.
-    pub fn exports_to(&self, path: &str) -> bool {
-        let at = resolved(&self.root.join(path));
-        self.exports
-            .iter()
-            .any(|r| at.starts_with(resolved(&self.root.join(r))))
-    }
-
-    /// Returns the export root `path`, resolved against `root` with `..` taken as written, lies
-    /// strictly beneath, as configured, and the components of `path` below it, joined by `/`.
+    /// Returns the deepest export root `path`, resolved against `root` with `..` taken as
+    /// written, lies strictly beneath, as configured, and the components of `path` below it,
+    /// joined by `/`.
     pub fn export_root(&self, path: &str) -> Option<(&Path, String)> {
-        let at = lexical(&self.root.join(path));
-        self.exports.iter().find_map(|r| {
-            let below = at.strip_prefix(lexical(&self.root.join(r))).ok()?;
-            let below = below.to_str()?.to_owned();
-            (!below.is_empty()).then_some((r.as_path(), below))
-        })
+        let below = self.exports.deepest(path)?;
+        let (root, below) = (below.configured(), below.below().to_owned());
+        (!below.is_empty()).then_some((root, below))
     }
 
     /// Returns whether a name beside `path`, resolved against `root`, lies in the export roots.
     pub fn exports_beside(&self, path: &str) -> bool {
-        let at = resolved(&self.root.join(path));
+        let at = host::resolved(&self.root.join(path));
         at.parent().is_some_and(|dir| {
             self.exports
-                .iter()
-                .any(|r| dir.starts_with(resolved(&self.root.join(r))))
+                .configured()
+                .any(|r| dir.starts_with(host::resolved(&self.root.join(r))))
         })
     }
 
@@ -99,148 +87,120 @@ impl Disk {
     /// at all, leaving nothing else behind. Refuse a path that exists, even as a dangling symlink,
     /// with `Unreadable`. When `confined`, refuse with `Outside` a path that, `..` taken as
     /// written, lies in no export root, or that passes a symbolic link below the root it lies
-    /// in; the file is created from that root held open, each directory below it opened from the
-    /// one above, so no name changed meanwhile moves the write outside the root.
+    /// in; the file is created beneath that root held open, so no name changed meanwhile moves
+    /// the write outside the root.
     pub fn write(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Refused> {
         let unwritable = |e: std::io::Error| Refused::Unreadable(format!("{path}: {e}"));
-        if confined {
-            let outside = || Refused::Outside(path.to_string());
-            let (root, below) = self.export_root(path).ok_or_else(outside)?;
-            let parts: Vec<&OsStr> = below.split('/').map(OsStr::new).collect();
-            return write_beneath(&self.root.join(root), &parts, bytes).map_err(|e| match e {
-                Unwritten::Linked => outside(),
-                Unwritten::Io(e) => unwritable(e),
-            });
+        if !confined {
+            return host::write(&host::resolved(&self.root.join(path)), bytes).map_err(unwritable);
         }
-        let at = resolved(&self.root.join(path));
-        let (partial, mut file) = unique_beside(&at).map_err(unwritable)?;
-        let placed = file
-            .write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::hard_link(&partial, &at));
-        fs::remove_file(&partial).map_err(unwritable)?;
-        placed.map_err(unwritable)
+        let outside = || Refused::Outside(path.to_string());
+        let below = self.exports.deepest(path).ok_or_else(outside)?;
+        if below.below().is_empty() {
+            return Err(outside());
+        }
+        let root = below.root().map_err(unwritable)?;
+        root.write_new(below.below(), bytes).map_err(|e| match e {
+            RootError::Outside => outside(),
+            RootError::Io(e) => unwritable(e),
+        })
     }
 
-    /// Returns the files `path` names as [`Files::read`] does, once `..` and symlinks resolve.
+    /// Returns the files `path` names as [`Files::read`] does, each opened beneath the file root
+    /// it lies in, `..` taken as written.
     ///
     /// Postconditions:
-    /// - A file resolving outside the roots, a missing one included, and a directory a pattern
-    ///   would list outside them, refuse the whole read with `Outside`. With no roots, every path
-    ///   does.
-    /// - A directory outside the roots that a pattern matches is no file of the read.
+    /// - A path in no file root, or passing a symbolic link below the deepest root it lies in,
+    ///   refuses the whole read with `Outside`, as does a directory a pattern lists outside the
+    ///   roots and a symbolic link a pattern matches. With no roots, every path does.
+    /// - A directory a pattern matches is no file of the read.
     pub fn read_confined(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, Refused> {
-        let roots: Vec<PathBuf> = self
-            .roots
-            .iter()
-            .map(|r| resolved(&self.root.join(r)))
-            .collect();
-        let inside = |at: &Path| roots.iter().any(|r| at.starts_with(r));
-        let named = candidates(&self.root, path, &mut |dir| {
-            if inside(&resolved(dir)) {
-                Ok(())
-            } else {
-                Err(Refused::Outside(path.to_string()))
-            }
-        })?;
         let literal = !path.split('/').any(is_pattern);
-        let mut found = Vec::new();
-        for (name, at) in named {
-            let at = resolved(&at);
-            if inside(&at) {
-                if literal || at.is_file() {
-                    found.push((name, at));
-                }
-            } else if literal || !at.is_dir() {
-                return Err(Refused::Outside(name));
-            }
-        }
+        let mut found = if literal {
+            vec![path.to_string()]
+        } else {
+            candidates(path, &mut |dir| self.file_root(dir, path)?.list(dir))?
+        };
         found.sort();
-        found
-            .into_iter()
-            .map(|(name, at)| {
-                fs::read(&at)
-                    .map(|bytes| (name.clone(), bytes))
-                    .map_err(|e| Refused::Unreadable(format!("{name}: {e}")))
-            })
-            .collect()
-    }
-}
-
-/// Returns a file new to the directory of `at`, under a name no other caller holds, and its path.
-fn unique_beside(at: &Path) -> std::io::Result<(PathBuf, fs::File)> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let stem = at.file_name().unwrap_or_default().to_string_lossy();
-    loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = at.with_file_name(format!(".{stem}.{}.{n}.partial", std::process::id()));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => return Ok((path, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-/// Returns `path` made absolute with `.` and `..` taken as written, no symlink resolved.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = if path.is_absolute() {
-        PathBuf::new()
-    } else {
-        std::env::current_dir().unwrap_or_default()
-    };
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => out.push(part),
-        }
-    }
-    out
-}
-
-/// Returns `path` with `.`, `..` and every symlink of its existing prefix resolved, and whatever
-/// does not exist kept as written.
-fn resolved(path: &Path) -> PathBuf {
-    let mut out = if path.is_absolute() {
-        PathBuf::new()
-    } else {
-        std::env::current_dir().unwrap_or_default()
-    };
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Prefix(_) | Component::RootDir => out.push(part),
-            Component::Normal(name) => {
-                out.push(name);
-                if let Ok(real) = fs::canonicalize(&out) {
-                    out = real;
-                }
+        let mut out = Vec::new();
+        for name in found {
+            if let Some(bytes) = self.file_root(&name, &name)?.read(&name, literal)? {
+                out.push((name, bytes));
             }
         }
+        Ok(out)
     }
-    out
+
+    /// Returns the deepest file root `path` lies in, held open, refusing the read of `whole`
+    /// with `Outside` when it lies in none.
+    fn file_root(&self, path: &str, whole: &str) -> Result<Beneath<'_>, Refused> {
+        let below = self
+            .roots
+            .deepest(path)
+            .ok_or_else(|| Refused::Outside(whole.to_string()))?;
+        let root = below
+            .root()
+            .map_err(|e| Refused::Unreadable(format!("{path}: {e}")))?;
+        Ok(Beneath {
+            root,
+            below: below.below().to_owned(),
+            whole: whole.to_string(),
+        })
+    }
 }
 
-impl Files for Disk {
-    fn read(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
-        expand(&self.root, path)?
-            .into_iter()
-            .map(|(name, at)| {
-                fs::read(&at)
-                    .map(|bytes| (name.clone(), bytes))
-                    .map_err(|e| format!("{name}: {e}"))
-            })
-            .collect()
+/// A path below a root held open, and the path of the read it serves.
+struct Beneath<'d> {
+    root: &'d Root,
+    below: String,
+    whole: String,
+}
+
+impl Beneath<'_> {
+    fn refused(&self, name: &str, e: RootError) -> Refused {
+        match e {
+            RootError::Outside => Refused::Outside(self.whole.clone()),
+            RootError::Io(e) => Refused::Unreadable(format!("{name}: {e}")),
+        }
+    }
+
+    /// Returns the name of each entry of the directory, `None` when there is none.
+    fn list(&self, shown: &str) -> Listed<Refused> {
+        match self.root.list(&self.below) {
+            Ok(listed) => Ok(Some(
+                listed
+                    .into_iter()
+                    .map(|e| e.rsplit('/').next().unwrap_or(&e).to_owned())
+                    .collect(),
+            )),
+            Err(RootError::Io(e))
+                if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(self.refused(shown, e)),
+        }
+    }
+
+    /// Returns the bytes of the file `name`, `None` when a pattern named it and it is no file.
+    fn read(&self, name: &str, literal: bool) -> Result<Option<Vec<u8>>, Refused> {
+        let mut file = match self.root.read_only(&self.below) {
+            Ok(file) => file,
+            Err(RootError::Io(e))
+                if !literal
+                    && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(self.refused(name, e)),
+        };
+        let unreadable = |e: std::io::Error| self.refused(name, RootError::Io(e));
+        if !literal && !file.metadata().map_err(unreadable)?.is_file() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(unreadable)?;
+        Ok(Some(bytes))
     }
 }
 
@@ -286,55 +246,36 @@ fn is_pattern(component: &str) -> bool {
     component.contains(['*', '?'])
 }
 
-/// Returns each file `path` names under `root`, by the name `path` gives it, in name order.
-fn expand(root: &Path, path: &str) -> Result<Vec<(String, PathBuf)>, String> {
-    if !path.split('/').any(is_pattern) {
-        return Ok(vec![(path.to_string(), root.join(path))]);
-    }
-    let mut found = candidates::<String>(root, path, &mut |_| Ok(()))?;
-    found.retain(|(_, at)| at.is_file());
-    found.sort();
-    Ok(found)
-}
+/// The names in a directory, `None` when it does not list.
+type Listed<E> = Result<Option<Vec<String>>, E>;
 
-/// Returns each path `path` can name under `root`, by the name `path` gives it, passing each
-/// directory to `listing` before a pattern lists it.
-fn candidates<E>(
-    root: &Path,
-    path: &str,
-    listing: &mut dyn FnMut(&Path) -> Result<(), E>,
-) -> Result<Vec<(String, PathBuf)>, E> {
-    if !path.split('/').any(is_pattern) {
-        return Ok(vec![(path.to_string(), root.join(path))]);
-    }
-    let base = if path.starts_with('/') {
-        PathBuf::from("/")
-    } else {
-        root.to_path_buf()
-    };
-    let mut found: Vec<(String, PathBuf)> = vec![(String::new(), base)];
-    let parts: Vec<&str> = path.split('/').collect();
-    for (i, part) in parts.iter().enumerate() {
-        let join = |name: &str, shown: &str| match (i, shown) {
-            (0, _) => name.to_string(),
-            _ => format!("{shown}/{name}"),
-        };
+/// Returns each name `path` can name, by the name `path` gives it, listing with `list` the names
+/// in each directory a pattern matches in, `None` for one that does not list.
+fn candidates<E>(path: &str, list: &mut dyn FnMut(&str) -> Listed<E>) -> Result<Vec<String>, E> {
+    let mut found = vec![String::new()];
+    for (i, part) in path.split('/').enumerate() {
         let mut next = Vec::new();
-        for (shown, at) in found {
+        for shown in found {
+            let join = |name: &str| match i {
+                0 => name.to_string(),
+                _ => format!("{shown}/{name}"),
+            };
             if !is_pattern(part) {
-                next.push((join(part, &shown), at.join(part)));
+                next.push(join(part));
                 continue;
             }
-            listing(&at)?;
-            let Ok(entries) = fs::read_dir(&at) else {
+            let dir = match i {
+                0 => ".",
+                _ if shown.is_empty() => "/",
+                _ => &shown,
+            };
+            let Some(names) = list(dir)? else {
                 continue;
             };
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if matches(part.as_bytes(), name.as_bytes()) {
-                    next.push((join(&name, &shown), at.join(&name)));
-                }
-            }
+            let matched = names
+                .iter()
+                .filter(|n| matches(part.as_bytes(), n.as_bytes()));
+            next.extend(matched.map(|n| join(n)));
         }
         found = next;
     }
@@ -418,8 +359,8 @@ pub fn records_in<V: Textual>(
         detail,
     };
     let read = match format {
-        FileFormat::Csv => csv::records::<V>,
-        FileFormat::Ndjson => json::records::<V>,
+        FileFormat::Csv => formats::csv::records::<V>,
+        FileFormat::Ndjson => formats::json::records::<V>,
         FileFormat::Parquet => return Err(Error::NotYet("a Parquet file scan")),
         FileFormat::Arrow => return Err(Error::NotYet("an Arrow IPC file scan")),
     };
@@ -624,130 +565,6 @@ fn some<V: Textual>(v: V) -> V {
 fn parse<V: Textual>(schema: &Committed, text: &str, ty: &Ty) -> Result<V, String> {
     adtb_lang::textual::parse(text, &adtb_lang::textual::Form::of(schema, ty))
         .map_err(|e| e.to_string())
-}
-
-/// Why a write beneath a directory did not happen.
-#[derive(Debug)]
-enum Unwritten {
-    /// A component below the directory is a symbolic link.
-    Linked,
-    Io(std::io::Error),
-}
-
-impl From<std::io::Error> for Unwritten {
-    fn from(e: std::io::Error) -> Unwritten {
-        Unwritten::Io(e)
-    }
-}
-
-/// Write `bytes` to a new file at `parts` beneath the directory `root`, which appears whole or
-/// not at all, leaving nothing else behind. Each directory of `parts` is opened from the one
-/// above it, held open, so a name changed after it was opened changes nothing written.
-///
-/// Errors:
-/// - `Linked` when a directory of `parts` is a symbolic link.
-/// - `Io` when `root` or a directory of `parts` does not open, or the last part exists, as a
-///   symbolic link included.
-///
-/// Preconditions: `parts` holds at least one part, none of them `.` or `..`.
-fn write_beneath(root: &Path, parts: &[&OsStr], bytes: &[u8]) -> Result<(), Unwritten> {
-    let (name, dirs) = parts.split_last().expect("a path names a file");
-    let mut dir = open(None, root.as_os_str(), libc::O_DIRECTORY)?;
-    for part in dirs {
-        dir = open(Some(&dir), part, libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .map_err(|e| linked(&dir, part, e))?;
-    }
-    let partial = partial_name(name);
-    let file = open(
-        Some(&dir),
-        &partial,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW,
-    )?;
-    let mut file = fs::File::from(file);
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    let placed = written.and_then(|()| link(&dir, &partial, name));
-    let removed = unlink(&dir, &partial);
-    placed?;
-    removed?;
-    Ok(())
-}
-
-/// Returns a name for the partial file of `name`, unique across processes and calls.
-fn partial_name(name: &OsStr) -> OsString {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let mut out = OsString::from(".");
-    out.push(name);
-    out.push(format!(".{}.{n}.partial", std::process::id()));
-    out
-}
-
-/// Returns `Linked` when the entry `name` of `dir` is a symbolic link, else `e`.
-fn linked(dir: &OwnedFd, name: &OsStr, e: std::io::Error) -> Unwritten {
-    let Ok(c) = CString::new(name.as_bytes()) else {
-        return Unwritten::Io(e);
-    };
-    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `dir` is an open descriptor, `c` a NUL-terminated name and `st` room for a stat.
-    let got = unsafe {
-        libc::fstatat(
-            dir.as_raw_fd(),
-            c.as_ptr(),
-            st.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    if got != 0 {
-        return Unwritten::Io(e);
-    }
-    // SAFETY: a successful fstatat filled `st`.
-    let mode = unsafe { st.assume_init() }.st_mode;
-    if mode & libc::S_IFMT == libc::S_IFLNK {
-        Unwritten::Linked
-    } else {
-        Unwritten::Io(e)
-    }
-}
-
-fn c_name(name: &OsStr) -> std::io::Result<CString> {
-    CString::new(name.as_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
-}
-
-/// Returns `name` opened with `flags`, from `dir`, or from the working directory when `None`.
-fn open(dir: Option<&OwnedFd>, name: &OsStr, flags: libc::c_int) -> std::io::Result<OwnedFd> {
-    let c = c_name(name)?;
-    let at = dir.map_or(libc::AT_FDCWD, AsRawFd::as_raw_fd);
-    // SAFETY: `at` is an open descriptor or `AT_FDCWD`, and `c` a NUL-terminated name.
-    let fd = unsafe { libc::openat(at, c.as_ptr(), flags | libc::O_CLOEXEC, 0o644) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: a successful openat returns a new descriptor no one else owns.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-}
-
-/// Link the file `from` of `dir` under the new name `to` of `dir`.
-fn link(dir: &OwnedFd, from: &OsStr, to: &OsStr) -> std::io::Result<()> {
-    let (from, to) = (c_name(from)?, c_name(to)?);
-    let fd = dir.as_raw_fd();
-    // SAFETY: `fd` is an open descriptor and both names are NUL-terminated.
-    let got = unsafe { libc::linkat(fd, from.as_ptr(), fd, to.as_ptr(), 0) };
-    if got != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Remove the file `name` of `dir`.
-fn unlink(dir: &OwnedFd, name: &OsStr) -> std::io::Result<()> {
-    let c = c_name(name)?;
-    // SAFETY: `dir` is an open descriptor and `c` a NUL-terminated name.
-    let got = unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) };
-    if got != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

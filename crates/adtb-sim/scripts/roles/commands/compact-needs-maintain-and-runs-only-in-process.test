@@ -1,0 +1,65 @@
+# Through a session, `compact into` needs `maintain`. Holding it and `write_files`, the command is
+# still refused, inside the export roots or outside them, since it runs only in process; it leaves
+# no file or log directory at either target, so an in-process compaction into each then runs.
+option export_roots out
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+
+run
+  insert users { name: "ann" }
+
+role ops
+
+grant
+  grant adhoc to ops
+
+as ops error Denied { detail: "role `ops` lacks `maintain`" }
+  compact into "out/c.adt"
+
+grant
+  grant maintain to ops
+  grant write_files to ops
+
+as ops run
+  backup to "out/bk"
+
+as ops failed Invalid { detail: "`compact into` runs only in process" }
+  compact into "out/c.adt"
+
+as ops failed Invalid { detail: "`compact into` runs only in process" }
+  compact into "c.adt"
+
+query
+  count(j for j in sys::jobs)
+----
+0
+
+command
+  compact into "out/c.adt"
+----
+{ job: jobs.key(1) }
+
+advance 1m
+
+command
+  compact into "c.adt"
+----
+{ job: jobs.key(2) }
+
+advance 1m
+
+query
+  count(j for j in sys::jobs) + count(f for f in sys::verify_findings)
+----
+0
+
+reopen
+
+query
+  from u in users select u.name
+----
+"ann"

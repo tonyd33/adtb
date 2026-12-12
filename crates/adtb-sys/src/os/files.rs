@@ -181,7 +181,8 @@ impl Files {
     }
 
     fn open_root(&self, path: &str) -> Result<Done, IoError> {
-        let root = File::from(super::beneath::open_root(&self.path(path))?);
+        let root = super::beneath::open_root(&self.path(path)).map_err(|e| error(&e))?;
+        let root = File::from(root);
         Ok(Done::Opened {
             file: self.insert(root),
             len: 0,

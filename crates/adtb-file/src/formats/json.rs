@@ -4,7 +4,7 @@ use adtb_lang::schema::{Committed, prelude};
 use adtb_lang::textual::Textual;
 use adtb_lang::types::{Base, Ty};
 
-use super::{
+use crate::{
     Found, Shape, Sum, allowed, ctor as of_ctor, key_value_ty, named, none, parse, record, shape,
     some, text,
 };
@@ -31,7 +31,7 @@ impl Json {
 }
 
 /// Returns each nonblank line of `text`, with its row read at `row` or why it does not convert.
-pub(super) fn records<V: Textual>(
+pub(crate) fn records<V: Textual>(
     schema: &Committed,
     text: &str,
     row: &Ty,
