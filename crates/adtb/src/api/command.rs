@@ -502,13 +502,14 @@ impl<R: Runtime> Engine<R> {
             .collect::<Result<Vec<Val>, _>>()?;
         let name = format!("{}-{}", bundle.family, bundle.version);
         let served = self.registered.lock(&self.rt);
-        let checked = served.iter().find(|c| c.name() == name);
-        let call = checked.and_then(|c| c.call_of(query, &values, p.caller().clone()));
+        let checked = served.iter().find(|c| c.name() == name).cloned();
         drop(served);
-        let (call, t) = call.ok_or_else(|| write::Broken::Unserved(format!("{name}::{query}")))?;
-        let id = self.deployed.read(&self.rt).call_id(&name, query);
-        let runs = id.map(|id| self.runs_of(&name, query, id)).transpose()?;
-        Ok((call.running(runs), t))
+        let unserved = || write::Broken::Unserved(format!("{name}::{query}"));
+        let checked = checked.ok_or_else(unserved)?;
+        let at = checked.declared_at(query).ok_or_else(unserved)?;
+        let runs = self.runs_of(&checked, at, false)?;
+        let call = checked.call_of(at, &values, p.caller().clone(), runs);
+        Ok(call.ok_or_else(unserved)?)
     }
 
     /// Stop the call of key `key`. A role without `cancel` stops only calls of its own session, and

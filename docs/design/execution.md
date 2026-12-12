@@ -482,26 +482,27 @@ Rulings: exec/prune/compile, exec/prune/init
 A registered query or transaction is planned when it is registered.
 Its plan is stored as its `Current` row of `catalog::plans`, and the
 engine holds in memory the program of each term its calls evaluate,
-built when the row is written. A call runs the programs of the row that
-was `Current` when it was admitted and never plans: a term with no held
-program fails the call as a broken guarantee. Statistics give a plan
-only its estimates, never its operators.
+built when the row is written. An imported function and a callable of a
+registration with no header have no row and hold programs alike. A call
+runs the programs held when it was admitted and never plans: a term with
+no held program fails the call as a broken guarantee. A replan commits
+its rows and holds their programs as one step to admission, so a call
+runs the programs of a row that was `Current` when it was admitted.
+Statistics give a plan only its estimates, never its operators.
 
-Each open plans every served query and transaction again and compares
+Each open that writes plans every served callable again and compares
 the plan with its `Current` row, estimates and actual counts hidden. A
 row made by another engine release, a row whose plan differs, as after
 a migration, and a row the engine does not read are superseded by a new
 row whose document names why in a member `"replanned"`. An open that
-writes nothing writes no row: a call of a query whose row it would
-supersede so, or that has no row, is refused as `Invalid`, naming the
-query.
+writes nothing plans nothing: it admits no call.
 
 A stored plan is also replanned:
 
 - when the statistics of a heap it reads are gathered again and its
   estimates move, adding a row;
 - when the indexes quarantined are not those it was planned without,
-  before its next call (§6).
+  before the next call in a transaction of its own (§6).
 
 Plan pinning, regression reverts and replanning on a new engine
 release are in [../spec/catalog.md §7](../spec/catalog.md#7-plans).
@@ -525,10 +526,16 @@ uses one is replanned without it while the index is quarantined
 excludes the quarantined heap continue.
 
 The held programs of a registered call record the indexes quarantined
-when they were planned. A call whose held programs were planned with
-other indexes quarantined than now first replans every served query
-and transaction without the indexes quarantined now, as an open does;
-ad hoc text is planned per statement. A key lookup and a constraint's stored check plan may go
+before they were planned. A call in a transaction of its own whose held
+programs were planned with other indexes quarantined than now first
+replans every served callable without the indexes quarantined now, as
+an open does. A call in a transaction the client holds open, and a call
+whose replan fails, runs the programs held: its `Current` row still shows
+what it runs, and the store answers its probes of a quarantined index
+from the heaps as below. A replan never fails a call. A call through a
+handle taken before its bundle registered again runs the programs of the
+registration served now.
+Ad hoc text is planned per statement. A key lookup and a constraint's stored check plan may go
 on naming a quarantined index: while the mark holds, the store answers
 their probes from the heaps of the index's constructors, in index order,
 with a scan's read set. The catalog gives the executor, for each index, how a stored

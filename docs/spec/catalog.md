@@ -1775,10 +1775,7 @@ opening a file whose plans were made by another release must replan
 every registered query and transaction before serving calls, against
 the same schema and statistics. A pinned plan the new release cannot
 reproduce is unpinned; the open reports it, and the new plan's row
-records it. On an open that writes nothing ([§11.2](#112-quarantine)), a call
-whose stored plan was made by another release or differs from the plan
-the engine makes now is refused as `Invalid`, naming the query, until an
-open that writes replans it.
+records it.
 
 Rulings: ops/explain/plan, ops/explain/analyze, ops/explain/stored, ops/explain/form/document, ops/plan-stability/pin, ops/plan-stability/last-good, ops/plan-release/stamp-replan, exec/replan/schema, exec/replan/stats
 

@@ -114,6 +114,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         entries,
         source_reads,
         header: r.header().cloned(),
+        held: crate::write::HeldSlots::default(),
     })
 }
 

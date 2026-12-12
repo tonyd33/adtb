@@ -66,7 +66,8 @@ impl<R: Runtime> Entered<'_, R> {
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
-        let planned = store::run(e, true, &mut |e, tx, id, changes| {
+        let checked = Arc::new(checked);
+        let body = &mut |e: &Entered<'_, R>, tx: &Txn, id, changes: &mut store::Changes| {
             let t = Tables::new(e.schema(), id, None);
             confirm(&t, e, tx)?;
             let by = by.id;
@@ -109,7 +110,7 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            let planned = e.replan_in(tx, (&[&checked], Owed::Both), &call_id, &mut write);
+            let planned = e.replan_in(tx, (&[&*checked], Owed::Both), &call_id, &mut write);
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let w = tx
                 .catalog_writer()
@@ -118,9 +119,11 @@ impl<R: Runtime> Entered<'_, R> {
                 .insert(&e.pager, e.db.txns(), w, &claim.facts)
                 .map_err(|err| e.catalog_error(id, err))?;
             Ok(planned)
+        };
+        store::run_holding(e, body, &mut |planned, h| {
+            planned.install(&[&checked], h);
+            serve(&writer, checked.clone(), &claim);
         })?;
-        e.db.hold_plans(planned.held());
-        serve(&writer, checked, &claim);
         Ok(e.bundle_rows(&claim.row))
     }
 }
@@ -219,14 +222,14 @@ impl<R: Runtime> Engine<R> {
 }
 
 /// Serve `checked`, whose claim has committed.
-fn serve<R: Runtime>(writer: &BundleWriter<'_, R>, checked: Checked, claim: &Claim) {
+fn serve<R: Runtime>(writer: &BundleWriter<'_, R>, checked: Arc<Checked>, claim: &Claim) {
     let e = writer.engine();
     writer.change(|s| claim.record(s));
     let mut explained = (*e.explained()).clone();
     checked.explained(&mut explained);
     let mut served = e.registered.lock(&e.rt);
     served.retain(|c| c.name() != checked.name());
-    served.push(Arc::new(checked));
+    served.push(checked);
     // A text checked against these bundles finds each in the registrations served.
     *e.bundles.lock(&e.rt) = Arc::new(explained);
 }

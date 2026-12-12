@@ -12,7 +12,6 @@ use crate::exec::{RowsRead, Val, saturated};
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
-use super::held::HeldCall;
 use super::query_windows::Open;
 use super::{Database, EngineRow, Error};
 
@@ -130,21 +129,17 @@ impl<R: Runtime> Drop for HeapReads<R> {
     }
 }
 
-/// The tallies of the calls since the open, and what the engine holds for each registered call.
+/// The tallies of the calls since the open, and the hold on what registered calls run.
 #[derive(Debug, Default)]
 pub(super) struct Queries {
     tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
-    held: Lock<BTreeMap<i64, HeldCall>>,
+    holding: Lock<()>,
 }
 
 impl Queries {
-    /// Returns what the engine holds for each registered call, by its row of
-    /// `catalog::registered`.
-    pub(super) fn held<'q>(
-        &'q self,
-        rt: &impl Runtime,
-    ) -> std::sync::MutexGuard<'q, BTreeMap<i64, HeldCall>> {
-        self.held.lock(rt)
+    /// Returns the hold on what every registration's calls run, waiting for it.
+    pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> std::sync::MutexGuard<'q, ()> {
+        self.holding.lock(rt)
     }
 
     /// Returns each key's tally.

@@ -216,6 +216,8 @@ pub(super) struct Checked {
     source_reads: Reads,
     /// The header of a bundle file's registration.
     header: Option<Header>,
+    /// What the calls of each callable run.
+    held: crate::write::HeldSlots,
 }
 
 impl Checked {
@@ -248,10 +250,17 @@ impl Checked {
         &self.name
     }
 
-    /// Returns the call of query or transaction `query` with `args` for `caller`, as a call of it
-    /// runs, and its one root.
-    pub(super) fn call_of(&self, query: &str, args: &[Val], caller: Val) -> Option<(Prepared, Tm)> {
-        Some(prepared(self, self.declared(query)?, args, caller))
+    /// Returns the call of callable `at` with `args` for `caller`, running `runs`, as a call of
+    /// it runs, and its one root.
+    pub(super) fn call_of(
+        &self,
+        at: usize,
+        args: &[Val],
+        caller: Val,
+        runs: crate::write::Runs,
+    ) -> Option<(Prepared, Tm)> {
+        let (p, t) = prepared(self, self.entries.get(at)?, args, caller);
+        Some((p.running(runs), t))
     }
 
     fn declared(&self, query: &str) -> Option<&Entry> {
@@ -1113,9 +1122,8 @@ impl<R: Runtime> Registered<R> {
     pub fn call(&self, ordinal: u32, args: &[Val], opts: &CallOptions) -> Result<Called, Error> {
         let e = self.engine()?;
         let e = &e.call()?;
-        let (entry, p, due) = self.admitted(e, ordinal, args, false, || {
-            e.principal(opts.assert.as_ref())
-        })?;
+        let (entry, p, due) =
+            self.admitted(e, ordinal, args, None, || e.principal(opts.assert.as_ref()))?;
         let queued = self.queued(args, opts.priority, opts.deadline);
         let admitted = e.admit_program(p, &queued, Authority::Owner)?;
         let done = e.call(&admitted, opts, || {
@@ -1174,12 +1182,17 @@ impl<R: Runtime> Registered<R> {
         }
     }
 
+    /// Admit the call of `ordinal` with `args` for `caller`, in a transaction of its own when
+    /// `in_txn` is `None`, else in a transaction that is read-only when it holds `true`. Returns
+    /// its callable, the call running what its callable holds, and whether it renews the
+    /// bundle's lease. A call in a transaction of its own may replan first, as
+    /// [`Engine::runs_of`] does.
     fn admitted(
         &self,
         e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
-        read_only: bool,
+        in_txn: Option<bool>,
         caller: impl FnOnce() -> Result<Val, Error>,
     ) -> Result<(&Entry, Prepared, bool), Error> {
         let checked = self.checked();
@@ -1189,23 +1202,23 @@ impl<R: Runtime> Registered<R> {
         let due = e.admit(&checked.name, &entry.name)?;
         let caller = caller()?;
         arguments(checked, entry, args)?;
-        if read_only && entry.writes {
+        if in_txn == Some(true) && entry.writes {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
-        let (p, _) = prepared(checked, entry, args, caller);
+        let served = e.served_as(checked);
+        let now = served.as_deref().and_then(|c| Some((c, c.entry(ordinal)?)));
+        let (runs_from, run) = now.unwrap_or((checked, entry));
+        let (p, _) = prepared(runs_from, run, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
-        let runs = (entry.kind != Callable::Fn)
-            .then_some(query)
-            .flatten()
-            .map(|call| e.runs_of(&checked.name, &entry.name, call))
-            .transpose()
+        let at = ordinal as usize - 1;
+        let runs = (e.runs_of(runs_from, at, in_txn.is_none()))
             .map_err(|err| e.write_error(TxnId(0), err))?;
-        let (terms, body) = match &entry.served {
+        let (terms, body) = match &run.served {
             Some(s) => (&s.terms, s.body),
-            None => (&entry.terms, entry.body),
+            None => (&run.terms, run.body),
         };
-        let p = p.registered(query, terms.fingerprint(body));
-        Ok((entry, p.running(runs), due))
+        let p = p.registered(query, terms.fingerprint(body), runs);
+        Ok((entry, p, due))
     }
 }
 
@@ -1230,8 +1243,9 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         }
         let e = &self.engine.call()?;
         self.expire(e)?;
-        let (entry, p, due) =
-            reg.admitted(e, ordinal, args, self.read_only, || Ok(self.caller.clone()))?;
+        let (entry, p, due) = reg.admitted(e, ordinal, args, Some(self.read_only), || {
+            Ok(self.caller.clone())
+        })?;
         let admitted = e.admit_program(
             p,
             &reg.queued(args, opts.priority, opts.deadline),
@@ -1373,7 +1387,7 @@ impl<R: Runtime> Registered<R> {
         args: &[Val],
         caller: Val,
     ) -> Result<(Bound, Prepared), Error> {
-        let (_, prepared, due) = self.admitted(e, ordinal, args, false, || Ok(caller))?;
+        let (_, prepared, due) = self.admitted(e, ordinal, args, None, || Ok(caller))?;
         let bound = Bound {
             due,
             entry: ordinal as usize - 1,

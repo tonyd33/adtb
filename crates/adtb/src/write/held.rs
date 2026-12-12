@@ -1,12 +1,14 @@
-//! The programs registered queries and transactions run: those of each one's `Current` row of
-//! `catalog::plans`, held from when the row is written, and built again at open.
+//! The programs registered queries, transactions and imported functions run: those of each
+//! one's `Current` row of `catalog::plans`, held from when the row is written, and built again at
+//! open.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use adtb_lang::kernel::Tm;
 use adtb_lang::schema::Committed;
+use adtb_sys::lock::Lock;
 
 use crate::exec;
 use crate::plan::IndexId;
@@ -32,24 +34,29 @@ impl HeldTerm {
     }
 }
 
-/// The plan and program of each term of a statement of one registered query or transaction, or
-/// the error planning it fails with.
+/// The plan and program of each term of a statement of one registered query, transaction or
+/// imported function, or the error planning it fails with.
 pub(crate) type HeldTerms = BTreeMap<Tm, Result<HeldTerm, Error>>;
 
-/// The programs of the `Current` row of one registered query or transaction.
+/// The indexes quarantined at one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Quarantined(BTreeSet<IndexId>);
+
+/// The programs of one registered query, transaction or imported function.
 #[derive(Debug)]
 pub(crate) struct HeldPlan {
-    plan: i64,
-    /// The query or transaction, as `bundle::name`.
+    /// Its `Current` row of `catalog::plans`, `None` for one that has no row.
+    plan: Option<i64>,
+    /// The query, transaction or function, as `registration::name`.
     call: String,
     terms: HeldTerms,
-    /// The indexes quarantined when it was planned, which it reads none of.
-    quarantined: BTreeSet<IndexId>,
+    /// The indexes quarantined before it was planned, which it reads none of.
+    quarantined: Quarantined,
 }
 
 impl HeldPlan {
-    /// Returns the id of its row of `catalog::plans`.
-    pub(crate) fn plan(&self) -> i64 {
+    /// Returns the id of its row of `catalog::plans`, `None` when it has none.
+    pub(crate) fn plan(&self) -> Option<i64> {
         self.plan
     }
 
@@ -69,7 +76,7 @@ impl HeldPlan {
     }
 }
 
-/// What a call of a registered query or transaction runs.
+/// What a call of a registered query, transaction or imported function runs.
 #[derive(Clone, Debug)]
 pub(crate) enum Runs {
     Held(Arc<HeldPlan>),
@@ -77,13 +84,53 @@ pub(crate) enum Runs {
     Unplanned(exec::Error),
 }
 
-/// What the engine holds for one registered query or transaction.
-#[derive(Clone, Debug)]
-pub(crate) enum HeldCall {
-    Runs(Runs),
-    /// Its `Current` row is not the plan the engine makes of it now, and the open writes
-    /// nothing to replace it.
-    Stale,
+impl Runs {
+    /// Returns the id of the row of `catalog::plans` whose programs it runs, `None` when it
+    /// runs none.
+    pub(crate) fn plan(&self) -> Option<i64> {
+        match self {
+            Runs::Held(held) => held.plan(),
+            Runs::Unplanned(_) => None,
+        }
+    }
+}
+
+/// What the calls of each callable of one registration run, by its position.
+#[derive(Debug, Default)]
+pub(crate) struct HeldSlots(Lock<BTreeMap<usize, Runs>>);
+
+/// The hold on what every registration's calls run. A replan holds it across the commit of its
+/// rows of `catalog::plans` and the install of their programs, and an admission across reading
+/// what its call runs, so an admission sees each `Current` row with its programs.
+pub(crate) struct Holding<'d, R: Runtime> {
+    _held: MutexGuard<'d, ()>,
+    rt: &'d R,
+}
+
+impl HeldSlots {
+    /// Returns what the calls of callable `at` run, `None` when nothing is held for it.
+    pub(crate) fn runs<R: Runtime>(&self, h: &Holding<'_, R>, at: usize) -> Option<Runs> {
+        self.0.lock(h.rt).get(&at).cloned()
+    }
+
+    /// Hold `runs` for the calls of callable `at`, unless it holds programs of a later row of
+    /// `catalog::plans` already.
+    pub(crate) fn hold<R: Runtime>(&self, h: &Holding<'_, R>, at: usize, runs: Runs) {
+        let mut slots = self.0.lock(h.rt);
+        let later = |held: &Runs| matches!((held.plan(), runs.plan()), (Some(a), Some(b)) if a > b);
+        if !slots.get(&at).is_some_and(later) {
+            slots.insert(at, runs);
+        }
+    }
+}
+
+/// Returns the failure of a call that finds nothing held for its callable: `call`, as
+/// `registration::name`, with body `body`, or none.
+pub(crate) fn unheld(call: Option<(String, Tm)>) -> Error {
+    match call {
+        Some((call, term)) => Broken::Unheld { call, term }.into(),
+        None => Broken::Unreachable.into(),
+    }
 }
 
 /// How a statement comes by the program of a term of its own.
@@ -127,30 +174,51 @@ impl<R: Runtime> Database<R> {
         })
     }
 
-    /// Returns `terms`, the programs of row `plan` of `catalog::plans` of `call`, as
-    /// `bundle::name`, planned with the indexes quarantined now left out.
-    pub(crate) fn held_plan(&self, plan: i64, call: String, terms: HeldTerms) -> HeldPlan {
+    /// Returns the indexes quarantined now.
+    pub(crate) fn quarantined(&self) -> Quarantined {
+        Quarantined(self.quarantined_indexes())
+    }
+
+    /// Returns `terms`, the programs of `call`, as `registration::name`, whose row of
+    /// `catalog::plans` is `plan`, `None` for a callable with no row, planned after
+    /// `quarantined` was taken.
+    pub(crate) fn held_plan(
+        &self,
+        (plan, call): (Option<i64>, String),
+        terms: HeldTerms,
+        quarantined: Quarantined,
+    ) -> HeldPlan {
         HeldPlan {
             plan,
             call,
             terms,
-            quarantined: self.quarantined_indexes(),
+            quarantined,
         }
     }
 
     /// Returns whether the indexes quarantined now are not those `held` was planned without.
     pub(crate) fn quarantine_moved(&self, held: &HeldPlan) -> bool {
-        held.quarantined != self.quarantined_indexes()
+        held.quarantined != self.quarantined()
     }
 
-    /// Hold `held`, by row of `catalog::registered`, as what later calls of each run.
-    pub(crate) fn hold_plans(&self, held: BTreeMap<i64, HeldCall>) {
-        self.stats.queries().held(&self.rt).extend(held);
+    /// Returns the hold on what every registration's calls run, waiting for it.
+    pub(crate) fn calls_held(&self) -> Holding<'_, R> {
+        Holding {
+            _held: self.stats.queries().holding(&self.rt),
+            rt: &self.rt,
+        }
     }
 
-    /// Returns what the engine holds for registered call `call`, by its row of
-    /// `catalog::registered`, `None` when it holds nothing.
-    pub(crate) fn held(&self, call: i64) -> Option<HeldCall> {
-        self.stats.queries().held(&self.rt).get(&call).cloned()
+    /// Commit `tx` and, once it commits, pass `install` the hold on what calls run, held across
+    /// both.
+    pub(crate) fn commit_holding(
+        &self,
+        tx: Txn,
+        install: impl FnOnce(&Holding<'_, R>),
+    ) -> Result<(), Error> {
+        let h = self.calls_held();
+        self.commit(tx)?;
+        install(&h);
+        Ok(())
     }
 }

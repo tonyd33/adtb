@@ -360,25 +360,33 @@ impl Prepared {
         }
     }
 
-    /// Returns this call of registered call `query`, whose body has fingerprint `fingerprint`.
-    pub(super) fn registered(self, query: Option<i64>, fingerprint: [u8; 8]) -> Prepared {
+    /// Returns this call of registered call `query`, whose body has fingerprint `fingerprint`,
+    /// running `runs` in place of planning.
+    pub(super) fn registered(
+        self,
+        query: Option<i64>,
+        fingerprint: [u8; 8],
+        runs: write::Runs,
+    ) -> Prepared {
         Prepared {
             registered: Some((query, fingerprint)),
+            runs: Some(runs),
             ..self
         }
     }
 
     /// Returns this call running `runs` in place of planning.
-    pub(super) fn running(self, runs: Option<write::Runs>) -> Prepared {
-        Prepared { runs, ..self }
+    pub(super) fn running(self, runs: write::Runs) -> Prepared {
+        Prepared {
+            runs: Some(runs),
+            ..self
+        }
     }
 
-    /// Returns the row of `catalog::plans` whose programs the call runs, `None` when it plans.
+    /// Returns the row of `catalog::plans` whose programs the call runs, `None` when it runs
+    /// none.
     pub(super) fn plan(&self) -> Option<i64> {
-        match &self.runs {
-            Some(write::Runs::Held(held)) => Some(held.plan()),
-            Some(write::Runs::Unplanned(_)) | None => None,
-        }
+        self.runs.as_ref().and_then(write::Runs::plan)
     }
 
     /// Returns this call counted in `tally`.

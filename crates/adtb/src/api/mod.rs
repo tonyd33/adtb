@@ -907,7 +907,7 @@ impl<R: Runtime> Engine<R> {
             pager.close();
         }
         let opened = opened.and_then(|engine| {
-            if !engine.pager.refused_whole() {
+            if !engine.pager.opens_unwritten() {
                 engine.plan_served()?;
             }
             Ok(engine)

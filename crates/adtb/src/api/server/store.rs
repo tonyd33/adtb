@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
-use crate::write::{Bounds, Items, Leave, Local, Text, Txn, either};
+use crate::write::{Bounds, Holding, Items, Leave, Local, Text, Txn, either};
 
 use super::super::{Entered, Error, TxnId};
 
@@ -88,6 +88,34 @@ pub(super) fn run_under<R: Runtime, T>(
     grant: Option<&Arc<Grant>>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    run_committing(e, write, grant, body, &mut |e, tx, _| {
+        e.db.commit(tx).map(drop)
+    })
+}
+
+/// Run `body` as [`run`] does in a write transaction, committing it with the hold on what
+/// registered calls run held, and passing its value and that hold to `install` once it commits.
+pub(super) fn run_holding<R: Runtime, T>(
+    e: &Entered<'_, R>,
+    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
+    install: &mut impl FnMut(&T, &Holding<'_, R>),
+) -> Result<T, Error> {
+    run_committing(e, true, None, body, &mut |e, tx, value| {
+        e.db.commit_holding(tx, |h| install(value, h))
+    })
+}
+
+/// Run `body` as [`run_under`] does, committing with `commit`.
+fn run_committing<R: Runtime, T, C>(
+    e: &Entered<'_, R>,
+    write: bool,
+    grant: Option<&Arc<Grant>>,
+    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
+    commit: &mut C,
+) -> Result<T, Error>
+where
+    C: FnMut(&Entered<'_, R>, Txn, &T) -> Result<(), crate::write::Error>,
+{
     let retries = e.settings.lock(&e.rt).retries;
     let mut attempt = 0;
     loop {
@@ -105,11 +133,9 @@ pub(super) fn run_under<R: Runtime, T>(
             Ok(value)
         });
         let result = match result {
-            Ok(value) => {
-                e.db.commit(tx)
-                    .map(|_| value)
-                    .map_err(|error| e.write_error(id, error))
-            }
+            Ok(value) => commit(e, tx, &value)
+                .map(|()| value)
+                .map_err(|error| e.write_error(id, error)),
             Err(error) => Err(either(e.abandon(id, tx, || error))),
         };
         match result {

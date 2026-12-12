@@ -1,18 +1,26 @@
-//! A call of a registered query or transaction runs the programs of its `Current` row of
-//! `catalog::plans`: it counts in `sys::query_stats` under the row `Current` at its admission,
-//! and `explain analyze` of it runs the operators that row shows. Inserts, gathers, restarts,
-//! migrations, quarantined indexes and plans of another release drawn in any order keep both; a
-//! restart writes no row, and a migration, a quarantine or another release writes one naming why.
+//! A call of a registered query or transaction counts in `sys::query_stats` under a row of
+//! `catalog::plans` that was `Current` during the call, the one `Current` before it unless a
+//! replan ran beside it, and `explain analyze` of it runs the operators of its `Current` row.
+//! Drawn in any order, inserts, gathers, restarts, migrations, quarantined indexes and plans of
+//! another release keep both; a restart writes no row, a call in a transaction the client holds open
+//! replans nothing, and a migration, a quarantine or another release writes a row naming why.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use adtb::testing::Plant;
-use adtb::{CallOptions, Database, Log, OpenOptions, Registration, Value};
+use adtb::runtime::Threads;
+use adtb::testing::{Knobs, Plant};
+use adtb::{
+    CallOptions, Database, Log, OpenOptions, Registration, TxnCallOptions, TxnOptions, Value,
+};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::{api, open};
 use adtb_testkit::Rng;
 use adtb_testkit::process::run;
 use adtb_testkit::profile::{assert_reached, sweep};
+
+use super::tasks::wait_for;
 
 const FILE: &str = "app.adt";
 
@@ -88,13 +96,20 @@ struct Walk<'r> {
     seed: u64,
 }
 
-/// Returns the options of an open, serving the bundle.
-fn options() -> OpenOptions {
+/// Returns the options of an open, serving the bundle, with the background vacuum when
+/// `vacuums`.
+fn options(vacuums: bool) -> OpenOptions {
     let hash = super::tasks::version_hash(APP);
     let file = format!("bundle web-1.0 pins 1 ({hash}) edition \"2026-10\"\n{BUNDLE}");
     let bundle = Registration::bundle(file).expect("the bundle parses");
+    let testing = if vacuums {
+        Knobs::default()
+    } else {
+        Knobs::without_background_vacuum()
+    };
     OpenOptions {
         registrations: vec![bundle],
+        testing,
         ..open::options(2)
     }
 }
@@ -113,45 +128,8 @@ impl Walk<'_> {
         db.close().expect("the database closes");
     }
 
-    /// Returns the `Current` row of `catalog::plans` of `query`, its id and document, asserting
-    /// it has exactly one.
     fn current(&self, query: &str) -> (String, String) {
-        let rows = api::query(
-            self.db(),
-            &format!(
-                "from p in catalog::plans where p.query.name == \"{query}\" and p.state == Current \
-                 select {{ id: p.id, text: p.text, document: p.document }}"
-            ),
-        );
-        let [row] = &rows[..] else {
-            panic!(
-                "seed {}: `{query}` has one Current row, not {rows:?}",
-                self.seed
-            );
-        };
-        let id = between(row, "id: ", ",");
-        let document = between(row, "document: ", ", id: ");
-        (id, document)
-    }
-
-    /// Returns the calls `sys::query_stats` counts of `query` under each row of
-    /// `catalog::plans`.
-    fn counted(&self, query: &str) -> BTreeMap<String, u64> {
-        let rows = api::query(
-            self.db(),
-            &format!(
-                "from s in sys::query_stats where match s.query | Some q -> q.value.name == \"{query}\" \
-                 | None -> false select {{ plan: s.plan, calls: s.calls }}"
-            ),
-        );
-        let mut out = BTreeMap::new();
-        for r in &rows {
-            let calls: u64 = between(r, "calls: ", ",")
-                .parse()
-                .expect("calls is a number");
-            *out.entry(between(r, "plan: ", " }")).or_default() += calls;
-        }
-        out
+        current(self.db(), query, self.seed)
     }
 
     fn argument(&mut self, writes: bool) -> Value {
@@ -163,9 +141,9 @@ impl Walk<'_> {
         }
     }
 
-    /// Call `query`, asserting the call counts under the row `Current` once it is admitted,
-    /// which is the one `Current` before it unless `replans` and, while the bundle is served at
-    /// the version it pins, that its `explain analyze` runs that row's operators.
+    /// Call `query`, asserting the call counts under a row `Current` during it, which is the
+    /// one `Current` before it unless `replans`, and, while the bundle is served at the version
+    /// it pins, that its `explain analyze` runs the operators of its `Current` row.
     fn call(
         &mut self,
         (query, ordinal, writes): (&str, u32, bool),
@@ -173,34 +151,15 @@ impl Walk<'_> {
         reached: &mut Reached,
     ) {
         let seed = self.seed;
-        let (plan, _) = self.current(query);
-        let mut expected = self.counted(query);
         let args = if query == "names" {
             Vec::new()
         } else {
             vec![self.argument(writes)]
         };
-        let calls = self
-            .db()
-            .registered("web-1.0")
-            .expect("the bundle is served");
-        calls
-            .call(ordinal, &args, &CallOptions::default())
-            .unwrap_or_else(|e| panic!("seed {seed}: `{query}` runs: {e:?}"));
-        let (admitted, _) = self.current(query);
-        if !replans {
-            assert_eq!(
-                plan, admitted,
-                "seed {seed}: a call of `{query}` writes no row"
-            );
-        }
-        *expected
-            .entry(format!("Some {{ value: {admitted}"))
-            .or_default() += 1;
-        assert_eq!(
-            expected,
-            self.counted(query),
-            "seed {seed}: a call of `{query}` counts under the row Current at its admission"
+        let moved = counted_call(self.db(), (query, ordinal), &args, seed);
+        assert!(
+            replans || !moved,
+            "seed {seed}: a call of `{query}` writes no row"
         );
         if self.log.len() > 1 {
             return;
@@ -221,6 +180,27 @@ impl Walk<'_> {
             "seed {seed}: explain analyze of `{query}` runs the operators of its Current row"
         );
         reached.explained += 1;
+    }
+
+    /// Call `query` in a transaction the client holds open, asserting the call and the commit
+    /// succeed.
+    fn call_in_txn(&self, (query, ordinal, _): (&str, u32, bool)) {
+        let seed = self.seed;
+        let calls = self
+            .db()
+            .registered("web-1.0")
+            .expect("the bundle is served");
+        let mut t = (self.db().begin(&TxnOptions::default()))
+            .unwrap_or_else(|e| panic!("seed {seed}: a transaction begins: {e:?}"));
+        t.call(
+            &calls,
+            ordinal,
+            &[Value::text("u1")],
+            &TxnCallOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("seed {seed}: `{query}` runs in a transaction: {e:?}"));
+        t.commit(None)
+            .unwrap_or_else(|e| panic!("seed {seed}: the transaction commits: {e:?}"));
     }
 
     /// Run `event`, asserting what it does to the `Current` rows. Returns whether it ran: a
@@ -258,7 +238,7 @@ impl Walk<'_> {
             Event::Restart => {
                 let before: Vec<_> = CALLS.iter().map(|c| self.current(c.0)).collect();
                 self.close();
-                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options()));
+                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options(false)));
                 let after: Vec<_> = CALLS.iter().map(|c| self.current(c.0)).collect();
                 assert_eq!(before, after, "seed {seed}: a restart writes no row");
             }
@@ -270,7 +250,7 @@ impl Walk<'_> {
                 let changes = !self.marked;
                 self.indexed = !self.indexed;
                 self.marked = false;
-                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options()));
+                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options(false)));
                 if changes {
                     self.replanned("named", &before, ("a migration", "plan"));
                     reached.migrated += 1;
@@ -293,6 +273,12 @@ impl Walk<'_> {
                 };
                 t.plant(plant).expect("the mark changes");
                 self.marked = !self.marked;
+                self.call_in_txn(CALLS[1]);
+                assert_eq!(
+                    before,
+                    self.current("named").0,
+                    "seed {seed}: a call in a transaction the client holds open does not replan"
+                );
                 self.call(CALLS[1], true, reached);
                 self.replanned("named", &before, ("a quarantine", "plan"));
                 reached.quarantined += 1;
@@ -305,7 +291,7 @@ impl Walk<'_> {
                     .plant(restamp)
                     .expect("the rows take the release");
                 self.close();
-                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options()));
+                self.db = Some(open::opened(self.rt, FILE, &self.log(), &options(false)));
                 for (c, was) in CALLS.iter().zip(&before) {
                     self.replanned(
                         c.0,
@@ -319,18 +305,122 @@ impl Walk<'_> {
         true
     }
 
-    /// Assert that `query`'s `Current` row is no longer `before` and names `why` it was
-    /// replanned.
+    /// Assert that `query`'s `Current` row is no longer `before` and that a row of it written
+    /// since names `why` it was replanned.
     fn replanned(&self, query: &str, before: &str, (by, why): (&str, &str)) {
-        let (now, document) = self.current(query);
+        let (now, _) = self.current(query);
         assert_ne!(before, now, "seed {}: {by} replans `{query}`", self.seed);
+        let rows = api::query(
+            self.db(),
+            &format!(
+                "from p in catalog::plans where p.query.name == \"{query}\" \
+                 select {{ id: p.id, document: p.document }}"
+            ),
+        );
         let named = format!(r#"\"replanned\": \"{why}\""#);
+        let since = (key(before) + 1)..=key(&now);
+        let written: Vec<&String> = (rows.iter())
+            .filter(|r| since.contains(&key(&between(r, "id: ", " }"))))
+            .collect();
         assert!(
-            document.contains(&named),
-            "seed {}: the row {by} writes names `{why}`: {document}",
+            written.iter().any(|r| r.contains(&named)),
+            "seed {}: a row {by} writes names `{why}`: {written:?}",
             self.seed
         );
     }
+}
+
+/// Returns the `Current` row of `catalog::plans` of `query` in `db`, its id and document,
+/// asserting it has exactly one.
+fn current(db: &Database<SimRuntime>, query: &str, seed: u64) -> (String, String) {
+    let rows = api::query(
+        db,
+        &format!(
+            "from p in catalog::plans where p.query.name == \"{query}\" and p.state == Current \
+             select {{ id: p.id, text: p.text, document: p.document }}"
+        ),
+    );
+    let [row] = &rows[..] else {
+        panic!("seed {seed}: `{query}` has one Current row, not {rows:?}");
+    };
+    let id = between(row, "id: ", ",");
+    let document = between(row, "document: ", ", id: ");
+    (id, document)
+}
+
+/// Returns the number in a printed key of `catalog::plans`.
+fn key(printed: &str) -> u64 {
+    between(printed, "key(", ")")
+        .parse()
+        .expect("a key of catalog::plans is a number")
+}
+
+/// Returns the key of each row of `catalog::plans` of `query` in `db`, whatever its state.
+fn rows_of(db: &Database<SimRuntime>, query: &str) -> BTreeSet<u64> {
+    let rows = api::query(
+        db,
+        &format!("from p in catalog::plans where p.query.name == \"{query}\" select p.id"),
+    );
+    rows.iter().map(|r| key(r)).collect()
+}
+
+/// Returns the calls `sys::query_stats` counts of `query` in `db` under each row of
+/// `catalog::plans`, by its key.
+fn counted(db: &Database<SimRuntime>, query: &str) -> BTreeMap<u64, u64> {
+    let rows = api::query(
+        db,
+        &format!(
+            "from s in sys::query_stats where match s.query | Some q -> q.value.name == \"{query}\" \
+             | None -> false select {{ plan: s.plan, calls: s.calls }}"
+        ),
+    );
+    let mut out = BTreeMap::new();
+    for r in &rows {
+        let calls: u64 = between(r, "calls: ", ",")
+            .parse()
+            .expect("calls is a number");
+        *out.entry(key(&between(r, "plan: ", " }"))).or_default() += calls;
+    }
+    out
+}
+
+/// Call `query`, the callable of `ordinal` of the bundle, with `args` in `db`, asserting that
+/// `sys::query_stats` counts it once, under a row of `catalog::plans` of `query` from the one
+/// `Current` before the call to the one `Current` after it, each `Current` at some moment of
+/// the call. Returns whether those two differ.
+fn counted_call(
+    db: &Database<SimRuntime>,
+    (query, ordinal): (&str, u32),
+    args: &[Value],
+    seed: u64,
+) -> bool {
+    let before = key(&current(db, query, seed).0);
+    let was = counted(db, query);
+    let calls = db.registered("web-1.0").expect("the bundle is served");
+    calls
+        .call(ordinal, args, &CallOptions::default())
+        .unwrap_or_else(|e| panic!("seed {seed}: `{query}` runs: {e:?}"));
+    let after = key(&current(db, query, seed).0);
+    let now = counted(db, query);
+    let grew: Vec<u64> = (now.iter())
+        .filter(|(plan, n)| was.get(plan).copied().unwrap_or(0) != **n)
+        .map(|(plan, _)| *plan)
+        .collect();
+    let [plan] = grew[..] else {
+        panic!("seed {seed}: a call of `{query}` counts under one row, not {grew:?}");
+    };
+    assert_eq!(
+        was.get(&plan).copied().unwrap_or(0) + 1,
+        now[&plan],
+        "seed {seed}: a call of `{query}` counts once"
+    );
+    let window: BTreeSet<u64> = rows_of(db, query).range(before..=after).copied().collect();
+    assert!(
+        window.contains(&plan),
+        "seed {seed}: a call of `{query}` counts under row {plan}, not a row Current during it: \
+         {window:?}"
+    );
+    before != after
 }
 
 /// Returns the text of `row` after `from` up to the next `to`.
@@ -383,7 +473,7 @@ fn shape(document: &str) -> String {
 }
 
 #[test]
-fn every_call_runs_the_plan_its_current_row_shows_across_drawn_events() {
+fn a_call_counts_under_a_row_current_during_it_and_replans_name_why_across_drawn_events() {
     let mut reached = Reached::default();
     for seed in sweep(0..6) {
         let mut sim = Sim::new(seed, Config::default());
@@ -398,7 +488,7 @@ fn every_call_runs_the_plan_its_current_row_shows_across_drawn_events() {
                 names: 0,
                 seed,
             };
-            walk.db = Some(open::opened(walk.rt, FILE, &walk.log(), &options()));
+            walk.db = Some(open::opened(walk.rt, FILE, &walk.log(), &options(false)));
             let order = (0..EVENTS.len()).chain((0..24).map(|_| rng.below(7) as usize));
             for i in order.collect::<Vec<_>>() {
                 if walk.event(EVENTS[i], &mut rng, &mut reached) {
@@ -416,4 +506,86 @@ fn every_call_runs_the_plan_its_current_row_shows_across_drawn_events() {
     assert_reached("a row a quarantine writes", reached.quarantined, 1);
     assert_reached("a row a gather supersedes", reached.gathered, 1);
     assert_reached("a row another release's plans owe", reached.released, 1);
+}
+
+/// Each call of `names` and `named`, run beside gathers that move their estimates and beside a
+/// quarantine of the index `named` probes and its clearing, each of which replans, counts under
+/// a row of `catalog::plans` that was `Current` during the call.
+#[test]
+fn a_call_beside_replans_counts_under_a_row_current_during_it() {
+    let (moved, replans) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    for seed in sweep(0..2) {
+        let config = Config {
+            switch_rate: 0.3,
+            ..Config::default()
+        };
+        let mut sim = Sim::new(seed, config);
+        let (moved, replans) = (moved.clone(), replans.clone());
+        run(&mut sim, move |rt| {
+            let db = open::opened(&rt, FILE, &Log::new([APP]), &options(true));
+            let first: Vec<u64> = (CALLS[..2].iter())
+                .map(|c| key(&current(&db, c.0, seed).0))
+                .collect();
+            let (done, calls) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicUsize::new(0)),
+            );
+            let callers: Vec<_> = CALLS[..2]
+                .iter()
+                .map(|&(query, ordinal, _)| {
+                    let (db, moved) = (db.clone(), moved.clone());
+                    let (done, calls) = (done.clone(), calls.clone());
+                    let args = if query == "names" {
+                        Vec::new()
+                    } else {
+                        vec![Value::text("u1")]
+                    };
+                    rt.spawn(query, move || {
+                        while !done.load(Ordering::Acquire) {
+                            if counted_call(&db, (query, ordinal), &args, seed) {
+                                moved.fetch_add(1, Ordering::Relaxed);
+                            }
+                            calls.fetch_add(1, Ordering::Release);
+                        }
+                    })
+                })
+                .collect();
+            let t = db.testing();
+            let index = t
+                .index("app::users", "index (name)")
+                .expect("the index exists");
+            let mark = t.own_mark(index).expect("the index has a mark");
+            let some_calls = |rt: &SimRuntime| {
+                let from = calls.load(Ordering::Acquire);
+                wait_for(rt, || calls.load(Ordering::Acquire) >= from + 2);
+            };
+            for round in 0..3u64 {
+                let rows: Vec<String> = (0..(round + 1) * 20)
+                    .map(|n| format!("insert users {{ name: \"r{round}n{n}\" }}"))
+                    .collect();
+                api::results(&db, &rows.join("\n"));
+                api::results(&db, "vacuum users");
+                some_calls(&rt);
+                t.plant(Plant::Mark(mark)).expect("the index is marked");
+                some_calls(&rt);
+                t.plant(Plant::Unmark(mark)).expect("the mark clears");
+                some_calls(&rt);
+            }
+            done.store(true, Ordering::Release);
+            for caller in callers {
+                rt.join(caller);
+            }
+            for (c, first) in CALLS[..2].iter().zip(first) {
+                let later = rows_of(&db, c.0).range(first + 1..).count();
+                replans.fetch_add(later, Ordering::Relaxed);
+            }
+            db.close().expect("the database closes");
+        });
+    }
+    let (moved, replans) = (
+        moved.load(Ordering::Relaxed),
+        replans.load(Ordering::Relaxed),
+    );
+    assert_reached("a call during which its Current row changed", moved, 1);
+    assert_reached("a row a replan beside the calls wrote", replans, 1);
 }
