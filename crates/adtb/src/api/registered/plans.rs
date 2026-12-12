@@ -268,21 +268,19 @@ impl<R: Runtime> Engine<R> {
         c: &Checked,
         call_id: impl Fn(&str) -> Option<i64>,
     ) -> Result<Vec<(i64, Node)>, write::Error> {
-        let caller = self.principal(None).map_err(|_| write::Broken::PlanRow)?;
+        let caller = self.owner_principal();
         let mut out = Vec::new();
         let planned = |e: &&super::Entry| e.kind != Callable::Fn;
         for e in c.entries.iter().filter(planned) {
             let Some(call) = call_id(&e.name) else {
                 continue;
             };
-            let mut p = prepared(c, e, &[], caller.clone());
+            let (mut p, t) = prepared(c, e, &[], caller.clone());
             let vars = e.served.as_ref().map_or(&e.params, |s| &s.params);
             // A plan reads no parameter's value.
             p.params
                 .extend(vars.iter().flatten().map(|x| (*x, Val::record(Vec::new()))));
-            let roots = p.roots();
-            let t = *roots.first().ok_or(write::Broken::PlanRow)?;
-            match self.db.explain(tx, self.text_of(&p, &roots), t) {
+            match self.db.explain(tx, self.text_of(&p, &[t]), t) {
                 Ok(node) => out.push((call, node)),
                 Err(write::Error::Exec(exec::Error::Unsupported(_))) => {}
                 Err(err) => return Err(err),

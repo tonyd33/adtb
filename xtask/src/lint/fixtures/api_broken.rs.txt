@@ -1,0 +1,23 @@
+use write::Broken::Undispatched;
+use write::Broken as B;
+use super::cause::{Broken, internal};
+fn f(e: Error) -> Result<(), write::Error> {
+    let a = write::Broken::Undispatched("x");
+    let b = Error::internal(Broken::NoRows);
+    let c = x.map_err(write::Broken::Unprintable);
+    let d = write::Broken::KeyNotInt { relation: "r" };
+    let g = vec![Broken::NoRows];
+    match e {
+        Broken::Write(b) => {}
+        Broken::NoRows | Broken::Diagnosed { .. } => {}
+    }
+    if let write::Broken::PlanRow = e {}
+    let t = matches!(e, Broken::NoRows);
+    let r: Result<(), write::Broken> = Ok(());
+    let Broken::Write(w) = e else { return };
+}
+mod tests {
+    fn g() {
+        let n = Broken::NoRows;
+    }
+}

@@ -7,11 +7,17 @@ bundle web-1.0 pins 1 edition "2026-10" use tiered
 bundle web-2.0 pins 2 edition "2026-10" use tiered
 reopen
 
-error Invalid { detail: "`explain` does not run in this engine yet" }
+error Invalid { detail: "`explain` of `web-1.0::tiered`, a call of a bundle pinned at an earlier version, does not run in this engine yet" }
   explain web-1.0::tiered(Pro)
 
-error Invalid { detail: "`explain` does not run in this engine yet" }
+error Invalid { detail: "`explain` of `web-1.0::tiered`, a call of a bundle pinned at an earlier version, does not run in this engine yet" }
   explain web-1.0::tiered(Paid)
+
+error Invalid { detail: "`explain` of `web-1.0::tiered`, a call of a bundle pinned at an earlier version, does not run in this engine yet" }
+  explain analyze web-1.0::tiered(Pro)
+
+as owner error Invalid { detail: "`explain` of `web-1.0::tiered`, a call of a bundle pinned at an earlier version, does not run in this engine yet" }
+  explain web-1.0::tiered(Pro)
 
 error Invalid { detail: "bundle `web-1.0` registers no query `nope`" }
   explain web-1.0::nope()

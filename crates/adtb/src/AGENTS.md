@@ -6,6 +6,9 @@
   every other lower error through the layer's exhaustive `From`. Only a fact the engine built in
   memory and found false is `Broken`. Never write a wildcard arm that builds a `Broken`; the
   ratchet row `wildcard_broken` of `lint/rules.toml` counts them and only falls.
+- The api layer answers a client, so a case the checker or the wire accepts gets the refusal or
+  the work it names there, never a `Broken`. The ratchet row `api_broken` counts each `Broken`
+  variant the api layer names as a value, per file, and only falls.
 - Reach the engine only through `Gated<Engine>::enter`, which marks the thread as running engine
   code: a panic while marked ends the process before any latch, transaction or hold is released.
   Never hold an `Arc<Engine>` or `Weak<Engine>`; the lint rows `engine_handles` and

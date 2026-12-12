@@ -12,6 +12,23 @@
 [admitted_leaves]
 "crates/adtb/src/api/admitted.rs" = 1
 
+[api_broken]
+"crates/adtb/src/api/arrow.rs" = 1
+"crates/adtb/src/api/backup.rs" = 1
+"crates/adtb/src/api/command.rs" = 13
+"crates/adtb/src/api/error.rs" = 9
+"crates/adtb/src/api/error_value.rs" = 1
+"crates/adtb/src/api/migrate.rs" = 2
+"crates/adtb/src/api/mod.rs" = 2
+"crates/adtb/src/api/registered/check.rs" = 6
+"crates/adtb/src/api/registered/mod.rs" = 12
+"crates/adtb/src/api/registered/plans.rs" = 4
+"crates/adtb/src/api/server/adhoc.rs" = 3
+"crates/adtb/src/api/server/grant.rs" = 1
+"crates/adtb/src/api/server/tables.rs" = 1
+"crates/adtb/src/api/text.rs" = 1
+"crates/adtb/src/api/verify.rs" = 1
+
 [crate_fields]
 "crates/adtb-codegen/src/emit.rs" = 1
 "crates/adtb-exec/src/exec/run.rs" = 4

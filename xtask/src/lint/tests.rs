@@ -879,6 +879,14 @@ fn each_match_naming_the_kernel_kind_by_path_import_or_rename_is_a_site_and_anot
 }
 
 #[test]
+fn each_broken_variant_named_as_a_value_imported_or_renamed_outside_a_pattern_is_a_site() {
+    assert_eq!(
+        sites_of("api-broken.tql", "api_broken", "api_broken.rs.txt"),
+        lines_of("api_broken.rs.txt", &[1, 2, 5, 6, 7, 8, 9])
+    );
+}
+
+#[test]
 fn each_schema_refusal_built_renamed_or_written_in_a_macro_outside_its_gate_is_a_site() {
     assert_eq!(
         sites_of(

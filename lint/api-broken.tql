@@ -1,0 +1,38 @@
+-- api_broken: a variant of any layer's `Broken` named as a value in the api layer, outside a
+-- top-level module of tests: a path ending in `Broken::X` called, written with braces, passed as
+-- a function or written as a unit value; a `use` naming a variant of a `Broken`, by name, in a
+-- list or by glob; a `use .. as` rename of a `Broken`; and a macro call other than `matches!`
+-- whose arguments spell `Broken::X`. Not counted: a path in a pattern. Not seen: a variant named
+-- through a `type` alias of a `Broken`, or built by a helper outside the api layer.
+
+variant = r"(^|::)Broken::[A-Z]\w*$";
+
+in_pattern n = has (ancestors | keep (\a -> (is_kind :match_pattern a) `or` (is_kind :tuple_struct_pattern a) `or` (is_kind :struct_pattern a) `or` (is_kind :use_declaration a))) n
+  `or` has (parent | keep (\l -> (is_kind :let_condition l) `or` (is_kind :let_declaration l)) | #pattern | keep (\q -> range q == range n)) n;
+
+values = do {
+  p <- descendants_of_kind :scoped_identifier `alt` descendants_of_kind :scoped_type_identifier;
+  guard $ text p ~ variant;
+  guard $ not (in_pattern p);
+  return p;
+};
+
+imports = do {
+  u <- keep (is_kind :use_declaration) `alt` descendants_of_kind :use_declaration;
+  guard $ (text u ~ r"\bBroken::(\*|\{|[A-Z])") `or` (text u ~ r"\bBroken\s+as\s");
+  return u;
+};
+
+macro_args = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ not (has (#macro | keep (\n -> text n ~ r"^((::)?(std|core)::)?matches$")) m);
+  guard $ text m ~ r"\bBroken\s*::\s*[A-Z]";
+  return m;
+};
+
+main = do {
+  i <- children;
+  guard $ not (text i ~ r"^mod\s+tests\b");
+  n <- pure i | (values `alt` imports `alt` macro_args);
+  return ("api_broken", range n);
+};

@@ -66,8 +66,21 @@ pub(super) fn runs(c: &Command) -> Result<(), Error> {
         | Command::Backup { .. }
         | Command::Compact(_)
         | Command::FinalizeUpgrade => Ok(()),
+        Command::Explain {
+            target: Explained::Pinned { bundle, query },
+            ..
+        } => Err(unsupported(&pinned_explain(bundle, query))),
         other => Err(unsupported(&format!("`{}`", word(other)))),
     }
+}
+
+/// Returns what `explain` of a call of `query` of `bundle`, pinned at an earlier version than the
+/// database's, names as not running yet.
+fn pinned_explain(bundle: &BundleName, query: &str) -> String {
+    format!(
+        "`explain` of `{}-{}::{query}`, a call of a bundle pinned at an earlier version,",
+        bundle.family, bundle.version
+    )
 }
 
 /// Returns the result of `cancel call` or `terminate session` that stopped the calls `stopped`.
@@ -475,7 +488,7 @@ impl<R: Runtime> Engine<R> {
     }
 
     /// Returns the call of `query` of bundle `bundle` with the values of `args`, as a call of it
-    /// runs.
+    /// runs, and its one root.
     fn call_of(
         &self,
         tx: &Txn,
@@ -483,7 +496,7 @@ impl<R: Runtime> Engine<R> {
         (bundle, query, args): (&BundleName, &str, &[Tm]),
         local: &mut Local,
         bounds: Bounds,
-    ) -> Result<Prepared, write::Error> {
+    ) -> Result<(Prepared, Tm), write::Error> {
         let values = (args.iter())
             .map(|a| self.value_of(tx, p, *a, local, bounds.clone()))
             .collect::<Result<Vec<Val>, _>>()?;
@@ -957,14 +970,13 @@ impl<R: Runtime> Entered<'_, R> {
                             let (document, text) = s.shown();
                             return Ok(explained(schema, document, text));
                         }
-                        let call =
+                        let (call, t) =
                             self.call_of(tx, p, (bundle, query, args), local, bounds.clone())?;
-                        let roots = call.roots();
-                        let t = *roots.first().ok_or(write::Broken::Undispatched(word(c)))?;
-                        explain(self.text_of(&call, &roots), t, local)?
+                        explain(self.text_of(&call, &[t]), t, local)?
                     }
-                    Explained::Pinned { .. } => {
-                        return Err(write::Broken::Undispatched(word(c)).into());
+                    Explained::Pinned { bundle, query } => {
+                        let what = exec::Error::Unsupported(pinned_explain(bundle, query));
+                        return Err(write::Error::Exec(what));
                     }
                 };
                 if let Some(holds) = p.issuer.as_ref().and_then(|i| i.holds.as_ref()) {

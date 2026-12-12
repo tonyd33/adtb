@@ -1312,6 +1312,12 @@ impl<R: Runtime> Engine<R> {
         )
     }
 
+    /// Returns the schema owner's service principal.
+    fn owner_principal(&self) -> Val {
+        let service = self.schema().engine_ctors().service().index();
+        Val::ctor(service, vec![Val::text(OWNER_ROLE)])
+    }
+
     /// Returns the principal a call runs for: `assert`, an end user or the anonymous
     /// principal, else the schema owner's service principal. Refuses a service principal with
     /// `Denied` and a value of another type as invalid.
@@ -1319,7 +1325,7 @@ impl<R: Runtime> Engine<R> {
         let def = &self.schema().types[self.schema().principal.0 as usize];
         let service = self.schema().engine_ctors().service().index();
         let Some(v) = assert else {
-            return Ok(Val::ctor(service, vec![Val::text(OWNER_ROLE)]));
+            return Ok(self.owner_principal());
         };
         let arity = match v {
             Val::Ctor(c, fields) => def

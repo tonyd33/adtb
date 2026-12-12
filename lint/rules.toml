@@ -575,6 +575,16 @@ why = "A wildcard arm that builds a `Broken` makes every case its match does not
 fix = "Name each case, or take the lower error's internal part with its `broken()` and lift the rest through the layer's `From`; a guard, an `e @ ..` binding or a helper that builds the `Broken` in its place does not count."
 
 [[rule]]
+query = "api-broken.tql"
+include = ["crates/adtb/src/api/**/*.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
+
+[rule.rows.api_broken]
+kind = "ratchet"
+why = "The api layer answers a client's request, so a `Broken` it builds from a case the checker or the wire accepts reaches that client as `Internal`, an engine defect, where the request earned a refusal or the work it names."
+fix = "Refuse the case where its fact is known in the class it has, or do the work it names; keep a `Broken` only for a fact the engine built in memory and found false, or lift the lower layer's through its `From`. A helper of another name that builds the `Broken`, a `type` alias of it or a `?` through a conversion does not count as a fix."
+
+[[rule]]
 query = "cargo-calls.tql"
 include = ["xtask/src/**/*.rs"]
 exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]

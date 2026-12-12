@@ -249,8 +249,8 @@ impl Checked {
     }
 
     /// Returns the call of query or transaction `query` with `args` for `caller`, as a call of it
-    /// runs.
-    pub(super) fn call_of(&self, query: &str, args: &[Val], caller: Val) -> Option<Prepared> {
+    /// runs, and its one root.
+    pub(super) fn call_of(&self, query: &str, args: &[Val], caller: Val) -> Option<(Prepared, Tm)> {
         Some(prepared(self, self.declared(query)?, args, caller))
     }
 
@@ -1192,7 +1192,7 @@ impl<R: Runtime> Registered<R> {
         if read_only && entry.writes {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
-        let p = prepared(checked, entry, args, caller);
+        let (p, _) = prepared(checked, entry, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
         let (terms, body) = match &entry.served {
             Some(s) => (&s.terms, s.body),
@@ -1273,8 +1273,8 @@ pub(super) fn root_kind(header: Option<&Header>) -> RootKind {
 }
 
 /// Returns the call of `entry` with `args` for `caller`, through its translation when it has
-/// one, its arguments carried to the version the database is at.
-fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> Prepared {
+/// one, its arguments carried to the version the database is at, and its one root.
+fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> (Prepared, Tm) {
     let (compiled, terms, body, vars, unit) = match &entry.served {
         Some(s) => (&s.compiled, &s.terms, s.body, &s.params, s.unit),
         None => (
@@ -1299,14 +1299,15 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> Prep
         .filter_map(|(x, (ty, v))| x.map(|x| (x, carried(ty, v))))
         .collect();
     params.extend(unit.map(|u| (u, Val::record(Vec::new()))));
-    Prepared::called(
+    let p = Prepared::called(
         (compiled.clone(), terms.clone()),
         Normal::call(body, checked.header.as_ref()),
         params,
         caller,
         (entry.writes, entry.retry),
     )
-    .with_pasts(entry.served.as_ref().map_or(&[], |s| &s.pasts))
+    .with_pasts(entry.served.as_ref().map_or(&[], |s| &s.pasts));
+    (p, body)
 }
 
 /// Returns the one result of a call of `entry` among `rows`, the rows of its one item.

@@ -66,8 +66,8 @@ These pages are planned. Some wait for the engine to run what the
 specification describes:
 
 - Explaining a call of a bundle pinned at an earlier version than the
-  database's: the engine refuses `explain B::q(args)` with "`explain`
-  does not run in this engine yet".
+  database's: the engine refuses `explain B::q(args)` as `Invalid`,
+  naming `B::q` and that its explain does not run in this engine yet.
 - Pinning stored plans: the engine refuses `pin plan` and `unpin plan`
   with "does not run in this engine yet".
 - Running stored plans: a call plans its query again instead of running
