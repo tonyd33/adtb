@@ -495,7 +495,9 @@ the plan with its `Current` row, estimates and actual counts hidden. A
 row made by another engine release, a row whose plan differs, as after
 a migration, and a row the engine does not read are superseded by a new
 row whose document names why in a member `"replanned"`. An open that
-writes nothing plans nothing: it admits no call.
+writes nothing plans nothing; a call of a callable that holds no
+programs is refused as the store refuses a transaction, and never
+plans.
 
 A stored plan is also replanned:
 
@@ -534,7 +536,7 @@ whose replan fails, runs the programs held: its `Current` row still shows
 what it runs, and the store answers its probes of a quarantined index
 from the heaps as below. A replan never fails a call. A call through a
 handle taken before its bundle registered again runs the programs of the
-registration served now.
+registration served now; when none is served the call fails.
 Ad hoc text is planned per statement. A key lookup and a constraint's stored check plan may go
 on naming a quarantined index: while the mark holds, the store answers
 their probes from the heaps of the index's constructors, in index order,

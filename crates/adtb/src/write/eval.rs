@@ -187,7 +187,10 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             rows_in,
             load: Cell::default(),
             plans: RefCell::default(),
-            planning: text.items.runs().map_or(Planning::Fresh, Planning::Held),
+            planning: match text.items.origin() {
+                super::Origin::AdHoc => Planning::Fresh,
+                super::Origin::Registered(runs) => Planning::Held(runs),
+            },
             meters: None,
         })
     }

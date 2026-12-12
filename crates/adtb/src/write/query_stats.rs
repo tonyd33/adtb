@@ -134,9 +134,15 @@ impl<R: Runtime> Drop for HeapReads<R> {
 pub(super) struct Queries {
     tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
     holding: Lock<()>,
+    replans: AtomicU64,
 }
 
 impl Queries {
+    /// Returns a number greater than every one it returned before.
+    pub(super) fn replan(&self) -> u64 {
+        self.replans.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// Returns the hold on what every registration's calls run, waiting for it.
     pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> std::sync::MutexGuard<'q, ()> {
         self.holding.lock(rt)

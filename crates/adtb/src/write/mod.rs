@@ -99,7 +99,7 @@ pub(crate) use engine_row::{EngineRow, engine_value};
 pub(crate) use error::{Awaited, Error, Rejection};
 pub(crate) use finish::either;
 pub(crate) use grant::{Ask, Share};
-pub(crate) use held::{HeldSlots, HeldTerms, Holding, Runs, unheld};
+pub(crate) use held::{HeldSlots, HeldTerms, Holding, Origin, Replan, Runs, unheld, unserved};
 use holders::Tag;
 pub(crate) use input::Local;
 pub(crate) use items::Items;

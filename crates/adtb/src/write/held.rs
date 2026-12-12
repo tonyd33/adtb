@@ -95,13 +95,38 @@ impl Runs {
     }
 }
 
-/// What the calls of each callable of one registration run, by its position.
+/// What a text's statements run.
+#[derive(Clone, Debug)]
+pub(crate) enum Origin {
+    /// Ad hoc text, which plans each statement.
+    AdHoc,
+    /// A registered call, which runs what its callable holds and plans nothing.
+    Registered(Runs),
+}
+
+impl Origin {
+    /// Returns the id of the row of `catalog::plans` whose programs it runs, `None` when it
+    /// runs none.
+    pub(crate) fn plan(&self) -> Option<i64> {
+        match self {
+            Origin::AdHoc => None,
+            Origin::Registered(runs) => runs.plan(),
+        }
+    }
+}
+
+/// The order of the replans of one open: a later replan took its snapshot later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Replan(u64);
+
+/// What the calls of each callable of one registration run, by its position, with the replan
+/// that planned it.
 #[derive(Debug, Default)]
-pub(crate) struct HeldSlots(Lock<BTreeMap<usize, Runs>>);
+pub(crate) struct HeldSlots(Lock<BTreeMap<usize, (Replan, Runs)>>);
 
 /// The hold on what every registration's calls run. A replan holds it across the commit of its
 /// rows of `catalog::plans` and the install of their programs, and an admission across reading
-/// what its call runs, so an admission sees each `Current` row with its programs.
+/// what its call runs.
 pub(crate) struct Holding<'d, R: Runtime> {
     _held: MutexGuard<'d, ()>,
     rt: &'d R,
@@ -110,16 +135,20 @@ pub(crate) struct Holding<'d, R: Runtime> {
 impl HeldSlots {
     /// Returns what the calls of callable `at` run, `None` when nothing is held for it.
     pub(crate) fn runs<R: Runtime>(&self, h: &Holding<'_, R>, at: usize) -> Option<Runs> {
-        self.0.lock(h.rt).get(&at).cloned()
+        self.0.lock(h.rt).get(&at).map(|(_, runs)| runs.clone())
     }
 
-    /// Hold `runs` for the calls of callable `at`, unless it holds programs of a later row of
-    /// `catalog::plans` already.
-    pub(crate) fn hold<R: Runtime>(&self, h: &Holding<'_, R>, at: usize, runs: Runs) {
+    /// Hold `runs`, planned by `replan`, for the calls of callable `at`, unless it holds what a
+    /// later replan planned already.
+    pub(crate) fn hold<R: Runtime>(
+        &self,
+        h: &Holding<'_, R>,
+        at: usize,
+        (replan, runs): (Replan, Runs),
+    ) {
         let mut slots = self.0.lock(h.rt);
-        let later = |held: &Runs| matches!((held.plan(), runs.plan()), (Some(a), Some(b)) if a > b);
-        if !slots.get(&at).is_some_and(later) {
-            slots.insert(at, runs);
+        if !slots.get(&at).is_some_and(|(held, _)| *held > replan) {
+            slots.insert(at, (replan, runs));
         }
     }
 }
@@ -131,6 +160,12 @@ pub(crate) fn unheld(call: Option<(String, Tm)>) -> Error {
         Some((call, term)) => Broken::Unheld { call, term }.into(),
         None => Broken::Unreachable.into(),
     }
+}
+
+/// Returns the failure of a call of `call` of registration `registration`, which no engine
+/// serves now.
+pub(crate) fn unserved(registration: &str, call: &str) -> Error {
+    Broken::Unserved(format!("{registration}::{call}")).into()
 }
 
 /// How a statement comes by the program of a term of its own.
@@ -172,6 +207,11 @@ impl<R: Runtime> Database<R> {
             plan,
             program: Arc::new(program),
         })
+    }
+
+    /// Returns a replan later than every one before it.
+    pub(crate) fn replan(&self) -> Replan {
+        Replan(self.stats.queries().replan())
     }
 
     /// Returns the indexes quarantined now.

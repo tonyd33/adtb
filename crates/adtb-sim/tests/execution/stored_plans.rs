@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use adtb::runtime::Threads;
-use adtb::testing::{Knobs, Plant};
+use adtb::testing::{Damage, Knobs, Plant};
 use adtb::{
-    CallOptions, Database, Log, OpenOptions, Registration, TxnCallOptions, TxnOptions, Value,
+    CallOptions, Database, Error, FatalReason, Log, OpenOptions, Registration, TxnCallOptions,
+    TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::{api, open};
@@ -588,4 +589,44 @@ fn a_call_beside_replans_counts_under_a_row_current_during_it() {
     );
     assert_reached("a call during which its Current row changed", moved, 1);
     assert_reached("a row a replan beside the calls wrote", replans, 1);
+}
+
+#[test]
+fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_storage() {
+    let mut sim = Sim::new(3, Config::default());
+    run(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &Log::new([APP]), &options(false));
+        api::results(&db, "insert users { name: \"u1\" }");
+        let t = db.testing();
+        let log = t.commit_log();
+        let page = *log.status().values().next_back().expect("a status page");
+        let refuse = Plant::Refuse {
+            page,
+            damage: Damage::Unreadable,
+        };
+        db.testing().plant(refuse).expect("planted");
+        let storage = |detail: String| Error::Fatal {
+            reason: FatalReason::Storage { detail },
+        };
+        let unreadable = storage(format!("page {} is unreadable", page.0));
+        assert_eq!(Some(unreadable), db.verify(None).err());
+        let calls = db.registered("web-1.0").expect("the bundle is served");
+        let opts = CallOptions::default();
+        let got: Vec<_> = (CALLS.iter())
+            .map(|&(_, ordinal, writes)| {
+                let args = if writes || ordinal == 2 {
+                    vec![Value::text("u2")]
+                } else {
+                    Vec::new()
+                };
+                calls.call(ordinal, &args, &opts).err()
+            })
+            .collect();
+        let detail = format!(
+            "a commit log page is damaged: page {} is unreadable",
+            page.0
+        );
+        assert_eq!(vec![Some(storage(detail)); CALLS.len()], got);
+        db.close().expect("the database closes");
+    });
 }

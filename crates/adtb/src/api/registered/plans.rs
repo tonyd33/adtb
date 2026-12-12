@@ -74,8 +74,9 @@ impl Replanned {
 }
 
 /// What a replan planned.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(in super::super) struct Planned {
+    replan: write::Replan,
     /// What each callable planned runs, by the position of its registration among those
     /// planned and its own position in that registration.
     held: Vec<(usize, usize, Runs)>,
@@ -87,7 +88,7 @@ impl Planned {
     /// Hold what each callable of `served`, the registrations planned, runs, under `h`.
     pub(in super::super) fn install<R: Runtime>(&self, served: &[&Checked], h: &Holding<'_, R>) {
         for (c, at, runs) in &self.held {
-            served[*c].held.hold(h, *at, runs.clone());
+            served[*c].held.hold(h, *at, (self.replan, runs.clone()));
         }
     }
 }
@@ -209,15 +210,17 @@ impl<R: Runtime> Engine<R> {
     /// those with a `Current` row. For each query and transaction whose `Current` row of
     /// `catalog::plans` `owed` replaces, or that has none, pass to `write` that row's deletion,
     /// the row marked `Superseded` and its plan as its new `Current` row, recording in its
-    /// document why it replaced the row. Returns what each runs, as `tx` commits them, and
-    /// whether it wrote a row. An imported function and a callable of a registration with no
+    /// document why it replaced the row. Returns what each runs, as `tx` commits them, held as
+    /// planned by `replan`, and whether it wrote a row.
+    ///
+    /// Precondition: `replan` was taken before `tx` began. An imported function and a callable of a registration with no
     /// header have no row.
     ///
     /// A callable the engine cannot plan yet has no row, and runs its refusal.
     pub(in super::super) fn replan_in(
         &self,
         tx: &write::Txn,
-        (served, owed): (&[&Checked], Owed),
+        (served, owed, replan): (&[&Checked], Owed, write::Replan),
         call_id: &dyn Fn(&Checked, &str) -> Option<i64>,
         write: &mut dyn FnMut(RelId, bool, Val),
     ) -> Result<Planned, write::Error> {
@@ -228,7 +231,11 @@ impl<R: Runtime> Engine<R> {
         let superseded = state(schema, k::PLAN_SUPERSEDED)?;
         let current = state(schema, k::PLAN_CURRENT)?;
         let (stored, mut next) = self.stored_plans(tx)?;
-        let mut out = Planned::default();
+        let mut out = Planned {
+            replan,
+            held: Vec::new(),
+            wrote: false,
+        };
         let created = Val::Instant(self.clock());
         for (ci, c) in served.iter().enumerate() {
             let grant = self.db.call_grant(c.header.as_ref().map(Header::share));
@@ -354,8 +361,9 @@ impl<R: Runtime> Engine<R> {
         }
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
+        let replan = self.db.replan();
         let look = self.db.begin_untracked()?;
-        let looked = self.replan_in(&look, (served, owed), &call_id, &mut |_, _, _| {});
+        let looked = self.replan_in(&look, (served, owed, replan), &call_id, &mut |_, _, _| {});
         self.db.end_untracked(look);
         let looked = looked?;
         if !looked.wrote {
@@ -363,15 +371,21 @@ impl<R: Runtime> Engine<R> {
             looked.install(served, &self.db.calls_held());
             return Ok(());
         }
+        let replan = self.db.replan();
         let tx = self.db.begin()?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
-        let planned = self.replan_in(&tx, (served, owed), &call_id, &mut |_, insert, row| {
-            if insert {
-                new_rows.insert(row)
-            } else {
-                old.insert(row)
-            };
-        });
+        let planned = self.replan_in(
+            &tx,
+            (served, owed, replan),
+            &call_id,
+            &mut |_, insert, row| {
+                if insert {
+                    new_rows.insert(row)
+                } else {
+                    old.insert(row)
+                };
+            },
+        );
         drop(deployed);
         let rel = engine_relation(self.schema(), engine_rel::PLANS);
         let done = planned.and_then(|planned| {
@@ -386,22 +400,32 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Returns the registration served now as `checked` is, with its text, `None` when none is.
-    /// A handle taken before its bundle registered again calls through it.
-    pub(in super::super) fn served_as(&self, checked: &Checked) -> Option<Arc<Checked>> {
+    /// Returns the registration served now as `checked` is, of its name and with its calls, for
+    /// a call of `call`. A handle taken before its bundle registered again calls through it.
+    ///
+    /// Fail with `Broken::Unserved` when none is served.
+    pub(in super::super) fn served_as(
+        &self,
+        checked: &Checked,
+        call: &str,
+    ) -> Result<Arc<Checked>, write::Error> {
         let served = self.registered.lock(&self.rt);
-        let same = |c: &&Arc<Checked>| c.name == checked.name && c.text == checked.text;
-        served.iter().find(same).cloned()
+        let rows = checked.entries.iter().map(|e| &e.row);
+        let same = |c: &&Arc<Checked>| {
+            c.name == checked.name && c.entries.iter().map(|e| &e.row).eq(rows.clone())
+        };
+        let found = served.iter().find(same).cloned();
+        found.ok_or_else(|| write::unserved(&checked.name, call))
     }
 
     /// Returns what a call of callable `at` of `checked` runs: the programs of its `Current`
     /// plan, its refusal when it has no plan. When `replan` and the indexes quarantined now are
-    /// not those it was planned without, replan every served registration under
-    /// [`Owed::Shape`] first; a replan that fails leaves the programs held, whose probes of a
-    /// quarantined index the store answers from the heaps.
+    /// not those it was planned without, replan every served registration under [`Owed::Shape`]
+    /// first; a replan that fails leaves the programs held, whose probes of a quarantined index
+    /// the store answers from the heaps.
     ///
-    /// Fail as the database refuses every call when it does, and with `Broken::Unheld` when
-    /// nothing is held for it.
+    /// Fail as the database refuses every call when it does, and when nothing is held for it, as
+    /// the store refuses a transaction, else with `Broken::Unheld`.
     pub(in super::super) fn runs_of(
         &self,
         checked: &Checked,
@@ -410,7 +434,10 @@ impl<R: Runtime> Engine<R> {
     ) -> Result<Runs, write::Error> {
         self.db.admit_database()?;
         let held = || checked.held.runs(&self.db.calls_held(), at);
-        let runs = held().ok_or_else(|| checked.unheld(at))?;
+        let Some(runs) = held() else {
+            self.db.txns().admits()?;
+            return Err(checked.unheld(at));
+        };
         if let Runs::Held(h) = &runs
             && replan
             && self.db.quarantine_moved(h.as_ref())

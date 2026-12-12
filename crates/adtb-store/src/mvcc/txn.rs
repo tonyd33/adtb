@@ -192,6 +192,12 @@ pub struct Shared<R: Runtime> {
 }
 
 impl<R: Runtime> Transactions<R> {
+    /// Fail as [`Transactions::begin`] refuses a transaction before taking an id: once closed,
+    /// and with the damage of the commit log that refuses the database whole.
+    pub fn admits(&self) -> Result<(), Error> {
+        self.admit()
+    }
+
     pub fn create(rt: R, pager: &Pager<R>) -> Result<Transactions<R>, PageError> {
         Ok(Transactions::over(rt, pager, CommitLog::create(pager)?))
     }

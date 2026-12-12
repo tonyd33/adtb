@@ -83,10 +83,14 @@ impl<R: Runtime> Database<R> {
         let free = text.params.iter().map(|(v, _)| *v).collect();
         let terms = adtb_lang::kernel::ValidTerms::new(text.schema, terms, &[(root, free)])
             .map_err(super::Broken::IllTyped)?;
-        let program = match text.items.runs() {
-            Some(super::Runs::Held(held)) => held.term(root)?.program().clone(),
-            Some(super::Runs::Unplanned(e)) => return Err(Error::Exec(e.clone())),
-            None => Arc::new(self.program(
+        let program = match text.items.origin() {
+            super::Origin::Registered(super::Runs::Held(held)) => {
+                held.term(root)?.program().clone()
+            }
+            super::Origin::Registered(super::Runs::Unplanned(e)) => {
+                return Err(Error::Exec(e.clone()));
+            }
+            super::Origin::AdHoc => Arc::new(self.program(
                 text.schema,
                 terms.valid(),
                 (root, text.items.kind(), text.items.pasts()),

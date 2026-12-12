@@ -3,7 +3,9 @@ use adtb_lang::kernel::Tm;
 
 use crate::plan::Pasts;
 
-use super::Runs;
+use super::Origin;
+
+static AD_HOC: Origin = Origin::AdHoc;
 
 /// Normal forms of roots of one kind, with the normal program of each earlier version a read of
 /// the past in them was typed at.
@@ -12,7 +14,7 @@ pub(crate) struct Items<'a> {
     items: &'a [Tm],
     kind: RootKind,
     pasts: Pasts<'a>,
-    runs: Option<&'a Runs>,
+    origin: &'a Origin,
 }
 
 impl<'a> Items<'a> {
@@ -21,19 +23,18 @@ impl<'a> Items<'a> {
             items,
             kind,
             pasts: Pasts::default(),
-            runs: None,
+            origin: &AD_HOC,
         }
     }
 
-    /// Returns these items, the body of a registered call, running what `runs` holds and
-    /// planning nothing.
-    pub(crate) fn running(self, runs: Option<&'a Runs>) -> Items<'a> {
-        Items { runs, ..self }
+    /// Returns these items, of a text of `origin`.
+    pub(crate) fn of(self, origin: &'a Origin) -> Items<'a> {
+        Items { origin, ..self }
     }
 
-    /// Returns what the items run in place of planning, `None` when they plan.
-    pub(crate) fn runs(self) -> Option<&'a Runs> {
-        self.runs
+    /// Returns what the items' text is.
+    pub(crate) fn origin(self) -> &'a Origin {
+        self.origin
     }
 
     /// Returns these items with `pasts` the programs of the earlier versions they read.

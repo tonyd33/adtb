@@ -108,8 +108,9 @@ pub(super) struct Prepared {
     tally: Option<Arc<write::QueryTally>>,
     /// The normal program of each earlier version a read of the past in the text was typed at.
     pasts: Vec<(u64, Arc<NormalProgram>)>,
-    /// What a registered query or transaction runs in place of planning.
-    runs: Option<write::Runs>,
+    /// Whether it is ad hoc text, which plans, or a registered call, which runs what its
+    /// callable holds.
+    origin: write::Origin,
 }
 
 /// Why ad hoc items do not run.
@@ -327,7 +328,7 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: Vec::new(),
-            runs: None,
+            origin: write::Origin::AdHoc,
         })
     }
 
@@ -356,7 +357,7 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: Vec::new(),
-            runs: None,
+            origin: write::Origin::AdHoc,
         }
     }
 
@@ -370,7 +371,7 @@ impl Prepared {
     ) -> Prepared {
         Prepared {
             registered: Some((query, fingerprint)),
-            runs: Some(runs),
+            origin: write::Origin::Registered(runs),
             ..self
         }
     }
@@ -378,7 +379,7 @@ impl Prepared {
     /// Returns this call running `runs` in place of planning.
     pub(super) fn running(self, runs: write::Runs) -> Prepared {
         Prepared {
-            runs: Some(runs),
+            origin: write::Origin::Registered(runs),
             ..self
         }
     }
@@ -386,7 +387,7 @@ impl Prepared {
     /// Returns the row of `catalog::plans` whose programs the call runs, `None` when it runs
     /// none.
     pub(super) fn plan(&self) -> Option<i64> {
-        self.runs.as_ref().and_then(write::Runs::plan)
+        self.origin.plan()
     }
 
     /// Returns this call counted in `tally`.
@@ -457,7 +458,7 @@ impl Prepared {
     pub(super) fn roots(&self) -> Items<'_> {
         Items::new(&self.items.items, self.items.kind)
             .with_pasts(crate::plan::Pasts::new(&self.pasts))
-            .running(self.runs.as_ref())
+            .of(&self.origin)
     }
 
     /// Returns this call with `pasts` the normal program of each earlier version a read of the

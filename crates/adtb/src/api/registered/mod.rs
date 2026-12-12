@@ -1205,9 +1205,10 @@ impl<R: Runtime> Registered<R> {
         if in_txn == Some(true) && entry.writes {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
-        let served = e.served_as(checked);
-        let now = served.as_deref().and_then(|c| Some((c, c.entry(ordinal)?)));
-        let (runs_from, run) = now.unwrap_or((checked, entry));
+        let served =
+            (e.served_as(checked, &entry.name)).map_err(|err| e.write_error(TxnId(0), err))?;
+        let runs_from = &*served;
+        let run = runs_from.entry(ordinal).unwrap_or(entry);
         let (p, _) = prepared(runs_from, run, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
         let at = ordinal as usize - 1;
