@@ -806,11 +806,7 @@ fn query_bundles(log: &[String], case: &Case) -> Result<Vec<(usize, Registration
         .check()
         .map_err(|e| format!("the version does not check: {e:?}"))?;
     let schema = compiled.schema();
-    let hash: String = adtb::version_hash(&source)
-        .expect("the log resolves")
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
     let committed = compiled.clone().commit().expect("a replayed log settles");
     let mut out = Vec::new();
     for (i, q) in case.queries.iter().enumerate() {
@@ -1287,11 +1283,7 @@ fn law_bundles(log: &[String], to: &[String], case: &Case) -> Result<Vec<Pinned>
             Err(e) => panic!("`{body}` fails to translate: {e:?}"),
         })
     };
-    let hash: String = adtb::version_hash(&source)
-        .expect("the log resolves")
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hash = migrations::hex(&adtb::version_hash(&source).expect("the log resolves"));
     let header = |name: &str| {
         format!(
             "bundle {name} pins {} ({hash}) edition \"2026-10\"\nimport app\n",

@@ -200,7 +200,7 @@ enum Held {
 /// Returns how `got`, a restore of a dump whose text part `part` has `edit` made at line `i` of
 /// its `lines` and the manifest issued again, answers as the contract states: a stated cell as
 /// [`stated`] fixes it, any other restoring `edited`, the edited dump's text parts, or refused by
-/// a check of the restore, naming `part` or a bundle entry the edited index line names, or
+/// a check of the restore, naming `part` or a bundle part [`named_entries`] returns, or
 /// violating a constraint of the
 /// edited row's relation. Returns `None` when it answers otherwise.
 fn held(
@@ -220,7 +220,7 @@ fn held(
         (false, _, _) => {
             let checked = match got {
                 Restore::Refused(Answer::Damaged(p), _) => {
-                    p == part || named_entries(part, lines, i, edit).contains(p)
+                    p == part || named_entries(part, lines, i, edit, edited).contains(p)
                 }
                 Restore::Violated(c) => {
                     section(lines, i).is_some_and(|r| c.starts_with(&format!("{r}.")))
@@ -242,10 +242,30 @@ fn held(
     as_stated.then_some(Held::Stated)
 }
 
-/// Returns the bundle entries the lines of `part`'s `lines` that `edit` at line `i` moves or
-/// drops name, when `part` is the bundle index: the entries such an edit leaves disagreeing with
-/// the index.
-fn named_entries(part: &str, lines: &[&str], i: usize, edit: LineEdit) -> Vec<String> {
+/// Returns the bundle parts `edit` at line `i` of `part`'s `lines` leaves disagreeing with `part`:
+/// when `part` is the bundle index, the entries its lines that the edit moves or drops name; when
+/// it is `security` and the edit drops or rekeys a role, the parts of `edited` holding a `mark` or
+/// `family` line naming that role.
+fn named_entries(
+    part: &str,
+    lines: &[&str],
+    i: usize,
+    edit: LineEdit,
+    edited: &[(String, String)],
+) -> Vec<String> {
+    let role = lines[i]
+        .split_once("id: roles.key(")
+        .and_then(|(_, r)| r.split_once(')'));
+    if let Some((r, _)) =
+        role.filter(|_| part == "security" && matches!(edit, LineEdit::Drop | LineEdit::Rekey))
+    {
+        let names = [format!("\nmark {r} "), format!("\nfamily {r} ")];
+        return edited
+            .iter()
+            .filter(|(n, t)| n.starts_with("bundles/") && names.iter().any(|m| t.contains(m)))
+            .map(|(n, _)| n.clone())
+            .collect();
+    }
     if part != "bundles/index" {
         return Vec::new();
     }
@@ -301,51 +321,6 @@ fn fields(row: &str) -> Vec<(&str, &str)> {
     }
     out.push(&body[start..]);
     out.into_iter().filter_map(|f| f.split_once(": ")).collect()
-}
-
-/// Returns the key fields of each catalog relation, by the name a `data` line gives it.
-fn catalog_keys() -> BTreeMap<String, Vec<String>> {
-    let schema = crate::catalog::engine_schema();
-    schema
-        .relations
-        .iter()
-        .filter(|r| schema.module(r.module).name == "catalog")
-        .map(|r| (format!("catalog::{}", r.name), r.key.clone()))
-        .collect()
-}
-
-/// Returns what line `i` of a text part's `lines` holds: a row of a relation of `keys` by its
-/// relation and every field of its key, any other line by its text up to a parenthesis and, past
-/// its first, which line of that text it is.
-fn row_name(lines: &[&str], i: usize, keys: &BTreeMap<String, Vec<String>>) -> String {
-    let text = |l: &str| {
-        let l = l.trim_end();
-        l.split(" (").next().unwrap_or(l).to_owned()
-    };
-    let line = lines[i].trim_end();
-    let keyed = || {
-        let relation = section(lines, i).filter(|_| !line.starts_with("data "))?;
-        let fields = fields(line);
-        let key: Option<Vec<String>> = keys
-            .get(relation)?
-            .iter()
-            .map(|k| {
-                let (name, value) = fields.iter().find(|(f, _)| f == k)?;
-                Some(format!("{name}: {value}"))
-            })
-            .collect();
-        Some(format!("{relation} {}", key?.join(", ")))
-    };
-    if i == 0 {
-        return "the first line".to_owned();
-    }
-    keyed().unwrap_or_else(|| {
-        let own = text(line);
-        match lines[..i].iter().filter(|l| text(l) == own).count() {
-            0 => format!("{own:?}"),
-            n => format!("{own:?} {}", n + 1),
-        }
-    })
 }
 
 /// How many rows of each relation the profile `deep` edits beside its first and last.
@@ -505,7 +480,6 @@ fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Reached {
     );
     let mut reached = BTreeSet::new();
     let (mut failed, mut written) = (Vec::new(), 0);
-    let keys = catalog_keys();
     let mut edited_parts = 0;
     for (part, text) in text_parts(&fixture.files) {
         if !parts.selects(&part) {
@@ -544,10 +518,7 @@ fn edit_text_parts(fixture: &Fixture, parts: Parts) -> Reached {
                     continue;
                 };
                 edited += 1;
-                let label = format!(
-                    "{name}: {edit:?} of {} of {part}",
-                    row_name(&lines, i, &keys)
-                );
+                let label = format!("{name}: {edit:?} of line {i} {:?} of {part}", lines[i]);
                 match edit_cell(fixture, (&part, &lines, i, edit), &changed, &unedited) {
                     Ok(Held::Stated) => drop(reached.insert(kind)),
                     Ok(Held::Written) => written += 1,

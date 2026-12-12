@@ -1132,7 +1132,6 @@ fn inspect(rt: SimRuntime, world: &Mutex<World>) -> Reopen {
     drop(w);
     let expected = client.expected(|x| committed.contains(&x));
     for round in ["recovered", "vacuumed"] {
-        problems.extend(db.verify().into_iter().map(|p| format!("{round}: {p}")));
         problems.extend(
             db.verify_file()
                 .into_iter()

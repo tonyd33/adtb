@@ -35,6 +35,9 @@ const LAG: u64 = 8;
 const KEYS: i64 = 64;
 const STEPS: usize = 80;
 const READ: &str = "from c in cells select value(key c) * 1000 + c.v";
+/// History kept for reads of the past, and snapshots held across steps however long they last.
+const SETTINGS: &str = "set setting RetentionWindow = { length: 2h }
+set setting TransactionLimit = { limit: None }";
 
 /// The committed rows, by key, each with its value.
 type State = BTreeMap<i64, i64>;
@@ -136,10 +139,11 @@ fn write(
                 let _held = tx;
                 panic!("the program's own panic");
             }));
-            let payload = unwound.expect_err("the program's panic unwinds");
             assert_eq!(
                 Some(&"the program's own panic"),
-                payload.downcast_ref::<&str>(),
+                unwound
+                    .expect_err("the program's panic unwinds")
+                    .downcast_ref::<&str>(),
                 "the panic that unwound"
             );
         }
@@ -187,7 +191,7 @@ fn history_holds(db: &Database<SimRuntime>) -> bool {
 fn case(seed: u64) -> Reached {
     process::once(seed, |rt| {
         let db = open::opened(&rt, FILE, &Log::new([SCHEMA]), &options());
-        api::results(&db, "set setting RetentionWindow = { length: 2h }");
+        api::results(&db, SETTINGS);
         let mut rng = Rng::new(seed);
         let fill: String = (1..=KEYS)
             .map(|k| format!("insert cells.A {{ a: 0, id: cells.key({k}), v: {k} }}\n"))
@@ -302,24 +306,24 @@ fn reads_answer_as_without_truncation_across_writers_aborts_snapshots_and_vacuum
     let floors = [
         (
             "a read through a snapshot held across steps",
-            total.held_reads as u64,
+            total.held_reads,
         ),
-        ("a read of the past", total.past_reads as u64),
+        ("a read of the past", total.past_reads),
         (
             "a bound set aside and deferred by a snapshot or pin held",
-            total.deferrals,
+            total.deferrals as usize,
         ),
         (
             "an aborted id truncated after its heaps were swept",
-            total.swept as u64,
+            total.swept,
         ),
         (
             "an aborted id truncated while a history heap holds versions no sweep reaches",
-            total.swept_beside_history as u64,
+            total.swept_beside_history,
         ),
         (
             "an id of a transaction dropped as a panic unwound truncated past",
-            total.unwound as u64,
+            total.unwound,
         ),
     ];
     for (what, n) in floors {

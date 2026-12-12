@@ -26,7 +26,7 @@ use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile;
 use adtb_testkit::schemas::{self, Kind, Migration, Rows};
 
-use super::migrations::{held, opened, reference, stored_hash};
+use super::migrations::{held, hex, opened, reference, stored_hash};
 use super::{panic_message, process, seeds_of};
 
 #[path = "migration_searches/coverage.rs"]
@@ -205,10 +205,10 @@ impl Walk {
 
     /// Returns why the hash the engine stored for a version of the log, the hash chained over
     /// the operators each migration resolved to as it applied, and the one chained over their
-    /// resolution on replay `folded` differ, why the engine refuses a bundle pinning a version
-    /// with the hash chained on replay, or why the last differs from the version hash. Counts
-    /// each pinned version the engine judged in `pinned`, and in `bodies` each field an `at` block
-    /// of the bundles pinning them reads that the last version lacks.
+    /// resolution on replay `folded` differ, why the engine refuses the bundles of [`pinned_at`]
+    /// pinning each version with the hash chained on replay, or why the last differs from the
+    /// version hash. Counts each pinned version the engine judged in `pinned`, and in `bodies`
+    /// each field an `at` block of those bundles reads that the last version lacks.
     fn hashes(
         &self,
         folded: &Source,
@@ -252,18 +252,10 @@ impl Walk {
                 ));
             }
         }
-        let pins = chained.iter().map(|(_, r)| *r);
-        if let Err(e) = pinned_at(&mut sim, &self.log, pins.zip(&self.schemas)) {
+        let pins: Vec<_> = chained.iter().map(|(_, r)| *r).zip(&self.schemas).collect();
+        if let Err(e) = pinned_at(&mut sim, &self.log, &pins, (pinned, bodies)) {
             return Some(e);
         }
-        pinned.fetch_add(chained.len(), Ordering::Relaxed);
-        let last = self.schemas.last().map(field_names).unwrap_or_default();
-        let gone = (self.schemas.iter().map(field_names)).flat_map(|fs| {
-            fs.into_iter()
-                .filter(|f| !last.contains(f))
-                .collect::<Vec<_>>()
-        });
-        bodies.fetch_add(gone.count(), Ordering::Relaxed);
         match adtb::version_hash(folded) {
             Ok(h) if h == r => None,
             h => Some(format!(
@@ -273,71 +265,76 @@ impl Walk {
     }
 }
 
-/// Returns each field of a relation of module `app` of `schema`, by the relation's catalog id and
-/// the names of its constructor and field.
-fn field_names(schema: &Schema) -> BTreeSet<(u64, String, String)> {
+/// Returns each field of a relation of module `app` of `schema`, by the relation's catalog id
+/// and name, the name of its constructor, none for a header field, and its own name.
+fn field_names(schema: &Schema) -> BTreeSet<(u64, &String, Option<&String>, &String)> {
     let mut out = BTreeSet::new();
     for (r, id) in app_relations(schema) {
-        let t = schema.ty(elem(schema, r));
-        for f in t.header() {
-            out.insert((id, String::new(), f.name.clone()));
-        }
+        let (name, t) = (&schema.relation(r).name, schema.ty(elem(schema, r)));
+        out.extend(t.header().iter().map(|f| (id, name, None, &f.name)));
         for c in t.ctors() {
-            for f in &c.fields {
-                out.insert((id, c.name.clone(), f.name.clone()));
-            }
+            out.extend(c.fields.iter().map(|f| (id, name, Some(&c.name), &f.name)));
         }
     }
     out
 }
 
-/// Returns the body of a bundle pinning `version` with hash `hex`, whose schema is `schema`:
-/// `app` imported and, for each relation of module `app`, a query reading each of its rows whole
-/// in an `at` block pinned alike.
-fn past_reads(schema: &Schema, (version, hex): (usize, &str)) -> String {
-    let rels = app_relations(schema);
-    if rels.is_empty() {
-        return String::new();
-    }
-    let mut text = String::from("import app\n");
-    for (i, (r, _)) in rels.into_iter().enumerate() {
-        let name = &schema.relation(r).name;
-        text.push_str(&format!(
-            "query past{i} (c: Position) -> Set Bool =\n  at commit c pins {version} ({hex}) {{ from x in app::{name} select x == x }}\n"
-        ));
-    }
-    text
-}
-
-/// Open the database at `log` in a process of `sim` with a bundle pinning each version with the
-/// hash `pins` gives it in version order, holding the reads of the past [`past_reads`] writes over
-/// the schema `pins` gives beside it. Returns why the open fails.
-fn pinned_at<'a>(
+/// Open the database at `log` in a process of `sim` with a bundle for each version pinning the
+/// last, each version with the hash and schema `pins` gives it in version order. The bundle of a
+/// version holds, for each relation of module `app` the last version holds by the same catalog id
+/// and name, a query reading each of its rows whole in an `at` block pinning that version.
+/// Count each version read in `pinned`, and in `bodies` each field the blocks read that the last
+/// version lacks. Returns why the open fails.
+fn pinned_at(
     sim: &mut Sim,
     log: &[String],
-    pins: impl Iterator<Item = ([u8; 32], &'a Schema)>,
+    pins: &[([u8; 32], &Schema)],
+    (pinned, bodies): (&AtomicUsize, &AtomicUsize),
 ) -> Result<(), String> {
+    let (last_hash, last) = pins[pins.len() - 1];
+    let now = field_names(last);
     let mut registrations = Vec::new();
     for (v, (h, schema)) in (1..).zip(pins) {
-        let hex: String = h.iter().map(|b| format!("{b:02x}")).collect();
-        let body = past_reads(schema, (v, &hex));
-        let text = format!("bundle pin{v}-1.0 pins {v} ({hex}) edition \"2026-10\"\n{body}");
-        let r = Registration::bundle(&text).map_err(|e| format!("`{text}`: {e:?}"))?;
-        registrations.push(r);
+        let fields: Vec<_> = field_names(schema)
+            .into_iter()
+            .filter(|f| now.iter().any(|g| (g.0, g.1) == (f.0, f.1)))
+            .collect();
+        let read: BTreeSet<_> = fields.iter().map(|f| f.1).collect();
+        if read.is_empty() {
+            continue;
+        }
+        bodies.fetch_add(
+            fields.iter().filter(|f| !now.contains(*f)).count(),
+            Ordering::Relaxed,
+        );
+        let mut text = format!(
+            "bundle pin{v}-1.0 pins {} ({}) edition \"2026-10\"\nimport app\n",
+            pins.len(),
+            hex(&last_hash)
+        );
+        for (i, name) in read.into_iter().enumerate() {
+            text += &format!(
+                "query past{i} (c: Position) -> Set Bool =\n  at commit c pins {v} ({}) {{ from x in app::{name} select x == x }}\n",
+                hex(h)
+            );
+        }
+        registrations.push(Registration::bundle(&text).map_err(|e| format!("`{text}`: {e:?}"))?);
     }
+    pinned.fetch_add(registrations.len(), Ordering::Relaxed);
     process(sim, |rt| {
-        let options = OpenOptions {
+        let options = &OpenOptions {
             registrations,
             ..OpenOptions::default()
         };
-        let db = Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), &options)
-            .map_err(|e| format!("the engine refuses a version's pin: {e:?}"))?;
-        db.close()
+        Database::open_in(rt, "differential.adt", &Log::new(log.to_vec()), options)
+            .map_err(|e| format!("the engine refuses a version's pin: {e:?}"))?
+            .close()
             .map_err(|e| format!("the engine does not close: {e}"))
     })
 }
 
 /// A broken invariant at migration `k` of the case of `seed`, with the log before it.
+#[derive(Default)]
 struct Failed {
     seed: u64,
     k: u64,
@@ -358,10 +355,7 @@ fn each_seed(body: impl Fn(u64, &mut Option<Failed>) -> Option<Failed>) -> Vec<F
             Err(p) => {
                 let mut f = at.unwrap_or(Failed {
                     seed,
-                    k: 0,
-                    log: Vec::new(),
-                    text: String::new(),
-                    finding: String::new(),
+                    ..Failed::default()
                 });
                 f.finding = format!("panics: {}", panic_message(&*p));
                 out.push(f);
@@ -416,10 +410,8 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
             Err(e) => {
                 return Some(Failed {
                     seed,
-                    k: 0,
-                    log: Vec::new(),
-                    text: String::new(),
                     finding: e,
+                    ..Failed::default()
                 });
             }
         };
@@ -428,10 +420,9 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
             Err(e) => {
                 return Some(Failed {
                     seed,
-                    k: 0,
                     log: walk.log.clone(),
-                    text: String::new(),
                     finding: format!("the schema does not replay: {e:?}"),
+                    ..Failed::default()
                 });
             }
         };
@@ -463,7 +454,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
                     k,
                     log: walk.log.clone(),
                     text: text.clone(),
-                    finding: String::new(),
+                    ..Failed::default()
                 });
                 let log = walk.log.clone();
                 let failed = |finding: String| {
@@ -509,8 +500,8 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
                 seed,
                 k: replayed() * STRETCH,
                 log: walk.log.clone(),
-                text: String::new(),
                 finding,
+                ..Failed::default()
             });
         if whole.is_none() {
             judged.fetch_add(1, Ordering::Relaxed);

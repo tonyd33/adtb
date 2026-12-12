@@ -469,6 +469,11 @@ fn catalog_diff(a: &[Got], b: &[Got]) -> Vec<&'static str> {
         .collect()
 }
 
+/// Returns `bytes` in lowercase hexadecimal, as a pin states a version's hash.
+pub(super) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Returns the hash the migrations relation holds for version `version`.
 pub(super) fn stored_hash(db: &Database<SimRuntime>, version: usize) -> Option<Value> {
     let q = format!(
