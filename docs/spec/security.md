@@ -571,7 +571,9 @@ refused: admin_dump reads identities.EmailPass (hash); web_owner lacks read with
 ```
 
 `register bundle` is a command ([catalog.md](catalog.md#91-commands)),
-issued here by `web_owner`; `adtb register` wraps it.
+issued here by `web_owner`; `adtb register` wraps it. Through a server,
+it also needs `read_files`: a role lacking it is refused with
+`Rejected { reason: Denied {..} }` before the file is read.
 
 ### 4.3 Parameters do not choose the principal
 

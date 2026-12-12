@@ -1,0 +1,44 @@
+# Through a session, `register bundle` needs `read_files` besides what registration requires: a
+# role holding every grant the bundle uses with grant option but not `read_files` is refused
+# naming the privilege before the file is read, whatever the path names; once granted it, it
+# registers. The schema owner registers without a grant.
+seed 52
+option file_root ../../fixtures/files
+option file_roots bundles
+use granted
+reopen
+
+grant
+  grant adhoc to web
+
+run
+  insert customers { name: "ann", email: "ann@example.com" }
+
+as web error Denied { detail: "role `web` lacks `read_files`" }
+  register bundle "bundles/shop-names.adb"
+
+as web error Denied { detail: "role `web` lacks `read_files`" }
+  register bundle "../contacts-at-1.csv"
+
+as web error Denied { detail: "role `web` lacks `read_files`" }
+  register bundle "bundles/absent.adb"
+
+query
+  count(b for b in catalog::bundles)
+----
+0
+
+grant
+  grant read_files to web
+
+as web run
+  register bundle "bundles/shop-names.adb"
+
+as owner run
+  register bundle "bundles/shop-names-1.1.adb"
+
+query
+  from b in catalog::bundles select { name: b.name, owner: b.owner }
+----
+{ name: "shop-1.0", owner: "web" }
+{ name: "shop-1.1", owner: "owner" }

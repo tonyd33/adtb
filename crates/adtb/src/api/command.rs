@@ -100,13 +100,10 @@ fn explained(schema: &Schema, document: &str, text: &str) -> DynRows {
 }
 
 /// What a role but the schema owner must hold to issue a parsed command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Need<'c> {
-    Capabilities(&'static [Capability]),
+    /// The capabilities the command needs, then the one the files it opens through a server need.
+    Capabilities(&'static [Capability], Option<Capability>),
     BundleOwner(&'c BundleName),
-    /// What registration checks of the issuing role: the grants the bundle uses, held with grant
-    /// option, and its family's and bundle's owners.
-    Registrant,
     /// More than capabilities decide: reads the role must hold, the calls it owns, or a value that
     /// may read a relation. No role issues it.
     SchemaOwner,
@@ -114,37 +111,38 @@ pub(super) enum Need<'c> {
 
 /// Returns what a role must hold to issue `c`, a free name in `params` standing for a value.
 pub(super) fn need<'c>(c: &'c ast::Command, params: &[String]) -> Need<'c> {
-    use Capability::{Cancel, Configure, Maintain, Schema, WriteFiles};
+    use Capability::{Cancel, Configure, Maintain, ReadFiles, Schema, WriteFiles};
+    use Need::Capabilities as Holds;
     use ast::Command as C;
     match c {
-        C::PinPlan(k) | C::UnpinPlan(k) if key_value(k, params) => Need::Capabilities(&[Maintain]),
+        C::PinPlan(k) | C::UnpinPlan(k) if key_value(k, params) => Holds(&[Maintain], None),
         C::Reindex { index, .. }
             if index.as_ref().is_none_or(|(fields, _)| {
                 fields.iter().all(|f| field_path(f) || value(f, params))
             }) =>
         {
-            Need::Capabilities(&[Maintain])
+            Holds(&[Maintain], None)
         }
-        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade => Need::Capabilities(&[Maintain]),
-        C::Backup { .. } | C::Dump { .. } | C::Compact(_) => {
-            Need::Capabilities(&[Maintain, WriteFiles])
-        }
-        C::TerminateSession(k) if key_value(k, params) => Need::Capabilities(&[Cancel]),
-        C::SetSetting(_, v) if value(v, params) => Need::Capabilities(&[Configure]),
-        C::RotateKek(_) | C::RotateDek | C::DestroyDek(_) => Need::Capabilities(&[Configure]),
-        C::ApplyMigrations(_) => Need::Capabilities(&[Schema]),
+        C::Vacuum(_) | C::Verify(_) | C::FinalizeUpgrade => Holds(&[Maintain], None),
+        C::Backup { .. } | C::Dump { .. } | C::Compact(_) => Holds(&[Maintain], Some(WriteFiles)),
+        C::TerminateSession(k) if key_value(k, params) => Holds(&[Cancel], None),
+        C::SetSetting(_, v) if value(v, params) => Holds(&[Configure], None),
+        C::RotateKek(_) | C::RotateDek | C::DestroyDek(_) => Holds(&[Configure], None),
+        // Refused through a server before it opens a file.
+        C::ApplyMigrations(_) => Holds(&[Schema], None),
         C::ArchiveAudit { through, .. } if value(through, params) => {
-            Need::Capabilities(&[Maintain, WriteFiles])
+            Holds(&[Maintain], Some(WriteFiles))
         }
         C::RetireBundle(b) | C::SupersedeBundle(b, _) => Need::BundleOwner(b),
-        C::RegisterBundle(_) => Need::Registrant,
+        // Registration checks the grants and owners it needs when it runs.
+        C::RegisterBundle(_) => Holds(&[], Some(ReadFiles)),
         C::Explain {
             target: ast::ExplainTarget::Registered { .. },
             ..
         } => Need::SchemaOwner,
-        C::Explain { .. } | C::PrintSchema => Need::Capabilities(&[]),
-        C::CancelCall(k) if key_value(k, params) => Need::Capabilities(&[]),
-        C::Export { .. } => Need::Capabilities(&[WriteFiles]),
+        C::Explain { .. } | C::PrintSchema => Holds(&[], None),
+        C::CancelCall(k) if key_value(k, params) => Holds(&[], None),
+        C::Export { .. } => Holds(&[], Some(WriteFiles)),
         C::PinPlan(_)
         | C::UnpinPlan(_)
         | C::Reindex { .. }

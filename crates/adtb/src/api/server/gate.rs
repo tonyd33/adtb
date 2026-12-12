@@ -325,7 +325,7 @@ impl<R: Runtime> RoleAuthority<R> {
         }
         let params = free_params(e.schema(), params);
         let origin = CallOrigin::AdHoc(*text);
-        let refuse = |detail: String| -> Result<Option<Issuer>, Error> {
+        let refuse = |detail: &str| -> Result<Option<Issuer>, Error> {
             if let Some(quarantined) = e.refusal() {
                 return Err(quarantined);
             }
@@ -343,14 +343,12 @@ impl<R: Runtime> RoleAuthority<R> {
                 | AdhocItem::Revoke(_)
                 | AdhocItem::Role(..)
                 | AdhocItem::Peer(..) => {
-                    return refuse(
-                        "management statements run only for the embedded owner's role".to_owned(),
-                    );
+                    return refuse("management statements run only for the embedded owner's role");
                 }
             };
             match need(c, &params) {
-                Need::Capabilities(capabilities) => {
-                    for capability in capabilities {
+                Need::Capabilities(capabilities, files) => {
+                    for capability in capabilities.iter().chain(&files) {
                         self.demand(session, caller, &origin, *capability)?;
                     }
                 }
@@ -360,17 +358,15 @@ impl<R: Runtime> RoleAuthority<R> {
                     let owner = deployed.bundles.get(&name).map(|r| deployed.owner_of(r));
                     drop(deployed);
                     if owner != Some(session.id.0) {
-                        return refuse(format!(
+                        return refuse(&format!(
                             "role `{}` does not own bundle {name}",
                             session.name
                         ));
                     }
                 }
-                Need::Registrant => {}
                 Need::SchemaOwner => {
                     return refuse(
-                        "this command as written runs only for the embedded owner's role"
-                            .to_owned(),
+                        "this command as written runs only for the embedded owner's role",
                     );
                 }
             }
@@ -560,34 +556,35 @@ impl<R: Runtime> Readmission<R> {
 /// Returns whether `item` is a command a capability alone decides, holding no expression the
 /// role's grants decide.
 fn is_capability_command(item: &AdhocItem) -> bool {
+    use ast::Command as C;
     let AdhocItem::Command(command, _) = item else {
         return false;
     };
     match command {
-        ast::Command::Vacuum(_)
-        | ast::Command::Verify(_)
-        | ast::Command::Reindex { .. }
-        | ast::Command::Compact(_)
-        | ast::Command::FinalizeUpgrade
-        | ast::Command::RetireBundle(_)
-        | ast::Command::SupersedeBundle(..)
-        | ast::Command::RegisterBundle(_)
-        | ast::Command::ApplyMigrations(_)
-        | ast::Command::PrintSchema
-        | ast::Command::RotateKek(_)
-        | ast::Command::RotateDek
-        | ast::Command::DestroyDek(_)
-        | ast::Command::Backup { .. } => true,
-        ast::Command::Explain { .. }
-        | ast::Command::PinPlan(_)
-        | ast::Command::UnpinPlan(_)
-        | ast::Command::CancelCall(_)
-        | ast::Command::TerminateSession(_)
-        | ast::Command::SetSetting(..)
-        | ast::Command::Export { .. }
-        | ast::Command::ArchiveAudit { .. }
-        | ast::Command::Dump { .. }
-        | ast::Command::Restore { .. } => false,
+        C::Vacuum(_)
+        | C::Verify(_)
+        | C::Reindex { .. }
+        | C::Compact(_)
+        | C::FinalizeUpgrade
+        | C::RetireBundle(_)
+        | C::SupersedeBundle(..)
+        | C::RegisterBundle(_)
+        | C::ApplyMigrations(_)
+        | C::PrintSchema
+        | C::RotateKek(_)
+        | C::RotateDek
+        | C::DestroyDek(_)
+        | C::Backup { .. } => true,
+        C::Explain { .. }
+        | C::PinPlan(_)
+        | C::UnpinPlan(_)
+        | C::CancelCall(_)
+        | C::TerminateSession(_)
+        | C::SetSetting(..)
+        | C::Export { .. }
+        | C::ArchiveAudit { .. }
+        | C::Dump { .. }
+        | C::Restore { .. } => false,
     }
 }
 
