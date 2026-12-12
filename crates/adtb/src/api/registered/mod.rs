@@ -33,7 +33,7 @@ use super::admitted::{Authority, CALL_BYTES, Queued};
 use super::arrow::{self, ArrowStream};
 use super::bundle::{self, CallRow, Callable, EDITION, Header, Passed, Stored};
 use super::cause::{Broken, internal};
-use super::entered::{Enters, Handle, WeakHandle};
+use super::entered::{Entered, Enters, Handle, WeakHandle};
 use super::error::{Error, RejectReason};
 use super::pinned;
 use super::reads::Reads;
@@ -1176,7 +1176,7 @@ impl<R: Runtime> Registered<R> {
 
     fn admitted(
         &self,
-        e: &Engine<R>,
+        e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
         read_only: bool,
@@ -1194,11 +1194,18 @@ impl<R: Runtime> Registered<R> {
         }
         let (p, _) = prepared(checked, entry, args, caller);
         let query = e.deployed.read(&e.rt).call_id(&checked.name, &entry.name);
+        let runs = (entry.kind != Callable::Fn)
+            .then_some(query)
+            .flatten()
+            .map(|call| e.runs_of(&checked.name, &entry.name, call))
+            .transpose()
+            .map_err(|err| e.write_error(TxnId(0), err))?;
         let (terms, body) = match &entry.served {
             Some(s) => (&s.terms, s.body),
             None => (&entry.terms, entry.body),
         };
-        Ok((entry, p.registered(query, terms.fingerprint(body)), due))
+        let p = p.registered(query, terms.fingerprint(body));
+        Ok((entry, p.running(runs), due))
     }
 }
 
@@ -1361,7 +1368,7 @@ impl<R: Runtime> Registered<R> {
     /// [`call`](Registered::call) checks it.
     pub(super) fn bound(
         &self,
-        e: &Engine<R>,
+        e: &Entered<'_, R>,
         ordinal: u32,
         args: &[Val],
         caller: Val,

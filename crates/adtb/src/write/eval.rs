@@ -19,6 +19,7 @@ use crate::runtime::{Instant, Runtime};
 use super::apply::UndoLog;
 use super::change::ChangeSet;
 use super::fresh::{self, Occurrences};
+use super::held::{HeldTerms, Planning, Runs};
 use super::input::{self, Input, Local, is_temp, temp_key};
 use super::schema::{RefField, Rel};
 use super::violation::{Violations, refuse, violate_key};
@@ -112,6 +113,7 @@ pub(super) struct Stmt<'a, R: Runtime> {
     load: Cell<Option<i64>>,
     pub undo: RefCell<UndoLog>,
     plans: RefCell<HashMap<PlanKey, Arc<exec::Program>>>,
+    planning: Planning<'a>,
     /// What each write and block term did over its runs, when the statement is metered.
     meters: Option<exec::Meters<Tm>>,
     /// The rows it writes, kept when it began while a compaction keeps commits' changes.
@@ -185,6 +187,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             rows_in,
             load: Cell::default(),
             plans: RefCell::default(),
+            planning: text.items.runs().map_or(Planning::Fresh, Planning::Held),
             meters: None,
         })
     }
@@ -261,6 +264,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             store: db.store(tx),
             load: Cell::default(),
             plans: RefCell::default(),
+            planning: Planning::Fresh,
             meters: None,
             changes: RefCell::new(super::compacting::StmtRows::none()),
         }
@@ -446,20 +450,14 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         let program = match cached {
             Some(p) => p,
             None => {
-                let kind = match a {
-                    Arena::Statement => self.kind,
-                    Arena::Program(kind) => kind,
+                let x = match a {
+                    Arena::Statement => self.statement_program(t)?,
+                    Arena::Program(kind) => {
+                        let x =
+                            (self.db).program(self.schema, self.arena(a), (t, kind, self.pasts))?;
+                        Arc::new(if self.metered() { x.metered() } else { x })
+                    }
                 };
-                let mut x = self.db.program(
-                    self.schema,
-                    self.arena(a),
-                    (t, kind, self.pasts),
-                    self.caller.clone(),
-                )?;
-                if self.metered() {
-                    x = x.metered();
-                }
-                let x = Arc::new(x);
                 self.plans.borrow_mut().insert(key, x.clone());
                 x
             }
@@ -476,7 +474,7 @@ impl<'a, R: Runtime> Stmt<'a, R> {
                     super::query_stats::HeapReads::new(self.db.rt.clone(), tally.clone(), heaps);
                 call = call.counting(Arc::new(reads));
             }
-            let bound = program.clone().bind(|v| env.get(&v).cloned())?;
+            let bound = (program.clone()).bind(self.caller.clone(), |v| env.get(&v).cloned())?;
             let v = exec::execute(self.db.rt.clone(), bound, call);
             let undrawn = draws.undrawn();
             if undrawn.is_empty() {
@@ -500,14 +498,74 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         if let Some(p) = ran {
             return Ok(p);
         }
-        let terms = self.arena(Arena::Statement);
-        let x = (self.db).program(
-            self.schema,
-            terms,
-            (t, self.kind, self.pasts),
-            self.caller.clone(),
-        )?;
-        Ok(Arc::new(if self.metered() { x.metered() } else { x }))
+        self.statement_program(t)
+    }
+
+    /// Plan term `t` of the statement's own arena into what it holds, or keep the error planning it
+    /// fails with, when it holds what it plans and holds nothing for `t` yet.
+    pub(super) fn hold_term(&self, t: Tm) {
+        let Planning::Holding(terms) = &self.planning else {
+            return;
+        };
+        if terms.borrow().contains_key(&t) {
+            return;
+        }
+        let terms_of = self.arena(Arena::Statement);
+        let held = (self
+            .db
+            .plan(self.schema, terms_of, (t, self.kind, self.pasts)))
+        .and_then(|plan| self.db.held_term(self.schema, plan));
+        terms.borrow_mut().insert(t, held);
+    }
+
+    /// Keep the plan and program of each term of its own arena it plans from now on, or the
+    /// error planning it fails with.
+    pub(super) fn hold_plans(&mut self) {
+        self.planning = Planning::Holding(RefCell::default());
+    }
+
+    /// Returns what it kept of the terms it planned since [`Stmt::hold_plans`], `None` when it
+    /// kept nothing, and keep nothing more.
+    pub(super) fn take_held(&mut self) -> Option<HeldTerms> {
+        match std::mem::replace(&mut self.planning, Planning::Fresh) {
+            Planning::Holding(terms) => Some(terms.into_inner()),
+            other => {
+                self.planning = other;
+                None
+            }
+        }
+    }
+
+    /// Returns the program of term `t` of the statement's own arena: the one its registered
+    /// call holds, else one it plans, metered when the statement is.
+    ///
+    /// Fail with `Broken::Unheld` when its call holds no program of `t`, and with the error its
+    /// planning failed with when its call has no plan.
+    fn statement_program(&self, t: Tm) -> Result<Arc<exec::Program>, Error> {
+        let plan = || {
+            let terms = self.arena(Arena::Statement);
+            self.db.plan(self.schema, terms, (t, self.kind, self.pasts))
+        };
+        let metered = |x: exec::Program| Arc::new(if self.metered() { x.metered() } else { x });
+        match &self.planning {
+            Planning::Held(Runs::Held(held)) => {
+                let held = held.term(t)?;
+                if self.metered() {
+                    return Ok(metered(self.db.compiled(self.schema, held.plan())?));
+                }
+                Ok(held.program().clone())
+            }
+            Planning::Held(Runs::Unplanned(e)) => Err(Error::Exec(e.clone())),
+            Planning::Holding(terms) => {
+                self.hold_term(t);
+                let terms = terms.borrow();
+                let held = terms.get(&t).ok_or(Broken::Unreachable)?;
+                held.as_ref()
+                    .map(|h| h.program().clone())
+                    .map_err(Error::clone)
+            }
+            Planning::Fresh => Ok(metered(self.db.compiled(self.schema, &plan()?)?)),
+        }
     }
 
     pub(super) fn schema(&self) -> &'a Committed {
@@ -524,6 +582,16 @@ impl<'a, R: Runtime> Stmt<'a, R> {
 
     pub(super) fn input(&self, v: &Var) -> Option<&Input> {
         self.inputs.get(v)
+    }
+
+    /// Returns the terms of its own arena the statement evaluates from: its root and the path
+    /// of each file it scans.
+    pub(super) fn sources(&self) -> impl Iterator<Item = Tm> + '_ {
+        let paths = self.inputs.values().filter_map(|i| match i {
+            Input::File { path, .. } => Some(*path),
+            Input::Temp { .. } | Input::Volatile { .. } => None,
+        });
+        std::iter::once(self.root).chain(paths)
     }
 
     /// Returns the records file scan `scan` read.
@@ -1002,17 +1070,25 @@ impl<R: Runtime> Database<R> {
         })
     }
 
-    /// Returns the program of term `t` of `terms`, in a root of `kind`, run for `caller`, its
-    /// host functions bound.
+    /// Returns the program of term `t` of `terms`, in a root of `kind`, its host functions
+    /// bound.
     pub(super) fn program(
         &self,
         schema: &Schema,
         terms: Valid<'_>,
         (t, kind, pasts): (Tm, RootKind, crate::plan::Pasts<'_>),
-        caller: Option<Val>,
     ) -> Result<exec::Program, Error> {
         let plan = self.plan(schema, terms, (t, kind, pasts))?;
-        let mut program = exec::compile(schema, &self.catalog, &plan, caller)?;
+        self.compiled(schema, &plan)
+    }
+
+    /// Returns the program of `plan`, planned against `schema`, its host functions bound.
+    pub(super) fn compiled(
+        &self,
+        schema: &Schema,
+        plan: &crate::plan::Plan,
+    ) -> Result<exec::Program, Error> {
+        let mut program = exec::compile(schema, &self.catalog, plan)?;
         program.shared.hosts = self.hosts.clone();
         Ok(program)
     }

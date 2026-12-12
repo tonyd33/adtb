@@ -66,7 +66,7 @@ impl<R: Runtime> Entered<'_, R> {
         let family = &claim.row.header.family;
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
-        let plans = store::run(e, true, &mut |e, tx, id, changes| {
+        let planned = store::run(e, true, &mut |e, tx, id, changes| {
             let t = Tables::new(e.schema(), id, None);
             confirm(&t, e, tx)?;
             let by = by.id;
@@ -109,18 +109,18 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            let plans = e.replan_in(tx, (&[&checked], Owed::Both), &call_id, &mut write);
-            let plans = plans.map_err(|err| e.write_error(id, err))?;
+            let planned = e.replan_in(tx, (&[&checked], Owed::Both), &call_id, &mut write);
+            let planned = planned.map_err(|err| e.write_error(id, err))?;
             let w = tx
                 .catalog_writer()
                 .expect("a write transaction of the write path has an id");
             e.deployment
                 .insert(&e.pager, e.db.txns(), w, &claim.facts)
                 .map_err(|err| e.catalog_error(id, err))?;
-            Ok(plans)
+            Ok(planned)
         })?;
+        e.db.hold_plans(planned.held());
         serve(&writer, checked, &claim);
-        e.db.current_plans(plans);
         Ok(e.bundle_rows(&claim.row))
     }
 }

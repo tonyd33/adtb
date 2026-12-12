@@ -37,7 +37,7 @@ pub(crate) fn refusals(
     let mut out = Vec::new();
     for c in &checks {
         for d in &c.deltas {
-            let why = uncompiled(&c.name, exec::compile(schema, catalog, &d.plan, None))?;
+            let why = uncompiled(&c.name, exec::compile(schema, catalog, &d.plan))?;
             out.extend(why.map(|why| (c.name.clone(), why)));
         }
     }
@@ -63,7 +63,7 @@ pub(crate) fn refusals(
                 continue;
             }
         };
-        let why = uncompiled(&c.name, exec::compile(schema, catalog, &whole, None))?;
+        let why = uncompiled(&c.name, exec::compile(schema, catalog, &whole))?;
         out.extend(why.map(|why| (c.name.clone(), why)));
     }
     out.dedup();

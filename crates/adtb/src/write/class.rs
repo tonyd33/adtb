@@ -113,6 +113,7 @@ impl Broken {
         match self {
             Broken::Delta(_)
             | Broken::StatementPlan(_)
+            | Broken::Unheld { .. }
             | Broken::DuplicateKey(_)
             | Broken::UnsortedBuild(_)
             | Broken::DenialNotSet(_)

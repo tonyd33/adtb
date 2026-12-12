@@ -12,6 +12,7 @@ mod plans;
 mod queue;
 mod scheduler;
 mod ssi;
+mod stored_plans;
 mod system_writes;
 mod tasks;
 mod txn_ends;

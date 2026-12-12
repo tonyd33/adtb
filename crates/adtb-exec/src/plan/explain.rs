@@ -7,6 +7,7 @@ use adtb_lang::ids::CatCtorId;
 use adtb_lang::schema::Schema;
 use adtb_lang::types::Ty;
 
+use super::document::Json;
 use super::{HeapId, IndexId};
 
 /// The version of the shape of [`Node::document`].
@@ -198,6 +199,48 @@ impl Node {
             ));
         }
         object(&members)
+    }
+}
+
+impl Node {
+    /// Returns whether plan document `text`, as [`Node::document`] writes it, holds this node,
+    /// each node's estimate and actual left out when `shape`. Returns `None` when `text` is no
+    /// document of format [`FORMAT`].
+    pub fn written(&self, text: &str, shape: bool) -> Option<bool> {
+        let stored = root(text)?;
+        let ours = root(&self.document(&[]))?;
+        Some(if shape {
+            figureless(stored) == figureless(ours)
+        } else {
+            stored == ours
+        })
+    }
+}
+
+/// Returns the root of plan document `text`, `None` when it is no document of format
+/// [`FORMAT`].
+fn root(text: &str) -> Option<Json> {
+    let Json::Object(top) = super::document::read(text)? else {
+        return None;
+    };
+    let member = |name: &str| top.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+    if member("format")?.whole()? != u64::from(FORMAT) {
+        return None;
+    }
+    member("root").cloned()
+}
+
+/// Returns `v` with each node's estimate and actual left out.
+fn figureless(v: Json) -> Json {
+    match v {
+        Json::Array(xs) => Json::Array(xs.into_iter().map(figureless).collect()),
+        Json::Object(ms) => Json::Object(
+            ms.into_iter()
+                .filter(|(n, _)| !matches!(n.as_str(), "estimate" | "actual"))
+                .map(|(n, v)| (n, figureless(v)))
+                .collect(),
+        ),
+        v => v,
     }
 }
 

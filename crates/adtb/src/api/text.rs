@@ -108,6 +108,8 @@ pub(super) struct Prepared {
     tally: Option<Arc<write::QueryTally>>,
     /// The normal program of each earlier version a read of the past in the text was typed at.
     pasts: Vec<(u64, Arc<NormalProgram>)>,
+    /// What a registered query or transaction runs in place of planning.
+    runs: Option<write::Runs>,
 }
 
 /// Why ad hoc items do not run.
@@ -325,6 +327,7 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: Vec::new(),
+            runs: None,
         })
     }
 
@@ -353,6 +356,7 @@ impl Prepared {
             registered: None,
             tally: None,
             pasts: Vec::new(),
+            runs: None,
         }
     }
 
@@ -361,6 +365,19 @@ impl Prepared {
         Prepared {
             registered: Some((query, fingerprint)),
             ..self
+        }
+    }
+
+    /// Returns this call running `runs` in place of planning.
+    pub(super) fn running(self, runs: Option<write::Runs>) -> Prepared {
+        Prepared { runs, ..self }
+    }
+
+    /// Returns the row of `catalog::plans` whose programs the call runs, `None` when it plans.
+    pub(super) fn plan(&self) -> Option<i64> {
+        match &self.runs {
+            Some(write::Runs::Held(held)) => Some(held.plan()),
+            Some(write::Runs::Unplanned(_)) | None => None,
         }
     }
 
@@ -432,6 +449,7 @@ impl Prepared {
     pub(super) fn roots(&self) -> Items<'_> {
         Items::new(&self.items.items, self.items.kind)
             .with_pasts(crate::plan::Pasts::new(&self.pasts))
+            .running(self.runs.as_ref())
     }
 
     /// Returns this call with `pasts` the normal program of each earlier version a read of the

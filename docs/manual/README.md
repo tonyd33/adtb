@@ -70,8 +70,7 @@ specification describes:
   naming `B::q` and that its explain does not run in this engine yet.
 - Pinning stored plans: the engine refuses `pin plan` and `unpin plan`
   with "does not run in this engine yet".
-- Running stored plans: a call plans its query again instead of running
-  its row of `catalog::plans`. A query whose plan would run user-defined
+- Running stored plans: a query whose plan would run user-defined
   code the planner cannot run yet stores no row, and its calls and
   `explain` of it are refused with "a plan cannot run user-defined code
   yet".

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use adtb_lang::ids::CatCtorId;
-use adtb_lang::kernel::{Const, Invalid, Kind};
+use adtb_lang::kernel::{Const, Invalid, Kind, Tm};
 use adtb_lang::textual::PrintError;
 use adtb_lang::types::RelId;
 
@@ -27,6 +27,12 @@ pub enum Broken {
     Delta(delta::Broken),
     /// Planning a statement's read breaks a guarantee of the checker or the normaliser.
     StatementPlan(plan::Broken),
+    /// A call of registered `call`, as `bundle::name`, evaluates term `term`, of which the
+    /// programs of its `Current` plan hold none.
+    Unheld {
+        call: String,
+        term: Tm,
+    },
     DuplicateKey(Vec<u8>),
     /// A bulk build was handed this entry after one not below it.
     UnsortedBuild(Vec<u8>),
@@ -230,10 +236,19 @@ fn rejection(r: &Rejection) -> String {
     }
 }
 
+fn unheld(f: &mut fmt::Formatter<'_>, call: &str, term: Tm) -> fmt::Result {
+    write!(
+        f,
+        "the stored plan of `{call}` holds each term its calls evaluate, not term {}",
+        term.0
+    )
+}
+
 impl fmt::Display for Broken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Broken::StatementPlan(b) => write!(f, "{b}"),
+            Broken::Unheld { call, term } => unheld(f, call, *term),
             Broken::Delta(b) => write!(f, "{b}"),
             Broken::DuplicateKey(key) => write!(f, "a duplicate of key {key:?} in a unique index"),
             Broken::UnsortedBuild(entry) => write!(
@@ -257,9 +272,7 @@ impl fmt::Display for Broken {
             Broken::Untracked => f.write_str("an untracked read runs no write and has no safety"),
             Broken::ScanPathNotText => f.write_str("a file scan's path is a Text"),
             Broken::RowsNotSet(v) => write!(f, "a write's rows are a set, found {v:?}"),
-            Broken::ResultNotSet(v) => {
-                write!(f, "a set-valued item evaluates to a set, not {v:?}")
-            }
+            Broken::ResultNotSet(v) => write!(f, "a set-valued item evaluates to a set, not {v:?}"),
             Broken::FailNotText => f.write_str("`fail` takes a Text"),
             Broken::NoArm(c) => write!(f, "a case has an arm for constructor {c}"),
             Broken::Unadmitted { len, limit } => write!(

@@ -228,15 +228,17 @@ impl Shared {
         }
     }
 
-    /// Returns this running in `grant`, counting the rows it reads in `reads`, with the fresh
-    /// values of `draws`.
+    /// Returns this running for `caller` in `grant`, counting the rows it reads in `reads`, with
+    /// the fresh values of `draws`.
     pub(super) fn running(
         self,
+        caller: Option<Val>,
         grant: Arc<Grant>,
         reads: Option<Arc<dyn super::RowsRead>>,
         draws: Option<Arc<super::Draws>>,
     ) -> Shared {
         Shared {
+            caller,
             grant: Some(grant),
             reads,
             draws,

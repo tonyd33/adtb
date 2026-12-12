@@ -441,13 +441,14 @@ fn start<R: Runtime>(
     bound: Bound,
     call: Call<R>,
 ) -> Result<(Arc<run::Ctx<R>>, frame::Frame), Error> {
-    let (program, params) = bound.into_parts();
+    let (program, caller, params) = bound.into_parts();
     let store = Arc::new(call.store.narrowed(program.reads())?);
     let mut env = frame::Frame::unit(program.vars);
     for (v, x) in params {
         env.bind_one(v.0, x);
     }
     let shared = (program.shared.clone()).running(
+        caller,
         call.grant.clone(),
         call.reads.clone(),
         call.draws.clone(),

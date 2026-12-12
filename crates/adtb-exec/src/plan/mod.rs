@@ -6,6 +6,7 @@
 mod aborts;
 mod broken;
 mod catalog;
+mod document;
 pub mod explain;
 #[cfg(any(test, feature = "testing"))]
 pub mod fixture;
@@ -15,6 +16,8 @@ mod reads;
 mod terms;
 mod validate;
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod tests;
 

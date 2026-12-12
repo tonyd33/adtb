@@ -126,7 +126,8 @@ impl<R: Runtime> Entered<'_, R> {
             .within_byte_bound(queued.bytes)
             .map_err(|e| self.write_error(TxnId(0), e))?;
         let (query, fingerprint) = prepared.fingerprint();
-        let prepared = prepared.counting(self.db.query_tally(query, fingerprint));
+        let plan = prepared.plan();
+        let prepared = prepared.counting(self.db.query_tally(query, fingerprint, plan));
         let rt = &self.rt;
         let deadline = queued.deadline.map(|d| {
             let left = d.duration_since(rt.wall()).unwrap_or_default();

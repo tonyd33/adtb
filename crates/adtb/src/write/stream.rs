@@ -83,12 +83,15 @@ impl<R: Runtime> Database<R> {
         let free = text.params.iter().map(|(v, _)| *v).collect();
         let terms = adtb_lang::kernel::ValidTerms::new(text.schema, terms, &[(root, free)])
             .map_err(super::Broken::IllTyped)?;
-        let program = self.program(
-            text.schema,
-            terms.valid(),
-            (root, text.items.kind(), text.items.pasts()),
-            text.caller.cloned(),
-        )?;
+        let program = match text.items.runs() {
+            Some(super::Runs::Held(held)) => held.term(root)?.program().clone(),
+            Some(super::Runs::Unplanned(e)) => return Err(Error::Exec(e.clone())),
+            None => Arc::new(self.program(
+                text.schema,
+                terms.valid(),
+                (root, text.items.kind(), text.items.pasts()),
+            )?),
+        };
         let options = exec::Options {
             fix_rounds: bounds.fix_rounds.unwrap_or(self.options.fix_rounds),
             ..self.options
@@ -100,7 +103,7 @@ impl<R: Runtime> Database<R> {
             let reads = super::query_stats::HeapReads::new(self.rt.clone(), tally, heaps);
             call = call.counting(Arc::new(reads));
         }
-        let bound = Arc::new(program).bind(|v| {
+        let bound = program.bind(text.caller.cloned(), |v| {
             text.params
                 .iter()
                 .find(|(p, _)| *p == v)

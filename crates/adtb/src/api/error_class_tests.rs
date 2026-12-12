@@ -389,6 +389,14 @@ fn store_broken_rows() -> Vec<Row> {
     vec![
         broken_row(B::StatementPlan(plan()), c, "a group has a key and rows"),
         broken_row(
+            B::Unheld {
+                call: "web-1.0::q".into(),
+                term: adtb_lang::kernel::Tm(7),
+            },
+            c,
+            "the stored plan of `web-1.0::q` holds each term its calls evaluate, not term 7",
+        ),
+        broken_row(
             B::Delta(crate::delta::Broken::Compile(exec::Broken::EmptyRange)),
             c,
             "an aggregate that is not an Option ranges over a nonempty range",
@@ -661,7 +669,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 87;
+const SLOTS: usize = 88;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -713,6 +721,7 @@ fn slot(e: &write::Error) -> usize {
         write::Error::Internal(b) => match b.as_ref() {
             B::Delta(_) => 33,
             B::StatementPlan(_) => 34,
+            B::Unheld { .. } => 87,
             B::DuplicateKey(_) => 35,
             B::DenialNotSet(_) => 36,
             B::UniqueUnindexed { .. } => 37,

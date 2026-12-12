@@ -99,7 +99,7 @@ impl Case {
     fn bound(&self) -> exec::Bound {
         self.program
             .clone()
-            .bind(|v| {
+            .bind(None, |v| {
                 self.params
                     .iter()
                     .find(|(p, _)| *p == v)
@@ -133,7 +133,7 @@ fn cases_of(f: &Fixture, text: &str, params: &[(&str, &str, Value)]) -> Vec<Case
                 PlanOptions { rewrites },
             )
             .unwrap_or_else(|e| panic!("`{text}` has no plan: {e}"));
-            let program = exec::compile(f.schema(), &f.catalog, &p, None)
+            let program = exec::compile(f.schema(), &f.catalog, &p)
                 .unwrap_or_else(|e| panic!("`{text}` does not compile: {e:?}"));
             let params = bound
                 .iter()
@@ -417,7 +417,7 @@ fn a_program_bound_without_a_value_for_its_parameter_is_refused_naming_it() {
     for c in cases_of(&f, text, &[("me", "Key users", key(1))]) {
         assert_eq!(
             Error::Internal(Box::new(Broken::UnboundParam("me".to_owned()))),
-            c.program.clone().bind(|_| None).unwrap_err(),
+            c.program.clone().bind(None, |_| None).unwrap_err(),
             "{}",
             c.name
         );

@@ -59,7 +59,7 @@ pub(super) fn denials(
         let of = c.of();
         let mut deltas = Vec::new();
         for d in c.deltas {
-            let program = Arc::new(exec::compile(schema, catalog, &d.plan, None)?);
+            let program = Arc::new(exec::compile(schema, catalog, &d.plan)?);
             deltas.push((d, program));
         }
         out.push(Denial {
@@ -153,7 +153,7 @@ impl<R: Runtime> Stmt<'_, R> {
                 let call = self
                     .db
                     .call(&self.store, self.options, &self.stop, self.grant())?;
-                let bound = program.clone().bind(|v| {
+                let bound = program.clone().bind(None, |v| {
                     params
                         .iter()
                         .find(|(p, _)| *p == v)

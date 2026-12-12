@@ -44,7 +44,7 @@ pub(super) fn program(
     internal: fn(exec::Broken) -> Broken,
 ) -> Result<exec::Program, Error> {
     let mut program =
-        exec::compile(schema, catalog, p, None).map_err(|e| classify(object, e, internal))?;
+        exec::compile(schema, catalog, p).map_err(|e| classify(object, e, internal))?;
     program.shared.hosts = hosts.clone();
     Ok(program)
 }

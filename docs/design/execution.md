@@ -479,17 +479,29 @@ Rulings: exec/prune/compile, exec/prune/init
 
 ## 5. Stored plans
 
-A registered query is planned and checked when it is registered, and
-its plan is stored in the catalog with the schema version and the
-statistics it was costed with; calls never plan. A plan names
-constructor ids, so it stays valid while the constructor sets it reads
-are unchanged.
+A registered query or transaction is planned when it is registered.
+Its plan is stored as its `Current` row of `catalog::plans`, and the
+engine holds in memory the program of each term its calls evaluate,
+built when the row is written. A call runs the programs of the row that
+was `Current` when it was admitted and never plans: a term with no held
+program fails the call as a broken guarantee. Statistics give a plan
+only its estimates, never its operators.
 
-A stored plan is replanned:
+Each open plans every served query and transaction again and compares
+the plan with its `Current` row, estimates and actual counts hidden. A
+row made by another engine release, a row whose plan differs, as after
+a migration, and a row the engine does not read are superseded by a new
+row whose document names why in a member `"replanned"`. An open that
+writes nothing writes no row: a call of a query whose row it would
+supersede so, or that has no row, is refused as `Invalid`, naming the
+query.
 
-- when a sum it reads changes version;
-- when statistics of a heap it reads drift past a threshold (for
-  example a constructor grown from empty).
+A stored plan is also replanned:
+
+- when the statistics of a heap it reads are gathered again and its
+  estimates move, adding a row;
+- when the indexes quarantined are not those it was planned without,
+  before its next call (§6).
 
 Plan pinning, regression reverts and replanning on a new engine
 release are in [../spec/catalog.md §7](../spec/catalog.md#7-plans).
@@ -512,8 +524,11 @@ uses one is replanned without it while the index is quarantined
 ([storage.md §8](storage.md#8-quarantine)). Queries whose read set
 excludes the quarantined heap continue.
 
-Plans are made per statement, so choosing no quarantined index needs no
-invalidation. A key lookup and a constraint's stored check plan may go
+The held programs of a registered call record the indexes quarantined
+when they were planned. A call whose held programs were planned with
+other indexes quarantined than now first replans every served query
+and transaction without the indexes quarantined now, as an open does;
+ad hoc text is planned per statement. A key lookup and a constraint's stored check plan may go
 on naming a quarantined index: while the mark holds, the store answers
 their probes from the heaps of the index's constructors, in index order,
 with a scan's read set. The catalog gives the executor, for each index, how a stored

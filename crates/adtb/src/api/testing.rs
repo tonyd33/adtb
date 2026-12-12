@@ -37,6 +37,12 @@ impl<R: Runtime> Database<R> {
         super::server::granted_lacking(self.tested(), text, grants)
     }
 
+    /// Record `release` in place of the engine's in each `Current` row of `catalog::plans`, as
+    /// one committed transaction.
+    pub(crate) fn restamp_plans(&self, release: &str) -> Result<(), write::Error> {
+        self.tested().restamp_plans(release)
+    }
+
     /// Returns the engine for a test to observe, the calling thread left unmarked.
     pub(super) fn tested(&self) -> &Engine<R> {
         self.engine.enter().detach().0

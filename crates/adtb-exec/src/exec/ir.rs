@@ -325,11 +325,13 @@ impl Program {
         &self.reads
     }
 
-    /// Returns the program with each parameter it declares bound to the value `value` gives it.
+    /// Returns the program run for `caller`, the value `Caller` denotes if the statement has
+    /// one, with each parameter it declares bound to the value `value` gives it.
     ///
     /// Fail with `Broken::UnboundParam` naming a parameter `value` gives no value.
     pub fn bind(
         self: Arc<Self>,
+        caller: Option<super::Val>,
         mut value: impl FnMut(Var) -> Option<super::Val>,
     ) -> Result<Bound, Error> {
         let values = self
@@ -343,6 +345,7 @@ impl Program {
             .collect::<Result<_, Error>>()?;
         Ok(Bound {
             program: self,
+            caller,
             values,
         })
     }
@@ -352,13 +355,14 @@ impl Program {
 #[derive(Debug)]
 pub struct Bound {
     program: Arc<Program>,
+    caller: Option<super::Val>,
     values: Vec<(Var, super::Val)>,
 }
 
 impl Bound {
-    /// Returns the program and the value of each parameter it declares.
-    pub(super) fn into_parts(self) -> (Arc<Program>, Vec<(Var, super::Val)>) {
-        (self.program, self.values)
+    /// Returns the program, the caller it runs for and the value of each parameter it declares.
+    pub(super) fn into_parts(self) -> (Arc<Program>, Option<super::Val>, Vec<(Var, super::Val)>) {
+        (self.program, self.caller, self.values)
     }
 }
 
@@ -369,17 +373,11 @@ struct Lower<'a> {
     indexes: BTreeMap<IndexId, (RelId, Vec<Element>)>,
 }
 
-/// Compile `plan`, planned against `schema` and `catalog`, for the executor. `caller` is the
-/// value `Caller` denotes, if the statement has one.
+/// Compile `plan`, planned against `schema` and `catalog`, for the executor.
 ///
 /// Errors:
 /// - `Unsupported` when the plan uses a form or primitive the executor does not run.
-pub fn compile(
-    schema: &Schema,
-    catalog: &Catalog,
-    plan: &Plan,
-    caller: Option<super::Val>,
-) -> Result<Program, Error> {
+pub fn compile(schema: &Schema, catalog: &Catalog, plan: &Plan) -> Result<Program, Error> {
     let mut heaps = BTreeMap::new();
     let mut indexes = BTreeMap::new();
     for (r, d) in catalog.relations() {
@@ -413,7 +411,7 @@ pub fn compile(
         root,
         vars: plan.terms.var_count(),
         heaps: infos,
-        shared: Shared::new(caller, Arc::default()),
+        shared: Shared::new(None, Arc::default()),
         reads: Arc::new(reads),
         params: plan
             .params()
@@ -504,7 +502,7 @@ impl Lower<'_> {
                     .map(|(v, t)| Ok((v.0, self.expr(*t)?)))
                     .collect::<Result<_, Error>>()?;
                 Eval::Typed(Box::new(TypedRead {
-                    program: Arc::new(compile(schema, catalog, p.plan(), None)?),
+                    program: Arc::new(compile(schema, catalog, p.plan())?),
                     args,
                     schema: Arc::clone(schema),
                     catalog: Arc::clone(catalog),

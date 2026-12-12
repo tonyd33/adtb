@@ -12,6 +12,7 @@ use crate::exec::{RowsRead, Val, saturated};
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
 
+use super::held::HeldCall;
 use super::query_windows::Open;
 use super::{Database, EngineRow, Error};
 
@@ -129,14 +130,23 @@ impl<R: Runtime> Drop for HeapReads<R> {
     }
 }
 
-/// The tallies of the calls since the open, and the `Current` plan of each registered call.
+/// The tallies of the calls since the open, and what the engine holds for each registered call.
 #[derive(Debug, Default)]
 pub(super) struct Queries {
     tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
-    plans: Lock<BTreeMap<i64, i64>>,
+    held: Lock<BTreeMap<i64, HeldCall>>,
 }
 
 impl Queries {
+    /// Returns what the engine holds for each registered call, by its row of
+    /// `catalog::registered`.
+    pub(super) fn held<'q>(
+        &'q self,
+        rt: &impl Runtime,
+    ) -> std::sync::MutexGuard<'q, BTreeMap<i64, HeldCall>> {
+        self.held.lock(rt)
+    }
+
     /// Returns each key's tally.
     pub(super) fn tallies(&self, rt: &impl Runtime) -> Vec<(QueryKey, Arc<QueryTally>)> {
         let tallies = self.tallies.lock(rt);
@@ -172,10 +182,14 @@ const QUERY_STATS: [CatFieldId; 10] = [
 
 impl<R: Runtime> Database<R> {
     /// Returns the tally of a call of registered call `query`, `None` for ad hoc text, whose body
-    /// has fingerprint `fingerprint`, under the `Current` plan of `query`, counting the call.
-    pub(crate) fn query_tally(&self, query: Option<i64>, fingerprint: [u8; 8]) -> Arc<QueryTally> {
+    /// has fingerprint `fingerprint`, under row `plan` of `catalog::plans`, counting the call.
+    pub(crate) fn query_tally(
+        &self,
+        query: Option<i64>,
+        fingerprint: [u8; 8],
+        plan: Option<i64>,
+    ) -> Arc<QueryTally> {
         let q = self.stats.queries();
-        let plan = query.and_then(|c| q.plans.lock(&self.rt).get(&c).copied());
         let mut tallies = q.tallies.lock(&self.rt);
         let tally = tallies
             .entry((query, fingerprint, plan))
@@ -184,12 +198,6 @@ impl<R: Runtime> Database<R> {
         tally.calls.fetch_add(1, Ordering::Relaxed);
         tally.window.called();
         tally
-    }
-
-    /// Hold `plans`, the `Current` plan of registered calls by their rows of
-    /// `catalog::registered`, as the plans later calls of them count under.
-    pub(crate) fn current_plans(&self, plans: BTreeMap<i64, i64>) {
-        self.stats.queries().plans.lock(&self.rt).extend(plans);
     }
 
     /// Returns the rows of `sys::query_stats`.

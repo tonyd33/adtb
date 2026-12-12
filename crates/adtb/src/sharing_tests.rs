@@ -210,7 +210,7 @@ fn adhoc(f: &fixture::Fixture, text: &str) -> Option<String> {
         plan::Options::default(),
     )
     .expect("it plans");
-    exec::compile(f.schema(), &f.catalog, &planned, None).expect("it compiles");
+    exec::compile(f.schema(), &f.catalog, &planned).expect("it compiles");
     None
 }
 

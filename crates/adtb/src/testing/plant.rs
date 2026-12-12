@@ -78,6 +78,9 @@ pub enum Plant {
     /// Delete the row of the setting of this name from `catalog::settings`, as one committed
     /// catalog transaction. Fails as [`Failed::Unchanged`] when it holds none.
     Unseed(String),
+    /// Record this release in place of the engine's in each `Current` row of `catalog::plans`,
+    /// as one committed transaction.
+    PlanRelease(String),
 }
 
 /// What a plant answers.
@@ -182,6 +185,11 @@ impl<R: Runtime> Testing<'_, R> {
             }
             Plant::Restamp { version, hash } => {
                 return self.restamp(version, hash).map(|()| Planted::Done);
+            }
+            Plant::PlanRelease(release) => {
+                return (self.db.restamp_plans(&release))
+                    .map(|()| Planted::Done)
+                    .map_err(Failed::Write);
             }
             Plant::Unseed(name) => {
                 let (w, pager) = (self.db.tested_db(), self.db.tested_pager());

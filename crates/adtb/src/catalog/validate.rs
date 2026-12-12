@@ -409,7 +409,7 @@ impl<R: Runtime> Query<'_, R> {
             None,
         );
         let run = program
-            .bind(|_| None)
+            .bind(None, |_| None)
             .and_then(|bound| exec::execute(store.pager().rt().clone(), bound, call))
             .map(exec::Held::into_inner);
         let v = match run {
