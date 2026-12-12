@@ -21,7 +21,7 @@
 "crates/adtb/src/storage/backup_tests.rs" = 14606
 
 [prod]
-"crates/adtb" = 275697
+"crates/adtb" = 275736
 "crates/adtb-codegen" = 4753
 "crates/adtb-exec" = 108452
 "crates/adtb-file" = 6406
@@ -54,7 +54,7 @@
 "crates/adtb-sys" = 10495
 "crates/adtb-testkit" = 154084
 "crates/adtb-tree-sitter" = 1237
-"xtask" = 7718
+"xtask" = 7744
 
 [unparsed]
 "crates/adtb-heap-cap/src/lib.rs" = 15
