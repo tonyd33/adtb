@@ -2,16 +2,17 @@
 //! right after an exact migration, or one whose other operators are exact and whose `drop field`
 //! has a fill, restores the declarations, write states and grants before it, a revert of that
 //! revert gives back the declarations after it, and a revert of that the declarations before it
-//! again.
+//! again. A revert of a constructor's add or remove after a later migration leaves the source
+//! that later migration leaves applied with no revert before it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::evolve::Source;
 use adtb_testkit::schemas::{self, Kind, Migration};
 use adtb_testkit::{corpus, profile};
 
 use super::super::migrations::earlier::unfilled;
-use super::super::migrations::unrestored;
+use super::super::migrations::{diff, lines, unrestored};
 use super::super::seeds_of;
 use super::structural::applied;
 
@@ -69,6 +70,26 @@ fn filled(source: &Source, text: &str, fills: &[(&str, &str)]) -> Result<(Source
     }
 }
 
+/// The kinds of a migration a revert after a later one undoes.
+const UNDONE: [Kind; 2] = [Kind::AddConstructor, Kind::RemoveConstructor];
+
+/// The kinds of the later migration: a rename, an add and a remove of a constructor, and a
+/// `disable` narrowing the constructors a write may name.
+const LATER: [Kind; 4] = [
+    Kind::RenameConstructor,
+    Kind::AddConstructor,
+    Kind::RemoveConstructor,
+    Kind::Disable,
+];
+
+/// Returns the text of each check declaration of `s`.
+fn checks(s: &Source) -> BTreeSet<&str> {
+    (s.decls().iter())
+        .map(|d| d.text.trim())
+        .filter(|t| t.starts_with("check "))
+        .collect()
+}
+
 /// Returns why the revert law fails for migration `m` over `source`: it is refused, or one of
 /// three reverts in turn, each of the migration before it, is refused or leaves the source
 /// before that migration [`unrestored`]. A revert gives each field it adds back the literal `m`
@@ -112,7 +133,11 @@ fn missing(hits: &BTreeMap<Kind, usize>, wanted: usize) -> Vec<&'static str> {
 /// Walk the case of `seed`, judging the revert law over each migration of a kind `hits` holds
 /// fewer than `wanted` of, counting it there, a `drop field` only when a revert of it took a
 /// fill. Returns the first failure.
-fn walked(seed: u64, wanted: usize, hits: &mut BTreeMap<Kind, usize>) -> Result<(), String> {
+fn walked(
+    seed: u64,
+    wanted: usize,
+    (hits, narrowed): (&mut BTreeMap<Kind, usize>, &mut usize),
+) -> Result<(), String> {
     let mut case = schemas::case(seed, 0);
     let first = corpus::migration(&case.decls())?;
     let mut source = applied(&Source::default(), &first)?.map_err(|w| format!("refused: {w:?}"))?;
@@ -123,11 +148,20 @@ fn walked(seed: u64, wanted: usize, hits: &mut BTreeMap<Kind, usize>) -> Result<
             else {
                 continue;
             };
-            if hits.get(&kind) < Some(&wanted) && (m.exact() || m.revertible()) {
+            let short = hits.get(&kind) < Some(&wanted)
+                || kind == Kind::RemoveConstructor && *narrowed == 0;
+            if short && (m.exact() || m.revertible()) {
                 let took =
                     reverted(&source, &m).map_err(|e| format!("{kind:?}: {e}\n{}", m.text()))?;
                 if took || kind != Kind::DropField {
                     *hits.entry(kind).or_default() += 1;
+                }
+                if kind == Kind::RemoveConstructor
+                    && let Ok(Ok(after)) = applied(&source, &m.text())
+                    && checks(&source) != checks(&after)
+                    && checks(&source).len() == checks(&after).len()
+                {
+                    *narrowed += 1;
                 }
             }
             if kind == PREPARE[((seed + step) % PREPARE.len() as u64) as usize] {
@@ -145,12 +179,13 @@ fn walked(seed: u64, wanted: usize, hits: &mut BTreeMap<Kind, usize>) -> Result<
 fn a_revert_right_after_a_migration_of_each_kind_restores_the_source_before_it() {
     let wanted = profile::count(1) as usize;
     let mut hits = BTreeMap::new();
+    let mut narrowed = 0;
     let mut failures = Vec::new();
     for seed in (seeds_of(1).start..).take(wanted * TRIES) {
-        if missing(&hits, wanted).is_empty() {
+        if missing(&hits, wanted).is_empty() && narrowed > 0 {
             break;
         }
-        if let Err(e) = walked(seed, wanted, &mut hits) {
+        if let Err(e) = walked(seed, wanted, (&mut hits, &mut narrowed)) {
             failures.push(format!("seed {seed}: {e}"));
         }
     }
@@ -159,5 +194,134 @@ fn a_revert_right_after_a_migration_of_each_kind_restores_the_source_before_it()
     assert!(
         missed.is_empty(),
         "operators no migration reverted {wanted} times: {missed:?}, of {hits:?}"
+    );
+    profile::assert_reached(
+        "a revert of a remove constructor that narrowed a check",
+        narrowed,
+        1,
+    );
+}
+
+/// How a revert of a migration after a later one is judged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Commuted {
+    /// It leaves what the later migration alone leaves.
+    Judged,
+    /// The later migration names what the reverted one added, so it does not apply alone.
+    Dependent,
+    /// The revert is refused for an object of its inverse a later migration dropped or renamed
+    /// apart.
+    Refused,
+}
+
+/// The refusals of a revert the specification states for a later migration: an inverse naming
+/// an object it dropped, or a name it renamed apart.
+const LATER_REFUSALS: [&str; 2] = ["a later migration dropped", "renamed apart"];
+
+/// Returns how a revert of `undone`, a migration over `source`, after `later`, drawn over the
+/// source after it, commutes with `later`, or why it fails to: the revert is refused for
+/// another reason, or leaves other declarations, write states or grants than `later` applied to
+/// `source`.
+fn commuted(source: &Source, undone: &Migration, later: &str) -> Result<Commuted, String> {
+    let mid = applied(source, &undone.text())?.map_err(|w| format!("refused: {w:?}"))?;
+    let Ok(alone) = applied(source, later)? else {
+        return Ok(Commuted::Dependent);
+    };
+    let after = applied(&mid, later)?.map_err(|w| format!("`{later}` is refused: {w:?}"))?;
+    let revert = format!("module app\nrevert {:04}\n", mid.version());
+    let got = match applied(&after, &revert)? {
+        Ok(got) => got,
+        Err(w) if (w.iter()).all(|m| LATER_REFUSALS.iter().any(|r| m.contains(r))) => {
+            return Ok(Commuted::Refused);
+        }
+        Err(w) => return Err(format!("`{later}` then `{revert}` is refused: {w:?}")),
+    };
+    let (want, got) = (lines(&alone), lines(&got));
+    match want == got {
+        true => Ok(Commuted::Judged),
+        false => Err(format!(
+            "`{later}` then `{revert}` leaves:\n{}",
+            diff(&want, &got)
+        )),
+    }
+}
+
+/// Walk the case of `seed` as [`walked`] does, judging at each step a revert of a migration of
+/// each kind of [`UNDONE`] after one of each kind of [`LATER`], each pair `hits` holds fewer
+/// than `wanted` of, counting it there, and each revert refused for a later migration in
+/// `refused`. Each migration holds its kind's operator and those it needs alone, so the two
+/// change no object in common. Returns the first failure.
+fn walked_later(
+    seed: u64,
+    wanted: usize,
+    (hits, refused): (&mut BTreeMap<(Kind, Kind), usize>, &mut usize),
+) -> Result<(), String> {
+    let mut case = schemas::case(seed, 0);
+    let first = corpus::migration(&case.decls())?;
+    let mut source = applied(&Source::default(), &first)?.map_err(|w| format!("refused: {w:?}"))?;
+    for step in 0..STEPS {
+        let mut next = None;
+        for kind in UNDONE {
+            let v = source.version() + 1;
+            let drawn = case.migration(seed + step, (kind, false, None), v);
+            let Some(m) = drawn.and_then(|m| m.prefix(1)) else {
+                continue;
+            };
+            if !m.exact() {
+                continue;
+            }
+            let over = m.applied(seed, 0);
+            for later in LATER {
+                if hits.get(&(kind, later)) >= Some(&wanted) {
+                    continue;
+                }
+                let drawn = over.migration(seed + step, (later, false, None), v + 1);
+                let Some(l) = drawn.and_then(|l| l.prefix(1)) else {
+                    continue;
+                };
+                let judged = commuted(&source, &m, &l.text())
+                    .map_err(|e| format!("{kind:?} then {later:?}: {e}\n{}", m.text()))?;
+                match judged {
+                    Commuted::Judged => *hits.entry((kind, later)).or_default() += 1,
+                    Commuted::Refused => *refused += 1,
+                    Commuted::Dependent => {}
+                }
+            }
+        }
+        for kind in Kind::ALL {
+            if kind == PREPARE[((seed + step) % PREPARE.len() as u64) as usize] {
+                next = case.migration(seed + step, (kind, false, None), source.version() + 1);
+            }
+        }
+        let Some(m) = next else { break };
+        source = applied(&source, &m.text())?.map_err(|w| format!("refused: {w:?}"))?;
+        case = m.applied(seed, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_revert_of_a_constructor_change_after_a_later_one_leaves_the_later_one_alone_applied() {
+    let wanted = profile::count(1) as usize;
+    let pairs = || UNDONE.into_iter().flat_map(|u| LATER.map(|l| (u, l)));
+    let short = |hits: &BTreeMap<(Kind, Kind), usize>| -> Vec<(Kind, Kind)> {
+        pairs().filter(|p| hits.get(p) < Some(&wanted)).collect()
+    };
+    let (mut hits, mut refused) = (BTreeMap::new(), 0);
+    let mut failures = Vec::new();
+    for seed in (seeds_of(1).start..).take(wanted * TRIES * 4) {
+        if short(&hits).is_empty() {
+            break;
+        }
+        if let Err(e) = walked_later(seed, wanted, (&mut hits, &mut refused)) {
+            failures.push(format!("seed {seed}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n----\n"));
+    let missed = short(&hits);
+    assert!(
+        missed.is_empty(),
+        "pairs no revert judged {wanted} times: {missed:?}, of {hits:?}, {refused} refused for a \
+         later migration"
     );
 }

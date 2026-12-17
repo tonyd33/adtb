@@ -34,7 +34,7 @@ preconditions are [evolution.md](../../../../docs/spec/evolution.md).
   numbered in its header; `the_stored_log_script_holds_each_shape_that_commits_or_replays` fails
   on a shape it misses and on a number naming no shape.
   Under deep the engine search draws the shapes its `STRUCTURAL` lists, in four slots after each case's others.
-- A known finding the search can draw is held off by a `SEARCH_*` switch in `mod.rs` set false,
+- A known finding the search can draw is held off by a boolean switch in `mod.rs` set false,
   its doc comment stating the finding; the fix deletes the switch.
 - The revert law the search runs: for a migration `Migration::exact` accepts, a revert right
   after it restores its schema and rows and a revert of that revert applies it again. Shapes for

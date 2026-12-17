@@ -1,0 +1,56 @@
+# A remove narrows the check over `(A | B)` to `A`; its revert puts `B` back in the check's scope,
+# as in the unique's, so a write of `B` meets both again.
+schema
+  module app
+  type R { id: Key rs } = A { n: I64 } | B { n: I64 } | C { n: I64 }
+  relation rs : R key id generate sequence unique (n) in (A | B)
+  check pos on rs.(A | B) (n > 0)
+
+migrate
+  module app
+  deprecate rs.B
+
+migrate
+  module app
+  remove constructor R.B
+
+migrate
+  module app
+  revert 0003
+
+migrate
+  module app
+  enable rs.B
+
+run
+  insert rs.A { n: 1 }
+
+error Violated { constraint: "app::rs.unique(n) in (A | B)", report: 2 rows, redacted: 0 }
+  insert rs.B { n: 1 }
+
+error Violated { constraint: "app::pos", report: 1 rows, redacted: 0 }
+  insert rs.B { n: 0 }
+
+# The inverse of the remove names the check it narrowed, so a revert after a later migration
+# drops that check is refused.
+schema
+  module app
+  type R { id: Key rs } = A { n: I64 } | B { n: I64 } | C { n: I64 }
+  relation rs : R key id generate sequence
+  check pos on rs.(A | B) (n > 0)
+
+migrate
+  module app
+  deprecate rs.B
+
+migrate
+  module app
+  remove constructor R.B
+
+migrate
+  module app
+  drop check pos
+
+migrate refused MigrationRefused { version: 5, reason: Rejected { reason: SchemaRefused { operator: "revert 0003", detail: "the inverse of `remove constructor R.B` names a constraint a later migration dropped" } } }
+  module app
+  revert 0003

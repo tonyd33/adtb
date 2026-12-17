@@ -595,7 +595,8 @@ impl Cx<'_> {
     }
 
     /// Returns the inverse of removing constructor `ctor` of type `ty`: adding it back after the
-    /// constructors before it, with its sets, arms, clauses, defaults and write states.
+    /// constructors before it, with its sets, arms, clauses, the checks it narrowed, defaults and
+    /// write states.
     pub(super) fn removed_ctor_inverse(
         &self,
         at: &Inverting,
@@ -663,14 +664,15 @@ impl Cx<'_> {
             .clone()
             .unwrap_or_default();
         let adds = at.defaults_back(None, &fields)?;
-        if !drops.is_empty() || !adds.is_empty() {
+        let checks = self.carried_checks_back(at, ty, &[ctor])?;
+        if !drops.is_empty() || !adds.is_empty() || !checks.is_empty() {
             out.push(Inverse::Restructure {
                 drops,
                 op: Term::default(),
                 arms: Vec::new(),
                 adds,
                 how: Undo::Written,
-                checks: Vec::new(),
+                checks,
                 of: at.of(),
             });
         }

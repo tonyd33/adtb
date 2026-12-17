@@ -46,7 +46,7 @@ its refusals and its revert is [evolution.md](../../../../docs/spec/evolution.md
   applies only where `Run::is_new_text` holds; the engine script
   `crates/adtb-sim/scripts/oplog/a-stored-log-of-every-structural-shape-reopens-keeping-each-check-as-written.test`
   stores each structural shape and reopens.
-- A finding the migration search can draw but no fix has met is held off by a `SEARCH_*` switch
+- A finding the migration search can draw but no fix has met is held off by a boolean switch
   in `crates/adtb-testkit/src/schemas/mod.rs`; the fix deletes its switch.
 
 Tests: `cargo nextest run -p adtb-lang -E 'test(/^evolve::/)'`; the engine scripts of the log

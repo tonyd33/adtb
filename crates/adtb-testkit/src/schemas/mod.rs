@@ -27,10 +27,6 @@ const CTORS: [&str; 4] = ["A", "B", "C", "D"];
 /// The name a relation's one named set takes when drawn.
 const SET: &str = "Pair";
 
-/// Whether a `remove constructor` narrows a check over the constructor and another. A revert of
-/// the remove leaves the check narrowed.
-const SEARCH_REMOVE_NARROWED_CHECK: bool = false;
-
 /// The name a `rename field` takes on half its draws when no field of its type holds it; no other
 /// drawn name is spelled so.
 pub const BOUND: &str = "wv";

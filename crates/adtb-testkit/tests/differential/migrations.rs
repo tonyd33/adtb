@@ -773,7 +773,7 @@ fn decls(s: &Source) -> BTreeSet<(String, String)> {
 /// Returns the declarations of `s`, its modules, the shape of its schema with each write state,
 /// and its grants, a line each, every object by its name and the fields or pairs a grant lists
 /// sorted.
-fn lines(s: &Source) -> Vec<String> {
+pub(super) fn lines(s: &Source) -> Vec<String> {
     let schema = s.schema().expect("the source builds");
     let mut out: Vec<String> = decls(s).iter().map(|d| format!("{d:?}")).collect();
     out.push(format!("{:?}", (&s.modules, &s.installed)));
