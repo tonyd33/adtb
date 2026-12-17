@@ -237,10 +237,11 @@ impl Txn {
 /// Type checks a registered transaction of a bundle that reads the modules of `vis` against `c`.
 pub(crate) fn txn_in(
     c: &Compiled<impl AsSchema>,
-    vis: Visible,
+    (vis, pasts): (Visible, Option<&dyn Pasts>),
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
     let mut c = Checker::registered(c, vis);
+    c.pasts = pasts;
     let term = c.txn(t)?;
     Ok(Txn {
         terms: c.terms,

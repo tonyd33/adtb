@@ -21,6 +21,25 @@ pub(super) struct Body {
 /// The most `fix` expressions nested in one another, a bound on the height of what is checked.
 const MAX_FIX_NESTING: u32 = 8;
 
+/// Type checks `at π pins { body }`, an `at` block of a registered callable that reads the
+/// modules of `vis`, against `c`, as a query of its point `π`.
+pub(crate) fn past_in(
+    c: &Compiled<impl AsSchema>,
+    vis: Visible,
+    (instant, pins): (bool, &ast::Version),
+    body: &Expr,
+) -> R<Query> {
+    let mut c = Checker::registered(c, vis);
+    let p = c.terms.var("π", c.point_ty(instant));
+    let point = c.var_tm(p);
+    let out = c.at_body(instant, point, Some(pins), body)?;
+    let term = c.lams(vec![p], out.tm, out.ty);
+    Ok(Query {
+        terms: c.terms,
+        term,
+    })
+}
+
 impl Checker<'_> {
     pub(super) fn at(
         &mut self,
@@ -29,16 +48,42 @@ impl Checker<'_> {
         pins: Option<&ast::Version>,
         body: &Expr,
     ) -> R<Out> {
-        let pty = if instant {
-            Ty::Base(Base::Instant)
-        } else {
-            Ty::Data {
-                def: self.schema.prelude().position(),
-                args: Vec::new(),
-                ctors: None,
-            }
-        };
+        let pty = self.point_ty(instant);
         let p = self.check(point, &pty)?;
+        if let Some((v, pasts)) = pins.zip(self.pasts)
+            && let Some((body, ty)) = pasts.apart(instant, v, body)?
+        {
+            let kind = Kind::AtApart {
+                instant,
+                point: p.tm,
+                pins: Some(StatedVersion::of(v)),
+                body,
+                args: Vec::new(),
+            };
+            let tm = self.b().rebuilt(kind, &ty);
+            return Ok(self.out(tm));
+        }
+        self.at_body(instant, p.tm, pins, body)
+    }
+
+    fn point_ty(&self, instant: bool) -> Ty {
+        if instant {
+            return Ty::Base(Base::Instant);
+        }
+        Ty::Data {
+            def: self.schema.prelude().position(),
+            args: Vec::new(),
+            ctors: None,
+        }
+    }
+
+    fn at_body(
+        &mut self,
+        instant: bool,
+        p: Tm,
+        pins: Option<&ast::Version>,
+        body: &Expr,
+    ) -> R<Out> {
         self.at_bodies += 1;
         let b = self.synth(body);
         self.at_bodies -= 1;
@@ -52,7 +97,7 @@ impl Checker<'_> {
         let ty = b.ty.clone();
         let tm = self
             .b()
-            .at(instant, p.tm, pins.map(StatedVersion::of), b.tm, ty);
+            .at(instant, p, pins.map(StatedVersion::of), b.tm, ty);
         Ok(self.out(tm))
     }
 

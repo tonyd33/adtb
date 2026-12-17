@@ -115,17 +115,31 @@ pub fn check_query(
     module: ModuleId,
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
-    check_query_in(c, Visible::module(module), q)
+    check_query_in(c, (Visible::module(module), None), q)
 }
 
-/// Type checks a registered query of a bundle that reads the modules of `vis`, as [`check_query`] does.
+/// Type checks a registered query of a bundle that reads the modules of `vis`, its `at` blocks
+/// that `pasts` keeps apart typed there, as [`check_query`] does.
 pub fn check_query_in(
     c: &Compiled<impl AsSchema>,
-    vis: Visible,
+    vis: (Visible, Option<&dyn Pasts>),
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
     let query = query_in(c, vis, q)?;
     crate::analysis::query_diag(c, query.terms(), query.term(), q.span)?;
+    Ok(query)
+}
+
+/// Type checks `at π pins { body }`, an `at` block of a registered callable that reads the
+/// modules of `vis`, as a query of its point `π`, as [`check_query`] does.
+pub fn check_past_in(
+    c: &Compiled<impl AsSchema>,
+    vis: Visible,
+    at: (bool, &ast::Version),
+    body: &ast::Expr,
+) -> Result<Query, Diag> {
+    let query = past_in(c, vis, at, body)?;
+    crate::analysis::query_diag(c, query.terms(), query.term(), body.span)?;
     Ok(query)
 }
 
@@ -135,13 +149,14 @@ pub fn check_txn(
     module: ModuleId,
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
-    check_txn_in(c, Visible::module(module), t)
+    check_txn_in(c, (Visible::module(module), None), t)
 }
 
-/// Type checks a registered transaction of a bundle that reads the modules of `vis`, as [`check_txn`] does.
+/// Type checks a registered transaction of a bundle that reads the modules of `vis`, its `at`
+/// blocks that `pasts` keeps apart typed there, as [`check_txn`] does.
 pub fn check_txn_in(
     c: &Compiled<impl AsSchema>,
-    vis: Visible,
+    vis: (Visible, Option<&dyn Pasts>),
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
     let txn = txn_in(c, vis, t)?;

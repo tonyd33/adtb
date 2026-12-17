@@ -12,7 +12,7 @@ use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
 use adtb_lang::kernel::{Terms, Tm, Var};
 use adtb_lang::limit::Spent;
-use adtb_lang::norm::{self, NormalProgram, NormalQuery};
+use adtb_lang::norm::{NormalProgram, NormalQuery};
 use adtb_lang::parse::{Options, parse_bundle, parse_bundle_body, parse_migration};
 use adtb_lang::permission::{self, EffectiveGrants, Mode, ReadNeeds, Requirement, Requirements};
 use adtb_lang::reads::ReadSet;
@@ -46,6 +46,7 @@ use super::txn::{AdHocTransaction, Committed, TxnCallOptions};
 use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
+mod past;
 mod plans;
 pub(super) use check::catalog_error;
 pub(super) use plans::Owed;
@@ -176,6 +177,8 @@ struct Entry {
     reads: ReadSet,
     /// What `reads` holds outside the bodies of its reads of the past.
     present: ReadSet,
+    /// What each of its reads of the past typed at an earlier version reads.
+    past: Vec<ReadNeeds>,
 }
 
 /// The text a callable's terms were checked from.
@@ -218,6 +221,8 @@ pub(super) struct Checked {
     header: Option<Header>,
     /// What the calls of each callable run.
     held: crate::write::HeldSlots,
+    /// The normal program of each earlier version a read of the past was typed at.
+    pasts: Vec<(u64, Arc<NormalProgram>)>,
 }
 
 impl Checked {
@@ -372,7 +377,7 @@ impl<'a> Lacking<'a> {
                     compiled: &c.compiled,
                     terms: &e.terms,
                     body: e.body,
-                    reads: permission::reads(c.schema(), &e.reads),
+                    reads: e.needs(permission::reads(c.schema(), &e.reads)),
                 },
             ),
         });
@@ -776,27 +781,38 @@ fn pinned(
     if h.pins == at {
         return hashed(now).map(|()| None);
     }
-    if let Some(pin) = pins.0.get(&h.pins) {
-        return hashed(&pin.over()).map(|()| Some(pin.clone()));
-    }
-    let source = catalog::source_at(now.source, h.pins)
+    let pin = (pins.at(now, h.pins)?)
         .ok_or_else(|| refused(stated::unheld(sites.at(), &what, h.pins, at)))?;
-    let compiled = source.check().map_err(|ds| {
-        Error::invalid(
-            ds.iter()
-                .map(|d| d.diag.message.as_str())
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    })?;
-    let pin = Arc::new(Pin {
-        source,
-        compiled: settled(compiled).map_err(Error::rejected)?,
-        hash: now.hash.upto(h.pins),
-    });
-    pins.0.insert(h.pins, pin.clone());
     hashed(&pin.over())?;
     Ok(Some(pin))
+}
+
+impl Pins {
+    /// Returns version `v` of the log `now` reads, checked once; `None` when the log does not
+    /// hold it.
+    fn at(&mut self, now: &Over<'_>, v: u64) -> Result<Option<Arc<Pin>>, Error> {
+        if let Some(pin) = self.0.get(&v) {
+            return Ok(Some(pin.clone()));
+        }
+        let Some(source) = catalog::source_at(now.source, v) else {
+            return Ok(None);
+        };
+        let compiled = source.check().map_err(|ds| {
+            Error::invalid(
+                ds.iter()
+                    .map(|d| d.diag.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        })?;
+        let pin = Arc::new(Pin {
+            source,
+            compiled: settled(compiled).map_err(Error::rejected)?,
+            hash: now.hash.upto(v),
+        });
+        self.0.insert(v, pin.clone());
+        Ok(Some(pin))
+    }
 }
 
 /// A live bundle, checked at the version it pins, with the source of that version and its
@@ -965,16 +981,14 @@ type Translated = Result<Vec<Served>, (String, Untranslatable)>;
 type Unserved = Result<(String, Spent), Box<Broken>>;
 
 /// Returns why `r` leaves callable `name` with no translation, or fail with why no translation
-/// could be made, `broken` naming a body that breaks an invariant of the kernel.
-fn unserved(
-    r: Refused,
-    name: &str,
-    broken: fn(norm::Error) -> Broken,
-) -> Result<Untranslatable, Unserved> {
+/// could be made, a body that breaks an invariant of the kernel being the callable as checked
+/// when `checked` holds, else its translation.
+fn unserved(r: Refused, name: &str, checked: bool) -> Result<Untranslatable, Unserved> {
     match r {
         Refused::Untranslatable(u) => Ok(u),
         Refused::Spent(s) => Err(Ok((name.to_owned(), s))),
-        Refused::Broken(n) => Err(Err(Box::new(broken(n)))),
+        Refused::Broken(n) if checked => Err(Err(Box::new(Broken::CallNotNormal(n)))),
+        Refused::Broken(n) => Err(Err(Box::new(Broken::TranslationNotNormal(n)))),
         Refused::Model(why) => Err(Err(Box::new(Broken::Catalog(catalog::Broken::Model(why))))),
     }
 }
@@ -995,11 +1009,12 @@ fn translations(
     let p = match Pinned::new(c.schema(), pin, now, now_source, hides) {
         Ok(p) => p,
         Err(r) => {
-            let u = unserved(r, &first.name, Broken::TranslationNotNormal)?;
+            let u = unserved(r, &first.name, false)?;
             return Ok(Err((first.name.clone(), u)));
         }
     };
-    let pasts = check::pasts(c, pin.version())?;
+    let mut pasts = check::pasts(c, pin.version())?;
+    pasts.extend(c.pasts.iter().cloned());
     let mut out = Vec::with_capacity(c.entries.len());
     for e in &c.entries {
         let q = NormalQuery::validated(
@@ -1012,7 +1027,7 @@ fn translations(
         let q = match q {
             Ok(q) => q,
             Err(r) => {
-                let u = unserved(r, &e.name, Broken::CallNotNormal)?;
+                let u = unserved(r, &e.name, true)?;
                 return Ok(Err((e.name.clone(), u)));
             }
         };
@@ -1020,7 +1035,7 @@ fn translations(
         let ((terms, params, body), reads) = match split {
             Ok((q, reads)) => (q.into_parts(), reads),
             Err(r) => {
-                let u = unserved(r, &e.name, Broken::TranslationNotNormal)?;
+                let u = unserved(r, &e.name, false)?;
                 return Ok(Err((e.name.clone(), u)));
             }
         };
@@ -1034,7 +1049,7 @@ fn translations(
             body,
             params,
             unit,
-            reads,
+            reads: e.needs(reads),
             pasts: pasts.clone(),
         });
     }
@@ -1328,7 +1343,7 @@ fn prepared(checked: &Checked, entry: &Entry, args: &[Val], caller: Val) -> (Pre
         caller,
         (entry.writes, entry.retry),
     )
-    .with_pasts(entry.served.as_ref().map_or(&[], |s| &s.pasts));
+    .with_pasts(entry.served.as_ref().map_or(&checked.pasts, |s| &s.pasts));
     (p, body)
 }
 

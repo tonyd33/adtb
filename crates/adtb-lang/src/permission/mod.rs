@@ -132,7 +132,7 @@ impl ReadNeeds {
     }
 
     /// Add every requirement of `other`.
-    pub(crate) fn union(&mut self, other: ReadNeeds) {
+    pub fn union(&mut self, other: ReadNeeds) {
         self.0.union(other.0);
     }
 

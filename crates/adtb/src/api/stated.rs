@@ -73,7 +73,9 @@ pub(super) enum Placing<'a> {
 pub(super) fn held(terms: &Terms, hash: &Hashes, placing: Placing<'_>) -> Result<(), Error> {
     for node in terms.iter() {
         let (what, v) = match &node.kind {
-            Kind::At { pins: Some(v), .. } => ("an `at` block", v),
+            Kind::At { pins: Some(v), .. } | Kind::AtApart { pins: Some(v), .. } => {
+                ("an `at` block", v)
+            }
             Kind::Prim(Prim::ReadFile { pins: Some(v), .. }, _) => ("a file scan", v),
             _ => continue,
         };

@@ -20,6 +20,7 @@ use super::super::cause::Broken;
 use super::super::error::{Error, FatalReason};
 use super::super::reads::Reads;
 use super::super::text::messages;
+use super::past::Past;
 use super::{Callable, Checked, Entry, EntryText, Over, Registration};
 
 /// Check and normalise registration `r` over `over`.
@@ -56,9 +57,10 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
             .to_owned();
         (signature, format!("{}{functions}", spanned(&r.text, span)))
     };
-    let calls = signature::calls(compiled, &vis, &imports, &items)
-        .map_err(|d| Error::diagnostics(vec![d]))?;
     let kind = super::root_kind(r.header());
+    let past = Past::new(over, &imports, kind);
+    let calls = signature::calls_in(compiled, (&vis, Some(&past)), &imports, &items)
+        .map_err(|d| past.fault().unwrap_or_else(|| Error::diagnostics(vec![d])))?;
     let mut entries = Vec::new();
     let mut source_reads = Reads::default();
     for c in calls {
@@ -81,6 +83,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
+                e.past = past.needs(&e.terms);
                 e.reads = reads;
                 e.present = present;
                 e.row.signature = signature;
@@ -97,6 +100,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;
+                e.past = past.needs(&e.terms);
                 e.reads = reads;
                 e.present = present;
                 e.row.signature = signature;
@@ -115,6 +119,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         source_reads,
         header: r.header().cloned(),
         held: crate::write::HeldSlots::default(),
+        pasts: past.programs(),
     })
 }
 
@@ -168,6 +173,7 @@ fn entry(
         served: None,
         reads: ReadSet::default(),
         present: ReadSet::default(),
+        past: Vec::new(),
     })
 }
 
@@ -276,7 +282,7 @@ fn registered_valid(schema: &Schema, terms: &Terms, term: Tm) -> Result<(), Erro
 }
 
 /// Returns what a normaliser's refusal of a registered body answers.
-fn not_normal(e: norm::Error) -> Error {
+pub(super) fn not_normal(e: norm::Error) -> Error {
     Error::not_normal(e, Broken::CallNotNormal)
 }
 

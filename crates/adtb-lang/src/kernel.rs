@@ -672,6 +672,14 @@ impl Terms {
         self.layers().into_iter().flat_map(|l| l.nodes.iter())
     }
 
+    /// Returns the body of each read of the past kept apart in the arena, with the read's type.
+    pub fn aparts(&self) -> impl Iterator<Item = (&Apart, &Ty)> {
+        self.iter().filter_map(|n| match &n.kind {
+            Kind::AtApart { body, .. } => Some((body, &n.ty)),
+            _ => None,
+        })
+    }
+
     /// Returns `root` with each term under it that `image` maps replaced by its image, every
     /// term above a replaced one rebuilt as `Build::rebuild_kept` rebuilds it, and every other
     /// term shared. `image` takes a term and its children as substituted, once per term, children

@@ -53,6 +53,7 @@ pub use adhoc::{AdhocCommand, Bundles, Command, Explained, RestorePoint};
 pub(crate) use adhoc::{adhoc_in, script};
 pub use body::ProgramBody;
 pub use compiled::{AsCommitted, AsSchema, Compiled};
+pub(crate) use query::past_in;
 pub(crate) use row_body::view_element_refs;
 pub use row_body::{RowBody, check_row, element_refs, row_query, scope_refs};
 pub use txn::Txn;
@@ -61,6 +62,18 @@ use ty::admits_late_key;
 pub use ty::{join, subtype};
 
 type R<T> = Result<T, Diag>;
+
+/// The `at` blocks of a registered callable that pin a version before the one it is checked at.
+pub trait Pasts {
+    /// Returns `body`, the body of an `at` block pinned at `pins`, typed at that version and kept
+    /// apart, with its type at the version being checked; `None` when the checker types it itself.
+    fn apart(
+        &self,
+        instant: bool,
+        pins: &ast::Version,
+        body: &ast::Expr,
+    ) -> R<Option<(crate::kernel::Apart, Ty)>>;
+}
 
 /// A checked expression: its kernel term and type, and the relation whose rows it holds.
 #[derive(Clone, Debug)]
@@ -292,6 +305,7 @@ pub struct Checker<'a> {
     late_writer: Option<&'static str>,
     /// The `at` bodies around the expression being checked.
     at_bodies: u32,
+    pasts: Option<&'a dyn Pasts>,
     sums: sums::Sums,
     /// The arguments of the calls being solved already elaborated, each taken by its check.
     solved_parts: std::collections::HashMap<*const ast::Expr, Out>,
@@ -352,6 +366,7 @@ impl<'a> Checker<'a> {
             bundles: &adhoc::NO_BUNDLES,
             late_writer: None,
             at_bodies: 0,
+            pasts: None,
             sums: sums::Sums::default(),
             solved_parts: std::collections::HashMap::new(),
         }
@@ -671,10 +686,11 @@ impl<'a> Source<'a> {
 /// Type checks a registered query of a bundle that reads the modules of `vis` against `c`.
 pub(crate) fn query_in(
     c: &Compiled<impl AsSchema>,
-    vis: Visible,
+    (vis, pasts): (Visible, Option<&dyn Pasts>),
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
     let mut c = Checker::registered(c, vis);
+    c.pasts = pasts;
     let term = c.query(q)?;
     Ok(Query {
         terms: c.terms,

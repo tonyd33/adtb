@@ -1,0 +1,28 @@
+# A bundle pinning version 3 registers an `at` block pinned at version 2 that reads `zs`, which
+# version 3 drops, when the block's result type is one version 3 holds, and is refused when the
+# block returns rows of `Z`, which version 3 drops with it.
+use history
+
+migrate
+  module stock
+  add type Z = { id: Key zs, n: I64 }
+  add relation zs : Z key id generate sequence
+
+migrate
+  module stock
+  drop relation zs
+  drop type Z
+
+bundle reports-1.0 pins 3 edition "2026-10"
+  import stock
+  query ns_then (c: Position) -> Set I64 =
+    at commit c pins 2 { from z in zs select z.n }
+
+reopen
+
+bundle reports-2.0 pins 3 edition "2026-10"
+  import stock
+  query rows_then (c: Position) -> Set Bool =
+    from z in (at commit c pins 2 { from z in zs select z }) select true
+
+reopen refused RegistrationRefused { bundle: "reports-2.0", reason: Rejected { reason: Invalid { detail: "query `rows_then`: an `at` block pinned at version 2 has no type at version 3: across `drop type Z`: it returns `Z`, which the current version lacks" } } }

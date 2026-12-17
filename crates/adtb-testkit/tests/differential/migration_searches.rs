@@ -207,12 +207,13 @@ impl Walk {
     /// the operators each migration resolved to as it applied, and the one chained over their
     /// resolution on replay `folded` differ, why the engine refuses the bundles of [`pinned_at`]
     /// pinning each version with the hash chained on replay, or why the last differs from the
-    /// version hash. Counts each pinned version the engine judged in `pinned`, and in `bodies`
-    /// each field an `at` block of those bundles reads that the last version lacks.
+    /// version hash. Counts each pinned version the engine judged in `pinned`, in `bodies` each
+    /// field an `at` block of those bundles reads that the last version lacks, and in `gone` each
+    /// relation one reads that the last version lacks by its catalog id and name.
     fn hashes(
         &self,
         folded: &Source,
-        (pinned, bodies): (&AtomicUsize, &AtomicUsize),
+        (pinned, bodies, gone): (&AtomicUsize, &AtomicUsize, &AtomicUsize),
     ) -> Option<String> {
         let schema = |s: &Source| s.check().map(|c| c.schema().clone()).ok();
         let (Some(applied), Some(replayed)) = (schema(&self.source), schema(folded)) else {
@@ -253,7 +254,7 @@ impl Walk {
             }
         }
         let pins: Vec<_> = chained.iter().map(|(_, r)| *r).zip(&self.schemas).collect();
-        if let Err(e) = pinned_at(&mut sim, &self.log, &pins, (pinned, bodies)) {
+        if let Err(e) = pinned_at(&mut sim, &self.log, &pins, (pinned, bodies, gone)) {
             return Some(e);
         }
         match adtb::version_hash(folded) {
@@ -281,25 +282,22 @@ fn field_names(schema: &Schema) -> BTreeSet<(u64, &String, Option<&String>, &Str
 
 /// Open the database at `log` in a process of `sim` with a bundle for each version pinning the
 /// last, each version with the hash and schema `pins` gives it in version order. The bundle of a
-/// version holds, for each relation of module `app` the last version holds by the same catalog id
-/// and name, a query reading each of its rows whole in an `at` block pinning that version.
-/// Count each version read in `pinned`, and in `bodies` each field the blocks read that the last
-/// version lacks. Returns why the open fails.
+/// version holds, for each relation of module `app` it holds, a query reading each of its rows
+/// whole in an `at` block pinning that version. Count each version read in `pinned`, in `bodies`
+/// each field the blocks read that the last version lacks, and in `gone` each relation they read
+/// that the last version lacks by its catalog id and name. Returns why the open fails.
 fn pinned_at(
     sim: &mut Sim,
     log: &[String],
     pins: &[([u8; 32], &Schema)],
-    (pinned, bodies): (&AtomicUsize, &AtomicUsize),
+    (pinned, bodies, gone): (&AtomicUsize, &AtomicUsize, &AtomicUsize),
 ) -> Result<(), String> {
     let (last_hash, last) = pins[pins.len() - 1];
     let now = field_names(last);
     let mut registrations = Vec::new();
     for (v, (h, schema)) in (1..).zip(pins) {
-        let fields: Vec<_> = field_names(schema)
-            .into_iter()
-            .filter(|f| now.iter().any(|g| (g.0, g.1) == (f.0, f.1)))
-            .collect();
-        let read: BTreeSet<_> = fields.iter().map(|f| f.1).collect();
+        let fields = field_names(schema);
+        let read: BTreeSet<_> = fields.iter().map(|f| (f.0, f.1)).collect();
         if read.is_empty() {
             continue;
         }
@@ -307,12 +305,18 @@ fn pinned_at(
             fields.iter().filter(|f| !now.contains(*f)).count(),
             Ordering::Relaxed,
         );
+        gone.fetch_add(
+            (read.iter())
+                .filter(|r| !now.iter().any(|g| (g.0, g.1) == **r))
+                .count(),
+            Ordering::Relaxed,
+        );
         let mut text = format!(
             "bundle pin{v}-1.0 pins {} ({}) edition \"2026-10\"\nimport app\n",
             pins.len(),
             hex(&last_hash)
         );
-        for (i, name) in read.into_iter().enumerate() {
+        for (i, (_, name)) in read.into_iter().enumerate() {
             text += &format!(
                 "query past{i} (c: Position) -> Set Bool =\n  at commit c pins {v} ({}) {{ from x in app::{name} select x == x }}\n",
                 hex(h)
@@ -404,6 +408,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
     let hashed = AtomicUsize::new(0);
     let pinned = AtomicUsize::new(0);
     let bodies = AtomicUsize::new(0);
+    let gone = AtomicUsize::new(0);
     let failures = each_seed(|seed, at| {
         let mut walk = match Walk::new(seed) {
             Ok(w) => w,
@@ -495,7 +500,7 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
         }
         let whole = walk
             .replays(&folded, 1)
-            .or_else(|| walk.hashes(&folded, (&pinned, &bodies)))
+            .or_else(|| walk.hashes(&folded, (&pinned, &bodies, &gone)))
             .map(|finding| Failed {
                 seed,
                 k: replayed() * STRETCH,
@@ -518,6 +523,11 @@ fn a_migration_resolves_as_it_applies_on_every_replay_of_the_log() {
     profile::assert_reached(
         "a field a pinned `at` block reads that a later version lacks",
         bodies.into_inner(),
+        1,
+    );
+    profile::assert_reached(
+        "a relation a pinned `at` block reads that a later version renames or drops",
+        gone.into_inner(),
         1,
     );
 }

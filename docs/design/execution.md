@@ -56,7 +56,8 @@ Preconditions:
   value-level sum is not in `catalog`; the planner uses none (§5).
 
 A root may hold an `AtApart` (kernel.md §3), the `at` block of a
-registered call translated to a later version. The planner plans its
+registered call translated to a later version or pinned at a version
+before its call's. The planner plans its
 body apart, as a root of kind `AtBody`, against the schema of the
 version the body was typed at, carried in the term, and a view of
 `catalog` as that schema names it: each relation of that schema whose

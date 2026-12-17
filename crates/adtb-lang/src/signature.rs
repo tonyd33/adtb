@@ -2,7 +2,7 @@
 //! builds: what a code generator emits typed calls from.
 
 use crate::ast::{self, BundleItem, FnDecl, Import, Operator, OperatorKind, QName};
-use crate::check::{AsSchema, Compiled, Query, Txn, check_query_in, check_txn_in};
+use crate::check::{AsSchema, Compiled, Pasts, Query, Txn, check_query_in, check_txn_in};
 use crate::evolve::{Failed, Ids, Source, Uncommitted};
 use crate::parse::{Options, parse_adhoc, parse_bundle, parse_migration};
 use crate::resolve::{Visible, lookup_value};
@@ -204,6 +204,16 @@ pub fn calls<'a>(
     imports: &'a [Import],
     items: &'a [BundleItem],
 ) -> Result<Vec<Call<'a>>, Diag> {
+    calls_in(c, (vis, None), imports, items)
+}
+
+/// Returns the callables [`calls`] does, `pasts` typing the `at` blocks it keeps apart.
+pub fn calls_in<'a>(
+    c: &Compiled<impl AsSchema>,
+    (vis, pasts): (&Visible, Option<&dyn Pasts>),
+    imports: &'a [Import],
+    items: &'a [BundleItem],
+) -> Result<Vec<Call<'a>>, Diag> {
     let schema = c.schema();
     let mut calls = Vec::new();
     for i in imports {
@@ -219,7 +229,7 @@ pub fn calls<'a>(
                 if q.limit.is_some() {
                     return Err(Diag::new(q.span, failed(no_limit)));
                 }
-                let checked = check_query_in(c, vis.clone(), q).map_err(|mut diag| {
+                let checked = check_query_in(c, (vis.clone(), pasts), q).map_err(|mut diag| {
                     diag.message = failed(&diag.message);
                     diag
                 })?;
@@ -235,7 +245,7 @@ pub fn calls<'a>(
                 if t.limit.is_some() {
                     return Err(Diag::new(t.span, failed(no_limit)));
                 }
-                let checked = check_txn_in(c, vis.clone(), t).map_err(|mut diag| {
+                let checked = check_txn_in(c, (vis.clone(), pasts), t).map_err(|mut diag| {
                     diag.message = failed(&diag.message);
                     diag
                 })?;
