@@ -22,7 +22,7 @@
 "crates/adtb/src/api/mod.rs" = 2
 "crates/adtb/src/api/registered/check.rs" = 6
 "crates/adtb/src/api/registered/mod.rs" = 12
-"crates/adtb/src/api/registered/plans.rs" = 4
+"crates/adtb/src/api/registered/plans.rs" = 6
 "crates/adtb/src/api/server/adhoc.rs" = 3
 "crates/adtb/src/api/server/grant.rs" = 1
 "crates/adtb/src/api/server/tables.rs" = 1

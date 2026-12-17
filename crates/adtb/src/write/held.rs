@@ -4,13 +4,15 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
+use adtb_lang::ids::engine_rel;
 use adtb_lang::kernel::Tm;
 use adtb_lang::schema::Committed;
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::{Lock, RankedGuard};
 
 use crate::exec;
+use crate::mvcc::{Conflict, On, Xid};
 use crate::plan::IndexId;
 use crate::plan::explain::Node;
 use crate::runtime::Runtime;
@@ -115,20 +117,41 @@ impl Origin {
     }
 }
 
-/// The order of the replans of one open: a later replan took its snapshot later.
+/// A place in the order of one open's snapshots that replans plan in and commits of what they
+/// plan, each taken under the hold on what calls run: a snapshot sees every commit of a lower
+/// place and none of a higher one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Replan(u64);
 
-/// What the calls of each callable of one registration run, by its position, with the replan
-/// that planned it.
+/// The places taken so far in the order of replans, and the last commit of what one planned.
+#[derive(Debug, Default)]
+pub(super) struct Order {
+    next: u64,
+    /// The place and transaction of the last commit through [`Database::commit_holding`].
+    committed: Option<(Replan, Xid)>,
+    /// How many commits through [`Database::commit_holding`] another snapshot was taken beside.
+    #[cfg(any(test, feature = "testing"))]
+    beside: u64,
+}
+
+impl Order {
+    fn take(&mut self) -> Replan {
+        let at = Replan(self.next);
+        self.next += 1;
+        at
+    }
+}
+
+/// What the calls of each callable of one registration run, by its position, with the place in
+/// the order of replans it is current as of.
 #[derive(Debug, Default)]
 pub(crate) struct HeldSlots(Lock<BTreeMap<usize, (Replan, Runs)>>);
 
-/// The hold on what every registration's calls run. A replan holds it across the commit of its
-/// rows of `catalog::plans` and the install of their programs, and an admission across reading
-/// what its call runs.
+/// The hold on what every registration's calls run. A replan or registration holds it across
+/// the begin of its snapshot, and across the commit of its rows of `catalog::plans` and the
+/// install of their programs; an admission holds it across reading what its call runs.
 pub(crate) struct Holding<'d, R: Runtime> {
-    _held: MutexGuard<'d, ()>,
+    order: RankedGuard<'d, Order>,
     rt: &'d R,
 }
 
@@ -138,8 +161,8 @@ impl HeldSlots {
         self.0.lock(h.rt).get(&at).map(|(_, runs)| runs.clone())
     }
 
-    /// Hold `runs`, planned by `replan`, for the calls of callable `at`, unless it holds what a
-    /// later replan planned already.
+    /// Hold `runs`, current as of place `replan` in the order of replans, for the calls of
+    /// callable `at`, unless it holds what is current as of a later place already.
     pub(crate) fn hold<R: Runtime>(
         &self,
         h: &Holding<'_, R>,
@@ -209,9 +232,22 @@ impl<R: Runtime> Database<R> {
         })
     }
 
-    /// Returns a replan later than every one before it.
-    pub(crate) fn replan(&self) -> Replan {
-        Replan(self.stats.queries().replan())
+    /// Begin a transaction with `begin` under the hold on what calls run. Returns it with the
+    /// place of its snapshot in the order of replans.
+    pub(crate) fn begin_ordered<E>(
+        &self,
+        begin: impl FnOnce() -> Result<Txn, E>,
+    ) -> Result<(Txn, Replan), E> {
+        let mut h = self.calls_held();
+        let tx = begin()?;
+        Ok((tx, h.order.take()))
+    }
+
+    /// Returns how many commits through [`Database::commit_holding`] a transaction began beside,
+    /// through [`Database::begin_ordered`] after the committing one began and before it committed.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn replans_beside(&self) -> u64 {
+        self.calls_held().order.beside
     }
 
     /// Returns the indexes quarantined now.
@@ -244,21 +280,41 @@ impl<R: Runtime> Database<R> {
     /// Returns the hold on what every registration's calls run, waiting for it.
     pub(crate) fn calls_held(&self) -> Holding<'_, R> {
         Holding {
-            _held: self.stats.queries().holding(&self.rt),
+            order: self.stats.queries().holding(&self.rt),
             rt: &self.rt,
         }
     }
 
-    /// Commit `tx` and, once it commits, pass `install` the hold on what calls run, held across
-    /// both.
+    /// Commit `tx`, begun at place `since` by [`Database::begin_ordered`], and once it commits
+    /// pass `install` the hold on what calls run and the commit's place, held across both.
+    ///
+    /// Fail with a serialization failure on `catalog::plans`, abandoning `tx`, when another
+    /// commit through this method came after `since`.
     pub(crate) fn commit_holding(
         &self,
-        tx: Txn,
-        install: impl FnOnce(&Holding<'_, R>),
+        (tx, since): (Txn, Replan),
+        install: impl FnOnce(&Holding<'_, R>, Replan),
     ) -> Result<(), Error> {
-        let h = self.calls_held();
+        let mut h = self.calls_held();
+        if let Some((at, by)) = h.order.committed
+            && at > since
+        {
+            let plans =
+                i64::try_from(engine_rel::PLANS.id().raw()).expect("a catalog id fits 63 bits");
+            let conflict = Conflict::later_commit(On::Kept(plans), by);
+            return Err(self.abandoned(tx, conflict.into()));
+        }
+        let by = tx.xid();
         self.commit(tx)?;
-        install(&h);
+        let at = h.order.take();
+        #[cfg(any(test, feature = "testing"))]
+        if at.0 > since.0 + 1 {
+            h.order.beside += 1;
+        }
+        if let Some(by) = by {
+            h.order.committed = Some((at, by));
+        }
+        install(&h, at);
         Ok(())
     }
 }

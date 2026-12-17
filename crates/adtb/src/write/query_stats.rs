@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
-use adtb_sys::lock::Lock;
+use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
 use crate::exec::{RowsRead, Val, saturated};
 use crate::plan::HeapId;
+use crate::ranks;
 use crate::runtime::Runtime;
 
+use super::held::Order;
 use super::query_windows::Open;
 use super::{Database, EngineRow, Error};
 
@@ -130,21 +132,24 @@ impl<R: Runtime> Drop for HeapReads<R> {
 }
 
 /// The tallies of the calls since the open, and the hold on what registered calls run.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Queries {
     tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
-    holding: Lock<()>,
-    replans: AtomicU64,
+    holding: Ranked<Order>,
+}
+
+impl Default for Queries {
+    fn default() -> Queries {
+        Queries {
+            tallies: Lock::default(),
+            holding: Ranked::new(ranks::CALLS_HELD, Order::default()),
+        }
+    }
 }
 
 impl Queries {
-    /// Returns a number greater than every one it returned before.
-    pub(super) fn replan(&self) -> u64 {
-        self.replans.fetch_add(1, Ordering::Relaxed)
-    }
-
     /// Returns the hold on what every registration's calls run, waiting for it.
-    pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> std::sync::MutexGuard<'q, ()> {
+    pub(super) fn holding<'q>(&'q self, rt: &impl Runtime) -> RankedGuard<'q, Order> {
         self.holding.lock(rt)
     }
 

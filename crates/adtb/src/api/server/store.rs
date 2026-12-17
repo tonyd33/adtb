@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::exec::{Grant, Val};
 use crate::runtime::Runtime;
-use crate::write::{Bounds, Holding, Items, Leave, Local, Text, Txn, either};
+use crate::write::{Bounds, Holding, Items, Leave, Local, Replan, Text, Txn, either};
 
 use super::super::{Entered, Error, TxnId};
 
@@ -88,43 +88,49 @@ pub(super) fn run_under<R: Runtime, T>(
     grant: Option<&Arc<Grant>>,
     body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    run_committing(e, write, grant, body, &mut |e, tx, _| {
-        e.db.commit(tx).map(drop)
-    })
-}
-
-/// Run `body` as [`run`] does in a write transaction, committing it with the hold on what
-/// registered calls run held, and passing its value and that hold to `install` once it commits.
-pub(super) fn run_holding<R: Runtime, T>(
-    e: &Entered<'_, R>,
-    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
-    install: &mut impl FnMut(&T, &Holding<'_, R>),
-) -> Result<T, Error> {
-    run_committing(e, true, None, body, &mut |e, tx, value| {
-        e.db.commit_holding(tx, |h| install(value, h))
-    })
-}
-
-/// Run `body` as [`run_under`] does, committing with `commit`.
-fn run_committing<R: Runtime, T, C>(
-    e: &Entered<'_, R>,
-    write: bool,
-    grant: Option<&Arc<Grant>>,
-    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
-    commit: &mut C,
-) -> Result<T, Error>
-where
-    C: FnMut(&Entered<'_, R>, Txn, &T) -> Result<(), crate::write::Error>,
-{
-    let retries = e.settings.lock(&e.rt).retries;
-    let mut attempt = 0;
-    loop {
-        let id = e.txn_id();
+    let begin = &mut |e: &Entered<'_, R>, id| {
         let tx = if write {
             e.begin(id)?
         } else {
             e.begin_read(id, false)?
         };
+        Ok((tx, ()))
+    };
+    run_committing(e, grant, body, begin, &mut |e, (tx, ()), _| {
+        e.db.commit(tx).map(drop)
+    })
+}
+
+/// Run `body` as [`run`] does in a write transaction begun in the order of replans, committing
+/// it with the hold on what registered calls run held, and passing its value, that hold and the
+/// commit's place in that order to `install` once it commits.
+pub(super) fn run_holding<R: Runtime, T>(
+    e: &Entered<'_, R>,
+    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
+    install: &mut impl FnMut(&T, &Holding<'_, R>, Replan),
+) -> Result<T, Error> {
+    let begin = &mut |e: &Entered<'_, R>, id| e.db.begin_ordered(|| e.begin(id));
+    run_committing(e, None, body, begin, &mut |e, begun, value| {
+        e.db.commit_holding(begun, |h, at| install(value, h, at))
+    })
+}
+
+/// Run `body` as [`run_under`] does in a transaction `begin` begins, committing with `commit`.
+fn run_committing<R: Runtime, T, B, C>(
+    e: &Entered<'_, R>,
+    grant: Option<&Arc<Grant>>,
+    body: &mut impl FnMut(&Entered<'_, R>, &Txn, TxnId, &mut Changes) -> Result<T, Error>,
+    begin: &mut impl FnMut(&Entered<'_, R>, TxnId) -> Result<(Txn, B), Error>,
+    commit: &mut C,
+) -> Result<T, Error>
+where
+    C: FnMut(&Entered<'_, R>, (Txn, B), &T) -> Result<(), crate::write::Error>,
+{
+    let retries = e.settings.lock(&e.rt).retries;
+    let mut attempt = 0;
+    loop {
+        let id = e.txn_id();
+        let (tx, begun) = begin(e, id)?;
         let mut changes = Changes::default();
         let result = body(e, &tx, id, &mut changes).and_then(|value| {
             changes
@@ -133,7 +139,7 @@ where
             Ok(value)
         });
         let result = match result {
-            Ok(value) => commit(e, tx, &value)
+            Ok(value) => commit(e, (tx, begun), &value)
                 .map(|()| value)
                 .map_err(|error| e.write_error(id, error)),
             Err(error) => Err(either(e.abandon(id, tx, || error))),

@@ -8,20 +8,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use adtb::runtime::Threads;
 use adtb::testing::{Damage, Knobs, Plant};
 use adtb::{
-    CallOptions, Database, Error, FatalReason, Log, OpenOptions, Registration, TxnCallOptions,
-    TxnOptions, Value,
+    CallOptions, ConflictOn, Database, Error, FatalReason, Log, OpenOptions, Registration,
+    RetryReason, TxnCallOptions, TxnOptions, Value,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_simkit::{api, open};
 use adtb_testkit::Rng;
 use adtb_testkit::process::run;
-use adtb_testkit::profile::{assert_reached, sweep};
+use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 
-use super::tasks::wait_for;
+use super::tasks::{sleep, wait_for};
 
 const FILE: &str = "app.adt";
 
@@ -509,86 +510,156 @@ fn a_call_counts_under_a_row_current_during_it_and_replans_name_why_across_drawn
     assert_reached("a row another release's plans owe", reached.released, 1);
 }
 
-/// Each call of `names` and `named`, run beside gathers that move their estimates and beside a
-/// quarantine of the index `named` probes and its clearing, each of which replans, counts under
-/// a row of `catalog::plans` that was `Current` during the call.
+/// What one search beside replans reached.
+struct Beside {
+    /// The calls during which their `Current` row changed.
+    moved: usize,
+    /// The rows the replans beside the calls wrote.
+    replans: usize,
+    /// The commits of replans or registrations another replan began beside.
+    overlapped: usize,
+}
+
+/// Each call of `names` and `named`, run beside replans two at once (gathers from a thread of
+/// their own and the background vacuum, and calls that find the index `named` probes quarantined
+/// or cleared), counts under a row of `catalog::plans` that was `Current` during it, and once the
+/// replans stop a call counts under its `Current` row.
 #[test]
-fn a_call_beside_replans_counts_under_a_row_current_during_it() {
-    let (moved, replans) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    for seed in sweep(0..2) {
+fn calls_beside_overlapping_replans_count_under_a_row_current_during_them() {
+    let reached = Arc::new([const { AtomicUsize::new(0) }; 3]);
+    let short = |reached: &[AtomicUsize; 3]| reached.iter().any(|r| r.load(Ordering::Relaxed) < 2);
+    draw_until(sweep(0..2), 2..16, &mut |seed| {
         let config = Config {
             switch_rate: 0.3,
             ..Config::default()
         };
         let mut sim = Sim::new(seed, config);
-        let (moved, replans) = (moved.clone(), replans.clone());
+        let into = reached.clone();
         run(&mut sim, move |rt| {
-            let db = open::opened(&rt, FILE, &Log::new([APP]), &options(true));
-            let first: Vec<u64> = (CALLS[..2].iter())
-                .map(|c| key(&current(&db, c.0, seed).0))
-                .collect();
-            let (done, calls) = (
-                Arc::new(AtomicBool::new(false)),
-                Arc::new(AtomicUsize::new(0)),
-            );
-            let callers: Vec<_> = CALLS[..2]
-                .iter()
-                .map(|&(query, ordinal, _)| {
-                    let (db, moved) = (db.clone(), moved.clone());
-                    let (done, calls) = (done.clone(), calls.clone());
-                    let args = if query == "names" {
-                        Vec::new()
-                    } else {
-                        vec![Value::text("u1")]
-                    };
-                    rt.spawn(query, move || {
-                        while !done.load(Ordering::Acquire) {
-                            if counted_call(&db, (query, ordinal), &args, seed) {
-                                moved.fetch_add(1, Ordering::Relaxed);
-                            }
-                            calls.fetch_add(1, Ordering::Release);
-                        }
-                    })
-                })
-                .collect();
-            let t = db.testing();
-            let index = t
-                .index("app::users", "index (name)")
-                .expect("the index exists");
-            let mark = t.own_mark(index).expect("the index has a mark");
-            let some_calls = |rt: &SimRuntime| {
-                let from = calls.load(Ordering::Acquire);
-                wait_for(rt, || calls.load(Ordering::Acquire) >= from + 2);
-            };
-            for round in 0..3u64 {
-                let rows: Vec<String> = (0..(round + 1) * 20)
-                    .map(|n| format!("insert users {{ name: \"r{round}n{n}\" }}"))
-                    .collect();
-                api::results(&db, &rows.join("\n"));
-                api::results(&db, "vacuum users");
-                some_calls(&rt);
-                t.plant(Plant::Mark(mark)).expect("the index is marked");
-                some_calls(&rt);
-                t.plant(Plant::Unmark(mark)).expect("the mark clears");
-                some_calls(&rt);
+            let beside = beside_replans(&rt, seed);
+            let counts = [beside.moved, beside.replans, beside.overlapped];
+            for (r, n) in into.iter().zip(counts) {
+                r.fetch_add(n, Ordering::Relaxed);
             }
-            done.store(true, Ordering::Release);
-            for caller in callers {
-                rt.join(caller);
-            }
-            for (c, first) in CALLS[..2].iter().zip(first) {
-                let later = rows_of(&db, c.0).range(first + 1..).count();
-                replans.fetch_add(later, Ordering::Relaxed);
-            }
-            db.close().expect("the database closes");
         });
-    }
-    let (moved, replans) = (
-        moved.load(Ordering::Relaxed),
-        replans.load(Ordering::Relaxed),
+        short(&reached)
+    });
+    let [moved, replans, overlapped] = reached.each_ref().map(|r| r.load(Ordering::Relaxed));
+    assert_reached("a call during which its Current row changed", moved, 2);
+    assert_reached("a row a replan beside the calls wrote", replans, 2);
+    assert_reached(
+        "a replan begun beside another's pending commit",
+        overlapped,
+        2,
     );
-    assert_reached("a call during which its Current row changed", moved, 1);
-    assert_reached("a row a replan beside the calls wrote", replans, 1);
+}
+
+/// Run one search of [`calls_beside_overlapping_replans_count_under_a_row_current_during_them`]
+/// for `seed`.
+fn beside_replans(rt: &SimRuntime, seed: u64) -> Beside {
+    let db = open::opened(rt, FILE, &Log::new([APP]), &options(true));
+    let first: Vec<u64> = (CALLS[..2].iter())
+        .map(|c| key(&current(&db, c.0, seed).0))
+        .collect();
+    let done = Arc::new(AtomicBool::new(false));
+    let (moved, calls) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mut threads: Vec<_> = CALLS[..2]
+        .iter()
+        .map(|&(query, ordinal, _)| {
+            let (db, moved) = (db.clone(), moved.clone());
+            let (done, calls) = (done.clone(), calls.clone());
+            let args = argument_of(query);
+            rt.spawn(query, move || {
+                while !done.load(Ordering::Acquire) {
+                    if counted_call(&db, (query, ordinal), &args, seed) {
+                        moved.fetch_add(1, Ordering::Relaxed);
+                    }
+                    calls.fetch_add(1, Ordering::Release);
+                }
+            })
+        })
+        .collect();
+    let gatherer = {
+        let (db, done, rt) = (db.clone(), done.clone(), rt.clone());
+        rt.clone().spawn("gather", move || {
+            let mut round = 0u64;
+            while !done.load(Ordering::Acquire) {
+                let rows: Vec<String> = (0..(round % 3 + 1) * 8)
+                    .map(|n| format!("insert users {{ name: \"g{round}n{n}\" }}"))
+                    .collect();
+                for text in [rows.join("\n"), "vacuum users".to_string()] {
+                    if let Err(e) = db.query_text(&text, &[], &CallOptions::default()) {
+                        let what = "app::users index (name)".to_string();
+                        let quarantined = Error::Fatal {
+                            reason: FatalReason::Quarantined { what },
+                        };
+                        if let Error::Retry {
+                            reason: RetryReason::Serialization { on, .. },
+                        } = &e
+                        {
+                            let plans = ConflictOn::Relation("catalog::plans.Plan".into());
+                            assert_eq!(&plans, on, "seed {seed}: `{text}` replans");
+                        } else {
+                            assert_eq!(quarantined, e, "seed {seed}: `{text}` meets the mark");
+                        }
+                    }
+                }
+                round += 1;
+                // Sim time stands still while this thread runs without parking, and a caller
+                // waiting on a timer wakes only as it moves.
+                sleep(&rt, Duration::from_millis(1));
+            }
+        })
+    };
+    threads.push(gatherer);
+    let t = db.testing();
+    let index = t
+        .index("app::users", "index (name)")
+        .expect("the index exists");
+    let mark = t.own_mark(index).expect("the index has a mark");
+    let some_calls = || {
+        let from = calls.load(Ordering::Acquire);
+        wait_for(rt, || calls.load(Ordering::Acquire) >= from + 2);
+    };
+    for _ in 0..2 {
+        some_calls();
+        t.plant(Plant::Mark(mark)).expect("the index is marked");
+        some_calls();
+        t.plant(Plant::Unmark(mark)).expect("the mark clears");
+    }
+    some_calls();
+    done.store(true, Ordering::Release);
+    for thread in threads {
+        rt.join(thread);
+    }
+    for &(query, ordinal, _) in &CALLS[..2] {
+        let args = argument_of(query);
+        let settled = (0..8).any(|_| !counted_call(&db, (query, ordinal), &args, seed));
+        assert!(
+            settled,
+            "seed {seed}: a call of `{query}` ran with no replan beside it"
+        );
+    }
+    let mut replans = 0;
+    for (c, first) in CALLS[..2].iter().zip(first) {
+        replans += rows_of(&db, c.0).range(first + 1..).count();
+    }
+    let overlapped = usize::try_from(t.replans_beside()).unwrap_or(usize::MAX);
+    db.close().expect("the database closes");
+    Beside {
+        moved: moved.load(Ordering::Relaxed),
+        replans,
+        overlapped,
+    }
+}
+
+/// Returns the arguments of a call of `query`, `names` or `named`.
+fn argument_of(query: &str) -> Vec<Value> {
+    if query == "names" {
+        Vec::new()
+    } else {
+        vec![Value::text("u1")]
+    }
 }
 
 #[test]

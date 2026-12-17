@@ -485,9 +485,15 @@ engine holds in memory the program of each term its calls evaluate,
 built when the row is written. An imported function and a callable of a
 registration with no header have no row and hold programs alike. A call
 runs the programs held when it was admitted and never plans: a term with
-no held program fails the call as a broken guarantee. A replan commits
-its rows and holds their programs as one step to admission, so a call
-runs the programs of a row that was `Current` when it was admitted.
+no held program fails the call as a broken guarantee. Replans and
+registrations take their snapshots and commit their rows under the hold
+admission takes, each at a place in one order. A commit fails as a
+serialization failure, and the replan plans again, when another commit
+came after its snapshot. A replan that writes holds its programs as of
+its commit's place, one that writes nothing as of its snapshot's place,
+and a callable's programs are replaced only by those of a later place.
+So a call runs the programs of a row that was `Current` when it was
+admitted.
 Statistics give a plan only its estimates, never its operators.
 
 Each open that writes plans every served callable again and compares

@@ -317,6 +317,12 @@ impl<'a, R: Runtime> Testing<'a, R> {
         self.db.tested_db().rows_vacuumed()
     }
 
+    /// Returns how many commits of the plans of registered calls another replan or registration
+    /// began beside, after the committing one began and before it committed.
+    pub fn replans_beside(self) -> u64 {
+        self.db.tested_db().replans_beside()
+    }
+
     /// Returns how many pauses calls have made at a rebuild's gate or for the vacuum lock.
     pub fn rebuild_waits(self) -> u64 {
         self.db.tested_db().rebuild_waits()

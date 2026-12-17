@@ -76,7 +76,6 @@ impl Replanned {
 /// What a replan planned.
 #[derive(Debug)]
 pub(in super::super) struct Planned {
-    replan: write::Replan,
     /// What each callable planned runs, by the position of its registration among those
     /// planned and its own position in that registration.
     held: Vec<(usize, usize, Runs)>,
@@ -85,10 +84,16 @@ pub(in super::super) struct Planned {
 }
 
 impl Planned {
-    /// Hold what each callable of `served`, the registrations planned, runs, under `h`.
-    pub(in super::super) fn install<R: Runtime>(&self, served: &[&Checked], h: &Holding<'_, R>) {
+    /// Hold what each callable of `served`, the registrations planned, runs, under `h`, as
+    /// current at place `replan` in the order of replans.
+    pub(in super::super) fn install<R: Runtime>(
+        &self,
+        served: &[&Checked],
+        h: &Holding<'_, R>,
+        replan: write::Replan,
+    ) {
         for (c, at, runs) in &self.held {
-            served[*c].held.hold(h, *at, (self.replan, runs.clone()));
+            served[*c].held.hold(h, *at, (replan, runs.clone()));
         }
     }
 }
@@ -210,17 +215,16 @@ impl<R: Runtime> Engine<R> {
     /// those with a `Current` row. For each query and transaction whose `Current` row of
     /// `catalog::plans` `owed` replaces, or that has none, pass to `write` that row's deletion,
     /// the row marked `Superseded` and its plan as its new `Current` row, recording in its
-    /// document why it replaced the row. Returns what each runs, as `tx` commits them, held as
-    /// planned by `replan`, and whether it wrote a row.
+    /// document why it replaced the row. Returns what each runs, as `tx` commits them, and
+    /// whether it wrote a row.
     ///
-    /// Precondition: `replan` was taken before `tx` began. An imported function and a callable of a registration with no
-    /// header have no row.
+    /// An imported function and a callable of a registration with no header have no row.
     ///
     /// A callable the engine cannot plan yet has no row, and runs its refusal.
     pub(in super::super) fn replan_in(
         &self,
         tx: &write::Txn,
-        (served, owed, replan): (&[&Checked], Owed, write::Replan),
+        (served, owed): (&[&Checked], Owed),
         call_id: &dyn Fn(&Checked, &str) -> Option<i64>,
         write: &mut dyn FnMut(RelId, bool, Val),
     ) -> Result<Planned, write::Error> {
@@ -232,7 +236,6 @@ impl<R: Runtime> Engine<R> {
         let current = state(schema, k::PLAN_CURRENT)?;
         let (stored, mut next) = self.stored_plans(tx)?;
         let mut out = Planned {
-            replan,
             held: Vec::new(),
             wrote: false,
         };
@@ -263,19 +266,20 @@ impl<R: Runtime> Engine<R> {
                     out.held.push(held(None, terms));
                     continue;
                 };
-                let was = stored.get(&call);
-                let why = was.map_or(Some(Replanned::First), |s| {
-                    s.replaced(&layout, (&node, &grant), owed)
-                });
-                let Some(why) = why else {
-                    let s = was.expect("a row is kept only where there is one");
-                    out.held.push(held(Some(s.id), terms));
-                    continue;
+                let why = match stored.get(&call) {
+                    None => Replanned::First,
+                    Some(s) => match s.replaced(&layout, (&node, &grant), owed) {
+                        None => {
+                            out.held.push(held(Some(s.id), terms));
+                            continue;
+                        }
+                        Some(why) => {
+                            write(rel, false, s.row.clone());
+                            write(rel, true, layout.with(&s.row, 4, superseded.clone()));
+                            why
+                        }
+                    },
                 };
-                if let Some(s) = was {
-                    write(rel, false, s.row.clone());
-                    write(rel, true, layout.with(&s.row, 4, superseded.clone()));
-                }
                 let document = match why.named() {
                     None => node.document(&[]),
                     Some(why) => node.document(&[("replanned", json_text(why))]),
@@ -351,7 +355,9 @@ impl<R: Runtime> Engine<R> {
 
     /// Plan `served` as [`Engine::replan_in`] does, first in an untracked read, and write the
     /// rows in a transaction of its own only when a row is owed. Hold what each callable runs,
-    /// as one step with the commit of its rows.
+    /// as one step with the commit of its rows, as current at the place of the read or the
+    /// commit in the order of replans. Plan again, up to the engine's retries, while the
+    /// transaction fails with a serialization failure.
     ///
     /// Postconditions: when no row is owed, no transaction began, so no id was taken and nothing
     /// was logged.
@@ -359,33 +365,43 @@ impl<R: Runtime> Engine<R> {
         if served.is_empty() {
             return Ok(());
         }
+        let retries = self.settings.lock(&self.rt).retries;
+        let mut attempt = 0;
+        loop {
+            match self.replanned_once(served, owed) {
+                Err(write::Error::Exec(exec::Error::Serialization(_))) if attempt < retries => {
+                    attempt += 1;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    /// Plan `served` once, as [`Engine::replanned`] does.
+    ///
+    /// Fail with a serialization failure when another replan or registration committed after
+    /// the transaction began.
+    fn replanned_once(&self, served: &[&Checked], owed: Owed) -> Result<(), write::Error> {
         let deployed = self.deployed.read(&self.rt);
         let call_id = |c: &Checked, name: &str| deployed.call_id(&c.name, name);
-        let replan = self.db.replan();
-        let look = self.db.begin_untracked()?;
-        let looked = self.replan_in(&look, (served, owed, replan), &call_id, &mut |_, _, _| {});
+        let (look, at) = self.db.begin_ordered(|| self.db.begin_untracked())?;
+        let looked = self.replan_in(&look, (served, owed), &call_id, &mut |_, _, _| {});
         self.db.end_untracked(look);
         let looked = looked?;
         if !looked.wrote {
             drop(deployed);
-            looked.install(served, &self.db.calls_held());
+            looked.install(served, &self.db.calls_held(), at);
             return Ok(());
         }
-        let replan = self.db.replan();
-        let tx = self.db.begin()?;
+        let (tx, since) = self.db.begin_ordered(|| self.db.begin())?;
         let (mut old, mut new_rows) = (BTreeSet::new(), BTreeSet::new());
-        let planned = self.replan_in(
-            &tx,
-            (served, owed, replan),
-            &call_id,
-            &mut |_, insert, row| {
-                if insert {
-                    new_rows.insert(row)
-                } else {
-                    old.insert(row)
-                };
-            },
-        );
+        let planned = self.replan_in(&tx, (served, owed), &call_id, &mut |_, insert, row| {
+            if insert {
+                new_rows.insert(row)
+            } else {
+                old.insert(row)
+            };
+        });
         drop(deployed);
         let rel = engine_relation(self.schema(), engine_rel::PLANS);
         let done = planned.and_then(|planned| {
@@ -395,7 +411,9 @@ impl<R: Runtime> Engine<R> {
             Ok(planned)
         });
         match done {
-            Ok(planned) => self.db.commit_holding(tx, |h| planned.install(served, h)),
+            Ok(planned) => {
+                (self.db).commit_holding((tx, since), |h, at| planned.install(served, h, at))
+            }
             Err(e) => Err(self.db.abandoned(tx, e)),
         }
     }

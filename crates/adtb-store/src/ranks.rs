@@ -5,18 +5,20 @@ use adtb_sys::lock::Rank;
 
 pub const VACUUM: Rank = Rank::new(1, "the vacuum lock");
 pub const BUNDLE_WRITER: Rank = Rank::new(2, "the bundle writer lock");
+/// The hold on what registered calls run, held across a commit of their plans.
+pub const CALLS_HELD: Rank = Rank::new(3, "the hold on what registered calls run");
 /// The latch of one index's inserts; a thread holds at most one.
-pub const INDEX_LATCH: Rank = Rank::new(3, "an index latch");
-pub const SERIALIZER: Rank = Rank::new(4, "the serializer lock");
-pub const READERS: Rank = Rank::new(5, "the readers lock");
-pub const WAITS: Rank = Rank::new(6, "the waits lock");
-pub const DEAD: Rank = Rank::new(7, "the dead counts lock");
-pub const SEQUENCES: Rank = Rank::new(8, "the sequences lock");
-pub const TASK_QUEUE: Rank = Rank::new(9, "the task queue lock");
-pub const CALLS: Rank = Rank::new(10, "the calls lock");
-pub const IDLE: Rank = Rank::new(11, "the idle workers lock");
+pub const INDEX_LATCH: Rank = Rank::new(4, "an index latch");
+pub const SERIALIZER: Rank = Rank::new(5, "the serializer lock");
+pub const READERS: Rank = Rank::new(6, "the readers lock");
+pub const WAITS: Rank = Rank::new(7, "the waits lock");
+pub const DEAD: Rank = Rank::new(8, "the dead counts lock");
+pub const SEQUENCES: Rank = Rank::new(9, "the sequences lock");
+pub const TASK_QUEUE: Rank = Rank::new(10, "the task queue lock");
+pub const CALLS: Rank = Rank::new(11, "the calls lock");
+pub const IDLE: Rank = Rank::new(12, "the idle workers lock");
 /// The lock of the transactions' running ids, snapshots and holds.
-pub const STATE: Rank = Rank::new(12, "the transaction state lock");
+pub const STATE: Rank = Rank::new(13, "the transaction state lock");
 
 /// Panic, in debug builds and under `latch-checks`, if the calling thread holds a page latch or
 /// an index latch as it does `what`.

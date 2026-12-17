@@ -67,7 +67,6 @@ impl<R: Runtime> Entered<'_, R> {
         let family_owner = stored.deployed.families.get(family).copied();
         drop(stored);
         let checked = Arc::new(checked);
-        let replan = e.db.replan();
         let body = &mut |e: &Entered<'_, R>, tx: &Txn, id, changes: &mut store::Changes| {
             let t = Tables::new(e.schema(), id, None);
             confirm(&t, e, tx)?;
@@ -111,7 +110,7 @@ impl<R: Runtime> Entered<'_, R> {
                     .map(|(id, _)| *id)
                     .or_else(|| deployed.call_id(c.name(), name))
             };
-            let planned = e.replan_in(tx, (&[&*checked], Owed::Both, replan), &call_id, &mut write);
+            let planned = e.replan_in(tx, (&[&*checked], Owed::Both), &call_id, &mut write);
             let planned = planned.map_err(|err| e.write_error(id, err))?;
             let w = tx
                 .catalog_writer()
@@ -121,8 +120,8 @@ impl<R: Runtime> Entered<'_, R> {
                 .map_err(|err| e.catalog_error(id, err))?;
             Ok(planned)
         };
-        store::run_holding(e, body, &mut |planned, h| {
-            planned.install(&[&checked], h);
+        store::run_holding(e, body, &mut |planned, h, at| {
+            planned.install(&[&checked], h, at);
             serve(&writer, checked.clone(), &claim);
         })?;
         Ok(e.bundle_rows(&claim.row))

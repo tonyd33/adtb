@@ -2,8 +2,9 @@
 -- top-level module of tests: a path ending in `Broken::X` called, written with braces, passed as
 -- a function or written as a unit value; a `use` naming a variant of a `Broken`, by name, in a
 -- list or by glob; a `use .. as` rename of a `Broken`; and a macro call other than `matches!`
--- whose arguments spell `Broken::X`. Not counted: a path in a pattern. Not seen: a variant named
--- through a `type` alias of a `Broken`, or built by a helper outside the api layer.
+-- whose arguments spell `Broken::X`; and a call of the write layer's `unheld` or `unserved`, which
+-- build its `Broken`. Not counted: a path in a pattern. Not seen: a variant named through a `type`
+-- alias of a `Broken`, or built by another helper outside the api layer.
 
 variant = r"(^|::)Broken::[A-Z]\w*$";
 
@@ -30,9 +31,15 @@ macro_args = do {
   return m;
 };
 
+helpers = do {
+  c <- descendants_of_kind :call_expression;
+  guard $ has (#function | keep (\f -> text f ~ r"(^|::)write::(unheld|unserved)$")) c;
+  return c;
+};
+
 main = do {
   i <- children;
   guard $ not (text i ~ r"^mod\s+tests\b");
-  n <- pure i | (values `alt` imports `alt` macro_args);
+  n <- pure i | (values `alt` imports `alt` macro_args `alt` helpers);
   return ("api_broken", range n);
 };

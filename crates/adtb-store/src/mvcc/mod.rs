@@ -196,6 +196,16 @@ impl Conflict {
         Conflict::new(Cause::RunningWrite, vec![by], heap)
     }
 
+    /// Returns the conflict of a write on `on` that `by`, committed after the writer's snapshot,
+    /// wrote too.
+    pub fn later_commit(on: On, by: Xid) -> Conflict {
+        Conflict {
+            cause: Cause::LaterCommit,
+            with: vec![by],
+            on,
+        }
+    }
+
     pub fn cause(&self) -> Cause {
         self.cause
     }
