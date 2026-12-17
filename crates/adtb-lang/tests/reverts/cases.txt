@@ -188,7 +188,7 @@ fill T.A.n = match
 
 case -
 migrate
-  add interval index (label) in us
+  add interval index (span(label, label)) in us
 
 case -
 migrate
@@ -921,7 +921,7 @@ expect
 
 case named object renamed
 migrate
-  add interval index (label) in us
+  add interval index (span(label, label)) in us
 then
   rename field U.label to title
 expect

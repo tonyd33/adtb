@@ -1,4 +1,4 @@
-# An index, unique or interval index element of reference, bare, in a record or in a sum, is admitted and keys
+# An index or unique element of reference, bare, in a record or in a sum, is admitted and keys
 # its rows: a unique refuses a second row with an equal element.
 schema
   module test

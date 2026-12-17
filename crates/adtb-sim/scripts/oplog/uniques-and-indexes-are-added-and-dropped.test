@@ -14,14 +14,14 @@ migrate
   module auth
   add unique (user) in identities.Google
   add index (user) in identities
-  add interval index (user) in identities.(Google | Apple)
+  add interval index (user, span(user, user)) in identities.(Google | Apple)
   add unique (lower(email)) in identities.EmailPass
 
 query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
 ----
 { clause: "index (user)", kind: Plain }
-{ clause: "interval index (user) in (Google | Apple)", kind: Interval }
+{ clause: "interval index (user, span ( user , user )) in (Google | Apple)", kind: Interval }
 { clause: "key id", kind: PrimaryKey }
 { clause: "unique (email) in EmailPass", kind: Unique }
 { clause: "unique (gid) in Google", kind: Unique }
@@ -38,7 +38,7 @@ query rowsort
   from i in catalog::indexes where i.relation.name == "identities" and i.dropped == None select { kind: i.kind, clause: i.clause }
 ----
 { clause: "index (user)", kind: Implied }
-{ clause: "interval index (user) in (Google | Apple)", kind: Interval }
+{ clause: "interval index (user, span ( user , user )) in (Google | Apple)", kind: Interval }
 { clause: "key id", kind: PrimaryKey }
 { clause: "unique (email) in EmailPass", kind: Unique }
 { clause: "unique (gid) in Google", kind: Unique }

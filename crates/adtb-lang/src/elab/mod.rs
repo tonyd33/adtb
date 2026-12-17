@@ -1077,23 +1077,43 @@ impl Checker<'_> {
     }
 
     /// Refuse element `k` of index `ix` of `owner`, of type `ty`, when the type has no key form,
-    /// or is a set and `ix` is a unique or interval index.
+    /// or is a set and `ix` is a unique or interval index, or `k` is the last element of an
+    /// interval index and the type is no `Span` of an ordered type.
     fn keyable(&self, owner: &str, ix: &crate::schema::IndexDef, k: usize, ty: &Ty) -> R<()> {
+        let refused = |why: String| {
+            let (e, ty) = (ix.text(k), self.show(ty));
+            let message = format!("index element `{e}` of `{owner}` has type {ty}, {why}");
+            Err(diag(ix.fields[k].span, message))
+        };
         let why = match ty.key_form() {
+            Some(KeyForm::Value) if ix.interval && k + 1 == ix.fields.len() => {
+                return match self.span_of_ordered(ty) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => refused(
+                        "which is no `Span` of an ordered type: an interval index ends in one"
+                            .into(),
+                    ),
+                    Err(why) => refused(format!("whose order is unknown: {why}")),
+                };
+            }
             Some(KeyForm::Value) => return Ok(()),
             Some(KeyForm::Entries) if !ix.unique && !ix.interval => return Ok(()),
             Some(KeyForm::Entries) => "a unique or interval index element is not a set",
             None => "its type contains a set or function type",
         };
-        Err(diag(
-            ix.fields[k].span,
-            format!(
-                "index element `{}` of `{}` has type {}, which has no key form: {why}",
-                ix.text(k),
-                owner,
-                self.show(ty)
-            ),
-        ))
+        refused(format!("which has no key form: {why}"))
+    }
+
+    /// Returns whether `ty` is a `Span` of an ordered type, else the refusal when the answer
+    /// needs a relation a later operator of the migration adds.
+    fn span_of_ordered(&self, ty: &Ty) -> Result<bool, String> {
+        match ty {
+            Ty::Data { def, args, .. } if *def == self.schema.prelude().span() => match &args[..] {
+                [a] => self.schema.is_ordered(a),
+                _ => Ok(false),
+            },
+            _ => Ok(false),
+        }
     }
 
     /// Follow `segs` from `o`, recording each step in `path`; a constructor step is a `case` whose other arms are unreachable.

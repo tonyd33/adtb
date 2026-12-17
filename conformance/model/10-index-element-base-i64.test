@@ -1,4 +1,4 @@
-# An index, unique or interval index element of I64, bare, in a record or in a sum, is admitted and keys
+# An index or unique element of I64, bare, in a record or in a sum, is admitted and keys
 # its rows: a unique refuses a second row with an equal element.
 schema
   module test
@@ -15,9 +15,6 @@ schema
   type Item1 = { id: I64, n: I64, v: I64 }
   relation items1 : Item1 key id
     unique (v)
-  type Item2 = { id: I64, n: I64, v: I64 }
-  relation items2 : Item2 key id
-    interval index (v)
   type Item3 = { id: I64, n: I64, v: I64 }
   relation items3 : Item3 key id
     index ({ a: v })
@@ -48,14 +45,6 @@ query
   count(i for i in items1)
 ----
 1
-run
-  insert items2 { id: 1, n: 1, v: 1 }
-run
-  insert items2 { id: 2, n: 1, v: 1 }
-query
-  count(i for i in items2)
-----
-2
 run
   insert items3 { id: 1, n: 1, v: 1 }
 run

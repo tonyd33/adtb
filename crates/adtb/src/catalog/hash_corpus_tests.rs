@@ -96,14 +96,14 @@ split constructor T.A into A1 { x: Text, z: Text } | A2 { x: Text, z: Text }
     | A { q: Q2, x, z } -> A2 { x: x, z: z }
   unique (z) in A1
   index (z) in A2
-  interval index (x) in A2
+  interval index (span(x, z)) in A2
   arm f: A1 a -> a.x
   arm f: A2 a -> a.x",
     "module law
 add type K2 = A1 | A2
 drop unique (z) in ts.A1
 drop index (z) in ts.A2
-drop interval index (x) in ts.A2
+drop interval index (span(x, z)) in ts.A2
 merge constructor T.(A1 | A2) into A { k: K2, x: Text, z: Text }
   arm f: A a -> a.x",
     "module law
@@ -130,7 +130,7 @@ drop field T.C.w2",
 add unique (z) in ts.C
 drop unique (z) in ts.C
 add index (n) in ts.(C | E)
-add interval index (label) in us
+add interval index (span(label, label)) in us
 drop index (n) in ts.(C | E)
 rekey relation badges key name\n  carry Holder.badge",
     "module law
@@ -192,27 +192,27 @@ const HASHES: &[&str] = &[
     "e742006c0a8c04aba6bdaef99bb674311d2449ca6a9fd6b912dc86a6c2f42c9c",
     "645fb5e264f73c175a00c399f3504e85e4736d2d7a278a69e6b40df69a09f638",
     "9b44b5524e202e933bdfc4b3770f66b070ab88cc6dcb195250f9b7b6f4d52aa0",
-    "1e8ae3d3079b935881690ea5ca88a3240a3f6dd68a6bd357ad2dc3c8de2dba7d",
-    "6de1342a0e2946e131791a3db113d5162b0ce4745d352e31f3cdc0ebbfa7c3e9",
-    "d9fd43f5a136f20facedf4080b3104dfa9d0c1ae7ba4a78c2e5027e91dc932a8",
-    "7532a22c10242a20da442af8a944de1ca9bba152964cd6d25312e7cf2507dcbd",
-    "63be147880bcd0084ee9a810a0609841f983bc75d970d1c671b632ab78d128ad",
-    "62d5d85af89a667c2bc735b7f97388158e7221f07f7398240d9bb863d57102eb",
-    "aee85483fe5cbf492965736afcc852e9fd52a7d79a3e21c32a1e1320ca2c6c00",
-    "f6475894b6cdf9f63ae6545df4556ee9b9c46061e6f13e5e4c65b4589bc66bdb",
-    "fcd3791dd538bdf39022843851ed077f2229b1c5282ef03271f89426063b9ab4",
-    "3cd38ccf82d5608bd27c961db1ba4ab2cd3b91a6ede54e81d177349196e15782",
-    "0d00683575e9c761f86502de9971a992f57b6c1ee52d6912aea886a20671ca9b",
-    "41ac282e4344a7cb91863dfad2d48fbf8493ef5f4d0d34290bdb5805bb4daead",
-    "943c8373867ca5baee1b79a423c5d96a638a3912ef4b591f3f93ecd2e76b319f",
-    "d5d428d777dc4cddf835aa15d16745552dfc7708c9ccabd69d9a542e5c5b543f",
-    "50773f8f411a486a2dbdd02159c6022a3c7f625b2af14e1257377becf86012a3",
-    "c573c12ec99e3d8f2f523b30f67b37c1cd4e9d727dfea8c1d44ca5183b3031c2",
-    "3562df936cd08ec560e0bc83be5ca162523c2a77c74d353fffca18319cad30d4",
-    "c3bc1abe9b878ce90e1aec225788cbe6f80ba85cd86aaa7c07dfaa3af6e84f6c",
-    "03fd59c1532a2187cca980f13c15be244c2786bcc5856ca234e4b59126bdd505",
-    "04191dfdc06c04b2c991388dba507eb620851b289601a596224a8442bde8884a",
-    "e40a336620d44d0e53881d0663afb717946d9bb4e6b09798acc9b980c6e12067",
+    "a94878242911a7d8c58c7be31cee6a106e3bfeb58bbd21279cdc212f2c176990",
+    "50b4596e785164045931236d4d937bb22565d2f6c71d255bd638a8920d7ab209",
+    "297092672e09bc108b1d60931a4307522fd8822c492a4ca60349939f720901c6",
+    "1cf053cb6ad71e18af59b6b6c6e284bd0ac9e01116ca2b2fe705d98f3ad003b4",
+    "7f570d83fae36c44d9cdbf09166df0a971985529545458b5aec3700f9bd21419",
+    "1e02a84d642beb2adbdd3c497a47de9740ddcc7b5a1d0b09bbc9898c9d904259",
+    "c85f651d1b4d69443708212342eea55c1d58efe40df8295ad9c2b6d6b37a27dd",
+    "a6ccda0c69c33bf85705015ee51841f438df330fd591abed671e91b3f5b5dc15",
+    "5d1b50d4190c22ea641bd5199f5fc5052d5fc74934e389171fcef9569dda1525",
+    "ecd29c6f4d955c2a6867b93d4412bd478c4f99c9e15613f17b68f9105c2fea6e",
+    "5bd3fb3ef72cce1e710d1d594d835b39b2977134540a71a2c80f7ec58375a06b",
+    "a99780b7e602a014f27d22167538c449b3cf4fe4a381c7f9c203a9c62540b51f",
+    "3ec9d8b94fcb23bb41e96d58e31ef4d73a31cd16762f705dc417289bbf8fa93f",
+    "50411253181f546e2fc1f63940a3e99ebb966d0e32447121a16d34d7c3c2725e",
+    "a8a505ca7c9c8cec188d2c166281ae6ad504c0ec33d5d4b577051c865672ba93",
+    "68aca4936b9bfd88a29b246fafb85cb1845f91a93987a420bab9cda32f8ab27c",
+    "50a52271a52c412156d6e2a859b448975a40f1c0c415a65ff8f627ad43e8a5d8",
+    "62339ad1262fb4297a8c2926c747c95338f19145d1cf6365da6744d592e6d2ee",
+    "75f11ace646904be7d9a557aed558318bee48a357702f6748159b92bfa995364",
+    "a64fd639c95b7038a9f49a079ea190ece71438eecd17e583348f99a9162a1d27",
+    "4f4fde0ba8bc7af30bea4a0198f61de814fa4d6834a500999c96280587c34d27",
 ];
 
 fn migrated(from: &Source, text: &str) -> Source {

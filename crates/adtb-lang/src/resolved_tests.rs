@@ -15,7 +15,7 @@ add relation identities : Identity
 add set OAuth of identities = Google | Apple
 add unique (gid) in identities.Google
 add index (user) in identities
-add interval index (name) in users
+add interval index (span(name, name)) in users
 define fn display_name (i: Identity) -> Text = match i
   | EmailPass e -> e.email
   | Google g    -> g.gid
@@ -167,7 +167,7 @@ fn an_added_unique_or_index_takes_the_id_of_the_clause_it_appends() {
             index: schema.ids().index_id(users, 0).unwrap().raw(),
             relation: schema.ids().relation_id(users).unwrap().raw(),
             interval: true,
-            fields: "name".into(),
+            fields: "span ( name , name )".into(),
         },
         ops[8].op
     );

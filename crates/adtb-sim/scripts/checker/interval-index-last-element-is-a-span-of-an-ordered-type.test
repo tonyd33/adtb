@@ -1,0 +1,102 @@
+# The last element of an interval index is a `Span` of an ordered type: an element of any other
+# type is refused when the schema is checked, at its declaration and at `add interval index`.
+schema refused Invalid { detail: "index element `v` of `items` has type I64, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: I64 }
+  relation items : Item key id
+    interval index (n, v)
+schema refused Invalid { detail: "index element `v` of `items` has type Text, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Text }
+  relation items : Item key id
+    interval index (v)
+schema refused Invalid { detail: "index element `( )` of `items` has type (), which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: I64 }
+  relation items : Item key id
+    interval index (())
+schema refused Invalid { detail: "index element `{ a : n , b : v }` of `items` has type { a: I64, b: I64 }, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: I64 }
+  relation items : Item key id
+    interval index ({ a: n, b: v })
+schema refused Invalid { detail: "index element `v` of `items` has type Shape, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Shape }
+  relation items : Item key id
+    interval index (v)
+schema refused Invalid { detail: "index element `v` of `items` has type Option I64, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Option I64 }
+  relation items : Item key id
+    interval index (v)
+schema refused Invalid { detail: "index element `v` of `items` has type Email, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Email }
+  relation items : Item key id
+    interval index (v)
+schema refused Invalid { detail: "index element `v` of `items` has type Key others, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Key others }
+  relation items : Item key id
+    interval index (v)
+schema refused Invalid { detail: "index element `n` of `items` has type I64, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Span I64 }
+  relation items : Item key id
+    interval index (v, n)
+schema refused Invalid { detail: "index element `tag ( v )` of `items` has type Tag Shape, which is no `Span` of an ordered type: an interval index ends in one" }
+  module test
+  type Shape = Dot | Line { len: I64 }
+  type Email = new Text
+  type Other = { id: Key others }
+  relation others : Other key id generate sequence
+  type Item = { id: I64, n: I64, v: Shape }
+  relation items : Item key id
+    interval index (tag(v))
+schema
+  module test
+  type Item = { id: I64, n: I64, v: Span I64, w: Span Instant }
+  relation items : Item key id
+    interval index (v)
+    interval index (n, w)
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add interval index (n) in items", detail: "index element `n` of `items` has type I64, which is no `Span` of an ordered type: an interval index ends in one" } } }
+  module test
+  add interval index (n) in items
