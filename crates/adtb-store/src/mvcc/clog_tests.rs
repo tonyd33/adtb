@@ -837,18 +837,42 @@ impl ClogRead {
     }
 }
 
+/// Evict every page of the commit log, then fail each read of one from now on. Returns the log of
+/// the reads failed.
+fn fail_clog_reads(
+    rt: &SimRuntime,
+    pager: &Pager<SimRuntime>,
+    txns: &Transactions<SimRuntime>,
+    scratch: &[Pid],
+) -> adtb_sim::OpLog {
+    use crate::runtime::{IoError, OpKind};
+    use adtb_sim::{Action, Match, Plan};
+    pager.flush_log();
+    pager.flush_pages(usize::MAX);
+    for &pid in scratch {
+        drop(pager.read(pid).expect("a scratch page"));
+    }
+    let file = DataFile::new(crate::test_world::NAME, PAGE);
+    let read = |p: Pid| {
+        Match::kind(OpKind::Read)
+            .path(crate::test_world::NAME)
+            .covers(file.range(p).start as u64)
+    };
+    let strike = Match::any_of(txns.commit_log().pages().into_iter().map(read));
+    let struck = rt.logged(strike.clone());
+    rt.plan(Plan::new().rule(strike, Action::Fail(IoError::Failed)));
+    struck
+}
+
 /// A read of a commit log page the device fails is no damage: the call that needed it fails
 /// naming the page, nothing is refused whole or recorded, and the call succeeds once the read
 /// does. Space: each call of the transactions layer that reads the commit log, every page of the
 /// commit log failing to read.
 #[test]
 fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
-    use crate::runtime::{IoError, OpKind};
     use crate::storage::PageError;
     use crate::testing::Probe;
-    use adtb_sim::{Action, Match, Plan};
-    let file_name = crate::test_world::NAME;
-    let file = DataFile::new(file_name, PAGE);
+    use adtb_sim::Plan;
     let kinds = [
         ClogRead::Reserve,
         ClogRead::Commit,
@@ -864,22 +888,7 @@ fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
             let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("open");
             let txns = Transactions::open(rt.clone(), &pager, root).expect("open the commit log");
             let mut struck = None;
-            let arm = || {
-                pager.flush_log();
-                pager.flush_pages(usize::MAX);
-                for &pid in &scratch {
-                    drop(pager.read(pid).expect("a scratch page"));
-                }
-                let pages = txns.commit_log().pages().into_iter();
-                let read = |p: Pid| {
-                    Match::kind(OpKind::Read)
-                        .path(file_name)
-                        .covers(file.range(p).start as u64)
-                };
-                let strike = Match::any_of(pages.map(read));
-                struck = Some(rt.logged(strike.clone()));
-                rt.plan(Plan::new().rule(strike, Action::Fail(IoError::Failed)));
-            };
+            let arm = || struck = Some(fail_clog_reads(&rt, &pager, &txns, &scratch));
             let failed = kind.call(&pager, &txns, arm);
             rt.plan(Plan::new());
             let first = struck.expect("armed").entries().first().map(|op| {
@@ -904,6 +913,74 @@ fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
             let none = BTreeMap::new();
             assert_eq!((Err(want), None, none.clone(), none), got, "{kind:?}");
             assert_eq!(Ok(()), kind.call(&pager, &txns, || {}), "{kind:?} again");
+            pager.close();
+        });
+    }
+}
+
+/// An id whose end went unrecorded, with no owner left to record it, aborts at the next
+/// truncation pass and releases the commit log at the one after. Space: each way to leave an id
+/// unresolved (an abort, and a commit then its abort, whose record fails to read the status page,
+/// and a guard dropped on a panicking thread), n and 2n ids of each.
+#[test]
+fn an_unresolved_id_aborts_and_releases_the_commit_log_within_two_truncation_passes() {
+    use crate::mvcc::Error;
+    use crate::storage::PageError;
+    for n in [2, 4] {
+        let mut sim = Sim::new(12, Config::default());
+        let (root, scratch) = setup(&mut sim, 2 * FRAMES);
+        finished(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("open");
+            let txns = Transactions::open(rt.clone(), &pager, root).expect("open the commit log");
+            let mut left = Vec::new();
+            for way in (0..3).cycle().take(3 * n) {
+                let begun = txns.begin(&pager).expect("begin");
+                left.push(begun.xid());
+                let (pid, _) = status_slot(&txns, &begun);
+                let unread = Err(Error::Unread(PageError {
+                    pid,
+                    damage: Damage::Unreadable,
+                }));
+                if way == 2 {
+                    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _held = begun;
+                        panic!("the holder of the guard panics");
+                    }));
+                    let message = unwound
+                        .err()
+                        .and_then(|p| p.downcast_ref::<&str>().copied());
+                    assert_eq!(Some("the holder of the guard panics"), message, "n {n}");
+                    continue;
+                }
+                drop(fail_clog_reads(&rt, &pager, &txns, &scratch));
+                let end = match way {
+                    0 => txns.abort(&pager, begun).map(drop),
+                    _ => txns.commit(&pager, begun).map(drop),
+                };
+                rt.plan(adtb_sim::Plan::new());
+                assert_eq!(unread, end, "n {n}: way {way}");
+            }
+            let recorded = || {
+                left.iter()
+                    .map(|&x| txns.recorded(&pager, x))
+                    .collect::<Vec<_>>()
+            };
+            let unresolved = recorded();
+            let next = TxnProbe::of(&txns).next_xid();
+            txns.truncate_swept(&pager, next).expect("the first pass");
+            let aborted = recorded();
+            txns.truncate_swept(&pager, next).expect("the second pass");
+            let bound = txns
+                .truncate_swept(&pager, next)
+                .expect("the third pass")
+                .bound();
+            let want = |s| vec![Ok(s); 3 * n];
+            let got = (unresolved, aborted, bound);
+            assert_eq!(
+                (want(Status::InProgress), want(Status::Aborted), next),
+                got,
+                "n {n}"
+            );
             pager.close();
         });
     }

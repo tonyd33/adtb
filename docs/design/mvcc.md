@@ -233,8 +233,9 @@ the guard, or the guard drops. Each of the three reaches one end in
 takes: it records the commit or the abort, or keeps the id unresolved
 when nothing is recorded, takes the id out of the running
 transactions, and then ends it in the waits, waking its waiters. No
-other path records a commit or an abort in the commit log of an open
-database. A lookup of how this process counts an id waits for no end
+other path records a commit in the commit log of an open database, and
+only `Transactions::truncate_swept` records an abort beside it, of an
+id kept unresolved. A lookup of how this process counts an id waits for no end
 being recorded: while the commit log says an id that has begun is in
 progress and the id is not unresolved, the lookup counts it running.
 
@@ -247,11 +248,15 @@ progress and the id is not unresolved, the lookup counts it running.
   commit log saying the id is in progress. This process counts it aborted, as recovery settles it: a
   reader treats it as not committed, a write meeting a version it
   wrote neither waits for it nor fails on it, and pruning and vacuum
-  remove the versions it inserted and clear it as a deleter. Until the
-  next open it is unresolved: it bounds the resolved id each
+  remove the versions it inserted and clear it as a deleter. It is
+  unresolved until the next call of `Transactions::truncate_swept`
+  records its abort, unless a fatal I/O failure has stopped the
+  database, or until the next open: it bounds the resolved id each
   reservation logs and the truncation of the commit log (§4.4), as a
   running id does, and bounds no horizon of pruning or vacuum (§9,
-  §10.1), which pass it.
+  §10.1), which pass it. A record that fails without stopping the
+  database, and one skipped, logs nothing, so a later abort record
+  contradicts no record of the id.
 - A panic inside `commit` or `abort` leaves the id running in memory
   and in progress in the commit log; the process ends, and recovery
   settles it.
@@ -429,8 +434,12 @@ the prefix; the commit log pages that held only ids below it are freed.
 
 `Transactions::truncate_swept(pager, swept)` is the one call that
 truncates. It truncates below the bound the call before set aside, once
-no snapshot held and no marker pinned at that call is held,
-and then sets aside the next bound, unless one waits: the least of the
+no snapshot held and no marker pinned at that call is held, then
+records the abort of each unresolved id, under the state lock, stopping
+at the first record that fails, which counts nothing more: each id was
+counted unrecorded once, as it ended. It then
+sets aside the next bound,
+unless one waits: the least of the
 oldest running id, the oldest unresolved id, and the greater of `swept`
 and the first id at or past the current bound whose status is not
 committed. It returns the bound and that first id when it lies below
@@ -453,7 +462,9 @@ is due a vacuum.
 
 What holds the bound:
 
-- a running transaction, and an unresolved one until the next open;
+- a running transaction, and an unresolved one until its abort is
+  recorded: two calls of `Transactions::truncate_swept` on an open
+  database whose records succeed, or the next open;
 - an aborted id, until every heap has been vacuumed past it;
 - a snapshot held or a marker pinned by a read of the past when the
   bound was set aside, until it is released, so no reader judges, after

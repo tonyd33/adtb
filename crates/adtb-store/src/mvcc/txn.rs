@@ -49,10 +49,30 @@ pub(crate) fn assign(next: Xid, reserved: Xid) -> Assign {
 }
 
 impl State {
-    /// Returns the least id running or in `unresolved`, else the next id.
-    fn resolved(&self, unresolved: &BTreeSet<Xid>) -> Xid {
-        let first = self.running.first().into_iter().chain(unresolved.first());
+    /// Returns the least id running or unresolved with its end unrecorded, else the next id.
+    fn resolved(&self, unresolved: &Unresolved) -> Xid {
+        let first = self
+            .running
+            .first()
+            .into_iter()
+            .chain(unresolved.open.first());
         first.min().copied().unwrap_or(self.next)
+    }
+}
+
+/// The ids out of the running ones whose end the commit log did not record when they ended.
+#[derive(Debug, Default)]
+struct Unresolved {
+    /// Those whose end no record holds yet.
+    open: BTreeSet<Xid>,
+    /// Those whose abort was recorded after they ended, until the commit log is truncated past
+    /// them.
+    recorded: BTreeSet<Xid>,
+}
+
+impl Unresolved {
+    fn contains(&self, x: Xid) -> bool {
+        self.open.contains(&x) || self.recorded.contains(&x)
     }
 }
 
@@ -174,9 +194,9 @@ pub struct Shared<R: Runtime> {
     /// Holds every id from its begin until its end.
     waits: Waits<R>,
     state: Ranked<State>,
-    /// The ids out of the running ones whose abort the commit log does not record, locked after
-    /// the state when both are.
-    unresolved: Lock<BTreeSet<Xid>>,
+    /// The ids out of the running ones whose abort the commit log did not record when they
+    /// ended, locked after the state when both are.
+    unresolved: Lock<Unresolved>,
     /// The next id, as the state holds it: every id below it has begun.
     begun_below: AtomicU64,
     history: OnceLock<Past>,
@@ -299,7 +319,7 @@ impl<R: Runtime> Transactions<R> {
             ser: Arc::new(Ranked::new(crate::ranks::SERIALIZER, Serializer::default())),
             begun_below: AtomicU64::new(state.next.0),
             state: Ranked::new(crate::ranks::STATE, state),
-            unresolved: Lock::new(BTreeSet::new()),
+            unresolved: Lock::new(Unresolved::default()),
             history: OnceLock::new(),
             lost: OnceLock::new(),
             marked: Lock::new(Lsn(0)),
@@ -599,7 +619,7 @@ impl<R: Runtime> Transactions<R> {
     }
 
     /// Returns how many abort records failed or were skipped on a panicking thread, of
-    /// transactions dropped, of failed commits, and of transactions a call abandons when it fails
+    /// transactions dropped, of failed commits, of transactions a call abandons when it fails
     /// or releases them open.
     #[cfg(any(test, feature = "testing"))]
     pub fn unrecorded_aborts(&self) -> usize {
@@ -642,7 +662,7 @@ impl<R: Runtime> Transactions<R> {
             return Ok(status.into());
         }
         let begun = x.0 < self.begun_below.load(Ordering::Acquire);
-        if begun && !self.unresolved.lock(&self.rt).contains(&x) {
+        if begun && !self.unresolved.lock(&self.rt).contains(x) {
             return Ok(Standing::Running);
         }
         Ok(match self.status(pager, x)? {
@@ -790,12 +810,6 @@ impl<R: Runtime> Transactions<R> {
         *end = pager.appended();
     }
 
-    /// Run `f` on the snapshots and replica reports that bound reclamation.
-    #[cfg(test)]
-    pub fn with_holds<T>(&self, f: impl FnOnce(&mut Holds) -> T) -> T {
-        f(&mut self.state.lock(&self.rt).holds)
-    }
-
     /// Returns the xmin of the snapshot holding back `heap` that was taken first, the wall
     /// instant it was taken and its holder's label.
     pub fn first_hold(&self, heap: u32) -> Option<(Xid, SystemTime, Arc<Label>)> {
@@ -839,17 +853,42 @@ impl<R: Runtime> Transactions<R> {
         assert!(bound <= st.next, "{bound:?} is not assigned yet");
         assert!(
             st.running.first().is_none_or(|&r| r >= bound)
-                && (self.unresolved.lock(&self.rt).first()).is_none_or(|&r| r >= bound),
+                && (self.unresolved.lock(&self.rt).open.first()).is_none_or(|&r| r >= bound),
             "a transaction below {bound:?} is running or unresolved"
         );
         let truncated = self.clog.write(&self.rt).truncate(pager, bound);
-        self.checked(truncated)
+        self.checked(truncated)?;
+        let mut unresolved = self.unresolved.lock(&self.rt);
+        unresolved.recorded = unresolved.recorded.split_off(&bound);
+        Ok(())
+    }
+
+    /// Record the abort of each id that ended unresolved, unless a fatal I/O failure has stopped
+    /// the database. Stop at the first record that fails; that id and those after it stay
+    /// unresolved, each counted once already, as it ended.
+    fn record_unresolved(&self, pager: &Pager<R>) {
+        if self.pager.stop().stopped().is_some() {
+            return;
+        }
+        let st = self.state.lock(&self.rt);
+        let open = self.unresolved.lock(&self.rt).open.clone();
+        for x in open {
+            if self.record_abort(pager, x).is_err() {
+                break;
+            }
+            let mut unresolved = self.unresolved.lock(&self.rt);
+            unresolved.open.remove(&x);
+            unresolved.recorded.insert(x);
+        }
+        drop(st);
     }
 
     /// Truncate the commit log below the bound the call before set aside, once no snapshot held
-    /// and no marker pinned at that call is held any more, then set aside the next bound unless one waits: the least
-    /// of the oldest running id, the oldest unresolved id, and the greater of `swept` and the
-    /// first id at or past the bound that did not commit.
+    /// and no marker pinned at that call is held any more, then record the abort of each id that
+    /// ended unresolved, as [`Transactions::record_unresolved`] does, then set aside the next
+    /// bound unless one waits: the least of the oldest running id, the oldest id still
+    /// unresolved, and the greater of `swept` and the first id at or past the bound that did not
+    /// commit.
     ///
     /// Preconditions: no version of any heap names an aborted id, or one ended with its abort
     /// unrecorded, below `swept`, as its inserter or its deleter.
@@ -879,6 +918,7 @@ impl<R: Runtime> Transactions<R> {
         if let Some(bound) = due {
             self.truncate_to(pager, bound)?;
         }
+        self.record_unresolved(pager);
         let (ended, issued, pinned) = {
             let st = self.state.lock(&self.rt);
             let ended = st.resolved(&self.unresolved.lock(&self.rt));
@@ -1128,7 +1168,7 @@ impl<R: Runtime> Shared<R> {
         let recorded = match recorded {
             Ok(recorded) => recorded,
             Err(failure) => {
-                self.unresolved.lock(&self.rt).insert(x);
+                self.unresolved.lock(&self.rt).open.insert(x);
                 drop(st);
                 reraise(failure);
             }
@@ -1136,7 +1176,7 @@ impl<R: Runtime> Shared<R> {
         match &recorded {
             Ok(done) => then(&st, done),
             Err(_) => {
-                self.unresolved.lock(&self.rt).insert(x);
+                self.unresolved.lock(&self.rt).open.insert(x);
             }
         }
         drop(st);
