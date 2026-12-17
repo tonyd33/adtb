@@ -273,7 +273,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use adtb_testkit::Rng;
-    use adtb_testkit::profile::{assert_reached, sweep};
+    use adtb_testkit::profile::{assert_reached, sweep_until};
 
     use super::{DirtyTable, Logged};
     use crate::storage::evidence::refusal_for_test;
@@ -424,49 +424,43 @@ mod tests {
     }
 
     impl Reached {
-        fn assert_all(&self) {
-            assert_reached("a force raising a rec_lsn", self.raised, 1);
-            assert_reached(
-                "a write of a page a running force covers",
-                self.covered_written,
-                1,
-            );
-            assert_reached(
-                "a change to a page a running force covers",
-                self.covered_logged,
-                1,
-            );
-            assert_reached(
-                "a refusal of a page a running force covers",
-                self.covered_refused,
-                1,
-            );
-            assert_reached("a refusal of a dirty page", self.refused_dirty, 1);
-            assert_reached(
-                "a recovery refusal of a dirty page",
-                self.replay_refused_dirty,
-                1,
-            );
-            assert_reached(
-                "a change after a write logged without an image",
-                self.change_after_write,
-                1,
-            );
-            assert_reached(
-                "a force covering a page refused with changes the file lacks",
-                self.lost_covered,
-                1,
-            );
-            assert_reached(
-                "a durable free dropping a page refused with changes the file lacks",
-                self.lost_freed,
-                1,
-            );
-            assert_reached(
-                "a record logged of a page refused with changes the file lacks",
-                self.lost_logged,
-                1,
-            );
+        fn counts(&self) -> [(&'static str, usize); 10] {
+            [
+                ("a force raising a rec_lsn", self.raised),
+                (
+                    "a write of a page a running force covers",
+                    self.covered_written,
+                ),
+                (
+                    "a change to a page a running force covers",
+                    self.covered_logged,
+                ),
+                (
+                    "a refusal of a page a running force covers",
+                    self.covered_refused,
+                ),
+                ("a refusal of a dirty page", self.refused_dirty),
+                (
+                    "a recovery refusal of a dirty page",
+                    self.replay_refused_dirty,
+                ),
+                (
+                    "a change after a write logged without an image",
+                    self.change_after_write,
+                ),
+                (
+                    "a force covering a page refused with changes the file lacks",
+                    self.lost_covered,
+                ),
+                (
+                    "a durable free dropping a page refused with changes the file lacks",
+                    self.lost_freed,
+                ),
+                (
+                    "a record logged of a page refused with changes the file lacks",
+                    self.lost_logged,
+                ),
+            ]
         }
     }
 
@@ -496,7 +490,7 @@ mod tests {
         let mut reached = Reached::default();
         let replaying = replaying_for_test();
         let appending = appending_for_test();
-        for seed in sweep(0..64) {
+        sweep_until(0..64, &mut |seed| {
             let mut rng = Rng::new(seed);
             let atomic = seed % 4 == 3;
             let lock = std::sync::Mutex::new(forcing_for_test());
@@ -603,8 +597,11 @@ mod tests {
                 }
                 agree(seed, step, &table, &model);
             }
+            reached.counts().iter().any(|c| c.1 == 0)
+        });
+        for (what, count) in reached.counts() {
+            assert_reached(what, count, 1);
         }
-        reached.assert_all();
     }
 
     /// Change page 1 at 10, write it, change it at 12 and refuse it.

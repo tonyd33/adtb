@@ -17,7 +17,7 @@ use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::seeds;
 
 use harness::{NAME, PAGE, finished};
-use seeds::{assert_reached, share, sweep};
+use seeds::{assert_reached, share, sweep_until};
 
 const PAGER: DataFile = DataFile::new(NAME, PAGE);
 
@@ -278,7 +278,7 @@ fn every_refusal_race_refuses_as_checksum(files: &Files, pid: Pid, whole: bool) 
         damage: Damage::Checksum,
     };
     let mut raced = 0;
-    for seed in sweep(SEEDS) {
+    sweep_until(SEEDS, &mut |seed| {
         let r = race(
             seed,
             files,
@@ -307,7 +307,8 @@ fn every_refusal_race_refuses_as_checksum(files: &Files, pid: Pid, whole: bool) 
             "whole {whole} seed {seed}: {r:?}"
         );
         raced += usize::from(r.seen.in_window);
-    }
+        raced < share(SEEDS, 8)
+    });
     assert_reached(
         &format!("whole {whole}: a read that began once the refusal was under way"),
         raced,
@@ -358,7 +359,7 @@ fn a_reader_racing_verify_or_another_read_of_a_page_that_lost_its_write_records_
     let racers: [(&str, &Act); 2] = [("verify", &verify), ("a read", &read)];
     for (racer, act) in racers {
         let mut raced = 0;
-        for seed in sweep(SEEDS) {
+        sweep_until(SEEDS, &mut |seed| {
             let r = race(seed, &files, w.pid, false, true, |_| (), act);
             assert_eq!(
                 Vec::<u8>::new(),
@@ -369,7 +370,8 @@ fn a_reader_racing_verify_or_another_read_of_a_page_that_lost_its_write_records_
             assert_eq!(Some(stale), r.damaged, "{racer} seed {seed}: {r:?}");
             assert_eq!(1, r.records, "{racer} seed {seed}: {r:?}");
             raced += usize::from(r.seen.in_window);
-        }
+            raced < share(SEEDS, 8)
+        });
         assert_reached(
             &format!("a read that began once {racer} was under way"),
             raced,

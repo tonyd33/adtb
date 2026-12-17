@@ -16,7 +16,7 @@ use crate::storage::{Damage, Lsn, Options, PageKind, Pager, Pid, Quarantine};
 use crate::test_world as harness;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::damage::Files;
-use adtb_testkit::seeds::{assert_reached, share, sweep};
+use adtb_testkit::seeds::{assert_reached, share, sweep_until};
 
 use harness::finished;
 
@@ -47,11 +47,6 @@ fn holder(object: Quarantine) -> BTreeSet<Holder> {
         object,
         engine_module: false,
     }])
-}
-
-/// Returns the floor of a sweep's count of a case reached `count` times in [`SEEDS`], at least 1.
-fn floor(count: usize) -> usize {
-    share(SEEDS, count).max(1)
 }
 
 /// The pages of [`pages`]: three allocated, and one allocated and freed, the lowest free page.
@@ -246,7 +241,8 @@ fn a_change_racing_the_mapper_leaves_no_mark_set_after_it() {
     let (files, pages) = pages();
     for racer in RACERS {
         let (mut marked, mut unmarked) = (0, 0);
-        for seed in sweep(SEEDS) {
+        let floor = share(SEEDS, 4);
+        sweep_until(SEEDS, &mut |seed| {
             let r = race(seed, &files, pages, racer);
             if let Racer::Swap = racer {
                 assert_eq!(BTreeSet::new(), r.marks, "seed {seed}: {r:?}");
@@ -262,13 +258,14 @@ fn a_change_racing_the_mapper_leaves_no_mark_set_after_it() {
                 assert_eq!(BTreeSet::new(), r.marks, "{racer:?} seed {seed}: {r:?}");
                 unmarked += usize::from(r.in_window);
             }
-        }
+            marked < floor || unmarked < floor
+        });
         let reached = |what| format!("{racer:?}: {what}");
         let set_before = reached("a mark set before a change begun after the walk");
-        assert_reached(&set_before, marked, floor(4));
+        assert_reached(&set_before, marked, floor);
         let none =
             reached("a change begun after the walk and before the mapping's end, then no mark");
-        assert_reached(&none, unmarked, floor(4));
+        assert_reached(&none, unmarked, floor);
     }
 }
 

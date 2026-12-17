@@ -204,21 +204,22 @@ fn watch(seed: u64) -> Seen {
 #[test]
 fn a_running_vacuum_shows_one_row_per_constructor_relation() {
     let (mut polls, mut dead, mut late, mut finished) = (0, 0, 0, 0);
-    for seed in seeds::sweep(0..6) {
+    let (floor, ended) = (seeds::share(0..6, 3), seeds::share(0..6, 2));
+    seeds::sweep_until(0..6, &mut |seed| {
         let seen = watch(seed);
         assert!(seen.polls > 0, "seed {seed}: the watcher saw the vacuum");
         polls += 1;
         dead += usize::from(seen.dead);
         late += usize::from(seen.phases.iter().any(|p| p != "waiting" && p != "scan"));
         finished += usize::from(seen.phases.contains("done"));
-    }
-    let floor = seeds::share(0..6, 3);
+        [polls, dead, late].iter().any(|&n| n < floor) || finished < ended
+    });
     seeds::assert_reached("a vacuum seen running", polls, floor);
     seeds::assert_reached("dead versions found and not yet removed", dead, floor);
     seeds::assert_reached("a phase past the scan", late, floor);
     seeds::assert_reached(
         "a constructor relation finished while the vacuum runs",
         finished,
-        seeds::share(0..6, 2),
+        ended,
     );
 }

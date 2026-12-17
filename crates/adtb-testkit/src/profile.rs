@@ -31,12 +31,39 @@ pub fn sweep(seeds: Range<u64>) -> Range<u64> {
     seeds.start..seeds.start + count(seeds.end - seeds.start)
 }
 
+/// Call `run` on each seed [`sweep`] keeps of `seeds`, then on each further seed of `seeds` while
+/// the last call returned `true`, which `run` returns while the seeds run fall short of a floor.
+pub fn sweep_until(seeds: Range<u64>, run: &mut dyn FnMut(u64) -> bool) {
+    let kept = sweep(seeds.clone());
+    draw_until(kept.clone(), kept.end..seeds.end, run);
+}
+
+/// Call `run` on each case of `kept`, then on each case of `more` while the last call returned
+/// `true`, which `run` returns while the cases run fall short of a floor.
+pub fn draw_until<T>(
+    kept: impl IntoIterator<Item = T>,
+    more: impl IntoIterator<Item = T>,
+    run: &mut dyn FnMut(T) -> bool,
+) {
+    let mut short = true;
+    for case in kept {
+        short = run(case);
+    }
+    for case in more {
+        if !short {
+            return;
+        }
+        short = run(case);
+    }
+}
+
 /// Returns `count` scaled from all of `seeds` to the seeds [`sweep`] keeps of them, rounded
-/// down, and `count` itself when [`sweep`] keeps more than `seeds`.
+/// down to no less than one unless `count` is zero, and `count` itself when [`sweep`] keeps more
+/// than `seeds`.
 pub fn share(seeds: Range<u64>, count: usize) -> usize {
     let all = seeds.end - seeds.start;
     let kept = sweep(seeds.clone()).end - seeds.start;
-    count * kept.min(all) as usize / all as usize
+    (count * kept.min(all) as usize / all as usize).max(count.min(1))
 }
 
 /// Returns `most` of `items` in order, all of them when they are fewer, evenly spread: both ends

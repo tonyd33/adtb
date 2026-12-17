@@ -33,7 +33,7 @@ use Fault::{Every, Failed, Misdirected, Rot, Torn, TornAll};
 use Shape::{Atomic, Everything, Plain, Threaded, WideLog};
 use adtb_testkit::profile::every_case;
 use crash::{Reopen, Reopened, Rounds, crash_loop, run_process, silence_fatal_panics};
-use seeds::{assert_reached, share, sweep};
+use seeds::{assert_reached, share, sweep, sweep_until};
 
 const PAGE: usize = 4096;
 const SLOT: usize = 16;
@@ -888,8 +888,9 @@ fn kind_floor(seeds: usize, rate: &Rate) -> usize {
     (seeds * rate.found / rate.per).max(rate.found.min(1))
 }
 
-/// Run `seeds` of `fault` under `shape` on `device`, failing unless the fault struck, the row
-/// reached `floors` and it lost an acknowledged write only to faults that damage the file.
+/// Run `seeds` of `fault` under `shape` on `device` as [`sweep_until`] draws them, failing unless
+/// the fault struck, the row reached `floors` and it lost an acknowledged write only to faults
+/// that damage the file.
 fn crash_row(
     device: Device,
     fault: Fault,
@@ -898,33 +899,34 @@ fn crash_row(
     floors: Floors,
 ) -> Tally {
     let row = (device, fault, shape, seeds.clone());
+    let f = &floors;
+    let at = |n| share(seeds.clone(), n);
+    let rows = |t: &Tally| {
+        [
+            ("strikes", fault.struck(t), at(f.struck)),
+            ("crashes", t.crashes, at(f.crashes)),
+            ("acknowledged writes", t.acked, at(f.acked)),
+            ("reopens", t.reopened, at(f.reopened)),
+            ("pages served", t.served, at(f.served)),
+            ("pages refused", t.refused, at(f.refused)),
+        ]
+    };
     let mut t = Tally::default();
-    for seed in sweep(seeds.clone()) {
+    sweep_until(seeds.clone(), &mut |seed| {
         t.seeds += 1;
         match device {
             Simulated => crash_rounds(&mut t, seed, fault, shape.layout()),
             Pool => os_rounds(&mut t, Backend::Pool { threads: 4 }, fault, shape, seed),
             Uring => os_rounds(&mut t, Backend::Uring { entries: 64 }, fault, shape, seed),
         }
-    }
-    let f = &floors;
+        rows(&t).iter().any(|r| r.1 < r.2)
+    });
     let reach = |what: &str, count: usize, floor: usize| {
         assert_reached(&format!("{row:?} {t:?}: {what}"), count, floor);
     };
-    reach(
-        "strikes",
-        fault.struck(&t),
-        share(seeds.clone(), f.struck).max(1),
-    );
-    reach("crashes", t.crashes, share(seeds.clone(), f.crashes));
-    reach(
-        "acknowledged writes",
-        t.acked,
-        share(seeds.clone(), f.acked),
-    );
-    reach("reopens", t.reopened, share(seeds.clone(), f.reopened));
-    reach("pages served", t.served, share(seeds.clone(), f.served));
-    reach("pages refused", t.refused, share(seeds, f.refused));
+    for (what, count, floor) in rows(&t) {
+        reach(what, count, floor);
+    }
     if fault.damages() {
         assert!(
             t.unopenable <= t.crashes.div_ceil(CRASHES_PER_REFUSAL),

@@ -1137,7 +1137,7 @@ fn a_vacuum_during_the_index_phase_leaves_no_false_orphan() {
             assert_eq!(Vec::<String>::new(), got, "seed {seed}");
         });
     }
-    let floor = adtb_testkit::seeds::share(0..4, 3).max(1);
+    let floor = adtb_testkit::seeds::share(0..4, 3);
     adtb_testkit::seeds::assert_reached("a vacuum begun in the index phase", during, floor);
 }
 

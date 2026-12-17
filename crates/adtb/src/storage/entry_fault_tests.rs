@@ -1,14 +1,14 @@
 //! Each API entry with a read the device refuses at each file and page it reads: the caller is
 //! told a typed failure naming the page or file, or the entry reports the page as damage.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Mutex;
 
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::process;
-use adtb_testkit::profile::{assert_reached, count, every_case, spread};
+use adtb_testkit::profile::{assert_reached, count, draw_until, every_case, spread};
 use adtb_testkit::refused_as;
 use adtb_testkit::search::Files;
 
@@ -341,9 +341,7 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
 #[test]
 fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports_it() {
     let files = seeded();
-    let mut refused: BTreeMap<Entry, usize> = BTreeMap::new();
-    let mut finished: BTreeMap<Entry, usize> = BTreeMap::new();
-    let mut walked = 0;
+    let (mut whole, mut walked) = (0, 0);
     let mut unexpected = Vec::new();
     for entry in Entry::every() {
         let read = reads_of(&files, entry);
@@ -356,14 +354,21 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     && walk_reads(kind_of(&files, Pid(at / PAGE as u64)))
             })
             .collect();
-        let chosen: BTreeSet<usize> = if every_case() {
-            every.into_iter().collect()
-        } else {
-            (spread(&every, count(READS)).into_iter())
-                .chain(spread(&walk, count(READS)))
-                .collect()
+        let picked = |most: u64| -> BTreeSet<usize> {
+            if every_case() {
+                every.iter().copied().collect()
+            } else {
+                (spread(&every, most).into_iter())
+                    .chain(spread(&walk, most))
+                    .collect()
+            }
         };
-        for (path, at) in chosen.into_iter().map(|i| &read[i]) {
+        let kept = picked(count(READS));
+        let more: Vec<usize> = picked(READS).difference(&kept).copied().collect();
+        let by_finish = finishes_past(entry, Some(PageKind::HeapSlotted));
+        let mut named = 0;
+        draw_until(kept, more, &mut |i| {
+            let (path, at) = &read[i];
             let pid = Pid(at / PAGE as u64);
             let what = format!("{entry:?} failing the read of {path} at {at}");
             let page = (path == FILE).then(|| kind_of(&files, pid)).flatten();
@@ -377,34 +382,31 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     if want != got && !rewritten {
                         unexpected.push(format!("{what}, page {page:?}: {got:?}, not {want:?}"));
                     }
-                    *finished.entry(entry).or_default() += 1;
+                    named += usize::from(by_finish);
                 }
                 told => {
                     let (want, reason) = expected(entry, path, *at, page);
-                    if told.as_ref().err() != Some(&want) {
+                    if told.as_ref().err() == Some(&want) {
+                        refused_as(told, &want, &reason);
+                        named += usize::from(!by_finish);
+                        if entry == Entry::Backup {
+                            whole += 1;
+                            walked += usize::from(walk_reads(page));
+                        }
+                    } else {
                         unexpected.push(format!("{what}: {told:?}"));
-                        continue;
-                    }
-                    refused_as(told, &want, &reason);
-                    *refused.entry(entry).or_default() += 1;
-                    if entry == Entry::Backup && walk_reads(page) {
-                        walked += 1;
                     }
                 }
             }
-        }
+            named == 0 || entry == Entry::Backup && (whole == 0 || walked == 0)
+        });
+        assert_eq!(Vec::<String>::new(), unexpected);
+        assert_reached(
+            &format!("{entry:?} told or reporting a failed read by name"),
+            named,
+            1,
+        );
     }
-    assert_eq!(Vec::<String>::new(), unexpected);
-    for entry in Entry::every() {
-        let named = if finishes_past(entry, Some(PageKind::HeapSlotted)) {
-            finished.get(&entry)
-        } else {
-            refused.get(&entry)
-        };
-        let what = format!("{entry:?} told or reporting a failed read by name");
-        assert_reached(&what, named.copied().unwrap_or(0), 1);
-    }
-    let whole = refused.get(&Entry::Backup).copied().unwrap_or(0);
     assert_reached(
         "a backup refused a page the copy's open would quarantine it by",
         whole,

@@ -16,7 +16,7 @@ fn next(state: &mut u64) -> u64 {
 #[test]
 fn p99_bounds_the_nearest_rank_value_within_a_sixteenth() {
     let cases = adtb_testkit::profile::sweep(0..2_000);
-    let floor = adtb_testkit::profile::share(0..2_000, 100).max(1);
+    let floor = adtb_testkit::profile::share(0..2_000, 100);
     let mut exact_hits = 0;
     for case in cases {
         let mut state = case;
