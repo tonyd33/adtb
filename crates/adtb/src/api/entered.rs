@@ -294,6 +294,13 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
+    /// Returns the failure of every call but `verify` and `dump` on a database quarantined
+    /// whole, mapping no damage. `None` while the database is not quarantined whole.
+    pub(super) fn refused_whole(&self) -> Option<Error> {
+        let refused = self.db.refused_whole()?;
+        Some(Error::of_write(&self.db, self.schema(), TxnId(0), refused))
+    }
+
     /// Returns the engine held open for one call, `None` when it is closed or closing.
     fn try_held(&self) -> Option<Entered<'_, R>> {
         let open = self.open.try_read()?;

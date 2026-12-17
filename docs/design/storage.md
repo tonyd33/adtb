@@ -1269,7 +1269,9 @@ back. The mapper runs at four points and nowhere else:
 - every open, once the catalog loads, whether the open succeeds or fails,
   and again once its migrations apply;
 - the end of every API call, holding no page latch and not the
-  serialization lock, whatever the call returns;
+  serialization lock, whatever the call returns, but for a call refused
+  because the database is quarantined whole: that refusal reads nothing
+  and maps nothing, before or at the call's end;
 - the end of every background pass (a vacuum of one relation, a mend, a
   reindex job, a scrub pass and each page of it with a new finding), under
   the same conditions;

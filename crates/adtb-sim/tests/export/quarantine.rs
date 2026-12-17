@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use adtb::Value as Val;
 use adtb::key::{Entry, Tid, Value};
-use adtb::runtime::{Clock, Runtime, Threads};
+use adtb::runtime::{Clock, OpKind, Runtime, Threads};
 use adtb::{
-    CallOptions, Database, Error, FatalReason, Log, OpenOptions, Registration, RejectReason,
-    TxnCallOptions, TxnOptions,
+    CallOptions, Database, Error, FatalReason, Log, OpenOptions, Pins, Registration, RejectReason,
+    TaskOptions, TxnCallOptions, TxnOptions,
 };
-use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_sim::{Config, Match, Sim, SimRuntime};
 
 use adtb_simkit::api;
 use adtb_simkit::open;
@@ -1343,5 +1343,85 @@ fn an_insert_probes_again_when_its_orphan_entry_gives_way_to_a_row_of_its_key() 
             )
         );
         assert_eq!(BTreeSet::new(), marks(&db));
+    });
+}
+
+type Call<'a> = dyn Fn() -> Result<(), Error> + 'a;
+
+/// Every call but `verify` and `dump` on a database quarantined whole fails with `Quarantined`
+/// naming the database before its thread reads the device: the mark is held in memory, so the
+/// refusal needs no read, while a record whose mapping stays incomplete would have every mapping
+/// at a call's end walk every structure again, through a pool too small to hold them.
+#[test]
+fn a_call_on_a_database_quarantined_whole_is_refused_with_no_read() {
+    let mut sim = Sim::new(66, Config::default());
+    process::run(&mut sim, |rt| {
+        let options = OpenOptions {
+            registrations: vec![reads()],
+            pool_bytes: Some(1),
+            ..open::options(2)
+        };
+        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &options)
+            .expect("the database opens");
+        seed(&db);
+        let t = db.testing();
+        let unheld = t
+            .plant(Plant::Orphan {
+                kind: adtb::testing::PageKind::Quarantine,
+                owner: 0,
+            })
+            .unwrap()
+            .page()
+            .unwrap();
+        let root = t
+            .owned(t.heap("app::identities", "Apple").unwrap())
+            .unwrap()[0];
+        t.plant(Plant::Refuse {
+            page: root,
+            damage: Damage::Unreadable,
+        })
+        .unwrap();
+        t.plant(Plant::Refuse {
+            page: unheld,
+            damage: Damage::Checksum,
+        })
+        .unwrap();
+        t.plant(Plant::Mark(Quarantine::Database)).unwrap();
+        let refused = Error::Fatal {
+            reason: FatalReason::Quarantined {
+                what: "the database".to_owned(),
+            },
+        };
+        let opts = CallOptions::default();
+        let registered = db.registered("reads").unwrap();
+        let authority = db.role_authority();
+        let owner = authority.session("owner").unwrap();
+        let bound = authority.bind(&owner, "reads", &Pins::default()).unwrap();
+        let calls: [(&str, &Call<'_>); 6] = [
+            ("a read", &|| db.query_text(ALL, &[], &opts).map(drop)),
+            ("a write", &|| {
+                let insert = r#"insert users { name: "w" }"#;
+                db.query_text(insert, &[], &opts).map(drop)
+            }),
+            ("a transaction", &|| {
+                db.begin(&TxnOptions::default()).map(drop)
+            }),
+            ("a backup", &|| {
+                db.query_text("backup to \"b\"", &[], &opts).map(drop)
+            }),
+            ("a registered query", &|| {
+                registered.call(4, &[], &opts).map(drop)
+            }),
+            ("a task", &|| {
+                bound
+                    .submit(4, Vec::new(), TaskOptions::default())
+                    .map(drop)
+            }),
+        ];
+        for (what, call) in calls {
+            let reads = rt.counted(Match::kind(OpKind::Read).on_thread("main"));
+            assert_eq!(Err(refused.clone()), call(), "{what}");
+            assert_eq!(0, reads.get(), "{what} reads the device");
+        }
     });
 }

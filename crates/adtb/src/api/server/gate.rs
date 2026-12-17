@@ -194,6 +194,9 @@ impl<R: Runtime> RoleBinding<R> {
             .callee(ordinal)
             .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
         let origin = self.origin(&callee, ordinal);
+        if let Some(refused) = e.enter().refused_whole() {
+            return Err(refused);
+        }
         let assertion = opts.call.assert.clone();
         let caller = session.authority().admit_call(
             session,

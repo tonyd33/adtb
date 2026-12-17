@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_lang::kernel::{Kind, Terms, Tm};
 use adtb_lang::schema::OnDelete;
@@ -175,6 +176,7 @@ impl<R: Runtime> Database<R> {
         Mapping {
             db: self,
             at: MapPoint::pass(),
+            refused_whole: AtomicBool::new(false),
         }
     }
 
@@ -276,6 +278,14 @@ impl<R: Runtime> Database<R> {
             Some(why) => Err(Error::Unarmed(why)),
             None => Ok(()),
         }
+    }
+
+    /// Returns the refusal of a call on an armed database quarantined whole, as
+    /// [`Mapping::fail`] maps it, reading and mapping nothing. `None` while the open is unarmed
+    /// or the database is not quarantined whole.
+    pub(crate) fn refused_whole(&self) -> Option<Mapped> {
+        let refused = self.pager.unarmed().is_none() && self.pager.database_marked();
+        refused.then(|| Mapped(Error::admitted(Quarantine::Database)))
     }
 
     /// Fail if the open is unarmed or the database is quarantined, attempting the failed read of
@@ -600,12 +610,14 @@ impl<R: Runtime> Database<R> {
 }
 
 /// The mapping point of an API call or a background pass. It alone maps the damage recorded
-/// mid-session and builds a [`Mapped`] failure. Dropping it ends the call or pass.
+/// mid-session and builds a [`Mapped`] failure. Dropping it ends the call or pass, mapping
+/// nothing once the call or pass failed because the database is quarantined whole.
 ///
 /// Precondition: the thread that drops it holds no page latch and not the serialization lock.
 pub(crate) struct Mapping<'d, R: Runtime> {
     db: &'d Database<R>,
     at: MapPoint,
+    refused_whole: AtomicBool,
 }
 
 impl<R: Runtime> Mapping<'_, R> {
@@ -614,11 +626,21 @@ impl<R: Runtime> Mapping<'_, R> {
     /// other than a closed pager into the failure naming the database once the database is
     /// marked. An orphan entry marks
     /// its index, and a row absent from a heap marks what a damaged page of that heap marks. An
-    /// I/O failure stays as it is. A `Blocked` maps nothing.
+    /// I/O failure stays as it is. A `Blocked` maps nothing, and nor does the refusal of a
+    /// database quarantined whole, here or when this mapping point drops.
     ///
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
     pub(crate) fn fail(&self, e: Error) -> Mapped {
         if let Error::Blocked { .. } = e {
+            return Mapped(e);
+        }
+        if let Error::Quarantined {
+            objects,
+            by: By::Admitted,
+        } = &e
+            && objects.contains_key(&Quarantine::Database)
+        {
+            self.refused_whole.store(true, Ordering::Relaxed);
             return Mapped(e);
         }
         let mut failed = self.db.map_damage(&self.at);
@@ -743,7 +765,7 @@ impl<R: Runtime> Mapping<'_, R> {
 
 impl<R: Runtime> Drop for Mapping<'_, R> {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
+        if !std::thread::panicking() && !self.refused_whole.load(Ordering::Relaxed) {
             self.db.map_damage(&self.at);
         }
     }

@@ -1214,6 +1214,9 @@ impl<R: Runtime> Registered<R> {
         let entry = checked
             .entry(ordinal)
             .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
+        if let Some(refused) = e.refusal() {
+            return Err(refused);
+        }
         let due = e.admit(&checked.name, &entry.name)?;
         let caller = caller()?;
         arguments(checked, entry, args)?;
