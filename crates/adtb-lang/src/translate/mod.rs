@@ -794,38 +794,42 @@ fn runs_outside(c: &Code) -> bool {
     matches!(c, Code::Host { .. } | Code::Wasm { .. })
 }
 
-/// Returns the first function of `next` that the last migration, by a `redefine fn` or a `revert`
-/// when it resolves, takes from its code in `before` to one other than its code at `pin`, a host
-/// or Wasm function's at any of the three, as the operator to blame and the function's name. Fail
-/// when a source's functions do not resolve.
+/// Returns the first function `pin` holds that the last migration, by a `redefine fn`, a `drop fn`
+/// or a `revert` when it resolves, takes from its code in `before` to one other than its code at
+/// `pin`, a host or Wasm function's at any of the three, as the operator to blame and the
+/// function's name. A function `next` lacks has no code. Fail when a source's functions do not
+/// resolve.
 pub fn host_conflict(
     before: &Source,
     pin: &Source,
     next: &Source,
 ) -> Result<Option<(String, String)>, Vec<FileDiag>> {
-    let codes = |s: &Source| -> Result<BTreeMap<u64, Code>, Vec<FileDiag>> {
-        Ok(s.functions()?.into_iter().map(|f| (f.id, f.code)).collect())
-    };
-    let (was, held) = (codes(before)?, codes(pin)?);
-    let mut functions = next.functions()?.into_iter().filter(|f| {
-        let (Some(was), Some(held)) = (was.get(&f.id), held.get(&f.id)) else {
-            return false;
-        };
-        let outside = runs_outside(&f.code) || runs_outside(was) || runs_outside(held);
-        !was.same(&f.code) && !held.same(&f.code) && outside
+    let (was, now) = (codes(before)?, codes(next)?);
+    let mut functions = pin.functions()?.into_iter().filter(|f| {
+        let now = now.get(&f.id);
+        let same = |c: &Code| now.is_some_and(|n| c.same(n));
+        was.get(&f.id).is_some_and(|was| {
+            !same(was)
+                && !same(&f.code)
+                && (runs_outside(&f.code) || runs_outside(was) || now.is_some_and(runs_outside))
+        })
     });
     Ok(functions.find_map(|f| blamed(next, f.id).map(|op| (op, f.name))))
 }
 
-/// Returns the name of the first function of `now` that `pin` holds as a host or Wasm function
-/// with other code. Fail when a source's functions do not resolve.
+fn codes(s: &Source) -> Result<BTreeMap<u64, Code>, Vec<FileDiag>> {
+    Ok(s.functions()?.into_iter().map(|f| (f.id, f.code)).collect())
+}
+
+/// Returns the name at `pin` of the first function `pin` holds as a host or Wasm function that
+/// `now` holds with other code or lacks. Fail when a source's functions do not resolve.
 pub fn held_other_code(pin: &Source, now: &Source) -> Result<Option<String>, Vec<FileDiag>> {
-    let held = pin.functions()?;
-    let other = now.functions()?.into_iter().find(|f| {
-        held.iter()
-            .any(|h| h.id == f.id && runs_outside(&h.code) && !h.code.same(&f.code))
-    });
-    Ok(other.map(|f| f.name))
+    let now = codes(now)?;
+    let other = pin
+        .functions()?
+        .into_iter()
+        .find(|h| runs_outside(&h.code) && !now.get(&h.id).is_some_and(|c| h.code.same(c)));
+    Ok(other.map(|h| h.name))
 }
 
 /// Returns the first line of the operator of the last migration of `next` that changes function
@@ -835,7 +839,7 @@ fn blamed(next: &Source, id: u64) -> Option<String> {
     let logged = next.log().last()?;
     let changes = |r: &ResolvedOp| match r.op {
         Resolved::Revert { .. } => true,
-        Resolved::RedefineFn { function, .. } => function == id,
+        Resolved::RedefineFn { function, .. } | Resolved::DropFn { function } => function == id,
         _ => false,
     };
     let at = match next.resolved(logged.number()) {

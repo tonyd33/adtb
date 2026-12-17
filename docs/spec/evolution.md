@@ -286,7 +286,7 @@ every failure, not only the first:
 | Lifecycle | a `remove` meets a constructor that is not deprecated or not empty (§4.4); a `disable` meets one that has rows or a live writer, or a `deprecate` one that is not enabled (§4.3); a `drop field` meets a field of an old key whose drop is pending (§4.10) |
 | Expansion | a constructor relation of the schema's own modules whose row expands to more than 16 times the type nodes the schema declares. A type node is each record, sum, constructor, field, scalar and key and each other type written, each constructor of a sum holding the sum's shared fields. A row is its constructor with its fields; expanded, each named type counts as its definition does, and each key also counts its target's key type. The schema declares the nodes of the type definitions of its own modules and of each engine type they name, directly or through another. The check runs once typing passes; the report lists each such relation as `constructor relation R.C expands its row to N type nodes, over 16 times the D the schema declares`, blames no operator and lists no other failure |
 | Row size | a constructor relation whose smallest row's stored form is larger than the engine's row limit, or a row the migration writes whose stored form is larger than the row limit or one of whose fields is larger than the value limit ([writes.md §1.6](writes.md#16-rows-too-large)), each named in the report with its relation, constructor, size and limit |
-| Code identity | a host function is redefined while a live bundle pins a version with a different code for it (§7.1) |
+| Code identity | a host function is redefined while a live bundle pins a version with a different code for it, or dropped while a live bundle pins a version that holds it (§7.1) |
 | Privilege | the principal may not append the operators ([security.md](security.md#3-grants)) |
 
 A reference cycle is declared within one migration: each type of the
@@ -1367,7 +1367,8 @@ Definitions under pinning:
   ([interop.md](interop.md#95-function-identity)).
 - A host function has one code: a `redefine fn` that changes a host
   function's code identity is refused while a live bundle pins a
-  version with a different code identity for it.
+  version with a different code identity for it, and a `drop fn` of it
+  is refused while a live bundle pins a version that holds it.
 
 | Operator after `v` | A query at `v` sees |
 | --- | --- |

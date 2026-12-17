@@ -1,0 +1,67 @@
+# A bundle pinned at version 2, whose `at` body calls host function `label`, keeps `label` from
+# losing its code: a `drop fn` of it, and a revert of its definition, are refused naming the bundle
+# while it is live, and the call reads with the code of its pin.
+seed 26
+host label
+migrate
+  module app
+  add module app
+  add type Note = { id: Key notes, body: Text }
+  add relation notes : Note key id generate sequence
+
+migrate
+  module app
+  define fn label (t: Text) -> Text = host "label" version "1.0" deterministic
+
+run
+  set setting RetentionWindow = { length: 1h }
+
+begin w
+
+in w run
+  insert notes { body: "a" }
+
+commit w position first
+
+run
+  from n in notes select key n
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+migrate
+  module app
+  define fn spare (t: Text) -> Text = host "spare" version "1.0" deterministic
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "drop fn label", detail: "bundle reports-1.0 pins 2: its version holds another code of host or Wasm function `label`" } } }
+  module app
+  drop fn label
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "revert 0002", detail: "bundle reports-1.0 pins 2: its version holds another code of host or Wasm function `label`" } } }
+  module app
+  revert 0002
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+
+reopen
+
+call reports-1.0 1
+  $first
+----
+"label"
+
+host none
+host label@2.0
+reopen refused HostFnMismatch { name: "label" }

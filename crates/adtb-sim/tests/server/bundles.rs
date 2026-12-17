@@ -2107,13 +2107,6 @@ fn coded_put(name: &str) -> Vec<Registration> {
     vec![bundle(name, &CODED_PIN, "", CODED_PUT)]
 }
 
-fn stale_fill(name: &str, operator: &str, f: &str) -> RejectReason {
-    RejectReason::Untranslatable {
-        query: format!("{name}::put"),
-        detail: format!("across `{operator}`: it calls `{f}`, whose code changed since the pin"),
-    }
-}
-
 const BARE: &str = "module auth\nadd module auth\n";
 const BLAMELESS: &str = "module auth\nadd type T = A | B\ndrop type T\nredefine fn f (t: Text) -> Text = host \"b\" version \"1.0\" deterministic\n";
 const BARE_PIN: [&str; 2] = [BARE, CODED];
@@ -2466,23 +2459,20 @@ fn wasm_and_extensions_change_no_pinned_code_because_the_engine_refuses_them() {
 }
 
 #[test]
-fn a_function_dropped_and_added_again_is_a_fresh_function_a_pinned_fill_refuses() {
+fn a_pin_holding_a_host_function_dropped_and_added_again_is_other_code() {
     let again = "module auth\ndrop fn f\ndefine fn f (t: Text) -> Text = host \"a\" version \"1.0\" deterministic\n";
-    for (seed, migrations, operator) in [
-        (
-            998,
-            [V1, CODED, again, FILL_F],
-            "add field H.R.x: Text fill f(\"s\")",
-        ),
-        (999, [V1, CODED, FILL_F, again], "drop fn f"),
+    for (seed, migrations) in [
+        (998, [V1, CODED, again, FILL_F]),
+        (999, [V1, CODED, FILL_F, again]),
     ] {
         once(seed, |rt| {
             assert_eq!(
-                stale_fill("web-1.0", operator, "f"),
+                other_code("web-1.0::put"),
                 refusal(
                     coded_open(&rt, &migrations, coded_put("web-1.0")),
                     "web-1.0"
                 ),
+                "seed {seed}"
             );
         });
     }

@@ -1,0 +1,38 @@
+# A bundle pinned at version 2, whose `at` body calls host function `label`, is refused once
+# `label` is dropped, and once its symbol is declared again at another version by another
+# function: its pin holds code the database no longer has.
+seed 26
+host label
+migrate
+  module app
+  add module app
+  add type Note = { id: Key notes, body: Text }
+  add relation notes : Note key id generate sequence
+
+migrate
+  module app
+  define fn label (t: Text) -> Text = host "label" version "1.0" deterministic
+
+migrate
+  module app
+  drop fn label
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+
+reopen refused RegistrationRefused { bundle: "reports-1.0", reason: Rejected { reason: Untranslatable { query: "reports-1.0::labels_then", detail: "its version holds another code of host or Wasm function `label`" } } }
+
+host none
+host label@2.0
+migrate
+  module app
+  define fn relabel (t: Text) -> Text = host "label" version "2.0" deterministic
+
+bundle audit-1.0 pins 2 edition "2026-10"
+  import app
+  query labels_then (c: Position) -> Set Text =
+    at commit c { from n in notes select label(n.body) }
+
+reopen refused RegistrationRefused { bundle: "audit-1.0", reason: Rejected { reason: Untranslatable { query: "audit-1.0::labels_then", detail: "its version holds another code of host or Wasm function `label`" } } }
