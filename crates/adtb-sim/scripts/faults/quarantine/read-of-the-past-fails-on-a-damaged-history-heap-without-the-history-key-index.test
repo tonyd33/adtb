@@ -1,0 +1,49 @@
+# A read of the past whose history key index is marked fails on a damaged page of its history
+# heap, naming what the page's damage maps to in ascending byte order, and marks the heap; the
+# next read names the heap alone.
+use quarantine
+
+run
+  set setting RetentionWindow = { length: 2h }
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(2) }
+
+commit w position first
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(3) }
+
+commit w position second
+
+begin w
+
+in w run
+  update i in identities.Apple where key i == identities.key(12) set Apple { i with user: users.key(4) }
+
+commit w
+
+run
+  vacuum identities
+
+damage history index app::identities
+
+fatal Quarantined { what: "app::identities key id" }
+  at commit $first { from n in [identities.key(12)] select n.user }
+
+damage history app::identities Apple
+
+fatal Quarantined { what: "app::identities key id, app::identities.Apple" }
+  at commit $first { from n in [identities.key(12)] select n.user }
+
+probe marks
+----
+app::identities key id
+app::identities.Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  at commit $first { from n in [identities.key(12)] select n.user }

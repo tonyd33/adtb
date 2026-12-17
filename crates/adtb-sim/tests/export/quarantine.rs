@@ -314,12 +314,6 @@ fn index_pages(db: &Database<SimRuntime>) -> (Pid, Vec<Pid>) {
     (t.root(index).unwrap(), pages)
 }
 
-fn runs(db: &Database<SimRuntime>, text: &str) {
-    if let Err(e) = db.query_text(text, &[], &CallOptions::default()) {
-        panic!("`{text}` runs: {e:?}");
-    }
-}
-
 #[test]
 fn two_finders_of_different_objects_keep_both_marks() {
     for s in adtb_testkit::seeds::sweep(0..6) {
@@ -1075,77 +1069,6 @@ fn a_commit_waits_for_a_mark_being_set_and_is_refused() {
         drop(held);
         rt.join(finder);
         rt.join(committer);
-    });
-}
-
-const PAST_APPLE: &str = "from n in [identities.key(12)] select n.user";
-
-fn past_of(at: adtb::Position, text: &str) -> String {
-    format!(
-        "at commit Position {{ epoch: {}, lsn: {} }} {{ {text} }}",
-        at.epoch, at.lsn
-    )
-}
-
-/// Keep history, commit an update of the Apple row of key 12, and move the old version to
-/// history. Returns the position before the update and the one after it.
-fn apple_history(db: &Database<SimRuntime>) -> (adtb::Position, adtb::Position) {
-    runs(db, "set setting RetentionWindow = { length: 2h }");
-    let commit = |text: &str| {
-        let mut t = db.begin(&TxnOptions::default()).unwrap();
-        api::in_txn_results(&mut t, text);
-        let at = t.commit(None).unwrap();
-        api::query(db, ALL);
-        at
-    };
-    let update = |user: i64| {
-        format!(
-            "update i in identities.Apple where key i == identities.key(12) \
-             set Apple {{ i with user: users.key({user}) }}"
-        )
-    };
-    let first = commit(&update(2));
-    let second = commit(&update(3));
-    commit(&update(4));
-    runs(db, "vacuum identities");
-    (first, second)
-}
-
-fn damage_history_index(db: &Database<SimRuntime>) {
-    let t = db.testing();
-    let past = t.history_index("app::identities").unwrap();
-    db.testing()
-        .plant(Plant::Refuse {
-            page: t.root(past).unwrap(),
-            damage: Damage::Checksum,
-        })
-        .unwrap();
-}
-
-#[test]
-fn a_read_of_the_past_fails_on_a_damaged_history_heap_without_the_history_key_index() {
-    let mut sim = Sim::new(99, Config::default());
-    process::run(&mut sim, |rt| {
-        let db = open_app(rt);
-        seed(&db);
-        let (first, _) = apple_history(&db);
-        let at_first = past_of(first, PAST_APPLE);
-        damage_history_index(&db);
-        failed_on(&db, &at_first);
-        let t = db.testing();
-        let heap = t.history("app::identities", "Apple").unwrap();
-        for page in t.pages(heap).unwrap() {
-            db.testing()
-                .plant(Plant::Refuse {
-                    page,
-                    damage: Damage::Checksum,
-                })
-                .unwrap();
-        }
-        let what = failed_on(&db, &at_first);
-        assert!(what.contains("app::identities.Apple"), "{what}");
-        assert!(marks(&db).contains(&apple_mark(&db)));
-        assert_eq!("app::identities.Apple", failed_on(&db, &at_first));
     });
 }
 

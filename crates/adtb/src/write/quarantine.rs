@@ -93,18 +93,20 @@ impl Error {
     }
 }
 
-/// Returns `objects` named by `name`, each mark that holds only in memory named with why.
+/// Returns `objects` named by `name`, each mark that holds only in memory named with why, in
+/// ascending byte order of the names, separated by `, `.
 pub(crate) fn named(
     objects: &BTreeMap<Quarantine, Option<MarkFailure>>,
     name: impl Fn(Quarantine) -> String,
 ) -> String {
-    let names: Vec<String> = objects
+    let mut names: Vec<String> = objects
         .iter()
         .map(|(object, failed)| match failed {
             Some(e) => format!("{} (the mark holds only in memory: {e})", name(*object)),
             None => name(*object),
         })
         .collect();
+    names.sort_unstable();
     names.join(", ")
 }
 
@@ -609,13 +611,14 @@ impl<R: Runtime> Mapping<'_, R> {
             return Mapped(e);
         }
         let mut failed = self.db.map_damage(&self.at);
-        let quarantined_as = |objects: &BTreeSet<Quarantine>, failed: &BTreeMap<_, _>, by| {
-            let objects = objects.iter().map(|o| (*o, failed.get(o).copied()));
-            Error::Quarantined {
-                objects: objects.collect(),
+        let quarantined_as =
+            |objects: &BTreeSet<Quarantine>, failed: &BTreeMap<_, _>, by| Error::Quarantined {
+                objects: objects
+                    .iter()
+                    .map(|o| (*o, failed.get(o).copied()))
+                    .collect(),
                 by,
-            }
-        };
+            };
         Mapped(match (e.class(), e.met()) {
             (Class::Damage, Some(Met::Page(p))) if p.damage != Damage::Unreadable => {
                 match self.db.pager.marked_to(p.pid) {

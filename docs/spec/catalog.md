@@ -2356,7 +2356,9 @@ visible. A read-only transaction commits.
 The call that finds the damage fails with `Quarantined`, whichever it
 reads, unless it finds it after its change committed: that call
 succeeds, and the damage is quarantined from the next call. The rules
-below hold from the next call.
+below hold from the next call. A `Quarantined` failure that names
+several objects lists their names in `what` in ascending byte order,
+separated by `, `.
 
 A quarantined index never fails a read: queries do not use it, so
 only their cost changes. A statement that writes a constructor
