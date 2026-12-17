@@ -251,6 +251,8 @@ reports.
   checks one page against the retained log; `scrub_page` does what the
   background scrub does for one page. Each refuses from now on a page
   whose contents it finds lost, recording the damage, and sets no mark.
+  `check_page` and `scrub_page` fail with a read the device failed,
+  recording nothing of it.
 - `check_indexes` checks the indexes of the relation an index belongs
   to, at a snapshot taken before its callback runs, holding off vacuum
   across each index. `probe_heaps` probes a key index from its

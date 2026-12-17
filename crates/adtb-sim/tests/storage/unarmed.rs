@@ -261,17 +261,22 @@ fn plans(rt: &SimRuntime, target: &Target) -> (Plan, Plan, String) {
 }
 
 /// Returns the detail of the storage failure `verify` names when the read of `target` fails: the
-/// page, or the log block at the segment's start LSN past the read's offset, or at LSN 0 when the
-/// listing fails.
+/// page, the log's directory when the listing fails, or else the log block at the segment's start
+/// LSN past the read's offset.
 fn unread(target: &Target) -> String {
     match target {
         Target::Page(pid) => format!("page {} is unreadable", pid.0),
+        Target::Log {
+            ops: LogOps::Listings,
+            ..
+        } => format!("the log at `{LOG_DIR}` cannot be read: the device refused the operation"),
         Target::Log { op, .. } => {
             let segment = op
                 .path()
-                .and_then(|p| p.strip_prefix(&format!("{LOG_DIR}/")));
-            let base = segment.map(|s| u64::from_str_radix(s, 16).expect("a segment's name"));
-            let lsn = base.map_or(0, |b| b + op.offset().unwrap_or(0));
+                .and_then(|p| p.strip_prefix(&format!("{LOG_DIR}/")))
+                .expect("a read of a segment");
+            let base = u64::from_str_radix(segment, 16).expect("a segment's name");
+            let lsn = base + op.offset().expect("a read has an offset");
             format!("the log block at LSN {lsn} is unreadable")
         }
     }

@@ -52,7 +52,7 @@ impl VerifyScope {
 pub enum Found {
     Checksum {
         at: String,
-        page: PageError,
+        page: Pid,
     },
     StalePage {
         at: String,
@@ -84,73 +84,68 @@ pub enum Found {
     },
     Structure {
         at: String,
-        /// The block of the log the device failed to read, when that is what this reports.
-        unread: Option<storage::LogFinding>,
     },
 }
 
 impl Found {
     pub(crate) fn structure(at: String) -> Found {
-        Found::Structure { at, unread: None }
+        Found::Structure { at }
     }
 
-    /// Returns the failure of the read the device failed that this finding stands for, `None`
-    /// when it reports what a read found.
-    pub(crate) fn unread(&self) -> Option<Error> {
-        match self {
-            Found::Checksum { page, .. } if page.damage == Damage::Unreadable => {
-                Some(Error::UnreadPage(*page))
-            }
-            Found::Structure { unread, .. } => unread.map(Error::UnreadLog),
-            _ => None,
-        }
-    }
-
-    /// Returns the finding of `e`.
-    pub(crate) fn of_page(e: PageError) -> Found {
+    /// Returns the finding of `e`. Fail with a page the device failed to read, which is no
+    /// finding.
+    pub(crate) fn of_page(e: PageError) -> Result<Found, storage::Unread> {
         let at = e.to_string();
-        match e.damage {
+        Ok(match e.damage {
+            Damage::Unreadable => return Err(storage::Unread::Page(e)),
             Damage::Shape(Shape::Format) | Damage::LogUnproven { .. } | Damage::Unchecked => {
                 Found::structure(at)
             }
-            Damage::Checksum | Damage::Shape(_) | Damage::Unreadable => {
-                Found::Checksum { at, page: e }
-            }
+            Damage::Checksum | Damage::Shape(_) => Found::Checksum { at, page: e.pid },
             Damage::Stale { .. } => Found::StalePage { at, page: e.pid },
             Damage::Settled { .. } => Found::Settled { at, page: e.pid },
-        }
+        })
     }
 
-    fn of_storage(f: storage::Finding) -> Found {
-        match f {
-            storage::Finding::Page { pid, damage } => Found::of_page(PageError { pid, damage }),
+    /// Returns the finding of `f`. Fail with a page or a log block the device failed to read,
+    /// which is no finding.
+    fn of_storage(f: storage::Finding) -> Result<Found, storage::Unread> {
+        Ok(match f {
+            storage::Finding::Page { pid, damage } => {
+                return Found::of_page(PageError { pid, damage });
+            }
             storage::Finding::Orphan(pid) => Found::structure(format!(
                 "page {} was written by no retained log record",
                 pid.0
             )),
-            storage::Finding::Log(l) => Found::Structure {
-                at: l.to_string(),
-                unread: (l.problem == LogProblem::Unreadable).then_some(l),
-            },
+            storage::Finding::Log(l) if l.problem == LogProblem::Unreadable => {
+                return Err(storage::Unread::Log(storage::LogUnread::Block(l.lsn)));
+            }
+            storage::Finding::Log(l) => Found::structure(l.to_string()),
             storage::Finding::Unlisted => {
                 Found::structure("the database: the damage list is full".to_owned())
             }
-        }
+        })
     }
 
     /// Returns the finding of `f`, each structure named by `name`, `None` for what a crash may
     /// leave on a sound file: an unsettled directory entry or an overcounted head.
-    pub(crate) fn of_problem(f: &Finding, name: impl Fn(Owner) -> String) -> Option<Found> {
+    /// Fail as [`Found::of_page`] does.
+    pub(crate) fn of_problem(
+        f: &Finding,
+        name: impl Fn(Owner) -> String,
+    ) -> Result<Option<Found>, storage::Unread> {
         match &f.problem {
-            Problem::Damaged(damage) => Some(Found::of_page(PageError {
+            Problem::Damaged(damage) => Found::of_page(PageError {
                 pid: f.pid,
                 damage: *damage,
-            })),
-            Problem::Unsettled(..) | Problem::Overcounted { .. } => None,
+            })
+            .map(Some),
+            Problem::Unsettled(..) | Problem::Overcounted { .. } => Ok(None),
             Problem::Leaked
             | Problem::Unallocated
             | Problem::Shared(..)
-            | Problem::Structure(..) => Some(Found::structure(f.text(name))),
+            | Problem::Structure(..) => Ok(Some(Found::structure(f.text(name)))),
         }
     }
 }
@@ -209,6 +204,7 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Check the pages of `scope` and, of the whole database, the retained log, while writers run.
+    /// Fail with the storage failure of a read of them the device failed.
     pub(crate) fn check_pages(&self, scope: VerifyScope) -> Result<Vec<Found>, Error> {
         let v = self.pager.verify_live();
         let mut out = Vec::new();
@@ -216,6 +212,18 @@ impl<R: Runtime> Database<R> {
             VerifyScope::Relation(rel) => Some(self.pages_of(rel, &mut out)?),
             VerifyScope::Database => None,
         };
+        for unread in v.unread() {
+            let page = match unread {
+                storage::Unread::Page(e) => Some(e.pid),
+                storage::Unread::Log(_) => None,
+            };
+            if within
+                .as_ref()
+                .is_none_or(|w| page.is_some_and(|p| w.contains(&p)))
+            {
+                return Err(Error::Unread(unread.clone()));
+            }
+        }
         for f in v.findings {
             let page = match f {
                 storage::Finding::Page { pid, .. }
@@ -230,7 +238,7 @@ impl<R: Runtime> Database<R> {
                 .as_ref()
                 .is_none_or(|w| page.is_some_and(|p| w.contains(&p)))
             {
-                out.push(Found::of_storage(f));
+                out.push(Found::of_storage(f).map_err(Error::Unread)?);
             }
         }
         Ok(out)
@@ -242,9 +250,17 @@ impl<R: Runtime> Database<R> {
         self.pager.scrub_log()
     }
 
-    /// Returns what the check of one page against `log` finds, while writers run.
-    pub(crate) fn scrub_page(&self, pid: Pid, log: &storage::RetainedLog) -> Vec<Found> {
-        let found = self.pager.check_page(pid, log);
+    /// Returns what the check of one page against `log` finds, while writers run. Fail with the
+    /// page when the device failed to read it.
+    pub(crate) fn scrub_page(
+        &self,
+        pid: Pid,
+        log: &storage::RetainedLog,
+    ) -> Result<Vec<Found>, storage::Unread> {
+        let found = self
+            .pager
+            .check_page(pid, log)
+            .map_err(storage::Unread::Page)?;
         found.into_iter().map(Found::of_storage).collect()
     }
 
@@ -261,14 +277,14 @@ impl<R: Runtime> Database<R> {
             ] {
                 match owned {
                     Ok(p) => pages.extend(p),
-                    Err(e) => out.push(Found::of_page(e)),
+                    Err(e) => out.push(Found::of_page(e).map_err(Error::Unread)?),
                 }
             }
         }
         for (id, _) in &r.indexes {
             match self.bindings.indexes()[id].index.tree().pages(&self.pager) {
                 Ok(p) => pages.extend(p),
-                Err(btree::Error::Page(e)) => out.push(Found::of_page(e)),
+                Err(btree::Error::Page(e)) => out.push(Found::of_page(e).map_err(Error::Unread)?),
                 Err(_) => {}
             }
         }
@@ -309,23 +325,27 @@ impl<R: Runtime> Database<R> {
         self.check_references(tx, scope, out)
     }
 
-    /// Check the links between the versions on each heap page of `scope`.
-    pub(crate) fn check_links(&self, scope: VerifyScope) -> Vec<Found> {
+    /// Check the links between the versions on each heap page of `scope`. Fail as
+    /// [`Found::of_page`] does.
+    pub(crate) fn check_links(&self, scope: VerifyScope) -> Result<Vec<Found>, Error> {
         let mut out = Vec::new();
         for r in self.rels.values() {
             if scope.covers(r.id) {
                 for c in &r.ctors {
-                    self.links_of(&self.bindings.heaps()[&c.heap].heap, &mut out);
+                    self.links_of(&self.bindings.heaps()[&c.heap].heap, &mut out)?;
                 }
             }
         }
-        out
+        Ok(out)
     }
 
-    fn links_of(&self, heap: &Heap, out: &mut Vec<Found>) {
+    fn links_of(&self, heap: &Heap, out: &mut Vec<Found>) -> Result<(), Error> {
         let pages = match heap.pages(&self.pager) {
             Ok(p) => p,
-            Err(e) => return out.push(Found::of_page(e)),
+            Err(e) => {
+                out.push(Found::of_page(e).map_err(Error::Unread)?);
+                return Ok(());
+            }
         };
         for pid in pages {
             match heap.broken_links(&self.pager, pid) {
@@ -334,9 +354,10 @@ impl<R: Runtime> Database<R> {
                         .into_iter()
                         .map(|what| Found::structure(format!("page {}: {what}", pid.0))),
                 ),
-                Err(e) => out.push(Found::of_page(e)),
+                Err(e) => out.push(Found::of_page(e).map_err(Error::Unread)?),
             }
         }
+        Ok(())
     }
 
     fn check_index(
@@ -350,12 +371,15 @@ impl<R: Runtime> Database<R> {
         let stored = &self.bindings.indexes()[&id];
         let index = id.0;
         let tree = stored.index.tree();
-        let tree_fault = |e: btree::Error, out: &mut Vec<Found>| match e {
-            btree::Error::Page(e) => out.push(Found::of_page(e)),
-            e => out.push(Found::Order {
-                index,
-                at: format!("root page {}: {e}", tree.root().0),
-            }),
+        let tree_fault = |e: btree::Error, out: &mut Vec<Found>| {
+            out.push(match e {
+                btree::Error::Page(e) => Found::of_page(e).map_err(Error::Unread)?,
+                e => Found::Order {
+                    index,
+                    at: format!("root page {}: {e}", tree.root().0),
+                },
+            });
+            Ok::<(), Error>(())
         };
         let before = out.len();
         match tree.check_live(&self.pager) {
@@ -363,7 +387,7 @@ impl<R: Runtime> Database<R> {
                 index,
                 at: format!("page {}: {what}", pid.0),
             })),
-            Err(e) => tree_fault(e, out),
+            Err(e) => tree_fault(e, out)?,
         }
         if out.len() > before {
             return Ok(());
@@ -373,10 +397,7 @@ impl<R: Runtime> Database<R> {
             .range(&self.pager, Bound::Unbounded, Bound::Unbounded)
         {
             Ok(e) => e,
-            Err(e) => {
-                tree_fault(e, out);
-                return Ok(());
-            }
+            Err(e) => return tree_fault(e, out),
         };
         let schema = stored.index.schema();
         let types: Vec<_> = schema.components().iter().map(|(t, _)| t.clone()).collect();
@@ -415,7 +436,9 @@ impl<R: Runtime> Database<R> {
                     ctor: self.ctor_id(r, c),
                     at: format!("{at}: holds no version of the entry's key"),
                 }),
-                Err(Error::Exec(exec::Error::Page(e))) => out.push(Found::of_page(e)),
+                Err(Error::Exec(exec::Error::Page(e))) => {
+                    out.push(Found::of_page(e).map_err(Error::Unread)?);
+                }
                 Err(e) => return Err(e),
             }
             held.insert((encoded, e.ctor, e.tid));
@@ -439,20 +462,20 @@ impl<R: Runtime> Database<R> {
             out.extend(self.duplicated(r, rule, keyed)?);
         }
         if let Some(past) = self.retained.as_ref().and_then(|r| r.indexes.get(&id)) {
-            self.check_past_ctors(index, &stored.ctors, past, out);
+            self.check_past_ctors(index, &stored.ctors, past, out)?;
         }
         Ok(())
     }
 
     /// Add an orphan finding of index `index` for each entry of `past`, its history key index,
-    /// whose constructor `ctors` does not map.
+    /// whose constructor `ctors` does not map. Fail as [`Found::of_page`] does.
     fn check_past_ctors(
         &self,
         index: u64,
         ctors: &BTreeMap<CtorId, u32>,
         past: &Index,
         out: &mut Vec<Found>,
-    ) {
+    ) -> Result<(), Error> {
         match past.range(&self.pager, Bound::Unbounded, Bound::Unbounded) {
             Ok(entries) => out.extend(
                 entries
@@ -468,12 +491,13 @@ impl<R: Runtime> Database<R> {
                         ),
                     }),
             ),
-            Err(btree::Error::Page(e)) => out.push(Found::of_page(e)),
+            Err(btree::Error::Page(e)) => out.push(Found::of_page(e).map_err(Error::Unread)?),
             Err(e) => out.push(Found::Order {
                 index,
                 at: format!("history root page {}: {e}", past.tree().root().0),
             }),
         }
+        Ok(())
     }
 
     #[expect(
@@ -533,7 +557,7 @@ impl<R: Runtime> Database<R> {
         let pages = match heap.pages(&self.pager) {
             Ok(p) => p,
             Err(e) => {
-                out.push(Found::of_page(e));
+                out.push(Found::of_page(e).map_err(Error::Unread)?);
                 return Ok(());
             }
         };
@@ -564,7 +588,7 @@ impl<R: Runtime> Database<R> {
                         each(v, roots)?;
                     }
                 }
-                Err(e) => out.push(Found::of_page(e)),
+                Err(e) => out.push(Found::of_page(e).map_err(Error::Unread)?),
             }
         }
         Ok(())
@@ -818,6 +842,7 @@ mod tests {
             },
             |o| o.to_string(),
         )
+        .expect("only an unreadable page fails")
     }
 
     #[test]

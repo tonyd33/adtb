@@ -10,7 +10,7 @@ use super::block::{
 use super::compaction::{self, Header};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
-use super::error::{Damage, OpenError};
+use super::error::{Damage, LogUnread, OpenError};
 use super::evidence::Met;
 use super::header;
 use super::order::Opening;
@@ -182,7 +182,8 @@ impl<R: Runtime> Pager<R> {
     pub(crate) fn recover(&self) -> Result<(Recovery, u64, Arming), OpenError> {
         let mut img = {
             let mut segments = self.segments().lock(self.rt());
-            self.io(|d| segments.load(d))
+            self.io(|d| segments.try_load(d))
+                .map_err(|(path, error)| OpenError::LogUnread(LogUnread::File { path, error }))?
         };
         let ck = self.checkpoint_lsn();
         let Some(ck_batch) = img.batch_start(ck) else {

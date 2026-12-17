@@ -609,7 +609,7 @@ fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_stor
             reason: FatalReason::Storage { detail },
         };
         let unreadable = storage(format!("page {} is unreadable", page.0));
-        assert_eq!(Some(unreadable), db.verify(None).err());
+        assert_eq!(Some(unreadable.clone()), db.verify(None).err());
         let calls = db.registered("web-1.0").expect("the bundle is served");
         let opts = CallOptions::default();
         let got: Vec<_> = (CALLS.iter())
@@ -622,11 +622,16 @@ fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_stor
                 calls.call(ordinal, &args, &opts).err()
             })
             .collect();
-        let detail = format!(
+        let refused = storage(format!(
             "a commit log page is damaged: page {} is unreadable",
             page.0
+        ));
+        let mut want = vec![Some(refused); CALLS.len()];
+        want[0] = Some(unreadable);
+        assert_eq!(
+            want, got,
+            "the first call meets the read, the rest the refusal"
         );
-        assert_eq!(vec![Some(storage(detail)); CALLS.len()], got);
         db.close().expect("the database closes");
     });
 }

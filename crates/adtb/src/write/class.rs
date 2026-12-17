@@ -22,7 +22,7 @@ impl Error {
             | Error::Closed => Class::Reject,
             Error::Corrupt(_) => Class::Damage,
             Error::Transactions(_) => Class::Transactions,
-            Error::Unarmed(_) | Error::UnreadPage(_) | Error::UnreadLog(_) => Class::Refused,
+            Error::Unarmed(_) | Error::Unread(_) => Class::Refused,
             Error::Quarantined { by, .. } => by.class(),
             Error::Internal(b) => b.class(),
             Error::Blocked { .. } => Class::Suspended,
@@ -44,8 +44,7 @@ impl Error {
             | Error::Rejected(_)
             | Error::Quarantined { .. }
             | Error::Unarmed(_)
-            | Error::UnreadPage(_)
-            | Error::UnreadLog(_)
+            | Error::Unread(_)
             | Error::Denied(_)
             | Error::SequenceExhausted
             | Error::Internal(_)

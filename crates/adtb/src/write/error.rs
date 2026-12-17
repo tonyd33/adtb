@@ -84,10 +84,8 @@ pub enum Error {
     Transactions(crate::mvcc::Error),
     /// The open could not arm the read-in gate, so it refuses the call.
     Unarmed(crate::storage::Unarmed),
-    /// The device failed to read a page the call needs.
-    UnreadPage(PageError),
-    /// The device failed to read a log block the call needs.
-    UnreadLog(crate::storage::LogFinding),
+    /// The device failed a read the call needs.
+    Unread(crate::storage::Unread),
     Corrupt(Rot),
     /// The role the statement runs for lacks a privilege, as this text states.
     Denied(String),

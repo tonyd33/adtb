@@ -16,21 +16,17 @@ fn all_exact<R: Runtime>(db: &Database<R>, objects: &[RotObject]) -> Result<(), 
     Ok(())
 }
 
-/// Fail unless nothing is marked and the only finding, if `unread`, names page `at` unreadable.
-fn unread_filed<R: Runtime>(db: &Database<R>, at: usize, unread: bool) -> Result<(), String> {
+/// Fail unless nothing is marked and nothing is found.
+fn nothing_filed<R: Runtime>(db: &Database<R>) -> Result<(), String> {
     let rows = rot_read(db, FINDINGS)?.map_err(|what| format!("findings refused {what}"))?;
-    let named = format!("where: \"page {at} is unreadable\"");
-    if !marks(db).is_empty()
-        || rows.len() != usize::from(unread)
-        || !rows.iter().all(|r| r.contains(&named))
-    {
+    if !marks(db).is_empty() || !rows.is_empty() {
         return Err(format!("marks {:?}, findings {rows:?}", marks(db)));
     }
     Ok(())
 }
 
 #[test]
-fn a_page_the_scrub_cannot_read_is_filed_unreadable_and_marks_nothing() {
+fn a_page_the_scrub_cannot_read_is_no_finding_and_marks_nothing() {
     hook_rot_panics();
     let (pristine, _, objects) = scrub_fixture();
     let mut defects = Vec::new();
@@ -45,10 +41,9 @@ fn a_page_the_scrub_cannot_read_is_filed_unreadable_and_marks_nothing() {
                 pristine.clone()
             };
             let (all, label) = (objects.clone(), format!("page {at} {plan:?}"));
-            let unread = plan.len() == 3;
             let answer = rot_bounded(ROT_CASE_LIMIT, move || {
                 scrubbed(image, at, plan, |db, _| {
-                    unread_filed(db, at, unread)?;
+                    nothing_filed(db)?;
                     if rotten { Ok(()) } else { all_exact(db, &all) }
                 })
             });

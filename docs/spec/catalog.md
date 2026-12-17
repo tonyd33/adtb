@@ -2250,7 +2250,9 @@ write that a later rewrite of the page from the log has repaired is
 not reported, on a free page or any other. A
 background scrub reads every page of the file over each
 `ScrubInterval`, so a latent checksum failure is found before a call
-needs the page. Scrub findings go to the same relation.
+needs the page. Scrub findings go to the same relation. A page or log
+block the scrub cannot read because the device failed is no finding
+and marks nothing; the scrub reads it again on its next pass.
 
 ```adt
 type RunId = new I64
@@ -2318,9 +2320,12 @@ A `dump` of a database quarantined whole first checks every page of
 the commit log and the catalog as `verify` does (§11.1), by checksum
 and by log position, and checks that the retained log, from the oldest
 commit log page holding a transaction in progress to the end recovery
-kept, is whole and readable. Any finding, or a retained log that is
-not, fails the dump with `Fatal { reason: Quarantined {..} }` naming
-the database, and it writes nothing.
+kept, is whole and reads without damage. Any finding, or a retained
+log that is not, fails the dump with `Fatal { reason: Quarantined {..} }`
+naming the database, and it writes nothing. A read of such a page or of
+the retained log that the device fails fails the dump with
+`Fatal { reason: Storage {..} }` naming it, as for any other read the
+device fails, and it writes nothing.
 
 A call fails with `Fatal { reason: Quarantined {..} }` exactly when
 the constructors it reads

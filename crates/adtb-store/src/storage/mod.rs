@@ -85,7 +85,7 @@ pub use dump::{
     write_dump,
 };
 pub use dump_crypt::Passphrase;
-pub use error::{Damage, OpenError, Shape, Undecoded, io_text};
+pub use error::{Damage, LogUnread, OpenError, Shape, Undecoded, io_text};
 #[cfg(any(test, feature = "testing"))]
 pub use evidence::Judged;
 pub use header::FILE_FORMAT;
@@ -111,7 +111,7 @@ pub use record::Edit;
 pub use record::{Malformed, Reader};
 #[cfg(any(test, feature = "testing"))]
 pub use verify::Verification;
-pub use verify::{Finding, RetainedLog};
+pub use verify::{Finding, RetainedLog, Unread};
 #[cfg(any(test, feature = "testing"))]
 pub use {quarantine::decode, record::Record};
 

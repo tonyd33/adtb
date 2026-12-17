@@ -12,9 +12,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use adtb::runtime::{Clock, OpKind, Runtime, Threads};
+use adtb::runtime::{Clock, IoError, OpKind, Runtime, Threads};
 use adtb::{CreateOptions, Database, Error, FatalReason, Log, OpenOptions};
-use adtb_sim::{Config, Match, Outcome, Sim, SimRuntime};
+use adtb_sim::{Action, Config, Match, OpLog, Outcome, Plan, Sim, SimRuntime, Submitted};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_testkit::common;
@@ -222,6 +222,143 @@ fn a_lost_write_is_a_stale_page_finding() {
         let rows = found(&db);
         assert!(rows.iter().any(|r| r.starts_with("StalePage")), "{rows:?}");
     });
+}
+
+/// A read a pass of the scrub makes: of the data file at an offset, of a segment of the log at
+/// an offset, or the listing of the log's directory.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ScrubRead {
+    Data(u64),
+    Log(String, u64),
+    Listing,
+}
+
+impl ScrubRead {
+    /// Returns every op of this read.
+    fn ops(&self) -> Match {
+        match self {
+            ScrubRead::Data(at) => Match::kind(OpKind::Read).path(FILE).covers(*at),
+            ScrubRead::Log(path, at) => Match::kind(OpKind::Read).path(path).covers(*at),
+            ScrubRead::Listing => Match::kind(OpKind::List).path(&format!("{FILE}-log")),
+        }
+    }
+}
+
+/// Returns each read `ops` holds of the data file, the log and its directory.
+fn scrub_reads(ops: &OpLog) -> BTreeSet<ScrubRead> {
+    let segment = format!("{FILE}-log/");
+    let read = |op: &Submitted| match (op.kind(), op.path(), op.offset()) {
+        (OpKind::List, _, _) => Some(ScrubRead::Listing),
+        (OpKind::Read, Some(FILE), Some(at)) => Some(ScrubRead::Data(at)),
+        (OpKind::Read, Some(p), Some(at)) if p.starts_with(&segment) => {
+            Some(ScrubRead::Log(p.to_owned(), at))
+        }
+        _ => None,
+    };
+    ops.entries().iter().filter_map(read).collect()
+}
+
+/// What a database saw of a pass whose reads of one target the device failed: the reads of that
+/// pass, how many ops failed, the rows of `sys::verify_findings` and the marks after it and after
+/// the next pass, and how many reads of the target the next pass made.
+struct Failed {
+    reads: BTreeSet<ScrubRead>,
+    failed: usize,
+    after: (Vec<String>, BTreeSet<Quarantine>),
+    next: (Vec<String>, BTreeSet<Quarantine>),
+    again: usize,
+}
+
+/// Run on `files` the pass of the scrub after the one due at open, every op of `failed` failing
+/// in it, and one more pass.
+fn scrubbed_failing(files: &Files, failed: Option<&ScrubRead>) -> Failed {
+    let mut sim = Sim::with_files(61, Config::default(), files.clone());
+    let mut out = None;
+    finished(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &app(), &unvacuumed());
+        let seen = |db: &Database<SimRuntime>| (found(db), db.testing().probe().marks());
+        nap(&rt, Duration::from_secs(3700));
+        assert_eq!(
+            Some(None),
+            db.testing().scrub(),
+            "the pass due at open ended"
+        );
+        let ops = Match::any_of([
+            Match::kind(OpKind::Read).path(FILE),
+            Match::kind(OpKind::Read).prefixed(&format!("{FILE}-log/")),
+            Match::kind(OpKind::List).path(&format!("{FILE}-log")),
+        ]);
+        let pass = rt.logged(ops);
+        let refused = failed.map(|f| rt.logged(f.ops()));
+        if let Some(f) = failed {
+            rt.plan(Plan::new().rule(f.ops(), Action::Fail(IoError::Failed)));
+        }
+        nap(&rt, Duration::from_secs(3700));
+        rt.plan(Plan::new());
+        let reads = scrub_reads(&pass);
+        let after = seen(&db);
+        let again = failed.map(|f| rt.logged(f.ops()));
+        nap(&rt, Duration::from_secs(3700));
+        let again = again.map_or(0, |r| r.len());
+        out = Some(Failed {
+            reads,
+            failed: refused.map_or(0, |r| r.len()),
+            after,
+            next: seen(&db),
+            again,
+        });
+        db.close().expect("the close");
+    });
+    out.expect("the run")
+}
+
+/// Returns what `read` reads: a data page, a block of the log or the listing of its directory.
+fn read_kind(read: &ScrubRead) -> &'static str {
+    match read {
+        ScrubRead::Data(_) => "a data page",
+        ScrubRead::Log(..) => "a block of the log",
+        ScrubRead::Listing => "the listing of the log",
+    }
+}
+
+/// A read the device fails in a pass of the scrub, of a data page, a block of the log or the
+/// listing of its directory, is no finding and marks nothing, and the next pass reads it again.
+/// Space: every read of a pass after the first under `deep`, else the ends and middle of the reads
+/// of each kind.
+#[test]
+fn a_read_the_device_fails_in_a_scrub_is_no_finding_marks_nothing_and_is_read_again_next_pass() {
+    let (files, _) = seeded(61, 5, &[("Some { value: 1h }", "1.0")]);
+    let clean = scrubbed_failing(&files, None);
+    let none = (Vec::<String>::new(), BTreeSet::new());
+    assert_eq!((&none, &none), (&clean.after, &clean.next), "a sound file");
+    let mut kinds: BTreeMap<&str, Vec<&ScrubRead>> = BTreeMap::new();
+    for read in &clean.reads {
+        kinds.entry(read_kind(read)).or_default().push(read);
+    }
+    for (kind, all) in &kinds {
+        let picked = if profile::every_case() {
+            all.clone()
+        } else {
+            profile::spread(all, profile::count(3))
+        };
+        let mut struck = 0;
+        for read in picked {
+            let got = scrubbed_failing(&files, Some(read));
+            assert_eq!((&none, &none), (&got.after, &got.next), "{read:?}");
+            assert!(got.again > 0, "{read:?} read again by the next pass");
+            struck += usize::from(got.failed > 0);
+        }
+        println!("{kind}: {} reads, {struck} failed", all.len());
+        profile::assert_reached(&format!("a failed read of {kind}"), struck, 1);
+    }
+    let every = [
+        "a data page",
+        "a block of the log",
+        "the listing of the log",
+    ];
+    for kind in every {
+        assert!(kinds.contains_key(kind), "{kind} among {:?}", kinds.keys());
+    }
 }
 
 #[test]

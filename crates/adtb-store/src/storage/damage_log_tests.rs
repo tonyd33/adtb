@@ -391,7 +391,7 @@ fn rot_under_a_page_the_pool_holds_is_recorded_until_a_change_writes_the_page_ou
             pid: p,
             damage: Damage::Checksum,
         };
-        assert_eq!(vec![rotted], checked);
+        assert_eq!(Ok(vec![rotted]), checked);
         assert_eq!(
             Some(&Damage::Checksum),
             Probe::of(&pager).records().pages().get(&p)
@@ -404,7 +404,7 @@ fn rot_under_a_page_the_pool_holds_is_recorded_until_a_change_writes_the_page_ou
         write_out(3);
         assert_eq!(None, Probe::of(&pager).records().pages().get(&p));
         assert_eq!(
-            Vec::<Finding>::new(),
+            Ok(Vec::<Finding>::new()),
             pager.check_page(p, &pager.read_log(true))
         );
         pager.close();

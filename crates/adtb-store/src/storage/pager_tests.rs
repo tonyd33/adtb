@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::runtime::{Entropy, FatalIo, IoError, OpKind, Runtime};
 use crate::storage::{
     Damage, Edit, Finding, HEADER_LEN, LATCHES_PER_THREAD, LogFinding, LogProblem, Lsn, OpenError,
-    Options, PageError, PageKind, Pager, Pid,
+    Options, PageError, PageKind, Pager, Pid, Unread,
 };
 use adtb_sim::{
     Action, Config, Fate, FindingKind, Ledger, Match, Outcome, Plan, Recovered, Sim, SimRuntime,
@@ -402,6 +402,8 @@ fn drive<R: Runtime>(rt: R, host: &Host, client: &Client, layout: Layout, steps:
 struct Report {
     open: Option<OpenError>,
     findings: Vec<Finding>,
+    /// Each read the check needed that the device failed.
+    unread: Vec<Unread>,
     commits: BTreeSet<u64>,
     pages: BTreeMap<Pid, Option<Vec<u8>>>,
     /// Whether the faults may damage the file.
@@ -429,11 +431,12 @@ impl Recovered for Report {
     }
 
     fn verify(&self) -> Vec<adtb_sim::Finding> {
-        self.findings
-            .iter()
-            .map(|f| adtb_sim::Finding {
+        let found = self.findings.iter().map(|f| format!("{f:?}"));
+        found
+            .chain(self.unread.iter().map(|u| format!("{u:?}")))
+            .map(|at| adtb_sim::Finding {
                 kind: FindingKind::Structure,
-                at: format!("{f:?}"),
+                at,
             })
             .chain(self.problems.iter().map(|p| adtb_sim::Finding {
                 kind: FindingKind::Logic,
@@ -480,6 +483,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
         }
     };
     let v = pager.verify();
+    let unread = v.unread().to_vec();
     let mut findings = v.findings;
     let recovery = opening.recovery().cloned().expect("the open recovered");
     findings.extend(recovery.log.into_iter().map(Finding::Log));
@@ -489,6 +493,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
         open: None,
         end: Some(recovery.end),
         findings,
+        unread,
         commits: v.commits.into_iter().collect(),
         ..Report::default()
     };
@@ -591,7 +596,10 @@ fn judge(report: &mut Report, ledger: &Ledger, world: &World) {
             let reported = report.findings.iter().any(|f| match f {
                 Finding::Page { pid: p, .. } => p == pid,
                 _ => false,
-            });
+            }) || report.unread.contains(&Unread::Page(PageError {
+                pid: *pid,
+                damage: Damage::Unreadable,
+            }));
             if !reported {
                 problems.push(format!("{pid:?} refused without a finding"));
             }
@@ -852,7 +860,7 @@ impl Tally {
     /// Count what `report`, reopened after a crash, found and whether it opened.
     fn count(&mut self, report: &Report) {
         let refused = report.pages.values().filter(|p| p.is_none()).count();
-        self.damage += report.findings.len() + refused;
+        self.damage += report.findings.len() + report.unread.len() + refused;
         self.refused += refused;
         if report.open.is_none() {
             self.served += report.pages.len() - refused;
@@ -862,6 +870,12 @@ impl Tally {
                 Finding::Page { .. } => self.pages += 1,
                 Finding::Log(_) => self.logs += 1,
                 Finding::Orphan(_) | Finding::Unlisted => {}
+            }
+        }
+        for u in &report.unread {
+            match u {
+                Unread::Page(_) => self.pages += 1,
+                Unread::Log(_) => self.logs += 1,
             }
         }
         if report.open.is_some() {
@@ -1636,18 +1650,19 @@ fn verify_reports_the_damage_of_a_page_whose_bitmap_page_the_device_cannot_read(
         let reads = Match::kind(OpKind::Read).offset(DATA.range(bitmap).start as u64);
         rt.plan(Plan::new().rule(reads, Action::Fail(IoError::Failed)));
         let (pager, _) = Pager::open(rt, &options(PLAIN)).expect("open");
-        found = Some(pager.verify().findings);
+        let v = pager.verify();
+        found = Some((v.unread().to_vec(), v.findings));
     });
     assert_eq!(Outcome::Finished, outcome);
-    let unreadable = Finding::Page {
+    let unreadable = Unread::Page(PageError {
         pid: bitmap,
         damage: Damage::Unreadable,
-    };
+    });
     let rotted = Finding::Page {
         pid: p,
         damage: Damage::Checksum,
     };
-    assert_eq!(Some(vec![unreadable, rotted]), found);
+    assert_eq!(Some((vec![unreadable], vec![rotted])), found);
 }
 
 /// A latch a thread takes on a page.

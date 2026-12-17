@@ -110,7 +110,7 @@ fn intact(pager: &Pager<SimRuntime>, pid: Pid, ops: &Ops, when: &str) {
     assert_eq!(Vec::<Finding>::new(), verified, "{when}: verify");
     let log = pager.read_log(true);
     assert_eq!(
-        Vec::<Finding>::new(),
+        Ok(Vec::<Finding>::new()),
         pager.check_page(pid, &log),
         "{when}: scrub"
     );

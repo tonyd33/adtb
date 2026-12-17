@@ -1,17 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::Runtime;
+use crate::runtime::{IoError, Runtime};
 
 use super::alloc::Bitmapped;
 use super::arming::Unarmed;
 use super::block::{
     Batch, LogFinding, LogProblem, Mode, Resolutions, Unsettled, resolutions_from, scan,
 };
-use super::error::Damage;
+use super::error::{Damage, LogUnread};
 use super::evidence::Judged;
-use super::log::parse_segment;
 use super::page;
-use super::pager::Pager;
+use super::pager::{PageError, Pager};
 use super::record::Record;
 use super::{Lsn, Pid, Position};
 
@@ -28,13 +27,37 @@ pub enum Finding {
     Unlisted,
 }
 
+/// A read the device failed that a check needed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    Page(PageError),
+    Log(LogUnread),
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unread::Page(e) => write!(f, "{e}"),
+            Unread::Log(unread) => write!(f, "{unread}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verification {
     pub findings: Vec<Finding>,
+    unread: Vec<Unread>,
     /// The transaction of every commit record in the retained log, in log order.
     pub commits: Vec<u64>,
     /// Every safe snapshot marker in the retained log, in log order, with its LSN.
     pub safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
+}
+
+impl Verification {
+    /// Returns each read the device failed: of the log first, then of each page in order.
+    pub fn unread(&self) -> &[Unread] {
+        &self.unread
+    }
 }
 
 /// How a check sees a page: the damage of the file's copy, the LSN it judges, `None` when the
@@ -52,6 +75,8 @@ pub struct RetainedLog {
     end: Lsn,
     broken: BTreeMap<Pid, Damage>,
     findings: Vec<Finding>,
+    /// The first read of the log the device failed.
+    unread: Option<LogUnread>,
     commits: Vec<u64>,
     safe_snapshots: Vec<(Lsn, Position, Vec<u8>)>,
 }
@@ -66,17 +91,19 @@ impl RetainedLog {
         }
     }
 
-    /// Returns a log that says nothing of any page and reports the segment `what`, or the log's
-    /// start when `what` names none, as unreadable.
-    fn unreadable(end: Lsn, what: &str) -> RetainedLog {
-        let lsn = Lsn(parse_segment(what).unwrap_or(0));
+    /// Returns the first read of the log the device failed.
+    pub fn unread(&self) -> Option<&LogUnread> {
+        self.unread.as_ref()
+    }
+
+    /// Returns a log that says nothing of any page, whose directory or segment at `path` the
+    /// device failed with `error`.
+    fn unreadable(end: Lsn, path: String, error: IoError) -> RetainedLog {
         RetainedLog {
             end,
             broken: BTreeMap::new(),
-            findings: vec![Finding::Log(LogFinding {
-                lsn,
-                problem: LogProblem::Unreadable,
-            })],
+            findings: Vec::new(),
+            unread: Some(LogUnread::File { path, error }),
             commits: Vec::new(),
             safe_snapshots: Vec::new(),
         }
@@ -153,14 +180,14 @@ impl LogReading {
         findings: impl Iterator<Item = &'f LogFinding>,
         live: bool,
     ) -> RetainedLog {
-        let findings = findings
+        let (unread, findings): (Vec<&LogFinding>, Vec<&LogFinding>) = findings
             .filter(|f| !live || f.lsn < end)
-            .map(|f| Finding::Log(*f))
-            .collect();
+            .partition(|f| f.problem == LogProblem::Unreadable);
         RetainedLog {
             end,
             broken: self.broken,
-            findings,
+            findings: findings.into_iter().map(|f| Finding::Log(*f)).collect(),
+            unread: unread.first().map(|f| LogUnread::Block(f.lsn)),
             commits: self.commits,
             safe_snapshots: self.safe_snapshots,
         }
@@ -297,8 +324,12 @@ impl<R: Runtime> Pager<R> {
     fn verify_to(&self, live: bool) -> Verification {
         let mut log = self.read_log(live);
         let mut findings = std::mem::take(&mut log.findings);
+        let mut unread: Vec<Unread> = log.unread.clone().map(Unread::Log).into_iter().collect();
         for n in Pid::FIRST_DATA.0..self.pages_within() {
-            findings.extend(self.check_page(Pid(n), &log));
+            match self.check_page(Pid(n), &log) {
+                Ok(found) => findings.extend(found),
+                Err(e) => unread.push(Unread::Page(e)),
+            }
         }
         let recorded = self.recorded();
         findings.extend(recorded.log.into_iter().map(Finding::Log));
@@ -309,6 +340,7 @@ impl<R: Runtime> Pager<R> {
         findings.dedup();
         Verification {
             findings,
+            unread,
             commits: log.commits,
             safe_snapshots: log.safe_snapshots,
         }
@@ -320,7 +352,7 @@ impl<R: Runtime> Pager<R> {
         self.flush_log();
         let (_pin, mut img) = match self.load_log() {
             Ok(loaded) => loaded,
-            Err((what, _)) => return RetainedLog::unreadable(end, &what),
+            Err((path, error)) => return RetainedLog::unreadable(end, path, error),
         };
         let mut reading = LogReading::default();
         let block = img.block;
@@ -358,8 +390,11 @@ impl<R: Runtime> Pager<R> {
     /// damage. A page the allocation bitmap calls free has no finding but a chain break of its
     /// last incarnation the log holds and no settle excuses, unless already refused. Report the
     /// damage recorded of it as well.
-    pub fn check_page(&self, pid: Pid, log: &RetainedLog) -> Vec<Finding> {
-        let mut findings = self.judge_page(pid, log);
+    ///
+    /// Fail with the page unreadable when the device fails its read, or recovery's, recording
+    /// nothing of it, so the next check reads it again.
+    pub fn check_page(&self, pid: Pid, log: &RetainedLog) -> Result<Vec<Finding>, PageError> {
+        let mut findings = self.judge_page(pid, log)?;
         let recorded = self.evidence().damage(pid);
         if let Some(damage) = recorded {
             let found = Finding::Page { pid, damage };
@@ -367,20 +402,27 @@ impl<R: Runtime> Pager<R> {
                 findings.push(found);
             }
         }
-        findings
+        Ok(findings)
     }
 
-    fn judge_page(&self, pid: Pid, log: &RetainedLog) -> Vec<Finding> {
+    fn judge_page(&self, pid: Pid, log: &RetainedLog) -> Result<Vec<Finding>, PageError> {
+        let unread = Err(PageError {
+            pid,
+            damage: Damage::Unreadable,
+        });
         let mut findings = Vec::new();
         let broken = log.broken.get(&pid).copied();
         let broken = broken.filter(|&d| !self.settled_at(pid, d));
         let chained = broken.and_then(|d| unlogged_prev(pid, d));
         if let Some(damage) = self.refusal(pid) {
+            if damage == Damage::Unreadable {
+                return unread;
+            }
             findings.push(Finding::Page { pid, damage });
             let (judged, _) = self.read_verified(pid).parts();
             findings.extend(unlogged(pid, judged));
             findings.extend(chained);
-            return findings;
+            return Ok(findings);
         }
         let resident = self.shared_resident(pid).map(|g| page::lsn(&g));
         let mut seen = self.seen(pid, resident, false);
@@ -397,14 +439,14 @@ impl<R: Runtime> Pager<R> {
         for _ in 0..2 {
             drop(latched.take());
             if !wrong(&seen) {
-                return findings;
+                return Ok(findings);
             }
             if self.bitmapped(pid) == Bitmapped::Free {
                 if let Some(damage) = broken {
                     findings.push(Finding::Page { pid, damage });
                     findings.extend(chained);
                 }
-                return findings;
+                return Ok(findings);
             }
             let g = self.hold(pid);
             let resident = g.resident().then(|| page::lsn(&g));
@@ -412,10 +454,13 @@ impl<R: Runtime> Pager<R> {
             latched = Some(g);
         }
         if !wrong(&seen) {
-            return findings;
+            return Ok(findings);
         }
         let latch = latched.expect("the second judgement holds its latch");
         let Seen { bad, found, judged } = seen;
+        if bad == Some(Damage::Unreadable) {
+            return unread;
+        }
         if let Some(damage) = bad {
             findings.push(Finding::Page { pid, damage });
             if found.is_some() {
@@ -423,11 +468,8 @@ impl<R: Runtime> Pager<R> {
             }
         }
         let Some(found) = found else {
-            // Leave an unreadable page unrecorded for the next read to retry.
-            if bad != Some(Damage::Unreadable) {
-                self.refuse_latched(latch, bad.unwrap_or(Damage::Checksum));
-            }
-            return findings;
+            self.refuse_latched(latch, bad.unwrap_or(Damage::Checksum));
+            return Ok(findings);
         };
         findings.extend(unlogged(pid, judged));
         findings.extend(chained);
@@ -443,7 +485,7 @@ impl<R: Runtime> Pager<R> {
         } else if judged == Judged::Orphan {
             findings.push(Finding::Orphan(pid));
         }
-        findings
+        Ok(findings)
     }
 
     /// Returns how `pid` is seen: the damage of the file's copy unless `changed` says the pool's

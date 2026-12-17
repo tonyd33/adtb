@@ -112,8 +112,8 @@ impl fmt::Display for Broken {
 pub(super) enum Failure {
     /// A page that cannot be handed out, its damage mapped to no mark.
     Page(storage::PageError),
-    /// A block of the log the device failed to read.
-    Log(storage::LogFinding),
+    /// A read of the log the device failed.
+    Log(storage::LogUnread),
     Transactions(mvcc::Error),
     /// The open could not arm the read-in gate.
     Unarmed(storage::Unarmed),
@@ -155,7 +155,7 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Failure::Page(e) => write!(f, "{e}"),
-            Failure::Log(finding) => write!(f, "{finding}"),
+            Failure::Log(unread) => write!(f, "{unread}"),
             Failure::Transactions(e) => write!(f, "{e}"),
             Failure::Unarmed(why) => write!(f, "{why}"),
             Failure::Write(r) => write!(f, "{r}"),
@@ -370,7 +370,10 @@ impl Corruption {
         match self {
             Corruption::Storage(storage::OpenError::Log(finding)) => (finding.problem
                 == storage::LogProblem::Unreadable)
-                .then_some(Failure::Log(*finding)),
+                .then_some(Failure::Log(storage::LogUnread::Block(finding.lsn))),
+            Corruption::Storage(storage::OpenError::LogUnread(unread)) => {
+                Some(Failure::Log(unread.clone()))
+            }
             _ => self
                 .page()
                 .filter(|e| e.damage == storage::Damage::Unreadable)
@@ -402,6 +405,7 @@ impl Corruption {
                 | O::FormatTooNew(_)
                 | O::FormatTooOld(_)
                 | O::Log(_)
+                | O::LogUnread(_)
                 | O::Settle(_),
             )
             | Corruption::Normal(_)

@@ -9,7 +9,7 @@ use crate::catalog::codec::testing::{Sample, Sampled, fields_reversed, reversed}
 use crate::catalog::{KeptField, KeptRow, layout};
 use crate::exec::Val;
 use crate::key::Value;
-use crate::storage::{Damage, PageError, Pid};
+use crate::storage::Pid;
 use crate::write::Found;
 
 fn table(schema: &Schema) -> RelId {
@@ -46,10 +46,7 @@ fn samples() -> Vec<(Found, CatCtorId, Named)> {
         (
             Found::Checksum {
                 at: "c".into(),
-                page: PageError {
-                    pid: Pid(9),
-                    damage: Damage::Checksum,
-                },
+                page: Pid(9),
             },
             FINDING_CHECKSUM,
             vec![("where", text("c"))],

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use adtb::CallOptions;
-use adtb::testing::{Damage, Finding, PageKind, Pid, Plant, page};
+use adtb::testing::{Damage, PageError, PageKind, Pid, Plant, Unread, page};
 use adtb_sim::{Config, Sim};
 use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, sweep};
@@ -50,19 +50,19 @@ fn created(seed: u64) -> (Sim, Pid, Pid) {
 }
 
 /// What a case left: the LSN its faults began at, and the list page, the log's first segment and
-/// verify's findings after its recycle.
+/// the reads verify could not make after its recycle.
 struct Moved {
     at: u64,
     list: Pid,
     first: u64,
-    findings: Vec<Finding>,
+    unread: Vec<Unread>,
 }
 
 /// Refuse `bitmap` and `list` as unreadable and record a page of `scraps` damaged, then grow the
 /// log by three segments with updates that allocate nothing, write every changed page, take a
 /// checkpoint and recycle the log.
 fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
-    let (at, findings) = process::run(sim, |rt| {
+    let (at, unread) = process::run(sim, |rt| {
         let db = world::open_own(&rt, 0, &world::options(), false)
             .0
             .expect("open");
@@ -89,16 +89,16 @@ fn moved(sim: &mut Sim, list: Pid, bitmap: Pid) -> Moved {
         t.flush();
         t.checkpoint();
         t.recycle_log();
-        let findings = t.verify_pages().findings;
+        let unread = t.verify_pages().unread().to_vec();
         db.close().expect("the case closes");
-        (at, findings)
+        (at, unread)
     });
     let (list, first) = ledger::list_and_first_segment(&sim.files()).expect("a header and a log");
     Moved {
         at,
         list,
         first,
-        findings,
+        unread,
     }
 }
 
@@ -113,19 +113,15 @@ fn a_checkpoint_moves_an_unreadable_list_past_an_unreadable_bitmap_page_and_recy
     for seed in sweep(1..5) {
         let (mut sim, list, bitmap) = created(seed);
         let m = moved(&mut sim, list, bitmap);
-        let unread = Finding::Page {
+        let unread = Unread::Page(PageError {
             pid: bitmap,
             damage: Damage::Unreadable,
-        };
-        let got = (
-            m.list.0 >= SPAN,
-            m.first > m.at,
-            m.findings.contains(&unread),
-        );
+        });
+        let got = (m.list.0 >= SPAN, m.first > m.at, m.unread.contains(&unread));
         if got == (true, true, true) {
             reached += 1;
         } else {
-            broken.insert(seed, (m.list, m.at, m.first, m.findings));
+            broken.insert(seed, (m.list, m.at, m.first, m.unread));
         }
     }
     assert_eq!(

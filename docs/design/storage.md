@@ -1064,7 +1064,9 @@ end of the log below the batch it starts from, and stops as above at a
 block there holding from one of its sectors a block valid only for a
 position at or past the end. An unreadable log block in
 the range recovery reads also stops it, and the open fails with an I/O
-failure naming that block, not as damage to the log.
+failure naming that block, not as damage to the log. A listing of the
+log's directory, or an open of a segment, that the device fails ends
+the open with an I/O failure naming that path.
 
 Before it zeroes the tail, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow
@@ -1127,9 +1129,11 @@ Opening a file under that mark, postconditions:
   has one.
 - A `dump` first checks every page of the commit log and the catalog as
   `verify` does, by checksum and by log position. A finding fails it with
-  `Quarantined` naming the database, and it writes nothing. Past that check it
-  fails with `Quarantined` only where it must read a page it cannot prove,
-  naming what holds the page, and writes nothing.
+  `Quarantined` naming the database, and it writes nothing. A read of such a
+  page or of the retained log that the device fails fails it with `Storage`
+  naming the page or the log. Past that check it fails with `Quarantined`
+  only where it must read a page it cannot prove, naming what holds the
+  page, and writes nothing.
 - Nothing past the mark is written. A damage found from then on is recorded
   in memory only. A checkpoint still folds into the damage list every
   record the log holds, including those replay reads at the open of a file

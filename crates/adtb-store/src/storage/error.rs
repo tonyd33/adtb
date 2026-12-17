@@ -104,6 +104,8 @@ pub enum OpenError {
     FormatTooOld(u16),
     /// The log is damaged where recovery needs it.
     Log(LogFinding),
+    /// The device failed the listing of the log's directory or the open of a segment of it.
+    LogUnread(LogUnread),
     /// A page opening needs, an allocation bitmap page or the quarantine marks', is damaged.
     Page(PageError),
     /// Settling the compaction the file header names failed.
@@ -201,6 +203,32 @@ impl fmt::Display for LogFinding {
     }
 }
 
+/// A read of the log the device failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogUnread {
+    /// The block holding this LSN.
+    Block(Lsn),
+    /// Listing the log's directory, or opening a segment of it, at `path` failed with `error`.
+    File { path: String, error: IoError },
+}
+
+impl fmt::Display for LogUnread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LogUnread::Block(lsn) => {
+                let finding = LogFinding {
+                    lsn: *lsn,
+                    problem: LogProblem::Unreadable,
+                };
+                write!(f, "{finding}")
+            }
+            LogUnread::File { path, error } => {
+                write!(f, "the log at `{path}` cannot be read: {}", io_text(*error))
+            }
+        }
+    }
+}
+
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -231,6 +259,7 @@ impl fmt::Display for OpenError {
                 write!(f, "the file is of the older format {format}")
             }
             OpenError::Log(finding) => write!(f, "{finding}"),
+            OpenError::LogUnread(unread) => write!(f, "{unread}"),
             OpenError::Page(e) => write!(f, "{e}"),
             OpenError::Settle(e) => write!(f, "settling an interrupted compaction: {e:?}"),
         }

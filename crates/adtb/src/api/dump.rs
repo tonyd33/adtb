@@ -1047,25 +1047,39 @@ fn dormant_grants(
 impl<R: Runtime> Entered<'_, R> {
     /// Fail with `Quarantined` naming the database when it is quarantined whole and a page the
     /// schema or the visibility of a row is read from fails its check against the retained log, or
-    /// the retained log cannot settle an id in progress.
+    /// the retained log cannot settle an id in progress. Fail with the storage failure of such a
+    /// page, or of a read of the retained log, the device failed: an unarmed open's own failure
+    /// when the open is unarmed.
     fn admit_dump(&self) -> Result<(), Error> {
-        let Some(refused) = self.refusal() else {
+        let refused = self.db.admit_database().err();
+        let unarmed = matches!(refused, Some(write::Error::Unarmed(_)));
+        let Some(refused) = refused.map(|e| self.write_error(super::TxnId(0), e)) else {
             return Ok(());
         };
-        let Ok(pages) = self.catalog.read_from(&self.pager, self.db.txns()) else {
-            return Err(refused);
+        let unread = |failure| {
+            if unarmed {
+                refused.clone()
+            } else {
+                Error::storage(failure)
+            }
         };
+        let page = |e: storage::PageError| match e.damage {
+            storage::Damage::Unreadable => unread(Failure::Page(e)),
+            _ => refused.clone(),
+        };
+        let pages = (self.catalog.read_from(&self.pager, self.db.txns())).map_err(page)?;
         let log = self.pager.read_log(true);
-        let proven = self.db.txns().commit_log().unresolved(&self.pager).is_ok();
-        if proven
-            && pages
-                .into_iter()
-                .all(|pid| self.pager.check_page(pid, &log).is_empty())
-        {
-            Ok(())
-        } else {
-            Err(refused)
+        if let Some(e) = log.unread() {
+            return Err(unread(Failure::Log(e.clone())));
         }
+        (self.db.txns().commit_log().unresolved(&self.pager)).map_err(page)?;
+        for pid in pages {
+            let checked = self.pager.check_page(pid, &log);
+            if !checked.map_err(|e| unread(Failure::Page(e)))?.is_empty() {
+                return Err(refused);
+            }
+        }
+        Ok(())
     }
 
     /// Replace every row of each relation of `rows` by its rows and write `facts`, as one

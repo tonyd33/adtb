@@ -296,7 +296,7 @@ fn a_scrub_snapshot_taken_before_recycles_within_the_session_finds_nothing() {
         paced(pager, rt, &pages, 8 * EVERY);
         let found: Vec<Finding> = pages
             .iter()
-            .flat_map(|&p| pager.check_page(p, &log))
+            .flat_map(|&p| pager.check_page(p, &log).expect("every read succeeds"))
             .collect();
         (found, listed(rt, false)[0], snapshot_first)
     });
@@ -603,7 +603,7 @@ fn verify_and_scrub_pass_a_page_whose_record_this_open_was_recycled_within_it() 
         let log = pager.read_log(true);
         let scrubbed: Vec<Finding> = pages
             .iter()
-            .flat_map(|&p| pager.check_page(p, &log))
+            .flat_map(|&p| pager.check_page(p, &log).expect("every read succeeds"))
             .collect();
         (written, first, verified, scrubbed, pager.damaged())
     });

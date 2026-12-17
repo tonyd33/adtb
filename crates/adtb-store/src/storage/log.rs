@@ -426,15 +426,16 @@ impl Segments {
         drv.sync_all(&files);
     }
 
-    /// Returns the log as its segment files hold it now, read block by block on its own I/O
-    /// queue.
+    /// Returns what [`try_load`](Self::try_load) does, raising a failure as fatal.
+    #[cfg(test)]
     pub(crate) fn load<R: Runtime>(&mut self, drv: &mut Driver<R>) -> LogImage<FileSource<R>> {
         self.try_load(drv)
             .unwrap_or_else(|(what, e)| drv.fatal(what, e))
     }
 
-    /// Returns what [`load`](Self::load) does, or the path and failure of what it cannot read. A
-    /// segment gone between its listing and its opening is not in the log.
+    /// Returns the log as its segment files hold it now, read block by block on its own I/O
+    /// queue, or the path and failure of what it cannot read. A segment gone between its listing
+    /// and its opening is not in the log.
     pub(crate) fn try_load<R: Runtime>(
         &mut self,
         drv: &mut Driver<R>,

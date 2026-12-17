@@ -18,7 +18,7 @@ use crate::catalog::codec::{Codec, MigrationRow};
 use crate::catalog::{self, Rot, engine_relation};
 use crate::exec::{self, F64, saturated};
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
-use crate::storage::{Pid, RetainedLog};
+use crate::storage::{Pid, RetainedLog, Unread};
 use crate::verify::Mended;
 use crate::write::{self, Due, Found, Target};
 
@@ -502,6 +502,8 @@ impl<R: Runtime> Background<R> {
                 panic!("{text}");
             }
             let read = v.db.scrub_page(Pid(page), &pass.log);
+            // No finding, and the next pass reads the page again.
+            let read = read.unwrap_or_else(|(Unread::Page(_) | Unread::Log(_))| Vec::new());
             let mut found: BTreeSet<Found> = read
                 .into_iter()
                 .filter(|f| !pass.found.contains(f))

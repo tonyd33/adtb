@@ -277,7 +277,7 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
             pid: page,
             damage: stale,
         };
-        assert_eq!(vec![finding], t.check_page(page));
+        assert_eq!(Ok(vec![finding]), t.check_page(page));
         drop(vacuum);
         let of_page = format!("\"page {} ", page.0);
         let rows: Vec<_> = findings(api::sorted(db.verify(None).unwrap()))

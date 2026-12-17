@@ -281,7 +281,7 @@ fn fields(f: Found) -> Kept {
                 (const { field(VIOLATION, "witness") }, Text(witness)),
             ],
         ),
-        Found::Structure { at, .. } => kept(
+        Found::Structure { at } => kept(
             STRUCTURE_HEAD,
             vec![(const { field(STRUCTURE, "where") }, Text(at))],
         ),
@@ -945,7 +945,7 @@ impl<R: Runtime> Engine<R> {
         };
         job.phase("pages", 0.1);
         found.extend(self.db.check_pages(scope)?);
-        found.insert(Found::of_page(damage));
+        found.insert(Found::of_page(damage).map_err(write::Error::Unread)?);
         let at = if matches!(scope, VerifyScope::Relation(_)) {
             format!("relation {}: only its pages were checked", job.target)
         } else {
@@ -980,7 +980,7 @@ impl<R: Runtime> Engine<R> {
         found.extend(indexed);
         checked?;
         if !holding {
-            found.extend(self.db.check_links(scope));
+            found.extend(self.db.check_links(scope)?);
         }
         job.phase("constraints", 0.7);
         let reads = |r: &BTreeSet<RelId>| match scope {
@@ -993,22 +993,24 @@ impl<R: Runtime> Engine<R> {
                 orphaned.insert(*index);
             }
         }
-        found.extend(denied.into_iter().map(|d| match d {
-            Denial::Violated { id, witness } => Found::Violation {
-                constraint: id,
-                witness,
-            },
-            Denial::Damaged(e) => Found::of_page(e),
-            Denial::Rotten { id, rot } => Found::structure(format!("constraint {id}: {rot}")),
-            Denial::Orphaned { id, index } => {
-                let tree = (self.db.structures().name(Owner::Tree(index)))
-                    .unwrap_or_else(|| format!("tree {index}, of no relation"));
-                Found::structure(format!(
-                    "constraint {id}: an entry of {tree} names no version"
-                ))
-            }
-            Denial::Unrun { id, why } => Found::structure(format!("constraint {id}: {why}")),
-        }));
+        for d in denied {
+            found.insert(match d {
+                Denial::Violated { id, witness } => Found::Violation {
+                    constraint: id,
+                    witness,
+                },
+                Denial::Damaged(e) => Found::of_page(e).map_err(write::Error::Unread)?,
+                Denial::Rotten { id, rot } => Found::structure(format!("constraint {id}: {rot}")),
+                Denial::Orphaned { id, index } => {
+                    let tree = (self.db.structures().name(Owner::Tree(index)))
+                        .unwrap_or_else(|| format!("tree {index}, of no relation"));
+                    Found::structure(format!(
+                        "constraint {id}: an entry of {tree} names no version"
+                    ))
+                }
+                Denial::Unrun { id, why } => Found::structure(format!("constraint {id}: {why}")),
+            });
+        }
         if matches!(scope, VerifyScope::Database) && !self.catalog.is_unread() {
             found.extend(self.unchained(tx)?);
         }
@@ -1022,7 +1024,9 @@ impl<R: Runtime> Engine<R> {
                     name.unwrap_or_else(|| format!("{o}, of no relation"))
                 })
             };
-            found.extend(report.findings.iter().filter_map(found_of));
+            for f in &report.findings {
+                found.extend(found_of(f).map_err(write::Error::Unread)?);
+            }
         }
         Ok(())
     }
@@ -1127,9 +1131,6 @@ impl<R: Runtime> Entered<'_, R> {
         {
             let at = format!("the log archive `{}`: {why}", archive.dest());
             found.insert(Found::structure(at));
-        }
-        if let Some(unread) = found.iter().find_map(Found::unread) {
-            return Err(unread);
         }
         let keep = self.verifier.keeps();
         if !keep {

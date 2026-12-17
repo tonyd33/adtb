@@ -13,9 +13,10 @@ use adtb_testkit::refused_as;
 use adtb_testkit::search::Files;
 
 use crate::runtime::{IoError, OpKind};
-use crate::storage::{BackupError, PageKind, Pid, kind, read_manifest};
+use crate::storage::{BackupError, PageKind, Pid, Quarantine, kind, read_manifest};
 use crate::test_world::api;
 use crate::test_world::open;
+use crate::testing::Plant;
 use crate::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions,
     RestorePoint, TxnCallOptions, TxnOptions, restore_in,
@@ -46,6 +47,8 @@ enum Entry {
     Verify,
     Backup,
     Dump,
+    /// A dump of the database marked quarantined whole.
+    DumpWhole,
     Restore,
 }
 
@@ -58,7 +61,8 @@ impl Entry {
             Entry::Commit => Some(Entry::Verify),
             Entry::Verify => Some(Entry::Backup),
             Entry::Backup => Some(Entry::Dump),
-            Entry::Dump => Some(Entry::Restore),
+            Entry::Dump => Some(Entry::DumpWhole),
+            Entry::DumpWhole => Some(Entry::Restore),
             Entry::Restore => None,
         })
         .collect()
@@ -73,7 +77,8 @@ impl Entry {
             | Entry::Commit
             | Entry::Verify
             | Entry::Backup
-            | Entry::Dump => Match::kind(OpKind::Read).path(FILE),
+            | Entry::Dump
+            | Entry::DumpWhole => Match::kind(OpKind::Read).path(FILE),
         }
     }
 }
@@ -212,6 +217,13 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
             let db = open::opened(rt, FILE, &log(), &options());
             within(&|| call(&db, "dump to \"d\""))
         }
+        Entry::DumpWhole => {
+            let db = open::opened(rt, FILE, &log(), &options());
+            db.testing()
+                .plant(Plant::Mark(Quarantine::Database))
+                .unwrap();
+            within(&|| call(&db, "dump to \"d\""))
+        }
         Entry::Restore => within(&|| {
             let archive = ArchiveTarget::path(ARCHIVE).unwrap();
             restore_in(rt.clone(), &archive, COPY, RestorePoint::Latest, &options())
@@ -292,9 +304,12 @@ fn expected(entry: Entry, path: &str, at: u64, kind: Option<PageKind>) -> (Told,
             unreadable,
         ),
         Entry::Restore => storage(format!("`{path}`: the device refused the operation")),
-        Entry::Call | Entry::Commit | Entry::Verify | Entry::Backup | Entry::Dump => {
-            storage(unreadable)
-        }
+        Entry::Call
+        | Entry::Commit
+        | Entry::Verify
+        | Entry::Backup
+        | Entry::Dump
+        | Entry::DumpWhole => storage(unreadable),
     }
 }
 
@@ -308,6 +323,7 @@ fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
         | Entry::Commit
         | Entry::Verify
         | Entry::Dump
+        | Entry::DumpWhole
         | Entry::Restore => Reported::Nothing,
     }
 }
@@ -329,7 +345,12 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
                     | PageKind::HashBucket
             )
         ),
-        Entry::Open | Entry::Call | Entry::Commit | Entry::Verify | Entry::Dump => matches!(
+        Entry::Open
+        | Entry::Call
+        | Entry::Commit
+        | Entry::Verify
+        | Entry::Dump
+        | Entry::DumpWhole => matches!(
             kind,
             None | Some(
                 PageKind::FreeSpaceMap | PageKind::VisibilityMap | PageKind::AllocationBitmap
@@ -427,4 +448,60 @@ fn walk_reads(kind: Option<PageKind>) -> bool {
         kind,
         Some(PageKind::FreeSpaceMap | PageKind::VisibilityMap | PageKind::IndexInner)
     )
+}
+
+/// Returns what `entry` reported, or what its caller was told, when every listing of the log's
+/// directory fails between its start and its end, and how many listings failed.
+fn unlisted(files: &Files, entry: Entry) -> (Result<Reported, Told>, usize) {
+    let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
+    let failed = Mutex::new(None);
+    let told = process::run(&mut sim, |rt| {
+        let window = |open: bool| {
+            let mut plan = Plan::new();
+            if open {
+                let lists = Match::kind(OpKind::List).path(&format!("{FILE}-log"));
+                *failed.lock().unwrap() = Some(rt.logged(lists.clone()));
+                plan = plan.rule(lists, Action::Fail(IoError::Failed));
+            }
+            rt.plan(plan);
+        };
+        run(entry, &rt, &window)
+    });
+    let failed = failed.into_inner().unwrap().map_or(0, |log| log.len());
+    (told, failed)
+}
+
+#[test]
+fn every_entry_refused_the_listing_of_the_log_is_told_a_failure_naming_its_directory() {
+    let files = seeded();
+    let dir = format!("{FILE}-log");
+    let named = format!("the log at `{dir}` cannot be read: the device refused the operation");
+    let mut listed = BTreeSet::new();
+    for entry in Entry::every() {
+        let (told, failed) = unlisted(&files, entry);
+        if failed == 0 {
+            assert_eq!(Ok(reported(entry, None)), told, "{entry:?} lists no log");
+            continue;
+        }
+        listed.insert(entry);
+        let (want, reason) = match entry {
+            Entry::Open => (
+                Told::Open(std::io::ErrorKind::Other, named.clone()),
+                named.clone(),
+            ),
+            Entry::Backup => storage(format!("`{dir}`: the device refused the operation")),
+            Entry::Call
+            | Entry::Commit
+            | Entry::Verify
+            | Entry::Dump
+            | Entry::DumpWhole
+            | Entry::Restore => storage(named.clone()),
+        };
+        refused_as(told, &want, &reason);
+    }
+    let every = BTreeSet::from([Entry::Open, Entry::Verify, Entry::Backup]);
+    assert!(
+        listed.is_superset(&every),
+        "the entries that list the log: {listed:?}"
+    );
 }

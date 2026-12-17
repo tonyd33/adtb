@@ -176,6 +176,12 @@ the lock on findings is held only for the number and the replacement.
 Postcondition: with nothing damaged, a run reports nothing whatever
 writers do meanwhile. Each check meets it as follows.
 
+A read the device fails, of a page or of the log, its directory listing
+included, is never a finding: `Pager::verify_live` and
+`Pager::check_page` return it apart from their findings, and the run
+fails with it as a storage failure naming the page, the log block or the
+path.
+
 | Check | Runs | Why a problem it reports is not a writer's |
 | --- | --- | --- |
 | Page checksum and log position | `Pager::verify_live` | A page whose LSN is at or past the log's end at the start was written since and is passed over. A page that looks wrong is read again from the file under its exclusive latch, which no write-out or eviction holds with it. A log finding at or past that end is dropped |
@@ -283,6 +289,10 @@ Postconditions:
   until the next.
 - On a database quarantined whole, findings stay in memory, no cursor is
   saved, no further mark is set, and nothing reaches the log.
+- A page the device fails to read is no finding and marks nothing, and
+  the next pass reads it again. A read of the log the device fails is no
+  finding either: the pass checks pages against what the reads of the log
+  that succeeded say.
 
 The cursor is a kept row of `sys::verify_findings`, group `scrub cursor`:
 the next page, or 0 between passes, and the wall instant the last pass

@@ -1374,26 +1374,6 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
     assert_eq!(expected(finding), detail);
 }
 
-/// Answer a log a read-only check cannot list as a finding of an unreadable log.
-#[test]
-fn a_check_reports_a_log_it_cannot_list() {
-    let mut sim = Sim::with_files(28, Config::default(), with_users(1, 2));
-    adtb_testkit::process::run(&mut sim, |rt| {
-        let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
-        let lists = Match::kind(OpKind::List).prefixed(FILE);
-        rt.plan(Plan::new().rule(lists, Action::Fail(IoError::Failed)));
-        let t = db.testing();
-        assert!(t.probe().logged_commits().is_empty());
-        let unreadable = crate::storage::Finding::Log(crate::storage::LogFinding {
-            lsn: Lsn(0),
-            problem: crate::storage::LogProblem::Unreadable,
-        });
-        assert_eq!(vec![unreadable], t.verify_pages().findings);
-        rt.plan(Plan::new());
-        db.close().unwrap();
-    });
-}
-
 /// Space: a constraint whose validation joins every user, every spill write failing.
 #[test]
 fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {

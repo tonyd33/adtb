@@ -167,19 +167,16 @@ fn write_rows() -> Vec<Row> {
             storage_failure("the log block holding LSN 3 cannot be read"),
         ),
         row(
-            write::Error::UnreadPage(PageError {
+            write::Error::Unread(storage::Unread::Page(PageError {
                 pid: Pid(3),
                 damage: Damage::Unreadable,
-            }),
+            })),
             Class::Refused,
             false,
             storage_failure("page 3 is unreadable"),
         ),
         row(
-            write::Error::UnreadLog(storage::LogFinding {
-                lsn: Lsn(3),
-                problem: storage::LogProblem::Unreadable,
-            }),
+            write::Error::Unread(storage::Unread::Log(storage::LogUnread::Block(Lsn(3)))),
             Class::Refused,
             false,
             storage_failure("the log block at LSN 3 is unreadable"),
@@ -709,8 +706,8 @@ fn slot(e: &write::Error) -> usize {
         },
         write::Error::Corrupt(_) => 9,
         write::Error::Unarmed(_) => 74,
-        write::Error::UnreadPage(_) => 88,
-        write::Error::UnreadLog(_) => 89,
+        write::Error::Unread(storage::Unread::Page(_)) => 88,
+        write::Error::Unread(storage::Unread::Log(_)) => 89,
         write::Error::Denied(_) => 10,
         write::Error::SequenceExhausted => 11,
         write::Error::Refused(_) => 12,

@@ -33,7 +33,7 @@ pub use crate::steps::{Change, Checkpoint, Map, Reindex, Retire, Step, StepFn, V
 pub use crate::storage::policy::{Holder, Phase};
 pub use crate::storage::{
     Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
-    Position as LogPosition, Quarantine, Record as LogRecord, Shape, manifest_hash,
+    Position as LogPosition, Quarantine, Record as LogRecord, Shape, Unread, manifest_hash,
 };
 pub use crate::vacuum::Charged;
 pub use crate::write::idle_deltas_checked;

@@ -9,7 +9,7 @@ use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Phase};
 use crate::storage::{
     ArchiveStatus, BackupError, BackupRun, Envelope, Finding, Manifest, PageError, PageExclusive,
-    Pid, Verification,
+    Pid, Unread, Verification,
 };
 use crate::write::{self, Found, HoldWait, VerifyScope};
 
@@ -175,14 +175,16 @@ impl<'a, R: Runtime> Testing<'a, R> {
         )
     }
 
-    /// Returns what a check of `page` against the retained log finds, as storage reports it.
-    pub fn check_page(self, page: Pid) -> Vec<Finding> {
+    /// Returns what a check of `page` against the retained log finds, as storage reports it, or
+    /// the page when the device failed to read it.
+    pub fn check_page(self, page: Pid) -> Result<Vec<Finding>, PageError> {
         let pager = self.db.tested_pager();
         pager.check_page(page, &pager.read_log(true))
     }
 
-    /// Returns what the background scrub's check of `page` finds, while writers run.
-    pub fn scrub_page(self, page: Pid) -> Vec<Found> {
+    /// Returns what the background scrub's check of `page` finds, while writers run, or the read
+    /// the device failed.
+    pub fn scrub_page(self, page: Pid) -> Result<Vec<Found>, Unread> {
         let w = self.db.tested_db();
         w.scrub_page(page, &w.scrub_log())
     }

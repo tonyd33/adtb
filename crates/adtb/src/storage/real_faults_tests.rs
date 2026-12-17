@@ -13,7 +13,7 @@ use adtb_testkit::seeds::assert_reached;
 use crate::btree;
 use crate::runtime::FatalIo;
 use crate::storage::policy::Holder;
-use crate::storage::{Damage as PageDamage, Finding, Pid, Quarantine};
+use crate::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
 use crate::testing::{Failed, Object};
 use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
@@ -751,6 +751,18 @@ fn judge_pages(
                 "seed {seed}: {what}: {finding:?} with the log undamaged"
             ),
             Finding::Unlisted => panic!("seed {seed}: {what}: the damage list overflowed"),
+        }
+    }
+    for unread in verified.unread() {
+        match unread {
+            Unread::Page(e) => {
+                blame.page(seed, what, e.pid.0, false);
+                named.insert(e.pid.0);
+            }
+            Unread::Log(_) => assert!(
+                blame.log.is_some(),
+                "seed {seed}: {what}: {unread:?} with the log undamaged"
+            ),
         }
     }
     for (pid, damage) in db.tested_pager().damaged() {

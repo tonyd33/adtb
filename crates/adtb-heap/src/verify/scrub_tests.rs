@@ -49,7 +49,7 @@ fn a_page_checked_against_a_writer_on_real_threads_finds_nothing() {
                     for _ in 0..200 {
                         let found = pager.check_page(page, &log);
                         assert_eq!(
-                            Vec::<crate::storage::Finding>::new(),
+                            Ok(Vec::<crate::storage::Finding>::new()),
                             found,
                             "checker {c}, check {checks}"
                         );
