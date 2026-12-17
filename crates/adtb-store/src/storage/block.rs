@@ -614,6 +614,7 @@ pub(super) fn scan<S: LogSource>(
         }
         let mut resume = None;
         let mut blank_to = pos;
+        let mut unread = false;
         for at in img.blocks_from(pos) {
             if at < blank_to {
                 continue;
@@ -622,13 +623,18 @@ pub(super) fn scan<S: LogSource>(
                 let run = img.blank_run(at);
                 if run > 0 {
                     blank_to = Lsn(at.0 + run);
+                    unread = false;
                     continue;
                 }
             }
-            match img.slot(at) {
+            let slot = img.slot(at);
+            // One finding names the first block of each run the device failed to read.
+            let after_unread = std::mem::replace(&mut unread, slot == Slot::Unreadable);
+            match slot {
                 Slot::Missing => {}
+                Slot::Unreadable if after_unread => {}
                 Slot::Unreadable => out.findings.push(LogFinding {
-                    lsn: Lsn(at.0 - at.0 % img.segment),
+                    lsn: at,
                     problem: LogProblem::Unreadable,
                 }),
                 Slot::Bytes(b) => match read_block(at, &b) {

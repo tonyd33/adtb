@@ -468,3 +468,81 @@ fn every_entry_retries_the_failed_read_and_an_open_given_migrations_fails_naming
         "an open given migrations fails naming the read"
     );
 }
+
+/// Every read of a log segment an open makes, failed alone: an open the failure refuses fails
+/// with an I/O failure naming a log block the failed read covers, whether the read lies below the
+/// end of the log or wholly past it. The log's segments span several reads, and its end lies in
+/// the first read of its last segment.
+#[test]
+fn an_open_a_failed_log_read_refuses_names_a_block_the_read_covers() {
+    crash::silence_fatal_panics();
+    let opts = || OpenOptions {
+        testing: Knobs::default().with_segment_size(256 * 1024),
+        ..options()
+    };
+    let mut sim = Sim::new(7, Config::default());
+    process::run(&mut sim, |rt| {
+        let db = open::opened(&rt, FILE, &Log::new([APP]), &opts());
+        for chunk in names().chunks(8).take(4) {
+            let rows: Vec<String> = chunk
+                .iter()
+                .map(|n| format!("insert users {{ name: {n} }}"))
+                .collect();
+            api::results(&db, &rows.join("\n"));
+        }
+        db.close().expect("the database closes");
+    });
+    let files = sim.files();
+    let mut sim = Sim::with_files(7, Config::default(), files.clone());
+    let (reads, end) = process::run(&mut sim, |rt| {
+        let log = rt.logged(LogOps::SegmentReads.matched());
+        let db = open::opened(&rt, FILE, &Log::new([APP]), &opts());
+        let end = db.testing().probe().durable().0;
+        db.close().expect("the database closes");
+        (log.entries(), end)
+    });
+    let (mut refused, mut past_end) = (0, 0);
+    for (n, read) in (0..).zip(&reads) {
+        let path = read.path().expect("a read names its segment");
+        let base = path
+            .strip_prefix(&format!("{LOG_DIR}/"))
+            .and_then(|name| u64::from_str_radix(name, 16).ok())
+            .expect("a segment's name is its first LSN");
+        let start = base + read.offset().expect("a read has an offset");
+        let covered = start..start + read.length().expect("a read has a length");
+        let mut sim = Sim::with_files(7, Config::default(), files.clone());
+        let mut failed = None;
+        let body = |rt: SimRuntime| {
+            rt.arm(LogOps::SegmentReads.matched());
+            rt.plan(Plan::new().at(n, fail()));
+            failed = open::open(&rt, FILE, &Log::new([APP]), &opts()).err();
+        };
+        let outcome = crash::run_process(&mut sim, Box::new(body));
+        assert_eq!(Outcome::Finished, outcome, "read {n} at {covered:?}");
+        let Some(failed) = failed else {
+            continue;
+        };
+        let OpenError::Io(e) = &failed else {
+            panic!("read {n} at {covered:?}: the open fails as no I/O failure does: {failed:?}");
+        };
+        let text = e.to_string();
+        let named = text
+            .strip_prefix("the log block at LSN ")
+            .and_then(|t| t.strip_suffix(" is unreadable"))
+            .and_then(|lsn| lsn.parse::<u64>().ok());
+        assert!(
+            named.is_some_and(|lsn| covered.contains(&lsn)),
+            "read {n} at {covered:?}: the open names {text:?}"
+        );
+        refused += 1;
+        if covered.start >= end {
+            past_end += 1;
+        }
+    }
+    adtb_testkit::seeds::assert_reached("an open a failed log read refuses", refused, 1);
+    adtb_testkit::seeds::assert_reached(
+        "a refused open's read wholly past the log end",
+        past_end,
+        1,
+    );
+}
