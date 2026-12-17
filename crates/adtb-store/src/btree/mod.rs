@@ -5,6 +5,7 @@ mod index;
 mod leaf;
 mod node;
 mod tree;
+mod unlink;
 mod verify;
 
 #[cfg(test)]

@@ -47,13 +47,16 @@ fn id_of(entry: &[u8]) -> u32 {
 }
 
 /// How the entries of a run are built from key ids.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Shape {
     /// Whole, as [`entry`] builds them.
     Whole,
     /// Sixteen ids to a four-byte key, each a remainder of that key, so that
     /// leaves keep postings.
     Grouped,
+    /// A long prefix shared by every key, then the id, so that separators are long and the
+    /// tree grows inner levels over few keys.
+    Long,
 }
 
 impl Shape {
@@ -66,6 +69,11 @@ impl Shape {
                 e.resize(44, id as u8);
                 e
             }
+            Shape::Long => {
+                let mut e = vec![7; 300];
+                e.extend_from_slice(&id.to_be_bytes());
+                e
+            }
         }
     }
 
@@ -73,6 +81,7 @@ impl Shape {
         match self {
             Shape::Whole => id_of(e),
             Shape::Grouped => u32::from_be_bytes(e[4..8].try_into().unwrap()),
+            Shape::Long => u32::from_be_bytes(e[300..].try_into().unwrap()),
         }
     }
 }
@@ -84,7 +93,7 @@ impl Entries for Shape {
 
     fn key_len(&self, _: &[u8]) -> Option<usize> {
         match self {
-            Shape::Whole => None,
+            Shape::Whole | Shape::Long => None,
             Shape::Grouped => Some(4),
         }
     }
@@ -350,6 +359,22 @@ fn leaves_emptied_and_refilled_by_many_threads_stay_linearizable_by_key() {
     let mut overlaps = 0;
     for seed in sweep(SEEDS) {
         overlaps += concurrent_run(seed, 5, 120, 32, Keys::Runs(16), Shape::Whole).1;
+    }
+    assert!(
+        overlaps >= share(SEEDS, 100),
+        "only {overlaps} overlapping pairs"
+    );
+}
+
+#[test]
+fn inner_pages_dissolved_by_many_threads_stay_linearizable_by_key() {
+    const SEEDS: Range<u64> = 0..3;
+    let mut overlaps = 0;
+    for seed in sweep(SEEDS) {
+        let before = super::unlink::UNLINKED[super::unlink::DISSOLVED].load(Relaxed);
+        overlaps += concurrent_run(seed, 5, 40, 32, Keys::Runs(64), Shape::Long).1;
+        let dissolved = super::unlink::UNLINKED[super::unlink::DISSOLVED].load(Relaxed) - before;
+        assert!(dissolved >= 4, "seed {seed}: {dissolved} pages dissolved");
     }
     assert!(
         overlaps >= share(SEEDS, 100),
@@ -668,28 +693,31 @@ fn reopen(rt: SimRuntime, world: &Mutex<World>, shape: Shape, repaired: &mut usi
     Reopen::found(problems)
 }
 
-/// Run seeds 0 and 1, one of each shape; the profile `deep` sweeps seeds 0..4 at its size.
+/// Run seeds 0 to 2, one of each shape, the long entries dissolving pages above the leaves
+/// between crashes; the profile `deep` sweeps seeds 0..6 at its size.
 #[test]
 fn threads_crashed_together_recover_a_prefix_of_each_threads_operations() {
-    const SEEDS: Range<u64> = 0..2;
-    let seeds = if every_case() { sweep(0..4) } else { SEEDS };
-    let (mut crashes, mut repaired) = (0, 0);
+    use super::unlink::{DISSOLVED, UNLINKED};
+    const SEEDS: Range<u64> = 0..3;
+    let seeds = if every_case() { sweep(0..6) } else { SEEDS };
+    let (mut crashes, mut repaired, mut dissolved) = (0, 0, 0);
     for seed in seeds {
-        let shape = if seed % 2 == 0 {
-            Shape::Whole
-        } else {
-            Shape::Grouped
-        };
+        let shape = [Shape::Whole, Shape::Grouped, Shape::Long][seed as usize % 3];
+        let before = UNLINKED[DISSOLVED].load(Relaxed);
         let (c, r) = threaded_crash_rounds(seed, 5, 2, shape);
         crashes += c;
         repaired += r;
+        if shape == Shape::Long {
+            dissolved += UNLINKED[DISSOLVED].load(Relaxed) - before;
+        }
     }
-    eprintln!("{crashes} crashes, {repaired} left a split to finish");
+    eprintln!("{crashes} crashes, {repaired} left a split to finish, {dissolved} dissolved");
     assert!(crashes >= share(SEEDS, 5), "only {crashes} crashes");
     assert!(
         repaired >= share(SEEDS, 2),
         "only {repaired} crashes left a split incomplete"
     );
+    assert!(dissolved >= 1, "no page above the leaves dissolved in a crash round");
 }
 
 /// Fill a tree with the even keys below `2 * n`, then run `retain` dropping
@@ -794,7 +822,6 @@ fn emptied_leaves_are_unlinked_freed_and_reused() {
         for id in (0..n).rev() {
             assert_eq!(tree.insert(pager, &entry(id)), Ok(true));
         }
-        let full = leaves(pager, &tree);
         let before = allocated(pager);
         for id in 0..n {
             assert_eq!(tree.delete(pager, &entry(id)), Ok(true));
@@ -802,11 +829,11 @@ fn emptied_leaves_are_unlinked_freed_and_reused() {
         assert_eq!(tree.verify(pager), Ok(Vec::new()));
         let pages: BTreeSet<Pid> = tree.pages(pager).unwrap().into_iter().collect();
         assert_eq!(allocated(pager), pages);
-        let parents = pages.len() - leaves(pager, &tree);
+        let height = usize::from(tree.height(pager).unwrap());
         assert!(
-            leaves(pager, &tree) <= parents,
-            "{} leaves of {full} left under {parents} parents",
-            leaves(pager, &tree)
+            pages.len() <= height + 1,
+            "{} pages at height {height}",
+            pages.len()
         );
         for id in (0..n).rev() {
             assert_eq!(tree.insert(pager, &entry(id)), Ok(true));
@@ -894,49 +921,92 @@ fn an_insert_into_a_full_leaf_deletes_dead_entries_before_splitting() {
     });
 }
 
-#[test]
-fn a_parents_first_child_is_unlinked_when_it_empties() {
-    with_tree(34, |pager, tree| {
-        let n = 400;
-        for id in 0..n {
-            assert_eq!(tree.insert(pager, &entry(id)), Ok(true));
-        }
-        assert_eq!(tree.height(pager), Ok(1));
-        assert!(leaves(pager, &tree) > 20);
-        for id in 0..n - 1 {
-            assert_eq!(tree.delete(pager, &entry(id)), Ok(true));
-        }
-        assert_eq!(tree.verify(pager), Ok(vec![entry(n - 1)]));
-        assert_eq!(leaves(pager, &tree), 1);
-        let pages: BTreeSet<Pid> = tree.pages(pager).unwrap().into_iter().collect();
-        assert_eq!(allocated(pager), pages);
-    });
+/// Returns the pages of `tree` and how many of its leaves hold an entry.
+fn held(pager: &Pager<SimRuntime>, tree: &BTree) -> (usize, usize) {
+    let pages = tree.pages(pager).unwrap();
+    let full = pages
+        .iter()
+        .map(|&p| pager.read(p).unwrap())
+        .filter(|page| {
+            let leaf = kind(page) == PageKind::IndexLeaf as u16;
+            leaf && super::node::Node::new(page).unwrap().count() > 0
+        })
+        .count();
+    (pages.len(), full)
 }
 
+/// A tree whose key range churns holds pages bounded by its live entries, not by the entries it
+/// ever held: at most one page per level of the tree for each leaf holding an entry and one
+/// more. Space: n and 2n keys inserted ascending, descending and in a fixed scattered order, each
+/// deleted once 40 later keys are in, and n and 2n keys inserted ascending then deleted in the
+/// scattered order down to 40; every way an unlink takes is reached.
 #[test]
-fn first_children_unlink_across_parents() {
-    with_tree(35, |pager, tree| {
-        let long = |id: u32| {
-            let mut e = vec![7; 300];
-            e.extend_from_slice(&id.to_be_bytes());
-            e
+fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
+    use super::unlink::{ABOVE_ONE, ACROSS_PARENTS, ONTO_LEFT, UNLINKED};
+    let long = |id: u32| {
+        let mut e = vec![7; 600];
+        e.extend_from_slice(&id.to_be_bytes());
+        e
+    };
+    let window = 40;
+    let kinds = [ONTO_LEFT, ACROSS_PARENTS, ABOVE_ONE];
+    let counted = || kinds.map(|k| UNLINKED[k].load(Relaxed));
+    let before = counted();
+    for n in [3000_u32, 6000] {
+        let scattered: Vec<u32> = (0..n).map(|i| i * 7919 % n).collect();
+        let churn = |ids: Vec<u32>| -> Vec<(bool, u32)> {
+            let mut ops = Vec::new();
+            for (i, &id) in ids.iter().enumerate() {
+                ops.push((true, id));
+                if i >= window {
+                    ops.push((false, ids[i - window]));
+                }
+            }
+            ops
         };
-        let n = 3000;
-        for id in 0..n {
-            assert_eq!(tree.insert(pager, &long(id)), Ok(true));
-        }
-        assert!(tree.height(pager).unwrap() >= 2);
-        for id in 0..n - 1 {
-            assert_eq!(tree.delete(pager, &long(id)), Ok(true));
-        }
-        assert_eq!(tree.verify(pager), Ok(vec![long(n - 1)]));
-        let pages: BTreeSet<Pid> = tree.pages(pager).unwrap().into_iter().collect();
-        assert_eq!(allocated(pager), pages);
-        let inner = pages.len() - leaves(pager, &tree);
-        assert!(
-            leaves(pager, &tree) < inner,
-            "{} leaves under {inner} inner pages",
-            leaves(pager, &tree)
+        let drain = (0..n).map(|id| (true, id));
+        let drain = drain.chain(
+            scattered[..n as usize - window]
+                .iter()
+                .map(|&id| (false, id)),
         );
-    });
+        let cases = [
+            churn((0..n).collect()),
+            churn((0..n).rev().collect()),
+            churn(scattered.clone()),
+            drain.collect(),
+        ];
+        for (o, ops) in cases.iter().enumerate() {
+            with_tree(36, |pager, tree| {
+                let mut live = BTreeSet::new();
+                for &(insert, id) in ops {
+                    let done = if insert {
+                        live.insert(id);
+                        tree.insert(pager, &long(id))
+                    } else {
+                        live.remove(&id);
+                        tree.delete(pager, &long(id))
+                    };
+                    assert_eq!(done, Ok(true), "n {n} case {o}");
+                }
+                let live = live.into_iter().map(long).collect();
+                assert_eq!(tree.verify(pager), Ok(live), "n {n} case {o}");
+                let pages: BTreeSet<Pid> = tree.pages(pager).unwrap().into_iter().collect();
+                assert_eq!(allocated(pager), pages, "n {n} case {o}");
+                let height = usize::from(tree.height(pager).unwrap());
+                let (held, full) = held(pager, &tree);
+                assert!(height >= 2, "n {n} case {o}: height {height}");
+                let bound = (height + 1) * (full + 1);
+                assert!(
+                    held <= bound,
+                    "n {n} case {o}: {held} pages over {full} full leaves at height {height}"
+                );
+            });
+        }
+    }
+    let reached: Vec<usize> = counted().iter().zip(before).map(|(a, b)| a - b).collect();
+    assert!(
+        reached.iter().all(|&k| k >= 1),
+        "unlinks onto the left, across parents and above one level: {reached:?}"
+    );
 }

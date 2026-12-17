@@ -221,7 +221,7 @@ pub(super) fn visit<R: Runtime, T>(
 
 /// Returns the node of a page under a latch, refusing a page that is not a
 /// node of `owner`.
-fn latched<'a>(page: &'a [u8], pid: Pid, owner: u32) -> Result<Node<'a>, Error> {
+pub(super) fn latched<'a>(page: &'a [u8], pid: Pid, owner: u32) -> Result<Node<'a>, Error> {
     node_of(page, owner).map_err(node_fault(pid))
 }
 
@@ -261,7 +261,7 @@ fn marked_complete<R: Runtime>(g: &PageExclusive<'_, R>) -> Result<Vec<u8>, Erro
 }
 
 /// Returns a copy of the latched node `g` marked as unlinked from its tree.
-fn marked_deleted<R: Runtime>(g: &PageExclusive<'_, R>) -> Result<Vec<u8>, Error> {
+pub(super) fn marked_deleted<R: Runtime>(g: &PageExclusive<'_, R>) -> Result<Vec<u8>, Error> {
     let (copy, ()) = node::edit(g, |n| {
         n.set_deleted();
         Ok(())
@@ -384,7 +384,7 @@ impl BTree {
 
     /// Returns the page at `level` whose range holds the keys just below
     /// `key`: the one whose high key is `key`, if a page's low key is.
-    fn descend_before<R: Runtime>(
+    pub(super) fn descend_before<R: Runtime>(
         &self,
         pager: &Pager<R>,
         key: &[u8],
@@ -591,7 +591,7 @@ impl BTree {
     /// Returns the exclusive latch on the page at `level` whose range holds
     /// `key`, found from page `from`, which is at or above that level, and
     /// the first page passed by a right link without a downlink.
-    fn latch<'p, R: Runtime>(
+    pub(super) fn latch<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
         from: Pid,
@@ -660,6 +660,19 @@ impl BTree {
                 }
             }
         }
+    }
+
+    /// Returns the low key of the page at `level` whose range holds `key`, read on its own.
+    pub(super) fn low_at<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        key: &[u8],
+        level: u16,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let low = |n: &Node| Ok(n.low()?.map(<[u8]>::to_vec));
+        Ok(self
+            .descend_to(pager, self.root, key, level, Side::At, low)?
+            .1)
     }
 
     /// Returns what `f` makes of the leaf whose range holds `key`, read on
@@ -866,7 +879,11 @@ impl BTree {
     }
 
     /// Finish `split`, if there is one.
-    fn finish_all<R: Runtime>(&self, pager: &Pager<R>, split: Option<Split>) -> Result<(), Error> {
+    pub(super) fn finish_all<R: Runtime>(
+        &self,
+        pager: &Pager<R>,
+        split: Option<Split>,
+    ) -> Result<(), Error> {
         if let Some(s) = split {
             self.finish(pager, s)?;
         }
@@ -920,7 +937,7 @@ impl BTree {
             .map_err(malformed)?;
         drop(g);
         if let Some(low) = emptied.transpose().map_err(malformed)? {
-            self.unlink(pager, low.as_deref())?;
+            self.unlink(pager, low.as_deref(), 0)?;
         }
         self.finish_all(pager, passed)?;
         Ok(true)
@@ -968,7 +985,7 @@ impl BTree {
             }
             drop(g);
             if emptied {
-                self.unlink(pager, low.as_deref())?;
+                self.unlink(pager, low.as_deref(), 0)?;
             }
             let Some(h) = high else {
                 return Ok(Walk::Done(deleted));
@@ -980,191 +997,38 @@ impl BTree {
         }
     }
 
-    /// Unlink the empty leaf whose low key is `low`, `None` for the leftmost,
-    /// from its parent and its siblings, and free it, in one change. Returns
-    /// whether it did.
-    ///
-    /// The leaf's range goes to its left sibling under the same parent,
-    /// whose high key becomes the leaf's. If there is none, or it has no room
-    /// for that key, the range goes to the right sibling, whose low key and
-    /// separator in the parent become the leaf's; the left sibling, under
-    /// this parent or the one before, then only takes the leaf's right link.
-    /// It latches the parent, then the left sibling, then the leaf and its right
-    /// sibling. Does nothing if the leaf is no longer empty, is the rightmost
-    /// of its level, lacks its downlink, or is its parent's only child, or if
-    /// neither sibling can take its range. Fail with `Malformed` naming the page under the leaf's
-    /// downlink when it is not a leaf.
-    fn unlink<R: Runtime>(&self, pager: &Pager<R>, low: Option<&[u8]>) -> Result<bool, Error> {
-        if self.height(pager)? == 0 {
-            return Ok(false);
-        }
-        let key = low.unwrap_or_default();
-        let (mut parent, passed) = self.latch(pager, self.root, key, 1)?;
-        let ppid = parent.pid();
-        let done = match self.unlink_under(pager, &mut parent, low) {
-            Err(Error::Rot(Rot::Malformed(p))) if p == ppid => {
-                Err(Error::Page(parent.refuse(Shape::Frame)))
-            }
-            done => {
-                drop(parent);
-                done
-            }
-        };
-        self.finish_all(pager, passed)?;
-        done
-    }
-
-    /// Returns [`Rot::Malformed`] naming `parent` for a fault judged under its latch.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-    fn unlink_under<'p, R: Runtime>(
-        &self,
-        pager: &'p Pager<R>,
-        parent: &mut PageExclusive<'p, R>,
-        low: Option<&[u8]>,
-    ) -> Result<bool, Error> {
-        let key = low.unwrap_or_default();
-        let ppid = parent.pid();
-        let pm = node_fault(ppid);
-        let pn = latched(parent, ppid, self.owner)?;
-        let j = pn.search(key, true).map_err(pm)?;
-        if j >= pn.count() || pn.key(j).map_err(pm)? != key {
-            return Ok(false);
-        }
-        if low.is_none() && pn.low().map_err(pm)?.is_some() {
-            return Ok(false);
-        }
-        let lpid = pn.child(j).map_err(pm)?;
-        let next_link = if j + 1 < pn.count() {
-            Some((
-                pn.child(j + 1).map_err(pm)?,
-                pn.key(j + 1).map_err(pm)?.to_vec(),
-            ))
-        } else {
-            None
-        };
-        let first = j == 0;
-        let mut left = match low {
-            None => None,
-            Some(low) => match self.left_of(pager, (ppid, &pn), j, lpid, low)? {
-                Some(x) => Some(x),
-                None => return Ok(false),
-            },
-        };
-        let mut leaf = pager.exclusive(lpid)?;
-        let ln = latched(&leaf, lpid, self.owner)?;
-        if !ln.is_leaf() {
-            return Err(malformed(ppid));
-        }
-        let lf = node::fences(&ln).map_err(node_fault(lpid))?;
-        let (Some(rpid), Some(lhigh)) = (lf.right, lf.high) else {
-            return Ok(false);
-        };
-        if ln.count() > 0 || ln.incomplete() {
-            return Ok(false);
-        }
-        let mut freed = pager.reserve();
-        freed.free(lpid);
-        if let Some(x) = left.as_mut().filter(|_| !first) {
-            let xpid = x.pid();
-            let xm = node_fault(xpid);
-            let xn = latched(x, xpid, self.owner)?;
-            let xf = node::fences(&xn).map_err(xm)?;
-            let shrinks = xf.high.as_ref().map_or(0, Vec::len);
-            if xn.room().map_err(xm)? + shrinks >= lhigh.len() {
-                let x_items = xn.items().map_err(xm)?;
-                let (unlinked, ()) = node::edit(parent, |n| {
-                    n.remove(j);
-                    Ok(())
-                })
-                .map_err(pm)?;
-                let deleted = marked_deleted(&leaf)?;
-                pager.update_all_with(freed, &mut [parent, x, &mut leaf], |p| {
-                    p[0].copy_from_slice(&unlinked);
-                    let bounds = Bounds {
-                        high: Some(&lhigh),
-                        right: Some(rpid),
-                        ..xf.bounds()
-                    };
-                    node::build(p[1], 0, &x_items, bounds);
-                    p[2].copy_from_slice(&deleted);
-                })?;
-                return Ok(true);
-            }
-        }
-        let Some((next, sep)) = next_link.filter(|(c, k)| *c == rpid && *k == lhigh) else {
-            return Ok(false);
-        };
-        let mut right = pager.exclusive(next)?;
-        let rn = latched(&right, next, self.owner)?;
-        let rm = node_fault(next);
-        let grows = key.len().saturating_sub(sep.len());
-        if rn.incomplete() || rn.room().map_err(rm)? < grows {
-            return Ok(false);
-        }
-        let r_items = rn.items().map_err(rm)?;
-        let rf = node::fences(&rn).map_err(rm)?;
-        let x_page = match &left {
-            Some(x) => {
-                let xpid = x.pid();
-                let xn = latched(x, xpid, self.owner)?;
-                let xm = node_fault(xpid);
-                Some((xn.items().map_err(xm)?, node::fences(&xn).map_err(xm)?))
-            }
-            None => None,
-        };
-        let (relinked, ()) = node::edit(parent, |n| {
-            n.remove(j + 1);
-            let mut items = n.view().items()?;
-            items[j].child = Some(next);
-            n.rebuild(&items)
-        })
-        .map_err(pm)?;
-        let deleted = marked_deleted(&leaf)?;
-        let mut pages: Vec<&mut PageExclusive<'p, R>> = vec![parent, &mut leaf, &mut right];
-        pages.extend(left.as_mut());
-        pager.update_all_with(freed, &mut pages, |p| {
-            p[0].copy_from_slice(&relinked);
-            p[1].copy_from_slice(&deleted);
-            let r_bounds = Bounds { low, ..rf.bounds() };
-            node::build(p[2], 0, &r_items, r_bounds);
-            if let Some((x_items, xf)) = &x_page {
-                let x_bounds = Bounds {
-                    right: Some(next),
-                    ..xf.bounds()
-                };
-                node::build(p[3], 0, x_items, x_bounds);
-            }
-        })?;
-        Ok(true)
-    }
-
-    /// Returns the exclusive latch on the leaf whose right link names `lpid`,
+    /// Returns the exclusive latch on the page at `level` whose right link names `lpid`,
     /// the child at slot `j` of the latched `parent`, given by page id and
-    /// node, with low key `low`, or `None` if the leaf at the parent's first
+    /// node, with low key `low`, or `None` if the page at the parent's first
     /// slot has no such left neighbour now.
     ///
     /// For a later slot, walks right from the child before it under the same
-    /// parent; for the first, finds the neighbour under the parent's left
-    /// sibling by a descent to the keys just below `low`. Refuses, under its
-    /// latch, a leaf of the walk whose right link passes `low` without naming
+    /// parent; for the first, takes `before`, the page a descent to the keys just below `low`
+    /// reached before the parent was latched, and returns `None` when, latched, it is not a live
+    /// node of this tree at `level` linking to `lpid` with high key `low`: that descent held no
+    /// latch, so such a page is a stale read, not damage. Refuses, under its
+    /// latch, a page of the walk whose right link passes `low` without naming
     /// `lpid` or names a page whose low key is not its high key.
-    fn left_of<'p, R: Runtime>(
+    pub(super) fn left_of<'p, R: Runtime>(
         &self,
         pager: &'p Pager<R>,
-        parent: (Pid, &Node),
+        (parent, before): ((Pid, &Node), Option<Pid>),
         j: usize,
-        lpid: Pid,
+        (lpid, level): (Pid, u16),
         low: &[u8],
     ) -> Result<Option<PageExclusive<'p, R>>, Error> {
         let (ppid, pn) = parent;
         let pm = node_fault(ppid);
         if j == 0 {
-            let start = self.descend_before(pager, low, 0)?;
+            let Some(start) = before.filter(|&b| b != ppid) else {
+                return Ok(None);
+            };
             let x = pager.exclusive(start)?;
-            let xn = latched(&x, start, self.owner)?;
-            let high = xn.high().map_err(node_fault(start))?;
-            let linked = !xn.deleted() && xn.level() == 0 && xn.right() == Some(lpid);
-            return Ok((linked && high == Some(low)).then_some(x));
+            let linked = node_of(&x, self.owner).is_ok_and(|xn| {
+                let at = !xn.deleted() && xn.level() == level && xn.right() == Some(lpid);
+                at && xn.high() == Ok(Some(low))
+            });
+            return Ok(linked.then_some(x));
         }
         let mut x = pager.exclusive(pn.child(j - 1).map_err(pm)?)?;
         loop {

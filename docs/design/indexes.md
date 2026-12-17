@@ -359,8 +359,10 @@ key is at or below the key sought, and, reached by a right link, whose
 low key is the high key of the page whose link it followed; a page that
 fails while the page that led to it is unchanged is malformed, and
 otherwise the reader starts again from the root. A writer checks the
-same under the page's exclusive latch. Pages of the leaf level are the
-only ones unlinked.
+same under the page's exclusive latch. A leaf is unlinked when it
+empties, a page one level above the leaves when its one child is an
+empty leaf, and a page higher up when it has one child and the unlink
+of that child, as its parent's only child, needs it, as below.
 
 A malformed page, and a leaf holding an entry that does not decode
 under its index's key schema, are refused as out of shape
@@ -382,6 +384,10 @@ Invariants:
 - A tree operation holds at most four latches at once, besides the
   allocation bitmap page an allocating or freeing update latches for
   itself.
+- A thread holding a latch on a page of the tree reads no page of a
+  higher level, optimistically or under a latch: a descent it needs
+  runs before it takes its first latch, and what it found is checked
+  again under the latches.
 
 Postconditions:
 
@@ -486,12 +492,42 @@ becomes the leaf's, or, when there is none or it has no room for that
 key, to its right sibling, whose low key and separator become the
 leaf's. A parent's first child goes to its right sibling; its left
 sibling, under the parent before, only takes its right link, and is
-found by a descent to the keys just below the leaf's low key. The
-change latches the parent, then the left sibling, then the leaf and its
-right sibling. A leaf is left in place when it is the rightmost of its
-level, its parent's only child, lacks its downlink, or neither sibling
-can take its range; inner pages are never unlinked, so height never
-shrinks.
+found by a descent to the keys just below the leaf's low key, made
+before the parent is latched. That page is judged once latched: when
+it is no longer a live page of the tree at the leaf's level whose right
+link names the leaf and whose high key is the leaf's low key, whatever
+its bytes, the descent was stale and the leaf is left in place, not
+refused. The change latches the parent, then the
+left sibling, then the leaf and its right sibling. A leaf is left in
+place when it is the rightmost of its level, lacks its downlink, or
+neither sibling can take its range.
+
+A leaf that empties as its parent's only child is unlinked once its
+parent is dissolved: the parent's one downlink moves to the parent's
+left sibling under the same parent, as its last, or, for a first
+child, to its right sibling, as its first, that sibling taking the
+parent's range as a leaf's sibling takes a leaf's; the parent is
+unlinked and freed in the same change, and the leaf then has a sibling
+under its new parent. A parent that is itself its parent's only child
+is dissolved first, the same way one level up, so a chain of only
+children over an empty leaf goes level by level. A page two or more
+levels above the leaves is dissolved on its one child alone, without
+reading what that child holds, so one a writer filled meanwhile is
+still dissolved; the tree stays whole and only a page is freed. The
+change latches
+the grandparent, then the left sibling, then the parent and its right
+sibling, and reads the leaf; it is not made for the root, a page that
+is the rightmost of its level or lacks its downlink, or when the
+sibling has no room for the downlink. The root never moves, so height
+never shrinks; it grows only with the entries held at once.
+
+Bound: once every leaf that emptied was unlinked with no other writer
+beside it and no sibling short of room, every leaf but the rightmost
+of its level holds an entry, and every page above the leaves has a
+child and its downlink, so a tree of height `h` with `L` leaves holding
+an entry holds at most `(h + 1)(L + 1)` pages, whatever it held
+before. A leaf left empty beside a writer is unlinked again by the
+next predicate pass that reaches it.
 
 The page is freed at once rather than after every reader that may hold
 its id has finished, because no reader trusts an id it holds: the fence

@@ -573,7 +573,7 @@
 "crates/adtb-sim/tests/storage/damage_search/mod.rs" = 4
 "crates/adtb-sim/tests/storage/damage_search/world.rs" = 3
 "crates/adtb-sim/tests/storage/io_contract.rs" = 1
-"crates/adtb-store/src/btree/tree.rs" = 4
+"crates/adtb-store/src/btree/tree.rs" = 3
 "crates/adtb-store/src/mvcc/clog_tests.rs" = 5
 "crates/adtb-store/src/mvcc/tests.rs" = 1
 "crates/adtb-store/src/mvcc/txn.rs" = 1
