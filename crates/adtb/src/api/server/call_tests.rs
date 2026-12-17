@@ -141,12 +141,10 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
             };
             db.testing().plant(refused).expect("planted");
         };
+        let unreadable = format!("page {} is unreadable", page.0);
         let failed = Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!(
-                    "a commit log page is damaged: page {} is unreadable",
-                    page.0
-                ),
+                detail: unreadable.clone(),
             },
         };
         let unrecorded = e.db.txns().unrecorded_aborts();
@@ -159,7 +157,8 @@ fn waiting_write(then: impl FnOnce(Waiting<'_>)) -> (Left, Error) {
         });
         let settled = shared.state.lock(&e.rt).settled.clone();
         let counted = e.db.txns().unrecorded_aborts() - unrecorded;
-        db.close().expect("the database closes");
+        let unwritten = crate::test_world::api::windows_unwritten(&unreadable);
+        assert_eq!(Err(unwritten), db.close(), "the close");
         ((settled, counted), failed)
     })
 }
@@ -241,12 +240,10 @@ fn stopped_while_committing() -> (Left, Error) {
                 pager.plant_damage(page, Damage::Unreadable);
             }
         });
+        let unreadable = format!("page {} is unreadable", page.0);
         let failed = Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!(
-                    "a commit log page is damaged: page {} is unreadable",
-                    page.0
-                ),
+                detail: unreadable.clone(),
             },
         };
         let unrecorded = e.db.txns().unrecorded_aborts();
@@ -255,7 +252,8 @@ fn stopped_while_committing() -> (Left, Error) {
         let counted = e.db.txns().unrecorded_aborts() - unrecorded;
         drop(call);
         db.testing().on_step(|_| {});
-        db.close().expect("the database closes");
+        let unwritten = crate::test_world::api::windows_unwritten(&unreadable);
+        assert_eq!(Err(unwritten), db.close(), "the close");
         ((settled, counted), failed)
     })
 }

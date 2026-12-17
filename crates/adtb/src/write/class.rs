@@ -88,12 +88,13 @@ pub(crate) enum Met {
     Absent(Holder),
 }
 
-/// Returns the page whose damage made the transactions layer refuse a call.
+/// Returns the page whose damage, or whose read the device failed, made the transactions layer
+/// refuse a call.
 fn transactions_page(e: &crate::mvcc::Error) -> Option<PageError> {
     use crate::btree::Error as B;
     use crate::mvcc::Error as T;
     match e {
-        T::Corrupt(p) | T::History(B::Page(p)) => Some(*p),
+        T::Corrupt(p) | T::Unread(p) | T::History(B::Page(p)) => Some(*p),
         T::History(B::Rot(_) | B::TooLong { .. } | B::Key(_)) | T::Exhausted | T::Closed => None,
     }
 }

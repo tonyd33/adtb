@@ -139,6 +139,15 @@ fn write_rows() -> Vec<Row> {
             storage_failure("a commit log page is damaged: page 3 fails its checksum"),
         ),
         row(
+            write::Error::Transactions(mvcc::Error::Unread(PageError {
+                pid: Pid(3),
+                damage: Damage::Unreadable,
+            })),
+            Class::Transactions,
+            true,
+            storage_failure("page 3 is unreadable"),
+        ),
+        row(
             write::Error::Transactions(mvcc::Error::Exhausted),
             Class::Transactions,
             true,
@@ -684,7 +693,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 90;
+const SLOTS: usize = 91;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -700,6 +709,7 @@ fn slot(e: &write::Error) -> usize {
         },
         write::Error::Transactions(e) => match e {
             mvcc::Error::Corrupt(_) => 5,
+            mvcc::Error::Unread(_) => 90,
             mvcc::Error::Exhausted => 6,
             mvcc::Error::History(_) => 7,
             mvcc::Error::Closed => 8,

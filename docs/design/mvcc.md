@@ -243,9 +243,8 @@ progress and the id is not unresolved, the lookup counts it running.
 - A dropped guard aborts the id best effort: a failure to record the
   abort is counted, not returned, and a guard dropped while its thread
   panics, or after its pager closes, records nothing.
-- An abort whose record fails, which refuses the database whole, or
-  that records nothing leaves the commit log saying the id is in
-  progress. This process counts it aborted, as recovery settles it: a
+- An abort whose record fails, or that records nothing, leaves the
+  commit log saying the id is in progress. This process counts it aborted, as recovery settles it: a
   reader treats it as not committed, a write meeting a version it
   wrote neither waits for it nor fails on it, and pruning and vacuum
   remove the versions it inserted and clear it as a deleter. Until the
@@ -313,6 +312,12 @@ lookups fail naming the damaged page. The database opens for `verify`
 and `dump` only. If the root or a directory page itself is damaged, the
 commit log does not open, and the file opens with no commit log at all
 ([storage.md §8](storage.md#8-quarantine)).
+
+A commit log page the device fails to read is not damage. A `begin`
+that reserves ids, a commit, an abort, a status lookup or a truncation
+that needs it fails with `Error::Unread`, or `StatusError::Page`, naming
+the page as `Unreadable`; nothing is refused whole or recorded, and the
+next call reads the page again.
 
 Any number of threads share the transactions layer's commit log.
 A status lookup waits for no commit or abort: only for a reservation

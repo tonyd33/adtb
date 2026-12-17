@@ -298,54 +298,6 @@ fn a_lost_write_verify_finds_on_a_settled_status_page_at_other_lsns_marks_the_da
     });
 }
 
-#[test]
-fn calls_after_an_unreadable_status_page_refuses_every_transaction_fail_as_storage() {
-    let mut sim = Sim::new(3, Config::default());
-    let (status, _) = insert(&mut sim, "ann");
-    process::run(&mut sim, |rt| {
-        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
-        db.testing()
-            .plant(Plant::Refuse {
-                page: status,
-                damage: Damage::Unreadable,
-            })
-            .unwrap();
-        let unreadable = PageError {
-            pid: status,
-            damage: Damage::Unreadable,
-        };
-        let storage = || {
-            Some(Error::Fatal {
-                reason: FatalReason::Storage {
-                    detail: format!("page {} is unreadable", status.0),
-                },
-            })
-        };
-        assert_eq!(storage(), db.verify(None).err());
-        assert_eq!(Some(unreadable), db.testing().commit_log_damage());
-        let call = |text| {
-            db.query_text(text, &[], &crate::CallOptions::default())
-                .err()
-        };
-        let got = [
-            call("from u in users select u.name"),
-            call(r#"insert users { name: "bob" }"#),
-            db.verify(None).err(),
-        ];
-        let refused = Some(Error::Fatal {
-            reason: FatalReason::Storage {
-                detail: format!(
-                    "a commit log page is damaged: page {} is unreadable",
-                    status.0
-                ),
-            },
-        });
-        assert_eq!([refused.clone(), refused.clone(), refused], got);
-        assert_eq!(BTreeSet::new(), db.testing().probe().marks());
-        db.close().unwrap();
-    });
-}
-
 /// A call that meets a database whose status page settled a lost write at open.
 #[derive(Clone, Copy, Debug)]
 enum Beside {

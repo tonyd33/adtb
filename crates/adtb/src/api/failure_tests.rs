@@ -25,23 +25,26 @@ const RENAME: &str = r#"update u in users where u.name == "a" set User { u with 
 
 const FAILING: &str = r#"(insert users { name: "a" }, fail "no")"#;
 
-/// Run `FAILING` on a fresh database after `before`. Returns how the call ended and how many more
-/// abort records went unrecorded.
+/// Run `FAILING` on a fresh database after `before`, then close it. Returns how the call ended, how
+/// many more abort records went unrecorded and how the close ended.
 fn failing_write(
     seed: u64,
     before: impl FnOnce(&crate::Database<adtb_sim::SimRuntime>),
-) -> (Result<(), Error>, usize) {
+) -> (Result<(), Error>, usize, Result<(), Error>) {
     let mut sim = Sim::new(seed, Config::default());
+    let options = crate::OpenOptions {
+        testing: crate::testing::Knobs::without_background_vacuum(),
+        ..options(2)
+    };
     run(&mut sim, |rt| {
-        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &options(2));
+        let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &options);
         before(&db);
         let unrecorded = db.tested().db.txns().unrecorded_aborts();
         let got = db
             .query_text(FAILING, &[], &CallOptions::default())
             .map(drop);
         let counted = db.tested().db.txns().unrecorded_aborts() - unrecorded;
-        db.close().expect("the database closes");
-        (got, counted)
+        (got, counted, db.close())
     })
 }
 
@@ -59,13 +62,14 @@ fn a_failing_write_whose_abort_record_fails_returns_the_records_failure_and_coun
             .expect("planted");
         status = Some(page);
     });
-    let page = status.expect("a status page").0;
+    let unreadable = format!("page {} is unreadable", status.expect("a status page").0);
     let failed = Error::Fatal {
         reason: FatalReason::Storage {
-            detail: format!("a commit log page is damaged: page {page} is unreadable"),
+            detail: unreadable.clone(),
         },
     };
-    assert_eq!((Err(failed), 1), got);
+    let closed = Err(harness::api::windows_unwritten(&unreadable));
+    assert_eq!((Err(failed), 1, closed), got);
 }
 
 #[test]
@@ -88,22 +92,21 @@ fn a_transaction_ended_by_a_failure_its_abort_cannot_record_answers_later_calls_
             damage: Damage::Unreadable,
         };
         db.testing().plant(refused).expect("planted");
-        let storage = |detail| Error::Fatal {
-            reason: FatalReason::Storage { detail },
+        let unreadable = format!("page {} is unreadable", page.0);
+        let cause = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: unreadable.clone(),
+            },
         };
-        let record = storage(format!(
-            "a commit log page is damaged: page {} is unreadable",
-            page.0
-        ));
-        let cause = storage(format!("page {} is unreadable", page.0));
         let unrecorded = db.tested().db.txns().unrecorded_aborts();
         let failing = txn.query_text(RENAME, &[], &opts).map(drop);
-        assert_eq!(Err(record), failing, "the failing call");
+        assert_eq!(Err(cause.clone()), failing, "the failing call");
         assert_eq!(1, db.tested().db.txns().unrecorded_aborts() - unrecorded);
         let later = txn.query_text("1", &[], &opts).map(drop);
         assert_eq!(Err(cause.clone()), later, "a later call");
         assert_eq!(Err(cause), txn.commit(None).map(drop), "the commit");
-        db.close().expect("the database closes");
+        let closed = Err(harness::api::windows_unwritten(&unreadable));
+        assert_eq!(closed, db.close(), "the close");
     });
 }
 
@@ -387,18 +390,22 @@ fn a_rollback_whose_abort_record_fails_returns_the_records_failure_open_or_expir
             if expired {
                 adtb_testkit::common::sleep(&rt, &mut rt.io(), Duration::from_secs(5));
             }
-            let got = txn.rollback();
-            db.close().expect("the database closes");
-            (got, page.0)
+            (txn.rollback(), db.close(), page.0)
         })
     };
     for expired in [false, true] {
-        let (got, page) = rolled_back(expired);
+        let (got, closed, page) = rolled_back(expired);
+        let unreadable = format!("page {page} is unreadable");
         let record = Error::Fatal {
             reason: FatalReason::Storage {
-                detail: format!("a commit log page is damaged: page {page} is unreadable"),
+                detail: unreadable.clone(),
             },
         };
-        assert_eq!(Err(record), got, "expired: {expired}");
+        let unwritten = Err(harness::api::windows_unwritten(&unreadable));
+        assert_eq!(
+            (Err(record), unwritten),
+            (got, closed),
+            "expired: {expired}"
+        );
     }
 }

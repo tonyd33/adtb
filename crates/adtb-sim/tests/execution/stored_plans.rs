@@ -592,7 +592,7 @@ fn a_call_beside_replans_counts_under_a_row_current_during_it() {
 }
 
 #[test]
-fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_storage() {
+fn a_registered_call_meeting_an_unreadable_commit_log_page_fails_as_storage() {
     let mut sim = Sim::new(3, Config::default());
     run(&mut sim, |rt| {
         let db = open::opened(&rt, FILE, &Log::new([APP]), &options(false));
@@ -608,7 +608,8 @@ fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_stor
         let storage = |detail: String| Error::Fatal {
             reason: FatalReason::Storage { detail },
         };
-        let unreadable = storage(format!("page {} is unreadable", page.0));
+        let detail = format!("page {} is unreadable", page.0);
+        let unreadable = storage(detail.clone());
         assert_eq!(Some(unreadable.clone()), db.verify(None).err());
         let calls = db.registered("web-1.0").expect("the bundle is served");
         let opts = CallOptions::default();
@@ -622,16 +623,21 @@ fn a_registered_call_on_a_database_refused_whole_by_its_commit_log_fails_as_stor
                 calls.call(ordinal, &args, &opts).err()
             })
             .collect();
-        let refused = storage(format!(
-            "a commit log page is damaged: page {} is unreadable",
-            page.0
-        ));
-        let mut want = vec![Some(refused); CALLS.len()];
-        want[0] = Some(unreadable);
+        let reads_no_version = None;
         assert_eq!(
-            want, got,
-            "the first call meets the read, the rest the refusal"
+            vec![Some(unreadable.clone()), reads_no_version, Some(unreadable)],
+            got,
+            "names, named u2, add"
         );
-        db.close().expect("the database closes");
+        let refused = (t.commit_log_damage(), t.probe().marks());
+        assert_eq!(
+            (None, BTreeSet::new()),
+            refused,
+            "nothing is refused or marked"
+        );
+        let unwritten = storage(format!(
+            "the windows of sys::query_windows were not written: {detail}"
+        ));
+        assert_eq!(Err(unwritten), db.close(), "the close");
     });
 }

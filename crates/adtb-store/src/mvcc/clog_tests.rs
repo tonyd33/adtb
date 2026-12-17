@@ -760,3 +760,151 @@ fn a_failed_commit_takes_its_id_out_of_running_and_returns_the_commit_failure() 
         assert_eq!((Err(refused), BTreeSet::new(), 1), got);
     });
 }
+
+/// A call of the transactions layer that reads the commit log at runtime.
+#[derive(Clone, Copy, Debug)]
+enum ClogRead {
+    /// A begin that reserves ids.
+    Reserve,
+    Commit,
+    Abort,
+    Status,
+    /// A truncation pass finding the first id not committed.
+    Scan,
+    /// A truncation pass truncating below the bound the pass before it set aside.
+    Truncate,
+}
+
+/// What a call of a [`ClogRead`] failed with.
+#[derive(Debug, PartialEq, Eq)]
+enum Failed {
+    Txn(crate::mvcc::Error),
+    Status(crate::mvcc::StatusError),
+}
+
+fn txn<T>(r: Result<T, crate::mvcc::Error>) -> Result<(), Failed> {
+    r.map(drop).map_err(Failed::Txn)
+}
+
+impl ClogRead {
+    /// Run what the call needs, then `arm`, then the call.
+    fn call(
+        self,
+        pager: &Pager<SimRuntime>,
+        txns: &Transactions<SimRuntime>,
+        arm: impl FnOnce(),
+    ) -> Result<(), Failed> {
+        let commit = || {
+            let begun = txns.begin(pager).expect("begin");
+            let x = begun.xid();
+            txns.commit(pager, begun).expect("commit").done();
+            x
+        };
+        let swept = || TxnProbe::of(txns).next_xid();
+        match self {
+            ClogRead::Reserve => {
+                arm();
+                txn(txns.begin(pager))
+            }
+            ClogRead::Commit | ClogRead::Abort => {
+                let begun = txns.begin(pager).expect("begin");
+                arm();
+                match self {
+                    ClogRead::Commit => {
+                        txn(txns.commit(pager, begun).map(crate::mvcc::Committed::done))
+                    }
+                    _ => txn(txns.abort(pager, begun)),
+                }
+            }
+            ClogRead::Status => {
+                let x = commit();
+                arm();
+                (txns.status_tested(pager, x).map(drop)).map_err(Failed::Status)
+            }
+            ClogRead::Scan => {
+                commit();
+                arm();
+                txn(txns.truncate_swept(pager, swept()))
+            }
+            ClogRead::Truncate => {
+                commit();
+                txns.truncate_swept(pager, swept())
+                    .expect("a bound set aside");
+                arm();
+                txn(txns.truncate_swept(pager, swept()))
+            }
+        }
+    }
+}
+
+/// A read of a commit log page the device fails is no damage: the call that needed it fails
+/// naming the page, nothing is refused whole or recorded, and the call succeeds once the read
+/// does. Space: each call of the transactions layer that reads the commit log, every page of the
+/// commit log failing to read.
+#[test]
+fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
+    use crate::runtime::{IoError, OpKind};
+    use crate::storage::PageError;
+    use crate::testing::Probe;
+    use adtb_sim::{Action, Match, Plan};
+    let file_name = crate::test_world::NAME;
+    let file = DataFile::new(file_name, PAGE);
+    let kinds = [
+        ClogRead::Reserve,
+        ClogRead::Commit,
+        ClogRead::Abort,
+        ClogRead::Status,
+        ClogRead::Scan,
+        ClogRead::Truncate,
+    ];
+    for kind in kinds {
+        let mut sim = Sim::new(11, Config::default());
+        let (root, scratch) = setup(&mut sim, 2 * FRAMES);
+        finished(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("open");
+            let txns = Transactions::open(rt.clone(), &pager, root).expect("open the commit log");
+            let mut struck = None;
+            let arm = || {
+                pager.flush_log();
+                pager.flush_pages(usize::MAX);
+                for &pid in &scratch {
+                    drop(pager.read(pid).expect("a scratch page"));
+                }
+                let pages = txns.commit_log().pages().into_iter();
+                let read = |p: Pid| {
+                    Match::kind(OpKind::Read)
+                        .path(file_name)
+                        .covers(file.range(p).start as u64)
+                };
+                let strike = Match::any_of(pages.map(read));
+                struck = Some(rt.logged(strike.clone()));
+                rt.plan(Plan::new().rule(strike, Action::Fail(IoError::Failed)));
+            };
+            let failed = kind.call(&pager, &txns, arm);
+            rt.plan(Plan::new());
+            let first = struck.expect("armed").entries().first().map(|op| {
+                let at = op.offset().expect("a read has an offset");
+                Pid(at / PAGE as u64)
+            });
+            let unread = PageError {
+                pid: first.unwrap_or_else(|| panic!("{kind:?} reads the commit log")),
+                damage: Damage::Unreadable,
+            };
+            let want = match kind {
+                ClogRead::Status => Failed::Status(crate::mvcc::StatusError::Page(unread)),
+                _ => Failed::Txn(crate::mvcc::Error::Unread(unread)),
+            };
+            let probe = Probe::of(&pager);
+            let got = (
+                failed,
+                pager.whole_cause(),
+                probe.refusals(),
+                probe.records().pages().clone(),
+            );
+            let none = BTreeMap::new();
+            assert_eq!((Err(want), None, none.clone(), none), got, "{kind:?}");
+            assert_eq!(Ok(()), kind.call(&pager, &txns, || {}), "{kind:?} again");
+            pager.close();
+        });
+    }
+}

@@ -233,7 +233,7 @@ impl<R: Runtime> Transactions<R> {
             .filter(|_| pager.unarmed().is_none());
         let txns = Transactions::over(rt, pager, clog);
         if let Some(e) = damage {
-            txns.damaged(e);
+            pager.refuse_whole(e);
         }
         Ok(txns)
     }
@@ -242,7 +242,7 @@ impl<R: Runtime> Transactions<R> {
     /// transaction with the first damage the pager keeps, `e` when it keeps none.
     pub fn refusing(rt: R, pager: &Pager<R>, e: PageError) -> Transactions<R> {
         let txns = Transactions::over(rt, pager, CommitLog::unread(pager));
-        txns.damaged(e);
+        pager.refuse_whole(e);
         txns
     }
 
@@ -572,8 +572,8 @@ impl<R: Runtime> Transactions<R> {
     /// in the commit log and log its abort record.
     ///
     /// Fail when the record fails: the database is quarantined already, a commit log page fails
-    /// to read or verify, which quarantines it, or the pager is closed. The id is then no longer
-    /// running and the commit log still says it is in progress.
+    /// verification, which quarantines it, the device fails to read one, or the pager is closed.
+    /// The id is then no longer running and the commit log still says it is in progress.
     ///
     /// Panic if `begun` did not begin in these transactions.
     pub fn abort(&self, pager: &Pager<R>, begun: Begun) -> Result<Lsn, Error> {
@@ -615,14 +615,17 @@ impl<R: Runtime> Transactions<R> {
     /// Returns the commit log status of `x`.
     ///
     /// Fail with the first damage found once the database is quarantined, quarantining it when
-    /// the status page of `x` fails verification, and with [`StatusError::Unreserved`] when `x`
-    /// is not reserved.
+    /// the status page of `x` fails verification, with the page's failure, quarantining nothing,
+    /// when the device fails to read it, and with [`StatusError::Unreserved`] when `x` is not
+    /// reserved.
     pub(super) fn status(&self, pager: &Pager<R>, x: Xid) -> Result<Status, StatusError> {
         if let Some(e) = self.quarantined() {
             return Err(StatusError::Page(e));
         }
         match self.clog.read(&self.rt).status(pager, x) {
-            Err(StatusError::Page(e)) => Err(StatusError::Page(self.pager.refuse_whole(e))),
+            Err(StatusError::Page(e)) => {
+                Err(StatusError::Page(self.refuse(e).unwrap_or_else(|e| e)))
+            }
             found => found,
         }
     }
@@ -1083,13 +1086,18 @@ impl<R: Runtime> Shared<R> {
             .map_or(Ok(()), |e| Err(Error::Corrupt(e)))
     }
 
-    /// Quarantine the database for `e`, keeping the first damage found. Returns the failure.
-    fn damaged(&self, e: PageError) -> Error {
-        Error::Corrupt(self.pager.refuse_whole(e))
+    /// Quarantine the database for `e`, keeping the first damage found. Returns the damage kept.
+    ///
+    /// Fail with `e`, refusing nothing, when the device failed to read its page.
+    fn refuse(&self, e: PageError) -> Result<PageError, PageError> {
+        if e.damage == Damage::Unreadable {
+            return Err(e);
+        }
+        Ok(self.pager.refuse_whole(e))
     }
 
     fn checked<T>(&self, r: Result<T, PageError>) -> Result<T, Error> {
-        r.map_err(|e| self.damaged(e))
+        r.map_err(|e| self.refuse(e).map_or_else(Error::Unread, Error::Corrupt))
     }
 
     /// End the running `x`: run `record` with the state locked, take `x` out of the running
