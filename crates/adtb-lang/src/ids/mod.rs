@@ -9,7 +9,7 @@ use crate::types::*;
 mod tests;
 
 mod fixed;
-pub(crate) use fixed::FIRST_ADDED_CTOR;
+pub(crate) use fixed::{ADDED_FIELDS, FIRST_ADDED_CTOR};
 pub use fixed::{
     EngineRel, FixedType, PRINCIPAL, RELATIONS, TYPES, engine_ctor, engine_field, engine_rel,
     engine_type, is_prelude_type, same_text,

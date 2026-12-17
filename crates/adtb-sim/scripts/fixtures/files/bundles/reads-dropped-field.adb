@@ -1,3 +1,3 @@
-bundle hash-1.0 pins 2 (312af5a22883e1f34eb93175f522db97ad1b0699ecd929e6fb5d491c340624c3) edition "2026-10"
+bundle hash-1.0 pins 2 (17e82ac9ebd4d4a7f6ea59232324519c086ad2f807e738f8bf1636682d9605cc) edition "2026-10"
 import auth
 query hashes () -> Set Text = from i in identities.EmailPass select i.hash

@@ -509,7 +509,7 @@ type Operator
   | Merge             { ctor: I64, decl: Term, routing: Option Term }
   | Nest              { ctor: I64, decl: Term }
   | Unnest            { ctor: I64 }
-  | AddField          { field: I64, decl: Term, fill: Term }
+  | AddField          { field: I64, owner: I64, decl: Term, fill: Term }
   | DropField         { field: I64 }
   | AlterField        { field: I64, action: Term }
   | MoveField         { field: I64, header: Bool, fill: Option Term }
@@ -1317,8 +1317,9 @@ and 570, `Finding.Structure` its field `where` at id 571,
 `RejectReason.RestorePointUnavailable` its fields `oldest` and `newest` at
 ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `ArchiveState` its fields `destination`, `archived`, `lag` and
-`failure` at ids 576 to 579, and `Setting.QueryStatsLimit` its field
-`shapes` at id 580.
+`failure` at ids 576 to 579, `Setting.QueryStatsLimit` its field
+`shapes` at id 580, and `Operator.AddField` its field `owner`, the type of a header field
+or the constructor of a field, at id 581.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;

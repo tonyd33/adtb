@@ -22,7 +22,7 @@ adhoc error Invalid { detail: "the first migration of the set above version 1 is
 command
   apply migrations "migrations/0002-hash.adt"
 ----
-Migration { version: migrations.key(2), hash: 0x312af5a22883e1f34eb93175f522db97ad1b0699ecd929e6fb5d491c340624c3, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t1 }
+Migration { version: migrations.key(2), hash: 0x17e82ac9ebd4d4a7f6ea59232324519c086ad2f807e738f8bf1636682d9605cc, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t1 }
 
 adhoc error Invalid { detail: "migration 2 differs from version 2 of the log: the log has diverged" }
   apply migrations "migrations/0002-other.adt" "migrations/0003-notes.adt"

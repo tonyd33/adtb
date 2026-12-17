@@ -543,10 +543,16 @@ fn operator(op: &Resolved) -> Nested {
         ),
         Resolved::Nest { ctor, decl } => two(o::NEST, (o::NEST_CTOR, *ctor), (o::NEST_DECL, decl)),
         Resolved::Unnest { ctor } => one(o::UNNEST, o::UNNEST_CTOR, *ctor),
-        Resolved::AddField { field, decl, fill } => Nested::of(
+        Resolved::AddField {
+            field,
+            owner,
+            decl,
+            fill,
+        } => Nested::of(
             o::ADD_FIELD,
             [
                 (o::ADD_FIELD_FIELD, id(*field)),
+                (o::ADD_FIELD_OWNER, id(*owner)),
                 (o::ADD_FIELD_DECL, text(decl)),
                 (o::ADD_FIELD_FILL, text(fill)),
             ],

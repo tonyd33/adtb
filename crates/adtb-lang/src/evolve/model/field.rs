@@ -282,6 +282,7 @@ impl Model {
         Ok((
             Resolved::AddField {
                 field: id,
+                owner,
                 decl,
                 fill: fill_text,
             },

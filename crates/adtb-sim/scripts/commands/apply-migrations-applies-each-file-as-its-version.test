@@ -19,8 +19,8 @@ Bundle { id: bundles.key(1), name: "web-1.0", family: "web", owner: "owner", pin
 command
   apply migrations "migrations/0002-hash.adt" "migrations/0003-notes.adt"
 ----
-Migration { version: migrations.key(2), hash: 0x312af5a22883e1f34eb93175f522db97ad1b0699ecd929e6fb5d491c340624c3, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t2 }
-Migration { version: migrations.key(3), hash: 0xfdb2e8e624f9e61bc0864b9688c36e93c210222190b657e16aa5ec3153de2640, text: "module auth\nadd type Note = { id: Key notes, body: Text }\nadd relation notes : Note key id generate sequence\n", applied: t3 }
+Migration { version: migrations.key(2), hash: 0x17e82ac9ebd4d4a7f6ea59232324519c086ad2f807e738f8bf1636682d9605cc, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t2 }
+Migration { version: migrations.key(3), hash: 0x065e417903131009f538011ec8ea1180f3b5694173bc485a688c4a4419a88338, text: "module auth\nadd type Note = { id: Key notes, body: Text }\nadd relation notes : Note key id generate sequence\n", applied: t3 }
 
 call web-1.0 1
 ----

@@ -1,0 +1,394 @@
+# Migrations differing in one object an operator names, each applied alone after the `base`
+# migrations: each `pair` is a migration with slots {0}, {1}, ..., and each `with` line fills them
+# in order, separated by ` ; `. Every filling applies, and no two fillings of a pair hash alike.
+base
+  module law
+  add module law
+  add type U = { id: Key us, label: Text }
+  add relation us : U key id generate sequence
+  add type P = A | B
+  add type Q = Q1 | Q2
+  add type K = A | B
+  add type Inner = A { x: Text, z: Text, q: Q } | B { x: Text, z: Text, q: Q }
+  add type T { id: Key ts, n: Text, h: Key us, y1: Text, y2: Text }
+    = A { x: Text, z: Text, q: Q }
+    | B { x: Text, z: Text, q: Q }
+    | C { z: Text, y: Text }
+  add relation ts : T key id generate sequence
+  add set S of ts = A | B
+  add set S2 of ts = B | C
+  add unique (x) in ts.A
+  add unique (x) in ts.B
+  add default ts.A.x = "a"
+  add default ts.B.x = "b"
+  add type Badge = { id: I64, name: Text, alt: Text }
+  add relation badges : Badge key id
+  add type Holder = { id: Key holders, badge: Key badges, other: Key us }
+  add relation holders : Holder key id generate sequence
+  add type W = W1 | W2
+  add type X = X1 | X2
+  add type WI = W1 | W2
+  add type XI = X1 | X2
+  add type WN = N { inner: WI } | O
+  add type XN = N { inner: XI } | O
+  add type V1 = { id: I64, w: Text }
+  add type V2 = { id: I64, w: Text }
+  add type V3 = { id: I64, w: Text }
+  add type V4 = { id: I64, w: Text }
+  add relation r1 : V1 key id
+  add relation r2 : V2 key id
+  add type V5 = { id: I64, w: Text }
+  add type V6 = { id: I64, w: Text }
+  add relation r5 : V5 key id
+  add relation r6 : V6 key id
+  add type R = R1 | R2 | R3
+  add index (n) in ts
+  add index (label) in us
+  add constraint c1 = from t in ts where t.n == "" select t
+  add constraint c2 = from u in us where u.label == "" select u
+  add check k1 on ts (scalar_len(n) > 0)
+  add check k2 on us (scalar_len(label) > 0)
+  add computed ts.w1: I64 = scalar_len(self.n)
+  add computed us.w2: I64 = scalar_len(self.label)
+  define fn spare () -> I64 = 1
+  define fn g () -> I64 = 2
+  define fn v1 () -> Set ({ label: Text }) = from u in us select { label: u.label }
+  define fn v2 () -> Set ({ w: Text }) = from r in r1 select { w: r.w }
+  define fn v3 () -> Set ({ label: Text }) = from u in us select { label: u.label }
+  define fn v4 () -> Set ({ w: Text }) = from r in r2 select { w: r.w }
+  define aggregate ag1 (x: Text) -> Text =
+    state { best: Text }
+    init { best: "" }
+    step (s, x) -> if scalar_len(x) > scalar_len(s.best) then { best: x } else s
+    merge (a, b) -> if scalar_len(b.best) > scalar_len(a.best) then b else a
+    finish s -> s.best
+  define aggregate ag2 (x: Text) -> Text =
+    state { best: Text }
+    init { best: "" }
+    step (s, x) -> if scalar_len(x) < scalar_len(s.best) then { best: x } else s
+    merge (a, b) -> if scalar_len(b.best) < scalar_len(a.best) then b else a
+    finish s -> s.best
+  grant read us, read ts to support
+base
+  module law
+  store v3
+    key label
+  store v4
+    key w
+  deprecate ts.C
+  deprecate P.B
+  deprecate R.R1
+  deprecate R.R2
+  install geo "1.2" from "geo-1.2.adtx"
+  install geo2 "1.2" from "geo-b.adtx"
+base
+  module m2
+  add module m2
+base
+  module m3
+  add module m3
+base
+  module law
+  add type Z1 = Z1a | Z1b
+base
+  module law
+  add type Z2 = Z2a | Z2b
+pair add module
+  module {0}
+  add module {0}
+with m8
+with m9
+pair drop module
+  module {0}
+  drop module {0}
+with m2
+with m3
+pair install
+  module law
+  install geo3 "1.2" from "{0}"
+with geo-1.2.adtx
+with geo-b.adtx
+pair uninstall
+  module law
+  uninstall {0}
+with geo
+with geo2
+pair add type
+  module law
+  add type Y = {0}
+with Y1 | Y2
+with Y1 | Y3
+pair drop type
+  module law
+  drop type {0}
+with W
+with X
+pair rename type
+  module law
+  rename type {0} to W9
+with W
+with X
+pair add relation
+  module law
+  add relation r9 : {0} key id
+with V3
+with V4
+pair drop relation
+  module law
+  drop relation {0}
+with r5
+with r6
+pair rename relation
+  module law
+  rename relation {0} to r9
+with r1
+with r2
+pair add set
+  module law
+  add set S9 of ts = {0}
+with A | B
+with A | C
+pair drop set
+  module law
+  drop set {0} of ts
+with S
+with S2
+pair rename set
+  module law
+  rename set {0} of ts to S9
+with S
+with S2
+pair add constructor
+  module law
+  add constructor {0}.D
+with W
+with X
+with P
+pair remove constructor
+  module law
+  remove constructor {0}
+with R.R1
+with R.R2
+pair rename constructor
+  module law
+  rename constructor {0} to Z9
+with W.W1
+with W.W2
+with X.X1
+pair enable
+  module law
+  enable {0}
+with ts.C
+with P.B
+pair disable
+  module law
+  disable {0}
+with ts.A
+with ts.B
+with P.A
+pair deprecate
+  module law
+  deprecate {0}
+with ts.A
+with ts.B
+with P.A
+pair split constructor
+  module law
+  split constructor Inner.{0} into Y1 { x: Text, z: Text } | Y2 { x: Text, z: Text }
+    by match
+      | {0} { q: Q1, x, z } -> Y1 { x: x, z: z }
+      | {0} { q: Q2, x, z } -> Y2 { x: x, z: z }
+with A
+with B
+pair merge constructor
+  module law
+  merge constructor {0}.({1} | {2}) into M { k: {3} }
+with W ; W1 ; W2 ; WI
+with X ; X1 ; X2 ; XI
+pair nest constructor
+  module law
+  nest constructor {0}.({1} | {2}) into N { inner: {3} }
+with W ; W1 ; W2 ; WI
+with X ; X1 ; X2 ; XI
+pair unnest constructor
+  module law
+  unnest constructor {0}.N
+with WN
+with XN
+pair add field
+  module law
+  add field {0}.w9: Text fill "w"
+with T.A
+with T.B
+with T
+with U
+with Badge
+pair drop field
+  module law
+  drop field {0}
+with T.A.z
+with T.B.z
+with Badge.alt
+pair alter field
+  module law
+  alter field {0} on delete cascade
+with Holder.badge
+with Holder.other
+pair rename field
+  module law
+  rename field {0} to z9
+with T.A.z
+with T.B.z
+with T.C.y
+pair move field
+  module law
+  move field T.{0} to T.{1}
+with y1 ; C
+with y2 ; C
+with y1 ; A
+pair add unique
+  module law
+  add unique ({0}) in ts.{1}
+with z ; A
+with z ; B
+with z ; C
+pair drop unique
+  module law
+  drop unique (x) in ts.{0}
+with A
+with B
+pair add index
+  module law
+  add index ({0}) in ts.{1}
+with z ; A
+with z ; B
+with x ; A
+pair add interval index
+  module law
+  add interval index (span(z, z)) in ts.{0}
+with A
+with B
+pair drop index
+  module law
+  drop index ({0}) in {1}
+with n ; ts
+with label ; us
+pair rekey
+  module law
+  rekey relation badges key {0}
+    carry Holder.badge
+with name
+with alt
+pair add default
+  module law
+  add default ts.{0}.z = "c"
+with A
+with B
+with C
+pair drop default
+  module law
+  drop default ts.{0}.x
+with A
+with B
+pair define fn
+  module law
+  define fn g9 (t: {0}) -> I64 = 1
+with Badge
+with Holder
+pair redefine fn
+  module law
+  redefine fn {0} () -> I64 = 3
+with spare
+with g
+pair drop fn
+  module law
+  drop fn {0}
+with spare
+with g
+pair define aggregate
+  module law
+  define aggregate ag9 (x: {0}) -> I64 =
+    state { n: I64 }
+    init { n: 0 }
+    step (s, x) -> { n: s.n + 1 }
+    merge (a, b) -> { n: a.n + b.n }
+    finish s -> s.n
+with Text
+with Badge
+pair drop aggregate
+  module law
+  drop aggregate {0}
+with ag1
+with ag2
+pair add constraint
+  module law
+  add constraint c9 = from t in {0} where t.{1} == "" select t
+with ts ; n
+with us ; label
+pair drop constraint
+  module law
+  drop constraint {0}
+with c1
+with c2
+pair add check
+  module law
+  add check k9 on {0} (scalar_len({1}) > 0)
+with ts ; n
+with us ; label
+pair drop check
+  module law
+  drop check {0}
+with k1
+with k2
+pair store
+  module law
+  store {0}
+    key {1}
+with v1 ; label
+with v2 ; w
+pair unstore
+  module law
+  unstore {0}
+with v3
+with v4
+pair add computed
+  module law
+  add computed {0}.w9: I64 = scalar_len(self.{1})
+with ts ; n
+with us ; label
+pair redefine computed
+  module law
+  redefine computed {0}: I64 = 3
+with ts.w1
+with us.w2
+pair drop computed
+  module law
+  drop computed {0}
+with ts.w1
+with us.w2
+pair grant
+  module law
+  grant update {0} to support
+with us
+with ts
+pair revoke
+  module law
+  revoke read {0} from support
+with us
+with ts
+pair adopt tzdb
+  module law
+  adopt tzdb "{0}" from "tz-2026b.tzif"
+with 2026b
+with 2026c
+pair script
+  module law
+  script
+    insert {0}
+with us { label: "one" }
+with badges { id: 1, name: "one", alt: "" }
+pair revert
+  module law
+  revert {0}
+with 0005
+with 0006

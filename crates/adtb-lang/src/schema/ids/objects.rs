@@ -11,8 +11,8 @@ use crate::types::*;
 use super::key::{KeyKind, KeyName, ObjectKey, Owner, Part};
 use super::named::anonymous_row;
 use crate::ids::{
-    CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Rule, Slot, Space,
-    TYPES,
+    ADDED_FIELDS, CatRelId, CatTypeId, CatalogIds, FIRST_ADDED_CTOR, FIRST_LOG_ID, RELATIONS, Rule,
+    Slot, Space, TYPES,
 };
 
 /// What holds an object, before the ids of the objects are known.
@@ -825,14 +825,20 @@ pub(crate) fn engine(schema: &Schema) -> CatalogIds {
     let mut types: Vec<(CatTypeId, TypeId)> = ids.type_ids().map(|(t, id)| (id, t)).collect();
     types.sort();
     let mut field = 0;
-    let mut added = Vec::new();
+    let (mut added, mut appended) = (Vec::new(), Vec::new());
     for (_, def) in types {
         let td = schema.ty(def);
-        for (f, _) in td.field_refs() {
+        for (f, d) in td.field_refs() {
             let ctor = f.ctor().and_then(|c| td.ctor_at(c)).map(|c| {
                 ids.ctor_id(c)
                     .expect("every constructor of a fixed engine type has a fixed id")
             });
+            if let Some(at) =
+                (ADDED_FIELDS.iter()).position(|&(c, name)| Some(c) == ctor && name == d.name)
+            {
+                appended.push((at, Slot::Field(f)));
+                continue;
+            }
             if let Some(ctor) = ctor.filter(|ctor| *ctor >= FIRST_ADDED_CTOR) {
                 added.push((ctor, Slot::Field(f)));
                 continue;
@@ -842,7 +848,9 @@ pub(crate) fn engine(schema: &Schema) -> CatalogIds {
         }
     }
     added.sort_by_key(|(ctor, _)| *ctor);
-    for (_, slot) in added {
+    appended.sort_by_key(|(at, _)| *at);
+    let appended = appended.into_iter().map(|(_, slot)| slot);
+    for slot in added.into_iter().map(|(_, slot)| slot).chain(appended) {
         ids.set(&slot, field);
         field += 1;
     }

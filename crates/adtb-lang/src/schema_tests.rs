@@ -824,7 +824,10 @@ fn engine_fields_and_keys_take_their_fixed_ids() {
     let limit = s.prelude().limit();
     let rounds = s.ty(limit).ctor_index("Rounds").unwrap();
     assert_eq!(Some(563), field(limit, Some(rounds), "rounds"));
-    assert_eq!(Some(580), s.ids.field_ids().map(|(_, id)| id.raw()).max());
+    let operator = s.module(s.module_named("catalog").unwrap()).types["Operator"];
+    let add_field = s.ty(operator).ctor_index("AddField").unwrap();
+    assert_eq!(Some(581), field(operator, Some(add_field), "owner"));
+    assert_eq!(Some(581), s.ids.field_ids().map(|(_, id)| id.raw()).max());
     assert_eq!(
         Some(61),
         s.ids

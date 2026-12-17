@@ -98,7 +98,7 @@ type Operator
   | Merge             { ctor: I64, decl: Term, routing: Option Term }
   | Nest              { ctor: I64, decl: Term }
   | Unnest            { ctor: I64 }
-  | AddField          { field: I64, decl: Term, fill: Term }
+  | AddField          { field: I64, owner: I64, decl: Term, fill: Term }
   | DropField         { field: I64 }
   | AlterField        { field: I64, action: Term }
   | MoveField         { field: I64, header: Bool, fill: Option Term }

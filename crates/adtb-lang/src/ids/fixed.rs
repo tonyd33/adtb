@@ -628,6 +628,11 @@ const fn fixed_ctor(module: &str, ty: &str, ctor: &str) -> super::CatCtorId {
 pub(crate) const FIRST_ADDED_CTOR: super::CatCtorId =
     fixed_ctor("prelude", "RejectReason", "KeyTooLarge");
 
+/// The fields added to a constructor before [`FIRST_ADDED_CTOR`], as its id and the field's name,
+/// which take ids after the fields of every added constructor, in this order.
+pub(crate) const ADDED_FIELDS: &[(super::CatCtorId, &str)] =
+    &[(fixed_ctor("catalog", "Operator", "AddField"), "owner")];
+
 /// Returns the fixed id of type `module::ty` in [`TYPES`]. Fails to compile when [`TYPES`] has no
 /// such type.
 const fn fixed_type(module: &str, ty: &str) -> super::CatTypeId {

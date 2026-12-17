@@ -124,6 +124,8 @@ pub enum Resolved {
     },
     AddField {
         field: u64,
+        /// The type of a header field, else the constructor of the field.
+        owner: u64,
         decl: String,
         fill: String,
     },
@@ -422,7 +424,9 @@ impl ResolvedOp {
                 }
                 Target::OfType { ctor } => vec![shared(ctor)],
             },
-            Resolved::AddField { field, .. } => vec![does(Does::Adds, Space::Field, field)],
+            Resolved::AddField { field, owner, .. } => {
+                vec![does(Does::Adds, Space::Field, field), shared(owner)]
+            }
             Resolved::DropField { field } => vec![does(Does::Drops, Space::Field, field)],
             Resolved::AlterField { field, .. } => {
                 vec![does(Does::Alters, Space::Field, field)]

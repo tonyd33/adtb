@@ -135,6 +135,7 @@ payloads! {
     UNNEST = k::OP_UNNEST [UNNEST_CTOR "ctor": I64];
     ADD_FIELD = k::OP_ADD_FIELD [
         ADD_FIELD_FIELD "field": I64,
+        ADD_FIELD_OWNER "owner": I64,
         ADD_FIELD_DECL "decl": TEXT,
         ADD_FIELD_FILL "fill": TEXT,
     ];

@@ -60,6 +60,8 @@ mod grant_rows_tests;
 #[cfg(test)]
 mod hash_corpus_tests;
 #[cfg(test)]
+mod hash_pairs_tests;
+#[cfg(test)]
 mod index_text_tests;
 #[cfg(test)]
 mod keyed_tests;
