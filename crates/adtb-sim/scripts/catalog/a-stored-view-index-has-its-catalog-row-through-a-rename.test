@@ -1,0 +1,72 @@
+# Each key, unique and index of a stored view has its row of catalog::indexes and its rows of
+# catalog::index_ctors, as a relation variable's do, and keeps its id through a rename of the
+# constructor and field it ranges over, its clause rewritten. Those of a view unstored keep their
+# rows, dropped.
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Pet { id: Key pets, owner: Key users } = Cat { name: Text } | Dog { age: I64 }
+  add relation pets : Pet key id generate sequence
+  define fn every () -> Set Pet = from p in pets select p
+  define fn owned () -> Set { o: Key users, a: I64 } = from p in pets.Dog select { o: p.owner, a: p.age }
+
+migrate
+  module app
+  store every
+    key id
+    index (name) in Cat
+    index (owner)
+    index ( lower( name ) ) in Cat
+  store owned
+    key (o, a)
+    unique (a)
+
+query rowsort
+  from i in catalog::indexes where i.relation.kind == catalog::RelKind.Stored select { relation: i.relation.name, kind: i.kind, clause: i.clause, id: i.id, dropped: i.dropped }
+----
+{ clause: "index (lower ( name )) in Cat", dropped: None, id: indexes.key(1030), kind: Plain, relation: "every" }
+{ clause: "index (name) in Cat", dropped: None, id: indexes.key(1028), kind: Plain, relation: "every" }
+{ clause: "index (owner)", dropped: None, id: indexes.key(1029), kind: Plain, relation: "every" }
+{ clause: "key (o, a)", dropped: None, id: indexes.key(1031), kind: PrimaryKey, relation: "owned" }
+{ clause: "key id", dropped: None, id: indexes.key(1027), kind: PrimaryKey, relation: "every" }
+{ clause: "unique (a)", dropped: None, id: indexes.key(1032), kind: Unique, relation: "owned" }
+
+query rowsort
+  from x in catalog::index_ctors where x.index.relation.kind == catalog::RelKind.Stored select { index: x.index.clause, ctor: x.ctor.name, sum: x.ctor.sum.name }
+----
+{ ctor: "Cat", index: "index (lower ( name )) in Cat", sum: "Pet" }
+{ ctor: "Cat", index: "index (name) in Cat", sum: "Pet" }
+{ ctor: "Cat", index: "index (owner)", sum: "Pet" }
+{ ctor: "Cat", index: "key id", sum: "Pet" }
+{ ctor: "Dog", index: "index (owner)", sum: "Pet" }
+{ ctor: "Dog", index: "key id", sum: "Pet" }
+{ ctor: "owned", index: "key (o, a)", sum: "owned" }
+{ ctor: "owned", index: "unique (a)", sum: "owned" }
+
+migrate
+  module app
+  rename constructor Pet.Cat to Kitten
+  rename field Pet.Kitten.name to title
+  unstore owned
+
+query rowsort
+  from i in catalog::indexes where i.relation.kind == catalog::RelKind.Stored select { relation: i.relation.name, kind: i.kind, clause: i.clause, id: i.id, dropped: i.dropped }
+----
+{ clause: "index (lower ( title )) in Kitten", dropped: None, id: indexes.key(1030), kind: Plain, relation: "every" }
+{ clause: "index (owner)", dropped: None, id: indexes.key(1029), kind: Plain, relation: "every" }
+{ clause: "index (title) in Kitten", dropped: None, id: indexes.key(1028), kind: Plain, relation: "every" }
+{ clause: "key (o, a)", dropped: Some { value: migrations.key(3) }, id: indexes.key(1031), kind: PrimaryKey, relation: "owned" }
+{ clause: "key id", dropped: None, id: indexes.key(1027), kind: PrimaryKey, relation: "every" }
+{ clause: "unique (a)", dropped: Some { value: migrations.key(3) }, id: indexes.key(1032), kind: Unique, relation: "owned" }
+
+query rowsort
+  from x in catalog::index_ctors where x.index.relation.kind == catalog::RelKind.Stored select { index: x.index.clause, ctor: x.ctor.name, sum: x.ctor.sum.name }
+----
+{ ctor: "Dog", index: "index (owner)", sum: "Pet" }
+{ ctor: "Dog", index: "key id", sum: "Pet" }
+{ ctor: "Kitten", index: "index (lower ( title )) in Kitten", sum: "Pet" }
+{ ctor: "Kitten", index: "index (owner)", sum: "Pet" }
+{ ctor: "Kitten", index: "index (title) in Kitten", sum: "Pet" }
+{ ctor: "Kitten", index: "key id", sum: "Pet" }

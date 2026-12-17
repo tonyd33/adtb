@@ -4,7 +4,7 @@ use adtb_lang::ast::{Decl, RelationClause, RelationDecl};
 use adtb_lang::canon::canonical_term;
 use adtb_lang::check::Compiled;
 use adtb_lang::evolve::{Code, Source};
-use adtb_lang::ids::{CatIndexId, Rule, engine_ctor as k, engine_rel};
+use adtb_lang::ids::{CatIndexId, CatRelId, Rule, engine_ctor as k, engine_rel};
 use adtb_lang::kernel::PathStep;
 use adtb_lang::lex::lex;
 use adtb_lang::schema::{
@@ -12,7 +12,7 @@ use adtb_lang::schema::{
 };
 use adtb_lang::span::Span;
 use adtb_lang::textual::key_names;
-use adtb_lang::types::{FnId, RelId, Ty, TypeId};
+use adtb_lang::types::{CtorSet, FnId, RelId, Ty, TypeId};
 
 pub(super) use crate::exec::layout::Step;
 use crate::exec::{self, Broken};
@@ -250,11 +250,7 @@ pub(crate) struct IndexSpec {
 impl IndexSpec {
     /// Returns the key index `id` of relation `r` of `schema` over `fields`.
     pub(crate) fn key(schema: &Schema, r: RelId, id: CatIndexId, fields: Vec<String>) -> IndexSpec {
-        let clause = if let [k] = fields.as_slice() {
-            format!("key {k}")
-        } else {
-            format!("key ({})", fields.join(", "))
-        };
+        let clause = key_clause(&fields);
         IndexSpec {
             id,
             relation: r,
@@ -267,10 +263,17 @@ impl IndexSpec {
     }
 }
 
+/// What declares an index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Indexed {
+    Relation(RelId),
+    View(FnId),
+}
+
 /// The canonical source text of each declared index element that is not a field path, by
-/// relation, index position and element position.
+/// relation variable or stored view, index position and element position.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ElementTexts(BTreeMap<(RelId, usize, usize), String>);
+pub(crate) struct ElementTexts(BTreeMap<(Indexed, usize, usize), String>);
 
 impl ElementTexts {
     /// Returns the texts of the index elements of `schema`, the schema `source` builds.
@@ -281,9 +284,25 @@ impl ElementTexts {
         let mut names = None;
         let mut texts = BTreeMap::new();
         let mut files = BTreeMap::new();
-        for ((r, i), _) in schema.ids().index_ids() {
+        let relations = schema.ids().index_ids().map(|((r, i), _)| {
             let rel = schema.relation(r);
-            for (j, e) in rel.indexes[i].fields.iter().enumerate() {
+            (
+                Indexed::Relation(r),
+                i,
+                &rel.indexes[i],
+                rel.file,
+                &rel.name,
+            )
+        });
+        let views = schema.ids().view_ids().flat_map(|(f, _)| {
+            let view = schema.function(f);
+            let file = view.stored.as_ref().map(|(file, _)| *file);
+            let file = file.unwrap_or_else(|| panic!("`{}` with an id is stored", view.name));
+            let at = view.indexes().iter().enumerate();
+            at.map(move |(i, def)| (Indexed::View(f), i, def, file, &view.name))
+        });
+        for (owner, i, def, file, name) in relations.chain(views) {
+            for (j, e) in def.fields.iter().enumerate() {
                 if field_path(e).is_some() {
                     continue;
                 }
@@ -292,15 +311,15 @@ impl ElementTexts {
                         panic!("the source of a built schema names its objects: {ds:?}")
                     })
                 });
-                let names = names.get(rel.file.0 as usize).unwrap_or_else(|| {
-                    panic!("an index element of relation `{}` is not a field path and has no source file", rel.name)
+                let names = names.get(file.0 as usize).unwrap_or_else(|| {
+                    panic!(
+                        "an index element of `{name}` is not a field path and has no source file"
+                    )
                 });
-                let text = files
-                    .entry(rel.file)
-                    .or_insert_with(|| source.file_text(rel.file));
+                let text = files.entry(file).or_insert_with(|| source.file_text(file));
                 let canonical = canonical_term(text, e.span, names)
                     .map_err(|u| super::Error::from(super::Broken::Unnamed(u)))?;
-                texts.insert((r, i, j), canonical);
+                texts.insert((owner, i, j), canonical);
             }
         }
         Ok(ElementTexts(texts))
@@ -308,12 +327,99 @@ impl ElementTexts {
 
     /// Returns the text of element `j` of declared index `i` of `r`.
     pub(super) fn get(&self, r: RelId, i: usize, j: usize) -> String {
+        self.of_index(Indexed::Relation(r), i, j)
+    }
+
+    fn of_index(&self, owner: Indexed, i: usize, j: usize) -> String {
         self.0
-            .get(&(r, i, j))
+            .get(&(owner, i, j))
             .unwrap_or_else(|| {
-                panic!("every declared index element that is not a field path has a canonical text, and element {j} of index {i} of {r:?} has none")
+                panic!("every declared index element that is not a field path has a canonical text, and element {j} of index {i} of {owner:?} has none")
             })
             .clone()
+    }
+}
+
+/// The id, relation, kind, clause and constructors of a row of `catalog::indexes`.
+type IndexRowOf = (CatIndexId, CatRelId, CatCtorId, String, Vec<CatCtorId>);
+
+/// Returns the row of each key, unique and index of each stored view of `schema`, each element
+/// that is not a field path as `texts` holds it.
+fn view_indexes(schema: &Schema, texts: &ElementTexts) -> Vec<IndexRowOf> {
+    let mut out = Vec::new();
+    for (f, relation) in schema.ids().view_ids() {
+        let view = schema.function(f);
+        let Some((_, store)) = &view.stored else {
+            panic!(
+                "a stored view with an id is stored, and `{}` is not",
+                view.name
+            )
+        };
+        let ids = schema.ids();
+        let td = match &view.result {
+            Ty::Set(row) => match &**row {
+                Ty::Data { def, .. } => Some(schema.ty(*def)),
+                _ => None,
+            },
+            _ => panic!("a stored view returns a set, and `{}` does not", view.name),
+        };
+        let ctors = |scope: Option<&CtorSet>| match td {
+            Some(td) => (td.ctor_refs())
+                .filter(|c| scope.is_none_or(|s| s.contains(&c.index())))
+                .map(|c| held_id(ids.ctor_id(c)))
+                .collect(),
+            None => vec![held_id(ids.view_ctor_id(f))],
+        };
+        let keyed = store.clauses.iter().filter_map(|c| match c {
+            RelationClause::Key(names, _) => Some(names.iter().map(|n| &n.text)),
+            _ => None,
+        });
+        if let Some(id) = ids.view_key_id(f) {
+            let clause = key_clause(&keyed.flatten().collect::<Vec<_>>());
+            out.push((id, relation, k::INDEX_PRIMARY_KEY, clause, ctors(None)));
+        }
+        for (i, def) in view.indexes().iter().enumerate() {
+            let Some(id) = ids.view_index_id(f, i) else {
+                panic!(
+                    "each index of a stored view has an id, and {i} of `{}` has none",
+                    view.name
+                )
+            };
+            let fields: Vec<String> = (def.fields.iter().enumerate())
+                .map(|(j, e)| {
+                    field_path(e).unwrap_or_else(|| texts.of_index(Indexed::View(f), i, j))
+                })
+                .collect();
+            let clause = written_clause(def, &fields, |p| match (*p, td) {
+                (ScopePart::Ctor(c), Some(td)) => td.ctors()[c as usize].name.clone(),
+                _ => panic!("a stored view's index scope names constructors of its rows"),
+            });
+            out.push((
+                id,
+                relation,
+                index_kind(def),
+                clause,
+                ctors(def.scope.as_ref()),
+            ));
+        }
+    }
+    out
+}
+
+fn key_clause(fields: &[impl AsRef<str>]) -> String {
+    let fields: Vec<&str> = fields.iter().map(AsRef::as_ref).collect();
+    if let [k] = fields.as_slice() {
+        format!("key {k}")
+    } else {
+        format!("key ({})", fields.join(", "))
+    }
+}
+
+fn index_kind(def: &IndexDef) -> CatCtorId {
+    match (def.unique, def.interval) {
+        (true, _) => k::INDEX_UNIQUE,
+        (false, true) => k::INDEX_INTERVAL,
+        (false, false) => k::INDEX_PLAIN,
     }
 }
 
@@ -344,11 +450,7 @@ pub(crate) fn indexes(schema: &Schema, texts: &ElementTexts) -> BTreeMap<CatInde
             ctors: def.scope.clone().unwrap_or_else(|| all_ctors(schema, r)),
             clause: clause(schema, r, def, &fields),
             elements,
-            kind: match (def.unique, def.interval) {
-                (true, _) => k::INDEX_UNIQUE,
-                (false, true) => k::INDEX_INTERVAL,
-                (false, false) => k::INDEX_PLAIN,
-            },
+            kind: index_kind(def),
         };
         out.insert(id, spec);
     }
@@ -502,6 +604,20 @@ fn all_ctors(schema: &Schema, r: RelId) -> Vec<u32> {
 }
 
 fn clause(schema: &Schema, r: RelId, def: &IndexDef, fields: &[String]) -> String {
+    let rel = schema.relation(r);
+    let td = schema.ty(rel.elem_def);
+    written_clause(def, fields, |p| match *p {
+        ScopePart::Ctor(c) => td.ctors()[c as usize].name.clone(),
+        ScopePart::Set(at) => rel.sets[at].name.clone(),
+    })
+}
+
+/// Returns the clause of `def` over `fields`, each part of its written scope named by `name`.
+fn written_clause(
+    def: &IndexDef,
+    fields: &[String],
+    name: impl Fn(&ScopePart) -> String,
+) -> String {
     let verb = match (def.unique, def.interval) {
         (true, _) => "unique",
         (false, true) => "interval index",
@@ -509,15 +625,7 @@ fn clause(schema: &Schema, r: RelId, def: &IndexDef, fields: &[String]) -> Strin
     };
     let mut out = format!("{verb} ({})", fields.join(", "));
     if let Some(written) = def.written() {
-        let rel = schema.relation(r);
-        let td = schema.ty(rel.elem_def);
-        let names: Vec<&str> = written
-            .iter()
-            .map(|p| match *p {
-                ScopePart::Ctor(c) => td.ctors()[c as usize].name.as_str(),
-                ScopePart::Set(at) => rel.sets[at].name.as_str(),
-            })
-            .collect();
+        let names: Vec<String> = written.iter().map(name).collect();
         match names.as_slice() {
             [one] => out.push_str(&format!(" in {one}")),
             many => out.push_str(&format!(" in ({})", many.join(" | "))),
@@ -974,25 +1082,33 @@ impl Builder<'_> {
     fn indexes(&mut self, texts: &ElementTexts) {
         let codec = Codec::<IndexRow>::new(self.schema);
         let ctors = Codec::<IndexCtorRow>::new(self.schema);
-        for (id, spec) in indexes(self.schema, texts) {
+        let relations = indexes(self.schema, texts).into_values().map(|spec| {
+            let def = self.schema.relation(spec.relation).elem_def;
+            let relation = held_id(self.schema.ids().relation_id(spec.relation));
+            let cs = spec
+                .ctors
+                .iter()
+                .map(|c| type_ctor_id(self.schema, def, *c));
+            (spec.id, relation, spec.kind, spec.clause, cs.collect())
+        });
+        let rows: Vec<IndexRowOf> = relations.chain(view_indexes(self.schema, texts)).collect();
+        for (id, relation, kind, clause, cs) in rows {
             let fields = vec![
                 (INDEX_ID, key(id.raw())),
-                (
-                    INDEX_RELATION,
-                    key(held_id(self.schema.ids().relation_id(spec.relation)).raw()),
-                ),
-                (INDEX_KIND.field(), tag(&codec, INDEX_KIND, spec.kind)),
-                (INDEX_CLAUSE, Value::Text(spec.clause.clone())),
+                (INDEX_RELATION, key(relation.raw())),
+                (INDEX_KIND.field(), tag(&codec, INDEX_KIND, kind)),
+                (INDEX_CLAUSE, Value::Text(clause)),
                 (INDEX_DROPPED, self.none()),
             ];
             self.put(&codec, k::INDEX, fields);
-            let def = self.schema.relation(spec.relation).elem_def;
-            for c in &spec.ctors {
-                let ctor = key(type_ctor_id(self.schema, def, *c).raw());
+            for c in cs {
                 self.put(
                     &ctors,
                     k::INDEX_CTOR,
-                    vec![(INDEX_CTOR_INDEX, key(id.raw())), (INDEX_CTOR_CTOR, ctor)],
+                    vec![
+                        (INDEX_CTOR_INDEX, key(id.raw())),
+                        (INDEX_CTOR_CTOR, key(c.raw())),
+                    ],
                 );
             }
         }
