@@ -25,9 +25,9 @@ use crate::storage::{Damage, PageError, Pager, Pid};
 use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, VerifyScope};
 
-use super::cause::Corruption;
+use super::cause::{Corruption, Failure};
 use super::text::{DynRows, rows};
-use super::{Engine, Entered, Error, OpenError, corrupt, micros};
+use super::{Engine, Entered, Error, OpenError, TxnId, corrupt, micros};
 
 /// The group of the kept row holding the next run number and finding id.
 const COUNTERS: &str = "counters";
@@ -281,7 +281,7 @@ fn fields(f: Found) -> Kept {
                 (const { field(VIOLATION, "witness") }, Text(witness)),
             ],
         ),
-        Found::Structure { at } => kept(
+        Found::Structure { at, .. } => kept(
             STRUCTURE_HEAD,
             vec![(const { field(STRUCTURE, "where") }, Text(at))],
         ),
@@ -539,7 +539,7 @@ impl<R: Runtime> Verifier<R> {
         table: RelId,
         at: Option<String>,
     ) {
-        let found: BTreeSet<Found> = at.map(|at| Found::Structure { at }).into_iter().collect();
+        let found: BTreeSet<Found> = at.map(Found::structure).into_iter().collect();
         let stamp = (self.next_run(), self.clock());
         self.replace_findings(schema, table, "truncate", stamp, found.into(), true);
     }
@@ -649,7 +649,7 @@ impl<R: Runtime> Verifier<R> {
         let mut marked: BTreeSet<Found> = (self.pager.quarantined().into_iter())
             .map(|object| {
                 let at = format!("{} is quarantined", self.db.quarantined_name(object));
-                Found::Structure { at }
+                Found::structure(at)
             })
             .collect();
         if !opening {
@@ -763,7 +763,7 @@ impl<R: Runtime> Verifier<R> {
         };
         if let Err(why) = kept {
             let at = format!("the findings of run {run} were not kept: {why}");
-            written.push(row(&mut held, Found::Structure { at }));
+            written.push(row(&mut held, Found::structure(at)));
         }
         held.rows
             .retain(|_, (r, _)| r.group != group && !gone.contains(&r.group));
@@ -902,7 +902,7 @@ impl<R: Runtime> Engine<R> {
     /// compaction.
     pub(super) fn keep_compaction_findings(&self, schema: &Schema, run: i64, at: Option<String>) {
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
-        let found: BTreeSet<Found> = at.map(|at| Found::Structure { at }).into_iter().collect();
+        let found: BTreeSet<Found> = at.map(Found::structure).into_iter().collect();
         let at = (run, self.clock());
         self.verifier
             .replace_findings(schema, table, "compact", at, found.into(), true);
@@ -951,7 +951,7 @@ impl<R: Runtime> Engine<R> {
         } else {
             "the database: only the pages and the log were checked".to_owned()
         };
-        found.insert(Found::Structure { at });
+        found.insert(Found::structure(at));
         Ok(found)
     }
 
@@ -999,19 +999,15 @@ impl<R: Runtime> Engine<R> {
                 witness,
             },
             Denial::Damaged(e) => Found::of_page(e),
-            Denial::Rotten { id, rot } => Found::Structure {
-                at: format!("constraint {id}: {rot}"),
-            },
-            Denial::Orphaned { id, index } => Found::Structure {
-                at: format!(
-                    "constraint {id}: an entry of {} names no version",
-                    (self.db.structures().name(Owner::Tree(index)))
-                        .unwrap_or_else(|| format!("tree {index}, of no relation"))
-                ),
-            },
-            Denial::Unrun { id, why } => Found::Structure {
-                at: format!("constraint {id}: {why}"),
-            },
+            Denial::Rotten { id, rot } => Found::structure(format!("constraint {id}: {rot}")),
+            Denial::Orphaned { id, index } => {
+                let tree = (self.db.structures().name(Owner::Tree(index)))
+                    .unwrap_or_else(|| format!("tree {index}, of no relation"));
+                Found::structure(format!(
+                    "constraint {id}: an entry of {tree} names no version"
+                ))
+            }
+            Denial::Unrun { id, why } => Found::structure(format!("constraint {id}: {why}")),
         }));
         if matches!(scope, VerifyScope::Database) && !self.catalog.is_unread() {
             found.extend(self.unchained(tx)?);
@@ -1066,7 +1062,7 @@ impl<R: Runtime> Engine<R> {
                         format!("catalog::migrations version {v}: no row, the log hashes {chained}")
                     }
                 };
-                Found::Structure { at }
+                Found::structure(at)
             })
             .collect())
     }
@@ -1130,7 +1126,10 @@ impl<R: Runtime> Entered<'_, R> {
             && let Some(why) = archive.status().failure_text()
         {
             let at = format!("the log archive `{}`: {why}", archive.dest());
-            found.insert(Found::Structure { at });
+            found.insert(Found::structure(at));
+        }
+        if let Some(unread) = found.iter().find_map(Found::unread) {
+            return Err(unread);
         }
         let keep = self.verifier.keeps();
         if !keep {
@@ -1138,9 +1137,9 @@ impl<R: Runtime> Entered<'_, R> {
                 Some(why) => why.to_string(),
                 None => "quarantined whole".to_owned(),
             };
-            found.insert(Found::Structure {
-                at: format!("the database: {why}, so the findings of this run are not kept"),
-            });
+            found.insert(Found::structure(format!(
+                "the database: {why}, so the findings of this run are not kept"
+            )));
         }
         let group = group(scope, schema);
         let stamp = (run, started);
@@ -1161,6 +1160,19 @@ impl<R: Runtime> Entered<'_, R> {
     /// Precondition: no other call runs on this database while it runs.
     pub(super) fn verified_holding(&self, schema: &Schema) -> Result<DynRows, write::Error> {
         self.verify_run(schema, VerifyScope::Database, true, HoldWait::unbounded())
+    }
+
+    /// Run `verify` as [`Entered::verified_holding`] does, for the proof of a backup. Fail with
+    /// the storage failure of a read the device failed this open, in place of the findings of an
+    /// open that leaves pages unchecked.
+    ///
+    /// Precondition: no other call runs on this database while it runs.
+    pub(super) fn proved_holding(&self, schema: &Schema) -> Result<DynRows, Error> {
+        if let Some(why) = self.verifier.pager.unarmed() {
+            return Err(Error::storage(Failure::Unarmed(why)));
+        }
+        self.verified_holding(schema)
+            .map_err(|e| self.write_error(TxnId(0), e))
     }
 
     /// Run `verify` over `rel`, or the whole database. Returns the rows it wrote.

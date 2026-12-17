@@ -1009,7 +1009,8 @@ fn judge_findings(f: &Facts<'_>, found: &Result<Vec<Finding>, String>) -> Vec<(S
     let rows = match found {
         Ok(rows) => rows,
         Err(e) => {
-            if !f.lasting {
+            let unread = f.unreadable && f.pages.iter().any(|p| names_pid(e, p.pid));
+            if !f.lasting && !unread {
                 out.push(("verify fails".into(), e.clone()));
             }
             return out;
@@ -1308,8 +1309,9 @@ fn reached(f: &Facts<'_>) -> BTreeSet<Consumer> {
 
 /// Returns the consumers whose answer carries page `p`: the open recorded, settled or could not
 /// read it, or failed naming it; a read was refused by a mark the page maps to or failed naming
-/// it, or an operation of the faulted run failed naming it; verify named it; the backup, its proof
-/// or its copy, or the dump or its copy, named it or was refused by a mark it maps to.
+/// it, or an operation of the faulted run failed naming it; verify named it or failed naming it;
+/// the backup, its proof or its copy, or the dump or its copy, named it or was refused by a mark
+/// it maps to.
 fn met(f: &Facts<'_>, p: &Page) -> BTreeSet<Consumer> {
     let o = f.case.observed;
     let pid = p.pid;
@@ -1346,9 +1348,9 @@ fn met(f: &Facts<'_>, p: &Page) -> BTreeSet<Consumer> {
         || o.recorded_at_open.contains(&pid)
         || o.settled.contains(&pid)
         || matches!(&o.open, Some(Err(e)) if names_pid(e, pid));
-    let verify = o.verify.as_ref().is_some_and(|r| {
-        r.as_ref()
-            .is_ok_and(|rows| rows.iter().any(|(_, at)| names(at, pid)))
+    let verify = o.verify.as_ref().is_some_and(|r| match r {
+        Ok(rows) => rows.iter().any(|(_, at)| names(at, pid)),
+        Err(e) => names_pid(e, pid),
     });
     let backup = o.backup.as_ref().is_some_and(|b| {
         b.made.as_ref().is_err_and(&by_page)

@@ -398,7 +398,7 @@ fn is_storage(e: &Error) -> bool {
 }
 
 fn verified<R: Runtime>(db: &Database<R>, manifest: &Manifest) -> Result<Proved, Error> {
-    let found = match db.verify_holding() {
+    let found = match db.verify_proving() {
         Ok(found) => found,
         Err(Error::Fatal {
             reason: FatalReason::MissingFunction { function },

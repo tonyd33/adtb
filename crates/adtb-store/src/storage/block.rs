@@ -249,11 +249,18 @@ impl<S: LogSource> LogImage<S> {
         self.bases.first().map(|&b| Lsn(b))
     }
 
-    /// Returns the finding of a log that cannot be read from `at`: `Foreign` at the block at `at`
-    /// when it is a valid block another file's log wrote, or else at the first such first block
-    /// of a segment present; `Damaged` at `at` when there is none.
+    /// Returns the finding of a log that cannot be read from `at`: `Unreadable` at the block at
+    /// `at` when the device failed its read; `Foreign` at that block when it is a valid block
+    /// another file's log wrote, or else at the first such first block of a segment present;
+    /// `Damaged` at `at` when there is none.
     pub(crate) fn unread_at(&mut self, at: Lsn) -> LogFinding {
         let block = Lsn(at.0 - at.0 % self.block as u64);
+        if matches!(self.slot(block), Slot::Unreadable) {
+            return LogFinding {
+                lsn: block,
+                problem: LogProblem::Unreadable,
+            };
+        }
         let bases: Vec<Lsn> = self.bases.iter().map(|&b| Lsn(b)).collect();
         match std::iter::once(block)
             .chain(bases)
@@ -405,6 +412,15 @@ pub(super) struct Scan {
     pub fatal: Option<LogFinding>,
     /// The number of gaps a verify scan continued past.
     pub resumed: usize,
+    unread_stop: Option<Lsn>,
+}
+
+impl Scan {
+    /// Returns the block of the batch at [`Scan::end`] the device failed to read, when that
+    /// stopped the scan.
+    pub(super) fn unread_stop(&self) -> Option<Lsn> {
+        self.unread_stop
+    }
 }
 
 /// Returns the batch whose first block is at `start`, if it is whole and verifies.
@@ -478,7 +494,7 @@ const LEAST_SECTOR: usize = 512;
 
 /// Returns a gap at `end` when a block of `img`'s own log written for a position at or past `end`
 /// starts at the block at `at`, or at a sector inside it, which then holds neither zero nor a
-/// valid block.
+/// valid block. Returns the block the device failed to read when that read decides it.
 fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<LogFinding> {
     let file_id = img.file_id;
     let forced_past = |h: BlockHeader| {
@@ -487,16 +503,27 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
             problem: LogProblem::Gap,
         })
     };
-    let Slot::Bytes(mut b) = img.slot(at) else {
-        return None;
+    let unread = |lsn| {
+        Some(LogFinding {
+            lsn,
+            problem: LogProblem::Unreadable,
+        })
+    };
+    let mut b = match img.slot(at) {
+        Slot::Bytes(b) => b,
+        Slot::Unreadable => return unread(at),
+        Slot::Missing => return None,
     };
     match read_block(at, &b) {
         BlockState::Misplaced(h) => return forced_past(h),
         BlockState::Invalid => {}
         BlockState::Zero | BlockState::Valid(..) => return None,
     }
-    let Slot::Bytes(next) = img.slot(Lsn(at.0 + img.block as u64)) else {
-        return None;
+    let next = Lsn(at.0 + img.block as u64);
+    let next = match img.slot(next) {
+        Slot::Bytes(b) => b,
+        Slot::Unreadable => return unread(next),
+        Slot::Missing => return None,
     };
     b.extend_from_slice(&next);
     (LEAST_SECTOR..img.block)
@@ -511,6 +538,7 @@ fn landed_at<S: LogSource>(img: &mut LogImage<S>, at: Lsn, end: Lsn) -> Option<L
 
 /// Returns a gap at `end` when a block of the segment holding `end`, below `from`, was written
 /// for a position at or past `end`: a batch lost to a misdirected write lies in its own segment.
+/// Returns the first block there the device failed to read, when no gap precedes it.
 pub(super) fn misplaced_below<S: LogSource>(
     img: &mut LogImage<S>,
     from: Lsn,
@@ -544,6 +572,7 @@ pub(super) fn scan<S: LogSource>(
         findings: Vec::new(),
         fatal: None,
         resumed: 0,
+        unread_stop: None,
     };
     let mut after_gap = false;
     let mut pos = from;
@@ -571,6 +600,9 @@ pub(super) fn scan<S: LogSource>(
                         lsn: at,
                         problem: LogProblem::Unreadable,
                     });
+                    if !gapped {
+                        out.unread_stop = Some(at);
+                    }
                     break;
                 }
                 Err(Refusal::NotAccepted) => break,

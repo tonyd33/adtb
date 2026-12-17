@@ -1427,9 +1427,10 @@ fn a_spill_write_failing_during_validation_fails_the_open_as_an_io_failure() {
 }
 
 /// Space: every read of the damage list page or of a page LSN map page failing, each beside a flip
-/// or a blanking of the catalog's root, the catalog's rows and the status page. Verify names the
-/// unreadable page and the damaged one, a blanked one as stale at LSN 0 when the LSN map was read
-/// and as out of shape when it was not.
+/// or a blanking of the catalog's root, the catalog's rows and the status page. Verify fails as a
+/// call does, naming the unreadable page, while the device fails the read; once it reads, verify
+/// says it keeps no findings and names the damaged page, a blanked one as stale at LSN 0 when the
+/// LSN map was read and as out of shape when it was not.
 #[test]
 fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_names_it() {
     let seed = 63;
@@ -1483,11 +1484,10 @@ fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_nam
                 reason: FatalReason::Storage { detail },
             };
             let call = db.query_text(SELECT, &[], &CallOptions::default());
-            assert_eq!(
-                Some(storage),
-                call.err(),
-                "{unread:?} unread, {page:?} blanked {blanked}"
-            );
+            let label = format!("{unread:?} unread, {page:?} blanked {blanked}");
+            assert_eq!(Some(&storage), call.err().as_ref(), "{label}");
+            assert_eq!(Some(storage), db.verify(None).err(), "{label}: verify");
+            rt.plan(Plan::new());
             let found = api::printed(db.verify(None).unwrap());
             if blanked {
                 let lsn = crate::storage::lsn(DATA.page_mut(&mut written.clone(), page));
@@ -1495,12 +1495,10 @@ fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_nam
             } else {
                 assert_findings(&found, Some(page));
             }
-            let unkept = format!(
-                "the database: page {} is unreadable, so the findings of this run are not kept",
-                unread.0
-            );
+            let unkept = "the database: this open read pages it could not check, so the database \
+                must be reopened, so the findings of this run are not kept";
             assert!(
-                structure_places(&found).contains(&unkept.as_str()),
+                structure_places(&found).contains(&unkept),
                 "{unread:?} unread, {page:?} blanked {blanked}: {found:?}"
             );
             db.close().unwrap();

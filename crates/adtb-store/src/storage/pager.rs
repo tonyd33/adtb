@@ -58,7 +58,7 @@ pub struct Options {
 /// bitmap page.
 pub const LATCHES_PER_THREAD: usize = 5;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PageError {
     pub pid: Pid,
     pub damage: Damage,

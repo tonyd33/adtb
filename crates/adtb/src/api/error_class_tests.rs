@@ -167,6 +167,24 @@ fn write_rows() -> Vec<Row> {
             storage_failure("the log block holding LSN 3 cannot be read"),
         ),
         row(
+            write::Error::UnreadPage(PageError {
+                pid: Pid(3),
+                damage: Damage::Unreadable,
+            }),
+            Class::Refused,
+            false,
+            storage_failure("page 3 is unreadable"),
+        ),
+        row(
+            write::Error::UnreadLog(storage::LogFinding {
+                lsn: Lsn(3),
+                problem: storage::LogProblem::Unreadable,
+            }),
+            Class::Refused,
+            false,
+            storage_failure("the log block at LSN 3 is unreadable"),
+        ),
+        row(
             write::Error::Corrupt(Rot::NoKeyIndex("r".into())),
             Class::Damage,
             true,
@@ -669,7 +687,7 @@ fn call_broken_rows() -> Vec<Row> {
 }
 
 /// The number of slots [`slot`] gives.
-const SLOTS: usize = 88;
+const SLOTS: usize = 90;
 
 /// Returns the slot of `e`'s variant, of the variant it holds where its class depends on it.
 /// Every arm has its own slot, numbered from 0 with none skipped.
@@ -691,33 +709,15 @@ fn slot(e: &write::Error) -> usize {
         },
         write::Error::Corrupt(_) => 9,
         write::Error::Unarmed(_) => 74,
+        write::Error::UnreadPage(_) => 88,
+        write::Error::UnreadLog(_) => 89,
         write::Error::Denied(_) => 10,
         write::Error::SequenceExhausted => 11,
         write::Error::Refused(_) => 12,
         write::Error::FileChanged(_) => 13,
         write::Error::Closed => 14,
         write::Error::Blocked { .. } => 15,
-        write::Error::Exec(e) => match e {
-            exec::Error::Fault(_) => 16,
-            exec::Error::StatementLimit(_) => 17,
-            exec::Error::Serialization(_) => 18,
-            exec::Error::Page(_) => 19,
-            exec::Error::OrphanEntry(_) => 20,
-            exec::Error::Spill(_) => 21,
-            exec::Error::Corrupt(_) => 22,
-            exec::Error::Unsupported(_) => 23,
-            exec::Error::NoCaller => 24,
-            exec::Error::Rejected { .. } => 25,
-            exec::Error::Cancelled => 26,
-            exec::Error::DeadlineExceeded => 27,
-            exec::Error::TransactionExpired(_) => 81,
-            exec::Error::MissingFunction(_) => 28,
-            exec::Error::OtherVersion(_) => 29,
-            exec::Error::Internal(_) => 30,
-            exec::Error::HistoryUnavailable { .. } => 31,
-            exec::Error::WrongVersion { .. } => 32,
-            exec::Error::Overloaded => 70,
-        },
+        write::Error::Exec(e) => exec_slot(e),
         write::Error::Internal(b) => match b.as_ref() {
             B::Delta(_) => 33,
             B::StatementPlan(_) => 34,
@@ -772,6 +772,31 @@ fn slot(e: &write::Error) -> usize {
             B::ResultNotSet(_) => 72,
             B::Undispatched(_) => 71,
         },
+    }
+}
+
+/// Returns the slot of executor failure `e`, numbered with those of [`slot`].
+fn exec_slot(e: &exec::Error) -> usize {
+    match e {
+        exec::Error::Fault(_) => 16,
+        exec::Error::StatementLimit(_) => 17,
+        exec::Error::Serialization(_) => 18,
+        exec::Error::Page(_) => 19,
+        exec::Error::OrphanEntry(_) => 20,
+        exec::Error::Spill(_) => 21,
+        exec::Error::Corrupt(_) => 22,
+        exec::Error::Unsupported(_) => 23,
+        exec::Error::NoCaller => 24,
+        exec::Error::Rejected { .. } => 25,
+        exec::Error::Cancelled => 26,
+        exec::Error::DeadlineExceeded => 27,
+        exec::Error::TransactionExpired(_) => 81,
+        exec::Error::MissingFunction(_) => 28,
+        exec::Error::OtherVersion(_) => 29,
+        exec::Error::Internal(_) => 30,
+        exec::Error::HistoryUnavailable { .. } => 31,
+        exec::Error::WrongVersion { .. } => 32,
+        exec::Error::Overloaded => 70,
     }
 }
 

@@ -260,6 +260,23 @@ fn plans(rt: &SimRuntime, target: &Target) -> (Plan, Plan, String) {
     }
 }
 
+/// Returns the detail of the storage failure `verify` names when the read of `target` fails: the
+/// page, or the log block at the segment's start LSN past the read's offset, or at LSN 0 when the
+/// listing fails.
+fn unread(target: &Target) -> String {
+    match target {
+        Target::Page(pid) => format!("page {} is unreadable", pid.0),
+        Target::Log { op, .. } => {
+            let segment = op
+                .path()
+                .and_then(|p| p.strip_prefix(&format!("{LOG_DIR}/")));
+            let base = segment.map(|s| u64::from_str_radix(s, 16).expect("a segment's name"));
+            let lsn = base.map_or(0, |b| b + op.offset().unwrap_or(0));
+            format!("the log block at LSN {lsn} is unreadable")
+        }
+    }
+}
+
 /// Open the database meeting `target`, setting `opened` once it opens, then run the calls
 /// [`case`] states. Returns how the open ran, `None` when the open failed.
 fn met(rt: &SimRuntime, target: &Target, opened: &mut bool) -> Option<Met> {
@@ -290,7 +307,12 @@ fn met(rt: &SimRuntime, target: &Target, opened: &mut bool) -> Option<Met> {
             first,
             "{label}: the call names the failure"
         );
-        api::results(&db, "verify");
+        let verified = db.query_text("verify", &[], &CallOptions::default()).err();
+        assert_eq!(
+            Some(storage(&unread(target))),
+            verified,
+            "{label}: verify fails on the read"
+        );
         let dumped = db
             .query_text("dump to \"d1\"", &[], &CallOptions::default())
             .err();

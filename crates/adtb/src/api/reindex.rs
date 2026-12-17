@@ -225,10 +225,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Replace the findings of the last rebuild of `index` with one saying what `failed` says.
     fn keep_outcome(&self, schema: &Schema, index: IndexId, run: i64, failed: Option<String>) {
-        let found = failed
-            .map(|at| Found::Structure { at })
-            .into_iter()
-            .collect();
+        let found = failed.map(Found::structure).into_iter().collect();
         self.keep_reindex_findings(schema, index.0, run, found);
     }
 }

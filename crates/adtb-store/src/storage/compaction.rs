@@ -4,14 +4,14 @@
 
 use crate::runtime::{FileId, IoError, Op, Runtime};
 
-use super::Lsn;
 use super::backup::{BackupError, Fs, Io, io_error};
 use super::create::{creating, parent};
 use super::driver::{Driver, Failed};
-use super::error::OpenError;
+use super::error::{Damage, OpenError};
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::parse_segment;
-use super::pager::{Options, Pager};
+use super::pager::{Options, PageError, Pager};
+use super::{Lsn, Pid};
 
 const INTO: u8 = 1;
 const REPLACED: u8 = 2;
@@ -138,25 +138,76 @@ pub fn parent_exists<R: Runtime>(rt: &R, path: &str) -> Io<bool> {
     }
 }
 
-/// Returns header copy `copy` of `data`, read at byte `at`, with the compaction it names. A copy
-/// whose note fails its checksum or does not decode fails verification.
-pub(super) fn read_copy<R: Runtime>(
+/// A header copy that verifies, with the compaction it names.
+type Verified = (FileHeader, Option<Compaction>);
+
+/// What the header copies of a file hold.
+pub(super) enum Header {
+    /// The copy to use, its index and the compaction it names.
+    Chosen(u64, Box<FileHeader>, Option<Compaction>),
+    /// No copy verifies; the layout of a whole copy this engine does not read, if any.
+    Unverified(Option<u32>),
+}
+
+/// Returns what the header copies of `data` hold: the valid copy with the higher sequence number.
+///
+/// Fail with the header page unreadable when the device failed a read of copy 0, of copy 1 at the
+/// page size copy 0 names, or, while copy 0 does not verify, of any place copy 1 may start.
+pub(super) fn read_header<R: Runtime>(
+    drv: &mut Driver<R>,
+    data: FileId,
+) -> Result<Header, PageError> {
+    let (first, mut layout) = read_copy(drv, data, 0, 0)?;
+    let page = first.as_ref().map(|(h, _)| u64::from(h.page_size));
+    let mut second: Option<Verified> = None;
+    for at in header::second_copy_offsets() {
+        let (found, other) = match read_copy(drv, data, 1, at) {
+            Ok(read) => read,
+            Err(e) if page.is_none_or(|p| p == at) => return Err(e),
+            Err(_) => continue,
+        };
+        layout = layout.or(other);
+        if let Some(h) = found.filter(|(h, _)| u64::from(h.page_size) == at)
+            && second.as_ref().is_none_or(|s| h.0.seq > s.0.seq)
+        {
+            second = Some(h);
+        }
+    }
+    Ok(match choose(first, second) {
+        Some((copy, (header, noted))) => Header::Chosen(copy, Box::new(header), noted),
+        None => Header::Unverified(layout),
+    })
+}
+
+/// Returns header copy `copy` of `data`, read at byte `at`, with the compaction it names, and the
+/// layout of the copy when it is whole in one this engine does not read. A copy whose note fails
+/// its checksum or does not decode fails verification.
+fn read_copy<R: Runtime>(
     drv: &mut Driver<R>,
     data: FileId,
     copy: u64,
     at: u64,
-) -> Option<(FileHeader, Option<Compaction>)> {
-    let region = drv.read(data, at, REGION).ok()?;
-    let header = FileHeader::decode(copy, &region)?;
-    let len = header::note_len(copy, &region)?;
+) -> Result<(Option<Verified>, Option<u32>), PageError> {
+    let unread = |_| PageError {
+        pid: Pid(copy),
+        damage: Damage::Unreadable,
+    };
+    let region = drv.read(data, at, REGION).map_err(unread)?;
+    let layout = header::other_layout(copy, &region);
+    let Some((header, len)) =
+        FileHeader::decode(copy, &region).zip(header::note_len(copy, &region))
+    else {
+        return Ok((None, layout));
+    };
     if len == 0 {
-        return Some((header, None));
+        return Ok((Some((header, None)), layout));
     }
     let whole = drv
         .read(data, at, (REGION + len).next_multiple_of(REGION))
-        .ok()?;
-    let note = header::note_of(copy, &whole)??;
-    Some((header, Some(Compaction::decode(&note)?)))
+        .map_err(unread)?;
+    let note = header::note_of(copy, &whole).flatten();
+    let noted = note.and_then(|note| Compaction::decode(&note));
+    Ok((noted.map(|c| (header, Some(c))), layout))
 }
 
 /// Returns the copy to use, and its index: the valid copy with the higher sequence number.
@@ -305,10 +356,10 @@ fn file_id_of<R: Runtime>(fs: &mut Fs<R>, path: &str) -> Io<Option<[u8; 16]>> {
         Err(IoError::NotFound) => return Ok(None),
         Err(e) => return Err(io_error(path)(e)),
     };
-    let first = read_copy(&mut fs.drv, file, 0, 0);
-    let second = header::second_copy_offsets().find_map(|at| {
-        read_copy(&mut fs.drv, file, 1, at).filter(|(h, _)| u64::from(h.page_size) == at)
-    });
+    let read = read_header(&mut fs.drv, file);
     fs.drv.close(file);
-    Ok(choose(first, second).map(|(_, (h, _))| h.file_id))
+    match read.map_err(|_| io_error(path)(IoError::Failed))? {
+        Header::Chosen(_, h, _) => Ok(Some(h.file_id)),
+        Header::Unverified(_) => Ok(None),
+    }
 }

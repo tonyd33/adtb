@@ -52,8 +52,7 @@ impl VerifyScope {
 pub enum Found {
     Checksum {
         at: String,
-        /// The page, unless an I/O failure rather than its bytes refused it.
-        page: Option<Pid>,
+        page: PageError,
     },
     StalePage {
         at: String,
@@ -85,22 +84,38 @@ pub enum Found {
     },
     Structure {
         at: String,
+        /// The block of the log the device failed to read, when that is what this reports.
+        unread: Option<storage::LogFinding>,
     },
 }
 
 impl Found {
+    pub(crate) fn structure(at: String) -> Found {
+        Found::Structure { at, unread: None }
+    }
+
+    /// Returns the failure of the read the device failed that this finding stands for, `None`
+    /// when it reports what a read found.
+    pub(crate) fn unread(&self) -> Option<Error> {
+        match self {
+            Found::Checksum { page, .. } if page.damage == Damage::Unreadable => {
+                Some(Error::UnreadPage(*page))
+            }
+            Found::Structure { unread, .. } => unread.map(Error::UnreadLog),
+            _ => None,
+        }
+    }
+
     /// Returns the finding of `e`.
     pub(crate) fn of_page(e: PageError) -> Found {
         let at = e.to_string();
         match e.damage {
             Damage::Shape(Shape::Format) | Damage::LogUnproven { .. } | Damage::Unchecked => {
-                Found::Structure { at }
+                Found::structure(at)
             }
-            Damage::Checksum | Damage::Shape(_) => Found::Checksum {
-                at,
-                page: Some(e.pid),
-            },
-            Damage::Unreadable => Found::Checksum { at, page: None },
+            Damage::Checksum | Damage::Shape(_) | Damage::Unreadable => {
+                Found::Checksum { at, page: e }
+            }
             Damage::Stale { .. } => Found::StalePage { at, page: e.pid },
             Damage::Settled { .. } => Found::Settled { at, page: e.pid },
         }
@@ -109,13 +124,17 @@ impl Found {
     fn of_storage(f: storage::Finding) -> Found {
         match f {
             storage::Finding::Page { pid, damage } => Found::of_page(PageError { pid, damage }),
-            storage::Finding::Orphan(pid) => Found::Structure {
-                at: format!("page {} was written by no retained log record", pid.0),
+            storage::Finding::Orphan(pid) => Found::structure(format!(
+                "page {} was written by no retained log record",
+                pid.0
+            )),
+            storage::Finding::Log(l) => Found::Structure {
+                at: l.to_string(),
+                unread: (l.problem == LogProblem::Unreadable).then_some(l),
             },
-            storage::Finding::Log(l) => Found::Structure { at: l.to_string() },
-            storage::Finding::Unlisted => Found::Structure {
-                at: "the database: the damage list is full".to_owned(),
-            },
+            storage::Finding::Unlisted => {
+                Found::structure("the database: the damage list is full".to_owned())
+            }
         }
     }
 
@@ -131,7 +150,7 @@ impl Found {
             Problem::Leaked
             | Problem::Unallocated
             | Problem::Shared(..)
-            | Problem::Structure(..) => Some(Found::Structure { at: f.text(name) }),
+            | Problem::Structure(..) => Some(Found::structure(f.text(name))),
         }
     }
 }
@@ -310,9 +329,11 @@ impl<R: Runtime> Database<R> {
         };
         for pid in pages {
             match heap.broken_links(&self.pager, pid) {
-                Ok(faults) => out.extend(faults.into_iter().map(|what| Found::Structure {
-                    at: format!("page {}: {what}", pid.0),
-                })),
+                Ok(faults) => out.extend(
+                    faults
+                        .into_iter()
+                        .map(|what| Found::structure(format!("page {}: {what}", pid.0))),
+                ),
                 Err(e) => out.push(Found::of_page(e)),
             }
         }
@@ -605,9 +626,9 @@ impl<R: Runtime> Database<R> {
                         continue;
                     };
                     let Some(target) = self.rels.get(&f.target) else {
-                        out.push(Found::Structure {
-                            at: format!("constraint {rule}: its target holds no heaps to read"),
-                        });
+                        out.push(Found::structure(format!(
+                            "constraint {rule}: its target holds no heaps to read"
+                        )));
                         continue;
                     };
                     let keys = match targets.entry(f.target) {

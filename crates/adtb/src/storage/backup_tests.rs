@@ -23,7 +23,7 @@ use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
-use adtb_testkit::profile::{assert_reached, every_case, sweep};
+use adtb_testkit::profile::{assert_reached, deep, every_case, spread, sweep};
 use adtb_testkit::search::{self, Files};
 
 const FILE: &str = "backup.adt";
@@ -1573,6 +1573,11 @@ const FAILURES: u64 = 4;
 const CRASH_POINTS: u64 = 4;
 const CRASH_IMAGES: usize = 2;
 const STARTS: u64 = 2;
+/// How many reads of a test restore's data file a search fails, and how many of its log, each
+/// spread over every such read, as `deep` scales it.
+const FAILED_READS: u64 = 6;
+/// The fewest of those whose read failure fails the prove.
+const FAILED_READS_FAILING: usize = 4;
 
 fn rows_upto(rows: i64) -> BTreeSet<i64> {
     (0..rows).collect()
@@ -2161,9 +2166,10 @@ fn a_prove_with_any_op_failed() {
     });
 }
 
-/// Answer a failed read of the test database as a storage failure, and record no verdict.
+/// Fail reads of the database a test restore opened, spread over the reads a prove makes of its
+/// data file and over those of its log. Each prove answers a storage failure or a true proof,
+/// records no other verdict, and a retry proves the backup.
 #[test]
-#[ignore = "an open answers an unreadable log as `Corrupt` with text only, so a prove records a failed proof; a typed cause of `Corrupt` removes this"]
 fn a_failed_read_of_the_test_database_records_no_verdict() {
     let base = backed_up(SEARCH_ROWS);
     let workload = |rt: &SimRuntime| {
@@ -2172,12 +2178,56 @@ fn a_failed_read_of_the_test_database_records_no_verdict() {
         rt.disarm();
         got
     };
-    search::each_failure(&base, 96, FAILURES, &workload, &mut |failed| {
-        let label = format!("op {} {}", failed.at, failed.struck);
-        if let Ok(proof) = &failed.out {
-            assert_eq!(&Proof::Proven, proof, "{label}: a false verdict");
+    let mut sim = Sim::with_files(96, Config::default(), base.clone());
+    process::run(&mut sim, |rt| assert_eq!(Ok(Proof::Proven), workload(&rt)));
+    let numbered = sim.numbered();
+    let reads_of = |log: bool| -> Vec<u64> {
+        let paths = numbered.paths().iter().enumerate();
+        paths
+            .filter(|(_, p)| {
+                p.as_deref()
+                    .is_some_and(|p| p.contains("/restored.adt-log/"))
+                    == log
+            })
+            .map(|(at, _)| at as u64)
+            .collect()
+    };
+    let (data, log) = (reads_of(false), reads_of(true));
+    let mut struck_in = [0; 2];
+    let (mut failed, mut proven) = (0, 0);
+    let ats = spread(&data, deep(FAILED_READS)).into_iter();
+    for at in ats.chain(spread(&log, deep(FAILED_READS))) {
+        let mut sim = Sim::with_files(96, Config::default(), base.clone());
+        let fail = Plan::new().at(at, Action::Fail(IoError::Failed));
+        sim.own_plan("a failed read of the test database", fail);
+        let mut got = None;
+        process::run(&mut sim, |rt| got = Some(workload(&rt)));
+        let struck = sim.numbered().struck().cloned().expect("the read failed");
+        let in_log = struck
+            .path()
+            .is_some_and(|p| p.contains("/restored.adt-log/"));
+        struck_in[usize::from(in_log)] += 1;
+        let label = format!("op {at} {struck}");
+        match got.expect("the prove returned") {
+            Ok(proof) => {
+                assert_eq!(Proof::Proven, proof, "{label}: a false verdict");
+                proven += 1;
+            }
+            Err(Error::Fatal {
+                reason: FatalReason::Storage { .. },
+            }) => failed += 1,
+            Err(e) => panic!("{label}: not a storage failure: {e:?}"),
         }
-    });
+        assert_prove_state(&base, &sim.files(), 96, &label);
+    }
+    assert_reached(
+        "a prove failing on a failed read",
+        failed,
+        FAILED_READS_FAILING,
+    );
+    assert_reached("a prove passing a failed read", proven, 1);
+    assert_reached("a failed read of the data file", struck_in[0], 1);
+    assert_reached("a failed read of the log", struck_in[1], 1);
 }
 
 /// Crash a prove at each device event: a whole proof or none, and the backup untouched.

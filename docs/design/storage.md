@@ -87,9 +87,12 @@ any other as too old, naming the lower. Creating a file records the
 build's format as both.
 
 A header copy occupies the first 4096 bytes of its page; copy 1
-starts at the page size, so a reader that cannot read copy 0 finds
-copy 1 by trying each allowed page size and keeping the copy whose
-page size field names its own offset. The rest of each page holds the
+starts at the page size, so a reader that finds copy 0 failing
+verification finds copy 1 by trying each allowed page size and keeping
+the copy whose page size field names its own offset. A read the device
+fails of copy 0, of copy 1 at the page size copy 0 names when copy 0
+verifies, or of any offset tried when copy 0 does not verify, fails the
+open with an I/O failure naming that copy's page, 0 or 1, unreadable. The rest of each page holds the
 copy's compaction note (§10.5), padded with zeros to a multiple of 4096
 bytes, and is otherwise unused.
 
@@ -1060,7 +1063,8 @@ any sector, so recovery also reads the blocks of the segment holding the
 end of the log below the batch it starts from, and stops as above at a
 block there holding from one of its sectors a block valid only for a
 position at or past the end. An unreadable log block in
-the range recovery reads also stops it.
+the range recovery reads also stops it, and the open fails with an I/O
+failure naming that block, not as damage to the log.
 
 Before it zeroes the tail, recovery adds the stale blocks it found to
 those the file header holds, the 62 lowest, sets the header's overflow

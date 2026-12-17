@@ -7,12 +7,12 @@ use super::arming::Arming;
 use super::block::{
     LogFinding, LogImage, LogProblem, LogSource, Mode, batch_at, misplaced_below, scan,
 };
-use super::compaction::{self, Compaction};
+use super::compaction::{self, Header};
 use super::create::check_options;
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
 use super::evidence::Met;
-use super::header::{self, FileHeader, REGION};
+use super::header;
 use super::order::Opening;
 use super::page;
 use super::pager::{Options, Pager};
@@ -74,18 +74,19 @@ fn damaged_at(lsn: Lsn, problem: LogProblem) -> OpenError {
     OpenError::Log(LogFinding { lsn, problem })
 }
 
-/// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap where the log
-/// read from its oldest batch stops below `ck`, unless [`LogImage::unread_at`] finds a foreign
-/// block; else what it finds at `ck`.
+/// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap, or the block the
+/// device failed to read, where the log read from its oldest batch stops below `ck`, unless
+/// [`LogImage::unread_at`] finds a foreign block; else what it finds at `ck`.
 fn checkpoint_lost<S: LogSource>(img: &mut LogImage<S>, ck: Lsn) -> OpenError {
     let unread = img.unread_at(ck);
-    let end = img
+    let scanned = img
         .first_batch()
-        .map(|first| scan(img, first, Mode::Verify, |_, _| {}).end);
-    match end {
-        Some(end) if end < ck && unread.problem != LogProblem::Foreign => {
-            damaged_at(end, LogProblem::Gap)
-        }
+        .map(|first| scan(img, first, Mode::Verify, |_, _| {}));
+    match scanned {
+        Some(s) if s.end < ck && unread.problem != LogProblem::Foreign => match s.unread_stop() {
+            Some(at) => damaged_at(at, LogProblem::Unreadable),
+            None => damaged_at(s.end, LogProblem::Gap),
+        },
         _ => OpenError::Log(unread),
     }
 }
@@ -111,27 +112,16 @@ impl<R: Runtime> Pager<R> {
                 IoError::NotFound => OpenError::NotFound,
                 e => OpenError::Io(e),
             })?;
-        let read = |drv: &mut Driver<R>, at: u64| drv.read(data, at, REGION).ok();
-        let first = compaction::read_copy(&mut drv, data, 0, 0);
-        let mut second: Option<(FileHeader, Option<Compaction>)> = None;
-        for at in header::second_copy_offsets() {
-            let found = compaction::read_copy(&mut drv, data, 1, at)
-                .filter(|(h, _)| u64::from(h.page_size) == at);
-            if let Some(h) = found
-                && second.as_ref().is_none_or(|s| h.0.seq > s.0.seq)
-            {
-                second = Some(h);
+        let (copy, mut header, noted) = match compaction::read_header(&mut drv, data) {
+            Ok(Header::Chosen(copy, header, noted)) => (copy, *header, noted),
+            Ok(Header::Unverified(layout)) => {
+                drv.close(data);
+                return Err(layout.map_or(OpenError::NoHeader, OpenError::OtherLayout));
             }
-        }
-        let Some((copy, (mut header, noted))) = compaction::choose(first, second) else {
-            let layout = read(&mut drv, 0)
-                .and_then(|b| header::other_layout(0, &b))
-                .or_else(|| {
-                    header::second_copy_offsets()
-                        .find_map(|at| read(&mut drv, at).and_then(|b| header::other_layout(1, &b)))
-                });
-            drv.close(data);
-            return Err(layout.map_or(OpenError::NoHeader, OpenError::OtherLayout));
+            Err(e) => {
+                drv.close(data);
+                return Err(OpenError::Page(e));
+            }
         };
         let settled = header::opened_format(&header)
             .and_then(|()| noted.map_or(Ok(()), |c| compaction::settle(&rt, options, &c)));

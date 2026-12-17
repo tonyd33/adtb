@@ -526,9 +526,10 @@ fn slots(pid: Pid, page: &[u8], world: &World) -> Result<Vec<u64>, String> {
 
 impl Report {
     /// Returns whether the round accounts for the loss of the commit record of `xid`: an earlier
-    /// round lost it; the open refused for a lost header, for damage of a page `xid` wrote or for
-    /// the log at or below its record; a lost write at or past the end of the log recovery kept
-    /// held it; or a gap in the log or a page LSN the log never wrote lies at or below it.
+    /// round lost it; the open refused for a lost header, for a page or a log block the device
+    /// could not read, for damage of a page `xid` wrote or for the log at or below its record; a
+    /// lost write at or past the end of the log recovery kept held it; or a gap in the log or a
+    /// page LSN the log never wrote lies at or below it.
     fn accounts_for(&self, xid: u64, world: &World) -> bool {
         let Some(&at) = world.logged.get(&xid) else {
             return false;
@@ -536,8 +537,8 @@ impl Report {
         let wrote = |pid| world.writes[&xid].iter().any(|(p, _)| *p == pid);
         let refused = match self.open {
             Some(OpenError::NoHeader) => true,
-            Some(OpenError::Page(e)) => wrote(e.pid),
-            Some(OpenError::Log(f)) => f.lsn <= at,
+            Some(OpenError::Page(e)) => wrote(e.pid) || e.damage == Damage::Unreadable,
+            Some(OpenError::Log(f)) => f.lsn <= at || f.problem == LogProblem::Unreadable,
             _ => false,
         };
         self.earlier.contains(&xid)

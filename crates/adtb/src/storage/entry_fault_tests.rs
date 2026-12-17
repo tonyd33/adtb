@@ -301,24 +301,25 @@ fn expected(entry: Entry, path: &str, at: u64, kind: Option<PageKind>) -> (Told,
 /// Returns what `entry` reports when it finishes past an unreadable `pid`, or past a read of no
 /// page.
 fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
-    let page = |pid: Pid| format!("\"page {} is unreadable\"", pid.0);
     match entry {
-        Entry::Verify => Reported::Findings(pid.map(page).into_iter().collect()),
         Entry::Backup => Reported::Damaged(pid.into_iter().collect()),
-        Entry::Open | Entry::Call | Entry::Commit | Entry::Dump | Entry::Restore => {
-            Reported::Nothing
-        }
+        Entry::Open
+        | Entry::Call
+        | Entry::Commit
+        | Entry::Verify
+        | Entry::Dump
+        | Entry::Restore => Reported::Nothing,
     }
 }
 
-/// Returns whether `entry` may finish past an unreadable page of kind `kind`: verify reports it, a
-/// backup copies damaged a page of a kind a relation holds that no walk of what holds a page
+/// Returns whether `entry` may finish past an unreadable page of kind `kind`: a backup copies
+/// damaged a page of a kind a relation holds that no walk of what holds a page
 /// reads, whose damage quarantines only that relation in the copy, and the rest go on past a
 /// header copy the other copy stands in for, a free space or visibility map page, and an
-/// allocation bitmap page, whose pages count as allocated.
+/// allocation bitmap page, whose pages count as allocated. A verify also finishes past a page
+/// whose file copy the close then overwrites.
 fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
     match entry {
-        Entry::Verify => true,
         Entry::Backup => matches!(
             kind,
             None | Some(
@@ -328,7 +329,7 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
                     | PageKind::HashBucket
             )
         ),
-        Entry::Open | Entry::Call | Entry::Commit | Entry::Dump => matches!(
+        Entry::Open | Entry::Call | Entry::Commit | Entry::Verify | Entry::Dump => matches!(
             kind,
             None | Some(
                 PageKind::FreeSpaceMap | PageKind::VisibilityMap | PageKind::AllocationBitmap
@@ -374,11 +375,11 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
             let page = (path == FILE).then(|| kind_of(&files, pid)).flatten();
             match failed_at(&files, entry, path, *at) {
                 Ok(got) => {
-                    if !finishes_past(entry, page) {
+                    let rewritten = matches!(&got, Reported::Rewritten(p) if p.contains(&pid));
+                    if !finishes_past(entry, page) && !rewritten {
                         unexpected.push(format!("{what}: finished past {page:?}"));
                     }
                     let want = reported(entry, page.map(|_| pid));
-                    let rewritten = matches!(&got, Reported::Rewritten(p) if p.contains(&pid));
                     if want != got && !rewritten {
                         unexpected.push(format!("{what}, page {page:?}: {got:?}, not {want:?}"));
                     }

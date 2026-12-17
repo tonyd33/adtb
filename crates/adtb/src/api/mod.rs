@@ -673,6 +673,15 @@ impl<R: Runtime> Database<R> {
             .map_err(|w| e.write_error(TxnId(0), w))
     }
 
+    /// Run `verify` as [`Database::verify_holding`] does, for the proof of a backup. Fail with the
+    /// storage failure of a read the device failed, of the open or of the run.
+    ///
+    /// Precondition: no other call runs on this database while it runs.
+    pub(crate) fn verify_proving(&self) -> Result<DynRows, Error> {
+        let e = &self.engine.call()?;
+        e.proved_holding(e.schema())
+    }
+
     /// Returns each incremental check the constraint or check `name`, by qualified name, is
     /// admitted with, or an invalid error when the schema has no constraint or check `name`.
     pub fn explain_checks(&self, name: &str) -> Result<Vec<crate::CheckPlan>, Error> {

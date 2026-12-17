@@ -2280,6 +2280,10 @@ answers at least one `Structure` row naming the quarantine. When the
 catalog cannot be read it checks pages and the log only, and the row says
 so, and `verify r` fails with `Quarantined`.
 
+When the device fails a read `verify` needs, `verify` fails with `Fatal
+{ reason: Storage {..} }` naming the page or log block it could not
+read, and keeps no findings of that run.
+
 ### 11.2 Quarantine
 
 A corrupted page, detected by checksum or by its log position on any

@@ -710,11 +710,11 @@ impl<R: Runtime> Mapping<'_, R> {
     fn only_in_memory(&self, failed: BTreeMap<Quarantine, MarkFailure>) -> Vec<Found> {
         failed
             .into_iter()
-            .map(|(object, e)| Found::Structure {
-                at: format!(
+            .map(|(object, e)| {
+                Found::structure(format!(
                     "the mark of {} holds only in memory: {e}",
                     self.db.quarantined_name(object)
-                ),
+                ))
             })
             .collect()
     }

@@ -112,6 +112,8 @@ impl fmt::Display for Broken {
 pub(super) enum Failure {
     /// A page that cannot be handed out, its damage mapped to no mark.
     Page(storage::PageError),
+    /// A block of the log the device failed to read.
+    Log(storage::LogFinding),
     Transactions(mvcc::Error),
     /// The open could not arm the read-in gate.
     Unarmed(storage::Unarmed),
@@ -153,6 +155,7 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Failure::Page(e) => write!(f, "{e}"),
+            Failure::Log(finding) => write!(f, "{finding}"),
             Failure::Transactions(e) => write!(f, "{e}"),
             Failure::Unarmed(why) => write!(f, "{why}"),
             Failure::Write(r) => write!(f, "{r}"),
@@ -325,8 +328,8 @@ pub(super) fn unsettled(e: storage::BackupError) -> OpenError {
 }
 
 /// Returns the refusal of a file that `cause` makes: [`OpenError::PastLimits`] for a stored body
-/// past this build's limits, and [`OpenError::Io`] for a page the device refused to read and for
-/// a spill file that failed.
+/// past this build's limits, and [`OpenError::Io`] for a page or a block of the log the device
+/// refused to read and for a spill file that failed.
 pub(super) fn corrupt(cause: impl Into<Corruption>) -> OpenError {
     match cause.into() {
         Corruption::Catalog(catalog::Error::PastLimits(object)) => OpenError::PastLimits { object },
@@ -340,11 +343,9 @@ pub(super) fn corrupt(cause: impl Into<Corruption>) -> OpenError {
         Corruption::Catalog(catalog::Error::Spill(io)) => {
             OpenError::Io(std::io::Error::other(Io(Failure::Spill(io))))
         }
-        cause => match cause.page() {
-            Some(e) if e.damage == storage::Damage::Unreadable => {
-                OpenError::Io(std::io::Error::other(Io(Failure::Page(e))))
-            }
-            _ => OpenError::Corrupt {
+        cause => match cause.unread() {
+            Some(failure) => OpenError::Io(std::io::Error::other(Io(failure))),
+            None => OpenError::Corrupt {
                 detail: cause.to_string(),
             },
         },
@@ -364,6 +365,19 @@ impl fmt::Display for Io {
 impl std::error::Error for Io {}
 
 impl Corruption {
+    /// Returns the failed read of the device this refusal is, `None` when it is damage.
+    fn unread(&self) -> Option<Failure> {
+        match self {
+            Corruption::Storage(storage::OpenError::Log(finding)) => (finding.problem
+                == storage::LogProblem::Unreadable)
+                .then_some(Failure::Log(*finding)),
+            _ => self
+                .page()
+                .filter(|e| e.damage == storage::Damage::Unreadable)
+                .map(Failure::Page),
+        }
+    }
+
     /// Returns the page whose refusal this is, `None` when it is no page's.
     fn page(&self) -> Option<storage::PageError> {
         use storage::OpenError as O;

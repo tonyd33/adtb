@@ -170,8 +170,12 @@ fn an_io_failure_sets_no_mark_and_stays_a_storage_failure() {
             api::failure(&db, ALL)
         );
         assert!(marks(&db).is_empty());
-        let found = api::printed(db.verify(Some("identities")).unwrap());
-        assert!(found.iter().any(|r| r.starts_with("Checksum")), "{found:?}");
+        let unread = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: format!("page {} is unreadable", apple(&db).0),
+            },
+        };
+        assert_eq!(Some(unread), db.verify(Some("identities")).err());
         assert!(marks(&db).is_empty(), "verify marks no I/O failure");
     });
 }
@@ -449,9 +453,12 @@ fn an_io_failure_in_the_walk_marks_nothing() {
                 damage: Damage::Checksum,
             })
             .unwrap();
-        let found = api::printed(db.verify(None).unwrap());
-        let checksum = format!("where: \"page {} fails its checksum\"", unheld.0);
-        assert!(found.iter().any(|r| r.contains(&checksum)), "{found:?}");
+        let unread = Error::Fatal {
+            reason: FatalReason::Storage {
+                detail: format!("page {} is unreadable", root.0),
+            },
+        };
+        assert_eq!(Some(unread), db.verify(None).err());
         assert!(marks(&db).is_empty(), "{:?}", marks(&db));
     });
 }
