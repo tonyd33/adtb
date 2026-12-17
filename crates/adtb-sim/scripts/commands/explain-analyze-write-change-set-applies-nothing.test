@@ -4,10 +4,32 @@ plan
   explain analyze update g in identities.Google where g.gid == "g-bo"
     set Google { g with gid: "g-2" }
 ----
-{"format": 1, "change": {"identities.Google": {"deleted": 1, "inserted": 1}},
- "constraints": "checked"}
+{"format": 1, "change": [{"relation": "identities.Google", "deleted": 1, "inserted": 1}],
+ "constraints": "Checked"}
 
 query
   from g in identities.Google select g.gid
 ----
+"g-bo"
+
+plan
+  explain analyze update g in identities.Google where g.gid == "g-bo"
+    set Apple { user: g.user, sub: "s-bo" }
+----
+{"format": 1, "change": [{"relation": "identities.Apple", "deleted": 0, "inserted": 1},
+  {"relation": "identities.Google", "deleted": 1, "inserted": 0}], "constraints": "Checked"}
+
+plan
+  explain analyze update g in identities.Google where g.gid == "none"
+    set Google { g with gid: "g-3" }
+----
+{"format": 1, "change": [], "constraints": "Checked"}
+
+query
+  from i in identities select match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+    | Apple a     -> a.sub
+----
+"a@x"
 "g-bo"

@@ -31,7 +31,8 @@ plan
 ----
 {"format": 1, "root": {"actual": {"rows": 1, "loops": 1}, "children": [
   {"kind": "Scan", "actual": {"rows": 3}},
-  {"kind": "Filter", "actual": {"rows": 1}}]}}
+  {"kind": "Filter", "actual": {"rows": 1}}]},
+ "change": null, "constraints": null}
 
 probe plan
   explain names-1.0::add("dee")
@@ -47,7 +48,8 @@ Transact
 plan
   explain analyze names-1.0::add("dee")
 ----
-{"format": 1, "change": {"users.User": {"deleted": 0, "inserted": 1}}}
+{"format": 1, "change": [{"relation": "users.User", "deleted": 0, "inserted": 1}],
+ "constraints": "Checked"}
 
 query
   count(u for u in users)

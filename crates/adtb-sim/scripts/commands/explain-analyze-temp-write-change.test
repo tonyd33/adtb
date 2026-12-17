@@ -4,4 +4,5 @@ plan
   temp relation t : { a: I64 } key a
   explain analyze insert t { a: 1 }
 ----
-{"format": 1, "change": {"t.t": {"deleted": 0, "inserted": 1}}, "constraints": "checked"}
+{"format": 1, "change": [{"relation": "t.t", "deleted": 0, "inserted": 1}],
+ "constraints": "Checked"}

@@ -19,10 +19,10 @@ plan
 ----
 {"format": 1, "root": {"actual": {"rows": 1, "loops": 1}, "children": [
   {"kind": "Probe", "actual": {"rows": 1, "loops": 1}}]},
- "change": {"identities.Google": {"deleted": 1, "inserted": 1}}}
+ "change": [{"relation": "identities.Google", "deleted": 1, "inserted": 1}]}
 
 plan
   explain analyze insert users { name: "cy" }
 ----
 {"format": 1, "root": {"kind": "Insert", "actual": {"rows": 1, "loops": 1}},
- "change": {"users.User": {"deleted": 0, "inserted": 1}}}
+ "change": [{"relation": "users.User", "deleted": 0, "inserted": 1}]}

@@ -85,9 +85,6 @@ specification describes:
 - Audit archives and key rotation: the engine refuses `archive audit`,
   `rotate key` and `destroy key` with "does not run in this engine
   yet".
-- Bundle quotas: a bundle file whose header states a `budget` clause is
-  refused with "a bundle's budget clause does not run in this engine
-  yet".
 - The collation list and request marks: a read of `sys::collations` or
   `sys::request_marks` is refused with "a read of `sys::collations` does
   not run in this engine yet", naming the relation.
@@ -99,6 +96,10 @@ specification describes:
 - Operations: `export` to anything but CSV and serving over the
   network, which the engine refuses today with "does not run in this
   engine yet".
+- Compacting through a server: `compact into` sent through a session
+  is refused as `Invalid` with "`compact into` runs only in process".
+- The audit's `Commit` rows: the engine writes none for a committed
+  change set, so `catalog::audit.Commit` holds no rows.
 - Migration scripts: the engine refuses `script` with "the engine does
   not run a `script` yet".
 - Physical storage and incremental maintenance of stored views: `store`

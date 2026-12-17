@@ -432,6 +432,9 @@ These commands run in the shell as ad hoc text:
 
 `explain` prints one record with two fields: `document`, the plan as a
 JSON text for programs, and `text`, the same plan indented for people.
+`explain analyze` of a write adds `change`, how many rows its change
+set deletes and inserts per constructor relation, and `constraints`
+([the specification](../../spec/catalog.md#72-explain-analyze)).
 
 ```console
 $ adtb shelter.db

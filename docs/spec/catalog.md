@@ -1675,6 +1675,13 @@ explain analyze update g in identities.Google where g.gid == from_gid set Google
 -- { text: ..., document: ..., change: { identities.Google: -1 +1 }, constraints: checked }
 ```
 
+`change` is a set of `{ relation: Text, deleted: I64, inserted: I64 }`,
+one for each constructor relation the change set deletes rows from or
+inserts rows into, named as `identities.Google`, with how many rows it
+deletes and inserts there. `constraints` is `Checked`, the one
+constructor of its sum: a write that breaks a constraint is refused
+with `Violated` instead.
+
 `explain analyze` requires the privileges the statement itself
 requires. The estimates and actual counts of a node are shown only
 under §1.4.

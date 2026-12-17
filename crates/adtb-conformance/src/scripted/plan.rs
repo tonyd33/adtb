@@ -27,13 +27,21 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
         return Err(at("the expected document states no `format`".into()));
     }
     unsound(&want, "").map_err(|(path, why)| at(format!("the expected `{path}` {why}")))?;
-    let document = match (results.pop(), results.is_empty()) {
-        (Some((_, form, rows)), true) => field(&form, &rows, "document"),
-        _ => None,
+    let (Some((_, form, rows)), true) = (results.pop(), results.is_empty()) else {
+        return Err(at("the body has no one explain result".into()));
     };
-    let document = document.ok_or_else(|| at("the body has no one explain result".into()))?;
-    let got: Json = serde_json::from_str(&document)
+    let document = field(&form, &rows, "document")
+        .ok_or_else(|| at("the body has no one explain result".into()))?;
+    let mut got: Json = serde_json::from_str(&document)
         .map_err(|e| at(format!("the plan document does not read: {e}")))?;
+    for name in ["change", "constraints"] {
+        if got.get(name).is_some() {
+            return Err(at(format!("the plan document holds `{name}`")));
+        }
+        if let Some((f, v)) = row_member(&form, &rows, name) {
+            got[name] = json(f, v).ok_or_else(|| at(format!("the row's `{name}` is no JSON")))?;
+        }
+    }
     unshaped(&got, "", &["format", "release", "root"])
         .map_err(|(path, e, a)| at(format!("the plan differs at `{path}`")).values(e, a))?;
     if let Some(root) = got.get("root").filter(|r| r.get("actual").is_some()) {
@@ -146,17 +154,10 @@ pub(super) fn checks(db: &Database<SimRuntime>, step: &Step, name: &str) -> Resu
     Err(Differs::at(step, "the checks differ").rows(&step.rows, &got))
 }
 
-/// Returns field `name` of `rows` when they are the one row of an explain.
+/// Returns text field `name` of `rows` when they are the one row of an explain.
 fn field(form: &Form, rows: &[Value], name: &str) -> Option<String> {
-    let Form::Record(fields) = form else {
-        return None;
-    };
-    let i = fields.iter().position(|(n, _)| n == name)?;
-    match rows {
-        [Value::Record(fs)] => match fs.get(i) {
-            Some(Value::Text(t)) => Some(t.to_string()),
-            _ => None,
-        },
+    match row_member(form, rows, name)? {
+        (_, Value::Text(t)) => Some(t.to_string()),
         _ => None,
     }
 }
@@ -273,7 +274,51 @@ fn members(
 fn top(want: &Json, got: &Json) -> Result<(), Miss> {
     members("", want, got, &TOP, |at, name, w, g| match name {
         "root" => node(at, w, g),
+        "change" => equal(at, &sorted(w), &sorted(g)),
         _ => equal(at, w, g),
+    })
+}
+
+/// Returns array `v` with its elements in order of their JSON text, any other value as it is.
+fn sorted(v: &Json) -> Json {
+    let Json::Array(xs) = v else {
+        return v.clone();
+    };
+    let mut xs = xs.clone();
+    xs.sort_by_key(Json::to_string);
+    Json::Array(xs)
+}
+
+/// Returns member `name` of `rows` when they are the one row of an explain, with its form.
+fn row_member<'a>(form: &'a Form, rows: &'a [Value], name: &str) -> Option<(&'a Form, &'a Value)> {
+    let Form::Record(fields) = form else {
+        return None;
+    };
+    let i = fields.iter().position(|(n, _)| n == name)?;
+    match rows {
+        [Value::Record(fs)] => Some((&fields[i].1, fs.get(i)?)),
+        _ => None,
+    }
+}
+
+/// Returns `v`, of form `form`, as JSON: an integer or text as itself, a record as an object, a
+/// set as an array and a constructor with no fields as its name; `None` for any other value.
+fn json(form: &Form, v: &Value) -> Option<Json> {
+    Some(match (form, v) {
+        (_, Value::Int(n)) => Json::from(*n),
+        (_, Value::Text(t)) => Json::from(t.as_ref()),
+        (Form::Record(fs), Value::Record(vs)) => Json::Object(
+            (fs.iter().zip(vs.iter()))
+                .map(|((n, f), v)| Some((n.clone(), json(f, v)?)))
+                .collect::<Option<_>>()?,
+        ),
+        (Form::Set { elem, .. }, Value::Set(xs)) => {
+            Json::Array(xs.iter().map(|x| json(elem, x)).collect::<Option<_>>()?)
+        }
+        (Form::Sum { ctors, .. }, Value::Ctor(c, fs)) if fs.is_empty() => {
+            Json::from(ctors.get(*c as usize)?.name.as_str())
+        }
+        _ => return None,
     })
 }
 

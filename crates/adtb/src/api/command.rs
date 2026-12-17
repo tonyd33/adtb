@@ -12,12 +12,12 @@ use adtb_lang::kernel::{Build, Terms, Tm, alpha_equal};
 use adtb_lang::resolve::Visible;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::textual::{Form, print};
-use adtb_lang::types::{Base, CtorSet, DenialIdx, Fields, KeyCtors, RelId, RelRef, Ty};
+use adtb_lang::types::{Base, CtorSet, Ctors, DenialIdx, Fields, KeyCtors, RelId, RelRef, Ty};
 
 use crate::catalog::codec::{Codec, SettingRow};
 use crate::catalog::{Rot, engine_relation};
 use crate::exec::{self, Val, saturated};
-use crate::plan::explain::{Node, json_text, object};
+use crate::plan::explain::Node;
 use crate::runtime::Runtime;
 use crate::write::{
     self, Bounds, HoldWait, Items, Local, Outcome, Rejection, Text, Txn, VacuumHold,
@@ -33,13 +33,6 @@ pub(super) enum Old {
     Ctor(u32),
     /// These rows.
     Rows(BTreeSet<Val>),
-}
-
-/// What `explain analyze` adds to its result: a member of the document, also a line of the text.
-struct Added {
-    name: &'static str,
-    line: String,
-    json: String,
 }
 
 /// Refuse a command the engine does not run in process.
@@ -99,16 +92,39 @@ fn stopped_calls(schema: &Schema, stopped: Vec<i64>) -> DynRows {
     rows(schema, ty, rows_of)
 }
 
-/// Returns the one row of an explain's result, of `document` and `text`.
-fn explained(schema: &Schema, document: &str, text: &str) -> DynRows {
-    let ty = Ty::Record(Fields::new([
-        ("document".into(), Ty::Base(Base::Text)),
-        ("text".into(), Ty::Base(Base::Text)),
-    ]));
+/// Returns the one row of an explain's result, of `document` and `text`, and for an analyzed
+/// write `change`, the set of its change set's sizes, and `constraints`, the outcome of checking
+/// them on it.
+fn explained(schema: &Schema, document: &str, text: &str, change: Option<Val>) -> DynRows {
+    let text_ty = || Ty::Base(Base::Text);
+    let (mut fields, mut values) = (Vec::new(), Vec::new());
+    // Members go in name order, the order of a record's values.
+    if let Some(change) = change {
+        let size = Fields::new([
+            ("deleted".into(), Ty::Base(Base::I64)),
+            ("inserted".into(), Ty::Base(Base::I64)),
+            ("relation".into(), text_ty()),
+        ]);
+        let checked = Ctors::new([("Checked".to_owned(), Fields::new([]))]);
+        fields.push(("change".to_owned(), Ty::Set(Box::new(Ty::Record(size)))));
+        fields.push((
+            "constraints".to_owned(),
+            Ty::Sum {
+                ctors: checked,
+                sel: None,
+            },
+        ));
+        values.extend([change, Val::tag(0)]);
+    }
+    fields.extend([
+        ("document".to_owned(), text_ty()),
+        ("text".to_owned(), text_ty()),
+    ]);
+    values.extend([Val::text(document), Val::text(text)]);
     rows(
         schema,
-        ty,
-        vec![Val::record(vec![Val::text(document), Val::text(text)])],
+        Ty::Record(Fields::new(fields)),
+        vec![Val::record(values)],
     )
 }
 
@@ -605,15 +621,16 @@ impl<R: Runtime> Engine<R> {
         }
     }
 
-    /// Run the statement of `text` and undo it. Returns its operators with what each did, and
-    /// the change set and constraint outcome, each a name, a line of text and a JSON value.
+    /// Run statement `t` of `text` and undo it. Returns its operators with what each did, and
+    /// when it is a write a row `{ deleted, inserted, relation }` for each constructor relation
+    /// its change set changes.
     fn analyzed(
         &self,
         tx: &Txn,
-        text: Text<'_>,
+        (text, t): (Text<'_>, Tm),
         local: &mut Local,
         bounds: Bounds,
-    ) -> Result<(Node, Vec<Added>), write::Error> {
+    ) -> Result<(Node, Option<Val>), write::Error> {
         let (o, node): (Outcome, Node) = (self.db)
             .analyze(tx, text, local, bounds)
             .map_err(|f| f.error)?;
@@ -629,37 +646,12 @@ impl<R: Runtime> Engine<R> {
         for ((r, c), n) in &o.inserted {
             sizes.entry(name(*r, *c)).or_default().1 += n;
         }
-        let line: Vec<String> = sizes
-            .iter()
-            .map(|(n, (minus, plus))| format!("{n}: -{minus} +{plus}"))
-            .collect();
-        let json: Vec<(String, String)> = sizes
-            .iter()
-            .map(|(n, (minus, plus))| {
-                (
-                    n.clone(),
-                    object(&[
-                        ("deleted".into(), minus.to_string()),
-                        ("inserted".into(), plus.to_string()),
-                    ]),
-                )
-            })
-            .collect();
-        Ok((
-            node,
-            vec![
-                Added {
-                    name: "change",
-                    line: line.join(", "),
-                    json: object(&json),
-                },
-                Added {
-                    name: "constraints",
-                    line: "checked".into(),
-                    json: json_text("checked"),
-                },
-            ],
-        ))
+        let n = |n| Val::Int(saturated(n));
+        let rows = sizes.into_iter().map(|(name, (deleted, inserted))| {
+            Val::record(vec![n(deleted), n(inserted), Val::text(&name)])
+        });
+        let writes = *text.terms.ty(t) == Ty::Change || text.terms.writes(t);
+        Ok((node, writes.then(|| Val::set(rows.collect()))))
     }
 
     /// Refuse the rows `found` of `verify` for `issuer` when a `Violation` among them holds a
@@ -949,12 +941,12 @@ impl<R: Runtime> Entered<'_, R> {
             Command::Explain { analyze, target } => {
                 let explain = |one: Text<'_>, t: Tm, local: &mut Local| {
                     if *analyze {
-                        self.analyzed(tx, one, local, bounds.clone())
+                        self.analyzed(tx, (one, t), local, bounds.clone())
                     } else {
-                        Ok((self.db.explain(tx, one, t)?, Vec::new()))
+                        Ok((self.db.explain(tx, one, t)?, None))
                     }
                 };
-                let (mut node, extra) = match target {
+                let (mut node, change) = match target {
                     Explained::Statement(t) => {
                         explain(self.text_of(p, std::slice::from_ref(t)), *t, local)?
                     }
@@ -972,7 +964,7 @@ impl<R: Runtime> Entered<'_, R> {
                             && let Some(s) = self.stored_plan(tx, &name, query)?
                         {
                             let (document, text) = s.shown();
-                            return Ok(explained(schema, document, text));
+                            return Ok(explained(schema, document, text, None));
                         }
                         let (call, t) =
                             self.call_of(tx, p, (bundle, query, args), local, bounds.clone())?;
@@ -986,13 +978,8 @@ impl<R: Runtime> Entered<'_, R> {
                 if let Some(holds) = p.issuer.as_ref().and_then(|i| i.holds.as_ref()) {
                     node.hide(holds.monitor, holds.schema);
                 }
-                let mut shown = node.text();
-                for a in &extra {
-                    shown.push_str(&format!("{} {}\n", a.name, a.line));
-                }
-                let members: Vec<(&str, String)> =
-                    extra.iter().map(|a| (a.name, a.json.clone())).collect();
-                Ok(explained(schema, &node.document(&members), &shown))
+                let (document, text) = (node.document(&[]), node.text());
+                Ok(explained(schema, &document, &text, change))
             }
             Command::Vacuum(rel) => self.vacuumed(schema, *rel, HoldWait::of(&bounds, at)),
             Command::Verify(rel) => {

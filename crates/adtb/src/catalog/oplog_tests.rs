@@ -246,7 +246,7 @@ fn a_crash_at_every_flush_of_a_revert_with_a_fill_reopens_to_the_revert_with_its
 }
 
 #[test]
-#[ignore = "the engine does not run a script yet"]
+#[ignore = "a script migration, which the engine runs once the evolution work builds it"]
 fn a_script_writes_on_the_state_the_operators_before_it_produce() {
     let script = "module shop
 add field Customer.vip: Bool fill False

@@ -765,7 +765,7 @@ fn the_descriptors_are_those_of_the_pin() {
 }
 
 #[test]
-#[ignore = "a `Commit` row states the commit position inside that commit, which the engine learns only from the commit record, and a change set in a wire encoding the engine lacks"]
+#[ignore = "a `Commit` row, its commit position and its change set in a wire encoding, which the engine writes once the server milestone builds it"]
 fn a_registered_commit_writes_its_commit_row() {
     once(321, |rt| {
         let f = at(&rt, LOG);
