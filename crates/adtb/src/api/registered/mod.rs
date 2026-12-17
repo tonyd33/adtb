@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use std::time::SystemTime;
 
-use adtb_lang::ast::{BundleFile, BundleItem, Import, OperatorKind};
+use adtb_lang::ast::{self, BundleFile, BundleItem, Import, OperatorKind};
 use adtb_lang::capability::RootKind;
 use adtb_lang::check::{Bundles, Compiled};
 use adtb_lang::evolve::{DeployedGrant, Ids, LogGrant, Source};
@@ -159,6 +159,8 @@ struct Entry {
     types: Vec<Ty>,
     /// The name of each declared parameter, in order.
     names: Vec<String>,
+    /// The type each declared parameter's signature writes, in order; empty for an import.
+    written: Vec<ast::Type>,
     /// The result type as declared.
     result: Ty,
     /// The variable of the unit parameter a body with no declared parameter takes.
@@ -1376,7 +1378,15 @@ pub(super) struct Callee<'c> {
     pub(super) function_name: Option<&'c str>,
     pub(super) names: &'c [String],
     pub(super) types: &'c [Ty],
+    written: &'c [ast::Type],
     pub(super) result: &'c Ty,
+}
+
+impl Callee<'_> {
+    /// Returns the type its signature writes for parameter `i`; `None` for an import.
+    pub(super) fn written(&self, i: usize) -> Option<&ast::Type> {
+        self.written.get(i)
+    }
 }
 
 impl Entry {
@@ -1388,6 +1398,7 @@ impl Entry {
             function_name: self.function_name.as_deref(),
             names: &self.names,
             types: &self.types,
+            written: &self.written,
             result: &self.result,
         }
     }

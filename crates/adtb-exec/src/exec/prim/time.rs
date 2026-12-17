@@ -169,6 +169,13 @@ fn offsets(zone: &TimeZone, local: i64) -> Offsets {
     }
 }
 
+/// Returns the UTC offset in seconds that takes civil time `local` to the instant it names in the
+/// zone named `zone`, as `to_instant` resolves an overlap or a gap, `None` when no zone has that
+/// name.
+pub fn zoned_offset(local: i64, zone: &str) -> Option<i32> {
+    i32::try_from(offsets(&crate::key::zone(zone)?, local).before / 1_000_000).ok()
+}
+
 /// Returns the civil time of instant `i` in `zone`.
 pub(super) fn in_zone(i: i64, zone: &TimeZone) -> Result<i64, Fault> {
     i.checked_add(offset_at(zone, i))

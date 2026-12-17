@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use adtb_lang::ast::{BundleItem, FnDecl, QName};
+use adtb_lang::ast::{self, BundleItem, FnDecl, QName};
 use adtb_lang::check::{Bundles, Compiled, InScope, Pasts, check_adhoc_in};
 use adtb_lang::ids::CatFunctionId;
 use adtb_lang::kernel::{self, Kind, Terms, Tm, Var};
@@ -48,7 +48,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
         .iter()
         .map(|f| format!("\n{}", spanned(&r.text, f.span)))
         .collect();
-    let decl = |span, name: &adtb_lang::ast::Ident, result: &adtb_lang::ast::Type| {
+    let decl = |span, name: &ast::Ident, result: &ast::Type| {
         let signature = r
             .text
             .get(name.span.end as usize..result.span.end as usize)
@@ -83,6 +83,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let normal = norm::query_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
+                e.written = q.params.iter().map(|p| p.ty.clone()).collect();
                 e.past = past.needs(&e.terms);
                 e.reads = reads;
                 e.present = present;
@@ -100,6 +101,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let normal = norm::txn_as(compiled, &checked, kind).map_err(not_normal)?;
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;
+                e.written = t.params.iter().map(|p| p.ty.clone()).collect();
                 e.past = past.needs(&e.terms);
                 e.reads = reads;
                 e.present = present;
@@ -164,6 +166,7 @@ fn entry(
         params: binding.params,
         types: binding.types,
         names: binding.names,
+        written: Vec::new(),
         result: binding.result,
         unit: binding.unit,
         function: None,

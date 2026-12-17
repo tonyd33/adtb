@@ -46,7 +46,7 @@ pub use memory::{
     Arena, Budget, Footprint, Grant, Held, Quota, Released, Requested, Shared, Ticket,
 };
 pub use meter::{Meters, Tallies, Tally};
-pub use prim::print;
+pub use prim::{print, zoned_offset};
 #[cfg(any(test, feature = "testing"))]
 pub use reads::Reads;
 pub use rot::{Rot, detail};

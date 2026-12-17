@@ -29,6 +29,8 @@ fn form(schema: &Schema, ty: &Ty) -> Result<Form, Error> {
     Ok(f)
 }
 mod time;
+
+pub use time::zoned_offset;
 pub(super) mod unicode;
 
 use named::{named, unsupported_on};
