@@ -1,0 +1,128 @@
+# sys::query_stats keeps the rows of at most QueryStatsLimit ad hoc fingerprints: a call of a new
+# fingerprint past the limit evicts the rows of the one called least recently, and a set lowering
+# the limit evicts down to it. What an evicted fingerprint counted in the open window stays in that
+# window's row of sys::query_windows. Registered calls are never evicted. With a limit of 3, 6 and
+# then 12 distinct ad hoc shapes keep 3 ad hoc rows; the first shape, called 3 times returning a
+# row each and then evicted, has its window row.
+seed 43
+use auth
+reopen
+
+run
+  insert users { name: "ann", tier: Free }
+  insert users { name: "bo", tier: Paid }
+
+register web-1.0 pins 1 edition "2026-10" use tiered
+
+call web-1.0 1
+  Paid
+----
+"bo"
+
+run
+  set setting QueryStatsLimit = { shapes: 3 }
+
+query
+  1
+----
+1
+
+query
+  1
+----
+1
+
+query
+  1
+----
+1
+
+query
+  1 + 1
+----
+2
+
+query
+  1 + 1 + 1
+----
+3
+
+query
+  1 + 1 + 1 + 1
+----
+4
+
+query
+  1 + 1 + 1 + 1 + 1
+----
+5
+
+query
+  1 + 1 + 1 + 1 + 1 + 1
+----
+6
+
+query
+  count(s for s in sys::query_stats where match s.query | Some q -> false | None -> true)
+----
+3
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+7
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+8
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+9
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+10
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+11
+
+query
+  1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+----
+12
+
+query
+  count(s for s in sys::query_stats where match s.query | Some q -> false | None -> true)
+----
+3
+
+query
+  from s in sys::query_stats where match s.query | Some q -> true | None -> false select s.calls
+----
+1
+
+query
+  count(s for s in sys::query_stats where s.calls == 3)
+----
+0
+
+run
+  set setting QueryStatsLimit = { shapes: 1 }
+
+query
+  count(s for s in sys::query_stats where match s.query | Some q -> false | None -> true)
+----
+1
+
+advance 1m
+
+query
+  from w in sys::query_windows where w.calls == 3 select w.rows
+----
+3

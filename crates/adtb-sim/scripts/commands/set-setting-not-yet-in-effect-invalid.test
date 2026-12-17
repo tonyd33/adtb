@@ -45,3 +45,4 @@ BlockingNoticePeriod { id: settings.key(347), period: 1d }
 ReplicaVacuumWait { id: settings.key(348), wait: 30s }
 RetryLimit { id: settings.key(451), retries: 5 }
 RetentionWindow { id: settings.key(470), length: 0s }
+QueryStatsLimit { id: settings.key(480), shapes: 5000 }

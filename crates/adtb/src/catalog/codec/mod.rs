@@ -1024,6 +1024,7 @@ pub(crate) enum SettingRow {
     ReplicaVacuumWait(NonNegative),
     RetryLimit(NonNegative),
     RetentionWindow(NonNegative),
+    QueryStatsLimit(NonNegative),
 }
 
 const LIMIT: &[&str] = &["id", "limit"];
@@ -1071,6 +1072,11 @@ const RETRY_LIMIT: Field = field(
     "retries",
 );
 
+const QUERY_STATS_LIMIT: Field = field(
+    ctor_fields(k::SETTING_QUERY_STATS_LIMIT, &["id", "shapes"]),
+    "shapes",
+);
+
 const SAMPLING: Fields = ctor_fields(k::SETTING_WAIT_SAMPLING, &["id", "every", "keep"]);
 const SAMPLING_EVERY: Field = field(SAMPLING, "every");
 const SAMPLING_KEEP: Field = field(SAMPLING, "keep");
@@ -1093,7 +1099,7 @@ const DAY: i64 = 24 * HOUR;
 
 impl SettingRow {
     /// Returns the row of each setting a new file holds, its default, in declared order.
-    pub(crate) fn defaults() -> [SettingRow; 20] {
+    pub(crate) fn defaults() -> [SettingRow; 21] {
         use SettingRow as S;
         let n = NonNegative;
         [
@@ -1123,6 +1129,7 @@ impl SettingRow {
             S::ReplicaVacuumWait(n(30 * SECOND)),
             S::RetryLimit(n(5)),
             S::RetentionWindow(n(0)),
+            S::QueryStatsLimit(n(5000)),
         ]
     }
 
@@ -1162,6 +1169,7 @@ impl SettingRow {
             S::BlockingNoticePeriod(p) => vec![(BLOCKING_NOTICE_PERIOD, d(p))],
             S::ReplicaVacuumWait(w) => vec![(REPLICA_VACUUM_WAIT, d(w))],
             S::RetryLimit(r) => vec![(RETRY_LIMIT, Value::I64(r.0))],
+            S::QueryStatsLimit(n) => vec![(QUERY_STATS_LIMIT, Value::I64(n.0))],
             S::RetentionWindow(l) => vec![(RETENTION_WINDOW, d(l))],
         }
     }
@@ -1325,6 +1333,13 @@ impl Decode for SettingRow {
                     r,
                     const { field(RETENTION_WINDOW.fields(), "id") },
                     S::RetentionWindow(r.length(RETENTION_WINDOW)?),
+                )
+            }),
+            Ctor::new(QUERY_STATS_LIMIT.fields(), |r| {
+                keyed(
+                    r,
+                    const { field(QUERY_STATS_LIMIT.fields(), "id") },
+                    S::QueryStatsLimit(r.count(QUERY_STATS_LIMIT)?),
                 )
             }),
         ]

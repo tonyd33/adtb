@@ -1009,7 +1009,7 @@ impl<R: Runtime> Engine<R> {
         let (every, keep) = parts.settings.sampling();
         activity.waits().configure(every, keep);
 
-        db.keep_conflicts(parts.settings.conflict_log());
+        parts.settings.keep_rows(&db);
         let catalog = Arc::new(catalog);
         let verifier = verify::Verifier::opened(
             (rt.clone(), pager.clone(), db.clone(), catalog.clone()),

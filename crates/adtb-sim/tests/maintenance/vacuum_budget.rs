@@ -391,9 +391,9 @@ fn a_long_wait_at_a_budget_of_0_opens_no_io_queue_per_sleep() {
         fill(&db);
         budget(&db, 0.0, 1.0);
         let token = CancelToken::new();
-        let (canceller, clock) = (token.clone(), rt.clone());
+        let (canceller, clock, mut io) = (token.clone(), rt.clone(), rt.io());
         let t = rt.spawn("canceller", move || {
-            common::sleep(&clock, &mut clock.io(), Duration::from_secs(3600));
+            common::sleep(&clock, &mut io, Duration::from_secs(3600));
             canceller.cancel();
         });
         let options = CallOptions {

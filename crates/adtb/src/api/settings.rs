@@ -64,6 +64,8 @@ pub(super) struct Settings {
     pub(super) budget: F64,
     /// The rows `sys::conflicts` keeps.
     conflicts: u64,
+    /// The ad hoc rows `sys::query_stats` keeps.
+    shapes: u64,
     /// The interval between samples of waits and how long a sample is kept.
     sampling: (Duration, Duration),
     /// The length of a window of query statistics and how long a window is kept.
@@ -102,9 +104,11 @@ impl Settings {
         self.stats
     }
 
-    /// Returns the rows `sys::conflicts` keeps.
-    pub(super) fn conflict_log(&self) -> u64 {
-        self.conflicts
+    /// Keep in `db` at most the rows of `sys::conflicts` and the ad hoc rows of
+    /// `sys::query_stats` these settings state.
+    pub(super) fn keep_rows<R: Runtime>(&self, db: &write::Database<R>) {
+        db.keep_conflicts(self.conflicts);
+        db.keep_query_shapes(self.shapes);
     }
 
     /// Returns how long each statement of a call that states no limit may run.
@@ -134,6 +138,7 @@ impl Settings {
             scrub: None,
             budget: F64::new(0.0),
             conflicts: 0,
+            shapes: 0,
             sampling: (Duration::ZERO, Duration::ZERO),
             stats: (Duration::ZERO, Duration::ZERO),
             statement: None,
@@ -182,6 +187,7 @@ impl Settings {
             S::TransactionLimit(l) => self.transaction = l.map(micros),
             S::IdleLimit(l) => self.idle = l.map(micros),
             S::ConflictLog(n) => self.conflicts = n.unsigned(),
+            S::QueryStatsLimit(n) => self.shapes = n.unsigned(),
             S::WaitSampling { every, keep } => self.sampling = (micros(every), micros(keep)),
             S::StatsWindow(l) => self.stats.0 = micros(l),
             S::StatsRetention(k) => self.stats.1 = micros(k),

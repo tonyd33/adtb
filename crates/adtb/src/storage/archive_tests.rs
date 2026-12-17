@@ -727,10 +727,11 @@ fn a_failing_archive_shows_in_sys_archive_and_verify_until_a_pass_catches_up() {
         common::sleep(&rt, &mut rt.io(), Duration::from_secs(2));
         let caught_up = archive_row(&db);
         let lag_after = api::query(&db, "from a in sys::archive select a.lag");
+        let files = rt.files();
         db.close().unwrap();
-        (failing, found, lag, caught_up, lag_after)
+        (failing, found, lag, (caught_up, files), lag_after)
     });
-    let files = sim.files();
+    let (caught_up, files) = caught_up;
     let id = files
         .keys()
         .find_map(|p| p.strip_prefix(&format!("{DEST}/"))?.split_once('/'))

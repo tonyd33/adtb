@@ -824,7 +824,7 @@ fn engine_fields_and_keys_take_their_fixed_ids() {
     let limit = s.prelude().limit();
     let rounds = s.ty(limit).ctor_index("Rounds").unwrap();
     assert_eq!(Some(563), field(limit, Some(rounds), "rounds"));
-    assert_eq!(Some(579), s.ids.field_ids().map(|(_, id)| id.raw()).max());
+    assert_eq!(Some(580), s.ids.field_ids().map(|(_, id)| id.raw()).max());
     assert_eq!(
         Some(61),
         s.ids

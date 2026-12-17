@@ -1,6 +1,7 @@
 //! The execution statistics of calls, the rows of `sys::query_stats` and
 //! `sys::query_ctor_stats`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +15,7 @@ use crate::ranks;
 use crate::runtime::Runtime;
 
 use super::held::Order;
-use super::query_windows::Open;
+use super::query_windows::{Counts, Open, merge};
 use super::{Database, EngineRow, Error};
 
 /// The key of a row of `sys::query_stats`: the call's row of `catalog::registered`, its
@@ -131,17 +132,58 @@ impl<R: Runtime> Drop for HeapReads<R> {
     }
 }
 
+/// A key and its tally.
+pub(super) type Keyed = (QueryKey, Arc<QueryTally>);
+
 /// The tallies of the calls since the open, and the hold on what registered calls run.
 #[derive(Debug)]
 pub(super) struct Queries {
-    tallies: Lock<BTreeMap<QueryKey, Arc<QueryTally>>>,
+    tallies: Lock<Tallies>,
     holding: Ranked<Order>,
+}
+
+/// Each key's tally with the stamp of its last call, the ad hoc keys by that stamp, the most ad
+/// hoc tallies kept, and the counts of the open window of each evicted key.
+#[derive(Debug)]
+struct Tallies {
+    by_key: BTreeMap<QueryKey, (u64, Arc<QueryTally>)>,
+    ad_hoc: BTreeMap<u64, QueryKey>,
+    stamp: u64,
+    limit: u64,
+    flushed: BTreeMap<QueryKey, Counts>,
+}
+
+impl Tallies {
+    /// Evict the least recently called ad hoc tallies until at most `limit` are kept, adding
+    /// the counts of their open windows to the ones flushed.
+    fn evict(&mut self, rt: &impl Runtime) {
+        while self.ad_hoc.len() as u64 > self.limit {
+            let Some((_, key)) = self.ad_hoc.pop_first() else {
+                return;
+            };
+            let Some((_, t)) = self.by_key.remove(&key) else {
+                continue;
+            };
+            if let Some(c) = t.window.take(rt) {
+                match self.flushed.entry(key) {
+                    Entry::Vacant(v) => drop(v.insert(c)),
+                    Entry::Occupied(mut o) => merge(o.get_mut(), c),
+                }
+            }
+        }
+    }
 }
 
 impl Default for Queries {
     fn default() -> Queries {
         Queries {
-            tallies: Lock::default(),
+            tallies: Lock::new(Tallies {
+                by_key: BTreeMap::new(),
+                ad_hoc: BTreeMap::new(),
+                stamp: 0,
+                limit: u64::MAX,
+                flushed: BTreeMap::new(),
+            }),
             holding: Ranked::new(ranks::CALLS_HELD, Order::default()),
         }
     }
@@ -154,9 +196,22 @@ impl Queries {
     }
 
     /// Returns each key's tally.
-    pub(super) fn tallies(&self, rt: &impl Runtime) -> Vec<(QueryKey, Arc<QueryTally>)> {
+    pub(super) fn tallies(&self, rt: &impl Runtime) -> Vec<Keyed> {
         let tallies = self.tallies.lock(rt);
-        tallies.iter().map(|(k, t)| (*k, t.clone())).collect()
+        (tallies.by_key.iter())
+            .map(|(k, (_, t))| (*k, t.clone()))
+            .collect()
+    }
+
+    /// Returns the counts flushed from the tallies evicted since the last call, and each key's
+    /// tally.
+    pub(super) fn closing(&self, rt: &impl Runtime) -> (BTreeMap<QueryKey, Counts>, Vec<Keyed>) {
+        let mut tallies = self.tallies.lock(rt);
+        let flushed = std::mem::take(&mut tallies.flushed);
+        let live = (tallies.by_key.iter())
+            .map(|(k, (_, t))| (*k, t.clone()))
+            .collect();
+        (flushed, live)
     }
 }
 
@@ -197,13 +252,30 @@ impl<R: Runtime> Database<R> {
     ) -> Arc<QueryTally> {
         let q = self.stats.queries();
         let mut tallies = q.tallies.lock(&self.rt);
-        let tally = tallies
-            .entry((query, fingerprint, plan))
-            .or_insert_with(|| Arc::new(QueryTally::new(query, fingerprint)))
-            .clone();
+        let t = &mut *tallies;
+        t.stamp += 1;
+        let key = (query, fingerprint, plan);
+        let (last, tally) = t
+            .by_key
+            .entry(key)
+            .or_insert_with(|| (0, Arc::new(QueryTally::new(query, fingerprint))));
+        if query.is_none() {
+            t.ad_hoc.remove(last);
+            t.ad_hoc.insert(t.stamp, key);
+        }
+        *last = t.stamp;
+        let tally = tally.clone();
         tally.calls.fetch_add(1, Ordering::Relaxed);
         tally.window.called();
+        t.evict(&self.rt);
         tally
+    }
+
+    /// Keep at most `shapes` ad hoc tallies, evicting the least recently called first.
+    pub(crate) fn keep_query_shapes(&self, shapes: u64) {
+        let mut tallies = self.stats.queries().tallies.lock(&self.rt);
+        tallies.limit = shapes;
+        tallies.evict(&self.rt);
     }
 
     /// Returns the rows of `sys::query_stats`.
@@ -211,8 +283,8 @@ impl<R: Runtime> Database<R> {
         let layout = EngineRow::new(&self.schema, k::QUERY_STATS, QUERY_STATS)?;
         let key = |id: Option<i64>| id.map_or_else(Val::none, |id| Val::some(Val::Int(id)));
         let tallies = self.stats.queries().tallies.lock(&self.rt);
-        Ok((tallies.iter())
-            .map(|((query, fingerprint, plan), t)| {
+        Ok((tallies.by_key.iter())
+            .map(|((query, fingerprint, plan), (_, t))| {
                 let calls = t.calls.load(Ordering::Relaxed);
                 let micros = t.micros.load(Ordering::Relaxed);
                 layout.row([
@@ -237,7 +309,7 @@ impl<R: Runtime> Database<R> {
         let layout = EngineRow::new(&self.schema, k::QUERY_CTOR_STATS, QUERY_CTOR_STATS)?;
         let key = |id: Option<i64>| id.map_or_else(Val::none, |id| Val::some(Val::Int(id)));
         let keys = self.heap_keys()?;
-        let tallies = self.stats.queries().tallies.lock(&self.rt).clone();
+        let tallies = self.stats.queries().tallies(&self.rt);
         let mut out = BTreeSet::new();
         for ((query, fingerprint, plan), t) in tallies {
             let heaps = t.heaps.lock(&self.rt).clone();

@@ -717,7 +717,10 @@ fn threads_crashed_together_recover_a_prefix_of_each_threads_operations() {
         repaired >= share(SEEDS, 2),
         "only {repaired} crashes left a split incomplete"
     );
-    assert!(dissolved >= 1, "no page above the leaves dissolved in a crash round");
+    assert!(
+        dissolved >= 1,
+        "no page above the leaves dissolved in a crash round"
+    );
 }
 
 /// Fill a tree with the even keys below `2 * n`, then run `retain` dropping

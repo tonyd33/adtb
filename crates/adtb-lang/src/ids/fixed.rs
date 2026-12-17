@@ -306,6 +306,7 @@ pub const TYPES: &[FixedType] = &[
             ("ReplicaVacuumWait", 348),
             ("RetryLimit", 451),
             ("RetentionWindow", 470),
+            ("QueryStatsLimit", 480),
         ],
     ),
     (
@@ -1172,6 +1173,7 @@ pub mod engine_ctor {
             SETTING_REPLICA_VACUUM_WAIT "ReplicaVacuumWait",
             SETTING_RETRY_LIMIT "RetryLimit",
             SETTING_RETENTION_WINDOW "RetentionWindow",
+            SETTING_QUERY_STATS_LIMIT "QueryStatsLimit",
         }
         "prelude" "Error" {
             ERROR_RETRY "Retry",

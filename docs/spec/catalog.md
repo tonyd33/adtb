@@ -1174,7 +1174,7 @@ Module `catalog`, types:
 | 187 | `Plan` | 188 (one constructor) |
 | 189 | `TzRelease` | 190 (one constructor) |
 | 191 | `Zone` | 192 (one constructor) |
-| 193 | `Setting` | 194 `StatementLimit`, 195 `TransactionLimit`, 196 `IdleLimit`, 197 `StreamIdleLimit`, 198 `RequestWindow`, 199 `SafePointDelay`, 200 `ReplicaWait`, 201 `DefaultLease`, 202 `FeedRetention`, 203 `StatsWindow`, 204 `StatsRetention`, 205 `WaitSampling`, 206 `ConflictLog`, 207 `VacuumBudget`, 208 `ScrubInterval`, 346 `LeaseGrace`, 347 `BlockingNoticePeriod`, 348 `ReplicaVacuumWait`, 451 `RetryLimit`, 470 `RetentionWindow` |
+| 193 | `Setting` | 194 `StatementLimit`, 195 `TransactionLimit`, 196 `IdleLimit`, 197 `StreamIdleLimit`, 198 `RequestWindow`, 199 `SafePointDelay`, 200 `ReplicaWait`, 201 `DefaultLease`, 202 `FeedRetention`, 203 `StatsWindow`, 204 `StatsRetention`, 205 `WaitSampling`, 206 `ConflictLog`, 207 `VacuumBudget`, 208 `ScrubInterval`, 346 `LeaseGrace`, 347 `BlockingNoticePeriod`, 348 `ReplicaVacuumWait`, 451 `RetryLimit`, 470 `RetentionWindow`, 480 `QueryStatsLimit` |
 | 209 | `AuditEvent` | 210 `Login`, 211 `Grant`, 212 `Register`, 213 `Retire`, 214 `SchemaOp`, 215 `Call`, 216 `Denied`, 217 `Commit`, 218 `Truncate` |
 | 349 | `ValueState` | 350 (one constructor) |
 | 351 | `Role` | 352 (one constructor) |
@@ -1297,7 +1297,7 @@ Ids from 341 to 478 are listed in the rows of the types they belong
 to. `Person` and the other types of examples are not engine types and
 have no fixed id, nor has a `Principal` the schema declares
 ([security.md](security.md#11-the-principal-sum)). Ids 287 to 290, 306
-to 309 and from 480 to 1023 are unassigned.
+to 309 and from 481 to 1023 are unassigned.
 
 Fields and indexes have fixed ids in their own spaces. In edition
 2026-10 and catalog version 1, the engine's original fields take ids from 0:
@@ -1317,7 +1317,8 @@ and 570, `Finding.Structure` its field `where` at id 571,
 `RejectReason.RestorePointUnavailable` its fields `oldest` and `newest` at
 ids 573 and 574, `ClauseBody.Scope` its field `set` at id 575, and
 `ArchiveState` its fields `destination`, `archived`, `lag` and
-`failure` at ids 576 to 579.
+`failure` at ids 576 to 579, and `Setting.QueryStatsLimit` its field
+`shapes` at id 580.
 The engine's indexes take ids from 0: for
 each relation variable of the tables above in id order, the index of
 its key, then an index for each `unique` clause in written order;
@@ -1418,6 +1419,15 @@ implementation-defined text. `pruned` counts calls that did not read
 the constructor relation although it is among the constructors the
 statement reads ([queries.md §12.4](queries.md#124-the-constructors-a-statement-reads)); which calls those are is
 implementation-defined.
+
+Rows of ad hoc statements are kept for at most `QueryStatsLimit`
+fingerprints (§10.2). When a call of a new fingerprint would pass the
+limit, or a set lowers it, the rows of the fingerprint called least
+recently leave `query_stats` and `query_ctor_stats`. What its calls
+counted in the open window is kept in that window's row of
+`query_windows` (§5.4); what they count after their rows leave is not
+counted. A later call of the fingerprint starts its rows from nothing.
+Rows of registered calls are never removed this way.
 
 ### 5.4 Windowed history
 
@@ -2077,6 +2087,7 @@ type Setting { id: Key settings }
   | ReplicaVacuumWait    { wait: Duration }
   | RetryLimit           { retries: I64 }
   | RetentionWindow      { length: Duration }
+  | QueryStatsLimit      { shapes: I64 }
 relation catalog::settings : Setting key id
 ```
 
@@ -2118,6 +2129,7 @@ settings.
 | `StatsRetention` | how long windows are kept (§5.4) | `30d` |
 | `WaitSampling` | the sampling interval and retention of wait samples (§6.2) | `every: 1s`, `keep` equal to `StatsRetention` |
 | `ConflictLog` | rows kept in `sys::conflicts` (§6.4) | `10000` |
+| `QueryStatsLimit` | ad hoc rows kept in `sys::query_stats` (§5.3) | `5000` |
 | `VacuumBudget` | the fractions of device bandwidth and of CPU that vacuum may use (§11.5) | `io: 0.1`, `cpu: 1.0` |
 | `ScrubInterval` | the period of the background scrub (§11.1) | `Some { value: 7d }` |
 | `RetentionWindow` | how far back reads of the past may reach: the engine keeps every row version a snapshot within `length` of now can see ([derived.md](derived.md#61-the-retention-window)). At `0s` it keeps none beyond what running snapshots see, and every `at` block whose state no running snapshot reads is rejected with `HistoryUnavailable`. A new length applies to the versions vacuum has not yet reclaimed | `0s` |

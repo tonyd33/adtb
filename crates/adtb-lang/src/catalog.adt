@@ -222,6 +222,7 @@ type Setting { id: Key settings }
   | ReplicaVacuumWait    { wait: Duration }
   | RetryLimit           { retries: I64 }
   | RetentionWindow      { length: Duration }
+  | QueryStatsLimit      { shapes: I64 }
 relation catalog::settings : Setting key id
 
 type AuditEvent { seq: Key catalog::audit, at: Instant, role: Text, principal: Text }

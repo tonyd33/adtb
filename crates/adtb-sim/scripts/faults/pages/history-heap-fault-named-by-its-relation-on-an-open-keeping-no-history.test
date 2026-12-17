@@ -20,5 +20,5 @@ reopen
 
 probe holding verify
 ----
-Structure { id: verify_findings.key(2), run: RunId(2), at: 2026-01-01T00:00:00.549085Z, where: "history app::notes Note of the history of app::notes.Note: slot 0 has state 9" }
-Structure { id: verify_findings.key(3), run: RunId(2), at: 2026-01-01T00:00:00.549085Z, where: "the database: quarantined whole, so the findings of this run are not kept" }
+Structure { id: verify_findings.key(2), run: RunId(2), at: 2026-01-01T00:00:00.552226Z, where: "history app::notes Note of the history of app::notes.Note: slot 0 has state 9" }
+Structure { id: verify_findings.key(3), run: RunId(2), at: 2026-01-01T00:00:00.552226Z, where: "the database: quarantined whole, so the findings of this run are not kept" }

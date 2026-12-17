@@ -94,7 +94,8 @@ catalog::settings.BlockingNoticePeriod heap
 catalog::settings.ReplicaVacuumWait heap
 catalog::settings.RetryLimit heap
 catalog::settings.RetentionWindow heap
-catalog::settings key id over StatementLimit | TransactionLimit | IdleLimit | StreamIdleLimit | RequestWindow | SafePointDelay | ReplicaWait | DefaultLease | FeedRetention | StatsWindow | StatsRetention | WaitSampling | ConflictLog | VacuumBudget | ScrubInterval | LeaseGrace | BlockingNoticePeriod | ReplicaVacuumWait | RetryLimit | RetentionWindow
+catalog::settings.QueryStatsLimit heap
+catalog::settings key id over StatementLimit | TransactionLimit | IdleLimit | StreamIdleLimit | RequestWindow | SafePointDelay | ReplicaWait | DefaultLease | FeedRetention | StatsWindow | StatsRetention | WaitSampling | ConflictLog | VacuumBudget | ScrubInterval | LeaseGrace | BlockingNoticePeriod | ReplicaVacuumWait | RetryLimit | RetentionWindow | QueryStatsLimit
 catalog::types.SumType heap
 catalog::types.Newtype heap
 catalog::types key id over SumType | Newtype
@@ -123,7 +124,7 @@ catalog::PlanState order Current < Pinned < Reverted < Superseded
 catalog::Priority order AdHoc < Background < Regular
 catalog::Registered order Query < Txn < ImportedFn
 catalog::RelKind order Base < Stored < Catalog < Volatile
-catalog::Setting order StatementLimit < TransactionLimit < IdleLimit < StreamIdleLimit < RequestWindow < SafePointDelay < ReplicaWait < DefaultLease < FeedRetention < StatsWindow < StatsRetention < WaitSampling < ConflictLog < VacuumBudget < ScrubInterval < LeaseGrace < BlockingNoticePeriod < ReplicaVacuumWait < RetryLimit < RetentionWindow
+catalog::Setting order StatementLimit < TransactionLimit < IdleLimit < StreamIdleLimit < RequestWindow < SafePointDelay < ReplicaWait < DefaultLease < FeedRetention < StatsWindow < StatsRetention < WaitSampling < ConflictLog < VacuumBudget < ScrubInterval < LeaseGrace < BlockingNoticePeriod < ReplicaVacuumWait < RetryLimit < RetentionWindow < QueryStatsLimit
 catalog::TypeDef order SumType < Newtype
 prelude::Bool order False < True
 prelude::Error order Retry < Rejected < Fatal

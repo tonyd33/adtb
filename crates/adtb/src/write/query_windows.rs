@@ -1,6 +1,7 @@
 //! The windows of `sys::query_windows`: what the calls of each key did while one window was open,
 //! the sketch of their durations, and the fields a kept row holds a window's row as.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +32,24 @@ fn bucket(micros: u64) -> u16 {
     };
     let sub = (micros >> (top - 4)) & 15;
     u16::try_from(32 + u64::from(top - 5) * 16 + sub).expect("64 powers of two fit a bucket")
+}
+
+/// What the calls of one key did while a window was open: their calls, the rows they returned,
+/// their serialization failures and the durations of their attempts.
+pub(super) type Counts = (u64, u64, u64, Durations);
+
+/// Add the counts of `b` to `a`.
+pub(super) fn merge(a: &mut Counts, b: Counts) {
+    a.0 += b.0;
+    a.1 += b.1;
+    a.2 += b.2;
+    a.3.count += b.3.count;
+    a.3.sum = a.3.sum.saturating_add(b.3.sum);
+    for (k, (n, max)) in b.3.buckets {
+        let (an, amax) = a.3.buckets.entry(k).or_default();
+        *an += n;
+        *amax = (*amax).max(max);
+    }
 }
 
 impl Durations {
@@ -92,7 +111,7 @@ impl Open {
 
     /// Returns what this counted, counting from nothing again. Returns `None` when it counted
     /// nothing.
-    fn take(&self, rt: &impl Runtime) -> Option<(u64, u64, u64, Durations)> {
+    pub(super) fn take(&self, rt: &impl Runtime) -> Option<Counts> {
         let calls = self.calls.swap(0, Ordering::Relaxed);
         let rows = self.rows.swap(0, Ordering::Relaxed);
         let failures = self.serialization_failures.swap(0, Ordering::Relaxed);
@@ -273,14 +292,20 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the rows of the window from `start` that lasted `length`, each key's that counted
-    /// anything since the last window closed, and count each key from nothing again.
+    /// anything since the last window closed, its evicted tallies' among them, and count each key
+    /// from nothing again.
     pub(crate) fn close_window(&self, (start, length): (i64, i64)) -> Vec<WindowRow> {
-        let tallies = self.stats.queries().tallies(&self.rt);
+        let (mut counted, tallies) = self.stats.queries().closing(&self.rt);
+        for (key, t) in tallies {
+            if let Some(c) = t.window().take(&self.rt) {
+                match counted.entry(key) {
+                    Entry::Vacant(v) => drop(v.insert(c)),
+                    Entry::Occupied(mut o) => merge(o.get_mut(), c),
+                }
+            }
+        }
         let mut out = Vec::new();
-        for ((query, fingerprint, plan), t) in tallies {
-            let Some((calls, rows, failures, durations)) = t.window().take(&self.rt) else {
-                continue;
-            };
+        for ((query, fingerprint, plan), (calls, rows, failures, durations)) in counted {
             out.push(WindowRow {
                 query,
                 fingerprint,

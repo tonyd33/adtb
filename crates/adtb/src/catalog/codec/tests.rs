@@ -77,10 +77,10 @@ fn a_row_past_the_relations_constructors_is_refused_as_damage() {
     let past = u32::try_from(SettingRow::CTORS.len()).expect("the count fits 32 bits");
     let damage = Rot::CatalogRow {
         row: "catalog::settings".into(),
-        detail: "has no constructor at position 20".into(),
+        detail: "has no constructor at position 21".into(),
     };
     assert_eq!(
-        "a row of catalog::settings has no constructor at position 20",
+        "a row of catalog::settings has no constructor at position 21",
         damage.to_string()
     );
     assert_eq!(Err(damage), codec.decode(past, &[Value::I64(1)]));
@@ -119,7 +119,7 @@ fn a_value_past_the_relations_constructors_is_refused_before_its_fields_are_read
     let past = u32::try_from(SettingRow::CTORS.len()).expect("the count fits 32 bits");
     let damage = Rot::CatalogRow {
         row: "catalog::settings".into(),
-        detail: "has no constructor at position 20".into(),
+        detail: "has no constructor at position 21".into(),
     };
     let v = Val::ctor(past, vec![Val::Int(1)]);
     assert_eq!(Err(damage), codec.decode_val(&schema, &v));
@@ -565,6 +565,12 @@ impl Sampled for SettingRow {
                 "length",
                 d(20),
                 S::RetentionWindow(nn(20 * SECOND)),
+            ),
+            one(
+                k::SETTING_QUERY_STATS_LIMIT,
+                "shapes",
+                Value::I64(21),
+                S::QueryStatsLimit(nn(21)),
             ),
         ]
     }

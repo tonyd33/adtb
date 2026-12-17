@@ -831,7 +831,7 @@ impl<R: Runtime> Engine<R> {
             let mut settings = self.settings.lock(&self.rt);
             settings.set(&decoded);
             self.background.configure(&settings);
-            self.db.keep_conflicts(settings.conflict_log());
+            settings.keep_rows(&self.db);
             let (every, keep) = settings.sampling();
             self.activity.waits().configure(every, keep);
             (settings.window, settings.stats())
