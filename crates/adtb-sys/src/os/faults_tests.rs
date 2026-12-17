@@ -377,3 +377,115 @@ fn lasting_byte(rotted: &[u8]) -> std::ops::Range<u64> {
     let at = rotted.iter().position(|&b| b != 1).expect("a rotted byte") as u64;
     at..at + 1
 }
+
+fn open(files: &Files, path: &str) -> FileId {
+    let Done::Opened { file, .. } = ok(
+        files,
+        Op::Open {
+            path: path.to_owned(),
+            create: true,
+        },
+    ) else {
+        panic!("an open answers the file")
+    };
+    file
+}
+
+fn write(files: &Files, file: FileId, sector: u64, byte: u8) {
+    ok(
+        files,
+        Op::Write {
+            file,
+            offset: sector * SECTOR as u64,
+            buf: block(byte),
+        },
+    );
+}
+
+/// Returns the bytes of sector number `sector` of `file`, or the error the read failed with.
+fn read(files: &Files, file: FileId, sector: u64) -> Result<Vec<u8>, IoError> {
+    let (buf, done) = run(
+        files,
+        Op::Read {
+            file,
+            offset: sector * SECTOR as u64,
+            buf: AlignedBuf::zeroed(SECTOR),
+        },
+    );
+    done.map(|_| buf.expect("a read returns its buffer").to_vec())
+}
+
+/// Returns the byte every byte of `bytes` is, if one is.
+fn fill(bytes: Vec<u8>) -> Option<u8> {
+    let first = *bytes.first()?;
+    bytes.iter().all(|&b| b == first).then_some(first)
+}
+
+/// A rename of `f` over `g`, whose sector 0 is unreadable and whose unreadable sector 1 an
+/// unforced write rewrote, with a write through `g`'s old handle after it, then a crash. When the
+/// crash keeps the rename, `g` holds `f`'s bytes, every sector readable, and no damage lasts. When
+/// it undoes the rename, `g`'s sector 0 is unreadable again and its damage lasts.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn a_rename_over_a_file_drops_what_the_replaced_file_held_until_a_crash_undoes_it() {
+    both_ways("the rename", |seed| {
+        let dir = Dir::new("rename-over");
+        let files = Files::new(dir.0.clone(), Some(faults(seed)));
+        let g = open(&files, "g");
+        let f = open(&files, "f");
+        for (file, byte) in [(g, 1), (f, 3)] {
+            write(&files, file, 0, byte);
+            write(&files, file, 1, byte);
+            ok(&files, Op::Sync { file });
+        }
+        ok(&files, Op::SyncDir { dir: String::new() });
+        files.set_faults(Faults {
+            latent_p: 1.0,
+            ..faults(seed)
+        });
+        for sector in [0, 1] {
+            assert_eq!(Err(IoError::Failed), read(&files, g, sector), "seed {seed}");
+        }
+        files.set_faults(faults(seed));
+        write(&files, g, 1, 2);
+        ok(
+            &files,
+            Op::Rename {
+                from: "f".to_owned(),
+                to: "g".to_owned(),
+                replace: true,
+            },
+        );
+        write(&files, g, 0, 4);
+        files.crash();
+        let after = files.restarted();
+        let kept = !dir.0.join("f").exists();
+        let g = open(&after, "g");
+        let lasting: Vec<_> = after
+            .lasting()
+            .iter()
+            .map(|l| (l.path().to_owned(), l.bytes().to_vec()))
+            .collect();
+        if kept {
+            for sector in [0, 1] {
+                assert_eq!(
+                    Ok(Some(3)),
+                    read(&after, g, sector).map(fill),
+                    "seed {seed}: sector {sector} of the renamed file"
+                );
+            }
+            assert_eq!(Vec::<(String, Vec<_>)>::new(), lasting, "seed {seed}");
+        } else {
+            assert_eq!(Err(IoError::Failed), read(&after, g, 0), "seed {seed}");
+            assert_eq!(
+                vec![(
+                    "g".to_owned(),
+                    std::iter::once(0..SECTOR as u64).collect::<Vec<_>>()
+                )],
+                lasting,
+                "seed {seed}: the replaced file's damage is back"
+            );
+        }
+        kept
+    });
+}

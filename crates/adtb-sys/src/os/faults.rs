@@ -711,10 +711,16 @@ impl Injector {
         (caused, unreadable)
     }
 
+    /// Forget the file at `path` as it is removed or replaced: its unforced writes, its handles
+    /// and its faults. Returns what [`Injector::gone`] returns.
+    fn unlinked(&mut self, path: &str) -> (Vec<usize>, Vec<u64>) {
+        self.pending.remove(path);
+        self.paths.retain(|_, p| p != path);
+        self.gone(path)
+    }
+
     fn removed(&mut self, path: String, bytes: Option<Vec<u8>>) {
-        self.pending.remove(&path);
-        self.paths.retain(|_, p| *p != path);
-        let (caused, unreadable) = self.gone(&path);
+        let (caused, unreadable) = self.unlinked(&path);
         if let Some(bytes) = bytes {
             self.entries.push(Entry {
                 parent: parent(&path).to_owned(),
@@ -730,7 +736,7 @@ impl Injector {
 
     fn renamed(&mut self, from: String, to: String, over: Over) {
         let (caused, unreadable) = if matches!(over, Over::File(_)) {
-            self.gone(&to)
+            self.unlinked(&to)
         } else {
             (Vec::new(), Vec::new())
         };
