@@ -14,7 +14,7 @@ impl Error {
     )]
     pub fn class(&self) -> Class {
         match self {
-            Error::FileChanged(_) => Class::Retry,
+            Error::FileChanged(_) | Error::Serialization { .. } => Class::Retry,
             Error::Rejected(_)
             | Error::Denied(_)
             | Error::SequenceExhausted
@@ -50,6 +50,7 @@ impl Error {
             | Error::Internal(_)
             | Error::Refused(_)
             | Error::FileChanged(_)
+            | Error::Serialization { .. }
             | Error::Closed
             | Error::Blocked { .. }
             | Error::Exec(

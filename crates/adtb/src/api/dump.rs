@@ -1153,7 +1153,7 @@ impl<R: Runtime> Entered<'_, R> {
             });
         match written {
             Ok(()) => self.db.commit(tx).map(drop).map_err(failed),
-            Err(e) => Err(write::either(self.db.abandon(tx, || failed(e), failed))),
+            Err(e) => Err(failed(self.db.abandoned(tx, e))),
         }
     }
 

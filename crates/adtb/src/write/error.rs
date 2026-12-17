@@ -92,6 +92,11 @@ pub enum Error {
     SequenceExhausted,
     Internal(Box<Broken>),
     Exec(exec::Error),
+    /// A serialization failure of the transaction its caller knows by `txn`.
+    Serialization {
+        txn: i64,
+        conflict: Conflict,
+    },
     /// The schema has a constraint without an index-bounded incremental check; each constraint
     /// refused, with why.
     Refused(Vec<(String, String)>),

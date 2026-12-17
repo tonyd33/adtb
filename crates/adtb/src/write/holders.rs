@@ -91,6 +91,27 @@ impl<R: Runtime> Database<R> {
         tx.hold().label().set(&self.rt, tag.words());
     }
 
+    /// Returns a new id to know a transaction by.
+    pub(crate) fn new_txn_id(&self) -> i64 {
+        i64::try_from((self.rt.next_u64() >> 1).max(1)).expect("63 bits fit an i64")
+    }
+
+    /// Returns the tag `named` gives, first naming a transaction its caller has not named by a
+    /// new id, as no session's.
+    pub(super) fn aborted(&self, named: Named) -> Tag {
+        if let Some(tag) = self.tag_of(named.clone()) {
+            return tag;
+        }
+        let tag = Tag {
+            txn: self.new_txn_id(),
+            session: 0,
+            query: None,
+            interactive: false,
+        };
+        named.1.set(&self.rt, tag.words());
+        tag
+    }
+
     /// Returns the tag `named` gives, `None` for a transaction its caller has not named.
     pub(super) fn tag_of(&self, (tag, label): Named) -> Option<Tag> {
         tag.or_else(|| self.holder(&label))

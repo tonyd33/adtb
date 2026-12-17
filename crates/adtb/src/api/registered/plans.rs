@@ -369,7 +369,10 @@ impl<R: Runtime> Engine<R> {
         let mut attempt = 0;
         loop {
             match self.replanned_once(served, owed) {
-                Err(write::Error::Exec(exec::Error::Serialization(_))) if attempt < retries => {
+                Err(
+                    write::Error::Serialization { .. }
+                    | write::Error::Exec(exec::Error::Serialization(_)),
+                ) if attempt < retries => {
                     attempt += 1;
                 }
                 done => return done,

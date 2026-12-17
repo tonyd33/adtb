@@ -106,6 +106,7 @@ impl<R: Runtime> Database<R> {
     /// Abandon `tx` after its call failed with `cause`, as [`Database::abandon`] does. Returns
     /// the call's reply, `cause` or the abort record's failure.
     pub(crate) fn abandoned(&self, tx: Txn, cause: Error) -> Error {
+        let cause = self.conflicted(tx.named(), cause);
         either(self.abandon(tx, || cause, |r| r))
     }
 

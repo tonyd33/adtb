@@ -1264,7 +1264,7 @@ impl<R: Runtime> Engine<R> {
 
     /// Returns a new transaction id.
     fn txn_id(&self) -> TxnId {
-        TxnId(i64::try_from((self.rt.next_u64() >> 1).max(1)).expect("63 bits fit an i64"))
+        TxnId(self.db.new_txn_id())
     }
 
     /// Refuse a commit position past every commit of the database's history.

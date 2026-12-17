@@ -251,11 +251,15 @@ struct Of {
 }
 
 impl<R: Runtime> Database<R> {
-    /// Returns `e`, counting a serialization failure against the constructor relation whose heap
-    /// it names, and logging it in `sys::conflicts` for the transaction `tag` names.
+    /// Returns `e`, a serialization failure of the transaction `named` names, as that
+    /// transaction's, counting it against the constructor relation whose heap it names and logging
+    /// it in `sys::conflicts`; any other failure as it is. Name an unnamed transaction first.
     pub(super) fn conflicted(&self, named: super::holders::Named, e: Error) -> Error {
-        if let Error::Exec(exec::Error::Serialization(c)) = &e
-            && let On::Heap(id) = c.on()
+        let Error::Exec(exec::Error::Serialization(c)) = e else {
+            return e;
+        };
+        let tag = self.aborted(named);
+        if let On::Heap(id) = c.on()
             && let Some(h) = (self.bindings.heaps().iter())
                 .find(|(_, b)| b.heap.id().0 == id)
                 .map(|(h, _)| *h)
@@ -267,13 +271,16 @@ impl<R: Runtime> Database<R> {
                 .or_default()
                 .serialization_failures += 1;
             let of = (self.constructor_relations().into_iter()).find(|o| o.heap == h);
-            if let (Some(tag), Some(of)) = (self.tag_of(named), of)
+            if let Some(of) = of
                 && let Ok(keys) = self.keys(of)
             {
-                self.log_conflict(tag, c, keys);
+                self.log_conflict(tag, &c, keys);
             }
         }
-        e
+        Error::Serialization {
+            txn: tag.txn(),
+            conflict: c,
+        }
     }
 
     pub(super) fn wall_micros(&self) -> i64 {

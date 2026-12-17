@@ -8,7 +8,7 @@ use adtb_lang::textual::{Form, PrintError, print};
 use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty};
 
 use crate::exec::{self, Exceeded, Val, saturated};
-use crate::mvcc::On;
+use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
 use crate::storage::{MarkFailure, Quarantine};
 use crate::write::{self, Rejection};
@@ -423,19 +423,10 @@ impl Error {
                 Error::invalid("the generated counter exhausted its integer range")
             }
             write::Error::Internal(b) => Error::internal(Broken::Write(*b)),
-            write::Error::Exec(e) => Error::of_exec(txn, e, |on| match on {
-                On::Heap(heap) => relation(heap).map(|(rel, ctor)| {
-                    let r = schema.relation(rel);
-                    let name = &schema.ty(r.elem_def).ctors()[ctor as usize].name;
-                    format!("{}.{name}", qualified(schema, rel))
-                }),
-                On::Kept(id) => schema
-                    .ids()
-                    .relation_ids()
-                    .find(|(_, c)| i64::try_from(c.raw()) == Ok(id))
-                    .map(|(rel, _)| qualified(schema, rel)),
-                On::Deployment => None,
-            }),
+            write::Error::Exec(e) => Error::of_exec(txn, e, |on| named(schema, relation, on)),
+            write::Error::Serialization { txn, conflict } => {
+                Error::serialization(TxnId(txn), &conflict, |on| named(schema, relation, on))
+            }
             write::Error::Blocked { .. } => unreachable!("no caller maps a suspension"),
             write::Error::FileChanged(path) => Error::Retry {
                 reason: RetryReason::FileChanged { path },
@@ -446,6 +437,25 @@ impl Error {
                     .map(|(c, d)| (format!("constraint {c} is not admitted: "), d))
                     .collect(),
             ),
+        }
+    }
+
+    /// Returns the serialization failure `f` of transaction `txn` of a database whose heaps'
+    /// constructor relations and kept rows' relations `relation` names.
+    fn serialization(
+        txn: TxnId,
+        f: &Conflict,
+        relation: impl FnOnce(On) -> Option<String>,
+    ) -> Error {
+        let on = match f.on() {
+            On::Deployment => Ok(ConflictOn::Catalog),
+            on @ (On::Heap(_) | On::Kept(_)) => relation(on).map(ConflictOn::Relation).ok_or(on),
+        };
+        match on {
+            Ok(on) => Error::Retry {
+                reason: RetryReason::Serialization { txn, on },
+            },
+            Err(missed) => Error::internal(Broken::Unnamed(missed)),
         }
     }
 
@@ -471,19 +481,7 @@ impl Error {
                     Exceeded::Time { after } => Limit::Time { after },
                 },
             }),
-            exec::Error::Serialization(f) => {
-                let named = |on| relation(on).map(ConflictOn::Relation).ok_or(on);
-                let on = match f.on() {
-                    On::Deployment => Ok(ConflictOn::Catalog),
-                    on @ (On::Heap(_) | On::Kept(_)) => named(on),
-                };
-                match on {
-                    Ok(on) => Error::Retry {
-                        reason: RetryReason::Serialization { txn, on },
-                    },
-                    Err(missed) => Error::internal(Broken::Unnamed(missed)),
-                }
-            }
+            exec::Error::Serialization(f) => Error::serialization(txn, &f, relation),
             exec::Error::Page(p) => Error::storage(Failure::Page(p)),
             exec::Error::OrphanEntry(index) => Error::storage(Failure::OrphanEntry(index)),
             exec::Error::Spill(io) => Error::storage(Failure::Spill(io)),
@@ -784,6 +782,28 @@ impl fmt::Display for OpenError {
             }
             OpenError::Io(e) => write!(f, "{e}"),
         }
+    }
+}
+
+/// Returns the qualified name of what `on` is of in a database of `schema`, each heap's relation
+/// and constructor position given by `relation`.
+fn named(
+    schema: &Schema,
+    relation: impl FnOnce(u32) -> Option<(RelId, u32)>,
+    on: On,
+) -> Option<String> {
+    match on {
+        On::Heap(heap) => relation(heap).map(|(rel, ctor)| {
+            let r = schema.relation(rel);
+            let name = &schema.ty(r.elem_def).ctors()[ctor as usize].name;
+            format!("{}.{name}", qualified(schema, rel))
+        }),
+        On::Kept(id) => schema
+            .ids()
+            .relation_ids()
+            .find(|(_, c)| i64::try_from(c.raw()) == Ok(id))
+            .map(|(rel, _)| qualified(schema, rel)),
+        On::Deployment => None,
     }
 }
 

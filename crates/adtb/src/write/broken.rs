@@ -197,6 +197,9 @@ pub(super) fn detail_naming(e: &Error, name: impl Fn(Quarantine) -> String) -> S
             .collect::<Vec<_>>()
             .join("\n"),
         Error::FileChanged(path) => format!("`{path}` changed since the transaction read it"),
+        Error::Serialization { txn, .. } => {
+            format!("transaction {txn} conflicts with a concurrent one")
+        }
         Error::Closed => "the engine is closed".to_owned(),
         Error::Blocked { on, .. } => format!("the statement waits for transaction {}", on.xid().0),
     }
