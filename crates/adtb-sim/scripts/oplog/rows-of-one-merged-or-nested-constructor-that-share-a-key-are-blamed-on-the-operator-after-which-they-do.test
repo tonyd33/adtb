@@ -1,0 +1,30 @@
+# Two rows of `A` that share the key 1 of a unique added over `A` share it after every later
+# operator, so the refusal blames the operator adding the unique, not a merge or nest of `A` with
+# `B` after it, whose rows may come from either.
+seed 1
+
+migrate
+  module ts
+  add module ts
+  add type T { id: Key ts } = A { n: I64 } | B { n: I64 } | C { n: I64 }
+  add type V = A { n: I64 } | B { n: I64 }
+  add type K = A | B
+  add relation ts : T key id generate sequence
+
+run
+  insert ts.A { n: 1 }
+  insert ts.A { n: 1 }
+  insert ts.B { n: 2 }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add unique (n) in ts.(A | B)", detail: "rows of ts share the key 1 of `unique (n) in M`" } } }
+  module ts
+  add unique (n) in ts.(A | B)
+  merge constructor T.(A | B) into M { k: K, n: I64 }
+    by match
+      | A a -> M { k: A, n: a.n }
+      | B b -> M { k: B, n: b.n }
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add unique (n) in ts.A", detail: "rows of ts share the key 1 of `unique (v.A.n) in N`" } } }
+  module ts
+  add unique (n) in ts.A
+  nest constructor T.(A | B) into N { v: V }

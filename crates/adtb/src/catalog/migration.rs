@@ -296,6 +296,7 @@ impl Catalog {
             .unwrap_or_default();
         let added = Added::by(self.schema(), stepped);
         let mut before: &Schema = self.schema();
+        let mut placed = vec![steps::placed(before, &data)];
         let mut why = Vec::new();
         let mut blamed = None;
         for (op, steps) in stepped.ops() {
@@ -325,6 +326,7 @@ impl Catalog {
             if blamed.is_none() && why.len() > held {
                 blamed = Some(operator_text(text, op));
             }
+            placed.push(steps::placed(before, &data));
         }
         let indexing = Indexing::new(self, &next, &readers)?;
         let admitted = match admit::admit(m.pager, next.schema(), rewritten, &indexing, data) {
@@ -355,7 +357,7 @@ impl Catalog {
             for (id, keys, w) in shared {
                 let mut at = None;
                 for rows in &keys {
-                    let k = match stepped.widened(self.schema(), id, rows)? {
+                    let k = match stepped.widened(self.schema(), id, (rows, &placed))? {
                         Some(k) => k,
                         None => added.uniques.get(&id).copied().unwrap_or(carrying),
                     };
@@ -862,7 +864,7 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
             continue;
         };
         let ks = b.indexing.key_schema(spec)?;
-        let mut seen: BTreeMap<Vec<u8>, Vec<CatCtorId>> = BTreeMap::new();
+        let mut seen: BTreeMap<Vec<u8>, Vec<steps::PlacedRow>> = BTreeMap::new();
         let mut shared = Vec::new();
         for &c in &spec.ctors {
             let cat = ctor_id(schema, spec.relation, c);
@@ -876,7 +878,8 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
                 if !rows.is_empty() {
                     shared.push(shown_key(schema, &types, &key)?);
                 }
-                rows.push(cat);
+                let placed = steps::row_key(schema, (rid, cat), row).unwrap_or_default();
+                rows.push((cat, (rid, placed)));
             }
         }
         if !shared.is_empty() {
@@ -895,9 +898,8 @@ fn duplicates(b: &Built) -> Result<Vec<Shared>, Error> {
     Ok(why)
 }
 
-/// A unique rows break: its catalog id, for each key rows share the constructor of each such row,
-/// and why.
-type Shared = (CatIndexId, Vec<Vec<CatCtorId>>, String);
+/// A unique rows break: its catalog id, for each key rows share each such row, and why.
+type Shared = (CatIndexId, Vec<Vec<steps::PlacedRow>>, String);
 
 /// Returns the components of index key `key`, of types `types`, in the textual syntax of values.
 fn shown_key(schema: &Schema, types: &[Ty], key: &[Value]) -> Result<String, Error> {

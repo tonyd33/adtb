@@ -1,13 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use adtb_lang::ast::{MigrationFile, Operator};
 use adtb_lang::evolve::{self, OpSteps, RowMap, Step};
 use adtb_lang::ids::{CatCtorId, CatIndexId};
 use adtb_lang::schema::Schema;
+use adtb_lang::textual::key_names;
 use adtb_lang::translate::operator_text;
 
-use super::ids::{ctor_id, type_ctor_id};
-use super::{Broken, Error, ctor_count, ctor_relations};
+use crate::key::Value;
+
+use super::ids::{CatRelId, ctor_id, type_ctor_id};
+use super::{Broken, Data, Error, ctor_count, ctor_index, ctor_relations, layout, relation};
 
 /// Returns the schema `step` of operator `op` leaves, `text` the migration's text, or `None`
 /// when that schema does not build and the step moves no rows; refuses the migration, naming the
@@ -47,19 +50,58 @@ impl<'a> Stepped<'a> {
     }
 }
 
+/// The constructors of the rows of each relation a migration rewrites, by the relation's id and
+/// the values of a row's key fields, in one state of the migration.
+pub(super) type Placed = HashMap<(CatRelId, Vec<Value>), BTreeSet<CatCtorId>>;
+
+/// A row of a relation a migration rewrites: its constructor and where [`Placed`] finds it.
+pub(super) type PlacedRow = (CatCtorId, (CatRelId, Vec<Value>));
+
+/// Returns the constructor of each row of `data`, rows of `schema`.
+pub(super) fn placed(schema: &Schema, data: &Data) -> Placed {
+    let mut out = Placed::new();
+    for (&rid, ctors) in data {
+        for (&cid, rows) in ctors {
+            for row in rows {
+                if let Some(key) = row_key(schema, (rid, cid), row) {
+                    out.entry((rid, key)).or_default().insert(cid);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Returns the values of the key fields of `row`, a row of constructor `cid` of relation `rid`
+/// of `schema`, or `None` when `schema` holds no such constructor.
+pub(super) fn row_key(
+    schema: &Schema,
+    (rid, cid): (CatRelId, CatCtorId),
+    row: &[Value],
+) -> Option<Vec<Value>> {
+    let r = relation(schema, rid)?;
+    let fields = layout::row(schema, r, ctor_index(schema, r, cid)?);
+    (key_names(schema, r).iter())
+        .map(|k| Some(row.get(fields.iter().position(|(f, _)| f == k)?)?.clone()))
+        .collect()
+}
+
 impl Stepped<'_> {
-    /// Returns the operator to blame for rows of constructors `rows`, one entry a row, that share
-    /// a key of unique `id` at the migration's end, `before` the schema before it: the last
-    /// operator after which, in every later state, the unique reaches every constructor two of
-    /// those rows may have been of. Returns `None` when it reached them before the migration.
+    /// Returns the operator to blame for `rows` that share a key of unique `id` at the
+    /// migration's end, `before` the schema before it and `placed` the constructors of the rows
+    /// before each operator and at the end: the last operator after which, in every later state,
+    /// the unique reaches the constructors of two of those rows, a row `placed` does not find
+    /// being of every constructor it may have been of. Returns `None` when it reached them before
+    /// the migration.
     pub(super) fn widened(
         &self,
         before: &Schema,
         id: CatIndexId,
-        rows: &[CatCtorId],
+        (rows, placed): (&[PlacedRow], &[Placed]),
     ) -> Result<Option<usize>, Error> {
         let mut ids = BTreeSet::from([id]);
-        let mut was: Vec<BTreeSet<CatCtorId>> = rows.iter().map(|c| BTreeSet::from([*c])).collect();
+        let mut was: Vec<BTreeSet<CatCtorId>> =
+            rows.iter().map(|(c, _)| BTreeSet::from([*c])).collect();
         let mut held = vec![false; self.ops.len()];
         for (k, (_, steps)) in self.ops.iter().enumerate().rev() {
             let after = self.after(k).unwrap_or(before);
@@ -71,6 +113,11 @@ impl Stepped<'_> {
                 };
                 ids = back_ids(prior, step, &ids);
                 was = was.iter().map(|cs| back(prior, step, cs)).collect();
+            }
+            for (cs, (_, key)) in was.iter_mut().zip(rows) {
+                if let Some(at) = placed.get(k).and_then(|p| p.get(key)) {
+                    cs.clone_from(at);
+                }
             }
         }
         if collide(before, &ids, &was) {
