@@ -1,6 +1,7 @@
 //! Interleavings of the injector's admission, the device and its completion that io_uring allows,
 //! driven one step at a time.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -488,4 +489,117 @@ fn a_rename_over_a_file_drops_what_the_replaced_file_held_until_a_crash_undoes_i
         }
         kept
     });
+}
+
+/// How one `Sync` of a schedule ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ends {
+    /// The injector fails it at its admission.
+    Refused,
+    /// The device runs it and it succeeds.
+    Forces,
+    /// The device fails it.
+    Fails,
+    /// The crash cuts it off in flight.
+    Cut,
+}
+
+const ENDS: [Ends; 4] = [Ends::Refused, Ends::Forces, Ends::Fails, Ends::Cut];
+
+/// Admit a `Sync` of `file` that ends as `ends`. Returns it as the device is to run it, when the
+/// injector admits it.
+fn admit_sync(
+    files: &Files,
+    seed: u64,
+    file: FileId,
+    ends: Ends,
+) -> Option<(Op, Option<super::faults::After>)> {
+    if ends == Ends::Refused {
+        files.set_faults(Faults {
+            fail_p: 1.0,
+            ..faults(seed)
+        });
+        let Err((_, refused)) = files.admit(Op::Sync { file }) else {
+            panic!("seed {seed}: the force is refused at its admission")
+        };
+        assert_eq!(Err(IoError::Failed), refused, "seed {seed}");
+        files.set_faults(faults(seed));
+        return None;
+    }
+    let Ok(admitted) = files.admit(Op::Sync { file }) else {
+        panic!("seed {seed}: the force is admitted")
+    };
+    Some(admitted)
+}
+
+/// Write `block(2)` and then `block(3)` over the forced `f`, each followed by a `Sync` admitted
+/// before either completes, complete the two in `order` as each ends, then crash. Returns the byte
+/// every byte of `f` is, if one is.
+fn overlapping(seed: u64, ends: [Ends; 2], order: [usize; 2]) -> Option<u8> {
+    let dir = Dir::new("overlapping");
+    let files = Files::new(dir.0.clone(), Some(faults(seed)));
+    let file = forced(&files);
+    let mut syncs = Vec::new();
+    for (k, byte) in [2, 3].into_iter().enumerate() {
+        write(&files, file, 0, byte);
+        syncs.push(admit_sync(&files, seed, file, ends[k]));
+    }
+    for k in order {
+        let Some((op, after)) = syncs[k].take() else {
+            continue;
+        };
+        let (out, expected) = match ends[k] {
+            Ends::Forces => (files.perform(op), Ok(Done::Synced)),
+            Ends::Fails => ((None, Err(IoError::Failed)), Err(IoError::Failed)),
+            Ends::Cut | Ends::Refused => continue,
+        };
+        assert_eq!(expected, files.complete(after, out).1, "seed {seed}");
+    }
+    files.crash();
+    stored(&dir).and_then(fill)
+}
+
+/// Every schedule of two `Sync`s of one file, each admitted after a write to the same sector and
+/// before either completes, each refused, forcing, failing or cut off by the crash, completing in
+/// either order. A force that succeeds keeps every write completed before its admission, and the
+/// sector holds the last write kept, or what the first force left. Over 64 seeds each schedule
+/// reaches every content its forces allow.
+#[test]
+#[cfg_attr(miri, ignore = "Miri opens no file for direct I/O")]
+fn overlapping_forces_of_one_file_keep_what_any_that_succeeds_covers() {
+    for first in ENDS {
+        for second in ENDS {
+            for order in [[0, 1], [1, 0]] {
+                let ends = [first, second];
+                let forced = |k: usize| ends[k..].contains(&Ends::Forces);
+                let mut allowed = BTreeSet::new();
+                for kept in [[false, false], [false, true], [true, false], [true, true]] {
+                    if (0..2).all(|k| kept[k] || !forced(k)) {
+                        allowed.insert(if kept[1] {
+                            3
+                        } else if kept[0] {
+                            2
+                        } else {
+                            1
+                        });
+                    }
+                }
+                let mut seen = BTreeSet::new();
+                for seed in (0..).take(64) {
+                    let now = overlapping(seed, ends, order).unwrap_or_else(|| {
+                        panic!("seed {seed}, {ends:?} in order {order:?}: a whole block")
+                    });
+                    assert!(
+                        allowed.contains(&now),
+                        "seed {seed}, {ends:?} in order {order:?}: {now} is not one of {allowed:?}"
+                    );
+                    seen.insert(now);
+                    if seen == allowed {
+                        break;
+                    }
+                }
+                assert_eq!(allowed, seen, "{ends:?} in order {order:?} over 64 seeds");
+            }
+        }
+    }
 }

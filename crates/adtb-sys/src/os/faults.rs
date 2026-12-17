@@ -197,8 +197,8 @@ enum Hook {
         path: String,
         bytes: Range<u64>,
     },
-    /// The writes the force covers, returned to pending if the device fails it.
-    Forced(Option<(String, Pending)>),
+    /// The admission numbers of the writes the force covers, forced if the device runs it.
+    Forced(BTreeSet<u64>),
     SyncedDir {
         dir: String,
     },
@@ -610,7 +610,6 @@ impl Injector {
             Hook::Read { path, offset } => {
                 return self.read(files, after.0, path, offset, out);
             }
-            Hook::Forced(Some((path, forced))) if out.1.is_err() => self.unforced(path, forced),
             _ if out.1.is_err() => {}
             Hook::Opened { path, existed } => {
                 if let Ok(Done::Opened { file, .. }) = out.1 {
@@ -621,12 +620,7 @@ impl Injector {
                 }
             }
             Hook::Written { path, bytes } => self.rewritten(after.0, &path, bytes),
-            Hook::Forced(Some((_, forced))) => {
-                for (id, ..) in forced.writes {
-                    self.ended.remove(&id);
-                    self.ended_held.remove(&id);
-                }
-            }
+            Hook::Forced(ids) => self.forced(&ids),
             Hook::SyncedDir { dir } => self.entries.retain(|e| e.parent != dir),
             Hook::Removed { path, bytes } => self.removed(path, bytes),
             Hook::RemovedDir { path } => self.removed_dir(path),
@@ -636,7 +630,7 @@ impl Injector {
                     self.created(dir, true);
                 }
             }
-            Hook::Forced(_) | Hook::Nothing => {}
+            Hook::Nothing => {}
         }
         out
     }
@@ -652,11 +646,9 @@ impl Injector {
 
     /// Settle each op the device ran and whose completion a crash cut off, as the device left it:
     /// a creation, removal or rename that reached the directory is unforced, and a force
-    /// covered nothing. Forces return their writes newest first, so each older force's contents
-    /// of a sector come out on top.
+    /// covered nothing.
     fn settle(&mut self, files: &Files) {
         let exists = |p: &str| files.path(p).exists();
-        let mut forced = Vec::new();
         for hook in std::mem::take(&mut self.inflight).into_values() {
             match hook {
                 Hook::Opened {
@@ -672,12 +664,8 @@ impl Injector {
                 Hook::Renamed { from, to, over } if !exists(&from) && exists(&to) => {
                     self.renamed(from, to, over);
                 }
-                Hook::Forced(Some(force)) => forced.push(force),
                 _ => {}
             }
-        }
-        for (path, writes) in forced.into_iter().rev() {
-            self.unforced(path, writes);
         }
     }
 
@@ -997,30 +985,47 @@ impl Injector {
     fn admit_sync(&mut self, files: &Files, id: u64, file: FileId) -> Result<(Op, After), Outcome> {
         let path = self.paths.get(&file).cloned();
         let fate = decide_force(&mut self.rng, &self.faults);
-        let covered = path.and_then(|p| self.covered(&p).map(|c| (p, c)));
         if fate == ForceFate::Fail {
-            if let Some((path, covered)) = covered {
-                self.lose(files, &path, covered);
+            if let Some(path) = path {
+                let ids = self.covers(&path, true);
+                if let Some(taken) = self.take(&path, &ids) {
+                    self.lose(files, &path, taken);
+                }
             }
             return Err((None, Err(IoError::Failed)));
         }
-        Ok((Op::Sync { file }, self.after(id, Hook::Forced(covered))))
+        let ids = path.map(|p| self.covers(&p, false));
+        Ok((
+            Op::Sync { file },
+            self.after(id, Hook::Forced(ids.unwrap_or_default())),
+        ))
     }
 
-    /// Take from the writes to `path` no force covers those a force admitted now covers, with
-    /// the contents of their sectors: each completed write that shares no sector with a write in
-    /// flight, directly or through other writes sharing sectors.
-    fn covered(&mut self, path: &str) -> Option<Pending> {
+    /// Returns the admission numbers of the completed writes to `path` no force has forced that a
+    /// force admitted now covers: each that shares no sector with a write in flight, directly or
+    /// through other writes sharing sectors, nor, when `beside_forces`, with a write a force in
+    /// flight covers.
+    fn covers(&self, path: &str, beside_forces: bool) -> BTreeSet<u64> {
+        let Some(pending) = self.pending.get(path) else {
+            return BTreeSet::new();
+        };
         let sector = self.faults.sector;
         let span = |offset: u64, bytes: &[u8]| {
             offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
         };
-        let inflight = &self.inflight;
-        let pending = self.pending.get_mut(path)?;
+        let forcing: BTreeSet<u64> = self
+            .inflight
+            .values()
+            .filter_map(|h| match h {
+                Hook::Forced(ids) if beside_forces => Some(ids.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         let mut stays: Vec<bool> = pending
             .writes
             .iter()
-            .map(|(id, ..)| inflight.contains_key(id))
+            .map(|(id, ..)| self.inflight.contains_key(id) || forcing.contains(id))
             .collect();
         let mut held: BTreeSet<u64> = BTreeSet::new();
         for ((_, offset, bytes), _) in pending.writes.iter().zip(&stays).filter(|(_, s)| **s) {
@@ -1037,37 +1042,79 @@ impl Injector {
                 }
             }
         }
-        let mut covered = Pending::default();
-        for (write, stay) in std::mem::take(&mut pending.writes).into_iter().zip(stays) {
-            if stay {
-                pending.writes.push(write);
-            } else {
-                covered.writes.push(write);
-            }
-        }
-        for (s, contents) in std::mem::take(&mut pending.base) {
-            if held.contains(&s) {
-                pending.base.insert(s, contents);
-            } else {
-                covered.base.insert(s, contents);
+        pending
+            .writes
+            .iter()
+            .zip(stays)
+            .filter(|(_, stay)| !stay)
+            .map(|((id, ..), _)| *id)
+            .collect()
+    }
+
+    /// Take from the writes to `path` no force has forced those admitted as `ids`, with the
+    /// contents of their sectors.
+    ///
+    /// Precondition: no other write to `path` no force has forced shares a sector with them.
+    fn take(&mut self, path: &str, ids: &BTreeSet<u64>) -> Option<Pending> {
+        let sector = self.faults.sector;
+        let pending = self.pending.get_mut(path)?;
+        let mut taken = Pending::default();
+        let (theirs, rest) = std::mem::take(&mut pending.writes)
+            .into_iter()
+            .partition(|(id, ..)| ids.contains(id));
+        (taken.writes, pending.writes) = (theirs, rest);
+        let sectors: BTreeSet<u64> = taken
+            .writes
+            .iter()
+            .flat_map(|(_, offset, bytes)| {
+                offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
+            })
+            .collect();
+        for s in sectors {
+            if let Some(contents) = pending.base.remove(&s) {
+                taken.base.insert(s, contents);
             }
         }
         if pending.writes.is_empty() {
             self.pending.remove(path);
         }
-        (!covered.writes.is_empty()).then_some(covered)
+        (!taken.writes.is_empty()).then_some(taken)
     }
 
-    /// Return the writes a force that failed on the device took, ahead of any written since.
-    fn unforced(&mut self, path: String, mut forced: Pending) {
-        if let Some(later) = self.pending.remove(&path) {
-            for (s, contents) in later.base {
-                forced.base.entry(s).or_insert(contents);
+    /// Force the writes admitted as `ids` that no force has forced yet: the contents a crash puts
+    /// back under the writes left take them in.
+    fn forced(&mut self, ids: &BTreeSet<u64>) {
+        let sector = self.faults.sector;
+        self.pending.retain(|_, pending| {
+            let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.writes)
+                .into_iter()
+                .partition(|(id, ..)| ids.contains(id));
+            pending.writes = rest;
+            for (_, offset, bytes) in theirs {
+                let end = offset + bytes.len() as u64;
+                for s in offset / sector..end.div_ceil(sector) {
+                    let base = pending.base.get_mut(&s).unwrap_or_else(|| {
+                        panic!("each sector an unforced write covers keeps its forced contents")
+                    });
+                    let (lo, hi) = (offset.max(s * sector), end.min((s + 1) * sector));
+                    base[(lo - s * sector) as usize..(hi - s * sector) as usize]
+                        .copy_from_slice(&bytes[(lo - offset) as usize..(hi - offset) as usize]);
+                }
             }
-            forced.writes.extend(later.writes);
-            forced.writes.sort_by_key(|(id, ..)| *id);
+            let touched: BTreeSet<u64> = pending
+                .writes
+                .iter()
+                .flat_map(|(_, offset, bytes)| {
+                    offset / sector..(offset + bytes.len() as u64).div_ceil(sector)
+                })
+                .collect();
+            pending.base.retain(|s, _| touched.contains(s));
+            !pending.writes.is_empty()
+        });
+        for id in ids {
+            self.ended.remove(id);
+            self.ended_held.remove(id);
         }
-        self.pending.insert(path, forced);
     }
 
     /// Put back on the device any subset of `pending`'s writes, each whole or torn, over the

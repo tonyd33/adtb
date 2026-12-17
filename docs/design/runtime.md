@@ -174,11 +174,14 @@ Postconditions of a runtime with faults:
   completed before it was admitted, except one sharing a sector with a
   write still in flight, directly or through other such writes; those
   stay unforced even when the `Sync` succeeds. A device forces every
-  completed write.
+  completed write. A `Sync` that succeeds forces what it covers
+  whatever another `Sync` covering the same writes does.
 - A failed `Sync` leaves on the device any subset of the writes it
   would have forced, and a later `Sync` of the file succeeds without
   the rest, as ext4, XFS and Btrfs mark pages clean after a failed
-  `fsync`.
+  `fsync`. A write sharing a sector, directly or through other such
+  writes, with one a `Sync` still in flight covers is left to that
+  `Sync`.
 - `damage` returns each latent sector, flipped bit and misdirected
   write the faults caused, in order: `op` is the number of ops the
   runtime admitted before the one that caused it, and `path` the file
