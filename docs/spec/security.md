@@ -139,8 +139,8 @@ replaying the log ([interop.md](interop.md#6-dump-and-restore)).
 A grant operator names its grantee by role name, and roles are not in
 the log. Applying a migration whose grant names a role that does not
 exist is refused. Replaying the log, as a restore does, keeps such a grant as a dormant row of `catalog::grants`, which
-allows nothing, and reports it; a restore lists every dormant grant in
-its report. `drop role R` is refused while any grant operator in the
+allows nothing, and reports it: an open reports it as that dormant row, and a restore lists
+every dormant grant of the restored file in its report. `drop role R` is refused while any grant operator in the
 log names `R`, or `R` owns a bundle that is not retired or owns a
 family (§3.2), or `R` is the grantor of a deployment grant, refused
 naming those rows; the schema owner revokes them first. `drop role
