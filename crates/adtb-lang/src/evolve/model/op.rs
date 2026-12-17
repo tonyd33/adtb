@@ -877,7 +877,19 @@ impl<'a> Resolving<'a> {
             OperatorKind::RenameType(q, to) => rename((Space::Shared, self.ty(q)?), to),
             OperatorKind::RenameRelation(q, to) => rename((Space::Shared, self.relation(q)?), to),
             OperatorKind::RenameSet(s, r, to) => rename((Space::Set, self.set(s, r)?), to),
-            OperatorKind::RenameConstructor(p, to) => rename((Space::Shared, self.ctor(p)?.1), to),
+            OperatorKind::RenameConstructor(p, to) => {
+                let (t, c) = self.ctor(p)?;
+                if let TypeBody::Record { .. } = self.model.types[&t].body {
+                    return refuse_at(
+                        p.ctor.span,
+                        format!(
+                            "`{}` is a record, whose one constructor takes its name",
+                            p.ty.name.text
+                        ),
+                    );
+                }
+                rename((Space::Shared, c), to)
+            }
             OperatorKind::RenameField(p, to) => rename((Space::Field, self.field(p)?), to),
             OperatorKind::Enable(t) => stage(t, "enable", Stage::Enabled),
             OperatorKind::Disable(t) => stage(t, "disable", Stage::Declared),

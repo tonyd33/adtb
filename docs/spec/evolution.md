@@ -683,7 +683,9 @@ variable for sets, the constructor or header for fields). Renaming a
 constructor's field is refused when a key, unique or index names that
 field and a field of another constructor as one element, as
 `index (z) in S` does over `A.z` and `B.z`; the refusal names the
-clause. Bundles pinned before the rename keep the old name at their
+clause. `rename constructor` of a record's constructor is refused
+naming the record: a record's one constructor takes the type's name.
+Bundles pinned before the rename keep the old name at their
 version (§7).
 
 ### 4.6 Split a constructor
@@ -1231,8 +1233,9 @@ later migration renamed apart, or while a dependant of `n` is applied.
 A later migration depends on `n` when one of its operators names an
 object id that `n` created: reverting `0011` at version 19 of §4.3 is
 refused, since `0012` and `0019` enable and deprecate the `Apple` it
-added. A migration is applied when the log holds it and no later
-revert undid it, or a revert of that revert applied it again. After
+added. A later `rename constructor` of the constructor of a record
+that `n` widened to a sum also depends on `n`. A migration is applied
+when the log holds it and no later revert undid it, or a revert of that revert applied it again. After
 `0001` `add constructor T.C`, `0002` `enable ts.C` and `0003` `revert
 0002`, `revert 0001` applies: `0002` is undone. A chain of revert of
 revert counts each step, so after `0004` `revert 0003` as well,

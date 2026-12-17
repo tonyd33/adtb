@@ -244,14 +244,15 @@ impl Source {
     /// Returns the number of each migration after the one at `pos` of the log that is applied and
     /// names an object the one at `pos` created, by operand, through an object an operand names
     /// inside, in a text it copies into the schema, or by its module, with the least such object
-    /// as the source before it names it. A migration is applied unless a later applied `revert`
+    /// as the source before it names it, or renames the constructor of a record the one at `pos`
+    /// widened to a sum. A migration is applied unless a later applied `revert`
     /// undid it. A `revert k` of a migration after `pos` names neither what `k` named nor what
     /// `k` created.
     ///
     /// Fail with the diagnostics of a later migration that does not resolve.
     pub(in crate::evolve) fn dependants(&self, pos: usize) -> R<Vec<(u64, String)>> {
-        let made = self.created(pos);
-        if made.is_empty() {
+        let (made, widened) = (self.created(pos), self.widened(pos));
+        if made.is_empty() && widened.is_empty() {
             return Ok(Vec::new());
         }
         let every: Vec<&Source> = self.log.iter().map(Logged::before).chain([self]).collect();
@@ -274,11 +275,42 @@ impl Source {
                 all: &all,
             };
             let named = keys.with_owners(self.named_by(later.number(), pos)?);
-            if let Some(o) = named.intersection(&made).next() {
-                out.push((later.number(), keys.shown(o)));
+            let renames = (later.operators().iter())
+                .any(|o| matches!(o.kind, OperatorKind::RenameConstructor(..)));
+            let renamed = (widened.iter())
+                .filter(|&&c| {
+                    renames && ctor_name(later.before(), c) != ctor_name(self.after(i), c)
+                })
+                .map(|&c| Reached::Object(Space::Shared, c));
+            if let Some(o) = named.intersection(&made).cloned().chain(renamed).next() {
+                out.push((later.number(), keys.shown(&o)));
             }
         }
         Ok(out)
+    }
+
+    /// Returns the id of the constructor of each record the migration at `pos` of the log widens
+    /// to a sum.
+    fn widened(&self, pos: usize) -> Vec<u64> {
+        let (before, after) = (self.log[pos].before(), self.after(pos));
+        let ctors = |s: &Source, t: u64| -> Vec<u64> {
+            (s.ids.iter())
+                .filter(|(k, _)| k.kind() == KeyKind::Ctor)
+                .filter(|(k, _)| *k.owner() == Owner::Object(Space::Shared, t))
+                .map(|(_, &id)| id)
+                .collect()
+        };
+        let mut out = Vec::new();
+        for (k, &t) in before.ids.iter().filter(|(k, _)| k.kind() == KeyKind::Type) {
+            if let [c] = ctors(before, t)[..]
+                && ctor_name(before, c) == k.name()
+                && ctors(after, t).len() > 1
+                && ctors(after, t).contains(&c)
+            {
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Returns the position of each migration the `revert` operators of the one at `i` of the log
@@ -840,4 +872,11 @@ pub(in crate::evolve) fn word(kind: KeyKind) -> &'static str {
         | KeyKind::Implied => "index",
         KeyKind::Generated | KeyKind::Default => "default",
     }
+}
+
+/// Returns the name of constructor `c` in `s`, `None` when `s` lacks it.
+fn ctor_name(s: &Source, c: u64) -> Option<&str> {
+    (s.ids.iter())
+        .find(|(k, id)| **id == c && k.kind() == KeyKind::Ctor)
+        .and_then(|(k, _)| k.name())
 }

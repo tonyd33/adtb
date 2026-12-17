@@ -246,21 +246,105 @@ fn commuted(source: &Source, undone: &Migration, later: &str) -> Result<Commuted
     }
 }
 
+/// Returns the type of each record of `source`.
+fn records(source: &Source) -> Vec<String> {
+    (source.decls().iter())
+        .filter_map(|d| d.text.trim().strip_prefix("type ")?.split_once(" = {"))
+        .map(|(t, _)| t.trim().to_owned())
+        .collect()
+}
+
+/// Returns why a revert of an `add constructor` over `source` widening record `t` to a sum with
+/// a constructor of its fields but the key, after a rename of `t`'s first constructor, is not
+/// refused naming the rename as a dependant, or the rename over `source` is not refused naming
+/// the record. Returns `Ok(false)` when the widening is refused.
+fn held_back(source: &Source, t: &str) -> Result<bool, String> {
+    let rename = format!("module app\nrename constructor {t}.{t} to {t}R\n");
+    let decls = source.decls();
+    let key: Vec<&str> = (decls.iter())
+        .find_map(|d| {
+            d.text
+                .split_once(&format!(": {t}\n"))?
+                .1
+                .trim()
+                .strip_prefix("key ")
+        })
+        .and_then(|k| k.lines().next())
+        .map_or(vec![], |k| {
+            let k = k.split(" generate").next().unwrap_or(k);
+            k.trim_matches(['(', ')', ' ']).split(", ").collect()
+        });
+    let fields: Vec<&str> = (decls.iter())
+        .find_map(|d| {
+            d.text
+                .trim()
+                .strip_prefix(&format!("type {t} = {{"))?
+                .split_once('}')
+        })
+        .map_or(vec![], |(f, _)| f.split(',').map(str::trim).collect())
+        .into_iter()
+        .filter(|f| {
+            f.split_once(':')
+                .is_some_and(|(n, _)| !key.contains(&n.trim()))
+        })
+        .collect();
+    let widen = format!(
+        "module app\nadd constructor {t}.{t}W {{ {} }}\n",
+        fields.join(", ")
+    );
+    let Ok(mid) = applied(source, &widen)? else {
+        return Ok(false);
+    };
+    let want = vec![format!(
+        "`{t}` is a record, whose one constructor takes its name"
+    )];
+    match applied(source, &rename)? {
+        Err(w) if w == want => {}
+        got => {
+            return Err(format!(
+                "`{rename}` over the record gives {:?}",
+                got.map(|_| ())
+            ));
+        }
+    }
+    let after = applied(&mid, &rename)?.map_err(|w| format!("`{rename}` is refused: {w:?}"))?;
+    let revert = format!("module app\nrevert {:04}\n", mid.version());
+    let want = vec![format!(
+        "`revert {:04}` is refused while migration {:04} depends on it: it names constructor \
+         `app::{t}.{t}`",
+        mid.version(),
+        after.version()
+    )];
+    match applied(&after, &revert)? {
+        Err(w) if w == want => Ok(true),
+        got => Err(format!(
+            "`{revert}` after `{rename}` gives {:?}",
+            got.map(|_| ())
+        )),
+    }
+}
+
 /// Walk the case of `seed` as [`walked`] does, judging at each step a revert of a migration of
 /// each kind of [`UNDONE`] after one of each kind of [`LATER`], each pair `hits` holds fewer
 /// than `wanted` of, counting it there, and each revert refused for a later migration in
-/// `refused`. Each migration holds its kind's operator and those it needs alone, so the two
+/// `refused`, and a revert of a widening of each record after a rename of its constructor in
+/// `renamed`. Each migration holds its kind's operator and those it needs alone, so the two
 /// change no object in common. Returns the first failure.
 fn walked_later(
     seed: u64,
     wanted: usize,
-    (hits, refused): (&mut BTreeMap<(Kind, Kind), usize>, &mut usize),
+    (hits, refused, renamed): (&mut BTreeMap<(Kind, Kind), usize>, &mut usize, &mut usize),
 ) -> Result<(), String> {
     let mut case = schemas::case(seed, 0);
     let first = corpus::migration(&case.decls())?;
     let mut source = applied(&Source::default(), &first)?.map_err(|w| format!("refused: {w:?}"))?;
     for step in 0..STEPS {
         let mut next = None;
+        for t in records(&source) {
+            if held_back(&source, &t)? {
+                *renamed += 1;
+            }
+        }
         for kind in UNDONE {
             let v = source.version() + 1;
             let drawn = case.migration(seed + step, (kind, false, None), v);
@@ -307,13 +391,13 @@ fn a_revert_of_a_constructor_change_after_a_later_one_leaves_the_later_one_alone
     let short = |hits: &BTreeMap<(Kind, Kind), usize>| -> Vec<(Kind, Kind)> {
         pairs().filter(|p| hits.get(p) < Some(&wanted)).collect()
     };
-    let (mut hits, mut refused) = (BTreeMap::new(), 0);
+    let (mut hits, mut refused, mut renamed) = (BTreeMap::new(), 0, 0);
     let mut failures = Vec::new();
     for seed in (seeds_of(1).start..).take(wanted * TRIES * 4) {
-        if short(&hits).is_empty() {
+        if short(&hits).is_empty() && renamed > 0 {
             break;
         }
-        if let Err(e) = walked_later(seed, wanted, (&mut hits, &mut refused)) {
+        if let Err(e) = walked_later(seed, wanted, (&mut hits, &mut refused, &mut renamed)) {
             failures.push(format!("seed {seed}: {e}"));
         }
     }
@@ -323,5 +407,10 @@ fn a_revert_of_a_constructor_change_after_a_later_one_leaves_the_later_one_alone
         missed.is_empty(),
         "pairs no revert judged {wanted} times: {missed:?}, of {hits:?}, {refused} refused for a \
          later migration"
+    );
+    profile::assert_reached(
+        "a revert of a widening of a record after a rename of its constructor",
+        renamed,
+        1,
     );
 }
