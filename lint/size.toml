@@ -14,8 +14,8 @@
 
 [over]
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13470
-"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10301
-"crates/adtb-sim/tests/server/bundles.rs" = 14070
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10278
+"crates/adtb-sim/tests/server/bundles.rs" = 14044
 "crates/adtb-store/src/storage/pager_tests.rs" = 11220
 "crates/adtb-testkit/tests/differential.rs" = 10362
 "crates/adtb/src/storage/backup_tests.rs" = 14945
@@ -48,8 +48,8 @@
 "crates/adtb-script" = 1861
 "crates/adtb-server" = 3546
 "crates/adtb-shell" = 8149
-"crates/adtb-sim" = 317687
-"crates/adtb-simkit" = 5378
+"crates/adtb-sim" = 317651
+"crates/adtb-simkit" = 5365
 "crates/adtb-store" = 79812
 "crates/adtb-sys" = 11531
 "crates/adtb-testkit" = 155605
