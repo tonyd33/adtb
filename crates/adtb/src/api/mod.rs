@@ -57,6 +57,7 @@ pub mod typed;
 mod value;
 mod verify;
 mod windows;
+mod wire;
 
 use admitted::{Authority, CALL_BYTES, Queued};
 use adtb_sys::panics::Inside;
@@ -100,7 +101,7 @@ pub use backup::{
 pub use backup::{prove, restore, restore_decrypted};
 pub use compact::*;
 pub use error::{
-    ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, RetryReason,
+    ConflictOn, Error, FatalReason, Fault, Limit, OpenError, RejectReason, Report, RetryReason,
 };
 pub use host::{Determinism, HostFns};
 pub use load::{Appender, Load, LoadOptions, LoadReport};

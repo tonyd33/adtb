@@ -43,8 +43,8 @@ pub(super) enum Broken {
     },
     HostCode(Vec<FileDiag>),
     NoColumn(Ty),
-    /// An error whose value does not read as a value of the prelude sum `Error`.
-    NoValue(Error),
+    /// The report of the violated constraint this names, whose rows have no wire encoding.
+    NoValue(String),
     /// A serialization failure on a heap or kept rows that no relation of the schema holds.
     Unnamed(mvcc::On),
     /// A conflict met by a registration's catalog reads.
@@ -92,7 +92,7 @@ impl fmt::Display for Broken {
             Broken::NoRole { id, owned } => write!(f, "no role has id {id}, which owns {owned}"),
             Broken::HostCode(ds) => write!(f, "{ds:?}"),
             Broken::NoColumn(ty) => write!(f, "a result of type {ty:?} has no column"),
-            Broken::NoValue(e) => write!(f, "{}", e.value()),
+            Broken::NoValue(c) => write!(f, "the report of `{c}` has no wire encoding"),
             Broken::Unnamed(on) => {
                 write!(
                     f,

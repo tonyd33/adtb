@@ -245,10 +245,10 @@ impl Holds {
                         redacted,
                     }
                 } else {
-                    let left = saturated(report.len());
+                    let left = saturated(report.rows().len());
                     RejectReason::Violated {
                         constraint,
-                        report: Vec::new(),
+                        report: report.withheld(),
                         redacted: redacted.saturating_add(left),
                     }
                 }

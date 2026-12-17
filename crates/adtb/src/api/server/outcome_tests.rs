@@ -6,10 +6,10 @@ use adtb_lang::schema::{self, PRELUDE_SRC, Schema};
 use adtb_lang::textual::parse;
 use adtb_lang::types::{Ty, TypeId};
 
-use crate::api::error_value::{NoValue, Sums};
+use crate::api::error_value::Sums;
 
 use crate::api::{
-    CallOptions, ConflictOn, Error, FatalReason, Fault, Limit, Log, Position, RejectReason,
+    CallOptions, ConflictOn, Error, FatalReason, Fault, Limit, Log, Position, RejectReason, Report,
     RetryReason, TxnId,
 };
 
@@ -732,14 +732,15 @@ fn each_error_has_its_value_under_the_shipped_and_the_reversed_prelude() {
         for (error, want) in cases() {
             let expected: Val = parse(want, &form)
                 .unwrap_or_else(|e| panic!("the expected value `{want}` reads: {e:?}"));
-            assert_eq!(Ok(expected), error.prelude_value(&sums), "{error:?}");
+            assert_eq!(expected, error.prelude_value(&sums), "{error:?}");
         }
         let violated = reject(RejectReason::Violated {
             constraint: text("shop::paid"),
-            report: Vec::new(),
-            redacted: 0,
+            report: Report::new(Vec::new(), (vec![0x04], vec![0])),
+            redacted: 2,
         });
-        assert_eq!(Err(NoValue::Report), violated.prelude_value(&sums));
+        let want = r#"Rejected { reason: Violated { constraint: "shop::paid", report: Report(0x0400), redacted: 2 } }"#;
+        assert_eq!(parse(want, &form).ok(), Some(violated.prelude_value(&sums)));
     }
 }
 

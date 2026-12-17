@@ -1019,7 +1019,11 @@ wire's 32-bit epoch and 64-bit log position.
 | `Storage` | an I/O failure or full storage | §11 |
 
 `report` in `Violated` is a ResultType descriptor of the constraint's
-result type followed by a Rows body ([wire.md](wire.md#52-replies)).
+result type followed by a Rows body ([wire.md](wire.md#52-replies)),
+encoded at the database's current version, for every kind of constraint alike.
+The rows of a unique or a reference are the rows of the relation variable that violate it, of
+its row type, and the rows of a domain are the values of the newtype that fail it; an anonymous
+record's fields are in name order, as its descriptor lists them.
 It holds the violation rows the caller may read; the others are left
 out and counted in `redacted` ([security.md](security.md#6-leaks)).
 For a registered call the bundle owner's grants decide, and for an ad

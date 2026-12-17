@@ -174,7 +174,7 @@ type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, RejectReason);
 fn violated(constraint: &str, report: Vec<Value>) -> RejectReason {
     RejectReason::Violated {
         constraint: constraint.to_owned(),
-        report,
+        report: adtb::Report::of_rows(report),
         redacted: 0,
     }
 }
@@ -192,11 +192,7 @@ const TWIN: &str = r#"User { id: users.key(3), name: "ann" }"#;
 fn twins() -> RejectReason {
     let [ann, twin] = [r#"User { id: users.key(1), name: "ann" }"#, TWIN]
         .map(|r| rows("app::users", &[r]).remove(0));
-    let pair = |a: &Value, b: &Value| Value::record(vec![a.clone(), b.clone()]);
-    violated(
-        "app::users.unique(name)",
-        vec![pair(&ann, &twin), pair(&twin, &ann)],
-    )
+    violated("app::users.unique(name)", vec![ann, twin])
 }
 
 #[test]
@@ -263,7 +259,7 @@ fn a_dump_violating_any_constraint_form_is_refused_with_its_violation_and_leaves
         (
             "a domain",
             one(PINS, short),
-            violated("app::Email.domain", rows("app::pins", &[short])),
+            violated("app::Email.domain", vec![Value::text("x")]),
         ),
         (
             "a check",

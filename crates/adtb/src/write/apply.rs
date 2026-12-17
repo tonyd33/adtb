@@ -15,7 +15,7 @@ use crate::storage::Pid;
 
 use super::admit::Admitted;
 use super::eval::Stmt;
-use super::violation::{Violations, Violator, pairs, violate, violate_key};
+use super::violation::{Violations, Violator, shared, violate, violate_key};
 use super::{Awaited, Broken, Error};
 
 /// Returns the write error of heap error `e`, met taking back a version's change.
@@ -257,8 +257,9 @@ impl<R: Runtime> Stmt<'_, R> {
         for w in written.iter() {
             self.entries(w, viol, &mut groups)?;
         }
-        for ((_, ix, _), (name, group)) in groups.iter() {
-            violate(viol, Violator::Unique(*ix), name, pairs([group]))?;
+        for ((rel, ix, _), (name, group)) in groups.iter() {
+            let row = &self.rel(*rel).elem;
+            violate(viol, Violator::Unique(*ix), (name, row), shared([group]))?;
         }
         Ok(())
     }

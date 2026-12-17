@@ -262,12 +262,11 @@ fn an_insert_of_a_key_in_the_snapshot_violates_its_unique_constraint() {
         }),
     );
     let elem = |id, pos| Value::Ctor(0, [id, 1, pos, 5].map(Value::Int).into());
-    let pair = |a, b| Value::Record([a, b].into());
     assert_eq!(
         Err(Error::Rejected {
             reason: RejectReason::Violated {
                 constraint: "elle::elems.unique(k, e)".to_owned(),
-                report: vec![pair(elem(1, 0), elem(2, 1)), pair(elem(2, 1), elem(1, 0)),],
+                report: adtb::Report::of_rows(vec![elem(1, 0), elem(2, 1)]),
                 redacted: 0,
             }
         }),

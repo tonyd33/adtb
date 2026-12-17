@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use adtb_lang::kernel::{Terms, Tm};
 use adtb_lang::schema::Generator;
-use adtb_lang::types::RelId;
+use adtb_lang::types::{RelId, Ty};
 
 use crate::btree::BTree;
 use crate::exec::Val;
@@ -21,7 +21,7 @@ use super::eval::Stmt;
 use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
-use super::violation::{Violations, Violator, pairs, refuse, violate, violate_key};
+use super::violation::{Violations, Violator, denial_row, refuse, shared, violate, violate_key};
 use super::{Broken, Database, Error, Items, Local, Rows, Stop, Text, Txn};
 
 /// The database a restore fills.
@@ -197,15 +197,17 @@ impl<R: Runtime> Restoring<'_, R> {
         }
         let schema = &*db.schema;
         let mut terms = Terms::extending(Arc::clone(db.normal.valid().shared()));
-        let named: Vec<(Violator, String, Tm)> = crate::delta::denials(schema, &db.normal)?
+        let named: Vec<(Violator, (String, Ty), Tm)> = crate::delta::denials(schema, &db.normal)?
             .into_iter()
             .map(|(of, name, t)| {
+                let row =
+                    denial_row(&db.normal, of).ok_or_else(|| Broken::NoDenial(name.clone()))?;
                 let t = crate::delta::unchanged(schema, &mut terms, t);
-                (Violator::Denial(of), name, t)
+                Ok((Violator::Denial(of), (name, row), t))
             })
-            .collect();
+            .collect::<Result<_, Error>>()?;
         let terms = Arc::new(terms);
-        for (of, name, t) in named {
+        for (of, (name, row), t) in named {
             let text = Text {
                 schema,
                 terms: &terms,
@@ -223,7 +225,7 @@ impl<R: Runtime> Restoring<'_, R> {
                 (Stop::default(), stmt.grant().clone(), unbounded()),
             )?;
             match denial.run(&[], &mut Local::default())?.result.into_inner() {
-                Val::Set(report) => violate(viol, of, &name, report.iter().cloned())?,
+                Val::Set(report) => violate(viol, of, (&name, &row), report.iter().cloned())?,
                 other => return Err(Broken::DenialNotSet(other).into()),
             }
         }
@@ -263,7 +265,12 @@ fn duplicates<R: Runtime>(
             violate_key(viol, name, rel, stmt.key_of(rel, row)?)?;
         }
     } else {
-        violate(viol, Violator::Unique(id), name, pairs(groups.values()))?;
+        violate(
+            viol,
+            Violator::Unique(id),
+            (name, &r.elem),
+            shared(groups.values()),
+        )?;
     }
     Ok(())
 }

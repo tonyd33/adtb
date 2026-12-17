@@ -351,9 +351,21 @@ fn a_check_violation_shows_its_row_to_a_role_reading_it() {
             "writer",
             r#"insert docs.Draft { owner: "", body: "b" }"#,
         );
+        let Err(Error::Rejected {
+            reason:
+                RejectReason::Violated {
+                    constraint,
+                    report,
+                    redacted,
+                },
+        }) = got
+        else {
+            panic!("{got:?}");
+        };
+        let row = Value::ctor(0, vec![Value::Int(3), Value::text(""), Value::text("b")]);
         assert_eq!(
-            "Err(Rejected { reason: Violated { constraint: \"shop::owned\", report: [Ctor(0, [Int(3), Text(\"\"), Text(\"b\")])], redacted: 0 } })",
-            format!("{got:?}")
+            ("shop::owned", &[row][..], 0),
+            (constraint.as_str(), report.rows(), redacted)
         );
     });
 }

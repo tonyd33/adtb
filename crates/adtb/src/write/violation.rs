@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::types::{DenialIdx, RelId, TypeId};
+use adtb_lang::norm::NormalProgram;
+use adtb_lang::types::{DenialIdx, RelId, Ty, TypeId};
 
 use crate::exec::{Arena, Footprint, Grant, Val};
 use crate::plan::IndexId;
@@ -64,8 +65,8 @@ impl Rejection {
 pub(super) struct Violations {
     /// The keys rows of each relation share.
     keys: BTreeMap<RelId, (String, BTreeSet<Val>)>,
-    /// The report of each other violation.
-    others: BTreeMap<Violator, (String, BTreeSet<Val>)>,
+    /// The type of the rows of each other violation's report, and its report.
+    others: BTreeMap<Violator, (String, Ty, BTreeSet<Val>)>,
     arena: Arena,
 }
 
@@ -99,10 +100,11 @@ pub(super) fn violate_key(
     Ok(())
 }
 
+/// Record `rows`, rows of type `row`, in the report of the violation of `of`, named `name`.
 pub(super) fn violate(
     v: &mut Violations,
     of: Violator,
-    name: &str,
+    (name, row): (&str, &Ty),
     rows: impl IntoIterator<Item = Val>,
 ) -> Result<(), Error> {
     let mut rows = rows.into_iter().peekable();
@@ -112,10 +114,10 @@ pub(super) fn violate(
     if !v.others.contains_key(&of) {
         v.arena.grow(name.len())?;
     }
-    let (_, report) = v
+    let (_, _, report) = v
         .others
         .entry(of)
-        .or_insert_with(|| (name.to_string(), BTreeSet::new()));
+        .or_insert_with(|| (name.to_string(), row.clone(), BTreeSet::new()));
     for row in rows {
         let n = row.footprint();
         v.arena.grow(n)?;
@@ -126,17 +128,24 @@ pub(super) fn violate(
     Ok(())
 }
 
-/// Returns the pairs of distinct rows of every group with more than one, as a unique's report.
-pub(super) fn pairs<'a>(
+/// Returns the rows of every group of more than one, as a unique's report.
+pub(super) fn shared<'a>(
     groups: impl IntoIterator<Item = &'a BTreeMap<Val, Val>>,
 ) -> impl Iterator<Item = Val> {
-    groups.into_iter().flat_map(|g| {
-        g.values().flat_map(move |x| {
-            g.values()
-                .filter(move |y| x != *y)
-                .map(move |y| Val::record(vec![x.clone(), y.clone()]))
-        })
-    })
+    (groups.into_iter().filter(|g| g.len() > 1)).flat_map(|g| g.values().cloned())
+}
+
+/// Returns the type of the rows the query of constraint or check `of` returns, as `normal` holds
+/// it.
+pub(super) fn denial_row(normal: &NormalProgram, of: DenialIdx) -> Option<Ty> {
+    let t = match of {
+        DenialIdx::Constraint(c) => normal.constraint(c),
+        DenialIdx::Check(c) => normal.check(c),
+    }?;
+    match normal.terms().ty(t) {
+        Ty::Set(row) | Ty::NonEmpty(row) => Some((**row).clone()),
+        _ => None,
+    }
 }
 
 /// Fail with the violation of least name in `viol`, if it holds any.
@@ -148,21 +157,23 @@ pub(super) fn refuse(viol: Violations) -> Result<(), Error> {
     let other = viol
         .others
         .into_iter()
-        .min_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
+        .min_by(|(_, (a, _, _)), (_, (b, _, _))| a.cmp(b));
     let rejection = match (key, other) {
         (None, None) => return Ok(()),
-        (Some((_, (k, _))), Some((violator, (o, report)))) if o < k => Rejection::Violated {
+        (Some((_, (k, _))), Some((violator, (o, row, report)))) if o < k => Rejection::Violated {
             violator,
             constraint: o,
+            row: Box::new(row),
             report,
         },
         (Some((relation, (_, keys))), _) => Rejection::KeyViolation {
             relation,
             key: keys.into_iter().next().expect("a key violation has a key"),
         },
-        (None, Some((violator, (constraint, report)))) => Rejection::Violated {
+        (None, Some((violator, (constraint, row, report)))) => Rejection::Violated {
             violator,
             constraint,
+            row: Box::new(row),
             report,
         },
     };

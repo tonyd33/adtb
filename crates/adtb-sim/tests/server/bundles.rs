@@ -1003,15 +1003,12 @@ txn put () -> I64 =
                 )
             };
             write(&db, insert).expect("the conflicting row is written");
-            let mut got = db
+            let got = db
                 .registered("web-1.0")
                 .expect("the bundle binds")
                 .call(1, &[], &CallOptions::default())
                 .map(drop)
                 .map_err(|e| reason(&e).clone());
-            if let Err(RejectReason::Violated { report, .. }) = &mut got {
-                report.sort();
-            }
             let expected = if hidden {
                 let plain = Value::ctor(
                     0,
@@ -1021,14 +1018,11 @@ txn put () -> I64 =
                     1,
                     vec![Value::Int(9), Value::text("same"), Value::text("u")],
                 );
-                let mut report = vec![
-                    Value::record(vec![plain.clone(), link.clone()]),
-                    Value::record(vec![link, plain]),
-                ];
-                report.sort();
+                let mut rows = vec![plain, link];
+                rows.sort();
                 Err(RejectReason::Violated {
                     constraint: "auth::notes.unique(slug)".into(),
-                    report,
+                    report: adtb::Report::of_rows(rows),
                     redacted: 0,
                 })
             } else {
@@ -1077,7 +1071,10 @@ txn put () -> I64 =
             (
                 Err(RejectReason::Violated {
                     constraint: "auth::aaa".into(),
-                    report: vec![Value::ctor(0, vec![Value::Int(1), Value::text("x")])],
+                    report: adtb::Report::of_rows(vec![Value::ctor(
+                        0,
+                        vec![Value::Int(1), Value::text("x")]
+                    )]),
                     redacted: 0,
                 }),
                 vec![r#"Link { id: notes.key(1), url: "u" }"#.to_owned()],

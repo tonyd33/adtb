@@ -225,13 +225,12 @@ impl Writer {
                     Value::text(&r.val),
                 ],
             );
+            let mut rows = vec![old, new];
+            rows.sort();
             let expected = adtb::Error::Rejected {
                 reason: adtb::RejectReason::Violated {
                     constraint: "app::things.unique(a) in A".into(),
-                    report: vec![
-                        Value::record(vec![old.clone(), new.clone()]),
-                        Value::record(vec![new, old]),
-                    ],
+                    report: adtb::Report::of_rows(rows),
                     redacted: 0,
                 },
             };
@@ -245,13 +244,7 @@ impl Writer {
                     .lock()
                     .unwrap()
                     .push(format!("duplicate a {} admitted", r.val)),
-                Err(mut e) => {
-                    if let adtb::Error::Rejected {
-                        reason: adtb::RejectReason::Violated { report, .. },
-                    } = &mut e
-                    {
-                        report.sort();
-                    }
+                Err(e) => {
                     if e == expected {
                         self.unique_refusals += 1;
                     } else {

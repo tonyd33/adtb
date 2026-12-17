@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adtb_lang::schema::{Schema, Stage};
@@ -71,12 +72,66 @@ pub enum RetryReason {
     },
 }
 
+/// The report of a `Violated` error: the rows the violated constraint's query returns, and its
+/// bytes, the result descriptor of their type then the rows as a Rows body. Two reports of one
+/// constraint are equal, and debug alike, when their rows are: the bytes follow from the rows and
+/// the constraint.
+#[derive(Clone)]
+pub struct Report {
+    rows: Vec<Val>,
+    descriptor: usize,
+    wire: Arc<[u8]>,
+}
+
+impl Report {
+    /// Returns the report of `rows` whose bytes are `descriptor` and then `body`.
+    pub(super) fn new(rows: Vec<Val>, (descriptor, body): (Vec<u8>, Vec<u8>)) -> Report {
+        Report {
+            rows,
+            descriptor: descriptor.len(),
+            wire: [descriptor, body].concat().into(),
+        }
+    }
+
+    pub fn rows(&self) -> &[Val] {
+        &self.rows
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.wire
+    }
+
+    /// Returns the report with every row withheld.
+    pub(super) fn withheld(&self) -> Report {
+        Report::new(Vec::new(), (self.wire[..self.descriptor].to_vec(), vec![0]))
+    }
+
+    /// Returns a report of `rows` with no bytes, equal to every report of those rows.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn of_rows(rows: Vec<Val>) -> Report {
+        Report::new(rows, (Vec::new(), Vec::new()))
+    }
+}
+
+impl PartialEq for Report {
+    fn eq(&self, other: &Report) -> bool {
+        self.rows == other.rows
+    }
+}
+
+impl Eq for Report {}
+
+impl fmt::Debug for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.rows).finish()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RejectReason {
-    /// `report` holds the rows of the violated constraint's result.
     Violated {
         constraint: String,
-        report: Vec<Val>,
+        report: Report,
         redacted: i64,
     },
     /// `key` is the key in the textual syntax.
@@ -594,7 +649,7 @@ impl fmt::Display for RejectReason {
                 report,
                 redacted,
             } => {
-                let rows = report.len() + usize::try_from(*redacted).unwrap_or(0);
+                let rows = report.rows().len() + usize::try_from(*redacted).unwrap_or(0);
                 let s = if rows == 1 { "" } else { "s" };
                 write!(f, "constraint `{constraint}` is violated by {rows} row{s}")
             }
@@ -810,12 +865,11 @@ fn named(
 fn rejection(schema: &Schema, r: Rejection) -> RejectReason {
     match r {
         Rejection::Violated {
-            constraint, report, ..
-        } => RejectReason::Violated {
             constraint,
-            report: report.into_iter().collect(),
-            redacted: 0,
-        },
+            row,
+            report,
+            ..
+        } => super::error_value::violated(schema, constraint, &row, report.into_iter().collect()),
         Rejection::KeyViolation { relation, key } => match print_key(schema, relation, &key) {
             Ok(key) => RejectReason::KeyViolation {
                 relation: qualified(schema, relation),
@@ -989,7 +1043,7 @@ mod tests {
         );
         let violated = Error::rejected(RejectReason::Violated {
             constraint: "app::users.unique(email)".into(),
-            report: vec![Val::Int(1)],
+            report: Report::new(vec![Val::Int(1)], (Vec::new(), Vec::new())),
             redacted: 0,
         });
         assert_eq!(

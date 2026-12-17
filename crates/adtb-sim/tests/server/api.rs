@@ -866,7 +866,7 @@ fn uuid_formatting_is_total_but_storage_checks_its_domain() {
                         constraint, report, ..
                     } => {
                         assert_eq!("prelude::Uuid.domain", constraint);
-                        assert!(!report.is_empty(), "{error:?}");
+                        assert!(!report.rows().is_empty(), "{error:?}");
                     }
                     other => panic!("{other:?}"),
                 }

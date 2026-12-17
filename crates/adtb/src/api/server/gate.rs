@@ -634,7 +634,7 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
 fn wire_args_hash(schema: &Schema, callee: &Callee<'_>, args: &[Val]) -> [u8; 32] {
     let mut out = Vec::new();
     let encoded = (callee.types.iter().zip(args).enumerate()).try_for_each(|(i, (ty, v))| {
-        super::wire::encode(schema, (ty, callee.written(i)), v, &mut out)
+        super::super::wire::encode(schema, (ty, callee.written(i)), v, &mut out)
     });
     match encoded {
         Some(()) => *blake3::hash(&out).as_bytes(),

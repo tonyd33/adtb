@@ -16,13 +16,15 @@ use crate::runtime::Runtime;
 use super::change::ChangeSet;
 use super::eval::{Arena, Env, Stmt};
 use super::schema::RefField;
-use super::violation::{Violations, Violator, violate};
+use super::violation::{Violations, Violator, denial_row, violate};
 use super::{Broken, Error};
 
 /// A constraint or check of the schema, as its incremental checks ready to run.
 pub(super) struct Denial {
     of: DenialIdx,
     pub name: String,
+    /// The type of the rows its query returns.
+    row: Ty,
     /// The relation variables the query reads.
     pub reads: BTreeSet<RelId>,
     pub deltas: Vec<(Delta, Arc<exec::Program>)>,
@@ -62,8 +64,10 @@ pub(super) fn denials(
             let program = Arc::new(exec::compile(schema, catalog, &d.plan)?);
             deltas.push((d, program));
         }
+        let row = denial_row(normal, of).ok_or_else(|| Broken::NoDenial(c.name.clone()))?;
         out.push(Denial {
             of,
+            row,
             name: c.name,
             reads: c.reads,
             deltas,
@@ -119,12 +123,9 @@ impl<R: Runtime> Stmt<'_, R> {
                         && moved.contains(&(f.target, k.clone()))
                         && !self.reaches(f, &k)?
                     {
-                        violate(
-                            viol,
-                            reference(r, c, f),
-                            &self.field_name(r, c, f),
-                            [u.clone()],
-                        )?;
+                        let row = &self.rel(r).elem;
+                        let name = self.field_name(r, c, f);
+                        violate(viol, reference(r, c, f), (&name, row), [u.clone()])?;
                     }
                 }
             }
@@ -168,12 +169,8 @@ impl<R: Runtime> Stmt<'_, R> {
                         }
                     }
                     Val::Set(report) => {
-                        violate(
-                            viol,
-                            Violator::Denial(d.of()),
-                            &d.name,
-                            report.iter().cloned(),
-                        )?;
+                        let of = Violator::Denial(d.of());
+                        violate(viol, of, (&d.name, &d.row), report.iter().cloned())?;
                     }
                     other => {
                         return Err(Broken::DenialNotSet(other).into());
@@ -202,25 +199,21 @@ impl<R: Runtime> Stmt<'_, R> {
                     && !self.reaches(f, &k)?
                 {
                     let name = self.field_name(*r, *c, f);
-                    violate(viol, reference(*r, *c, f), &name, [n.clone()])?;
+                    let row = &self.rel(*r).elem;
+                    violate(viol, reference(*r, *c, f), (&name, row), [n.clone()])?;
                 }
             }
         }
         for ((r, _), v) in set.plus() {
             let elem = self.rel(*r).elem.clone();
-            self.check_domains(v, v, &elem, viol)?;
+            self.check_domains(v, &elem, viol)?;
         }
         Ok(())
     }
 
-    /// Check every value of a newtype with a domain inside `v`, of type `ty`, a part of `row`.
-    fn check_domains(
-        &self,
-        row: &Val,
-        v: &Val,
-        ty: &Ty,
-        viol: &mut Violations,
-    ) -> Result<(), Error> {
+    /// Check every value of a newtype with a domain inside `v`, of type `ty`, reporting each value
+    /// that fails its domain.
+    fn check_domains(&self, v: &Val, ty: &Ty, viol: &mut Violations) -> Result<(), Error> {
         let schema = &self.db.schema;
         match ty {
             Ty::Data { def, args, .. } => match &schema.ty(*def).kind {
@@ -232,29 +225,29 @@ impl<R: Runtime> Stmt<'_, R> {
                             .truth()?
                         {
                             let name = domain_name(schema, *def);
-                            violate(viol, Violator::Domain(*def), &name, [row.clone()])?;
+                            violate(viol, Violator::Domain(*def), (&name, ty), [v.clone()])?;
                         }
                     }
-                    self.check_domains(row, v, &base.subst(args), viol)
+                    self.check_domains(v, &base.subst(args), viol)
                 }
                 TypeDefKind::Sum { .. } => {
                     let c = v.ctor_of()?;
                     let fields = ctors(schema, ty).expect("a sum")[c as usize].clone();
                     for ((_, t), x) in fields.iter().zip(v.fields()?) {
-                        self.check_domains(row, x, t, viol)?;
+                        self.check_domains(x, t, viol)?;
                     }
                     Ok(())
                 }
             },
             Ty::Record(fs) => {
                 for ((_, t), x) in fs.iter().zip(v.fields()?) {
-                    self.check_domains(row, x, t, viol)?;
+                    self.check_domains(x, t, viol)?;
                 }
                 Ok(())
             }
             Ty::Sum { ctors: cs, .. } => {
                 for ((_, t), x) in cs[v.ctor_of()? as usize].1.iter().zip(v.fields()?) {
-                    self.check_domains(row, x, t, viol)?;
+                    self.check_domains(x, t, viol)?;
                 }
                 Ok(())
             }

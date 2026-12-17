@@ -818,7 +818,10 @@ fn a_mark_on_a_constructor_a_constraint_does_not_read_leaves_its_check_to_judge_
             let violated = Error::Rejected {
                 reason: RejectReason::Violated {
                     constraint: "app::no_apple_tags".to_owned(),
-                    report: vec![Val::ctor(0, vec![Val::Int(901), Val::Int(1)])],
+                    report: adtb::Report::of_rows(vec![Val::ctor(
+                        0,
+                        vec![Val::Int(901), Val::Int(1)],
+                    )]),
                     redacted: 0,
                 },
             };

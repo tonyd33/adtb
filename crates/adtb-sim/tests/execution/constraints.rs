@@ -133,7 +133,7 @@ fn serial_or_violated(
     let violated = Error::Rejected {
         reason: RejectReason::Violated {
             constraint: format!("app::{name}"),
-            report: vec![report.clone()],
+            report: adtb::Report::of_rows(vec![report.clone()]),
             redacted: 0,
         },
     };

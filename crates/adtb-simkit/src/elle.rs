@@ -480,20 +480,21 @@ mod tests {
                 )
                 .unwrap();
                 let elem = |id, e| Value::Ctor(0, [id, 1, 1, e].map(Value::Int).into());
-                let pair = |a, b| Value::Record([a, b].into());
                 let mut tx = elems.begin(Kind::ReadWrite).unwrap();
+                let Err(Error::Rejected {
+                    reason:
+                        RejectReason::Violated {
+                            constraint,
+                            report,
+                            redacted,
+                        },
+                }) = elems.append(&mut tx, 1, 2)
+                else {
+                    panic!("the append violates the unique of positions");
+                };
                 assert_eq!(
-                    Err(Error::Rejected {
-                        reason: RejectReason::Violated {
-                            constraint: POSITIONS.to_owned(),
-                            report: vec![
-                                pair(elem(1, 9), elem(2, 2)),
-                                pair(elem(2, 2), elem(1, 9)),
-                            ],
-                            redacted: 0,
-                        }
-                    }),
-                    elems.append(&mut tx, 1, 2)
+                    (POSITIONS, &[elem(1, 9), elem(2, 2)][..], 0),
+                    (constraint.as_str(), report.rows(), redacted)
                 );
                 drop(tx);
                 let mut client = elems.client();

@@ -10,18 +10,11 @@ use adtb_lang::types::{Base, Ty, TypeId};
 use crate::catalog::codec::{Field, Fields, Listed, ctor_fields, field, listed};
 use crate::exec::{Val, saturated};
 
-use super::cause::Broken;
+use super::cause::{Broken, internal};
 use super::server::CallOrigin;
 
-use super::error::{Error, FatalReason, Fault, Limit, RejectReason, RetryReason};
+use super::error::{Error, FatalReason, Fault, Limit, RejectReason, Report, RetryReason};
 use super::{Position, TxnId};
-
-/// What keeps an error from being a value of the prelude sum `Error`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum NoValue {
-    /// The report of a `Violated` error, which has no encoding as `Report` bytes.
-    Report,
-}
 
 /// The fields of each constructor of the prelude sums of errors, call origins and call outcomes,
 /// in the order its encoder gives them.
@@ -212,28 +205,36 @@ impl Sums {
     }
 
     /// Returns the value of the prelude sum `Outcome` of a call that failed with `failed`, or
-    /// succeeded. A failure that holds a report is recorded as `Internal` naming it.
+    /// succeeded.
     pub(super) fn outcome(&self, failed: Option<&Error>) -> Val {
-        let Some(error) = failed else {
-            return self.whole(ctor!(k::OUTCOME_SUCCEEDED), self.prelude.outcome());
+        let part = match failed {
+            Some(error) => ctor!(k::OUTCOME_FAILED, "error": error.part()),
+            None => ctor!(k::OUTCOME_SUCCEEDED),
         };
-        let internal;
-        let error = match error.prelude_value(self) {
-            Ok(_) => error,
-            Err(NoValue::Report) => {
-                internal = Error::internal(Broken::NoValue(error.clone()));
-                &internal
-            }
-        };
-        let failed = ctor!(k::OUTCOME_FAILED, "error": error.part());
-        self.whole(failed, self.prelude.outcome())
+        self.whole(part, self.prelude.outcome())
     }
 
     fn whole(&self, part: Part<'_>, def: TypeId) -> Val {
-        match self.part(part, &data(def)) {
-            Ok(v) => v,
-            Err(NoValue::Report) => unreachable!("only a `Violated` error holds a report"),
-        }
+        self.part(part, &data(def))
+    }
+}
+
+/// Returns the refusal of a statement that violates `constraint`, whose query returns `rows` of
+/// type `row` at `schema`: `Violated` with their report, or `Internal` when they have no wire
+/// encoding.
+pub(super) fn violated(
+    schema: &Schema,
+    constraint: String,
+    row: &Ty,
+    rows: Vec<Val>,
+) -> RejectReason {
+    match super::wire::report(schema, row, &rows) {
+        Some(wire) => RejectReason::Violated {
+            constraint,
+            report: Report::new(rows, wire),
+            redacted: 0,
+        },
+        None => internal(Broken::NoValue(constraint)),
     }
 }
 
@@ -246,8 +247,8 @@ enum Part<'a> {
     Txn(TxnId),
     Position(Position),
     Fault(Fault),
+    /// The bytes of a `Bytes` value or of a newtype over `Bytes`.
     Bytes(&'a [u8]),
-    Report,
     Ctor(CatCtorId, Vec<(Field, Part<'a>)>),
 }
 
@@ -260,40 +261,35 @@ static PRELUDE: LazyLock<(Sums, Form)> = LazyLock::new(|| {
 
 impl Error {
     /// Returns the error as its value of the prelude sum `Error` in the textual syntax, on one
-    /// line. A `Violated` error, whose report has no value, shows its report as the count of its
-    /// rows, `report: N rows`.
+    /// line. A `Violated` error shows its report as the count of its rows, `report: N rows`.
     pub fn value(&self) -> String {
         let (sums, form) = &*PRELUDE;
-        match self.prelude_value(sums) {
-            Ok(v) => print(&v, form).expect("a prelude value prints in the prelude's form"),
-            Err(NoValue::Report) => {
-                let Error::Rejected {
-                    reason:
-                        RejectReason::Violated {
-                            constraint,
-                            report,
-                            redacted,
-                        },
-                } = self
-                else {
-                    unreachable!("only a `Violated` error holds a report")
-                };
-                let constraint = print(
-                    &Val::Text(constraint.as_str().into()),
-                    &Form::Base(Base::Text),
-                )
-                .expect("a text prints");
-                let rows = report.len();
-                format!(
-                    "Rejected {{ reason: Violated {{ constraint: {constraint}, report: {rows} rows, \
-                     redacted: {redacted} }} }}"
-                )
-            }
-        }
+        let Error::Rejected {
+            reason:
+                RejectReason::Violated {
+                    constraint,
+                    report,
+                    redacted,
+                },
+        } = self
+        else {
+            let v = self.prelude_value(sums);
+            return print(&v, form).expect("a prelude value prints in the prelude's form");
+        };
+        let constraint = print(
+            &Val::Text(constraint.as_str().into()),
+            &Form::Base(Base::Text),
+        )
+        .expect("a text prints");
+        let rows = report.rows().len();
+        format!(
+            "Rejected {{ reason: Violated {{ constraint: {constraint}, report: {rows} rows, \
+             redacted: {redacted} }} }}"
+        )
     }
 
     /// Returns the error as its value of the prelude sum `Error` of `sums`.
-    pub(super) fn prelude_value(&self, sums: &Sums) -> Result<Val, NoValue> {
+    pub(super) fn prelude_value(&self, sums: &Sums) -> Val {
         sums.part(self.part(), &data(sums.prelude.error()))
     }
 
@@ -343,10 +339,10 @@ impl RejectReason {
         match self {
             R::Violated {
                 constraint,
+                report,
                 redacted,
-                ..
             } => {
-                ctor!(k::REJECT_VIOLATED, "constraint": Text(constraint), "report": Part::Report, "redacted": Int(*redacted))
+                ctor!(k::REJECT_VIOLATED, "constraint": Text(constraint), "report": Part::Bytes(report.bytes()), "redacted": Int(*redacted))
             }
             R::KeyViolation { relation, key } => {
                 ctor!(k::REJECT_KEY_VIOLATION, "relation": Text(relation), "key": Text(key))
@@ -555,25 +551,24 @@ impl FatalReason {
 
 impl Sums {
     /// Returns the value of `part` of type `ty`.
-    fn part(&self, part: Part<'_>, ty: &Ty) -> Result<Val, NoValue> {
+    fn part(&self, part: Part<'_>, ty: &Ty) -> Val {
         let prelude = self.prelude;
         let def = match ty {
             Ty::Data { def, .. } => Some(*def),
             _ => None,
         };
         match (part, ty) {
-            (Part::Report, _) => Err(NoValue::Report),
             (Part::Ctor(id, fields), _) => self.of_ctor(id, fields, ty),
-            (Part::Text(t), Ty::Base(Base::Text)) => Ok(Val::text(t)),
-            (Part::Int(n), Ty::Base(Base::I64)) => Ok(Val::Int(n)),
-            (Part::Int(n), Ty::Base(Base::I32)) if i32::try_from(n).is_ok() => Ok(Val::Int(n)),
-            (Part::Bytes(b), Ty::Base(Base::Bytes)) => Ok(Val::Bytes(Arc::from(b))),
+            (Part::Text(t), Ty::Base(Base::Text)) => Val::text(t),
+            (Part::Int(n), Ty::Base(Base::I64)) => Val::Int(n),
+            (Part::Int(n), Ty::Base(Base::I32)) if i32::try_from(n).is_ok() => Val::Int(n),
+            (Part::Bytes(b), Ty::Base(Base::Bytes) | Ty::Data { .. }) => Val::Bytes(Arc::from(b)),
             (Part::Duration(d), Ty::Base(Base::Duration)) => {
-                Ok(Val::Duration(saturated(d.as_micros())))
+                Val::Duration(saturated(d.as_micros()))
             }
-            (Part::Txn(t), _) if def == Some(prelude.txn_id()) => Ok(Val::Int(t.0)),
-            (Part::Bool(b), _) if def == Some(prelude.bool()) => Ok(Val::bool(b)),
-            (Part::Fault(f), _) if def == Some(prelude.fault()) => Ok(Val::tag(f.ctor())),
+            (Part::Txn(t), _) if def == Some(prelude.txn_id()) => Val::Int(t.0),
+            (Part::Bool(b), _) if def == Some(prelude.bool()) => Val::bool(b),
+            (Part::Fault(f), _) if def == Some(prelude.fault()) => Val::tag(f.ctor()),
             (Part::Position(p), _) => {
                 let int = |n| Part::Int(saturated(n));
                 let fields = ctor!(k::POSITION, "epoch": int(p.epoch), "lsn": int(p.lsn));
@@ -585,12 +580,7 @@ impl Sums {
         }
     }
 
-    fn of_ctor(
-        &self,
-        id: CatCtorId,
-        fields: Vec<(Field, Part<'_>)>,
-        ty: &Ty,
-    ) -> Result<Val, NoValue> {
+    fn of_ctor(&self, id: CatCtorId, fields: Vec<(Field, Part<'_>)>, ty: &Ty) -> Val {
         let Some(layout) = self.ctors.get(&id) else {
             panic!("`SHAPES` lists constructor {id}")
         };
@@ -604,8 +594,8 @@ impl Sums {
             .handles()
             .zip(parts)
             .map(|(f, part)| self.part(part, layout.listed.ty(f)))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Val::ctor(layout.index, layout.listed.declared(values)))
+            .collect();
+        Val::ctor(layout.index, layout.listed.declared(values))
     }
 }
 

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use adtb_lang::types::RelId;
+use adtb_lang::types::{RelId, Ty};
 
 use crate::exec::{self, Val};
 use crate::mvcc::{Conflict, Gate, Xid};
@@ -20,10 +20,12 @@ use super::{Broken, By, Rerun, Rot, Stage, Violator};
     )
 )]
 pub enum Rejection {
-    /// `constraint` is the violated constraint's name; `report` the rows its query returns.
+    /// `constraint` is the violated constraint's name; `report` the rows its query returns, of
+    /// type `row`.
     Violated {
         violator: Violator,
         constraint: String,
+        row: Box<Ty>,
         report: BTreeSet<Val>,
     },
     /// Two rows of `relation` hold `key`, the least such key.
