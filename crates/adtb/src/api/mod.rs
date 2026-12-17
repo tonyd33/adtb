@@ -1014,7 +1014,7 @@ impl<R: Runtime> Engine<R> {
         let verifier = verify::Verifier::opened(
             (rt.clone(), pager.clone(), db.clone(), catalog.clone()),
             parts.findings,
-            schema,
+            parts.compiled.shared_schema(),
         );
         let windows = windows::Windows::opened(&verifier, parts.windows, schema, &parts.settings)?;
         let background = maintenance::Background::new(

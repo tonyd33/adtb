@@ -1201,6 +1201,16 @@ fn a_history_tree_that_cannot_be_rebuilt_keeps_the_mark() {
     });
 }
 
+/// Fail unless the `Structure` findings name the mark of `ts` and the rebuild it stopped.
+fn assert_ts_marked(db: &Database<SimRuntime>) {
+    let named = api::query(
+        db,
+        "from f in sys::verify_findings.Structure select f.where",
+    );
+    let reindex = r#""reindex of app::ts index (v): app::ts.T is quarantined""#;
+    assert_eq!(vec![r#""app::ts.T is quarantined""#, reindex], named);
+}
+
 fn ts_heap(db: &Database<SimRuntime>) -> Quarantine {
     let t = db.testing();
     t.own_mark(t.heap("app::ts", "T").unwrap()).unwrap()
@@ -1229,8 +1239,7 @@ fn a_heap_marked_while_the_rebuild_waits_stops_it() {
             !phases.lock().unwrap().contains(&Reindex::Swap),
             "{phases:?}"
         );
-        let found = api::printed(api::result(&db, "from f in sys::verify_findings select f"));
-        assert_eq!(1, found.len(), "{found:?}");
+        assert_ts_marked(&db);
         db.close().unwrap();
     });
 }
@@ -1261,12 +1270,7 @@ fn a_heap_marked_during_the_build_stops_the_swap() {
             Vec::<String>::new(),
             api::printed(db.testing().verify_holding().unwrap())
         );
-        let found = api::query(
-            &db,
-            "from f in sys::verify_findings.Structure select f.where",
-        );
-        let named = r#""reindex of app::ts index (v): app::ts.T is quarantined""#;
-        assert_eq!(vec![named.to_owned()], found);
+        assert_ts_marked(&db);
         db.close().unwrap();
     });
 }

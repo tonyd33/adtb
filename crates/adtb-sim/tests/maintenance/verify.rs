@@ -822,11 +822,16 @@ fn a_run_replaces_only_the_findings_of_its_scope() {
         let db = open_app(rt);
         seed_app(&db);
         let orphan = plant_orphan(&db, "app::users", "User");
+        let kept = |db: &Database<SimRuntime>| {
+            let (marks, rows) = crate::scrub::marks_apart(findings(db));
+            assert_eq!(vec![USERS_KEY_MARKED], marks, "the index the orphan marked");
+            rows.len()
+        };
         assert_eq!(1, verified(&db, Some("users")).len());
         assert_eq!(Vec::<String>::new(), verified(&db, Some("identities")));
-        assert_eq!(1, findings(&db).len());
+        assert_eq!(1, kept(&db));
         assert_eq!(1, verified(&db, None).len());
-        assert_eq!(2, findings(&db).len());
+        assert_eq!(2, kept(&db));
         let ix = index(&db, "app::users", "key id");
         db.testing()
             .plant(Plant::DropEntry {
@@ -835,9 +840,9 @@ fn a_run_replaces_only_the_findings_of_its_scope() {
             })
             .unwrap();
         assert_eq!(Vec::<String>::new(), verified(&db, Some("users")));
-        assert_eq!(1, findings(&db).len(), "the run over the database stays");
+        assert_eq!(1, kept(&db), "the run over the database stays");
         assert_eq!(Vec::<String>::new(), verified(&db, None));
-        assert_eq!(Vec::<String>::new(), findings(&db));
+        assert_eq!(0, kept(&db));
     });
 }
 
@@ -849,7 +854,8 @@ fn findings_survive_a_reopen_and_the_next_run_replaces_them() {
         seed_app(&db);
         let orphan = plant_orphan(&db, "app::users", "User");
         assert_eq!(1, verified(&db, None).len());
-        let kept = findings(&db);
+        let (marks, kept) = crate::scrub::marks_apart(findings(&db));
+        assert_eq!(vec![USERS_KEY_MARKED], marks);
         db.close().unwrap();
         (kept, orphan)
     });
@@ -1372,7 +1378,8 @@ fn findings_survive_a_crash_and_a_later_migration() {
         seed_app(&db);
         plant_orphan(&db, "app::users", "User");
         assert_eq!(1, verified(&db, None).len());
-        let kept = findings(&db);
+        let (marks, kept) = crate::scrub::marks_apart(findings(&db));
+        assert_eq!(vec![USERS_KEY_MARKED], marks);
         std::mem::forget(db);
         kept
     });

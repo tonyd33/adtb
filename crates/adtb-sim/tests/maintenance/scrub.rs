@@ -109,6 +109,14 @@ fn found(db: &Database<SimRuntime>) -> Vec<String> {
     api::sorted(api::result(db, FINDINGS))
 }
 
+/// Returns the findings but the row naming the mark of `users`, failing unless that row is there
+/// and alone among the rows naming a mark.
+fn found_marking_users(db: &Database<SimRuntime>) -> Vec<String> {
+    let (marks, rows) = marks_apart(found(db));
+    assert_eq!(vec![USERS_MARKED], marks, "{rows:?}");
+    rows
+}
+
 /// Returns the `where` of each row of `rows` an open keeps for an object quarantined, and the
 /// other rows.
 pub(super) fn marks_apart(rows: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -166,7 +174,7 @@ fn rot_is_found_and_marked_within_an_interval_with_no_call_touching_it() {
         rot(&rt, page);
         assert_eq!(Vec::<String>::new(), found(&db), "no pass has run yet");
         nap(&rt, Duration::from_secs(3600 + 60));
-        let rows = found(&db);
+        let rows = found_marking_users(&db);
         assert_eq!(1, rows.len(), "{rows:?}");
         assert!(rows[0].starts_with("Checksum"), "{rows:?}");
         assert!(rows[0].contains(&format!("page {}", page.0)), "{rows:?}");
@@ -195,7 +203,7 @@ fn rot_on_a_page_the_pool_holds_is_found_from_the_file() {
         rot(&rt, users_page(&db));
         api::query(&db, USERS);
         nap(&rt, Duration::from_secs(3600 + 60));
-        let rows = found(&db);
+        let rows = found_marking_users(&db);
         assert_eq!(1, rows.len(), "{rows:?}");
         assert!(rows[0].starts_with("Checksum"), "{rows:?}");
     });
@@ -372,7 +380,7 @@ fn a_second_pass_duplicates_no_row_and_a_healed_scope_is_left_to_its_own_run() {
         rot(&rt, users_page(&db));
         nap(&rt, Duration::from_secs(660));
         let once = found(&db);
-        assert_eq!(1, once.len(), "{once:?}");
+        assert_eq!(1, found_marking_users(&db).len(), "{once:?}");
         nap(&rt, Duration::from_secs(1800));
         assert_eq!(once, found(&db), "later passes keep the row as it is");
         let by_verify = api::printed(db.verify(None).expect("the run"));
@@ -398,7 +406,7 @@ fn findings_of_a_scrub_are_kept_across_a_reopen_with_no_second_row() {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
         rot(&rt, page);
         nap(&rt, Duration::from_secs(660));
-        before = found(&db);
+        before = found_marking_users(&db);
         assert_eq!(1, before.len(), "{before:?}");
         db.close().expect("the close");
     });
@@ -421,7 +429,7 @@ fn a_full_pass_drops_a_row_it_no_longer_finds() {
         let db = open::opened(&rt, FILE, &app(), &unvacuumed());
         rot(&rt, page);
         nap(&rt, Duration::from_secs(660));
-        assert_eq!(1, found(&db).len());
+        assert_eq!(1, found_marking_users(&db).len());
         db.close().expect("the close");
     });
     let mut sim = Sim::with_files(16, Config::default(), sim.files());
@@ -640,7 +648,7 @@ fn a_restart_in_the_middle_of_a_pass_resumes_at_or_before_and_finds_rot_behind_i
         nap(&rt, Duration::from_secs(10));
         assert_eq!(
             Vec::<String>::new(),
-            found(&db),
+            marks_apart(found(&db)).1,
             "this pass is past the page"
         );
         nap(&rt, Duration::from_secs(3700));
@@ -720,7 +728,7 @@ fn a_scrub_set_to_none_reads_nothing_until_it_is_set_again() {
         assert_eq!(Vec::<String>::new(), found(&db), "no scrub runs under None");
         set_interval(&db, "Some { value: 1min }");
         nap(&rt, Duration::from_secs(120));
-        assert_eq!(1, found(&db).len(), "back on with no reopen");
+        assert_eq!(1, found_marking_users(&db).len(), "back on with no reopen");
         set_interval(&db, "None");
         nap(&rt, Duration::from_secs(10));
         assert_eq!(Vec::<String>::new(), api::query(&db, JOBS));
@@ -738,7 +746,7 @@ fn a_file_opened_under_none_starts_no_worker_until_the_setting_changes() {
         assert_eq!(Vec::<String>::new(), found(&db));
         set_interval(&db, "Some { value: 1s }");
         nap(&rt, Duration::from_secs(60));
-        assert_eq!(1, found(&db).len());
+        assert_eq!(1, found_marking_users(&db).len());
     });
 }
 
@@ -758,7 +766,7 @@ fn a_shorter_interval_wakes_a_sleeping_worker() {
         );
         set_interval(&db, "Some { value: 1s }");
         nap(&rt, Duration::from_secs(60));
-        assert_eq!(1, found(&db).len());
+        assert_eq!(1, found_marking_users(&db).len());
     });
 }
 

@@ -223,7 +223,11 @@ impl<R: Runtime> Database<R> {
                 self.activity_rows(id).unwrap_or_else(|| Err(unfilled()))
             }
             JOBS => held(Some(BTreeSet::new())),
-            VERIFY_FINDINGS | FORMAT | PROCESS_OPTIONS | PENDING_DROPS => held(None),
+            VERIFY_FINDINGS => match self.findings.get() {
+                Some(source) => source.rows().ok_or_else(unfilled),
+                None => held(None),
+            },
+            FORMAT | PROCESS_OPTIONS | PENDING_DROPS => held(None),
             QUERY_WINDOWS => self.window_rows().unwrap_or_else(|| Err(unfilled())),
             COMMIT_TIMES | SAFE_SNAPSHOTS => self.past_marks(rel, id),
             _ => Err(unfilled()),

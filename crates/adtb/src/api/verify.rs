@@ -2,13 +2,13 @@
 //! the row of `sys::jobs` while it runs.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use adtb_lang::ids::{
     CatConstraintId, CatCtorId, CatFieldId, CatRelId, Stored, engine_ctor, engine_field,
     engine_rel, held_id,
 };
-use adtb_lang::schema::Schema;
+use adtb_lang::schema::{Committed as CommittedSchema, Schema};
 use adtb_lang::types::{RelId, Ty};
 use adtb_sys::lock::Lock;
 
@@ -38,8 +38,7 @@ const SCRUB: &str = "scrub";
 /// The group of the kept row holding where the background scrub is.
 const CURSOR: &str = "scrub cursor";
 
-/// The group of the rows, held in memory alone, naming each object quarantined as the database
-/// opened.
+/// The group of the rows, held in memory alone, naming each object quarantined.
 const MARKS: &str = "marks";
 
 /// Where the background scrub is.
@@ -393,6 +392,23 @@ pub(super) struct Verifier<R: Runtime> {
     pub(super) findings: Lock<Findings>,
     /// The text to panic with in the next kept write, after its first replacement.
     pub(super) fail_kept: Lock<Option<String>>,
+    /// Held across each making of the rows of group `marks`, so that no two make a row for one
+    /// object.
+    marking: Lock<()>,
+}
+
+/// The reads of `sys::verify_findings` of one database, while its verifier is not dropped.
+struct Source<R: Runtime> {
+    verifier: Weak<Verifier<R>>,
+    schema: Arc<CommittedSchema>,
+}
+
+impl<R: Runtime> write::FindingSource for Source<R> {
+    fn rows(&self) -> Option<BTreeSet<Val>> {
+        let verifier = self.verifier.upgrade()?;
+        verifier.keep_marks(&self.schema);
+        Some(verifier.findings.lock(&verifier.rt).vals())
+    }
 }
 
 /// The fields of a row of `sys::jobs`, in the order [`Job::phase`] gives them.
@@ -482,11 +498,12 @@ impl<R: Runtime> Drop for Job<'_, R> {
 
 impl<R: Runtime> Verifier<R> {
     /// Returns the verifier of an engine ending its open, holding `findings` and the rows
-    /// [`keep_marks`](Self::keep_marks) keeps.
+    /// [`keep_marks`](Self::keep_marks) keeps, which each read of `sys::verify_findings` keeps
+    /// again.
     pub(super) fn opened(
         (rt, pager, db, catalog): (R, Pager<R>, Arc<write::Database<R>>, Arc<Catalog>),
         findings: Findings,
-        schema: &Schema,
+        schema: &Arc<CommittedSchema>,
     ) -> Arc<Verifier<R>> {
         let verifier = Arc::new(Verifier {
             rt,
@@ -495,8 +512,14 @@ impl<R: Runtime> Verifier<R> {
             catalog,
             findings: Lock::new(findings),
             fail_kept: Lock::new(None),
+            marking: Lock::new(()),
         });
-        verifier.keep_marks(schema, true);
+        verifier.keep_marks(schema);
+        let source = Source {
+            verifier: Arc::downgrade(&verifier),
+            schema: schema.clone(),
+        };
+        verifier.db.watch_findings(Arc::new(source));
         verifier
     }
 
@@ -641,26 +664,19 @@ impl<R: Runtime> Verifier<R> {
         kept.is_ok()
     }
 
-    /// Make the rows of group `marks`, in memory alone, one naming each object quarantined now
-    /// when `opening`, of a new run, or else drop each naming an object no longer quarantined.
-    pub(super) fn keep_marks(&self, schema: &Schema, opening: bool) {
+    /// Make the rows of group `marks`, in memory alone, one naming each object quarantined now:
+    /// keep each row naming one still quarantined, make one, of a new run, for each other, and
+    /// drop the rest.
+    fn keep_marks(&self, schema: &Schema) {
+        let _making = self.marking.lock(&self.rt);
         let table = engine_relation(schema, engine_rel::VERIFY_FINDINGS);
         let stamp = || (self.next_run(), self.clock());
-        let mut marked: BTreeSet<Found> = (self.pager.quarantined().into_iter())
+        let marked: BTreeSet<Found> = (self.pager.quarantined().into_iter())
             .map(|object| {
                 let at = format!("{} is quarantined", self.db.quarantined_name(object));
                 Found::structure(at)
             })
             .collect();
-        if !opening {
-            let held = self.findings.lock(&self.rt);
-            let rows: Vec<&KeptRow> = held.rows.values().map(|(r, _)| r).collect();
-            let kept = |f: &Found| {
-                rows.iter()
-                    .any(|r| r.group == MARKS && fields(f.clone()).states(r))
-            };
-            marked.retain(kept);
-        }
         let group = (MARKS, false);
         self.keep_group(schema, (table, group), stamp, &marked, false);
     }
@@ -775,7 +791,6 @@ impl<R: Runtime> Verifier<R> {
             vals.push(val.clone());
             held.rows.insert(read.id, (r, val));
         }
-        self.db.set_volatile(table, held.vals());
         vals
     }
 

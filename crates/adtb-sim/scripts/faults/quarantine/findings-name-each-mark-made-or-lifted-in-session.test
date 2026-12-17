@@ -1,0 +1,55 @@
+# Each object quarantined has one Structure finding naming it from the moment it is marked, by a
+# planted mark, verify or a call meeting damage, and loses it once the mark is lifted, by reindex
+# or a migration.
+use quarantine
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+
+mark index app::identities index (gid) in Google
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+Structure { id: verify_findings.key(1), run: RunId(1), at: t1, where: "app::identities index (gid) in Google is quarantined" }
+
+command
+  reindex identities index (gid) in Google offline
+----
+{ job: jobs.key(2) }
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+
+scribble index app::identities index (user) in (Google | Apple)
+  entry 0 again at slot 400
+
+command rowsort
+  verify identities
+----
+Orphan { id: verify_findings.key(2), run: RunId(4), at: t2, index: indexes.key(1026), ctor: constructors.key(1029), where: "the page entry 0 of index app::identities index (user) in (Google | Apple) names slot 400: holds no version of the entry's key" }
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+Structure { id: verify_findings.key(3), run: RunId(5), at: t3, where: "app::identities index (user) in (Google | Apple) is quarantined" }
+
+migrate
+  module app
+  drop index (user) in identities.(Google | Apple)
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+
+damage heap app::identities Apple
+
+fatal Quarantined { what: "app::identities.Apple" }
+  from i in identities select i.id
+
+query rowsort
+  from f in sys::verify_findings.Structure select f
+----
+Structure { id: verify_findings.key(3), run: RunId(5), at: t4, where: "app::identities.Apple is quarantined" }

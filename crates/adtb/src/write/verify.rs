@@ -40,6 +40,24 @@ impl VerifyScope {
     }
 }
 
+/// The source of the rows of `sys::verify_findings`, read at each read of it.
+pub(crate) trait FindingSource: Send + Sync {
+    /// Returns the rows of `sys::verify_findings`, among them one naming each object quarantined
+    /// now, `None` once the findings they come from are gone.
+    fn rows(&self) -> Option<BTreeSet<Val>>;
+}
+
+impl<R: Runtime> Database<R> {
+    /// Read the rows of `sys::verify_findings` from `source` from now on.
+    ///
+    /// Panic if a source is watched already.
+    pub(crate) fn watch_findings(&self, source: Arc<dyn FindingSource>) {
+        if self.findings.set(source).is_err() {
+            panic!("a database watches one source of findings");
+        }
+    }
+}
+
 /// One thing a run of `verify` found, each id a catalog id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(

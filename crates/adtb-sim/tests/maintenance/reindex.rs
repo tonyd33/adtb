@@ -597,7 +597,11 @@ fn a_unique_duplicate_fails_the_rebuild_keeping_the_old_index_mark_and_no_new_pa
             allocated.len() + 2 >= t.allocated().unwrap().len(),
             "the new pages are freed"
         );
-        let got = findings(&db);
+        let (marks, got) = crate::scrub::marks_apart(findings(&db));
+        assert_eq!(
+            vec![format!("app::identities {GID_INDEX} is quarantined")],
+            marks
+        );
         assert_eq!(1, got.len(), "{got:?}");
         for part in ["Structure", "app::identities", GID_INDEX, "duplicate"] {
             assert!(got[0].contains(part), "{part}: {got:?}");

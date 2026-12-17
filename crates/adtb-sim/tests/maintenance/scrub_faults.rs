@@ -265,7 +265,8 @@ fn relation_of(object: &RotObject) -> &str {
 /// Fail unless the scrub filed damage of page `at` of `object` as a read would: one finding naming
 /// the page, `object` alone marked, a write to it refused naming it, reads of it refused naming it
 /// unless it is an index, and every read of another relation exact. A database marked whole by its
-/// open holds no finding of the page. A mark the open met has the one finding naming it.
+/// open holds no finding of the page. The mark has the one finding naming it, whether the open or
+/// the scrub set it.
 #[rustfmt::skip]
 pub(super) fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quarantine>, at: usize, rot: Rot, object: &RotObject, objects: &[RotObject]) -> Result<(), String> {
     let whole = object.mark == Quarantine::Database;
@@ -275,7 +276,7 @@ pub(super) fn filed_as_read<R: Runtime>(db: &Database<R>, early: &BTreeSet<Quara
     }
     let named = rot_named(at, rot);
     let marked = !early.is_empty();
-    let marks = Vec::from_iter(marked.then(|| format!("{} is quarantined", object.name)));
+    let marks = vec![format!("{} is quarantined", object.name)];
     match rot_read(db, FINDINGS)?.map(crate::scrub::marks_apart) {
         Ok((m, rows)) if m == marks && rows.len() == 1 && rows[0].contains(&named) => {}
         Err(what) if whole && what == object.name && held_naming(db, at, rot, object)? == (marked, usize::from(!marked)) => {}

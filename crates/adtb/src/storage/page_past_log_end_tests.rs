@@ -129,8 +129,19 @@ fn scrub(db: &Database<SimRuntime>, rt: &SimRuntime) -> Met {
         &format!("set setting ScrubInterval = {{ every: {every} }}"),
     );
     common::sleep(rt, &mut rt.io(), Duration::from_secs(3600 + 60));
-    let found = api::result(db, "from f in sys::verify_findings select f");
-    Met::Found(api::sorted(found))
+    let found = api::sorted(api::result(db, "from f in sys::verify_findings select f"));
+    let t = db.testing();
+    let heap = t
+        .own_mark(t.heap("app::identities", "Google").unwrap())
+        .unwrap();
+    let named = format!("where: \"{GOOGLE} is quarantined\" }}");
+    let (marks, rest): (Vec<String>, Vec<String>) = found
+        .into_iter()
+        .partition(|r| r.starts_with("Structure {") && r.ends_with(&named));
+    if marks.len() != usize::from(t.probe().marked(heap)) {
+        return Met::Other(format!("the rows naming the mark: {marks:?}"));
+    }
+    Met::Found(rest)
 }
 
 fn job(db: &Database<SimRuntime>, rt: &SimRuntime, start: &str) -> Met {

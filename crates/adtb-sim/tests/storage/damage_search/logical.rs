@@ -245,7 +245,7 @@ enum Fault {
 }
 
 /// Returns each finding of the last run as its constructor and the names of what it names, and
-/// the count of every finding.
+/// the count of every finding but those naming an object quarantined.
 fn findings(db: &Database<SimRuntime>) -> (Vec<String>, String) {
     let mut named = api::query(
         db,
@@ -265,8 +265,12 @@ fn findings(db: &Database<SimRuntime>) -> (Vec<String>, String) {
            where k.id == f.constraint
            select "Violation " ++ k.module ++ "::" ++ k.name ++ " " ++ f.witness"#,
     ));
-    let all = api::query(db, "count(1 for f in sys::verify_findings)").remove(0);
-    (named, all)
+    let all = api::printed(api::result(db, "from f in sys::verify_findings select f"));
+    let marked = |r: &&String| r.starts_with("Structure {") && r.ends_with(" is quarantined\" }");
+    (
+        named,
+        (all.len() - all.iter().filter(marked).count()).to_string(),
+    )
 }
 
 /// Plant `fault` among the rows of `model`, which holds a user and a post.

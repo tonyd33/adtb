@@ -112,7 +112,7 @@ pub(crate) use rot::Rot;
 pub use stats::{CtorMetrics, Metrics};
 pub(crate) use stream::{Produced, Production};
 pub(crate) use vacuums::{Due, Target};
-pub(crate) use verify::{Found, VerifyScope};
+pub(crate) use verify::{FindingSource, Found, VerifyScope};
 pub(crate) use violation::{Violated, Violator};
 pub(crate) use writing::{Writing, outside_writer};
 
@@ -601,6 +601,7 @@ pub(crate) struct Database<R: Runtime> {
     archive: OnceLock<Arc<storage::Archiver<R>>>,
     activity: OnceLock<Arc<dyn Activity>>,
     windows: OnceLock<Arc<dyn WindowSource>>,
+    findings: OnceLock<Arc<dyn FindingSource>>,
     conflicts: conflicts::Conflicts,
     stats: stats::Stats,
     /// What commits changed since a running compaction last took it.
@@ -734,6 +735,7 @@ impl<R: Runtime> Database<R> {
             archive: OnceLock::new(),
             activity: OnceLock::new(),
             windows: OnceLock::new(),
+            findings: OnceLock::new(),
             conflicts: conflicts::Conflicts::default(),
             stats: stats::Stats::default(),
             rt,
