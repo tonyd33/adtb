@@ -324,8 +324,8 @@ fn matches(pattern: &[u8], name: &[u8]) -> bool {
 /// A record as the file holds it, and its row or why it does not convert.
 type Found<V> = (String, Result<V, String>);
 
-/// One record of a file: the file, its number from 1 in the order the scan reads, its text as
-/// the file holds it, and its row or why it does not convert.
+/// One record of a file: the file, its number from 1 among that file's records, its text as the
+/// file holds it, and its row or why it does not convert.
 #[derive(Clone, Debug)]
 pub struct Record<V> {
     pub source: String,
@@ -359,7 +359,7 @@ pub fn records<V: Textual>(
 }
 
 /// Returns the records of `found`, each file by its name with its contents, in `format`, read at
-/// `row`, numbered from 1 across the files in their order.
+/// `row`, each file's records numbered from 1.
 pub fn records_in<V: Textual>(
     schema: &Committed,
     format: FileFormat,
@@ -380,11 +380,12 @@ pub fn records_in<V: Textual>(
     for (source, bytes) in found {
         let text = String::from_utf8(bytes)
             .map_err(|e| unreadable(&source, format!("the file is not UTF-8: {e}")))?;
-        let found = read(schema, &text, row).map_err(|e| unreadable(&source, e))?;
-        for (raw, row) in found {
+        for (line, (raw, row)) in
+            (1..).zip(read(schema, &text, row).map_err(|e| unreadable(&source, e))?)
+        {
             out.push(Record {
                 source: source.clone(),
-                line: out.len() as i64 + 1,
+                line,
                 raw,
                 row,
             });

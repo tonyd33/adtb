@@ -53,8 +53,8 @@ by name. `Files`, `Disk` and `InMemory` are those of `adtb-file`, whose
 its file, its number, its text as the file holds it, and its row or why
 it does not convert; the engine reads files through them. A component of a path holding `*` or `?` matches every name it
 matches. A file that cannot be read, or whose text is not UTF-8, is
-`BadInput` naming it with line 0. Records are numbered from 1 across
-every file the path names, in name order. A file scan does not pin the
+`BadInput` naming it with line 0. Each file's records are numbered from 1
+within that file; the files are read in name order. A file scan does not pin the
 files it reads across statements.
 
 `caller` denotes the value given by `with_caller`. In a constraint

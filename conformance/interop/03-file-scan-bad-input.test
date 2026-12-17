@@ -15,8 +15,8 @@ error BadInput { source: "data/scan/ids.csv", line: 1 }
 # Records are numbered without the blank lines.
 error BadInput { source: "data/scan/blank-numbered.csv", line: 2 }
   read_csv("data/scan/blank-numbered.csv", Small)
-# A glob names the file that holds the record.
-error BadInput { source: "data/scan/glob-bad/b.csv" }
+# A glob names the file that holds the record, and its line counts the records of that file.
+error BadInput { source: "data/scan/glob-bad/b.csv", line: 1 }
   read_csv("data/scan/glob-bad/*.csv", Small)
 # A record with another number of fields than the header does not convert.
 error BadInput { source: "data/scan/extra-field.csv", line: 1 }

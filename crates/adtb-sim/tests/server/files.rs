@@ -116,21 +116,6 @@ fn a_cell_that_does_not_convert_is_bad_input_naming_its_row_and_column() {
 }
 
 #[test]
-fn a_glob_numbers_records_across_its_files_in_name_order() {
-    let root = dir(
-        "glob-lines",
-        &[
-            ("logs/a-1.csv", "id,name\n1,ann\n"),
-            ("logs/a-2.csv", "id,name\n2,bo\nx,cy\n"),
-        ],
-    );
-    with_db(&root, |db| {
-        let (source, line, _) = bad_input(failure(db, r#"read_csv("logs/a-*.csv", Small)"#));
-        assert_eq!(("logs/a-2.csv", 3), (source.as_str(), line));
-    });
-}
-
-#[test]
 fn a_file_that_cannot_be_read_is_bad_input_naming_it_at_line_zero() {
     let root = dir("unreadable", &[]);
     with_db(&root, |db| {

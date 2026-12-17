@@ -33,6 +33,16 @@ query
   count(l for l in (from j in out_rejects select j.load))
 ----
 1
+# A reject of a glob's later file names that file and counts its line within it.
+run
+  delete j in out_rejects
+  delete o in outs
+  insert outs from (from r in read_csv("data/scan/glob-bad/*.csv", Small) select r)
+  rejects into out_rejects
+query
+  from j in out_rejects select { line: j.line, source: j.source, raw: j.raw }
+----
+{ line: 1, raw: "x,cy", source: "data/scan/glob-bad/b.csv" }
 # Each load with rejects has a load of its own.
 run
   insert outs from (from r in read_csv("data/scan/one-bad.csv", Small) select r)
