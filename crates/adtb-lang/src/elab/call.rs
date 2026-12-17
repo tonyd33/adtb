@@ -482,6 +482,9 @@ impl Checker<'_> {
     }
 
     fn apply_local(&mut self, local: Local, args: &CallArgs, span: Span) -> R<Out> {
+        if let Some(why) = self.unpassed.get(&local.var) {
+            return Err(diag(span, why.clone()));
+        }
         let CallArgs::List(es) = args else {
             return Err(diag(
                 span,

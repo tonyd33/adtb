@@ -172,6 +172,19 @@ impl Source {
         &self.log
     }
 
+    /// Returns the source of version `v` of the log, `None` for version 0 and for a version the
+    /// log does not hold.
+    pub fn at_version(&self, v: u64) -> Option<Source> {
+        if v == 0 || v > self.version {
+            return None;
+        }
+        if v == self.version {
+            return Some(self.clone());
+        }
+        let after = self.log.iter().find(|l| l.number() == v + 1)?;
+        Some((*after.before()).clone())
+    }
+
     /// Returns the catalog id of each object of the user modules, by its key.
     pub fn ids(&self) -> &BTreeMap<ObjectKey, u64> {
         &self.ids

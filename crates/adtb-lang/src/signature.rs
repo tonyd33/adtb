@@ -2,6 +2,7 @@
 //! builds: what a code generator emits typed calls from.
 
 use crate::ast::{self, BundleItem, FnDecl, Import, Operator, OperatorKind, QName};
+use crate::capability::RootKind;
 use crate::check::{AsSchema, Compiled, Pasts, Query, Txn, check_query_in, check_txn_in};
 use crate::evolve::{Failed, Ids, Source, Uncommitted};
 use crate::parse::{Options, parse_adhoc, parse_bundle, parse_migration};
@@ -157,14 +158,30 @@ pub struct Bundle {
     pub calls: Vec<Signature>,
 }
 
+/// The pasts each bundle checked over one log types its `at` blocks with.
+pub trait BundlePasts {
+    /// Returns the pasts of a bundle checked at `now`, importing `imports`, its callables roots
+    /// of `kind`.
+    fn of<'c>(
+        &'c self,
+        now: &'c Compiled<Schema>,
+        imports: &'c [Import],
+        kind: RootKind,
+    ) -> Box<dyn Pasts + 'c>;
+}
+
 /// Returns the bundle file `text` checked over `source`, which the caller replays to the version
-/// the header pins.
+/// the header pins, each `at` block typed by the pasts `pasts` gives.
 ///
 /// Fail with the message of the first error: a file that does not parse, a module import of no
 /// user module, a function that does not check, each refusal of [`calls`], and a source a
 /// migration is being applied to. Fail with [`Failed::Broken`] when the migration model fails
 /// on a function.
-pub fn bundle(source: &Source, text: &str) -> Result<Bundle, Failed<String>> {
+pub fn bundle(
+    source: &Source,
+    text: &str,
+    pasts: &dyn BundlePasts,
+) -> Result<Bundle, Failed<String>> {
     let file = parse_bundle(text, Options::default())
         .ok()
         .map_err(|ds| joined(ds.iter().map(|d| d.message.as_str())))?;
@@ -179,7 +196,15 @@ pub fn bundle(source: &Source, text: &str) -> Result<Bundle, Failed<String>> {
         })
         .collect();
     let compiled = with_functions(source, base.schema(), &vis, &fns, text)?.unwrap_or(base);
-    let calls = calls(&compiled, &vis, &file.imports, &file.items)
+    let hides =
+        (file.header.clauses.iter()).any(|c| matches!(c, ast::HeaderClause::HideNewConstructors));
+    let kind = if hides {
+        RootKind::HidingQuery
+    } else {
+        RootKind::Query
+    };
+    let pasts = pasts.of(&compiled, &file.imports, kind);
+    let calls = calls(&compiled, (&vis, &*pasts), &file.imports, &file.items)
         .map_err(|diag| diag.message)?
         .into_iter()
         .map(|c| c.signature)
@@ -193,24 +218,14 @@ pub fn bundle(source: &Source, text: &str) -> Result<Bundle, Failed<String>> {
 }
 
 /// Returns the callables of a bundle of `imports` and `items` checked over `schema` and
-/// `program` seeing `vis`: each `import fn` in import order, then each query and transaction in
-/// item order, with ordinals from 1.
+/// `program` seeing `vis`, `pasts` typing the `at` blocks it keeps apart: each `import fn` in
+/// import order, then each query and transaction in item order, with ordinals from 1.
 ///
 /// Fail with the first diagnostic: a callable that does not check, declares a limit or is
 /// declared twice, a generic imported function, and a feed or aggregate.
 pub fn calls<'a>(
     c: &Compiled<impl AsSchema>,
-    vis: &Visible,
-    imports: &'a [Import],
-    items: &'a [BundleItem],
-) -> Result<Vec<Call<'a>>, Diag> {
-    calls_in(c, (vis, None), imports, items)
-}
-
-/// Returns the callables [`calls`] does, `pasts` typing the `at` blocks it keeps apart.
-pub fn calls_in<'a>(
-    c: &Compiled<impl AsSchema>,
-    (vis, pasts): (&Visible, Option<&dyn Pasts>),
+    (vis, pasts): (&Visible, &dyn Pasts),
     imports: &'a [Import],
     items: &'a [BundleItem],
 ) -> Result<Vec<Call<'a>>, Diag> {

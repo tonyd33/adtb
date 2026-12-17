@@ -1,0 +1,50 @@
+# A role reading `goods` but not its field `qty` is refused an ad hoc `at` block pinned at version
+# 1 reading `items.qty`, which version 2 renames to `goods.qty`, as it is refused the same read at
+# version 2, and reads the field it holds. A registered call runs on the call grant alone, at
+# version 1 as at version 2.
+seed 23
+use history
+
+migrate
+  module stock
+  rename relation items to goods
+role reader
+grant
+  grant adhoc to reader
+migrate
+  module stock
+  grant read goods (id, name) to reader
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 { from i in items.Open select i.qty }
+  query qty_now () -> Set I64 =
+    from i in goods.Open select i.qty
+
+reopen
+
+grant
+  grant call reports-1.0 to reader
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  at commit $first pins 1 { from i in items.Open select i.qty }
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from i in goods.Open select i.qty
+
+as reader query rowsort
+  at commit $first pins 1 { from i in items.Open select i.name }
+----
+"ann"
+"bo"
+
+as reader call reports-1.0 1 rowsort
+  $first
+----
+3
+5
+
+as reader call reports-1.0 2 rowsort
+----
+3

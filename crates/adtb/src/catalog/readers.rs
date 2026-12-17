@@ -1053,14 +1053,7 @@ fn schema_at(source: &Source, v: u64) -> Option<Schema> {
 
 /// Returns the source of the version `v` of `source`'s log.
 pub(crate) fn source_at(source: &Source, v: u64) -> Option<Source> {
-    if v == 0 || v > source.version() {
-        return None;
-    }
-    if v == source.version() {
-        return Some(source.clone());
-    }
-    let after = source.log().iter().find(|l| l.number() == v + 1)?;
-    Some((*after.before()).clone())
+    source.at_version(v)
 }
 
 /// Returns `reader` pinned in `schema`, the schema of its version in `source`'s log.

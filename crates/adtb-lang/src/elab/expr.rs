@@ -408,6 +408,9 @@ impl Checker<'_> {
         if q.module.is_none() {
             let text = q.name.text.as_str();
             if let Some(local) = self.scope.lookup(text).cloned() {
+                if let Some(why) = self.unpassed.get(&local.var) {
+                    return Err(diag(q.span(), why.clone()));
+                }
                 if let Some(g) = &local.group {
                     return Ok(self.group_as_set(local.var, g));
                 }

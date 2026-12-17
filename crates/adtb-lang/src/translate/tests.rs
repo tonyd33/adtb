@@ -1,4 +1,5 @@
 use super::*;
+use crate::capability::RootKind;
 use crate::parse::{Options, parse_bundle_body};
 use crate::schema::Committed;
 use crate::signature::{self, Item};
@@ -86,7 +87,8 @@ fn normalised(pinned: &(Source, Compiled<Schema>), body: &str) -> Vec<NormalQuer
         .ok()
         .expect("the body parses");
     let vis = signature::visible(from, &imports).expect("auth is visible");
-    let calls = signature::calls(from_compiled, &vis, &imports, &items)
+    let pasts = LogPasts::new(from_compiled, &pinned.0, (&imports, RootKind::Query));
+    let calls = signature::calls(from_compiled, (&vis, &pasts), &imports, &items)
         .unwrap_or_else(|d| panic!("`{body}` checks at its pin: {}", d.message));
     calls
         .iter()
@@ -406,8 +408,8 @@ fn a_hiding_pin_dereferences_a_whole_key_admitting_the_pinned_constructors_only(
             .iter()
             .position(|n| matches!(n.kind, Kind::Deref { .. }))
             .expect("the dereference");
-        let total = crate::analysis::Totality::new(to, crate::capability::RootKind::Query)
-            .total(q.terms(), Tm(t as u32));
+        let total =
+            crate::analysis::Totality::new(to, RootKind::Query).total(q.terms(), Tm(t as u32));
         assert_eq!(!hide_new, total, "hide_new {hide_new}");
     }
 }
@@ -423,7 +425,8 @@ fn translated_reads(log: &[&str], pin: usize, body: &str, hide_new: bool) -> Rea
         .ok()
         .expect("the body parses");
     let vis = signature::visible(from.schema(), &imports).expect("auth is visible");
-    let calls = signature::calls(from, &vis, &imports, &items)
+    let pasts = LogPasts::new(from, from_source, (&imports, RootKind::Query));
+    let calls = signature::calls(from, (&vis, &pasts), &imports, &items)
         .unwrap_or_else(|d| panic!("`{body}` checks at its pin: {}", d.message));
     let [c] = calls.as_slice() else {
         panic!("`{body}` holds one query")

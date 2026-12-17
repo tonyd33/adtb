@@ -30,6 +30,11 @@ impl Scope {
         }
     }
 
+    /// Returns the types, relation variables and functions of a restricted module it holds.
+    pub(crate) fn held(&self) -> (&BTreeSet<TypeId>, &BTreeSet<RelId>, &BTreeSet<FnId>) {
+        (&self.types, &self.relations, &self.functions)
+    }
+
     fn type_open(&self, m: ModuleId, t: TypeId) -> bool {
         !self.restricted.contains(&m) || self.types.contains(&t)
     }

@@ -71,20 +71,21 @@ pub fn check_adhoc_recording(
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
 ) -> Result<Adhoc, Vec<Diag>> {
-    check_adhoc_in(c, None, items, params, bundles, record).map(|(adhoc, _)| adhoc)
+    check_adhoc_in(c, (None, &InScope), items, params, bundles, record).map(|(adhoc, _)| adhoc)
 }
 
 /// Type checks ad hoc text as [`check_adhoc_recording`] does, its names finding only what `scope`
-/// holds when given. Returns it with its normal forms, as [`crate::norm::adhoc`] gives them.
+/// holds when given, `pasts` typing its `at` blocks pinned at an earlier version. Returns it with
+/// its normal forms, as [`crate::norm::adhoc`] gives them.
 pub fn check_adhoc_in(
     c: &Compiled<impl AsCommitted>,
-    scope: Option<&crate::schema::Scope>,
+    (scope, pasts): (Option<&crate::schema::Scope>, &dyn Pasts),
     items: &[ast::AdhocItem],
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,
     record: Option<&mut Vec<(Span, Ref)>>,
 ) -> Result<(Adhoc, NormalAdhoc), Vec<Diag>> {
-    let adhoc = adhoc_in(c, scope, items, params, bundles, record)?;
+    let adhoc = adhoc_in(c, (scope, pasts), items, params, bundles, record)?;
     let spans: Vec<Span> = items
         .iter()
         .filter_map(|i| match i {
@@ -115,14 +116,14 @@ pub fn check_query(
     module: ModuleId,
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
-    check_query_in(c, (Visible::module(module), None), q)
+    check_query_in(c, (Visible::module(module), &InScope), q)
 }
 
 /// Type checks a registered query of a bundle that reads the modules of `vis`, its `at` blocks
 /// that `pasts` keeps apart typed there, as [`check_query`] does.
 pub fn check_query_in(
     c: &Compiled<impl AsSchema>,
-    vis: (Visible, Option<&dyn Pasts>),
+    vis: (Visible, &dyn Pasts),
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
     let query = query_in(c, vis, q)?;
@@ -130,15 +131,17 @@ pub fn check_query_in(
     Ok(query)
 }
 
-/// Type checks `at π pins { body }`, an `at` block of a registered callable that reads the
-/// modules of `vis`, as a query of its point `π`, as [`check_query`] does.
+/// Type checks `at π pins { body }`, an `at` block of a text that reads the modules of `vis`, as
+/// a query of its point `π` and of each variable of `enclosing` in order, each named and typed at
+/// `c` or with why the block cannot read it, as [`check_query`] does.
 pub fn check_past_in(
     c: &Compiled<impl AsSchema>,
     vis: Visible,
     at: (bool, &ast::Version),
     body: &ast::Expr,
+    enclosing: &[(String, Result<Ty, String>)],
 ) -> Result<Query, Diag> {
-    let query = past_in(c, vis, at, body)?;
+    let query = past_in(c, vis, at, body, enclosing)?;
     crate::analysis::query_diag(c, query.terms(), query.term(), body.span)?;
     Ok(query)
 }
@@ -149,14 +152,14 @@ pub fn check_txn(
     module: ModuleId,
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
-    check_txn_in(c, (Visible::module(module), None), t)
+    check_txn_in(c, (Visible::module(module), &InScope), t)
 }
 
 /// Type checks a registered transaction of a bundle that reads the modules of `vis`, its `at`
 /// blocks that `pasts` keeps apart typed there, as [`check_txn`] does.
 pub fn check_txn_in(
     c: &Compiled<impl AsSchema>,
-    vis: (Visible, Option<&dyn Pasts>),
+    vis: (Visible, &dyn Pasts),
     t: &ast::TxnDecl,
 ) -> Result<Txn, Diag> {
     let txn = txn_in(c, vis, t)?;

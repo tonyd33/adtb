@@ -41,6 +41,16 @@ impl<T> Scope<T> {
             .push((name.to_string(), value));
     }
 
+    /// Returns each name in scope with what its innermost binding binds, innermost first.
+    pub fn visible(&self) -> Vec<(&str, &T)> {
+        let mut seen = BTreeSet::new();
+        (self.frames.iter().rev())
+            .flat_map(|f| f.iter().rev())
+            .filter(|(n, _)| seen.insert(n.as_str()))
+            .map(|(n, v)| (n.as_str(), v))
+            .collect()
+    }
+
     pub fn lookup(&self, name: &str) -> Option<&T> {
         self.frames
             .iter()

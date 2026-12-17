@@ -22,12 +22,14 @@ use crate::types::*;
 
 mod forms;
 mod map;
+mod past;
 #[cfg(test)]
 mod tests;
 mod walk;
 
 use map::Later;
 pub use map::{Loss, Map, Part};
+pub use past::{Kept, LogPasts, OfLog, Unkept, kept_apart};
 
 /// Why a callable has no translation: the operator it fails across, when one is to blame, and
 /// the reason.

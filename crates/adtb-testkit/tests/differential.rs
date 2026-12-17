@@ -1348,7 +1348,13 @@ fn normal(
     let text = format!("import app\n{item}");
     let (imports, items) = parse_bundle_body(&text, Options::default()).ok().ok()?;
     let vis = signature::visible(compiled.schema(), &imports).ok()?;
-    let calls = signature::calls(compiled, &vis, &imports, &items).ok()?;
+    let calls = signature::calls(
+        compiled,
+        (&vis, &adtb_lang::check::InScope),
+        &imports,
+        &items,
+    )
+    .ok()?;
     let (normal, src) = match &calls.first()?.item {
         Item::Query(_, q) => (
             sound(item, adtb_lang::norm::query(compiled, q))?,

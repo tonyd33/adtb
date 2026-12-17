@@ -63,16 +63,65 @@ pub use ty::{join, subtype};
 
 type R<T> = Result<T, Diag>;
 
-/// The `at` blocks of a registered callable that pin a version before the one it is checked at.
+/// The `at` blocks of a text that pin a version before the one it is checked at.
 pub trait Pasts {
-    /// Returns `body`, the body of an `at` block pinned at `pins`, typed at that version and kept
-    /// apart, with its type at the version being checked; `None` when the checker types it itself.
+    /// Returns `body`, the body of an `at` block pinned at `pins`, typed at that version with each
+    /// variable of `enclosing`, named and typed at the version being checked, in scope, and kept
+    /// apart; with its type at the version being checked and the position in `enclosing` of each
+    /// variable it reads, in the order of its args. Returns `None` when `pins` is the version
+    /// being checked, which the checker types itself.
     fn apart(
         &self,
         instant: bool,
         pins: &ast::Version,
         body: &ast::Expr,
-    ) -> R<Option<(crate::kernel::Apart, Ty)>>;
+        enclosing: &[(String, Ty)],
+    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>>;
+}
+
+/// The pasts that type every `at` block in the scope being checked, for text checked with no log.
+#[derive(Debug)]
+pub struct InScope;
+
+impl Pasts for InScope {
+    fn apart(
+        &self,
+        _: bool,
+        _: &ast::Version,
+        _: &ast::Expr,
+        _: &[(String, Ty)],
+    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>> {
+        Ok(None)
+    }
+}
+
+/// The pasts of text whose version is not known where it is checked: refuse every `at` block
+/// that pins a version, naming `.0`, where the text is.
+#[derive(Debug)]
+pub(crate) struct NotYet(&'static str);
+
+impl NotYet {
+    pub(crate) const SCHEMA: NotYet = NotYet("a schema declaration");
+    pub(crate) const SCRIPT: NotYet = NotYet("a migration script");
+    pub(crate) const PAST: NotYet = NotYet("the body of another `at` block");
+}
+
+impl Pasts for NotYet {
+    fn apart(
+        &self,
+        _: bool,
+        pins: &ast::Version,
+        body: &ast::Expr,
+        _: &[(String, Ty)],
+    ) -> R<Option<(crate::kernel::Apart, Ty, Vec<usize>)>> {
+        Err(diag(
+            body.span,
+            format!(
+                "an `at` block pinned at version {} is not yet supported in {}",
+                pins.number, self.0
+            ),
+        ))
+    }
 }
 
 /// A checked expression: its kernel term and type, and the relation whose rows it holds.
@@ -305,7 +354,9 @@ pub struct Checker<'a> {
     late_writer: Option<&'static str>,
     /// The `at` bodies around the expression being checked.
     at_bodies: u32,
-    pasts: Option<&'a dyn Pasts>,
+    pasts: &'a dyn Pasts,
+    /// The variables an `at` block's body cannot read, with why.
+    unpassed: BTreeMap<Var, String>,
     sums: sums::Sums,
     /// The arguments of the calls being solved already elaborated, each taken by its check.
     solved_parts: std::collections::HashMap<*const ast::Expr, Out>,
@@ -366,7 +417,8 @@ impl<'a> Checker<'a> {
             bundles: &adhoc::NO_BUNDLES,
             late_writer: None,
             at_bodies: 0,
-            pasts: None,
+            pasts: &NotYet::SCHEMA,
+            unpassed: BTreeMap::new(),
             sums: sums::Sums::default(),
             solved_parts: std::collections::HashMap::new(),
         }
@@ -686,7 +738,7 @@ impl<'a> Source<'a> {
 /// Type checks a registered query of a bundle that reads the modules of `vis` against `c`.
 pub(crate) fn query_in(
     c: &Compiled<impl AsSchema>,
-    (vis, pasts): (Visible, Option<&dyn Pasts>),
+    (vis, pasts): (Visible, &dyn Pasts),
     q: &ast::QueryDecl,
 ) -> Result<Query, Diag> {
     let mut c = Checker::registered(c, vis);

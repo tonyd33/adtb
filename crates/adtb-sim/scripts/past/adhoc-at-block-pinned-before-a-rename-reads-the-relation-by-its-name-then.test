@@ -1,0 +1,28 @@
+# Ad hoc text after a migration renaming `items` to `goods` reads, in an `at` block pinned at
+# version 1, the relation by its name at version 1, alone and beside a variable of the
+# comprehension around the block.
+seed 23
+use history
+
+migrate
+  module stock
+  rename relation items to goods
+
+begin w
+
+in w run
+  insert goods.Open { id: goods.key(3), name: "di", qty: 7 }
+
+commit w position after
+
+query rowsort
+  at commit $first pins 1 { from i in items.Open select i.qty }
+----
+3
+5
+
+query rowsort
+  from g in goods.Open where g.qty > 4
+  select at commit $first pins 1 { from i in items.Open where i.qty < g.qty select i.qty }
+----
+[3, 5]

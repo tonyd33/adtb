@@ -10,6 +10,7 @@ use std::path::Path;
 
 use adtb_lang::evolve::Failed;
 use adtb_lang::signature::{self, CallKind, Signature};
+use adtb_lang::translate::OfLog;
 use adtb_lang::types::Ty;
 
 use emit::Module;
@@ -127,7 +128,7 @@ fn bundle(log: &[&str], schema: &Module<'_>, b: &BundleSource<'_>) -> Result<Str
         })?;
     let source =
         signature::replay(log[..at].iter().copied()).map_err(|e| failed(unreplayed(&e)))?;
-    let checked = signature::bundle(&source, b.text).map_err(|f| {
+    let checked = signature::bundle(&source, b.text, &OfLog::new(&source)).map_err(|f| {
         failed(match f {
             Failed::Refused(why) => why,
             Failed::Broken(d) => format!("the engine fails internally: {}", d.message),

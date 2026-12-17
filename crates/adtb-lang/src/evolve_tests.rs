@@ -528,7 +528,8 @@ add relation teams : Team key id generate sequence";
                 &format!(
                     "bundle web-1.0 pins 1 ({}) edition \"2026-10\"\nimport auth",
                     "a".repeat(64)
-                )
+                ),
+                &crate::translate::OfLog::new(&s)
             )
             .map(drop)
         )

@@ -248,8 +248,7 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
         self.expire(e)?;
         let compiled = self.temps.as_ref().unwrap_or(&e.compiled);
         let p = Prepared::new(
-            compiled,
-            &e.hash,
+            &e.over(compiled),
             &e.explained(),
             text,
             params,

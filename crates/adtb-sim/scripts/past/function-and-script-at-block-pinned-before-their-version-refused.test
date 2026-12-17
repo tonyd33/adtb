@@ -1,0 +1,27 @@
+# An `at` block pinned at version 1, reading `items`, which version 2 renames to `goods`, is
+# refused at its check in a schema function, in a bundle function and in a migration script.
+seed 33
+use history
+
+migrate
+  module stock
+  rename relation items to goods
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "define fn qty_then (c: Position) -> Set I64 =", detail: "an `at` block pinned at version 1 is not yet supported in a schema declaration" } } }
+  module stock
+  define fn qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 (272e7f56969475443ee3ccfc4496be0ac0efefeac82777c432e911fe0c6517ae) { from i in items.Open select i.qty }
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  fn qty_then (c: Position) -> Set I64 =
+    at commit c pins 1 (272e7f56969475443ee3ccfc4496be0ac0efefeac82777c432e911fe0c6517ae) { from i in items.Open select i.qty }
+  query q (c: Position) -> Set I64 = qty_then(c)
+
+reopen refused RegistrationRefused { bundle: "reports-1.0", reason: Rejected { reason: Invalid { detail: "fn `qty_then`: an `at` block pinned at version 1 is not yet supported in a schema declaration" } } }
+
+migrate refused MigrationRefused { version: 3, reason: Rejected { reason: SchemaRefused { operator: "script", detail: "an `at` block pinned at version 1 is not yet supported in a migration script" } } }
+  module stock
+  script
+    delete o in orders
+    where exists q in (at commit Position { epoch: 1, lsn: 1 } pins 1 (272e7f56969475443ee3ccfc4496be0ac0efefeac82777c432e911fe0c6517ae) { from i in items.Open select i.qty }) where q > 100

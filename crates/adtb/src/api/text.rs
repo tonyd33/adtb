@@ -24,8 +24,9 @@ use super::bundle::Header;
 use super::cause::Broken;
 use super::command::{self, Within};
 use super::error::Error;
+use super::registered::{Over, Past};
 use super::server::Holds;
-use super::stated::{self, Hashes, Placing};
+use super::stated::{self, Placing};
 
 /// The rows one item of ad hoc text returned, with their type.
 #[derive(Debug)]
@@ -181,18 +182,18 @@ pub(super) struct Issuer {
 }
 
 impl Prepared {
-    /// Returns `text` checked against `compiled`, each free name typed and bound by `params`, run
-    /// for `caller`, refusing a version it states with another hash than `hash` gives.
+    /// Returns `text` checked against the schema of `over`, each free name typed and bound by
+    /// `params`, run for `caller`, refusing a version it states with another hash than `over`
+    /// gives.
     pub(super) fn new(
-        compiled: &Compiled,
-        hash: &Hashes,
+        over: &Over<'_>,
         bundles: &Bundles,
         text: &str,
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, Error> {
         let parsed = Self::parsed(text)?;
-        Self::of_items(compiled, hash, bundles, &parsed, params, caller)
+        Self::of_items(over, bundles, &parsed, params, caller)
     }
 
     /// Returns the items of new text `text`, reading no schema, as [`parse_new`] parses it.
@@ -209,62 +210,44 @@ impl Prepared {
 
     /// Returns `parsed` checked as [`Prepared::new`] checks its text.
     pub(super) fn of_items(
-        compiled: &Compiled,
-        hash: &Hashes,
+        over: &Over<'_>,
         bundles: &Bundles,
         parsed: &Parsed<'_>,
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, Error> {
-        Self::naming(compiled, hash, None, bundles, parsed, params, caller).map_err(|e| match e {
+        Self::naming(over, None, bundles, parsed, params, caller).map_err(|e| match e {
             TextError::Checker(e) | TextError::Other(e) => e,
         })
     }
 
     /// Returns `parsed` checked as [`Prepared::of_items`] does, its names finding only what
     /// `scope` holds when given.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     pub(super) fn naming(
-        compiled: &Compiled,
-        hash: &Hashes,
+        over: &Over<'_>,
         scope: Option<&Scope>,
         bundles: &Bundles,
         parsed: &Parsed<'_>,
         params: &[(&str, Ty, Val)],
         caller: Val,
     ) -> Result<Prepared, TextError> {
+        let (compiled, hash) = (over.compiled, over.hash());
         let items = parsed.items();
-        if items.iter().any(|i| {
-            !matches!(
-                i,
-                AdhocItem::Expr(_)
-                    | AdhocItem::Write(_)
-                    | AdhocItem::Transact(_)
-                    | AdhocItem::Temp(_)
-                    | AdhocItem::Command(..)
-            )
-        }) {
-            return Err(TextError::Other(Error::invalid(
-                "only queries, writes, transact blocks, temp relations and commands run as ad hoc \
-                 text in process",
-            )));
-        }
-        if let Some((name, ..)) = params
-            .iter()
-            .find(|(_, ty, _)| !declared(compiled.committed(), ty))
-        {
-            return Err(TextError::Other(Error::invalid(format!(
-                "parameter `{name}` has no type of the schema"
-            ))));
-        }
-        let types: BTreeMap<String, Ty> = params
-            .iter()
-            .map(|(n, ty, _)| ((*n).to_owned(), ty.clone()))
-            .collect();
+        let types = typed(compiled, items, params)?;
         let mut named = Vec::new();
-        let (adhoc, normal) =
-            check_adhoc_in(compiled, scope, items, &types, bundles, Some(&mut named))
-                .map_err(|d| TextError::Checker(Error::diagnostics(d)))?;
+        let past = Past::new(over, None, RootKind::Adhoc).scoped(scope);
+        let checked = check_adhoc_in(
+            compiled,
+            (scope, &past),
+            items,
+            &types,
+            bundles,
+            Some(&mut named),
+        );
+        if let Some(fault) = past.fault() {
+            return Err(TextError::Other(fault));
+        }
+        let (adhoc, normal) = checked.map_err(|d| TextError::Checker(Error::diagnostics(d)))?;
         let functions = named
             .into_iter()
             .filter_map(|(_, r)| match r {
@@ -303,12 +286,13 @@ impl Prepared {
         let (terms, items, commands, _) = normal.into_parts();
         let text = compiled.of_text(&adhoc);
         let schema: &Schema = text.shared_schema();
-        let reads = adhoc
+        let mut reads: Vec<_> = adhoc
             .sources()
             .into_iter()
             .map(|src| reads::of(&text, src).map(|r| permission::reads(schema, &r)))
             .collect::<Result<_, _>>()
             .map_err(|s| TextError::Checker(Error::invalid(s.to_string())))?;
+        reads.extend(past.needs(&terms));
         Ok(Prepared {
             compiled: text,
             terms: Arc::new(terms),
@@ -327,7 +311,7 @@ impl Prepared {
             issuer: None,
             registered: None,
             tally: None,
-            pasts: Vec::new(),
+            pasts: past.programs(),
             origin: write::Origin::AdHoc,
         })
     }
@@ -614,4 +598,42 @@ fn analyzes_a_write(terms: &Terms, c: &Command) -> bool {
         } => *writes,
         _ => false,
     }
+}
+
+/// Returns the type of each parameter of `params` by its name.
+///
+/// Refuse an item of `items` that does not run as ad hoc text in process and a parameter whose
+/// type `compiled` does not declare.
+fn typed(
+    compiled: &Compiled,
+    items: &[AdhocItem],
+    params: &[(&str, Ty, Val)],
+) -> Result<BTreeMap<String, Ty>, TextError> {
+    if items.iter().any(|i| {
+        !matches!(
+            i,
+            AdhocItem::Expr(_)
+                | AdhocItem::Write(_)
+                | AdhocItem::Transact(_)
+                | AdhocItem::Temp(_)
+                | AdhocItem::Command(..)
+        )
+    }) {
+        return Err(TextError::Other(Error::invalid(
+            "only queries, writes, transact blocks, temp relations and commands run as ad hoc \
+             text in process",
+        )));
+    }
+    if let Some((name, ..)) = params
+        .iter()
+        .find(|(_, ty, _)| !declared(compiled.committed(), ty))
+    {
+        return Err(TextError::Other(Error::invalid(format!(
+            "parameter `{name}` has no type of the schema"
+        ))));
+    }
+    Ok(params
+        .iter()
+        .map(|(n, ty, _)| ((*n).to_owned(), ty.clone()))
+        .collect())
 }

@@ -1,0 +1,29 @@
+# An `at` block pinned at version 1 reading a variable around it of a type version 2 adds is
+# refused, in ad hoc text and in a registered query; a block not reading it is typed.
+seed 23
+use history
+
+migrate
+  module stock
+  add type Label = { id: Key labels, label: Text }
+  add relation labels : Label key id generate sequence
+
+run
+  insert labels { id: labels.key(1), label: "ann" }
+
+error Invalid { detail: "`t` is of type Label, which does not denote the same type at version 1" }
+  from t in labels
+  select at commit $first pins 1 { from i in items.Open where i.name == t.label select i.qty }
+
+query rowsort
+  from t in labels
+  select at commit $first pins 1 { from i in items.Open select i.qty }
+----
+[3, 5]
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query named_then (c: Position, t: Label) -> Set I64 =
+    at commit c pins 1 { from i in items.Open where i.name == t.label select i.qty }
+
+reopen refused RegistrationRefused { bundle: "reports-1.0", reason: Rejected { reason: Invalid { detail: "query `named_then`: `t` is of type Label, which does not denote the same type at version 1" } } }

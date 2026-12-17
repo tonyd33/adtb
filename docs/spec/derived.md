@@ -454,6 +454,16 @@ with `Rejected { reason: WrongVersion { version } }` naming that
 version. An ad hoc `at` block is typed at the version of the position
 it names when it runs.
 
+The body of a block pinned to an earlier version reads the variables
+of the enclosing query at their values. A block that reads a variable
+whose type does not denote the same type at the pinned version, in the
+sense of §6.2, is refused with a type error naming the variable and
+that version.
+A block that pins a version inside a schema declaration, such as a
+function, inside a migration script or inside another block that pins
+one is refused at its check as not yet supported there, naming the
+version it pins.
+
 ### 6.4 Retention does not slow current reads
 
 Retained versions do not change the cost of reading current state:

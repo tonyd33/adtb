@@ -47,6 +47,7 @@ use super::{CallOptions, Database, Engine, OWNER_ID, OpenError, TxnId};
 
 mod check;
 mod past;
+pub(super) use past::Past;
 mod plans;
 pub(super) use check::catalog_error;
 pub(super) use plans::Owed;
@@ -550,6 +551,10 @@ impl<'a> Over<'a> {
             hash,
             held,
         }
+    }
+
+    pub(super) fn hash(&self) -> &'a Hashes {
+        self.hash
     }
 }
 

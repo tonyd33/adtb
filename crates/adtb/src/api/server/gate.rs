@@ -128,8 +128,7 @@ impl<R: Runtime> RoleSession<R> {
             .map_err(|err| TextError::Other(e.refusal().unwrap_or(err)))
             .and_then(|parsed| {
                 let p = Prepared::naming(
-                    &e.compiled,
-                    &e.hash,
+                    &e.over(&e.compiled),
                     scope.as_ref(),
                     &e.explained(),
                     &parsed,

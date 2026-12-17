@@ -1,0 +1,21 @@
+# A bundle pinning version 2 registers an `at` block pinned at version 1 that reads `items`, which
+# version 2 renames to `goods`, and the query's parameter `n`, which the block reads at its value.
+seed 23
+use history
+
+migrate
+  module stock
+  rename relation items to goods
+
+bundle reports-1.0 pins 2 edition "2026-10"
+  import stock
+  query qty_over (c: Position, n: I64) -> Set I64 =
+    at commit c pins 1 { from i in items.Open where i.qty > n select i.qty }
+
+reopen
+
+call reports-1.0 1 rowsort
+  $first
+  4
+----
+5

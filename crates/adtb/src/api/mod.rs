@@ -618,8 +618,7 @@ impl<R: Runtime> Database<R> {
             let e = &self.engine.call()?;
             let caller = e.principal(opts.assert.as_ref())?;
             let p = e.admit_text(Prepared::new(
-                &e.compiled,
-                &e.hash,
+                &e.over(&e.compiled),
                 &e.explained(),
                 text,
                 params,
@@ -1251,6 +1250,11 @@ impl<R: Runtime> Engine<R> {
             db,
             catalog,
         })
+    }
+
+    /// Returns the schema the database is at, with `compiled` its checked form.
+    fn over<'a>(&'a self, compiled: &'a Compiled) -> registered::Over<'a> {
+        registered::Over::new((&self.source, compiled), &self.hash, &self.held_keys)
     }
 
     /// Returns the registered queries `explain B::q(args)` names.

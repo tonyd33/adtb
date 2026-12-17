@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use adtb_lang::check::{Compiled, check_adhoc, check_schema};
+use adtb_lang::check::{Compiled, InScope, check_adhoc, check_schema};
 use adtb_lang::kernel::{Terms, Tm};
 use adtb_lang::norm;
 use adtb_lang::parse::{
@@ -169,7 +169,7 @@ impl Front {
         let Ok(vis) = signature::visible(self.compiled.schema(), &imports) else {
             return;
         };
-        let calls = match signature::calls(&self.compiled, &vis, &imports, &items) {
+        let calls = match signature::calls(&self.compiled, (&vis, &InScope), &imports, &items) {
             Ok(calls) => calls,
             Err(d) => return sound([&d]),
         };

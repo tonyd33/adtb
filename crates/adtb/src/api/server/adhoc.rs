@@ -305,7 +305,7 @@ pub(in super::super) fn granted_lacking<R: Runtime>(
 ) -> Result<Vec<Requirement>, Error> {
     let caller = e.principal(None)?;
     let items = Prepared::parsed(text)?;
-    let p = Prepared::of_items(&e.compiled, &e.hash, &e.explained(), &items, &[], caller)?;
+    let p = Prepared::of_items(&e.over(&e.compiled), &e.explained(), &items, &[], caller)?;
     let holds = Holds::held(e, grants, |_| false, BTreeSet::new());
     holds.lacked_by(&p).map_err(unanalysed)
 }

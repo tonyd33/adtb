@@ -1,0 +1,27 @@
+# A role naming only what it holds reads, in an `at` block pinned at version 1, `items` by its name
+# then, which version 2 renames to the `goods` it holds, and names nothing it does not hold: the
+# block reading `orders` is refused as the same read at the current version is.
+seed 23
+use history
+
+migrate
+  module stock
+  rename relation items to goods
+role reader
+grant
+  grant adhoc to reader
+migrate
+  module stock
+  grant read goods to reader
+
+as reader query rowsort
+  at commit $first pins 1 { from i in items.Open select i.qty }
+----
+3
+5
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  at commit $first pins 1 { from o in orders select o.id }
+
+as reader error Denied { detail: "role `reader` may not run this text" }
+  from o in orders select o.id

@@ -21,19 +21,35 @@ pub(super) struct Body {
 /// The most `fix` expressions nested in one another, a bound on the height of what is checked.
 const MAX_FIX_NESTING: u32 = 8;
 
-/// Type checks `at π pins { body }`, an `at` block of a registered callable that reads the
-/// modules of `vis`, against `c`, as a query of its point `π`.
+/// Type checks `at π pins { body }`, an `at` block of a text that reads the modules of `vis`,
+/// against `c`, as a query of its point `π` and of each variable of `enclosing` in order, each
+/// named and typed at `c`, or with why the block cannot read it.
 pub(crate) fn past_in(
     c: &Compiled<impl AsSchema>,
     vis: Visible,
     (instant, pins): (bool, &ast::Version),
     body: &Expr,
+    enclosing: &[(String, Result<Ty, String>)],
 ) -> R<Query> {
     let mut c = Checker::registered(c, vis);
+    c.pasts = &NotYet::PAST;
     let p = c.terms.var("π", c.point_ty(instant));
+    let mut params = vec![p];
+    for (name, ty) in enclosing {
+        let v = c.bind(
+            name,
+            ty.clone().unwrap_or(Ty::Unit),
+            None,
+            Provenance::Snapshot,
+        );
+        if let Err(why) = ty {
+            c.unpassed.insert(v, why.clone());
+        }
+        params.push(v);
+    }
     let point = c.var_tm(p);
     let out = c.at_body(instant, point, Some(pins), body)?;
-    let term = c.lams(vec![p], out.tm, out.ty);
+    let term = c.lams(params, out.tm, out.ty);
     Ok(Query {
         terms: c.terms,
         term,
@@ -50,20 +66,30 @@ impl Checker<'_> {
     ) -> R<Out> {
         let pty = self.point_ty(instant);
         let p = self.check(point, &pty)?;
-        if let Some((v, pasts)) = pins.zip(self.pasts)
-            && let Some((body, ty)) = pasts.apart(instant, v, body)?
-        {
-            let kind = Kind::AtApart {
-                instant,
-                point: p.tm,
-                pins: Some(StatedVersion::of(v)),
-                body,
-                args: Vec::new(),
-            };
-            let tm = self.b().rebuilt(kind, &ty);
-            return Ok(self.out(tm));
-        }
-        self.at_body(instant, p.tm, pins, body)
+        let Some(v) = pins else {
+            return self.at_body(instant, p.tm, pins, body);
+        };
+        let locals: Vec<(String, Local)> = (self.scope.visible().into_iter())
+            .map(|(n, l)| (n.to_owned(), l.clone()))
+            .collect();
+        let enclosing: Vec<(String, Ty)> = (locals.iter())
+            .map(|(n, l)| (n.clone(), l.ty.clone()))
+            .collect();
+        let Some((apart, ty, read)) = self.pasts.apart(instant, v, body, &enclosing)? else {
+            return self.at_body(instant, p.tm, pins, body);
+        };
+        let args = (read.into_iter())
+            .map(|i| self.var_tm(locals[i].1.var))
+            .collect();
+        let kind = Kind::AtApart {
+            instant,
+            point: p.tm,
+            pins: Some(StatedVersion::of(v)),
+            body: apart,
+            args,
+        };
+        let tm = self.b().rebuilt(kind, &ty);
+        Ok(self.out(tm))
     }
 
     fn point_ty(&self, instant: bool) -> Ty {

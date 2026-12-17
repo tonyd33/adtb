@@ -906,12 +906,13 @@ pub(super) fn temp_relations(
 }
 
 /// Type checks ad hoc text, its free names typed by `params`, against `c`, its `explain` of a
-/// registered call against `bundles`, its names finding only what `scope` holds when given. With
-/// `record`, appends the schema objects the text names, as [`schema_refs`] reports them, those of
-/// items before a refused one included.
+/// registered call against `bundles`, its names finding only what `scope` holds when given,
+/// `pasts` typing its `at` blocks pinned at an earlier version. With `record`, appends the schema
+/// objects the text names, as [`schema_refs`] reports them, those of items before a refused one
+/// included.
 pub(crate) fn adhoc_in(
     c: &Compiled<impl AsCommitted>,
-    scope: Option<&crate::schema::Scope>,
+    (scope, pasts): (Option<&crate::schema::Scope>, &dyn Pasts),
     items: &[AdhocItem],
     params: &BTreeMap<String, Ty>,
     bundles: &Bundles,
@@ -932,6 +933,7 @@ pub(crate) fn adhoc_in(
         bundles,
         late_writer: None,
         kind: RootKind::Adhoc,
+        pasts,
     };
     let mut adhoc = checked_items(&checked, &text, declared, diags, record)?;
     adhoc.temps = temps.map(|(s, _)| s);
@@ -952,6 +954,7 @@ pub(crate) fn script(
         bundles: &NO_BUNDLES,
         late_writer: Some("script"),
         kind: RootKind::Script,
+        pasts: &NotYet::SCRIPT,
     };
     checked_items(c, &text, Vec::new(), Vec::new(), record)
 }
@@ -964,6 +967,7 @@ struct Text<'a> {
     bundles: &'a Bundles,
     late_writer: Option<&'static str>,
     kind: RootKind,
+    pasts: &'a dyn Pasts,
 }
 
 /// Returns `text` checked against `c`, each relation of `declared` hidden until its declaration,
@@ -982,10 +986,12 @@ fn checked_items(
         bundles,
         late_writer,
         kind,
+        pasts,
     } = *text;
     let vis = Visible::all(c.schema()).scoped(scope.cloned());
     let hidden = declared.iter().flatten().copied().collect();
     let mut c = Checker::of_program(c, vis, Context::Adhoc, bundles, late_writer, hidden);
+    c.pasts = pasts;
     for (name, ty) in params {
         let v = c.terms.var(name, ty.clone());
         c.params.insert(name.clone(), (v, ty.clone()));
