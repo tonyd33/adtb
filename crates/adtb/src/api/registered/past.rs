@@ -11,7 +11,7 @@ use adtb_lang::kernel::{Apart, Terms};
 use adtb_lang::norm::{self, NormalProgram};
 use adtb_lang::permission::ReadNeeds;
 use adtb_lang::schema::Scope;
-use adtb_lang::span::Diag;
+use adtb_lang::span::{Diag, DiagKind, Span};
 use adtb_lang::translate::{Unkept, kept_apart};
 use adtb_lang::types::Ty;
 
@@ -70,16 +70,22 @@ impl<'a, 'o> Past<'a, 'o> {
         programs.iter().map(|(v, p)| (*v, p.clone())).collect()
     }
 
-    /// Returns what each body kept apart in `terms` reads.
-    pub(in crate::api) fn needs(&self, terms: &Terms) -> Vec<ReadNeeds> {
+    /// Returns what each body kept apart in `terms` reads. Fail with an internal error on a body
+    /// these pasts did not keep apart.
+    pub(in crate::api) fn needs(&self, terms: &Terms) -> Result<Vec<ReadNeeds>, Error> {
         let needs = self.needs.borrow();
         (terms.aparts())
-            .filter_map(|(b, _)| {
-                needs
-                    .iter()
-                    .find(|(a, _)| Arc::ptr_eq(a.terms(), b.terms()))
+            .map(|(b, _)| match needs.iter().find(|(a, _)| a == b) {
+                Some((_, n)) => Ok(n.clone()),
+                None => Err(Error::diagnostics(vec![Diag {
+                    span: Span::default(),
+                    message: format!(
+                        "an `at` block pinned at version {} is not one its check kept apart",
+                        b.version()
+                    ),
+                    kind: DiagKind::Internal,
+                }])),
             })
-            .map(|(_, n)| n.clone())
             .collect()
     }
 

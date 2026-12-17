@@ -84,7 +84,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let (signature, text) = decl(q.span, &q.name, &q.result);
                 let mut e = declared(&q.name.text, Callable::Query, &c.signature, normal)?;
                 e.written = q.params.iter().map(|p| p.ty.clone()).collect();
-                e.past = past.needs(&e.terms);
+                e.past = past.needs(&e.terms)?;
                 e.reads = reads;
                 e.present = present;
                 e.row.signature = signature;
@@ -102,7 +102,7 @@ pub(super) fn checked(over: &Over<'_>, r: &Registration) -> Result<Checked, Erro
                 let (signature, text) = decl(t.span, &t.name, &t.result);
                 let mut e = declared(&t.name.text, Callable::Txn, &c.signature, normal)?;
                 e.written = t.params.iter().map(|p| p.ty.clone()).collect();
-                e.past = past.needs(&e.terms);
+                e.past = past.needs(&e.terms)?;
                 e.reads = reads;
                 e.present = present;
                 e.row.signature = signature;

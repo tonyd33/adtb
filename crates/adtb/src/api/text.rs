@@ -292,7 +292,7 @@ impl Prepared {
             .map(|src| reads::of(&text, src).map(|r| permission::reads(schema, &r)))
             .collect::<Result<_, _>>()
             .map_err(|s| TextError::Checker(Error::invalid(s.to_string())))?;
-        reads.extend(past.needs(&terms));
+        reads.extend(past.needs(&terms).map_err(TextError::Other)?);
         Ok(Prepared {
             compiled: text,
             terms: Arc::new(terms),
