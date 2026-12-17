@@ -13,7 +13,7 @@ use crate::key::CtorId;
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Phase};
-use crate::storage::{PageError, Pager, Pid, Quarantine, Stopped};
+use crate::storage::{HeldBy, PageError, Pager, Pid, Quarantine, Stopped};
 use crate::verify::{Inventory, Owner, Sum};
 
 use super::ids::{ctor_id, stored};
@@ -273,16 +273,16 @@ impl Structures {
         self.rows.clone()
     }
 
-    /// Returns what holds the damaged page `pid` during `phase`, `None` when the mapping is
-    /// incomplete and found no holder, as [`Pager::holders_meeting`] does.
+    /// Returns what holds each damaged page of `pids` during `phase`, as
+    /// [`Pager::holders_meeting`] does from one walk of every structure.
     pub(crate) fn holders<R: Runtime>(
         &self,
         pager: &Pager<R>,
         txns: &Transactions<R>,
-        pid: Pid,
+        pids: &BTreeSet<Pid>,
         phase: Phase,
-    ) -> Option<BTreeSet<Holder>> {
-        pager.holders_meeting(pid, phase, |h| {
+    ) -> HeldBy {
+        pager.holders_meeting(pids, phase, |h| {
             let clog = txns.commit_log().pages();
             h.walk(Holder::CatalogRoot, || Ok(vec![self.root]));
             h.walk(Holder::CommitLog, || Ok(clog.clone()));
@@ -344,16 +344,12 @@ pub(crate) struct Unopened {
 }
 
 impl Unopened {
-    /// Returns what holds the damaged page `pid` during an open, `None` when the mapping is
-    /// incomplete and found no holder, as [`Pager::holders_walked`] does from the walks of the
-    /// catalog's root, its rows heap and that heap's large-value store, and the commit log.
-    pub(crate) fn holders<R: Runtime>(
-        &self,
-        pager: &Pager<R>,
-        pid: Pid,
-    ) -> Option<BTreeSet<Holder>> {
+    /// Returns what holds each damaged page of `pids` during an open, as
+    /// [`Pager::holders_walked`] does from the walks of the catalog's root, its rows heap and
+    /// that heap's large-value store, and the commit log.
+    pub(crate) fn holders<R: Runtime>(&self, pager: &Pager<R>, pids: &BTreeSet<Pid>) -> HeldBy {
         let named = self.named.as_ref().map_err(|e| Stopped::from(*e));
-        pager.holders_walked(pid, Phase::Opening, |h| {
+        pager.holders_walked(pids, Phase::Opening, |h| {
             h.walk(Holder::CatalogRoot, || Ok(vec![self.root]));
             h.walk(Holder::CatalogRows, || {
                 let rows = named?.0.as_ref().ok_or(Stopped::Shape)?;

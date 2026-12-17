@@ -105,7 +105,9 @@ pub use pager::{
 };
 pub use pitr::Point;
 pub use quarantine::StaleCopy;
-pub use quarantine::{MarkFailure, Quarantine, Release, Stopped};
+#[cfg(any(test, feature = "testing"))]
+pub use quarantine::each_page;
+pub use quarantine::{HeldBy, MarkFailure, Quarantine, Release, Stopped};
 #[cfg(any(test, feature = "testing"))]
 pub use record::Edit;
 pub use record::{Malformed, Reader};

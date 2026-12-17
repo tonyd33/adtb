@@ -61,7 +61,14 @@ impl<'a, R: Runtime> Testing<'a, R> {
     pub fn holders(self, page: Pid, phase: Phase) -> Option<BTreeSet<Holder>> {
         let w = self.db.tested_db();
         w.structures()
-            .holders(self.db.tested_pager(), w.txns(), page, phase)
+            .holders(
+                self.db.tested_pager(),
+                w.txns(),
+                &BTreeSet::from([page]),
+                phase,
+            )
+            .remove(&page)
+            .flatten()
     }
 
     /// Returns each page held with no walk, with its holder: an allocation bitmap page, the damage

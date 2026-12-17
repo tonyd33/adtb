@@ -10,13 +10,12 @@ use crate::steps::{Map, Step};
 use super::arming::Unarmed;
 use super::block::{LogFinding, LogProblem};
 use super::error::{Damage, Shape};
-use super::evidence::{Begun, Cause, Mapping, Met, meet_recorded};
+use super::evidence::{Begun, Cause, Mapping, Met, Pending, meet_recorded};
 use super::order::{Opening, Ordered, Orders};
 use super::page::{self, HEADER_LEN, PageKind};
 use super::pager::{PageError, PageExclusive, Pager};
 use super::policy::{self, Holder, Mark, Pageless, Phase};
-use super::quarantine::MarkFailure;
-use super::quarantine::Quarantine;
+use super::quarantine::{HeldBy, MarkFailure, Quarantine};
 use super::record::{damage_of, damage_words};
 use super::{Lsn, Pid};
 
@@ -217,8 +216,9 @@ impl<R: Runtime> Pager<R> {
 
     /// At the mapping point `_at`, map each damage record not mapped this open to the objects it
     /// quarantines in the phase the pager is in, and mark each object, each mark in the commit order `order` gives. `holders`
-    /// returns what holds a page, `None` when the mapping is incomplete, which leaves the record
-    /// unmapped. Every record of a full list maps with no walk. Returns each object whose mark
+    /// returns what holds each page of a set, `None` for one whose mapping is incomplete, which
+    /// leaves its record unmapped; it runs once for every record the mapping walks for. Every
+    /// record of a full list maps with no walk. Returns each object whose mark
     /// failed, with why.
     ///
     /// Precondition: the calling thread holds no page latch, and neither the log lock nor the
@@ -233,7 +233,7 @@ impl<R: Runtime> Pager<R> {
     pub fn map_at(
         &self,
         _at: &MapPoint,
-        holders: impl FnMut(Pid) -> Option<BTreeSet<Holder>>,
+        holders: impl FnOnce(&BTreeSet<Pid>) -> HeldBy,
         order: &impl Orders,
     ) -> BTreeMap<Quarantine, MarkFailure> {
         if !self.any_unmapped() {
@@ -258,7 +258,7 @@ impl<R: Runtime> Pager<R> {
     /// Precondition: as for [`Pager::map_at`].
     pub fn map_committing(
         &self,
-        holders: impl FnMut(Pid) -> Option<BTreeSet<Holder>>,
+        holders: impl FnOnce(&BTreeSet<Pid>) -> HeldBy,
         ordered: Ordered<'_>,
     ) -> BTreeMap<Quarantine, MarkFailure> {
         if !self.any_unmapped() {
@@ -330,7 +330,7 @@ impl<R: Runtime> Pager<R> {
         &self,
         (pages, full, begun): Begun,
         phase: Phase,
-        mut holders: impl FnMut(Pid) -> Option<BTreeSet<Holder>>,
+        holders: impl FnOnce(&BTreeSet<Pid>) -> HeldBy,
         order: &impl Orders,
         step: impl Fn(Map),
     ) -> BTreeMap<Quarantine, MarkFailure> {
@@ -340,12 +340,17 @@ impl<R: Runtime> Pager<R> {
         let mut mapped: Vec<Mapping> = Vec::new();
         let mut causes: Vec<(Cause, BTreeSet<Holder>)> = Vec::new();
         let waits = phase == Phase::Opening || self.unarmed().is_some();
+        let mut walked = if full {
+            HeldBy::new()
+        } else {
+            holders(&pages.iter().map(Pending::pid).collect())
+        };
         for p in pages {
             let cause = Cause::Record(p, begun);
             let held = if full {
                 None
             } else {
-                let held = holders(p.pid());
+                let held = walked.remove(&p.pid()).flatten();
                 step(if held.is_some() {
                     Map::Walked
                 } else {
@@ -394,7 +399,7 @@ impl<R: Runtime> Pager<R> {
     /// Returns how many damaged pages this open has walked the objects for.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn walked(&self) -> u64 {
-        self.evidence().walked()
+        self.evidence().walked_pages()
     }
 
     /// Returns what the damage of `pid` was mapped to this open, `None` while it is not mapped.

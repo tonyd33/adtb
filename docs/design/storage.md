@@ -1256,7 +1256,9 @@ open fails the open and marks nothing.
 The marks of damaged pages are derived from the damage records (§6). One
 mapper takes each record not yet mapped this open, maps its page to the
 object holding it and marks that object; a record counts as mapped only once
-its marks are set. A record whose damage, incarnation or retirement changes
+its marks are set. A mapping runs the walks of every object once for all the
+records it maps, so it reads a page of an object at most once per run of
+that object's walk, however many records it maps. A record whose damage, incarnation or retirement changes
 before its marks are set, such as a status page its walks settle, a page
 another thread frees or overwrites, or a page of a tree a swap retires, is
 superseded: it sets no mark and is not mapped, and the record that replaced it,
@@ -1274,8 +1276,8 @@ back. The mapper runs at four points and nowhere else:
 - a commit, under its hold of the serialization lock and before it checks
   the marks, while any record is unmapped. It maps only the records
   unmapped when its mapping begins, and leaves out a record whose last
-  mapping was incomplete. Each record it maps runs the walks of every heap,
-  large-value store and index, each walk up to its bounded number of runs.
+  mapping was incomplete. Its walks of every heap, large-value store and
+  index serve every record it maps, each walk up to its bounded number of runs.
   Damage a read of those walks detects, on a page with no record when the
   mapping began, marks nothing of its own: the walk it stopped holds the
   record being mapped, as any walk stopped by damage does. Its record stays

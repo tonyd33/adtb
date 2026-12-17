@@ -1158,14 +1158,14 @@ impl Evidence {
         self.named
     }
 
-    /// Count one damaged page whose objects a mapping walks.
-    pub(super) fn walked_one(&mut self) {
-        self.walked += 1;
+    /// Count `n` damaged pages whose objects a mapping walks.
+    pub(super) fn walked(&mut self, n: usize) {
+        self.walked += n as u64;
     }
 
     /// Returns how many damaged pages this open has walked the objects for.
     #[cfg(any(test, feature = "testing"))]
-    pub(super) fn walked(&self) -> u64 {
+    pub(super) fn walked_pages(&self) -> u64 {
         self.walked
     }
 

@@ -104,7 +104,7 @@ pub(super) fn mark_open_damage<R: Runtime>(
     let structures = catalog.structures();
     let failed = pager.map_at(
         &MapPoint::open(opening),
-        |pid| structures.holders(pager, txns, pid, Phase::Opening),
+        |pids| structures.holders(pager, txns, pids, Phase::Opening),
         opening,
     );
     pager.map_open_cause(opening);
@@ -123,15 +123,11 @@ pub(super) fn mark_failed_open_damage<R: Runtime>(rt: R, pager: &Pager<R>, openi
     } else {
         None
     };
-    let mut unopened = None;
     pager.map_at(
         &MapPoint::open(opening),
-        |pid| match &loaded {
-            Some((structures, txns)) => structures.holders(pager, txns, pid, Phase::Opening),
-            None => {
-                let unopened = unopened.get_or_insert_with(|| Structures::unopened(pager));
-                unopened.holders(pager, pid)
-            }
+        |pids| match &loaded {
+            Some((structures, txns)) => structures.holders(pager, txns, pids, Phase::Opening),
+            None => Structures::unopened(pager).holders(pager, pids),
         },
         opening,
     );

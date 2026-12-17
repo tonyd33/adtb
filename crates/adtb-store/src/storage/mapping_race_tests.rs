@@ -1,6 +1,7 @@
 //! The damage mapper racing a thread that frees, restarts, allocates or retires the page it maps.
 
 use super::damage_log::MapPoint;
+use super::quarantine::each_page;
 use crate::testing::Probe;
 
 use std::collections::BTreeSet;
@@ -209,9 +210,11 @@ fn race(seed: u64, files: &Files, pages: Pages, racer: Racer) -> Raced {
         });
         pager.map_at(
             &MapPoint::pass(),
-            |_| {
-                after_walk.start.store(true, Ordering::Release);
-                Some(holder(object))
+            |pids| {
+                each_page(pids, |_| {
+                    after_walk.start.store(true, Ordering::Release);
+                    Some(holder(object))
+                })
             },
             &Yielding(&rt),
         );

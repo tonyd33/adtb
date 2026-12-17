@@ -15,7 +15,7 @@ use crate::plan::{Catalog, IndexId};
 use crate::ranks;
 use crate::runtime::Runtime;
 use crate::storage::policy::{Holder, Pageless, Phase};
-use crate::storage::{Damage, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine};
+use crate::storage::{Damage, HeldBy, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine};
 
 use super::class::Met;
 use super::schema::Rel;
@@ -141,8 +141,18 @@ impl<R: Runtime> Database<R> {
     ///
     /// Precondition: the calling thread holds no page latch.
     pub(crate) fn holders(&self, pid: Pid) -> Option<BTreeSet<Holder>> {
+        self.holders_each(&BTreeSet::from([pid]))
+            .remove(&pid)
+            .flatten()
+    }
+
+    /// Returns what holds each damaged page of `pids` once the database runs, from one walk of
+    /// every structure.
+    ///
+    /// Precondition: the calling thread holds no page latch.
+    fn holders_each(&self, pids: &BTreeSet<Pid>) -> HeldBy {
         self.structures
-            .holders(&self.pager, &self.session.txns, pid, Phase::Running)
+            .holders(&self.pager, &self.session.txns, pids, Phase::Running)
     }
 
     /// Returns the name a client sees of `object`.
@@ -156,7 +166,7 @@ impl<R: Runtime> Database<R> {
     /// Precondition: the calling thread holds no page latch and not the serialization lock.
     fn map_damage(&self, at: &MapPoint) -> BTreeMap<Quarantine, MarkFailure> {
         self.unlocked();
-        self.pager.map_at(at, |pid| self.holders(pid), self)
+        self.pager.map_at(at, |pids| self.holders_each(pids), self)
     }
 
     /// Returns the guard of an API call or a background pass, which maps the damage recorded and
@@ -176,7 +186,8 @@ impl<R: Runtime> Database<R> {
     /// `ordered` witnesses.
     pub(super) fn map_committing(&self, ordered: Ordered<'_>) {
         self.unlatched();
-        self.pager.map_committing(|pid| self.holders(pid), ordered);
+        self.pager
+            .map_committing(|pids| self.holders_each(pids), ordered);
     }
 
     /// Panic, in debug builds and when `latch-checks` is on, if the calling thread holds a page

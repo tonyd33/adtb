@@ -946,7 +946,10 @@ fn an_unopened_catalog_maps_a_page_of_its_rows_store_to_the_catalogs_rows() {
         let (catalog, _txns) = Catalog::create(rt, &pager).expect("the catalog");
         let rows = catalog.structures().rows().expect("the catalog's rows");
         let page = rows.large().root();
-        let held = crate::catalog::Structures::unopened(&pager).holders(&pager, page);
+        let held = crate::catalog::Structures::unopened(&pager)
+            .holders(&pager, &BTreeSet::from([page]))
+            .remove(&page)
+            .flatten();
         assert_eq!(
             Some(BTreeSet::from([storage::policy::Holder::CatalogRows])),
             held

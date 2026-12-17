@@ -1,4 +1,4 @@
-use crate::storage::MapPoint;
+use crate::storage::{MapPoint, each_page};
 use crate::testing::{Object, Plant, Probe};
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
@@ -117,7 +117,7 @@ fn a_mark_failing_on_a_damaged_marks_page_leaves_its_record_unmapped() {
         p.damage_tested(pid, Damage::Checksum);
         let failed = p.map_at(
             &MapPoint::pass(),
-            |_| Some(BTreeSet::from([heap])),
+            |pids| each_page(pids, |_| Some(BTreeSet::from([heap]))),
             &ordered_for_test(),
         );
         let refused = MarkFailure::Page(PageError {

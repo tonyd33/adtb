@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::Runtime;
 use crate::steps::{Retire, Step};
@@ -210,34 +210,55 @@ fn settled(mut walk: impl FnMut() -> Result<Vec<Pid>, Stopped>) -> Result<Vec<Pi
     Err(Stopped::Shape)
 }
 
-/// What the walks of every object find of one damaged page.
+/// What holds each damaged page of a mapping, `None` for one whose mapping is incomplete and
+/// found no holder.
+pub type HeldBy = BTreeMap<Pid, Option<BTreeSet<Holder>>>;
+
+/// Returns what `holders` returns of each page of `pids`.
+#[cfg(any(test, feature = "testing"))]
+pub fn each_page(
+    pids: &BTreeSet<Pid>,
+    mut holders: impl FnMut(Pid) -> Option<BTreeSet<Holder>>,
+) -> HeldBy {
+    pids.iter().map(|&pid| (pid, holders(pid))).collect()
+}
+
+/// What the walks of every object find of the damaged pages of one mapping.
 #[derive(Debug)]
 pub struct Holders {
-    pid: Pid,
+    pids: BTreeSet<Pid>,
     phase: Phase,
-    held: BTreeSet<Holder>,
+    held: BTreeMap<Pid, BTreeSet<Holder>>,
     incomplete: bool,
 }
 
 impl Holders {
-    /// Take what `walk` finds of `holder`. Leave the mapping incomplete when the walk ends on
-    /// anything but damage, or on damage of a holder whose damage marks nothing.
+    /// Take what `walk` finds of `holder` for every damaged page at once. Leave the mapping
+    /// incomplete when the walk ends on anything but damage, or on damage of a holder whose
+    /// damage marks nothing.
     pub fn walk(&mut self, holder: Holder, walk: impl FnMut() -> Result<Vec<Pid>, Stopped>) {
-        let holds = match settled(walk) {
-            Ok(pages) => pages.contains(&self.pid),
+        let holds: BTreeSet<Pid> = match settled(walk) {
+            Ok(pages) => pages
+                .into_iter()
+                .filter(|p| self.pids.contains(p))
+                .collect(),
             Err(Stopped::Damage(_)) => {
                 let marks = policy::checksum_mark(holder, self.phase);
                 let unmarked = marks.is_nothing();
                 self.incomplete |= unmarked;
-                !unmarked
+                if unmarked {
+                    BTreeSet::new()
+                } else {
+                    self.pids.clone()
+                }
             }
             Err(Stopped::Shape | Stopped::Io) => {
                 self.incomplete = true;
-                false
+                BTreeSet::new()
             }
         };
-        if holds {
-            self.held.insert(holder);
+        for pid in holds {
+            self.held.entry(pid).or_default().insert(holder);
         }
     }
 }
@@ -966,8 +987,21 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns what holds the damaged page `pid` during `phase`, `None` when the mapping is
-    /// incomplete and found no holder. `walk` reports the pages of every object to the
-    /// [`Holders`].
+    /// incomplete and found no holder, as [`Pager::holders_meeting`] does.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn holders_of(
+        &self,
+        pid: Pid,
+        phase: Phase,
+        walk: impl FnOnce(&mut Holders),
+    ) -> Option<BTreeSet<Holder>> {
+        self.holders_meeting(&BTreeSet::from([pid]), phase, walk)
+            .remove(&pid)
+            .flatten()
+    }
+
+    /// Returns what holds each damaged page of `pids` during `phase`. `walk` reports the pages of
+    /// every object to the [`Holders`] once, for every page of `pids` a walk is to find.
     ///
     /// Postconditions:
     ///
@@ -983,27 +1017,25 @@ impl<R: Runtime> Pager<R> {
     ///   refused page to the rest of the map, reached it or a page naming it. A map page below a
     ///   refused one at open is not found as one.
     /// - A page no walk holds is unreached, once every walk is complete.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn holders_of(
-        &self,
-        pid: Pid,
-        phase: Phase,
-        walk: impl FnOnce(&mut Holders),
-    ) -> Option<BTreeSet<Holder>> {
-        self.holders_meeting(pid, phase, walk)
-    }
-
-    /// Returns what [`Pager::holders_of`] does.
+    /// - `walk` runs at most once, and not when every page is held with no walk.
     pub fn holders_meeting(
         &self,
-        pid: Pid,
+        pids: &BTreeSet<Pid>,
         phase: Phase,
         walk: impl FnOnce(&mut Holders),
-    ) -> Option<BTreeSet<Holder>> {
-        match self.held_unwalked(pid) {
-            Some(holder) => Some(BTreeSet::from([holder])),
-            None => self.holders_walked(pid, phase, walk),
+    ) -> HeldBy {
+        let mut held = HeldBy::new();
+        let mut walked = BTreeSet::new();
+        for &pid in pids {
+            match self.held_unwalked(pid) {
+                Some(holder) => drop(held.insert(pid, Some(BTreeSet::from([holder])))),
+                None => drop(walked.insert(pid)),
+            }
         }
+        if !walked.is_empty() {
+            held.extend(self.holders_walked(&walked, phase, walk));
+        }
+        held
     }
 
     /// Returns what holds `pid` with no walk: an allocation bitmap page, the damage list's page,
@@ -1024,39 +1056,46 @@ impl<R: Runtime> Pager<R> {
         None
     }
 
-    /// Returns what holds the damaged page `pid` during `phase` from the walks `walk` reports
-    /// alone and the pages held as retired, `None` when the mapping is incomplete and found no
-    /// holder. No allocation bitmap, damage list, marks or page LSN map page is held as such: a
-    /// page no walk holds is free or unreached by the allocation bitmap.
+    /// Returns what holds each damaged page of `pids` during `phase` from the walks `walk`
+    /// reports alone, run once, and the pages held as retired. No allocation bitmap, damage list,
+    /// marks or page LSN map page is held as such: a page no walk holds is free or unreached by
+    /// the allocation bitmap.
     pub fn holders_walked(
         &self,
-        pid: Pid,
+        pids: &BTreeSet<Pid>,
         phase: Phase,
         walk: impl FnOnce(&mut Holders),
-    ) -> Option<BTreeSet<Holder>> {
-        self.evidence().walked_one();
-        let before = self.bitmapped(pid);
-        let retired_before = self.retired().contains(&pid);
+    ) -> HeldBy {
+        self.evidence().walked(pids.len());
+        let free = |pid| self.bitmapped(pid) == Bitmapped::Free;
+        let free_before: BTreeSet<Pid> = pids.iter().copied().filter(|&p| free(p)).collect();
+        let retired_before = self.retired();
         let mut h = Holders {
-            pid,
+            pids: pids.clone(),
             phase,
-            held: BTreeSet::new(),
+            held: BTreeMap::new(),
             incomplete: false,
         };
         walk(&mut h);
-        if retired_before || self.retired().contains(&pid) {
-            h.held.insert(Holder::Retired);
+        let retired: BTreeSet<Pid> = retired_before.into_iter().chain(self.retired()).collect();
+        let mut out = HeldBy::new();
+        for &pid in pids {
+            let mut held = h.held.remove(&pid).unwrap_or_default();
+            if retired.contains(&pid) {
+                held.insert(Holder::Retired);
+            }
+            let found = if !held.is_empty() {
+                Some(held)
+            } else if h.incomplete {
+                None
+            } else if free_before.contains(&pid) || free(pid) {
+                Some(BTreeSet::from([Holder::Free]))
+            } else {
+                Some(BTreeSet::from([Holder::Unreached]))
+            };
+            out.insert(pid, found);
         }
-        if !h.held.is_empty() {
-            return Some(h.held);
-        }
-        if h.incomplete {
-            return None;
-        }
-        if before == Bitmapped::Free || self.bitmapped(pid) == Bitmapped::Free {
-            return Some(BTreeSet::from([Holder::Free]));
-        }
-        Some(BTreeSet::from([Holder::Unreached]))
+        out
     }
 
     /// Hold `pids`, pages of a tree a swap replaced, as retired until each one's own free.
