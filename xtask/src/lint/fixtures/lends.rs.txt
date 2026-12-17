@@ -26,3 +26,7 @@ impl AsMut<u32> for T { fn as_mut(&mut self) -> &mut u32 { &mut self.0 } }
 impl core::borrow::BorrowMut<u32> for T { fn borrow_mut(&mut self) -> &mut u32 { &mut self.0 } }
 impl std::ops::IndexMut<usize> for T { fn index_mut(&mut self, _: usize) -> &mut u32 { &mut self.0 } }
 impl std::ops::Deref for T { type Target = u32; fn deref(&self) -> &u32 { &self.0 } }
+impl S {
+    pub fn based(mut self, b: u32) -> Self { self.b = Some(join(self.a, b)); self }
+    pub fn mixed(&mut self, a: u32) { self.a = join(a, 2); }
+}

@@ -1223,15 +1223,11 @@ impl<R: Runtime> Engine<R> {
                 )
                 .map_err(corrupt)
             })?
-            .with_files(
-                options
-                    .file_root
-                    .clone()
-                    .map(Disk::new)
-                    .unwrap_or_default()
-                    .within(options.file_roots.clone())
-                    .exporting(options.export_roots.clone()),
-            )
+            .with_files(Disk::confined(
+                options.file_root.clone().unwrap_or_else(|| ".".into()),
+                options.file_roots.clone(),
+                options.export_roots.clone(),
+            ))
             .with_hosts(hosts)
             .with_volatile(volatile);
         let db = match retained {

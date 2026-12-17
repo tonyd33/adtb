@@ -50,7 +50,7 @@ fn a_confined_write_lands_inside_its_export_root_while_a_directory_flips_to_a_sy
     fs::create_dir_all(base.join("roots/out/sub")).expect("the export directory");
     fs::create_dir(&outside).expect("the directory outside the roots");
     std::os::unix::fs::symlink(&outside, base.join("roots/out/sub-link")).expect("the link");
-    let disk = Disk::new(&base).exporting(vec![PathBuf::from("roots/out")]);
+    let disk = Disk::confined(&base, Vec::new(), vec![PathBuf::from("roots/out")]);
 
     assert_eq!(Ok(()), disk.write("roots/out/sub/still.csv", b"a\n", true));
     flip(&base, "roots/out", false);
@@ -113,7 +113,7 @@ fn a_confined_read_returns_only_files_inside_its_root_while_a_directory_flips_to
     std::os::unix::fs::symlink(&outside, base.join("roots/in/sub-link")).expect("the link");
     std::os::unix::fs::symlink(base.join("roots/in/sub"), base.join("roots/in/alias"))
         .expect("the link inside");
-    let disk = Disk::new(&base).within(vec![PathBuf::from("roots/in")]);
+    let disk = Disk::confined(&base, vec![PathBuf::from("roots/in")], Vec::new());
     let inside = |name: &str| Ok(vec![(name.to_string(), b"inside".to_vec())]);
 
     assert_eq!(

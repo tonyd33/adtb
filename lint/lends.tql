@@ -1,14 +1,15 @@
 -- write_lends: a lend of write access to a type's fields past its module. A visible method that
 -- takes `&mut self` and returns a `&mut` other than `&mut Self`; a visible setter, a method whose
--- body only assigns fields of `self`, one of them a parameter or a parameter wrapped in calls of
--- one argument that are not calls on `self`, then returns `self` or nothing; an impl of
--- `DerefMut`, `AsMut`, `BorrowMut` or `IndexMut`; and a visible constructor whose body only builds
--- `Self`, or the type its impl names, from each of its parameters as one field. Not seen: a lend
--- or setter a macro generates, a setter of a trait impl, a setter through a lock on `&self`, a
--- setter assigning an element of a list field, a setter that computes or checks before it
--- assigns, a constructor returning `Ok(S {..})`, a free function building the struct, a
--- constructor of a generic type that names it with its parameters, and a constructor that
--- converts an argument, a cast included.
+-- body only assigns fields of `self`, one of them a parameter or a parameter wrapped in calls that
+-- are not calls on `self`, each of whose other arguments is a parameter or reads a field of
+-- `self`, then returns `self` or nothing; an impl of `DerefMut`, `AsMut`, `BorrowMut` or
+-- `IndexMut`; and a visible constructor whose body only builds `Self`, or the type its impl names,
+-- from each of its parameters as one field. Not seen: a lend or setter a macro generates, a setter
+-- of a trait impl, a setter through a lock on `&self`, a setter assigning an element of a list
+-- field, a setter that computes or checks before it assigns, a setter passing a parameter to a
+-- call beside a constant or a local, a constructor returning `Ok(S {..})`, a free function
+-- building the struct, a constructor of a generic type that names it with its parameters, and a
+-- constructor that converts an argument, a cast included.
 
 import Data.List (Sized(..));
 
@@ -56,7 +57,17 @@ given names r = member (text r) names `or` (not (has (#function | keep (\fn -> t
 
 wraps names xs = case xs of {
   [x] -> given names x;
-  _ -> False;
+  _ -> any_given names xs `and` given_or_self names xs;
+};
+
+any_given names xs = case xs of {
+  [] -> False;
+  x : rest -> given names x `or` any_given names rest;
+};
+
+given_or_self names xs = case xs of {
+  [] -> True;
+  x : rest -> (given names x `or` (text x ~ r"^self\.")) `and` given_or_self names rest;
 };
 
 setters = do {

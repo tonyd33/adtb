@@ -13,6 +13,7 @@ use adtb_lang::kernel::FileFormat;
 use adtb_lang::schema::{Committed, TypeDefKind, prelude};
 use adtb_lang::textual::{Textual, key_field_ty, key_names};
 use adtb_lang::types::{Base, CtorSet, RelId, Ty};
+pub use adtb_sys::confined::Unresolved;
 use adtb_sys::confined::{Root, RootError, Roots};
 use unicode_normalization::UnicodeNormalization;
 
@@ -48,39 +49,40 @@ impl Disk {
         }
     }
 
-    /// Returns the disk whose confined reads stay in `roots`, each relative one resolved against
-    /// `root`.
-    #[must_use]
-    pub fn within(mut self, roots: Vec<PathBuf>) -> Disk {
-        self.roots = Roots::new(self.root.clone(), roots);
-        self
-    }
-
-    /// Returns the disk whose confined writes stay in `roots`, each relative one resolved against
-    /// `root`.
-    #[must_use]
-    pub fn exporting(mut self, roots: Vec<PathBuf>) -> Disk {
-        self.exports = Roots::new(self.root.clone(), roots);
-        self
+    /// Returns the disk whose confined reads stay in `roots` and confined writes in `exports`,
+    /// each relative one resolved against `root`, which resolves against the working directory
+    /// read here when it is relative.
+    pub fn confined(root: impl Into<PathBuf>, roots: Vec<PathBuf>, exports: Vec<PathBuf>) -> Disk {
+        let root = root.into();
+        Disk {
+            roots: Roots::new(&root, roots),
+            exports: Roots::new(&root, exports),
+            root,
+        }
     }
 
     /// Returns the deepest export root `path`, resolved against `root` with `..` taken as
     /// written, lies strictly beneath, as configured, and the components of `path` below it,
     /// joined by `/`.
-    pub fn export_root(&self, path: &str) -> Option<(&Path, String)> {
-        let below = self.exports.deepest(path)?;
+    pub fn export_root(&self, path: &str) -> Result<Option<(&Path, String)>, Unresolved> {
+        let Some(below) = self.exports.deepest(path)? else {
+            return Ok(None);
+        };
         let (root, below) = (below.configured(), below.below().to_owned());
-        (!below.is_empty()).then_some((root, below))
+        Ok((!below.is_empty()).then_some((root, below)))
     }
 
     /// Returns whether a name beside `path`, resolved against `root`, lies in the export roots.
-    pub fn exports_beside(&self, path: &str) -> bool {
-        let at = host::resolved(&self.root.join(path));
-        at.parent().is_some_and(|dir| {
+    pub fn exports_beside(&self, path: &str) -> Result<bool, Unresolved> {
+        let Some(base) = self.exports.base()? else {
+            return Ok(false);
+        };
+        let at = host::canonical(&base.join(path));
+        Ok(at.parent().is_some_and(|dir| {
             self.exports
                 .configured()
-                .any(|r| dir.starts_with(host::resolved(&self.root.join(r))))
-        })
+                .any(|r| dir.starts_with(host::canonical(&base.join(r))))
+        }))
     }
 
     /// Write `bytes` to a new file at `path`, resolved against `root`, which appears whole or not
@@ -92,10 +94,15 @@ impl Disk {
     pub fn write(&self, path: &str, bytes: &[u8], confined: bool) -> Result<(), Refused> {
         let unwritable = |e: std::io::Error| Refused::Unreadable(format!("{path}: {e}"));
         if !confined {
-            return host::write(&host::resolved(&self.root.join(path)), bytes).map_err(unwritable);
+            let at = host::resolved(&self.root.join(path)).map_err(unwritable)?;
+            return host::write(&at, bytes).map_err(unwritable);
         }
         let outside = || Refused::Outside(path.to_string());
-        let below = self.exports.deepest(path).ok_or_else(outside)?;
+        let below = self
+            .exports
+            .deepest(path)
+            .map_err(|e| unresolved(path, &e))?
+            .ok_or_else(outside)?;
         if below.below().is_empty() {
             return Err(outside());
         }
@@ -137,6 +144,7 @@ impl Disk {
         let below = self
             .roots
             .deepest(path)
+            .map_err(|e| unresolved(path, &e))?
             .ok_or_else(|| Refused::Outside(whole.to_string()))?;
         let root = below
             .root()
@@ -147,6 +155,10 @@ impl Disk {
             whole: whole.to_string(),
         })
     }
+}
+
+fn unresolved(path: &str, e: &Unresolved) -> Refused {
+    Refused::Unreadable(format!("{path}: {e}"))
 }
 
 /// A path below a root held open, and the path of the read it serves.

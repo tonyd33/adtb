@@ -1,6 +1,7 @@
 //! Paths confined to the roots a configuration names, each opened beneath its root held open with
 //! no symbolic link below it followed. Off Linux every confined op fails.
 
+use std::fmt;
 use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -51,18 +52,36 @@ impl Root {
     }
 }
 
-/// The roots a configuration names, each resolved against a base directory and held open from
-/// its first use.
-#[derive(Clone, Debug, Default)]
+/// The roots a configuration names, each resolved against a base directory made absolute where
+/// they are built, and held open from its first use.
+#[derive(Clone, Debug)]
 pub struct Roots {
-    base: PathBuf,
+    base: Result<PathBuf, Unresolved>,
     held: Arc<[Held]>,
+}
+
+impl Default for Roots {
+    fn default() -> Roots {
+        Roots {
+            base: Ok(PathBuf::new()),
+            held: Arc::new([]),
+        }
+    }
+}
+
+/// The working directory a relative base resolves against could not be read.
+#[derive(Clone, Debug)]
+pub struct Unresolved(Arc<io::Error>);
+
+impl fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the working directory cannot be read: {}", self.0)
+    }
 }
 
 #[derive(Debug)]
 struct Held {
     configured: PathBuf,
-    at: PathBuf,
     root: OnceLock<Root>,
 }
 
@@ -75,13 +94,20 @@ pub struct Below<'r> {
 }
 
 impl Roots {
-    /// Returns the roots `roots`, each relative one resolved against `base`.
-    pub fn new(base: PathBuf, roots: Vec<PathBuf>) -> Roots {
+    /// Returns the roots `roots`, each relative one resolved against `base`, itself resolved
+    /// against the working directory when relative.
+    pub fn new(base: &Path, roots: Vec<PathBuf>) -> Roots {
+        let base = if base.is_absolute() {
+            Ok(base.to_owned())
+        } else {
+            std::env::current_dir()
+                .map(|dir| dir.join(base))
+                .map_err(|e| Unresolved(Arc::new(e)))
+        };
         let held = roots
             .into_iter()
-            .map(|r| Held {
-                at: lexical(&base.join(&r)),
-                configured: r,
+            .map(|configured| Held {
+                configured,
                 root: OnceLock::new(),
             })
             .collect();
@@ -93,18 +119,31 @@ impl Roots {
         self.held.iter().map(|h| h.configured.as_path())
     }
 
+    /// Returns the absolute directory a relative root or path resolves against, `None` when
+    /// there are no roots.
+    pub fn base(&self) -> Result<Option<&Path>, Unresolved> {
+        if self.held.is_empty() {
+            return Ok(None);
+        }
+        self.base.as_deref().map(Some).map_err(Unresolved::clone)
+    }
+
     /// Returns where `path`, resolved against the base with `..` taken as written, lies below
-    /// the deepest root it lies in, `None` when it lies in none.
-    pub fn deepest(&self, path: &str) -> Option<Below<'_>> {
-        let at = lexical(&self.base.join(path));
-        let base = &self.base;
-        self.held
+    /// the deepest root it lies in, `None` when it lies in none or there are no roots.
+    pub fn deepest(&self, path: &str) -> Result<Option<Below<'_>>, Unresolved> {
+        let Some(base) = self.base()? else {
+            return Ok(None);
+        };
+        let at = lexical(&base.join(path));
+        Ok(self
+            .held
             .iter()
             .filter_map(|held| {
-                let below = at.strip_prefix(&held.at).ok()?.to_str()?.to_owned();
+                let root = lexical(&base.join(&held.configured));
+                let below = at.strip_prefix(root).ok()?.to_str()?.to_owned();
                 Some(Below { base, held, below })
             })
-            .min_by_key(|b| b.below.len())
+            .min_by_key(|b| b.below.len()))
     }
 }
 
@@ -130,13 +169,9 @@ impl<'r> Below<'r> {
     }
 }
 
-/// Returns `path` made absolute with `.` and `..` taken as written, no symlink resolved.
+/// Returns the absolute `path` with `.` and `..` taken as written, no symlink resolved.
 fn lexical(path: &Path) -> PathBuf {
-    let mut out = if path.is_absolute() {
-        PathBuf::new()
-    } else {
-        std::env::current_dir().unwrap_or_default()
-    };
+    let mut out = PathBuf::new();
     for part in path.components() {
         match part {
             Component::CurDir => {}

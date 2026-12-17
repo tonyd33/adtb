@@ -563,7 +563,10 @@ impl<R: Runtime> Entered<'_, R> {
             return Ok((None, target));
         }
         let files = self.db.files();
-        let (root, below) = files.export_root(path).ok_or_else(|| self.outside(path))?;
+        let (root, below) = files
+            .export_root(path)
+            .map_err(|e| Error::storage(Failure::Unresolved(e)))?
+            .ok_or_else(|| self.outside(path))?;
         let root = self.target(&root.to_string_lossy())?;
         Ok((Some(root), below))
     }
@@ -571,7 +574,11 @@ impl<R: Runtime> Entered<'_, R> {
     /// Refuse `path` of a call confined to the export roots unless its directory resolves inside
     /// one.
     fn confine(&self, path: &str, bounds: &Bounds) -> Result<(), Error> {
-        if !bounds.confined || self.db.files().exports_beside(path) {
+        if !bounds.confined {
+            return Ok(());
+        }
+        let beside = self.db.files().exports_beside(path);
+        if beside.map_err(|e| Error::storage(Failure::Unresolved(e)))? {
             return Ok(());
         }
         Err(self.outside(path))

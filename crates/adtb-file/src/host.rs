@@ -61,7 +61,12 @@ pub(crate) fn write(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Returns a file new to the directory of `at`, under a name no other caller holds, and its path.
 fn unique_beside(at: &Path) -> std::io::Result<(PathBuf, fs::File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let stem = at.file_name().unwrap_or_default().to_string_lossy();
+    let Some(stem) = at.file_name().map(|n| n.to_string_lossy()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} names no file", at.display()),
+        ));
+    };
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = at.with_file_name(format!(".{stem}.{}.{n}.partial", std::process::id()));
@@ -78,13 +83,25 @@ fn unique_beside(at: &Path) -> std::io::Result<(PathBuf, fs::File)> {
 }
 
 /// Returns `path` with `.`, `..` and every symlink of its existing prefix resolved, and whatever
-/// does not exist kept as written.
-pub(crate) fn resolved(path: &Path) -> PathBuf {
-    let mut out = if path.is_absolute() {
-        PathBuf::new()
-    } else {
-        std::env::current_dir().unwrap_or_default()
-    };
+/// does not exist kept as written. Fail when `path` is relative and the working directory cannot
+/// be read.
+pub(crate) fn resolved(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_absolute() {
+        return Ok(canonical(path));
+    }
+    let dir = std::env::current_dir().map_err(|e| {
+        std::io::Error::new(
+            e.kind(),
+            format!("the working directory cannot be read: {e}"),
+        )
+    })?;
+    Ok(canonical(&dir.join(path)))
+}
+
+/// Returns the absolute `path` with `.`, `..` and every symlink of its existing prefix resolved,
+/// and whatever does not exist kept as written.
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
     for part in path.components() {
         match part {
             Component::CurDir => {}
