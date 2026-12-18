@@ -1,6 +1,7 @@
 //! A dump and a restore on a real file hold memory bounded by their call's grant, not by the
 //! rows of the database: each at n rows and at 2n holds no more than at a handful of rows plus
-//! the stated bound, while the dumped rows at n are several times that bound.
+//! the stated bound, and little more at 2n than at n, while the dumped rows at n pass twice that
+//! bound.
 
 use adtb::{
     ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, QueryMemory, RestorePoint,
@@ -112,40 +113,45 @@ fn restored(d: &Dumped, rows: usize) -> usize {
     held
 }
 
-#[test]
-fn a_dump_holds_the_same_bound_at_n_and_2n_rows() {
-    let few = dumped(FEW);
-    for rows in [N, 2 * N] {
-        let at = dumped(rows);
+/// Assert the heap `what` held over n rows and over 2n, with the bytes their rows dump to, past
+/// `few` held over [`FEW`] rows: at most [`BOUND`] each, the dumped rows at n more than twice the
+/// bound, and from n to 2n a growth under a quarter of the bytes n rows dump to.
+#[track_caller]
+fn assert_bounded(what: &str, few: usize, [(n, data_n), (n2, data_2n)]: [(usize, u64); 2]) {
+    assert!(
+        data_n > 2 * BOUND as u64 && data_2n > data_n,
+        "{what}: the dumped rows ({data_n} and {data_2n} bytes) pass twice the bound {BOUND}"
+    );
+    for (rows, held) in [(N, n), (2 * N, n2)] {
         assert!(
-            at.data > 2 * BOUND as u64,
-            "the dumped rows at {rows} ({} bytes) are several times the bound {BOUND}",
-            at.data
-        );
-        assert!(
-            at.held <= few.held + BOUND,
-            "a dump of {rows} rows holds {} bytes, past {} over {FEW} rows and the bound {BOUND}",
-            at.held,
-            few.held
+            held <= few + BOUND,
+            "{what} of {rows} rows holds {held} bytes, past {few} over {FEW} rows and {BOUND}"
         );
     }
+    let growth = n2.saturating_sub(n) as u64;
+    assert!(
+        growth < data_n / 4,
+        "{what} holds {growth} bytes more at {} rows than at {N}, past a quarter of {data_n}",
+        2 * N
+    );
 }
 
 #[test]
-#[ignore = "restore validates whole relations in memory until bounded validate lands, B8b"]
+fn a_dump_holds_the_same_bound_at_n_and_2n_rows() {
+    let few = dumped(FEW).held;
+    let at = [N, 2 * N].map(|rows| {
+        let d = dumped(rows);
+        (d.held, d.data)
+    });
+    assert_bounded("a dump", few, at);
+}
+
+#[test]
 fn a_restore_holds_the_same_bound_at_n_and_2n_rows() {
     let few = restored(&dumped(FEW), FEW);
-    for rows in [N, 2 * N] {
+    let at = [N, 2 * N].map(|rows| {
         let d = dumped(rows);
-        assert!(
-            d.data > 2 * BOUND as u64,
-            "the dumped rows at {rows} ({} bytes) are several times the bound {BOUND}",
-            d.data
-        );
-        let held = restored(&d, rows);
-        assert!(
-            held <= few + BOUND,
-            "a restore of {rows} rows holds {held} bytes, past {few} over {FEW} rows and the bound {BOUND}"
-        );
-    }
+        (restored(&d, rows), d.data)
+    });
+    assert_bounded("a restore", few, at);
 }

@@ -21,7 +21,7 @@ use super::eval::Stmt;
 use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
-use super::violation::{Violations, Violator, denial_row, refuse, shared, violate, violate_key};
+use super::violation::{Violations, Violator, denial_row, refuse, violate, violate_key};
 use super::{Broken, Database, Error, Items, Local, Rows, Stop, Text, Txn};
 
 /// The database a restore fills.
@@ -121,12 +121,18 @@ impl<R: Runtime> Restoring<'_, R> {
             )
             .map(|grant| Stmt::reader(db, &tx, grant))
             .and_then(|stmt| {
+                #[cfg(test)]
+                if whole::chosen() {
+                    return whole::check(&stmt, &duplicated, rels, &mut viol)
+                        .and_then(|()| self.check_denials(&stmt, &mut viol));
+                }
                 duplicated
                     .iter()
                     .try_for_each(|&(r, id, ix, name)| {
                         duplicates(&stmt, r, (id, ix, name), &mut viol)
                     })
-                    .and_then(|()| self.check(&stmt, rels, &mut viol))
+                    .and_then(|()| check_rows(&stmt, rels, &mut viol))
+                    .and_then(|()| self.check_denials(&stmt, &mut viol))
             });
         db.abort_returning(tx, checked)?;
         refuse(viol)
@@ -179,22 +185,9 @@ impl<R: Runtime> Restoring<'_, R> {
         Ok(duplicated)
     }
 
-    /// Check the references and domains of every row of `rels`, and every constraint and check
-    /// over the empty change.
-    fn check(
-        &self,
-        stmt: &Stmt<'_, R>,
-        rels: &[RelId],
-        viol: &mut Violations,
-    ) -> Result<(), Error> {
+    /// Check every constraint and check over the empty change.
+    fn check_denials(&self, stmt: &Stmt<'_, R>, viol: &mut Violations) -> Result<(), Error> {
         let db = self.db;
-        for r in rels {
-            let mut set = ChangeSet::new(&unbounded());
-            for (_, row) in stmt.rows(*r, None)? {
-                set.insert(*r, row)?;
-            }
-            stmt.check_rows(&set, viol)?;
-        }
         let schema = &*db.schema;
         let mut terms = Terms::extending(Arc::clone(db.normal.valid().shared()));
         let named: Vec<(Violator, (String, Ty), Tm)> = crate::delta::denials(schema, &db.normal)?
@@ -233,8 +226,34 @@ impl<R: Runtime> Restoring<'_, R> {
     }
 }
 
+/// Check the references and domains of every row of `rels`, a morsel of rows at a time.
+fn check_rows<R: Runtime>(
+    stmt: &Stmt<'_, R>,
+    rels: &[RelId],
+    viol: &mut Violations,
+) -> Result<(), Error> {
+    let morsel = stmt.db.options.morsel_rows.max(1);
+    for r in rels {
+        let mut set = ChangeSet::new(&unbounded());
+        let mut held = 0;
+        stmt.each_row(*r, None, |_, row| -> Result<(), Error> {
+            set.insert(*r, row)?;
+            held += 1;
+            if held == morsel {
+                stmt.check_rows(&set, viol)?;
+                (set, held) = (ChangeSet::new(&unbounded()), 0);
+            }
+            Ok(())
+        })?;
+        stmt.check_rows(&set, viol)?;
+    }
+    Ok(())
+}
+
 /// Record the violation of unique index `id`, `ix`, of `rel`, holding the key or unique `name`:
-/// each key two rows share for its key index, else each pair of rows that share one of its keys.
+/// each key two rows share for its key index, else each row sharing one of its keys with a row of
+/// another key. Hold the rows in key order in a spilling set under the statement's grant, and the
+/// rows of one of its keys at a time.
 fn duplicates<R: Runtime>(
     stmt: &Stmt<'_, R>,
     rel: RelId,
@@ -245,35 +264,55 @@ fn duplicates<R: Runtime>(
     let stored = &stmt.db.bindings.indexes()[&id];
     let of: Vec<u32> = stored.ctors.values().copied().collect();
     let types = stmt.store.key_types(id)?;
-    let mut groups: BTreeMap<Vec<u8>, BTreeMap<Val, Val>> = BTreeMap::new();
-    for (c, row) in stmt.rows(rel, Some(&of))? {
+    let spill = crate::exec::Spill::new(stmt.db.pager.drives(), stmt.grant().clone(), usize::MAX);
+    let mut sorted = crate::exec::Distinct::new(stmt.grant());
+    stmt.each_row(rel, Some(&of), |c, row| -> Result<(), Error> {
         let at = stmt.stored(r.ctors[c as usize].heap, &row)?;
         if let Some(key) = ix.keys.key(c, &at, &types)? {
-            let group = groups
-                .entry(stored.index.schema().encode(&key)?)
-                .or_default();
-            if id == r.key_index {
-                group.insert(row.clone(), row);
+            let encoded = stored.index.schema().encode(&key)?;
+            let ord = if id == r.key_index {
+                row.clone()
             } else {
-                group.insert(stmt.key_of(rel, &row)?, row);
+                stmt.key_of(rel, &row)?
+            };
+            let entry = Val::record(vec![Val::Bytes(encoded.into()), ord, row]);
+            sorted.insert(entry, &spill)?;
+        }
+        Ok(())
+    })?;
+    let mut merged = sorted.merge(&spill)?;
+    let mut group: Vec<(Val, Val)> = Vec::new();
+    let mut at: Option<Val> = None;
+    loop {
+        let next = merged.pop()?;
+        let parts = next.as_ref().map(|v| match v {
+            Val::Record(fs) => (fs[0].clone(), fs[1].clone(), fs[2].clone()),
+            v => unreachable!("a duplicate's entry is a record: {v:?}"),
+        });
+        if parts.as_ref().map(|(k, _, _)| k) != at.as_ref() {
+            if group.len() > 1 {
+                if id == r.key_index {
+                    violate_key(viol, name, rel, stmt.key_of(rel, &group[0].1)?)?;
+                } else {
+                    let rows = group.drain(..).map(|(_, row)| row);
+                    violate(viol, Violator::Unique(id), (name, &r.elem), rows)?;
+                }
             }
+            group.clear();
+            at = parts.as_ref().map(|(k, _, _)| k.clone());
+        }
+        let Some((_, ord, row)) = parts else {
+            return Ok(());
+        };
+        if group.last().is_none_or(|(last, _)| *last != ord) {
+            group.push((ord, row));
         }
     }
-    groups.retain(|_, g| g.len() > 1);
-    if id == r.key_index {
-        for row in groups.values().filter_map(|g| g.values().next()) {
-            violate_key(viol, name, rel, stmt.key_of(rel, row)?)?;
-        }
-    } else {
-        violate(
-            viol,
-            Violator::Unique(id),
-            (name, &r.elem),
-            shared(groups.values()),
-        )?;
-    }
-    Ok(())
 }
+
+#[cfg(test)]
+#[path = "restore_whole_tests.rs"]
+pub(crate) mod whole;
 
 #[cfg(test)]
 mod tests {

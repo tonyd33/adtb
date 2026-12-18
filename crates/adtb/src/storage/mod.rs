@@ -34,3 +34,5 @@ mod quarantine_tests;
 mod real_faults_tests;
 #[cfg(test)]
 mod real_file_tests;
+#[cfg(test)]
+mod validate_tests;

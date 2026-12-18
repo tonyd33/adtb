@@ -1613,3 +1613,15 @@ its first header write clears it; until then each open settles it
 again, which changes nothing.
 
 Rulings: ops/compact/offline-copy, ops/compact/online-copy, layout/files/shrink/reuse-only
+
+### 10.6 Dump and restore memory
+
+A dump, and a restore of a dump this build writes, hold at most the
+call's memory grant, the buffers of one spill merge of 64 sorted runs,
+a 64 KiB stride and one sealed chunk for each of the two entries open
+at once, one record batch of at most 64 KiB of row weight, the rows of
+each violation a failing restore reports, and their catalog entries
+(`log`, `ids`, `generators`, `security`, `settings`, `audit` and
+`bundles/`) whole; nothing else they hold grows with a relation's rows.
+A dump written before this build holds one record batch for each
+constructor, and its restore holds that batch whole.
