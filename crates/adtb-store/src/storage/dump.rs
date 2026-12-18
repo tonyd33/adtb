@@ -18,6 +18,10 @@ use super::dump_crypt::{DumpKey, Kdf, Opener, Passphrase, SALT, Sealer};
 use super::header::REGION;
 use super::{Lsn, Position};
 
+#[cfg(test)]
+#[path = "dump_tests.rs"]
+mod tests;
+
 /// The layout of a dump directory this engine reads and writes.
 pub(super) const DUMP_FORMAT: u32 = 2;
 const KIND: &str = "dump";
@@ -328,6 +332,9 @@ impl Entry {
         } else {
             return Ok(());
         };
+        if n == 0 {
+            return Ok(());
+        }
         fs.write(&self.path, self.file, self.at, &self.held[..n])?;
         self.held.drain(..n);
         self.at += n as u64;
@@ -663,6 +670,9 @@ impl<R: Runtime> EntryReader<'_, R> {
         if self.at == self.whole {
             self.file = None;
             self.fs.close(&self.path, file)?;
+            if self.whole == 0 && hex(self.hash.finalize().as_bytes()) != self.part.hash {
+                return Err(self.damaged());
+            }
             return Ok(false);
         }
         let n = usize::try_from(self.whole - self.at).map_or(STRIDE, |left| left.min(STRIDE));
