@@ -143,7 +143,7 @@ impl Db {
 
     /// Open the database `roots` names after a crash, with the heap of the constructor when its
     /// root is still allocated.
-    fn open(rt: SimRuntime, roots: Roots, window: Duration) -> Db {
+    fn recovered(rt: SimRuntime, roots: Roots, window: Duration) -> Db {
         let (pager, _) = Pager::open(rt.clone(), &opts()).expect("reopen");
         let txns = Transactions::open(rt, &pager, roots.clog).expect("commit log");
         txns.keep_history(
@@ -622,7 +622,7 @@ fn a_clock_that_steps_back_across_a_reopen_keeps_the_order_of_commit_times() {
     let (roots, between, latest) = out.expect("the run finished");
     let mut sim = Sim::with_files(4, Config::default(), sim.files());
     finished(&mut sim, |rt| {
-        let mut db = Db::open(rt, roots, LONG);
+        let mut db = Db::recovered(rt, roots, LONG);
         let reopened = db.pager.wall();
         assert!(
             reopened < between,
@@ -742,7 +742,7 @@ fn crash_every_flush_of_vacuum(seed: u64) -> usize {
         let files = recording.images(at, 1, s).swap_remove(0);
         let mut sim = Sim::with_files(s, crash_config(), files);
         finished(&mut sim, |rt| {
-            let db = Db::open(rt, roots, LONG);
+            let db = Db::recovered(rt, roots, LONG);
             moved.insert(db.versions().1);
             let some: Vec<(Position, State)> = marks.iter().step_by(stride).cloned().collect();
             let fewer: Vec<(Position, State)> = some.iter().step_by(5).cloned().collect();
@@ -797,7 +797,7 @@ fn a_crash_at_every_flush_while_a_removed_constructors_heap_drops_keeps_its_past
         let files = recording.images(at, 1, s).swap_remove(0);
         let mut sim = Sim::with_files(s, crash_config(), files);
         finished(&mut sim, |rt| {
-            let db = Db::open(rt, roots, LONG);
+            let db = Db::recovered(rt, roots, LONG);
             dropped.insert(db.heap.is_none());
             check_reads(&db, &marks, &format!("crash at {at}"));
             let problems = db.verify_file();
@@ -902,7 +902,7 @@ fn a_marker_a_read_of_the_past_used_survives_a_crash() {
         let files = recording.images(point, 1, s).swap_remove(0);
         let mut sim = Sim::with_files(s, crash_config(), files);
         finished(&mut sim, |rt| {
-            let db = Db::open(rt, roots, LONG);
+            let db = Db::recovered(rt, roots, LONG);
             assert_eq!(
                 Ok(State::from([(1, 2)])),
                 db.read_at(at),

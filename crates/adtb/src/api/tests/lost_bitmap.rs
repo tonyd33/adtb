@@ -230,7 +230,7 @@ fn damaged_writing(
             testing: Knobs::without_background_vacuum(),
             ..options(256)
         };
-        let db = Database::open_in(rt, FILE, &Log::new([APP]), &quiet).unwrap();
+        let db = open::open(&rt, FILE, &Log::new([APP]), &quiet).unwrap();
         let t = db.testing();
         kept = Some(Kept {
             marks: t.root(Object::Marks).unwrap(),

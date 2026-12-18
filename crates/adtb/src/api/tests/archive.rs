@@ -647,7 +647,7 @@ fn engine_session(
             testing: Knobs::default().with_segment_size(SEGMENT),
             ..open::options(2)
         };
-        let db = Database::open_in(rt, "db.adt", &Log::new([APP]), &options)?;
+        let db = open::open(&rt, "db.adt", &Log::new([APP]), &options)?;
         let status = db.testing().archive_status();
         insert(&db, rows);
         db.close().unwrap();

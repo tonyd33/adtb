@@ -23,11 +23,14 @@ use adtb_store::storage::{Damage, HEADER_LEN, Pager};
 use super::super::RoleAuthority;
 use super::{Capability, Error, Tables, Val};
 
-type Db = Database<SimRuntime>;
 type Authority = RoleAuthority<SimRuntime>;
 
 /// Run `body` over a new database of `log` in a simulation seeded `seed`.
-pub(super) fn in_database<T>(seed: u64, log: &Log, body: impl FnOnce(&SimRuntime, &Db) -> T) -> T {
+pub(super) fn in_database<T>(
+    seed: u64,
+    log: &Log,
+    body: impl FnOnce(&SimRuntime, &Database<SimRuntime>) -> T,
+) -> T {
     process::once(seed, |rt| {
         let db = open::opened(&rt, open::FILE, log, &open::options(1));
         body(&rt, &db)
@@ -545,7 +548,7 @@ fn a_nonempty_ownerless_roles_table_is_refused_and_releases_open_resources() {
 }
 
 /// Returns the hex of the version hash of `db`'s schema.
-fn version_hash(db: &Db) -> String {
+fn version_hash(db: &Database<SimRuntime>) -> String {
     crate::catalog::version_hash(&db.tested().source)
         .expect("the log resolves")
         .iter()
@@ -814,7 +817,7 @@ fn a_live_bundle_whose_signature_cannot_be_read_refuses_a_family_grant() {
 
 /// Run `body` over a database with bundle `cat-1.0`, reading the catalog, of role `ann`, who
 /// holds `read_files` and `monitor`.
-fn bundle_of_ann<T>(seed: u64, body: impl FnOnce(&Db) -> T) -> T {
+fn bundle_of_ann<T>(seed: u64, body: impl FnOnce(&Database<SimRuntime>) -> T) -> T {
     in_database(seed, &Log::new([SHOP]), |_, db| {
         let authority = db.role_authority();
         authority.create_role("ann").unwrap();
@@ -838,7 +841,7 @@ fn bundle_of_ann<T>(seed: u64, body: impl FnOnce(&Db) -> T) -> T {
     })
 }
 
-fn forge(db: &Db, change: impl Fn(&mut Stored, i64)) {
+fn forge(db: &Database<SimRuntime>, change: impl Fn(&mut Stored, i64)) {
     let e = db.tested();
     e.bundle_writer().change(|stored| {
         let id = stored.bundles["cat-1.0"].id;

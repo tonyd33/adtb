@@ -31,7 +31,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         let open_op = |path: &str| Match::kind(OpKind::Open).path(path);
         let log = Log::new([APP]);
         let before = rt.files();
-        rt.plan(fail_reads_after_open(&rt, open_op("bk/manifest")));
+        rt.plan(fail_reads_after_opening(&rt, open_op("bk/manifest")));
         let got = restore(&rt);
         assert_eq!(
             Err(storage_failure(
@@ -45,7 +45,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         prove_in(rt.clone(), &archive(), &log, &no_create()).unwrap();
         let pages = Match::kind(OpKind::Open).prefixed("bk/pages/");
         let before = rt.files();
-        rt.plan(fail_reads_after_open(&rt, pages));
+        rt.plan(fail_reads_after_opening(&rt, pages));
         let got = prove_in(rt.clone(), &archive(), &log, &no_create());
         let pages = manifest.parts.iter().find(|p| p.name.starts_with("pages/"));
         let part = format!(
@@ -57,7 +57,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         assert!(before == rt.files(), "the failed part read wrote");
         assert_eq!(Proof::Proven, proof_in(&rt, &archive()).unwrap());
         let before = rt.files();
-        rt.plan(fail_reads_after_open(&rt, open_op("bk/proof")));
+        rt.plan(fail_reads_after_opening(&rt, open_op("bk/proof")));
         let got = proof_in(&rt, &archive());
         assert_eq!(
             Err(storage_failure(
@@ -70,7 +70,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         let db = open::open(&rt, FILE, &log, &no_create()).unwrap();
         let restored_log = Match::kind(OpKind::Open).prefixed("copy.adt-log");
         let before = outside_source(&rt);
-        rt.plan(fail_reads_after_open(&rt, restored_log));
+        rt.plan(fail_reads_after_opening(&rt, restored_log));
         let got = restore_text(&db);
         let start = manifest.start.lsn.0;
         let first = start - start % u64::from(manifest.header.log_block);
@@ -214,7 +214,7 @@ fn reads_the_source(struck: &Struck) -> bool {
 }
 
 /// Returns a plan failing every read once an open `opening` matches has come.
-fn fail_reads_after_open(rt: &SimRuntime, opening: Match) -> Plan {
+fn fail_reads_after_opening(rt: &SimRuntime, opening: Match) -> Plan {
     let planner = rt.clone();
     let then = Action::Run(Box::new(move || {
         let reads = Match::kind(OpKind::Read);
@@ -257,7 +257,7 @@ fn assert_backup_outcome(published: bool, retried: &Result<(), Error>, files: Fi
 #[test]
 fn a_backup_with_any_op_failed() {
     let workload = |rt: &SimRuntime| {
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(rt, FILE, &Log::new([APP]), &no_create()).unwrap();
         let files_open = rt.files_open();
         rt.arm(searched());
         let got = backup_text(&db);
@@ -267,7 +267,7 @@ fn a_backup_with_any_op_failed() {
         let asides = asides_at_top(rt);
         let db = if rt.numbered().struck().is_some_and(reads_the_source) {
             db.close().unwrap();
-            Database::open_in(rt.clone(), FILE, &Log::new([APP]), &no_create()).unwrap()
+            open::open(rt, FILE, &Log::new([APP]), &no_create()).unwrap()
         } else {
             db
         };
@@ -308,7 +308,7 @@ fn a_backup_with_any_op_failed() {
 #[test]
 fn a_backup_crashed_anywhere() {
     let workload = |rt: &SimRuntime| {
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(rt, FILE, &Log::new([APP]), &no_create()).unwrap();
         rt.arm(searched());
         backup_text(&db).unwrap();
         rt.disarm();
@@ -351,7 +351,7 @@ fn a_backup_crashed_anywhere() {
 #[test]
 fn two_backups_to_one_target() {
     let workload = |rt: &SimRuntime, at: Option<u64>| {
-        let db = Database::open_in(rt.clone(), FILE, &Log::new([APP]), &no_create()).unwrap();
+        let db = open::open(rt, FILE, &Log::new([APP]), &no_create()).unwrap();
         let second = Arc::new(Mutex::new(None));
         let thread = Arc::new(Mutex::new(None));
         if let Some(at) = at {
@@ -563,8 +563,8 @@ fn an_open_at_each_op_of_a_restore() {
             let body = move || {
                 let run = move || {
                     let log = Log::new([APP]);
-                    let got = Database::open_in(other, COPY, &log, &options())
-                        .map(|db| db.close().unwrap());
+                    let got =
+                        open::open(&other, COPY, &log, &options()).map(|db| db.close().unwrap());
                     *opened.lock().unwrap() = Some(got);
                 };
                 *thread.lock().unwrap() = Some(spawner.spawn("opener", run));
@@ -911,7 +911,7 @@ fn a_restore_that_fails_its_check_never_shows_a_file() {
             Match::kinds([OpKind::CreateNew, OpKind::Rename]),
         ]);
         let shown = rt.counted(names_the_file.path(COPY));
-        rt.plan(fail_reads_after_open(
+        rt.plan(fail_reads_after_opening(
             &rt,
             Match::kind(OpKind::Open).prefixed("copy.adt-log"),
         ));

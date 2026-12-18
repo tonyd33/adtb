@@ -752,8 +752,8 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
             assert_eq!(*want, got.map(drop), "{text}");
         }
         db.close().unwrap();
-        let reopened = |name: &str| open::open(&rt, name, &Log::new([APP]), &no_create()).unwrap();
-        let (a, b) = (reopened("api0.adt"), reopened("text1.adt"));
+        let app_at = |name: &str| open::open(&rt, name, &Log::new([APP]), &no_create()).unwrap();
+        let (a, b) = (app_at("api0.adt"), app_at("text1.adt"));
         let (at_a, at_b) = (commit(&a, 10), commit(&b, 20));
         assert!(
             at_a.epoch > inside.epoch && at_a.lsn > inside.lsn,
@@ -786,7 +786,7 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
         assert_eq!(want, on, "a position of the source below the end");
         a.close().unwrap();
         b.close().unwrap();
-        let again = reopened("api0.adt");
+        let again = app_at("api0.adt");
         assert_eq!(BTreeSet::from([0, 1, 2, 10]), ids(&again));
         again.close().unwrap();
     });

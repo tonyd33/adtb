@@ -223,7 +223,7 @@ struct Reopened {
     values: BTreeMap<Pid, u64>,
 }
 
-fn reopened(rt: SimRuntime, options: &Options, pages: &[Pid]) -> Reopened {
+fn recovery_of(rt: SimRuntime, options: &Options, pages: &[Pid]) -> Reopened {
     let (pager, opening) = Pager::open(rt, options).unwrap();
     let recovery = opening.recovery().cloned().expect("the open recovered");
     let findings = pager.verify().findings;
@@ -238,11 +238,11 @@ fn reopened(rt: SimRuntime, options: &Options, pages: &[Pid]) -> Reopened {
     }
 }
 
-fn reopen(files: Files, atomic: bool, pages: &[Pid]) -> Reopened {
+fn recovery_from(files: Files, atomic: bool, pages: &[Pid]) -> Reopened {
     let mut sim = Sim::with_files(4, Config::default(), files);
     let mut out = None;
     harness::finished(&mut sim, |rt| {
-        out = Some(reopened(rt, &options(atomic), pages));
+        out = Some(recovery_of(rt, &options(atomic), pages));
     });
     out.unwrap()
 }
@@ -310,7 +310,7 @@ fn load_keeps_recovery_and_the_dirty_page_table_bounded(atomic: bool) {
                 "atomic {atomic}: crash after event {at}: checkpoints {before:?} and {named:?} are \
                  under the threshold apart"
             );
-            let got = reopen(image, atomic, &pages);
+            let got = recovery_from(image, atomic, &pages);
             assert!(got.clean, "atomic {atomic}: crash after event {at}");
             let wrote = acked_by(&load.acked, usize::MAX);
             for (pid, acked) in acked_by(&load.acked, at) {
@@ -418,7 +418,7 @@ fn crash_in_a_cycle_loses_nothing(atomic: bool) {
             if let Some(k) = phase {
                 phases[k] += 1;
             }
-            let got = reopen(image, atomic, &pages);
+            let got = recovery_from(image, atomic, &pages);
             assert!(got.clean, "atomic {atomic}: crash after event {at}");
             let wrote = wrote.lock().unwrap();
             let held: BTreeMap<Pid, u64> = got
@@ -478,7 +478,7 @@ fn a_backup_taken_while_the_checkpointer_runs_restores_and_verifies_clean() {
             name: "copy.adt".into(),
             ..options(false)
         };
-        let got = reopened(rt, &copy, &pages[1..]);
+        let got = recovery_of(rt, &copy, &pages[1..]);
         assert!(got.clean);
         let held: BTreeMap<Pid, u64> = got
             .values
@@ -514,7 +514,7 @@ fn a_close_while_the_checkpointer_runs_waits_for_it_and_the_next_open_replays_no
         sim.numbered().struck().is_some(),
         "the close began during the checkpointer's write"
     );
-    let got = reopen(sim.files(), false, &pages);
+    let got = recovery_from(sim.files(), false, &pages);
     assert_eq!((0, true), (got.applied, got.clean));
     for (pid, v) in wrote {
         assert_eq!(v, got.values[&pid], "{pid:?}");
@@ -585,7 +585,7 @@ fn a_crash_tearing_a_write_of_a_page_whose_rec_lsn_was_raised_loses_no_acknowled
             .lines()
             .filter(|l| l.contains("crash torn") && l.contains(&hot));
         tore += usize::from(torn.any(|l| l.contains("true") && l.contains("false")));
-        let got = reopen(sim.files(), false, &pages);
+        let got = recovery_from(sim.files(), false, &pages);
         assert!(got.clean, "crash at {crash:?}");
         let by = done.acked.iter().filter(|a| a.time < crash);
         for (pid, v) in by.map(|a| (a.pid, a.value)).collect::<BTreeMap<_, _>>() {

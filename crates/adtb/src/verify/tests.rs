@@ -254,7 +254,7 @@ fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String> {
 fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
     for seed in adtb_testkit::seeds::sweep(0..1) {
         stressed(seed, |rt| {
-            let db = open_stressed(rt.clone());
+            let db = stressed_db(rt.clone());
             seed_app(&db);
             let stop = Arc::new(AtomicBool::new(false));
             let workers: Vec<_> = (1..=3i64)
@@ -317,12 +317,12 @@ fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
 }
 
 /// Open the database over a pool small enough that the checks of a run read from the file.
-fn open_stressed(rt: SimRuntime) -> Database<SimRuntime> {
+fn stressed_db(rt: SimRuntime) -> Database<SimRuntime> {
     let options = crate::OpenOptions {
         pool_bytes: Some(64 * PAGE_SIZE as u64),
         ..open::options(2)
     };
-    Database::open_in(rt, NAME, &Log::new([APP]), &options).expect("the database opens")
+    open::open(&rt, NAME, &Log::new([APP]), &options).expect("the database opens")
 }
 
 #[test]

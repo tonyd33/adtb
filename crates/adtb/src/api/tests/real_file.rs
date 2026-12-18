@@ -40,7 +40,7 @@ fn runtime(dir: &Path) -> OsRuntime {
 }
 
 /// Returns the files under `dir` this process holds open.
-fn open_under(dir: &Path) -> Vec<PathBuf> {
+fn fds_under(dir: &Path) -> Vec<PathBuf> {
     let dir = dir.canonicalize().expect("the directory");
     std::fs::read_dir("/proc/self/fd")
         .expect("the process's descriptors")
@@ -58,7 +58,7 @@ fn has_relation(catalog: &Catalog, module: &str, name: &str) -> bool {
     )
 }
 
-fn migrated_database_reopens(dir: &Path, runtime: fn(&Path) -> OsRuntime) {
+fn migrated_database_opens_again(dir: &Path, runtime: fn(&Path) -> OsRuntime) {
     let dir = dir.to_path_buf();
     {
         let rt = runtime(&dir);
@@ -86,7 +86,7 @@ fn migrated_database_reopens(dir: &Path, runtime: fn(&Path) -> OsRuntime) {
 
 #[test]
 fn a_migrated_database_reopens_from_its_files() {
-    migrated_database_reopens(scratch("reopen").path(), runtime);
+    migrated_database_opens_again(scratch("reopen").path(), runtime);
 }
 
 #[test]
@@ -99,11 +99,11 @@ fn a_failed_open_or_create_holds_no_file_open() {
         Pager::open(rt.clone(), &options()),
         Err(OpenError::NoHeader)
     ));
-    assert_eq!(Vec::<PathBuf>::new(), open_under(dir));
+    assert_eq!(Vec::<PathBuf>::new(), fds_under(dir));
     std::fs::write(dir.join("shop.adt"), [1; 4096]).expect("a nonempty file");
     assert!(matches!(
         Pager::create(rt, &options()),
         Err(OpenError::Exists)
     ));
-    assert_eq!(Vec::<PathBuf>::new(), open_under(dir));
+    assert_eq!(Vec::<PathBuf>::new(), fds_under(dir));
 }

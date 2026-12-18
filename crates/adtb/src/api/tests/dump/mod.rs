@@ -311,7 +311,7 @@ fn dumped() -> (Files, Position) {
             registrations: vec![bundle("gui-1.0", "", HELLO)],
             ..open::options(2)
         };
-        let db = Database::open_in(rt.clone(), FILE, &Log::new(app_log()), &gui).unwrap();
+        let db = open::open(&rt, FILE, &Log::new(app_log()), &gui).unwrap();
         db.close().unwrap();
         let db = open::opened(&rt, FILE, &Log::new(app_log()), &open::options(2));
         run(&db, "delete u in users where u.name == \"cy\"").unwrap();
@@ -1399,7 +1399,7 @@ pub(in crate::api) fn undumped() -> Files {
 }
 
 fn armed_dump(rt: &SimRuntime) -> Result<(), Error> {
-    let db = Database::open_in(rt.clone(), FILE, &Log::new(app_log()), &open::options(2)).unwrap();
+    let db = open::open(rt, FILE, &Log::new(app_log()), &open::options(2)).unwrap();
     rt.arm(searched().prefixed(DUMP));
     let got = dump(&db);
     rt.disarm();

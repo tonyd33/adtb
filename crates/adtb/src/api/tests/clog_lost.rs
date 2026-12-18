@@ -222,7 +222,7 @@ fn a_settled_status_page_whose_log_is_recycled_is_a_finding_of_verify_that_marks
 
 /// Assert a reopen of `sim` reads `bo` committed and refuses a query as quarantined whole.
 /// Assert a reopen of `sim` reads `bo` committed, keeps `marks` and serves the relation.
-fn served_on_reopen(sim: &mut Sim, bo: &[Xid], marks: &BTreeSet<Quarantine>) {
+fn served_after_restart(sim: &mut Sim, bo: &[Xid], marks: &BTreeSet<Quarantine>) {
     process::run(sim, |rt| {
         let db = open::opened(&rt, harness::NAME, &Log::new([APP]), &open::options(2));
         assert_eq!(vec![Status::Committed; bo.len()], statuses(&db, bo));
@@ -380,7 +380,7 @@ fn a_settled_status_page_is_reported_once_by_verify_and_marks_only_what_verify_m
             db.close().unwrap();
             marks
         });
-        served_on_reopen(&mut sim, &bo, &marks);
+        served_after_restart(&mut sim, &bo, &marks);
         reached += 1;
     }
     assert_eq!(4, reached);
@@ -457,7 +457,7 @@ fn session(sim: &mut Sim, root: Option<Pid>, ops: &[Op], end: End) -> Session {
 
 /// Returns the status of each of `ids` after an open of the commit log rooted at `root` in `files`,
 /// through the transactions layer and through the commit log alone.
-fn reopened(seed: u64, files: &Files, root: Pid, ids: &[Xid]) -> [Vec<Status>; 2] {
+fn statuses_after_restart(seed: u64, files: &Files, root: Pid, ids: &[Xid]) -> [Vec<Status>; 2] {
     [false, true].map(|alone| {
         let mut sim = Sim::with_files(seed, Config::default(), files.clone());
         let mut out = None;
@@ -496,7 +496,7 @@ fn every_point_a_written_status_change_is_lost_at_keeps_exactly_the_acknowledged
                 "{end:?}, op {k}: the revert loses a write"
             );
             let (xs, want): (Vec<Xid>, Vec<Status>) = ids.into_iter().unzip();
-            let got = reopened(k as u64, &files, root, &xs);
+            let got = statuses_after_restart(k as u64, &files, root, &xs);
             assert_eq!([want.clone(), want], got, "{end:?}, lost from op {k}");
             reached += 1;
         }
@@ -563,7 +563,10 @@ fn a_status_page_settles_from_the_log_it_keeps_and_is_unproven_past_a_missing_se
     let (files, root, _, ids) = lost_past_the_first_segment(3);
     let files = without_segment(files, 0);
     let (xs, want): (Vec<Xid>, Vec<Status>) = ids.into_iter().unzip();
-    assert_eq!([want.clone(), want], reopened(5, &files, root, &xs));
+    assert_eq!(
+        [want.clone(), want],
+        statuses_after_restart(5, &files, root, &xs)
+    );
 
     let commits = (segment / 512) as usize + 16;
     let (files, root, page, ids) = lost_past_the_first_segment(commits);
@@ -593,12 +596,10 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
         testing: Knobs::without_background_vacuum(),
         ..open::options(2)
     };
-    let open = |rt: &SimRuntime| {
-        Database::open_in(rt.clone(), harness::NAME, &Log::new([APP]), &quiet).unwrap()
-    };
+    let app_db = |rt: &SimRuntime| open::open(rt, harness::NAME, &Log::new([APP]), &quiet).unwrap();
     let mut sim = Sim::new(3, Config::default());
     let page = process::run(&mut sim, |rt| {
-        let db = open(&rt);
+        let db = app_db(&rt);
         let page = last_status(&db);
         db.close().unwrap();
         page
@@ -607,7 +608,7 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
     let layout = storage::Options::new(harness::NAME);
     let segment = layout.segment_size;
     process::run(&mut sim, |rt| {
-        let db = open(&rt);
+        let db = app_db(&rt);
         let t = db.testing();
         let scratch = t
             .plant(Plant::Orphan {
@@ -640,7 +641,7 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
     let straddling = Lsn(segment - u64::from(index * block));
     let mut sim = Sim::with_files(3, Config::default(), without_segment(lost, segment));
     process::run(&mut sim, |rt| {
-        let db = open(&rt);
+        let db = app_db(&rt);
         let unproven = PageError {
             pid: page,
             damage: Damage::LogUnproven { at: straddling },
@@ -651,7 +652,7 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
     let names = |sim: &Sim| sim.files().into_keys().collect::<Vec<_>>();
     let before = names(&sim);
     process::run(&mut sim, |rt| {
-        let db = open(&rt);
+        let db = app_db(&rt);
         assert_eq!(quarantined(), api::failure(&db, "dump to \"d\""));
         db.close().unwrap();
     });
@@ -810,11 +811,11 @@ fn unprovable_options() -> crate::OpenOptions {
 
 fn unprovable() -> Unprovable {
     let options = unprovable_options();
-    let open =
-        |rt: SimRuntime| Database::open_in(rt, harness::NAME, &Log::new([APP]), &options).unwrap();
+    let app_db =
+        |rt: SimRuntime| open::open(&rt, harness::NAME, &Log::new([APP]), &options).unwrap();
     let mut sim = Sim::new(6, Config::default());
     let page = process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         api::results(&db, r#"insert users { name: "ann" }"#);
         let page = last_status(&db);
         db.close().unwrap();
@@ -822,7 +823,7 @@ fn unprovable() -> Unprovable {
     });
     let before = sim.files();
     process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         for i in 0..400 {
             api::results(&db, &format!(r#"insert users {{ name: "{i}" }}"#));
         }
@@ -855,8 +856,8 @@ fn unprovable() -> Unprovable {
 #[test]
 fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
     let options = unprovable_options();
-    let open =
-        |rt: SimRuntime| Database::open_in(rt, harness::NAME, &Log::new([APP]), &options).unwrap();
+    let app_db =
+        |rt: SimRuntime| open::open(&rt, harness::NAME, &Log::new([APP]), &options).unwrap();
     let Unprovable {
         lost,
         after,
@@ -869,7 +870,7 @@ fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
     let gap = &gap;
     let mut sim = Sim::with_files(6, Config::default(), lost);
     process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         let found = db
             .testing()
             .commit_log_damage()
@@ -892,7 +893,7 @@ fn an_open_whose_log_cannot_settle_a_status_page_writes_no_mark() {
     restored.insert(gap.clone(), after[gap].clone());
     let mut sim = Sim::with_files(6, Config::default(), restored);
     let marks = process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         let marks = db.testing().probe().marks();
         db.close().unwrap();
         marks
@@ -939,12 +940,12 @@ fn segment_bases(files: &Files) -> Vec<u64> {
 /// first process lost, and an archive set when `archived`.
 fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost {
     let options = engine_options(archived);
-    let open =
-        |rt: SimRuntime| Database::open_in(rt, harness::NAME, &Log::new([APP]), &options).unwrap();
+    let app_db =
+        |rt: SimRuntime| open::open(&rt, harness::NAME, &Log::new([APP]), &options).unwrap();
     let root = Files::from([(format!("{ARCHIVE}/keep"), Vec::new())]);
     let mut sim = Sim::with_files(7, Config::default(), root);
     let page = process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         api::results(&db, r#"insert users { name: "ann" }"#);
         let page = last_status(&db);
         db.close().unwrap();
@@ -952,7 +953,7 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
     });
     let before = sim.files();
     let (ids, resolved) = process::run(&mut sim, |rt| {
-        let db = open(rt);
+        let db = app_db(rt);
         let t = db.testing();
         let ids = match resolve {
             Resolve::Commit => {
@@ -987,7 +988,7 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
         "{resolve:?}: the second process resolves an id"
     );
     if recycled {
-        process::run(&mut sim, |rt| open(rt).close().unwrap());
+        process::run(&mut sim, |rt| app_db(rt).close().unwrap());
         let first = segment_bases(&sim.files())[0];
         assert!(
             first >= resolved.0,

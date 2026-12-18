@@ -158,8 +158,14 @@ fn a_flip_of_a_page_no_relation_holds_opens_for_verify_only_and_verify_names_it(
         ("catalog_root", catalog_root),
     ];
     for (name, pick) in real {
-        let (_dir, path, page) = real_damaged(name, pick);
-        assert_real_opens_for_verify(&path, &app(), Some(page));
+        let (_dir, path) = scratch(name);
+        let db = Database::open(&path, &app(), &real_options()).unwrap();
+        let page = real_damaged(db, &path, pick);
+        for round in 0..2 {
+            let db = Database::open(&path, &app(), &real_options())
+                .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+            assert_serves_only_verify(db, Some(page));
+        }
         let found = api::printed(crate::verify_file(&path, &app(), &real_options()).unwrap());
         assert_findings(&found, Some(page));
     }
@@ -269,10 +275,16 @@ fn a_marked_open_refuses_a_diverged_log_and_opens_with_none() {
         assert_only_verify_runs(&db, Some(page));
         db.close().unwrap();
     });
-    let (_dir, path, page) = real_damaged("status", status_page);
+    let (_dir, path) = scratch("status");
+    let db = Database::open(&path, &app(), &real_options()).unwrap();
+    let page = real_damaged(db, &path, status_page);
     let got = Database::open(&path, &Log::new([CLEAN]), &real_options());
     assert_diverged_at_1(got.map(drop));
-    assert_real_opens_for_verify(&path, &none(), Some(page));
+    for round in 0..2 {
+        let db = Database::open(&path, &none(), &real_options())
+            .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+        assert_serves_only_verify(db, Some(page));
+    }
 }
 
 fn assert_diverged_at_1(got: Result<(), OpenError>) {
@@ -343,7 +355,7 @@ impl Crashes {
                 ..open::options(2)
             };
             let long = Log::new([long_migration()]);
-            Database::open_in(rt, FILE, &long, &small)
+            open::open(&rt, FILE, &long, &small)
                 .unwrap()
                 .close()
                 .unwrap();
@@ -416,7 +428,7 @@ fn differing(a: &[u8], b: &[u8]) -> usize {
 /// Flip `status`, open twice under the empty log, and return whether each open holds the file's
 /// own migration and reads the catalog. Each open is for `verify` alone and writes only the mark
 /// and the damage list past the file header.
-fn opens_damaged(seed: u64, status: Pid, mut files: Files) -> Vec<(bool, bool)> {
+fn reads_after_damage(seed: u64, status: Pid, mut files: Files) -> Vec<(bool, bool)> {
     DATA.flip(&mut files, status, 300 - HEADER_LEN);
     let before = files[FILE].clone();
     let mut sim = Sim::with_files(seed, Config::default(), files);
@@ -481,7 +493,7 @@ fn a_damaged_status_page_reads_the_catalog_only_when_the_log_proves_its_commit()
     ];
     let (mut got, mut want) = (Vec::new(), Vec::new());
     for (name, seed, files, status, read) in rows {
-        got.push((name, opens_damaged(seed, status, files)));
+        got.push((name, reads_after_damage(seed, status, files)));
         want.push((name, vec![(read, read); 2]));
     }
     assert_eq!(want, got);
@@ -583,7 +595,11 @@ fn dropping_a_transaction_on_a_damaged_commit_log_marks_the_database() {
     let mut files = Files::from([(FILE.to_owned(), std::fs::read(&path).unwrap())]);
     DATA.flip(&mut files, page, 300 - HEADER_LEN);
     std::fs::write(&path, &files[FILE]).unwrap();
-    assert_real_opens_for_verify(&path, &app(), Some(page));
+    for round in 0..2 {
+        let db = Database::open(&path, &app(), &real_options())
+            .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
+        assert_serves_only_verify(db, Some(page));
+    }
 }
 
 /// Returns a new scratch directory labelled `name` and the path of `app.adt` in it.
@@ -600,9 +616,9 @@ fn real_options() -> OpenOptions {
     }
 }
 
-fn real_damaged(name: &str, pick: fn(&Database) -> Pid) -> (Scratch, std::path::PathBuf, Pid) {
-    let (dir, path) = scratch(name);
-    let db = Database::open(&path, &app(), &real_options()).unwrap();
+/// Returns the page `pick` picks of `db`, the database in `path`, flipped once `db` holds a user
+/// and is closed.
+fn real_damaged(db: Database, path: &std::path::Path, pick: fn(&Database) -> Pid) -> Pid {
     db.query_text(
         r#"insert users { id: users.key(1), name: "a" }"#,
         &[],
@@ -611,10 +627,10 @@ fn real_damaged(name: &str, pick: fn(&Database) -> Pid) -> (Scratch, std::path::
     .unwrap();
     let page = pick(&db);
     db.close().unwrap();
-    let mut files = Files::from([(FILE.to_owned(), std::fs::read(&path).unwrap())]);
+    let mut files = Files::from([(FILE.to_owned(), std::fs::read(path).unwrap())]);
     DATA.flip(&mut files, page, 300 - HEADER_LEN);
-    std::fs::write(&path, &files[FILE]).unwrap();
-    (dir, path, page)
+    std::fs::write(path, &files[FILE]).unwrap();
+    page
 }
 
 /// Assert `found` holds the `Checksum` finding of page `checksum`, or with none only the note that
@@ -677,19 +693,16 @@ fn structure_places(rows: &[String]) -> Vec<&str> {
     places
 }
 
-fn assert_real_opens_for_verify(path: &std::path::Path, log: &Log, checksum: Option<Pid>) {
-    for round in 0..2 {
-        let db = Database::open(path, log, &real_options())
-            .unwrap_or_else(|e| panic!("round {round}: {e:?}"));
-        let none = CallOptions::default();
-        assert_eq!(
-            "the database",
-            quarantined(db.query_text(SELECT, &[], &none))
-        );
-        let found = api::printed(db.verify(None).unwrap());
-        assert_findings(&found, checksum);
-        db.close().unwrap();
-    }
+/// Assert `db` refuses a read as quarantined whole and its verify finds `checksum`, then close it.
+fn assert_serves_only_verify(db: Database, checksum: Option<Pid>) {
+    let none = CallOptions::default();
+    assert_eq!(
+        "the database",
+        quarantined(db.query_text(SELECT, &[], &none))
+    );
+    let found = api::printed(db.verify(None).unwrap());
+    assert_findings(&found, checksum);
+    db.close().unwrap();
 }
 
 /// Returns the files of a seeded, closed database with `nobody`, a role without `adhoc`, marked
@@ -1066,7 +1079,7 @@ fn an_io_failure_opening_the_file_is_not_a_missing_header() {
     ]);
     let mut sim = Sim::with_files(0, Config::default(), files);
     finished(&mut sim, |rt| {
-        let opened = |name: &str| {
+        let pager_refusal = |name: &str| {
             let options = Options {
                 page_size: PAGE as u32,
                 ..Options::new(name)
@@ -1075,11 +1088,11 @@ fn an_io_failure_opening_the_file_is_not_a_missing_header() {
         };
         assert_eq!(
             Some(adtb_store::storage::OpenError::Io(IoError::NotADirectory)),
-            opened("blocker/open.adt")
+            pager_refusal("blocker/open.adt")
         );
         assert_eq!(
             Some(adtb_store::storage::OpenError::NoHeader),
-            opened("empty.adt")
+            pager_refusal("empty.adt")
         );
         let Err(OpenError::Io(e)) =
             Database::open_in(rt, "blocker/open.adt", &app(), &open::options(2))
@@ -1138,7 +1151,7 @@ fn checkpointed_then_crashed(files: Files) -> Files {
                 create: None,
                 ..open::options(2)
             };
-            let db = Database::open_in(rt.clone(), FILE, &app(), &none).unwrap();
+            let db = open::open(rt, FILE, &app(), &none).unwrap();
             for id in 100..108 {
                 let text = format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#);
                 api::results(&db, &text);

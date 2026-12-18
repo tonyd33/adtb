@@ -281,7 +281,7 @@ const COMMIT_PAIRS: [&str; 3] = [
 fn public_commit_db<R: Runtime>(rt: R) -> crate::Database<R> {
     let mut opts = open::options(1);
     opts.pool_bytes = Some(1024 * 1024);
-    crate::Database::open_in(rt, "commit.adt", &crate::Log::new([COMMIT_SCHEMA]), &opts)
+    open::open(&rt, "commit.adt", &crate::Log::new([COMMIT_SCHEMA]), &opts)
         .expect("the commit fixture opens")
 }
 
@@ -314,8 +314,8 @@ struct PublicCommitSeen {
 impl PublicCommitSeen {
     /// Returns the stage op `at` was submitted in.
     fn stage(&self, at: u64) -> CommitStage {
-        let open = |&(start, end): &(u64, Option<u64>)| start <= at && end.is_none_or(|e| at < e);
-        if self.commits.iter().any(open) {
+        let live = |&(start, end): &(u64, Option<u64>)| start <= at && end.is_none_or(|e| at < e);
+        if self.commits.iter().any(live) {
             CommitStage::Commit
         } else {
             CommitStage::Statements

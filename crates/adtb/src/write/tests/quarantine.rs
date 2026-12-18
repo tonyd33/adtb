@@ -203,12 +203,12 @@ query through_fn () -> Set (Key identities) = every_id()
     )
 }
 
-fn open_app(rt: SimRuntime) -> Database<SimRuntime> {
+fn app_db(rt: SimRuntime) -> Database<SimRuntime> {
     let options = OpenOptions {
         registrations: vec![reads()],
         ..open::options(2)
     };
-    Database::open_in(rt, FILE, &Log::new([APP]), &options).expect("the database opens")
+    open::open(&rt, FILE, &Log::new([APP]), &options).expect("the database opens")
 }
 
 fn seed(db: &Database<SimRuntime>) {
@@ -278,7 +278,7 @@ fn key_index_marked(db: &Database<SimRuntime>) -> Object {
 fn a_probe_from_the_heaps_stops_on_the_check_of_its_call() {
     let mut sim = Sim::new(79, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let before = api::query(&db, BOUNDED);
         let key = key_index_marked(&db);
@@ -292,7 +292,7 @@ fn a_probe_from_the_heaps_stops_on_the_check_of_its_call() {
 fn a_probe_from_the_heaps_charges_the_versions_it_scans_to_the_grant() {
     let mut sim = Sim::new(80, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let key = key_index_marked(&db);
         let got = db
@@ -521,7 +521,7 @@ fn real_lists(name: &str) -> (Scratch, OsRuntime, Database) {
         workers: Some(2),
         ..OpenOptions::default()
     };
-    let db = Database::open_in(rt.clone(), "f.adt", &Log::new([LISTS]), &options).unwrap();
+    let db = open::open(&rt, "f.adt", &Log::new([LISTS]), &options).unwrap();
     (dir, rt, db)
 }
 
@@ -749,7 +749,7 @@ fn written_whole(files: Files, pid: Pid, crash: bool) -> Files {
 fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_the_next() {
     let mut sim = Sim::new(98, Config::default());
     let (pid, users) = process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let pid = heap_page(&db, "app::users", "User");
         let users = mark_named(&db, "app::users", "User");
@@ -766,7 +766,7 @@ fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_th
     };
     let mut sim = Sim::with_files(98, Config::default(), lost);
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         assert_eq!(
             Some(&stale),
             db.testing().probe().records().pages().get(&pid),
@@ -776,7 +776,7 @@ fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_th
         db.close().unwrap();
     });
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         assert_eq!(BTreeSet::from([users]), marks(&db));
         assert_eq!(
             "app::users.User",
@@ -790,7 +790,7 @@ fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_th
 fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_incomplete() {
     let mut sim = Sim::new(99, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         api::results(&db, "set setting RetentionWindow = { length: 1h }");
         api::results(&db, r#"insert users { id: users.key(9), name: "n9" }"#);
@@ -832,7 +832,7 @@ fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_inco
 fn a_checkpoint_meeting_a_damaged_list_page_marks_nothing_until_the_next_commit_maps_it() {
     let mut sim = Sim::new(100, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let list = t.root(Object::DamageList).unwrap();
@@ -868,7 +868,7 @@ fn a_checkpoint_meeting_a_damaged_list_page_marks_nothing_until_the_next_commit_
 fn a_checkpoint_meeting_an_unreadable_list_page_leaves_the_database_writable_and_unmarked() {
     let mut sim = Sim::new(101, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt);
+        let db = app_db(rt);
         seed(&db);
         let t = db.testing();
         let list = t.root(Object::DamageList).unwrap();
@@ -947,7 +947,7 @@ fn record_unheld_damage(db: &Database<SimRuntime>) {
 fn a_stale_page_a_commits_walk_meets_marks_only_the_structure_whose_walk_met_it() {
     let mut sim = Sim::new(103, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         let (leaf, stale) = damaged_tags_leaf(&db, &rt, |_, before| before);
         let t = db.testing();
         let tags = t
@@ -987,7 +987,7 @@ fn a_stale_page_a_commits_walk_meets_marks_only_the_structure_whose_walk_met_it(
 fn a_stale_page_whose_header_names_another_structure_marks_only_the_structure_whose_walk_met_it() {
     let mut sim = Sim::new(107, Config::default());
     process::run(&mut sim, |rt| {
-        let db = open_app(rt.clone());
+        let db = app_db(rt.clone());
         let t = db.testing();
         let users_heap = t.heap("app::users", "User").unwrap();
         let users_owner = t.owner(users_heap).unwrap();
