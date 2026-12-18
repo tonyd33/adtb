@@ -1,5 +1,5 @@
 # A grant operator naming a role that does not exist refuses its migration, which publishes no
-# grant, audit or migrations row.
+# grant, audit or migrations row, a valid grant before it included, and leaves no page behind.
 use shop
 
 role web
@@ -15,6 +15,7 @@ Grant { seq: audit.key(1), at: t1, role: "owner", principal: "Service { name: \"
 
 migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "", detail: "a grant names role `ghost`, which does not exist" } } }
   module shop
+  grant read customers to web
   grant read customers to ghost
 
 reopen
@@ -32,3 +33,6 @@ query
   count(m for m in catalog::migrations)
 ----
 1
+
+probe holding verify
+----

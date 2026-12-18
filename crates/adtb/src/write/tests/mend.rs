@@ -167,13 +167,6 @@ fn trees(inventory: &verify::Inventory<'_, SimRuntime>) -> Vec<BTree> {
         .collect()
 }
 
-/// Returns whether the closed file's log ends at no clean close.
-fn unclean(rt: &SimRuntime) -> bool {
-    let (pager, unclean) = pager_at(rt);
-    pager.close_owing(unclean);
-    unclean
-}
-
 /// Returns a file whose directories hold [`FANOUT`] entries a page, with [`ROWS`] rows of values
 /// out of line and [`TAGGED`] rows with long tags, closed cleanly.
 fn written() -> Sim {
@@ -252,22 +245,6 @@ fn mend_pass(rt: &SimRuntime) -> Option<Mended> {
 }
 
 #[test]
-fn an_unclean_open_mends_on_the_background_worker_and_a_clean_open_schedules_none() {
-    let mut sim = Sim::with_files(SEED, Config::default(), planted());
-    assert!(run(&mut sim, |rt| unclean(&rt)));
-    let first = run(&mut sim, |rt| mend_pass(&rt)).expect("an unclean open mends");
-    assert!(first.finished(), "{first:?}");
-    assert_eq!((2 * ROWS, 1), (first.heads(), first.splits()));
-    assert!(first.directories() > 0, "{first:?}");
-    assert_eq!(Leftovers::default(), run(&mut sim, |rt| leftovers(&rt)));
-    assert!(
-        !run(&mut sim, |rt| unclean(&rt)),
-        "the close ends the log cleanly"
-    );
-    assert_eq!(None, run(&mut sim, |rt| mend_pass(&rt)));
-}
-
-#[test]
 fn inserts_into_an_index_beside_the_pass_and_the_pass_both_finish() {
     let files = planted();
     let mut beside = 0;
@@ -331,6 +308,7 @@ fn crashes_mend(
     workload: impl FnOnce(&SimRuntime, &Arc<Database<SimRuntime>>) + 'static,
 ) -> Vec<Leftovers> {
     let mut found = Vec::new();
+    let mut cleans = 0;
     let switching = Config {
         switch_rate: 0.3,
         ..Config::default()
@@ -368,6 +346,7 @@ fn crashes_mend(
             let (left, unclean) = run(&mut sim, |rt| leftovers_and_unclean(&rt));
             let pass = run(&mut sim, |rt| mend_pass(&rt));
             assert_eq!(unclean, pass.is_some(), "event {at}");
+            cleans += usize::from(!unclean);
             if let Some(m) = &pass {
                 assert!(m.finished(), "event {at}: {m:?}");
             }
@@ -381,6 +360,7 @@ fn crashes_mend(
         },
     );
     assert_reached("crash images", found.len(), 4);
+    assert_reached("an image of a clean close, which no pass mends", cleans, 1);
     found
 }
 

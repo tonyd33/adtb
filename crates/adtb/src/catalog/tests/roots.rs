@@ -501,15 +501,12 @@ fn a_roots_row_that_is_not_one_sum_is_refused_whole() {
 }
 
 #[test]
-fn a_roots_row_holding_a_value_its_constructor_refuses_is_refused_whole() {
-    let mut rows = damaged();
-    rows.push((sum(3, vec![text("1"), text("")]), Rot::NotAnId(text("1"))));
-    let want: Vec<_> = rows.iter().map(|(_, rot)| Err(rot.clone())).collect();
-    let got: Vec<_> = rows
-        .iter()
-        .map(|(row, _)| RootsRow::decode(std::slice::from_ref(row)))
-        .collect();
-    assert_eq!(want, got);
+fn a_roots_row_holding_a_text_for_an_id_is_refused_whole() {
+    let row = sum(3, vec![text("1"), text("")]);
+    assert_eq!(
+        Err(Rot::NotAnId(text("1"))),
+        RootsRow::decode(std::slice::from_ref(&row))
+    );
 }
 
 #[test]
