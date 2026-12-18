@@ -151,7 +151,7 @@ impl<R: Runtime> Pager<R> {
         let end = self.evidence().expected_end();
         let later = (group + 1..).map(|g| self.bitmap_page(g));
         for map in later.take_while(|m| m.0 < end) {
-            let blank = Ok((Lsn(0), Verdict::Blank));
+            let blank = Some((Lsn(0), Verdict::Blank));
             if let Some(damage) = self.judge(map, blank).refused() {
                 self.damage(map, damage);
             }

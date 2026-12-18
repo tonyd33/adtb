@@ -107,8 +107,6 @@ enum Reported {
     Findings(Vec<String>),
     /// The pages a backup's manifest records as damaged.
     Damaged(Vec<Pid>),
-    /// Verify answered no checksum finding, and the close that followed wrote these pages.
-    Rewritten(BTreeSet<Pid>),
 }
 
 fn log() -> Log {
@@ -187,18 +185,11 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
             within(&|| db.verify(None).map(|_| Reported::Nothing).map_err(refused))?;
             let found = "from f in sys::verify_findings.Checksum select f.where";
             let found = api::query(&db, found);
-            if !found.is_empty() {
-                return Ok(Reported::Findings(found));
+            if found.is_empty() {
+                Ok(Reported::Nothing)
+            } else {
+                Ok(Reported::Findings(found))
             }
-            let writes = rt.logged(Match::kind(OpKind::Write).path(FILE));
-            db.close().unwrap();
-            let page = PAGE as u64;
-            let spans = writes.entries();
-            let spans = spans
-                .iter()
-                .filter_map(|op| Some((op.offset()?, op.length()?)));
-            let pages = spans.flat_map(|(at, len)| (at / page..(at + len).div_ceil(page)).map(Pid));
-            Ok(Reported::Rewritten(pages.collect()))
         }
         Entry::Backup => {
             let db = open::opened(rt, FILE, &log(), &options());
@@ -332,8 +323,7 @@ fn reported(entry: Entry, pid: Option<Pid>) -> Reported {
 /// damaged a page of a kind a relation holds that no walk of what holds a page
 /// reads, whose damage quarantines only that relation in the copy, and the rest go on past a
 /// header copy the other copy stands in for, a free space or visibility map page, and an
-/// allocation bitmap page, whose pages count as allocated. A verify also finishes past a page
-/// whose file copy the close then overwrites.
+/// allocation bitmap page, whose pages count as allocated.
 fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
     match entry {
         Entry::Backup => matches!(
@@ -396,12 +386,11 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
             let page = (path == FILE).then(|| kind_of(&files, pid)).flatten();
             match failed_at(&files, entry, path, *at) {
                 Ok(got) => {
-                    let rewritten = matches!(&got, Reported::Rewritten(p) if p.contains(&pid));
-                    if !finishes_past(entry, page) && !rewritten {
+                    if !finishes_past(entry, page) {
                         unexpected.push(format!("{what}: finished past {page:?}"));
                     }
                     let want = reported(entry, page.map(|_| pid));
-                    if want != got && !rewritten {
+                    if want != got {
                         unexpected.push(format!("{what}, page {page:?}: {got:?}, not {want:?}"));
                     }
                     named += usize::from(by_finish);

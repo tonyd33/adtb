@@ -267,19 +267,19 @@ pub(super) struct Epoch(u64);
 /// The records a mapping takes, whether a full list is unmapped, and the epoch it begins at.
 pub(super) type Begun = (Vec<Pending>, bool, Epoch);
 
-/// A file's copy of a page as read: its LSN and verdict, or why it cannot be read.
-pub(super) type FileCopy = Result<(Lsn, Verdict), Damage>;
+/// A file's copy of a page as read: its LSN and verdict, none when the device failed the read.
+pub(super) type FileCopy = Option<(Lsn, Verdict)>;
 
 /// A file's copy of a page with its judgement.
 #[must_use]
 #[derive(Debug)]
 pub(super) struct JudgedRead {
     judged: Judged,
-    copy: Result<AlignedBuf, Damage>,
+    copy: Option<AlignedBuf>,
 }
 
 impl JudgedRead {
-    pub(super) fn parts(self) -> (Judged, Result<AlignedBuf, Damage>) {
+    pub(super) fn parts(self) -> (Judged, Option<AlignedBuf>) {
         (self.judged, self.copy)
     }
 }
@@ -307,7 +307,9 @@ pub(super) enum Against {
 )]
 pub enum Judged {
     Sound,
-    /// The copy cannot be read or fails its checksum.
+    /// The device failed the read of the copy.
+    Unread,
+    /// The copy fails its checksum.
     Bad(Damage),
     /// The copy's LSN is at or past the log's end.
     Stale(Damage),
@@ -326,6 +328,7 @@ impl Judged {
     pub(super) fn refused(self) -> Option<Damage> {
         match self {
             Judged::Sound | Judged::Unlogged(_) | Judged::Orphan => None,
+            Judged::Unread => Some(Damage::Unreadable),
             Judged::Bad(d) | Judged::Stale(d) | Judged::Behind(d) => Some(d),
         }
     }
@@ -1235,9 +1238,9 @@ impl Evidence {
         file_end: Lsn,
     ) -> Judged {
         let found = match file {
-            Err(damage) => return Judged::Bad(damage),
-            Ok((_, Verdict::Corrupt)) => return Judged::Bad(Damage::Checksum),
-            Ok((found, Verdict::Valid | Verdict::Blank)) => found,
+            None => return Judged::Unread,
+            Some((_, Verdict::Corrupt)) => return Judged::Bad(Damage::Checksum),
+            Some((found, Verdict::Valid | Verdict::Blank)) => found,
         };
         if let Some(damage) = Damage::past_log_end(found, file_end) {
             return Judged::Stale(damage);

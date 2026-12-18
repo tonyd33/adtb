@@ -37,7 +37,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the judgement of `lsn`, the LSN of the pool's copy of `pid`, as `verify`'s.
     pub(in crate::storage) fn judge_resident(&self, pid: Pid, lsn: Lsn) -> Judged {
-        let file = Ok((lsn, Verdict::Valid));
+        let file = Some((lsn, Verdict::Valid));
         self.evidence()
             .judge(pid, file, Against::Verify, Lsn(u64::MAX))
     }
@@ -51,7 +51,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the file's copy of `pid` and its judgement as [`Pager::read_judged`] does.
     #[cfg(any(test, feature = "testing"))]
-    pub fn read_judged_tested(&self, pid: Pid) -> (Judged, Result<AlignedBuf, Damage>) {
+    pub fn read_judged_tested(&self, pid: Pid) -> (Judged, Option<AlignedBuf>) {
         self.read_judged(pid).parts()
     }
 
@@ -86,19 +86,16 @@ impl<R: Runtime> Pager<R> {
         let size = self.page_size();
         let mut read = self
             .io(|d| d.read(self.data(), pid.0 * size as u64, size))
-            .map_err(|_| Damage::Unreadable);
+            .ok();
         let seen = match &mut read {
-            Ok(buf) => see(buf),
-            Err(_) => see(&mut []),
+            Some(buf) => see(buf),
+            None => see(&mut []),
         };
-        let file = match &read {
-            Ok(buf) => Ok((page::lsn(buf), page::verify(pid, buf))),
-            Err(damage) => Err(*damage),
-        };
+        let file = (read.as_ref()).map(|buf| (page::lsn(buf), page::verify(pid, buf)));
         // `against` may latch the page, which must not happen under the evidence lock.
         let (against, end) = (against(), self.file_end(pid));
         let mut evidence = self.evidence();
-        evidence.note_read(pid, against, read.is_err());
+        evidence.note_read(pid, against, read.is_none());
         let judged = evidence.judge(pid, file, against, end);
         (seen, JudgedRead { judged, copy: read })
     }

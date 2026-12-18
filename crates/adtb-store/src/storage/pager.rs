@@ -784,7 +784,7 @@ impl<R: Runtime> Pager<R> {
         let (judged, read) = self.read_judged(pid).parts();
         let failed = judged.refused();
         match read {
-            Ok(buf) if failed.is_none() => g.read_in(&buf),
+            Some(buf) if failed.is_none() => g.read_in(&buf),
             _ => self.unreserve(pid),
         }
         failed
@@ -1255,14 +1255,14 @@ impl<R: Runtime> Pager<R> {
             judged => judged.refused(),
         };
         let buf = match (refused, read) {
-            (None, Ok(buf)) => buf,
-            (Some(Damage::Unreadable), _) | (None, Err(Damage::Unreadable)) => {
+            (None, Some(buf)) => buf,
+            (Some(Damage::Unreadable), _) | (None, None) => {
                 drop(g);
                 self.unreserve(pid);
                 let damage = Damage::Unreadable;
                 return Err(PageError { pid, damage });
             }
-            (Some(damage), _) | (None, Err(damage)) => return Err(self.refuse_latched(g, damage)),
+            (Some(damage), _) => return Err(self.refuse_latched(g, damage)),
         };
         g.read_in(&buf);
         Ok(Some(g))

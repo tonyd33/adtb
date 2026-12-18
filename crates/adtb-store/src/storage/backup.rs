@@ -679,9 +679,8 @@ impl<R: Runtime> Pager<R> {
             return Err(BackupError::Stopped);
         }
         let bytes = match first {
-            Ok(buf) if self.trusted(pid, judged) => return Ok(buf.to_vec()),
-            Ok(buf) => Some(buf),
-            Err(_) => None,
+            Some(buf) if self.trusted(pid, judged) => return Ok(buf.to_vec()),
+            bytes => bytes,
         };
         // Reading the bitmap under this latch can deadlock with a writer latching in page order.
         let free = self.bitmapped(pid) == Bitmapped::Free;
@@ -689,7 +688,7 @@ impl<R: Runtime> Pager<R> {
         let pool = g.resident().then(|| page::lsn(&g));
         let ((), read) = self.read_seen(pid, |_| (), || pool);
         let (judged, again) = read.parts();
-        if let Ok(buf) = &again
+        if let Some(buf) = &again
             && self.trusted(pid, judged)
         {
             return Ok(buf.to_vec());
@@ -699,9 +698,9 @@ impl<R: Runtime> Pager<R> {
         }
         drop(g);
         let mut copy = match (again, bytes) {
-            (Ok(buf), _) | (Err(_), Some(buf)) => buf.to_vec(),
-            (Err(_), None) if free => unreadable_page(self.page_size()),
-            (Err(_), None) => {
+            (Some(buf), _) | (None, Some(buf)) => buf.to_vec(),
+            (None, None) if free => unreadable_page(self.page_size()),
+            (None, None) => {
                 // The copy's open leaves the record of a page no structure reaches unmapped, and
                 // its first mapping once it runs maps it.
                 let whole = |h: &Holder| {

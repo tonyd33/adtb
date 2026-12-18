@@ -853,7 +853,7 @@ impl<R: Runtime> Pager<R> {
             return Err(e);
         }
         match self.read_judged(pid).parts() {
-            (Judged::Sound | Judged::Behind(_), Ok(buf)) if page::lsn(&buf) != Lsn(0) => {
+            (Judged::Sound | Judged::Behind(_), Some(buf)) if page::lsn(&buf) != Lsn(0) => {
                 Ok((buf.to_vec(), Some(StaleCopy::of(self, pid, e.damage))))
             }
             _ => Err(e),
@@ -872,7 +872,7 @@ impl<R: Runtime> Pager<R> {
         let Judged::Behind(damage @ Damage::Stale { found, .. }) = judged else {
             return None;
         };
-        let buf = read.ok()?;
+        let buf = read?;
         let lost = found != Lsn(0) && self.bitmapped(pid) != Bitmapped::Free;
         lost.then(|| (buf.to_vec(), damage))
     }

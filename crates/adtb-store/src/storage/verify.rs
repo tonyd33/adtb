@@ -385,8 +385,8 @@ impl<R: Runtime> Pager<R> {
     /// last incarnation the log holds and no settle excuses, unless already refused. Report the
     /// damage recorded of it as well.
     ///
-    /// Fail with the page unreadable when the device fails its read, or recovery's, recording
-    /// nothing of it, so the next check reads it again.
+    /// Fail with the page unreadable when the device fails a read of it, a changed page's
+    /// included, or recovery's, recording nothing of it, so the next check reads it again.
     pub fn check_page(&self, pid: Pid, log: &RetainedLog) -> Result<Vec<Finding>, PageError> {
         let mut findings = self.judge_page(pid, log)?;
         let recorded = self.evidence().damage(pid);
@@ -412,8 +412,11 @@ impl<R: Runtime> Pager<R> {
             if damage == Damage::Unreadable {
                 return unread;
             }
-            findings.push(Finding::Page { pid, damage });
             let (judged, _) = self.read_verified(pid).parts();
+            if judged == Judged::Unread {
+                return unread;
+            }
+            findings.push(Finding::Page { pid, damage });
             findings.extend(unlogged(pid, judged));
             findings.extend(chained);
             return Ok(findings);
@@ -488,6 +491,7 @@ impl<R: Runtime> Pager<R> {
     fn seen(&self, pid: Pid, resident: Option<Lsn>, changed: bool) -> Seen {
         let (judged, read) = self.read_verified(pid).parts();
         let bad = match judged {
+            Judged::Unread => Some(Damage::Unreadable),
             Judged::Bad(d) if !changed => Some(d),
             _ => None,
         };
@@ -500,7 +504,6 @@ impl<R: Runtime> Pager<R> {
             None => Seen {
                 bad,
                 found: read
-                    .ok()
                     .filter(|_| !matches!(judged, Judged::Bad(_)))
                     .map(|b| page::lsn(&b)),
                 judged,
