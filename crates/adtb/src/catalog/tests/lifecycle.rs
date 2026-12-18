@@ -1,3 +1,4 @@
+use adtb_heap::test_world::crash_config;
 use adtb_lang::evolve::Source;
 use adtb_lang::ids::Stored;
 use adtb_lang::schema::Schema;
@@ -14,7 +15,6 @@ use crate::write::RebuildTurn;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_store::storage::{self, Damage, HEADER_LEN, Options, Pager, Pid, Quarantine};
-use adtb_sys::runtime::Faults;
 use adtb_testkit::process::finished;
 use adtb_testkit::profile::{every_case, spread};
 
@@ -31,16 +31,6 @@ fn small_pool() -> Options {
     Options {
         pool_frames: 16,
         ..options(FRAMES)
-    }
-}
-
-fn crash_config() -> Config {
-    Config {
-        faults: Faults {
-            torn_p: 0.5,
-            ..Faults::none(512)
-        },
-        ..Config::default()
     }
 }
 

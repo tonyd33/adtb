@@ -1,3 +1,4 @@
+use crate::test_world::crash_config;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
 use std::sync::atomic::AtomicBool;
@@ -11,7 +12,6 @@ use crate::runtime::{Entropy, OpKind, Runtime, Threads};
 use crate::storage::{Options, Pager, Pid};
 use crate::verify::Inventory;
 use adtb_sim::{Config, Match, Recording, Sim, SimRuntime};
-use adtb_sys::runtime::Faults;
 
 use crate::test_world as harness;
 use crate::test_world::recovery;
@@ -436,16 +436,6 @@ fn incomplete_at(recording: &Recording, at: usize, root: Pid, seed: u64) -> usiz
         n = BTree::open(root, OWNER).repair(&pager).expect("repair");
     });
     n
-}
-
-fn crash_config() -> Config {
-    Config {
-        faults: Faults {
-            torn_p: 0.5,
-            ..Faults::none(512)
-        },
-        ..Config::default()
-    }
 }
 
 /// Run the workload to its end, recording it, and replace `sim` by the forced

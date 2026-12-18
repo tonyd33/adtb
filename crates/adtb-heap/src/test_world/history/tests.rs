@@ -1,3 +1,4 @@
+use crate::test_world::crash_config;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,6 @@ use crate::runtime::{Runtime, Threads};
 use crate::vacuum::{self, Error, Report, Sum, Vacuuming};
 use crate::verify::{self, Inventory};
 use adtb_sim::{Config, Sim, SimRuntime};
-use adtb_sys::runtime::Faults;
 use adtb_store::storage::{PageError, Pager, Pid, Position};
 use adtb_testkit::profile::{assert_reached, deep, every_case};
 
@@ -450,16 +450,6 @@ fn crash_points(recording: &adtb_sim::Recording, start: usize) -> BTreeSet<usize
         .collect();
     out.extend((start..n).step_by((n - start).div_ceil(40).max(1)));
     out
-}
-
-fn crash_config() -> Config {
-    Config {
-        faults: Faults {
-            torn_p: 0.5,
-            ..Faults::none(512)
-        },
-        ..Config::default()
-    }
 }
 
 #[test]
