@@ -54,11 +54,12 @@ Without `schema`, the database holds only the prelude.
 
 - A set result is compared as a set, and its rows are written in
   printed order ([interop.md §1.1](interop.md#11-one-syntax));
-  `rowsort` lifts the order.
-- A result ordered by `order by` is compared in order, and as a
-  multiset under `rowsort`. Elements tied on the ordering are
-  delivered in any order, so a script orders them determinately or
-  uses `rowsort`.
+  `rowsort` lifts the order. The order an engine delivers such a
+  result in is never compared.
+- A result ordered by `order by` is compared in the order it is
+  delivered, ties included, and as a multiset under `rowsort`.
+  Elements tied on the ordering are delivered in any order, so a
+  script whose expected rows hold a tie uses `rowsort`.
 - A result that is not a set is one row.
 - A `run` followed by `----` states the value of its last statement
   in rows, as a `query` does; its statements commit as a `run`'s do.
