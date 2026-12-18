@@ -34,7 +34,7 @@
 "xtask" = 29973
 
 [test]
-"crates/adtb" = 210586
+"crates/adtb" = 182742
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4453
 "crates/adtb-conformance" = 49141
