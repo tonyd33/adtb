@@ -410,6 +410,48 @@ call app 1
     assert_eq!(1, code);
 }
 
+#[test]
+fn a_result_in_no_stated_order_compares_as_a_multiset_and_one_ordered_in_order() {
+    let script = "schema
+  module app
+  type T = { id: I64, n: I64 }
+  relation ts : T key id
+run
+  insert ts { id: 1, n: 1 }
+  insert ts { id: 2, n: 2 }
+loose app
+  import app
+  query all () -> Set I64 = from t in ts select t.n
+reopen
+
+call app 1
+----
+2
+1
+
+query
+  from t in ts select t.n
+----
+2
+1
+
+query
+  from t in ts select t.n order by t.n
+----
+2
+1
+";
+    let path = format!("{SCRIPTS}/area/u.test");
+    let ws = workspace("unordered", &[(&path, script)]);
+    let (code, out) = runner(&ws, &["--file-name", &path]);
+    assert_eq!(
+        "  FAIL area/u\n\n0 passed, 1 failed, 0 updated, 0 skipped\n\narea/u\n  \
+         scripts/area/u.test:24: the rows differ\n    - 2\n      1\n    + 2\n",
+        out
+    );
+    assert_eq!(1, code);
+}
+
 /// Run the runner's `engine-case` over `file` in `dir` with `cap` bytes of heap.
 fn engine_case(dir: &Path, file: &str, cap: Option<&str>) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adtb-conformance"));
