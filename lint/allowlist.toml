@@ -145,7 +145,7 @@
 "crates/adtb-exec/src/plan/tests/mod.rs" = 1
 "crates/adtb-lang/src/analysis/aggregate.rs" = 7
 "crates/adtb-lang/src/analysis/mod.rs" = 1
-"crates/adtb-lang/src/analysis/totality_tests.rs" = 1
+"crates/adtb-lang/src/analysis/tests/totality.rs" = 1
 "crates/adtb-lang/src/analysis/volatile.rs" = 3
 "crates/adtb-lang/src/capability.rs" = 1
 "crates/adtb-lang/src/elab/mod.rs" = 3
@@ -190,7 +190,7 @@
 "crates/adtb-heap/src/btree/tests.rs" = 1
 "crates/adtb-heap/src/heap/tests/model.rs" = 1
 "crates/adtb-heap/src/heap/tests/threads.rs" = 4
-"crates/adtb-lang/src/evolve_ids_tests.rs" = 1
+"crates/adtb-lang/src/evolve/tests/ids.rs" = 1
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 1
 "crates/adtb-sim/tests/maintenance/scrub.rs" = 1
 "crates/adtb-sim/tests/server/api.rs" = 9
@@ -420,7 +420,7 @@
 "crates/adtb-heap/src/heap/prune.rs" = 1
 "crates/adtb-heap/src/heap/tests/row_damage.rs" = 1
 "crates/adtb-heap/src/storage/tests.rs" = 1
-"crates/adtb-lang/src/analysis/totality_tests.rs" = 2
+"crates/adtb-lang/src/analysis/tests/totality.rs" = 2
 "crates/adtb-lang/src/elab/adhoc.rs" = 1
 "crates/adtb-lang/src/elab/call.rs" = 4
 "crates/adtb-lang/src/elab/expr.rs" = 3
@@ -450,8 +450,8 @@
 "crates/adtb-lang/src/evolve/model/structural/merge.rs" = 1
 "crates/adtb-lang/src/evolve/model/undo.rs" = 2
 "crates/adtb-lang/src/evolve/resolved.rs" = 1
-"crates/adtb-lang/src/evolve_ids_tests.rs" = 2
-"crates/adtb-lang/src/evolve_law_tests.rs" = 3
+"crates/adtb-lang/src/evolve/tests/ids.rs" = 2
+"crates/adtb-lang/src/evolve/tests/laws.rs" = 3
 "crates/adtb-lang/src/kernel.rs" = 1
 "crates/adtb-lang/src/kernel_build.rs" = 3
 "crates/adtb-lang/src/kernel_tests.rs" = 2

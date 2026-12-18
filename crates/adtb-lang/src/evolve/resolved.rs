@@ -5,7 +5,7 @@ use crate::ids::Space;
 #[path = "functions.rs"]
 mod functions;
 #[cfg(test)]
-#[path = "../resolved_tests.rs"]
+#[path = "tests/resolved.rs"]
 mod tests;
 
 /// An operator of a logged migration, naming every object it touches by its catalog id, with each

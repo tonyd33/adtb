@@ -1,4 +1,5 @@
 use super::*;
+use crate::evolve::memo;
 use crate::parse::parse_migration;
 
 const BASE: &str = "type User = { id: Key users, name: Text }
@@ -117,37 +118,16 @@ fn a_memoised_build_equals_an_uncached_one_across_a_migration_walk() {
 }
 
 #[test]
-fn a_change_of_declaration_text_alone_is_rebuilt() {
+fn a_change_of_any_build_input_alone_is_rebuilt() {
     let src = base();
-    let mut changed = src.clone();
-    changed.decls[1]
-        .text
-        .push_str("\ntype Extra = { text: Text }");
-    is_rebuilt(&src, &changed);
-}
-
-#[test]
-fn a_change_of_a_declarations_module_alone_is_rebuilt() {
-    let src = base();
-    let mut changed = src.clone();
-    changed.decls[1].module = "spare".to_string();
-    changed.modules.insert("other".to_string());
-    assert_eq!(src.modules, changed.modules);
-    is_rebuilt(&src, &changed);
-}
-
-#[test]
-fn a_change_of_the_empty_modules_alone_is_rebuilt() {
-    let src = base();
-    let mut changed = src.clone();
-    changed.modules.insert("empty".to_string());
-    is_rebuilt(&src, &changed);
-}
-
-#[test]
-fn a_change_of_the_relations_ahead_alone_is_rebuilt() {
-    let src = base();
-    let mut changed = src.clone();
+    let mut text = src.clone();
+    text.decls[1].text.push_str("\ntype Extra = { text: Text }");
+    let mut module = src.clone();
+    module.decls[1].module = "spare".to_string();
+    module.modules.insert("other".to_string());
+    assert_eq!(src.modules, module.modules);
+    let mut empty = src.clone();
+    empty.modules.insert("empty".to_string());
     let ahead = |typed| {
         Expected::new(
             "app".to_string(),
@@ -156,11 +136,14 @@ fn a_change_of_the_relations_ahead_alone_is_rebuilt() {
             Adder::Operator(0),
         )
     };
-    changed.ahead.push(ahead(false));
-    is_rebuilt(&src, &changed);
+    let mut untyped = src.clone();
+    untyped.ahead.push(ahead(false));
+    for changed in [&text, &module, &empty, &untyped] {
+        is_rebuilt(&src, changed);
+    }
     let mut typed = src;
     typed.ahead.push(ahead(true));
-    assert_ne!(changed.ahead, typed.ahead);
+    assert_ne!(untyped.ahead, typed.ahead);
     builds_uncached(&typed);
 }
 

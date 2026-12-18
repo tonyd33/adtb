@@ -9,6 +9,8 @@ use crate::resolve::Visible;
 use crate::schema::{Committed, build};
 use crate::types::{RelId, Ty};
 
+mod totality;
+
 const BASE: &str = r"
 module auth
 type User = { id: Key users, name: Text }

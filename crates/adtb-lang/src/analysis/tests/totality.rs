@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
-use super::Totality;
-use super::tests::{adhoc, adhoc_normal, reachable};
+use super::{adhoc, adhoc_normal, reachable};
+use crate::analysis::Totality;
 use crate::capability::RootKind;
 use crate::check::check_schema;
 use crate::kernel::{Build, FileFormat, Kind, Prim};

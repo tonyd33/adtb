@@ -2,17 +2,15 @@ use super::*;
 use crate::parse::parse_migration;
 use crate::schema::{Committed, CtorRef, FieldRef, KeyKind, Owner};
 
-#[path = "evolve_grant_tests.rs"]
 mod grants;
 
-#[path = "evolve_ids_tests.rs"]
 mod ids;
 
-#[path = "evolve_revert_tests.rs"]
 mod revert;
 
-#[path = "evolve_law_tests.rs"]
 mod laws;
+
+mod memo;
 
 const RUNNING: &str = r"
 module auth

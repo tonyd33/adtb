@@ -43,12 +43,7 @@ mod source;
 mod text;
 
 #[cfg(test)]
-#[path = "../evolve_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "../evolve_memo_tests.rs"]
-mod memo_tests;
 
 pub use crate::privilege::{Capability, Privilege};
 pub use crate::schema::{Adder, Stage};
