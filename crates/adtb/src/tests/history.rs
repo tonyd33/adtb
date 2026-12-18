@@ -548,7 +548,17 @@ fn a_held_marker_keeps_what_it_reads_past_the_window() {
         db.idle(window * 2);
         db.vacuum_keeping();
         db.expire();
-        assert!(matches!(db.read_at(at), Err(PastError::Unavailable { .. })));
+        let Err(PastError::Unavailable {
+            oldest: Some(oldest),
+        }) = db.read_at(at)
+        else {
+            panic!("a read at {at:?} is not refused naming the oldest position a read may name");
+        };
+        let upto = db.upto();
+        assert!(
+            at < oldest && oldest <= upto,
+            "{oldest:?} lies outside {at:?} to {upto:?}"
+        );
         assert_eq!(0, db.versions().1, "history keeps nothing past the window");
     });
 }

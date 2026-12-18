@@ -471,10 +471,23 @@ fn a_restore_with_any_op_failed() {
                 failed.files.contains_key(COPY),
                 "{label}: answered success with nothing published"
             ),
-            Err(Error::Fatal {
-                reason: FatalReason::Storage { .. },
-            }) => {}
-            Err(e) => panic!("{label}: a failed op answered {e:?}, not a storage failure"),
+            Err(_) => {
+                let path = failed.struck.path().unwrap_or_default();
+                let device = match failed.struck.kind() {
+                    OpKind::Write | OpKind::Allocate => "the device is full",
+                    _ => "the device refused the operation",
+                };
+                let detail = format!("`{path}`: {device}");
+                adtb_testkit::refused_as(
+                    got.clone(),
+                    &Error::Fatal {
+                        reason: FatalReason::Storage {
+                            detail: detail.clone(),
+                        },
+                    },
+                    &format!("fatal: storage failure: {detail}"),
+                );
+            }
         }
         if !stops_a_cleanup(&failed.struck) && got.is_err() {
             let left: Vec<_> = failed.files.keys().filter(|p| is_aside(p)).collect();

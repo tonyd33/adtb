@@ -101,18 +101,6 @@ fn one_group<T>(row: &str, pick: impl FnOnce(&Database<SimRuntime>) -> T) -> (Fi
     (sim.files(), picked.unwrap())
 }
 
-fn assert_quarantined<T: std::fmt::Debug>(got: &Result<T, Error>, what: &str) {
-    assert!(
-        matches!(
-            got,
-            Err(Error::Fatal {
-                reason: FatalReason::Quarantined { .. }
-            })
-        ),
-        "{what}: {got:?}"
-    );
-}
-
 /// What a refused call wrote before it met the damage, each page keeping its kind and owner.
 #[derive(Clone, Copy, PartialEq)]
 enum Writes {
@@ -457,10 +445,14 @@ fn a_migration_over_a_zeroed_bitmap_is_refused_and_the_files_own_log_opens_for_v
                 what: "the database".into(),
             },
         };
-        assert_eq!((2, database), (version, reason));
+        assert_eq!((2, &database), (version, &reason));
         let db = Database::open_in(rt, FILE, &Log::new([APP]), &options(256)).unwrap();
         assert!(db.testing().probe().marks().contains(&Quarantine::Database));
-        assert_quarantined(&text(&db, SELECT), "select");
+        adtb_testkit::refused_as(
+            text(&db, SELECT),
+            &database,
+            "fatal: the database is quarantined",
+        );
         assert!(!api::printed(db.verify(None).unwrap()).is_empty());
         db.close().unwrap();
     });

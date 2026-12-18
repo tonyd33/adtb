@@ -1129,7 +1129,13 @@ fn early_returns_close_their_files() {
         rt.arm(Match::kind(OpKind::Write));
         rt.plan(Plan::new().at(2, Action::Fail(IoError::Full)));
         let got = restored_copy(&rt);
-        assert!(matches!(got, Err(BackupError::Io { .. })), "{got:?}");
+        assert_eq!(
+            Err(BackupError::Io {
+                what: format!("{TARGET}/pages/0000000000000002"),
+                error: IoError::Full
+            }),
+            got.map(drop)
+        );
         assert_eq!(open, rt.files_open(), "a failed restore");
     });
 }
