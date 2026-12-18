@@ -6,7 +6,7 @@ use adtb_lang::schema::{Committed, build};
 use adtb_lang::span::FileId;
 use adtb_lang::types::{Base, Ctors, Fields, Ty};
 
-use super::valid;
+use super::{STEPS, valid};
 use crate::exec::{F32, F64, Val};
 
 fn schema(text: &str) -> Committed {
@@ -171,12 +171,13 @@ fn valid_accepts_exactly_the_values_of_each_type() {
     assert_eq!(Vec::<String>::new(), wrong);
 }
 
-#[test]
-fn shared_value_dags_are_validated_without_expanding_every_path() {
+/// Returns the steps of validating a value of a type `depth` levels deep, each level's two fields
+/// sharing the value below, and of a span of two such values, each value judged valid.
+fn dag_steps(depth: usize) -> (usize, usize) {
     let mut text = "module app\ntype T0 ordered = { leaf: I8 }\n".to_owned();
     let mut value = Val::ctor(0, vec![Val::Int(127)]);
     let mut other = Val::ctor(0, vec![Val::Int(127)]);
-    for level in 1..=30 {
+    for level in 1..=depth {
         let previous = level - 1;
         text.push_str(&format!(
             "type T{level} ordered = {{ left: T{previous}, right: T{previous} }}\n"
@@ -187,15 +188,43 @@ fn shared_value_dags_are_validated_without_expanding_every_path() {
     let schema = schema(&text);
     let module = schema.module_named("app").unwrap();
     let ty = Ty::Data {
-        def: schema.module(module).types["T30"],
+        def: schema.module(module).types[format!("T{depth}").as_str()],
         args: vec![],
         ctors: None,
     };
-    assert!(valid(&schema, &ty, &value));
+    let alone = steps(|| valid(&schema, &ty, &value));
     let span = Ty::Data {
         def: schema.prelude().span(),
         args: vec![ty],
         ctors: None,
     };
-    assert!(valid(&schema, &span, &Val::ctor(0, vec![value, other])));
+    let pair = Val::ctor(0, vec![value, other]);
+    let spanned = steps(|| valid(&schema, &span, &pair));
+    (alone, spanned)
+}
+
+/// Returns the validation steps `judge` takes, asserting it judges valid.
+fn steps(judge: impl FnOnce() -> bool) -> usize {
+    let before = STEPS.with(std::cell::Cell::get);
+    assert!(judge(), "the value is valid");
+    STEPS.with(std::cell::Cell::get) - before
+}
+
+/// A value whose fields share the values below them validates in steps that grow with its depth,
+/// not with its paths: doubling the depth at most doubles the steps.
+#[test]
+fn shared_value_dags_are_validated_without_expanding_every_path() {
+    let n = 10;
+    let (alone, spanned) = dag_steps(n);
+    let (alone_2n, spanned_2n) = dag_steps(2 * n);
+    assert!(
+        alone_2n <= 2 * alone,
+        "{alone} steps at {n}, {alone_2n} at {}",
+        2 * n
+    );
+    assert!(
+        spanned_2n <= 2 * spanned,
+        "{spanned} steps at {n}, {spanned_2n} at {}",
+        2 * n
+    );
 }

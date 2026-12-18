@@ -20,11 +20,19 @@ enum Work<'v> {
     Span(&'v Val),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The steps every validation walk on this thread has taken.
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn valid(schema: &Schema, ty: &Ty, value: &Val) -> bool {
     let mut work = vec![Work::Check(ty.clone(), value)];
     let mut pending = HashSet::new();
     let mut checked = HashSet::new();
     while let Some(next) = work.pop() {
+        #[cfg(test)]
+        STEPS.with(|s| s.set(s.get() + 1));
         match next {
             Work::Complete(node) => {
                 assert!(
@@ -64,6 +72,8 @@ fn ordered(left: &Val, right: &Val) -> Option<Ordering> {
     let mut work = vec![(left, right)];
     let mut checked = HashSet::new();
     while let Some((left, right)) = work.pop() {
+        #[cfg(test)]
+        STEPS.with(|s| s.set(s.get() + 1));
         if std::ptr::eq(left, right)
             || !checked.insert((std::ptr::from_ref(left), std::ptr::from_ref(right)))
         {
