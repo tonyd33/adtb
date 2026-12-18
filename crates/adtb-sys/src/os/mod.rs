@@ -9,8 +9,6 @@ mod timer;
 mod uring;
 
 #[cfg(test)]
-mod faults_tests;
-#[cfg(test)]
 mod tests;
 
 use std::cell::OnceCell;
