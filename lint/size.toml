@@ -50,7 +50,7 @@
 "crates/adtb-shell" = 8149
 "crates/adtb-sim" = 318803
 "crates/adtb-simkit" = 5365
-"crates/adtb-store" = 80389
+"crates/adtb-store" = 81299
 "crates/adtb-sys" = 11531
 "crates/adtb-testkit" = 155605
 "crates/adtb-tree-sitter" = 1237
