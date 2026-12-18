@@ -18,7 +18,7 @@ adtb = { workspace = true, features = ["latch-checks", "testing"] }
 adtb-exec = { workspace = true, features = ["testing"] }
 adtb-heap.workspace = true
 adtb-reference.workspace = true
-adtb-store.workspace = true
+adtb-store = { workspace = true, features = ["testing"] }
 adtb-simkit.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"] }
 adtb-sys = { workspace = true, features = ["latch-checks"] }

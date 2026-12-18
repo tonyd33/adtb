@@ -9,6 +9,7 @@ use adtb::{
     CallOptions, CreateOptions, Database, Log, OpenError, OpenOptions, TxnCallOptions, TxnOptions,
 };
 use adtb_lang::textual::print;
+use adtb_store::test_world::fds_under;
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::refused_as;
@@ -32,16 +33,6 @@ fn invalid<T: std::fmt::Debug>(got: Result<T, adtb::Error>, detail: &str) {
 
 fn scratch(name: &str) -> Scratch {
     Scratch::new("api_real_file", name)
-}
-
-/// Returns the files under `dir` this process holds open.
-fn fds_under(dir: &Path) -> Vec<PathBuf> {
-    let dir = dir.canonicalize().expect("the directory");
-    std::fs::read_dir("/proc/self/fd")
-        .expect("the process's descriptors")
-        .filter_map(|e| std::fs::read_link(e.expect("a descriptor").path()).ok())
-        .filter(|p| p.starts_with(&dir))
-        .collect()
 }
 
 fn options() -> OpenOptions {

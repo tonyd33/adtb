@@ -4,6 +4,7 @@
 pub use adtb_testkit::process::finished;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use adtb_sim::{Config, Sim};
 
@@ -70,4 +71,14 @@ pub fn segments(files: &BTreeMap<String, Vec<u8>>, log_dir: &str) -> Vec<u64> {
 pub fn rooted(seed: u64, dest: &str) -> Sim {
     let root = BTreeMap::from([(format!("{dest}/keep"), Vec::new())]);
     Sim::with_files(seed, Config::default(), root)
+}
+
+/// Returns the files under `dir` this process holds open.
+pub fn fds_under(dir: &Path) -> Vec<PathBuf> {
+    let dir = dir.canonicalize().expect("the directory");
+    std::fs::read_dir("/proc/self/fd")
+        .expect("the process's descriptors")
+        .filter_map(|e| std::fs::read_link(e.expect("a descriptor").path()).ok())
+        .filter(|p| p.starts_with(&dir))
+        .collect()
 }

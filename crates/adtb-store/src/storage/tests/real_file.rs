@@ -1,11 +1,12 @@
 //! A pager on a real file under the host's runtime, with no simulator.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
 use crate::storage::{OpenError, Options, Pager};
+use crate::test_world::fds_under;
 
 fn options() -> Options {
     Options {
@@ -16,16 +17,6 @@ fn options() -> Options {
         atomic_page_writes: false,
         ..Options::new("shop.adt")
     }
-}
-
-/// Returns the files under `dir` this process holds open.
-fn fds_under(dir: &Path) -> Vec<PathBuf> {
-    let dir = dir.canonicalize().expect("the directory");
-    std::fs::read_dir("/proc/self/fd")
-        .expect("the process's descriptors")
-        .filter_map(|e| std::fs::read_link(e.expect("a descriptor").path()).ok())
-        .filter(|p| p.starts_with(&dir))
-        .collect()
 }
 
 #[test]
