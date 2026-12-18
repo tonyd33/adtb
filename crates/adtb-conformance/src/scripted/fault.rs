@@ -749,10 +749,10 @@ impl State {
         };
         let seen = self.opened.names.seen(db);
         let mut out = Vec::new();
-        for (ty, form, rows) in results {
+        for (ty, form, ordered, rows) in results {
             let rows = rows.into_iter().map(|v| seen.value(v, &ty, &form));
             let rows = rows.collect::<Result<_, _>>()?;
-            out.push((ty, form, rows));
+            out.push((ty, form, ordered, rows));
         }
         Ok(Sent::Done(out))
     }

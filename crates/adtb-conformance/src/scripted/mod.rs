@@ -52,8 +52,9 @@
 //!   the file after each bundle.
 //! - `call NAME [ORDINAL [committed] [rowsort]] [REFUSAL]`: bind NAME and call ORDINAL with
 //!   the value of each body line, a query, as an argument. The rows after `----` are the
-//!   elements of a set result in the order the call delivers them, or the one value of another;
-//!   `rowsort` compares them as a multiset. `committed` states that the call is of a transaction and commits, its
+//!   elements of a set result, or the one value of another. They compare in the order the call
+//!   delivers them when the engine states the result is in the order of an `order by`, and
+//!   otherwise, or under `rowsort`, as a multiset. `committed` states that the call is of a transaction and commits, its
 //!   rows the transaction's value. With no ORDINAL, the call takes no body and no rows, and the
 //!   handle bound is kept: later calls of NAME in the same open go through it.
 //! - `advance N(s|m|h|d)`: the simulated clock advanced.

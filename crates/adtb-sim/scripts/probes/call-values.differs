@@ -21,9 +21,6 @@ scripts/probes/call-values.test:33: the rows differ
   expected: [users.key(9)]
   actual:   [users.key(2)]
 scripts/probes/call-values.test:38: expected row 1 `X` does not read: at byte 0: expected a key of `users`; got [users.key(3)]
-scripts/probes/call-values.test:43: the rows differ
-  expected: ["bo", "al", "ann"]
-  actual:   ["al", "ann", "bo"]
 scripts/probes/call-values.test:49: expected row 3 repeats row 2; a result holds each row once
 scripts/probes/call-values.test:55: the rows differ
   expected: ["bo", "zed"]

@@ -204,16 +204,17 @@ pub fn directive<R: Runtime>(db: &Database<R>, d: &Directive) -> Result<(), Diff
                 0 => compare(
                     d.line(),
                     &Form::of(&db.schema(), &Ty::Unit),
+                    false,
                     vec![Value::record(Vec::new())],
                     *rowsort,
                     rows,
                 ),
                 1 => {
                     let got = results.remove(0);
-                    let form = got.form().clone();
+                    let (form, ordered) = (got.form().clone(), got.ordered());
                     let vals = values(got)
                         .map_err(|e| differ(d.line(), format!("a row fails: {}", shown(&e))))?;
-                    compare(d.line(), &form, vals, *rowsort, rows)
+                    compare(d.line(), &form, ordered, vals, *rowsort, rows)
                 }
                 _ => Err(differ(d.line(), "a query holds one statement")),
             }
@@ -234,17 +235,19 @@ fn ran<R: Runtime>(
     let Some(rows) = rows else {
         return Ok(());
     };
-    let (form, vals) = match got.pop() {
+    let (form, ordered, vals) = match got.pop() {
         None => (
             Form::of(&db.schema(), &Ty::Unit),
+            false,
             vec![Value::record(Vec::new())],
         ),
         Some(last) => (
             last.form().clone(),
+            last.ordered(),
             values(last).map_err(|e| differ(d.line(), format!("a row fails: {}", shown(&e))))?,
         ),
     };
-    compare(d.line(), &form, vals, false, rows)
+    compare(d.line(), &form, ordered, vals, false, rows)
 }
 
 /// Returns whether `body` is one `read_only deferrable` block, which writes nothing and does not
@@ -334,10 +337,12 @@ fn last_start(body: &str) -> Option<usize> {
 }
 
 /// Compare result `got`, printed at `form`, with the expected `rows` of the directive on `line`
-/// as printed text: in order, or as a multiset under `rowsort`.
+/// as printed text: in order when `ordered`, the engine stating that the rows come in the order
+/// of an `order by`, and otherwise, or under `rowsort`, as a multiset.
 pub fn compare(
     line: usize,
     form: &Form,
+    ordered: bool,
     got: Vec<Value>,
     rowsort: bool,
     rows: &[String],
@@ -374,7 +379,7 @@ pub fn compare(
     if let Some(d) = repeated(line, &want) {
         return Err(d);
     }
-    let same = if rowsort {
+    let same = if rowsort || !ordered {
         let (mut a, mut b) = (printed.clone(), rows.to_vec());
         a.sort();
         b.sort();

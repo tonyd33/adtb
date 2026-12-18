@@ -612,7 +612,10 @@ streams its rows. A temp relation lives in the interactive transaction
 or the one text that declares it, and is gone at its end. Constraints
 hold for ad hoc writes as for any other. Parameters are bound by name, so secrets such as a password
 in `alter role web password p` never appear in the text. Results carry
-their type, since no code was generated for them.
+their type, since no code was generated for them. `ordered` is true
+exactly when the item ends in `order by`, and the rows then come in
+its order ([queries.md](queries.md#141-order-by)); otherwise they come
+in no stated order.
 
 ```rust
 impl Database {
@@ -622,6 +625,7 @@ impl Database {
 pub struct DynRows { /* Iterator<Item = Result<Value, adtb::Error>> */ }
 impl DynRows {
     pub fn ty(&self) -> &Type;
+    pub fn ordered(&self) -> bool;
 }
 ```
 

@@ -912,6 +912,11 @@ impl Terms {
 }
 
 impl Kind {
+    /// Returns whether this delivers the final result in the order of its keys.
+    pub fn is_present(&self) -> bool {
+        matches!(self, Kind::Present { .. })
+    }
+
     /// Returns whether this is a fixpoint, whose variables take a new value each round.
     pub fn is_fix(&self) -> bool {
         matches!(self, Kind::Fix(..))

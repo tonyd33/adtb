@@ -109,16 +109,10 @@ pub(super) fn called(
         Ok((false, _)) if *committed => Err(Differs::at(step, "the call commits nothing")),
         Ok((true, _)) if !*committed => Err(Differs::at(step, "the call commits")),
         Ok((_, mut results)) => match (results.pop(), results.is_empty()) {
-            (Some((_, form, rows)), true) => Ok(Answer::Rows(form, rows)),
+            (Some((_, form, ordered, rows)), true) => Ok(Answer::Rows(form, ordered, rows)),
             _ => Err(Differs::at(step, "the call has other than one result")),
         },
     }
-}
-
-/// Returns the form and elements of `rows`.
-pub(super) fn collected(rows: DynRows) -> Result<(Form, Vec<Value>), Error> {
-    let form = rows.form().clone();
-    Ok((form, rows.collect::<Result<_, _>>()?))
 }
 
 struct Unpark {
@@ -150,17 +144,17 @@ fn asserting(db: &Database<SimRuntime>, step: &Step) -> Result<TaskOptions, Diff
     })
 }
 
-/// The type of the elements, form and elements of one result of a call.
-pub(super) type Typed = (Ty, Form, Vec<Value>);
+/// The type of the elements, form, whether they come in the order of an `order by`, and
+/// elements of one result of a call.
+pub(super) type Typed = (Ty, Form, bool, Vec<Value>);
 
 /// Each result of a call, in order.
 pub(super) type Results = Vec<Typed>;
 
-/// Returns the type of the elements, form and elements of `rows`.
+/// Returns the type of the elements, form, order and elements of `rows`.
 pub(super) fn typed(rows: DynRows) -> Result<Typed, Error> {
-    let ty = rows.ty().clone();
-    let (form, rows) = collected(rows)?;
-    Ok((ty, form, rows))
+    let (ty, form, ordered) = (rows.ty().clone(), rows.form().clone(), rows.ordered());
+    Ok((ty, form, ordered, rows.collect::<Result<_, _>>()?))
 }
 
 /// Where a task's observations stopped.
@@ -182,11 +176,13 @@ pub(super) fn taken(
     loop {
         match task.observe(&waker) {
             Observation::Pending => rt.park(),
-            Observation::Layout(l) => results.push((l.ty().clone(), l.form().clone(), Vec::new())),
+            Observation::Layout(l) => {
+                results.push((l.ty().clone(), l.form().clone(), l.ordered(), Vec::new()));
+            }
             Observation::Batch(b) => {
                 let rows = b.rows().expect("a task submitted for rows has rows");
                 let result = results.last_mut().expect("a layout precedes each batch");
-                result.2.extend(rows.iter().cloned());
+                result.3.extend(rows.iter().cloned());
                 if at_batch {
                     return Stop::Batch;
                 }
@@ -359,7 +355,9 @@ pub(super) fn sent_step(step: &Step, got: Sent) -> Result<(), Differs> {
         (Head::Run, Sent::Done(_)) => Ok(()),
         (Head::Query { rowsort } | Head::Command { rowsort }, Sent::Done(mut results)) => {
             match (results.pop(), results.is_empty()) {
-                (Some((_, form, rows)), true) => call_rows(step, &form, rows, *rowsort),
+                (Some((_, form, ordered, rows)), true) => {
+                    call_rows(step, &form, ordered, rows, *rowsort)
+                }
                 _ => Err(Differs::at(step, "a query holds one statement")),
             }
         }

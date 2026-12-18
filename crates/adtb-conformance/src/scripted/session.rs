@@ -297,7 +297,8 @@ pub(super) fn listed(r: Result<Vec<String>, String>) -> String {
 /// What a `call` step ended with.
 pub(super) enum Answer {
     Bound,
-    Rows(Form, Vec<Value>),
+    /// The form of the rows, whether they come in the order of an `order by`, and the rows.
+    Rows(Form, bool, Vec<Value>),
     /// Refused at the bind or the submit.
     Refused(String),
     /// Admitted through a role's binding, and failed when it completed.
@@ -312,15 +313,16 @@ fn rows_differ(step: &Step, d: Difference) -> Differs {
     }
 }
 
-/// Compare the rows of a call with the step's, in the order the call delivers them, or as a
-/// multiset under `rowsort`.
+/// Compare the rows of a call with the step's as [`engine::compare`] does.
 pub(super) fn call_rows(
     step: &Step,
     form: &Form,
+    ordered: bool,
     got: Vec<Value>,
     rowsort: bool,
 ) -> Result<(), Differs> {
-    engine::compare(step.line, form, got, rowsort, &step.rows).map_err(|d| rows_differ(step, d))
+    engine::compare(step.line, form, ordered, got, rowsort, &step.rows)
+        .map_err(|d| rows_differ(step, d))
 }
 
 /// Returns the values the queries of the step's body evaluate to, one per line.
@@ -754,10 +756,10 @@ impl Script {
             }
             Head::Call { rowsort, error, .. } => {
                 match called(rt, db, &mut self.handles, txns, step)? {
-                    Answer::Rows(form, rows) if error.is_none() => {
-                        call_rows(step, &form, rows, *rowsort)
+                    Answer::Rows(form, ordered, rows) if error.is_none() => {
+                        call_rows(step, &form, ordered, rows, *rowsort)
                     }
-                    Answer::Rows(form, rows) => {
+                    Answer::Rows(form, _, rows) => {
                         let shown = rows
                             .iter()
                             .map(|v| print(v, &form).unwrap_or_else(|e| e.message));

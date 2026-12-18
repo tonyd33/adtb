@@ -420,6 +420,10 @@ Postconditions:
   returns its commit whatever the token does after.
 - A failed call inside an interactive transaction leaves the
   transaction open without its effects.
+- A result's `DynRows::ordered()`, and a task's result `Layout::ordered()`,
+  is true exactly when the root of the ad hoc item or registered body is
+  `Present` ([kernel.md §3](kernel.md#3-kinds-and-their-typing-invariants)): its elements come in the
+  order of its `order by`. Otherwise they come in no stated order.
 
 ### 4.3 Arrow batches and loads
 

@@ -549,7 +549,8 @@ impl<R: Runtime> Call<R> {
             }
             Work::Text => (p.schema().clone(), elem.clone()),
         };
-        let layout = Arc::new(Layout::new(&schema, ty, self.opts.format)?);
+        let ordered = p.ordered(p.items()[0]);
+        let layout = Arc::new(Layout::new(&schema, ty, ordered, self.opts.format)?);
         let stream = Stream {
             production,
             more: true,
@@ -570,7 +571,12 @@ impl<R: Runtime> Call<R> {
         };
         let mut out = VecDeque::new();
         for r in rows {
-            let layout = Arc::new(Layout::new(&schema, r.ty().clone(), self.opts.format)?);
+            let layout = Arc::new(Layout::new(
+                &schema,
+                r.ty().clone(),
+                r.ordered(),
+                self.opts.format,
+            )?);
             let vals: Vec<Val> = r.collect::<Result<_, _>>()?;
             let mut held = self.arena();
             held.grow(vals.iter().map(Val::size).sum())

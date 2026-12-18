@@ -24,11 +24,17 @@ pub enum Format {
 pub struct Layout {
     ty: Ty,
     form: Form,
+    ordered: bool,
     arrow: Option<(Arc<ArrowSchema>, exec::Rows)>,
 }
 
 impl Layout {
-    pub(super) fn new(schema: &Schema, ty: Ty, format: Format) -> Result<Layout, Error> {
+    pub(super) fn new(
+        schema: &Schema,
+        ty: Ty,
+        ordered: bool,
+        format: Format,
+    ) -> Result<Layout, Error> {
         let arrow = match format {
             Format::Rows => None,
             Format::Arrow => Some(arrow::layout(schema, &ty)?),
@@ -36,6 +42,7 @@ impl Layout {
         Ok(Layout {
             form: Form::of(schema, &ty),
             ty,
+            ordered,
             arrow,
         })
     }
@@ -48,6 +55,12 @@ impl Layout {
     /// Returns the form the textual syntax prints each element at.
     pub fn form(&self) -> &Form {
         &self.form
+    }
+
+    /// Returns whether the elements come in the order of an `order by`; otherwise they come in
+    /// no stated order.
+    pub fn ordered(&self) -> bool {
+        self.ordered
     }
 
     /// Returns the schema of the record batches of a task submitted for Arrow.

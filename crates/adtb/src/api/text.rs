@@ -33,6 +33,7 @@ use super::stated::{self, Placing};
 pub struct DynRows {
     ty: Ty,
     form: Form,
+    ordered: bool,
     rows: std::vec::IntoIter<Val>,
 }
 
@@ -50,6 +51,17 @@ impl DynRows {
     /// Returns the form the textual syntax prints each row at.
     pub fn form(&self) -> &Form {
         &self.form
+    }
+
+    /// Returns whether the rows come in the order of an `order by`; otherwise they come in no
+    /// stated order.
+    pub fn ordered(&self) -> bool {
+        self.ordered
+    }
+
+    /// Returns these rows, in the order of an `order by` when `ordered`.
+    pub(super) fn delivered(self, ordered: bool) -> DynRows {
+        DynRows { ordered, ..self }
     }
 }
 
@@ -419,6 +431,11 @@ impl Prepared {
         &self.items.items
     }
 
+    /// Returns whether item `t` delivers its result in the order of an `order by`.
+    pub(super) fn ordered(&self, t: Tm) -> bool {
+        self.terms.kind(t).is_present()
+    }
+
     /// Returns the requirements of what the items of ad hoc text and the terms of its commands
     /// read and write.
     ///
@@ -503,7 +520,9 @@ impl Prepared {
                 Ty::Set(elem) | Ty::NonEmpty(elem) => {
                     let elements =
                         write::elements(o.result).map_err(|b| Error::internal(Broken::Write(b)))?;
-                    out.push(rows(schema, elem.as_ref().clone(), elements));
+                    out.push(
+                        rows(schema, elem.as_ref().clone(), elements).delivered(self.ordered(*t)),
+                    );
                 }
                 _ => out.push(rows(schema, ty.clone(), vec![o.result])),
             }
@@ -516,11 +535,12 @@ impl Prepared {
     }
 }
 
-/// Returns `rows`, each a value of `ty`.
+/// Returns `rows`, each a value of `ty`, in no stated order.
 pub(super) fn rows(schema: &Schema, ty: Ty, rows: Vec<Val>) -> DynRows {
     DynRows {
         form: Form::of(schema, &ty),
         ty,
+        ordered: false,
         rows: rows.into_iter(),
     }
 }

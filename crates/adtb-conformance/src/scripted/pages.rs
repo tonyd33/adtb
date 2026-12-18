@@ -301,7 +301,7 @@ fn next_said(text: &str) -> Option<(usize, &'static str, Kind, bool, usize)> {
 /// Returns each row of the run of `verify` that holds the database, its finding text written as
 /// `seen` writes it, printed and sorted.
 pub(super) fn held(t: Testing<'_, SimRuntime>, seen: &Seen<'_>) -> Result<Vec<String>, String> {
-    let (ty, form, rows) = match t.verify_holding().and_then(typed) {
+    let (ty, form, _, rows) = match t.verify_holding().and_then(typed) {
         Ok(found) => found,
         Err(e) => return Ok(vec![format!("verify fails: {e:?}")]),
     };

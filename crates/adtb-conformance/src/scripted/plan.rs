@@ -27,7 +27,7 @@ pub(super) fn compare(step: &Step, mut results: Results) -> Result<(), Differs> 
         return Err(at("the expected document states no `format`".into()));
     }
     unsound(&want, "").map_err(|(path, why)| at(format!("the expected `{path}` {why}")))?;
-    let (Some((_, form, rows)), true) = (results.pop(), results.is_empty()) else {
+    let (Some((_, form, _, rows)), true) = (results.pop(), results.is_empty()) else {
         return Err(at("the body has no one explain result".into()));
     };
     let document = field(&form, &rows, "document")
@@ -109,7 +109,7 @@ fn member<'a>(doc: &'a mut Json, path: &str) -> Option<&'a mut Json> {
 pub(super) fn text(step: &Step, mut results: Results) -> Result<(), Differs> {
     let at = |m: &str| Differs::at(step, m);
     let (document, text) = match (results.pop(), results.is_empty()) {
-        (Some((_, form, rows)), true) => {
+        (Some((_, form, _, rows)), true) => {
             (field(&form, &rows, "document"), field(&form, &rows, "text"))
         }
         _ => (None, None),

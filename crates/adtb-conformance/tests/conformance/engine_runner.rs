@@ -49,14 +49,6 @@ query rowsort
 }
 
 #[test]
-fn a_set_result_without_rowsort_is_in_printed_order() {
-    assert_eq!(
-        vec!["got [1, 2]".to_string()],
-        differences("query\n  from t in ts select t.n\n----\n2\n1\n")
-    );
-}
-
-#[test]
 fn a_refusal_with_another_reason_differs() {
     let found = differences("error Violated\n  insert ts { id: ts.key(1), n: 5 }\n");
     assert_eq!(1, found.len());

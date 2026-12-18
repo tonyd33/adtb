@@ -71,7 +71,7 @@ pub(super) fn acted(
         Act::Submit { .. } => unreachable!("a submit returns above"),
     };
     for result in results.iter_mut() {
-        result.2.clear();
+        result.3.clear();
     }
     let got = match taken(rt, task, results, *want == Until::Batch) {
         Stop::Batch => Until::Batch,
@@ -89,7 +89,7 @@ pub(super) fn acted(
     }
     match results.last() {
         _ if got == Until::Batch => Ok(()),
-        Some((_, form, rows)) => call_rows(step, form, rows.clone(), false),
+        Some((_, form, ordered, rows)) => call_rows(step, form, *ordered, rows.clone(), false),
         None => settled(step, None, Ok(Vec::new()), "the rows differ"),
     }
 }

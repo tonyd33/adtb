@@ -315,6 +315,7 @@ impl Checked {
             Ty::Set(t) | Ty::NonEmpty(t) => t.as_ref().clone(),
             t => t.clone(),
         };
+        let ordered = rows.ordered();
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
         for v in rows {
@@ -323,7 +324,7 @@ impl Checked {
                 out.push(v);
             }
         }
-        Ok(super::text::rows(self.schema(), ty, out))
+        Ok(super::text::rows(self.schema(), ty, out).delivered(ordered))
     }
 
     /// Record the queries and transactions of a bundle whose calls run in `bundles`.
