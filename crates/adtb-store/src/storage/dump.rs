@@ -707,6 +707,12 @@ impl<R: Runtime> EntryReader<'_, R> {
         }
     }
 
+    /// Read the rest of the entry, failing as a read of it fails when it does not check.
+    pub fn rest_checked(&mut self) -> Result<(), BackupError> {
+        while self.next()? {}
+        Ok(())
+    }
+
     /// Returns the failure a read through `io::Read` met, taking it.
     pub fn failure(&mut self) -> Option<BackupError> {
         self.failed.take()
