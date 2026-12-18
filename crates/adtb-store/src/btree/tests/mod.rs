@@ -7,6 +7,8 @@ use super::tree::{prefix_end, separator};
 use super::{BTree, FORMAT};
 use crate::storage::{FIRST_EDITABLE, HEADER_LEN, PageKind, Pid, header_edit};
 
+mod threads;
+
 const PAGE: usize = 4096;
 
 fn run_entry(entry: &[u8], key_len: usize, counted: bool) -> RunEntry {

@@ -9,8 +9,6 @@ mod unlink;
 mod verify;
 
 #[cfg(test)]
-mod btree_threads_tests;
-#[cfg(test)]
 mod tests;
 
 pub use index::{Index, check_key};

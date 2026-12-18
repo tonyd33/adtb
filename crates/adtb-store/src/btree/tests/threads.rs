@@ -371,9 +371,10 @@ fn inner_pages_dissolved_by_many_threads_stay_linearizable_by_key() {
     const SEEDS: Range<u64> = 0..3;
     let mut overlaps = 0;
     for seed in sweep(SEEDS) {
-        let before = super::unlink::UNLINKED[super::unlink::DISSOLVED].load(Relaxed);
+        let before = super::super::unlink::UNLINKED[super::super::unlink::DISSOLVED].load(Relaxed);
         overlaps += concurrent_run(seed, 5, 40, 32, Keys::Runs(64), Shape::Long).1;
-        let dissolved = super::unlink::UNLINKED[super::unlink::DISSOLVED].load(Relaxed) - before;
+        let dissolved =
+            super::super::unlink::UNLINKED[super::super::unlink::DISSOLVED].load(Relaxed) - before;
         assert!(dissolved >= 4, "seed {seed}: {dissolved} pages dissolved");
     }
     assert!(
@@ -697,7 +698,7 @@ fn restarted(rt: SimRuntime, world: &Mutex<World>, shape: Shape, repaired: &mut 
 /// between crashes; the profile `deep` sweeps seeds 0..6 at its size.
 #[test]
 fn threads_crashed_together_recover_a_prefix_of_each_threads_operations() {
-    use super::unlink::{DISSOLVED, UNLINKED};
+    use super::super::unlink::{DISSOLVED, UNLINKED};
     const SEEDS: Range<u64> = 0..3;
     let seeds = if every_case() { sweep(0..6) } else { SEEDS };
     let (mut crashes, mut repaired, mut dissolved) = (0, 0, 0);
@@ -932,7 +933,7 @@ fn held(pager: &Pager<SimRuntime>, tree: &BTree) -> (usize, usize) {
         .map(|&p| pager.read(p).unwrap())
         .filter(|page| {
             let leaf = kind(page) == PageKind::IndexLeaf as u16;
-            leaf && super::node::Node::new(page).unwrap().count() > 0
+            leaf && super::super::node::Node::new(page).unwrap().count() > 0
         })
         .count();
     (pages.len(), full)
@@ -945,7 +946,7 @@ fn held(pager: &Pager<SimRuntime>, tree: &BTree) -> (usize, usize) {
 /// scattered order down to 40; every way an unlink takes is reached.
 #[test]
 fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
-    use super::unlink::{ABOVE_ONE, ACROSS_PARENTS, ONTO_LEFT, UNLINKED};
+    use super::super::unlink::{ABOVE_ONE, ACROSS_PARENTS, ONTO_LEFT, UNLINKED};
     let long = |id: u32| {
         let mut e = vec![7; 600];
         e.extend_from_slice(&id.to_be_bytes());
