@@ -22,23 +22,23 @@ query rowsort
 query
   exists u in users where u.name == "zed"
 ----
-false
+False
 query
   exists u in users
 ----
-true
+True
 query
   not exists d in phones where d.seen > 100
 ----
-true
+True
 query
   exists x in (from u in users where false select u)
 ----
-false
+False
 # exists has the value of a count above zero.
 query rowsort
   from u in users select { name: u.name, a: exists d in u.<phones.owner, b: count(d for d in u.<phones.owner) > 0 }
 ----
-{ name: "ann", a: true, b: true }
-{ name: "bo", a: false, b: false }
-{ name: "cy", a: false, b: false }
+{ a: False, b: False, name: "bo" }
+{ a: False, b: False, name: "cy" }
+{ a: True, b: True, name: "ann" }

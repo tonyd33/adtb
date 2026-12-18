@@ -58,8 +58,8 @@ query rowsort
   from s in items group s by tag(s.stage) into g
   select { stage: g.key, n: count(x for x in g) }
 ----
-{ stage: Draft, n: 1 }
-{ stage: Sent, n: 2 }
+{ n: 1, stage: Draft }
+{ n: 2, stage: Sent }
 # A match on a tag names every constructor.
 query rowsort
   from i in identities

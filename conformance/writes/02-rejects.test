@@ -48,7 +48,7 @@ Out { id: outs.key(3), n: 3 }
 query
   from j in out_rejects select { line: j.line, source: j.source, raw: j.raw, reason: j.reason }
 ----
-{ line: 2, source: "raws", raw: "Raw { id: raws.key(2), n: -1 }", reason: "negative" }
+{ line: 2, raw: "Raw { id: raws.key(2), n: -1 }", reason: "negative", source: "raws" }
 error BadInput
   insert outs from (
     from r in raws select { id: outs.key(10 + value(key r)), n: if r.n > 0 then r.n else reject "negative" })

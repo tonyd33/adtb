@@ -9,27 +9,27 @@ schema
 query
   nan() == nan()
 ----
-true
+True
 query
   nan() != nan()
 ----
-false
+False
 query
   nan() > inf()
 ----
-true
+True
 query
   inf() < nan()
 ----
-true
+True
 query
   nan() == inf()
 ----
-false
+False
 query
   -inf() < f(-1e300)
 ----
-true
+True
 run
   insert metrics { id: metrics.key(1), v: 150.0 }
   insert metrics { id: metrics.key(2), v: nan() }

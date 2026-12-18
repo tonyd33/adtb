@@ -22,9 +22,9 @@ query rowsort
                                 (from p in posts where p.author == key u select p))
                    select p.id }
 ----
-{ user: "ann", latest: [posts.key(2), posts.key(4), posts.key(5)] }
-{ user: "bo", latest: [posts.key(3)] }
-{ user: "cy", latest: [] }
+{ latest: [], user: "cy" }
+{ latest: [posts.key(2), posts.key(4), posts.key(5)], user: "ann" }
+{ latest: [posts.key(3)], user: "bo" }
 # Ties on the first key are broken by the next.
 query
   from p in (top 1 by (p.at desc, key p) (from p in posts select p)) select p.id
@@ -55,9 +55,9 @@ query rowsort
   select { user: u.name, n: count(x for x in (top count(p for p in posts where p.author == key u) by key p
                                                  (from p in posts select key p))) }
 ----
-{ user: "ann", n: 4 }
-{ user: "bo", n: 1 }
-{ user: "cy", n: 0 }
+{ n: 0, user: "cy" }
+{ n: 1, user: "bo" }
+{ n: 4, user: "ann" }
 # Top is a set: an enclosing order by orders the final result.
 query
   from p in (top 3 by (p.at, key p) (from p in posts select p)) select p order by p.at desc

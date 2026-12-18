@@ -30,11 +30,11 @@ Profile { id: profiles.key(2), phone: Some { value: "555" }, n: None }
 query
   ok(1) == ok(1)
 ----
-true
+True
 query
   ok(1) == err("1")
 ----
-false
+False
 error Invalid
   ok(1) < ok(2)
 error Invalid

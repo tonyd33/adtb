@@ -22,4 +22,4 @@ query rowsort
   from t in things select t
 ----
 C { id: things.key(2), u: None }
-N { id: things.key(1), inner: A { x: 1 }, u: None }
+N { id: things.key(1), u: None, inner: A { x: 1 } }

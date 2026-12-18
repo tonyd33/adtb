@@ -109,16 +109,16 @@ query
     raws: count(x for x in raws), invoices: count(x for x in invoices),
     sessions: count(x for x in sessions) }
 ----
-{ users: 3, identities: 4, posts: 5, phones: 2, follows: 3, employees: 2, orders: 4, resets: 1, raws: 2, invoices: 3, sessions: 2 }
+{ employees: 2, follows: 3, identities: 4, invoices: 3, orders: 4, phones: 2, posts: 5, raws: 2, resets: 1, sessions: 2, users: 3 }
 
 # a_generator_depends_on_an_earlier_one
 query rowsort
   from u in users, i in u.<identities.user select { name: u.name, id: key i }
 ----
-{ name: "ann", id: identities.key(uuid("00000000-0000-7000-8000-000000000001")) }
-{ name: "ann", id: identities.key(uuid("00000000-0000-7000-8000-000000000002")) }
-{ name: "bo", id: identities.key(uuid("00000000-0000-7000-8000-000000000003")) }
-{ name: "bo", id: identities.key(uuid("00000000-0000-7000-8000-000000000004")) }
+{ id: identities.key(uuid("00000000-0000-7000-8000-000000000001")), name: "ann" }
+{ id: identities.key(uuid("00000000-0000-7000-8000-000000000002")), name: "ann" }
+{ id: identities.key(uuid("00000000-0000-7000-8000-000000000003")), name: "bo" }
+{ id: identities.key(uuid("00000000-0000-7000-8000-000000000004")), name: "bo" }
 
 # arms_returning_rows_join_at_the_sum
 query rowsort
@@ -147,18 +147,18 @@ query rowsort
   | Google g    -> { owner: g.user, login: g.gid }
   | Apple a     -> { owner: a.user, login: a.sub }
 ----
-{ owner: users.key(1), login: "ann@example.com" }
-{ owner: users.key(1), login: "g-ann" }
-{ owner: users.key(2), login: "root" }
-{ owner: users.key(2), login: "a-bo" }
+{ login: "a-bo", owner: users.key(2) }
+{ login: "ann@example.com", owner: users.key(1) }
+{ login: "g-ann", owner: users.key(1) }
+{ login: "root", owner: users.key(2) }
 
 # an_optional_backlink_skips_none
 query rowsort
   from u in users select { name: u.name, n: count(s for s in u.<sessions.owner) }
 ----
-{ name: "ann", n: 1 }
-{ name: "bo", n: 0 }
-{ name: "cy", n: 0 }
+{ n: 0, name: "bo" }
+{ n: 0, name: "cy" }
+{ n: 1, name: "ann" }
 
 # a_nested_result_keeps_rows_with_nothing_related
 query rowsort
@@ -184,16 +184,16 @@ query rowsort
   from i in identities group i by i.user into g
   select { user: g.key, n: count(x for x in g) }
 ----
-{ user: users.key(1), n: 2 }
-{ user: users.key(2), n: 2 }
+{ n: 2, user: users.key(1) }
+{ n: 2, user: users.key(2) }
 
 # an_aggregate_over_a_group_is_over_a_nonempty_range
 query rowsort
   from o in orders group o by o.user into g
   select { user: g.key, top: max(x.total for x in g) }
 ----
-{ user: users.key(1), top: 100 }
-{ user: users.key(2), top: 30 }
+{ top: 100, user: users.key(1) }
+{ top: 30, user: users.key(2) }
 
 # an_aggregate_over_a_possibly_empty_range_is_optional
 query rowsort
@@ -216,10 +216,10 @@ query rowsort
 query rowsort
   from u in active(), l in logins_of(key u) select { name: u.name, login: l }
 ----
-{ name: "ann", login: "ann@example.com" }
-{ name: "ann", login: "g-ann" }
-{ name: "bo", login: "root" }
-{ name: "bo", login: "a-bo" }
+{ login: "a-bo", name: "bo" }
+{ login: "ann@example.com", name: "ann" }
+{ login: "g-ann", name: "ann" }
+{ login: "root", name: "bo" }
 
 # a_function_takes_a_lambda
 query rowsort
@@ -250,9 +250,9 @@ query rowsort
   latest: top 3 by (p.created_at desc, key p)
   (from p in posts where p.author == key u select p) }
 ----
-{ user: User { id: users.key(1), name: "ann" }, latest: [Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }, Post { id: posts.key(4), author: users.key(1), created_at: 1970-01-01T00:00:00.000040Z, title: "fourth" }, Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }] }
-{ user: User { id: users.key(2), name: "bo" }, latest: [Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }] }
-{ user: User { id: users.key(3), name: "cy" }, latest: [] }
+{ latest: [Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }, Post { id: posts.key(4), author: users.key(1), created_at: 1970-01-01T00:00:00.000040Z, title: "fourth" }, Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }], user: User { id: users.key(1), name: "ann" } }
+{ latest: [Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }], user: User { id: users.key(2), name: "bo" } }
+{ latest: [], user: User { id: users.key(3), name: "cy" } }
 
 # a_checked_operator_returns_none_where_it_would_fault
 query rowsort

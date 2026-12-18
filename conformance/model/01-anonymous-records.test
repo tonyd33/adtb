@@ -2,11 +2,11 @@
 query
   { a: 1, b: "x" } == { b: "x", a: 1 }
 ----
-true
+True
 query
   { a: 1, b: "x" } == { a: 1, b: "y" }
 ----
-false
+False
 query rowsort
   (from x in [1] select { a: x, b: "p" }) union (from y in [2] select { b: "q", a: y })
 ----

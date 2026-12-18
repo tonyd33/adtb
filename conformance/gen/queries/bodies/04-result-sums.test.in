@@ -84,7 +84,7 @@ error Invalid
 query rowsort
   from l in sign_ins() select l
 ----
-Local { id: identities.key(1), email: "ann@example.com" }
+Local { email: "ann@example.com", id: identities.key(1) }
 Remote { id: identities.key(2), provider: "google" }
 Remote { id: identities.key(3), provider: "google" }
 Remote { id: identities.key(4), provider: "apple" }

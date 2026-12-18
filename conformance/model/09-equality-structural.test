@@ -8,48 +8,48 @@ schema
 query
   Sent { at: 1 } == Sent { at: 1 }
 ----
-true
+True
 query
   Sent { at: 1 } == Sent { at: 2 }
 ----
-false
+False
 query
   Sent { at: 1 } == Paid { at: 1 }
 ----
-false
+False
 query
   Stage.Draft == Draft
 ----
-true
+True
 query
   Point { x: 1, y: 2 } == Point { x: 1, y: 2 }
 ----
-true
+True
 query
   { a: [1, 2], b: "x" } == { a: [2, 1], b: "x" }
 ----
-true
+True
 query
   [1, 2] == [2, 1, 2]
 ----
-true
+True
 query
   [1, 2] == [1, 2, 3]
 ----
-false
+False
 query
   users.key(1) == users.key(1)
 ----
-true
+True
 query
   users.key(1) != users.key(2)
 ----
-true
+True
 query
   Some { value: users.key(1) } == Some { value: users.key(1) }
 ----
-true
+True
 query
   Point { x: 1, y: 2 } == { x: 1, y: 2 }
 ----
-true
+True

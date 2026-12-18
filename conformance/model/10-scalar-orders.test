@@ -18,7 +18,7 @@ query
 query
   -(1.5) < 1.25
 ----
-true
+True
 query
   [1h, 90s, -(1s), 1d]
 ----
@@ -29,18 +29,18 @@ query
 query
   Instant.parse("1969-12-31T23:59:59Z") < Instant.parse("1970-01-01T00:00:00Z")
 ----
-true
+True
 query
   Date.parse("2025-12-31") < Date.parse("2026-01-01")
 ----
-true
+True
 query
   Time.parse("09:30:00") < Time.parse("10:00:00")
 ----
-true
+True
 query
   DateTime.parse("2026-01-01T23:59:59") < DateTime.parse("2026-01-02T00:00:00")
 ----
-true
+True
 error Invalid
   Period.parse("P1M0D") < Period.parse("P2M0D")

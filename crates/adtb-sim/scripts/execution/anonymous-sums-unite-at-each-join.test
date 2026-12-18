@@ -16,54 +16,54 @@ run
 query rowsort
   from r in rs select match r.v | 1 -> A { x: P { n: 1 } } | _ -> A { x: Q { m: 2 } }
 ----
-  A { x: P { n: 1 } }
-  A { x: Q { m: 2 } }
+A { x: P { n: 1 } }
+A { x: Q { m: 2 } }
 
 query rowsort
   from r in rs select if r.v == 1 then A { x: P { n: 1 } } else A { x: Q { m: 2 } }
 ----
-  A { x: P { n: 1 } }
-  A { x: Q { m: 2 } }
+A { x: P { n: 1 } }
+A { x: Q { m: 2 } }
 
 query rowsort
   (from r in rs where r.v == 1 select A { x: P { n: 1 } })
     union (from r in rs where r.v == 2 select A { x: Q { m: 2 } })
 ----
-  A { x: P { n: 1 } }
-  A { x: Q { m: 2 } }
+A { x: P { n: 1 } }
+A { x: Q { m: 2 } }
 
 query rowsort
   [A { x: P { n: 1 } }, A { x: Q { m: 2 } }]
 ----
-  A { x: P { n: 1 } }
-  A { x: Q { m: 2 } }
+A { x: P { n: 1 } }
+A { x: Q { m: 2 } }
 
 query
   A { x: P { n: 1 } } == A { x: Q { m: 1 } }
 ----
-  false
+False
 
 query
   two(A { x: P { n: 1 } }, A { x: Q { m: 2 } })
 ----
-  A { x: Q { m: 2 } }
+A { x: Q { m: 2 } }
 
 query
   from v in [A { x: P { n: 1 } }] select two(v, A { x: Q { m: 2 } })
 ----
-  A { x: Q { m: 2 } }
+A { x: Q { m: 2 } }
 
 query rowsort
   [Some { value: A { x: P { n: 1 } } }, Some { value: A { x: Q { m: 2 } } }]
 ----
-  Some { value: A { x: P { n: 1 } } }
-  Some { value: A { x: Q { m: 2 } } }
+Some { value: A { x: P { n: 1 } } }
+Some { value: A { x: Q { m: 2 } } }
 
 query rowsort
   fix s = [A { x: P { n: 1 } }] union (from a in s select A { x: Q { m: 2 } }) in s
 ----
-  A { x: P { n: 1 } }
-  A { x: Q { m: 2 } }
+A { x: P { n: 1 } }
+A { x: Q { m: 2 } }
 
 error Invalid { detail: "the anonymous sum of `P` and `Q` holds itself in field `p` of `Q`" }
   from r in rs from v in [P { n: r.v }] select if r.v == 1 then v else Q { p: v }

@@ -38,8 +38,8 @@ error Violated { constraint: "m::ts.unique(z) in (A1 | B)", report: 2 rows, reda
 query rowsort
   from t in ts select { n: t.id, f: f(t) }
 ----
-{ n: 1, f: 1 }
-{ n: 3, f: 1 }
+{ f: 1, n: 1 }
+{ f: 1, n: 3 }
 
 migrate
   module m
@@ -50,8 +50,8 @@ reopen
 query rowsort
   from t in ts select { n: t.id, f: f(t) }
 ----
-{ n: 1, f: 1 }
-{ n: 3, f: 1 }
+{ f: 1, n: 1 }
+{ f: 1, n: 3 }
 
 migrate
   module m
@@ -68,5 +68,5 @@ reopen
 query rowsort
   from t in ts select { n: t.id, f: f(t) }
 ----
-{ n: 1, f: 4 }
-{ n: 3, f: 4 }
+{ f: 4, n: 1 }
+{ f: 4, n: 3 }

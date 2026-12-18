@@ -12,4 +12,4 @@ error Invalid
 query
   matches("A", "(?i)a")
 ----
-true
+True

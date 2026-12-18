@@ -19,7 +19,7 @@ as web call web-1.0 2
 as web call web-1.0 6 committed
   "new"
 ----
-shop::customers.key(3)
+customers.key(3)
 
 query
   from c in customers where c.name == "new" select c.name

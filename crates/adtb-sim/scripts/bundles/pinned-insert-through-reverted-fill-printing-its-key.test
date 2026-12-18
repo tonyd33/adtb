@@ -46,10 +46,10 @@ call web-1.0 2 committed
 query rowsort
   from o in os select { n: o.n, filled: o.x == print(o.id) }
 ----
-{ filled: true, n: 1 }
-{ filled: true, n: 5 }
-{ filled: true, n: 11 }
-{ filled: true, n: 15 }
+{ filled: True, n: 1 }
+{ filled: True, n: 11 }
+{ filled: True, n: 15 }
+{ filled: True, n: 5 }
 
 query
   count(x for x in (from o in os select o.x))

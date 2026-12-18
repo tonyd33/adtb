@@ -102,4 +102,4 @@ Zed { n: 1 }
 query
   Zed == Alpha
 ----
-false
+False

@@ -35,5 +35,5 @@ reopen
 query rowsort
   from t in ts select t
 ----
-A { f: false, g: true, id: ts.key(2), n: 1 }
-A { f: true, g: true, id: ts.key(1), n: 1 }
+A { id: ts.key(1), n: 1, f: True, g: True }
+A { id: ts.key(2), n: 1, f: False, g: True }

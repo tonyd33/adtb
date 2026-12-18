@@ -104,8 +104,8 @@ migrate
 query rowsort
   from v in vs select match v | A a -> { c: "A", b: false, n: a.n, g: 0 } | C c -> { c: "C", b: c.b, n: c.n, g: c.g }
 ----
-{ b: false, c: "C", g: 6, n: 2 }
-{ b: true, c: "C", g: 5, n: 1 }
+{ b: False, c: "C", g: 6, n: 2 }
+{ b: True, c: "C", g: 5, n: 1 }
 
 migrate
   module ts

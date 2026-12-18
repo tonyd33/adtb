@@ -28,7 +28,7 @@ query
 query
   from j in out_rejects where j.line == 2 select matches(j.reason, "`id`")
 ----
-true
+True
 query
   count(l for l in (from j in out_rejects select j.load))
 ----

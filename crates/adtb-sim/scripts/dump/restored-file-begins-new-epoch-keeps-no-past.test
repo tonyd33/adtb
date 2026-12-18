@@ -24,7 +24,7 @@ error HistoryUnavailable { oldest: $R }
 query
   $R.epoch > $P.epoch
 ----
-true
+True
 
 run
   insert users { name: "eve" }

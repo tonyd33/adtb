@@ -35,7 +35,7 @@ query
 query
   from w in sys::wait_totals where w.fingerprint == None select { reason: w.reason, query: w.query, count: w.count, within_the_advance: w.time >= 3s and w.time < 4s }
 ----
-{ count: 3, query: None, reason: Internal { what: "capacity for its next batch" }, within_the_advance: true }
+{ count: 3, query: None, reason: Internal { what: "capacity for its next batch" }, within_the_advance: True }
 
 query
   count(1 for w in sys::wait_totals where w.fingerprint != None)

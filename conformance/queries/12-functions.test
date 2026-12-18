@@ -26,9 +26,9 @@ run
 query rowsort
   from u in active(), l in logins_of(key u) select { name: u.name, login: l }
 ----
-{ name: "ann", login: "ann@x" }
-{ name: "ann", login: "g-ann" }
-{ name: "bo", login: "g-bo" }
+{ login: "ann@x", name: "ann" }
+{ login: "g-ann", name: "ann" }
+{ login: "g-bo", name: "bo" }
 query
   from u in active() select u.name
 ----

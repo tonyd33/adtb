@@ -40,7 +40,7 @@ query rowsort
 query rowsort
   from x in shapes.Circle select { r: x.r, label: x.label }
 ----
-{ r: 5, label: "c" }
+{ label: "c", r: 5 }
 query rowsort
   from x in shapes.Blob select x.label
 ----

@@ -70,7 +70,7 @@ query
 query
   { record: print({ b: "x", a: 1 }), unit_record: print({}), email: print(Email("a@b")), tag: print((Tag Stage).parse("Sent")), span: print(span(3, 7)), spaced: (Span I64).parse(" span( 3 ,7 ) ") == Some { value: span(3, 7) } }
 ----
-{ email: "Email(\"a@b\")", record: "{ a: 1, b: \"x\" }", spaced: true, span: "span(3, 7)", tag: "Some { value: Sent }", unit_record: "{}" }
+{ email: "Email(\"a@b\")", record: "{ a: 1, b: \"x\" }", spaced: True, span: "span(3, 7)", tag: "Some { value: Sent }", unit_record: "{}" }
 query
   from t in at("1970-01-01T00:00:00Z")
   select print(Social { id: logins.key(uuid("01010101-0101-0101-0101-010101010101")), user: users.key(4), sub: "s", at: t })
@@ -84,4 +84,4 @@ query
 query
   { set: print(Some { value: [2, 1] }) == print((Set I64).parse("[1, 2, 2]")), text: print(Text.parse("\"\u{e9}\"")) == print(Text.parse("\"e\\u{301}\"")) }
 ----
-{ set: true, text: true }
+{ set: True, text: True }

@@ -9,16 +9,16 @@ run
 query
   true == True
 ----
-true
+True
 query
   False < True
 ----
-true
+True
 query
   from f in flags select f.on
 ----
-false
-true
+False
+True
 query
   from f in flags select match f.on | True -> "on" | False -> "off"
 ----

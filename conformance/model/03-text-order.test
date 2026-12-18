@@ -18,27 +18,27 @@ query
 query
   "Z" < "a"
 ----
-true
+True
 query
   "z" < "é"
 ----
-true
+True
 query
   "a" < "ab"
 ----
-true
+True
 query
   "" < "a"
 ----
-true
+True
 query
   collate("a", "und@cldr-49") < collate("B", "und@cldr-49")
 ----
-true
+True
 query
   collate("x", "und@cldr-49") == collate("x", "und@cldr-49")
 ----
-true
+True
 query
   from p in people where p.name == "a" or p.name == "B" select p order by collate(p.name, "und@cldr-49")
 ----

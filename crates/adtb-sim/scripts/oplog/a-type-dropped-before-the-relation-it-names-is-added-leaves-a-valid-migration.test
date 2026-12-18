@@ -23,4 +23,4 @@ run
 query
   from z in zs select z.id == zs.key(1)
 ----
-true
+True

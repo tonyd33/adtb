@@ -21,7 +21,7 @@ query
 query
   from c in channels.Mail select { owner: c.owner, address: c.address }
 ----
-{ owner: "ann", address: "a@x" }
+{ address: "a@x", owner: "ann" }
 query
   from c in channels.(Phone | Pager) select c.number
 ----

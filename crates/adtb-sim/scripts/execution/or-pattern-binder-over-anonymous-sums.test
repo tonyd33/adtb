@@ -9,5 +9,5 @@ query rowsort
   from v in (from u in users select match u.name | "ann" -> A { x: P { n: 1 } } | _ -> B { x: Q { m: 2 } })
   select match v | A { x } | B { x } -> x
 ----
-  P { n: 1 }
-  Q { m: 2 }
+P { n: 1 }
+Q { m: 2 }

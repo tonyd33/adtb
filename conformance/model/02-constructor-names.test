@@ -14,7 +14,7 @@ Red
 query
   Color.Red == Color.Red
 ----
-true
+True
 query
   from l in lamps where l.light == Light.Red select key l
 ----

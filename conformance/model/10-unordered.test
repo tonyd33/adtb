@@ -11,7 +11,7 @@ run
 query
   Draft == Draft
 ----
-true
+True
 error Invalid
   Draft < Sent { at: 1 }
 error Invalid

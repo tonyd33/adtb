@@ -15,7 +15,7 @@ run
 query
   Cents(-1) < Cents(1)
 ----
-true
+True
 query
   from c in countries select key c
 ----
@@ -25,7 +25,7 @@ countries.key("PT")
 query
   users.key(2) < users.key(10)
 ----
-true
+True
 query
   from u in users select u order by u.id desc
 ----

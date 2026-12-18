@@ -6,56 +6,56 @@ schema
 query
   i32_of(5) == 5
 ----
-true
+True
 query
   i32_of(5) != 5
 ----
-false
+False
 query
   2.50 == 2.5
 ----
-true
+True
 query
   2.50 != 2.51
 ----
-true
+True
 query
   90s == 1min + 30s
 ----
-true
+True
 query
   "abc" == "ab" ++ "c"
 ----
-true
+True
 query
   b("0x0001") == b("0x01")
 ----
-false
+False
 query
   Date.parse("2026-10-25") == Date.parse("2026-10-25")
 ----
-true
+True
 query
   Instant.parse("2026-10-25T00:00:00Z") == Instant.parse("2026-10-25T00:00:00.000000Z")
 ----
-true
+True
 query
   Time.parse("09:30:00") == Time.parse("09:30:00.000000")
 ----
-true
+True
 query
   DateTime.parse("2026-10-25T09:30:00") == DateTime.parse("2026-10-25T09:30:01")
 ----
-false
+False
 query
   Period.parse("P1M0D") == Period.parse("P1M0D")
 ----
-true
+True
 query
   Period.parse("P0M7D") == Some { value: days(7) }
 ----
-true
+True
 query
   Period.parse("P1M0D") == Period.parse("P0M30D")
 ----
-false
+False

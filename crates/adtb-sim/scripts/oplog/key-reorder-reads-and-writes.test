@@ -47,8 +47,8 @@ run
 query rowsort
   from o in orders select { w: o.price.w, z: o.price.z, t: o.price.t }
 ----
-{ w: "w1x", z: "b1", t: Paid }
-{ w: "w3", z: "b3", t: Free }
+{ t: Free, w: "w3", z: "b3" }
+{ t: Paid, w: "w1x", z: "b1" }
 
 run
   transact
@@ -59,4 +59,4 @@ run
 query rowsort
   from n in notes select { t: n.line.t, b: n.line.b, w: n.line.o.price.w }
 ----
-{ t: Paid, b: "l1", w: "w3" }
+{ b: "l1", t: Paid, w: "w3" }

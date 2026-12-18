@@ -54,7 +54,7 @@ NaN
 query
   from r in read_ndjson("data/scan/escapes.ndjson", Small) select r.name
 ----
-"a\"b\\c\n\u{e9}\u{1f600}"
+"a\"b\\c\né😀"
 # A number for a scalar the mapping writes as a string, and a line that is not JSON, do not convert.
 error BadInput { source: "data/scan/number-id.ndjson", line: 1 }
   read_ndjson("data/scan/number-id.ndjson", Small)

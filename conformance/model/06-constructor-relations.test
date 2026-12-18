@@ -32,11 +32,11 @@ identities.key(4)
 query
   (from i in identities.(Apple | Google) select i) == (from i in identities.OAuth select i)
 ----
-true
+True
 query
   ((from i in identities.EmailPass select i) union (from i in identities.OAuth select i)) == (from i in identities select i)
 ----
-true
+True
 query
   from i in identities.OAuth select match i | Google g -> g.gid | Apple a -> a.sub
 ----

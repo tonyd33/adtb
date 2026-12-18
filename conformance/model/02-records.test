@@ -23,7 +23,7 @@ query
 query
   Point { id: points.key(1), x: 1, y: 2 } == Point.Point { id: points.key(1), x: 1, y: 2 }
 ----
-true
+True
 query
   from p in points where p == Point { id: points.key(1), x: 1, y: 2 } select p.y
 ----

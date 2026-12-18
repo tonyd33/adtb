@@ -38,7 +38,7 @@ None
 query
   { half_even: i64(f(2.5), HalfEven), neg_half_even: i64(f(-2.5), HalfEven), neg_half_up: i64(f(-2.5), HalfUp), half_down: i64(f(2.5), HalfDown), neg_up: i64(f(-2.1), Up) }
 ----
-{ half_even: 2, neg_half_even: -2, neg_half_up: -3, half_down: 2, neg_up: -3 }
+{ half_down: 2, half_even: 2, neg_half_even: -2, neg_half_up: -3, neg_up: -3 }
 query
   try i64(f(0.0) / f(0.0), HalfEven)
 ----
@@ -54,7 +54,7 @@ query
 query
   { floor: decimal(f(-1e-300), 2, Floor), ceiling: decimal(f(-1e-300), 2, Ceiling) }
 ----
-{ floor: -0.01, ceiling: 0.00 }
+{ ceiling: 0.00, floor: -0.01 }
 query
   try decimal(f(1e39), 0, HalfEven)
 ----

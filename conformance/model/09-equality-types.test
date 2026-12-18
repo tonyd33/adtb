@@ -11,7 +11,7 @@ schema
 query
   1.0 == 1.000
 ----
-true
+True
 error Invalid
   i16_of(1) == i64_of(1)
 error Invalid

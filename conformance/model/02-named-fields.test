@@ -15,11 +15,11 @@ query
 query
   Point { x: 1, y: 2 } == Point { y: 2, x: 1 }
 ----
-true
+True
 query
   { y: 2, x: 1 } == { x: 1, y: 2 }
 ----
-true
+True
 run
   insert ps { x: 3, id: ps.key(1), y: 4 }
 query

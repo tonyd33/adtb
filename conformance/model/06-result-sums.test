@@ -24,7 +24,7 @@ query rowsort
 query
   from l in sign_ins().Local select l
 ----
-Local { id: identities.key(1), email: "a@x" }
+Local { email: "a@x", id: identities.key(1) }
 query
   count(l for l in sign_ins())
 ----

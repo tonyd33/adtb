@@ -8,35 +8,35 @@ schema
 query
   Draft < Sent { at: 99 }
 ----
-true
+True
 query
   Sent { at: 99 } < Paid { at: 0, ref: "a" }
 ----
-true
+True
 query
   Sent { at: 1 } < Sent { at: 2 }
 ----
-true
+True
 query
   Paid { at: 1, ref: "z" } < Paid { at: 2, ref: "a" }
 ----
-true
+True
 query
   Paid { at: 1, ref: "a" } < Paid { at: 1, ref: "b" }
 ----
-true
+True
 query
   A { h: 9, x: 9, y: "z" } < B { h: 0 }
 ----
-true
+True
 query
   A { h: 1, x: 9, y: "z" } < A { h: 2, x: 0, y: "a" }
 ----
-true
+True
 query
   A { h: 1, x: 1, y: "b" } > A { h: 1, x: 1, y: "a" }
 ----
-true
+True
 run
   insert docs { id: 1, stage: Paid { at: 0, ref: "a" } }
   insert docs { id: 2, stage: Draft }

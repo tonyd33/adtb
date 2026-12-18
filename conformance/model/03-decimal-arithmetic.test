@@ -26,15 +26,15 @@ query
 query
   1.0 == 1.00
 ----
-true
+True
 query
   1.0 < 1.05
 ----
-true
+True
 query
   2.50 > 2.5
 ----
-false
+False
 error Invalid
   1.0 / 2.0
 error Faulted
@@ -59,4 +59,4 @@ Err { error: ArithmeticOverflow }
 query
   d0(-90000000000000000000000000000000000000) < d38(0.00000000000000000000000000000000000001)
 ----
-true
+True

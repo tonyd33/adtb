@@ -42,11 +42,11 @@ error Invalid
 query
   Email("a@b") == Email("a@b")
 ----
-true
+True
 query
   Cents(1) < Cents(2)
 ----
-true
+True
 query
   [Cents(2), Cents(1), Cents(2)]
 ----

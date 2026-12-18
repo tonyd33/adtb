@@ -110,7 +110,7 @@ query
     raws: count(x for x in raws), invoices: count(x for x in invoices),
     sessions: count(x for x in sessions) }
 ----
-{ users: 3, identities: 4, posts: 5, phones: 2, follows: 3, employees: 2, orders: 4, resets: 1, raws: 2, invoices: 3, sessions: 2 }
+{ employees: 2, follows: 3, identities: 4, invoices: 3, orders: 4, phones: 2, posts: 5, raws: 2, resets: 1, sessions: 2, users: 3 }
 
 query rowsort
   from p in posts select p.author

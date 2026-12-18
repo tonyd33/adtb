@@ -5,23 +5,23 @@ schema
 query
   b("0x80") > b("0x7f")
 ----
-true
+True
 query
   b("0x00") < b("0x0000")
 ----
-true
+True
 query
   b("0x") < b("0x00")
 ----
-true
+True
 query
   b("0x01ff") < b("0x02")
 ----
-true
+True
 query
   b("0x00FF") == b("0x00ff")
 ----
-true
+True
 query
   match b("0xff") | Some x -> utf8(x.value) | None -> None
 ----
@@ -29,7 +29,7 @@ None
 query
   match b("0x65cc81") | Some x -> x.value == bytes("é") | None -> false
 ----
-false
+False
 query
   b("0xc3a9")
 ----

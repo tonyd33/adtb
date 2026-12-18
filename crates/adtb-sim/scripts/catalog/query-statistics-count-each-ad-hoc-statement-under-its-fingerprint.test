@@ -29,9 +29,9 @@ query
   select { registered: match s.query | Some q -> true | None -> false,
            planned: match s.plan | Some p -> true | None -> false, calls: s.calls, rows: s.rows }
 ----
-{ calls: 1, planned: false, registered: false, rows: 0 }
-{ calls: 1, planned: false, registered: false, rows: 1 }
-{ calls: 2, planned: false, registered: false, rows: 2 }
+{ calls: 1, planned: False, registered: False, rows: 0 }
+{ calls: 1, planned: False, registered: False, rows: 1 }
+{ calls: 2, planned: False, registered: False, rows: 2 }
 
 query
   count(s for s in sys::query_stats)

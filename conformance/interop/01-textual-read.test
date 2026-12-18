@@ -41,12 +41,12 @@ query
 query
   { period: Period.parse("P1M0D") == Some { value: months(1) }, social: (Tag Login).parse("Social"), google: (Tag Login).parse("Google") }
 ----
-{ google: None, period: true, social: Some { value: Social } }
+{ google: None, period: True, social: Some { value: Social } }
 # Text reads in NFC, with its escapes; an unknown escape, a surrogate, an unclosed quote and a raw line break are refused.
 query
   { escaped: Text.parse("\"e\\u{301}\""), raw: Text.parse("\"e\u{301}\""), tab: Text.parse("\"a\\tb\"") }
 ----
-{ escaped: Some { value: "\u{e9}" }, raw: Some { value: "\u{e9}" }, tab: Some { value: "a\tb" } }
+{ escaped: Some { value: "é" }, raw: Some { value: "é" }, tab: Some { value: "a\tb" } }
 query
   { unknown: Text.parse("\"\\q\""), surrogate: Text.parse("\"\\u{d800}\""), open: Text.parse("\"open"), line: Text.parse("\"a\nb\"") }
 ----

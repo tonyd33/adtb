@@ -7,7 +7,7 @@ schema
 query
   1d == 24h
 ----
-true
+True
 query
   90s
 ----
@@ -27,11 +27,11 @@ query
 query
   0s == 0us
 ----
-true
+True
 query
   from a in p("P1M0D"), b in p("P0M30D") select a == b
 ----
-false
+False
 query
   from a in p("P1M0D"), b in p("P0M30D") select a + b
 ----
@@ -39,7 +39,7 @@ P1M30D
 query
   from a in p("P12M0D") select a == months(12)
 ----
-true
+True
 query
   from a in p("P0M-15D") select a
 ----

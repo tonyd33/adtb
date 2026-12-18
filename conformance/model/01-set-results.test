@@ -14,13 +14,13 @@ run
 query rowsort
   from d in docs select { title: d.title, tags: tags_of(key d) }
 ----
-{ title: "a", tags: ["x", "y"] }
-{ title: "b", tags: [] }
+{ tags: ["x", "y"], title: "a" }
+{ tags: [], title: "b" }
 query rowsort
   from d in docs select { title: d.title, tags: from t in d.<doc_tags.doc select t.tag }
 ----
-{ title: "a", tags: ["x", "y"] }
-{ title: "b", tags: [] }
+{ tags: ["x", "y"], title: "a" }
+{ tags: [], title: "b" }
 query
   from d in docs, t in d.<doc_tags.doc select key t
 ----

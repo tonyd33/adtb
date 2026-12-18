@@ -4,10 +4,10 @@
 query rowsort
   from u in users, i in u.<identities.user select { name: u.name, id: key i }
 ----
-{ name: "ann", id: identities.key(1) }
-{ name: "ann", id: identities.key(2) }
-{ name: "bo", id: identities.key(3) }
-{ name: "bo", id: identities.key(4) }
+{ id: identities.key(1), name: "ann" }
+{ id: identities.key(2), name: "ann" }
+{ id: identities.key(3), name: "bo" }
+{ id: identities.key(4), name: "bo" }
 query rowsort
   from u in users where u.name == "ann" select u.<identities.user
 ----
@@ -19,9 +19,9 @@ query rowsort
 query rowsort
   from u in users select { name: u.name, n: count(i for i in u.<identities.user) }
 ----
-{ name: "ann", n: 2 }
-{ name: "bo", n: 2 }
-{ name: "cy", n: 0 }
+{ n: 0, name: "cy" }
+{ n: 2, name: "ann" }
+{ n: 2, name: "bo" }
 query rowsort
   from u in users where exists i in u.<identities.user select u.name
 ----
@@ -31,9 +31,9 @@ query rowsort
 query rowsort
   from u in users select { name: u.name, n: count(g for g in u.<identities.Google.user) }
 ----
-{ name: "ann", n: 1 }
-{ name: "bo", n: 1 }
-{ name: "cy", n: 0 }
+{ n: 0, name: "cy" }
+{ n: 1, name: "ann" }
+{ n: 1, name: "bo" }
 query rowsort
   from u in users, x in u.<identities.(Apple | EmailPass).user select key x
 ----
@@ -68,9 +68,9 @@ resets.key(1)
 query rowsort
   from u in users select { name: u.name, n: count(s for s in u.<sessions.owner) }
 ----
-{ name: "ann", n: 1 }
-{ name: "bo", n: 0 }
-{ name: "cy", n: 0 }
+{ n: 0, name: "bo" }
+{ n: 0, name: "cy" }
+{ n: 1, name: "ann" }
 query rowsort
   from u in users, s in u.<sessions.owner select key s
 ----

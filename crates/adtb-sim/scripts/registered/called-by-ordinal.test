@@ -8,13 +8,13 @@ call app 5 committed
   "ann"
   "4242"
 ----
-shop::customers.key(1)
+customers.key(1)
 
 call app 5 committed
   "bob"
   "4242"
 ----
-shop::customers.key(2)
+customers.key(2)
 
 call app 3
 ----

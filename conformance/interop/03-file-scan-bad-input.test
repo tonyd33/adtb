@@ -36,4 +36,4 @@ error BadInput { source: "data/scan/not-utf8.csv" }
 query
   from r in read_csv("data/scan/inner-bom.csv", Small) select r.name == "\u{feff}ann"
 ----
-true
+True

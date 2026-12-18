@@ -7,15 +7,15 @@ schema
 query
   from a in z("2026-07-01T12:00:00", "Europe/Lisbon"), b in z("2026-07-01T12:00:00", "Europe/Lisbon") select a == b
 ----
-true
+True
 query
   from a in z("2026-07-01T12:00:00", "Europe/Lisbon"), b in z("2026-07-01T12:00:00", "Europe/London") select a == b
 ----
-false
+False
 query
   from a in z("2026-07-01T12:00:00", "Europe/Lisbon"), b in z("2026-07-01T12:00:00", "Europe/London") select to_instant(a) == to_instant(b)
 ----
-true
+True
 query
   from a in z("2026-07-01T12:00:00", "Europe/Lisbon") select a
 ----
@@ -25,7 +25,7 @@ error Invalid
 query
   from a in z("2026-07-01T12:00:00", "Europe/Lisbon"), b in z("2026-07-01T13:00:00", "Europe/Lisbon") select to_instant(a) < to_instant(b)
 ----
-true
+True
 # Zone rules hold past the years they are tabled for, repeating every 400 years, and an unknown zone name faults.
 query
   from i in at("2026-07-01T00:00:00Z") select in_zone(i, "Europe/Lisbon")

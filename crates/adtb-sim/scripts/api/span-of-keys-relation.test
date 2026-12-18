@@ -42,4 +42,4 @@ query rowsort
 query rowsort
   from c in catalog::index_ctors where c.index == catalog::indexes.key(1026) select c.ctor
 ----
-catalog::constructors.key(36)
+constructors.key(36)

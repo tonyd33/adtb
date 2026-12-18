@@ -25,10 +25,10 @@ query rowsort
 query rowsort
   from r in (from u in users select { name: u.name, ids: u.<identities.user }), i in r.ids select { name: r.name, id: key i }
 ----
-{ name: "ann", id: identities.key(1) }
-{ name: "ann", id: identities.key(2) }
-{ name: "bo", id: identities.key(3) }
-{ name: "bo", id: identities.key(4) }
+{ id: identities.key(1), name: "ann" }
+{ id: identities.key(2), name: "ann" }
+{ id: identities.key(3), name: "bo" }
+{ id: identities.key(4), name: "bo" }
 query rowsort
   from l in sign_ins().Remote select l.provider
 ----

@@ -42,4 +42,4 @@ Some { value: 0s }
 query
   from s in catalog::settings.VacuumBudget select { io: s.io, cpu: s.cpu }
 ----
-{ io: 0.0, cpu: 1.0 }
+{ cpu: 1.0, io: 0.0 }

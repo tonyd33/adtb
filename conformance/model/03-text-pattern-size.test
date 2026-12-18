@@ -10,4 +10,4 @@ error Invalid
 query
   matches("x", "(a{100}){100}")
 ----
-false
+False

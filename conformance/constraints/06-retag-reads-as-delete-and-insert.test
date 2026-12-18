@@ -31,5 +31,5 @@ run
 query
   from a in accounts select { id: key a, open: match a | Open o -> true | Closed c -> false }
 ----
-{ id: accounts.key(1), open: false }
-{ id: accounts.key(3), open: true }
+{ id: accounts.key(1), open: False }
+{ id: accounts.key(3), open: True }

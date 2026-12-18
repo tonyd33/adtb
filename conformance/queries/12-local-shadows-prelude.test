@@ -11,8 +11,8 @@ run
 query rowsort
   from s in slots select { id: key s, by_point: holds(fn (a: I64, b: I64) -> a + b, s.during), by_span: covers(s.during, span(1, 2)) }
 ----
-{ id: slots.key(1), by_point: true, by_span: true }
-{ id: slots.key(2), by_point: true, by_span: false }
+{ by_point: True, by_span: False, id: slots.key(2) }
+{ by_point: True, by_span: True, id: slots.key(1) }
 query
   on(fn (read_csv: Text -> Set I64) -> read_csv("f.csv"))
 ----

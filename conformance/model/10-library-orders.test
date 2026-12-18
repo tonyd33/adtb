@@ -9,15 +9,15 @@ schema
 query
   False < True
 ----
-true
+True
 query
   none() < some(0)
 ----
-true
+True
 query
   Some { value: 1 } < Some { value: 2 }
 ----
-true
+True
 query
   [some(2), none(), some(1)]
 ----
@@ -29,11 +29,11 @@ error Invalid
 query
   s(1, 5) < s(2, 3)
 ----
-true
+True
 query
   s(1, 3) < s(1, 5)
 ----
-true
+True
 query
   [s(2, 3), s(1, 5), s(1, 3)]
 ----

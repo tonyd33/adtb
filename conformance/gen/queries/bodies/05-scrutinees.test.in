@@ -14,9 +14,9 @@ query rowsort
 query rowsort
   from p in parcels select { code: p.code, shipped: match p.state | Pending -> false | Shipped _ -> true }
 ----
-{ code: "p1", shipped: false }
-{ code: "p2", shipped: true }
-{ code: "p3", shipped: true }
+{ code: "p1", shipped: False }
+{ code: "p2", shipped: True }
+{ code: "p3", shipped: True }
 # A sum value built by the query.
 query
   match Shipped { via: Mail { tracking: "z" } } | Shipped { via: Courier c } -> c.name | Shipped { via: Mail m } -> m.tracking
