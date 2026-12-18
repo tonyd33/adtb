@@ -615,7 +615,10 @@ impl<R: Runtime> Entered<'_, R> {
                         .and_then(|at| {
                             let phrase =
                                 self.passphrase(id, tx, encrypt.as_ref(), p, local, bounds)?;
-                            self.dump_to(id, tx, (path, at), secured, phrase.as_ref())
+                            let grant =
+                                self.db.grant_of(tx, bounds).map_err(|e| self.met(id, e))?;
+                            let to = (path.as_str(), at);
+                            self.dump_to((id, tx), to, (secured, phrase.as_ref()), &grant)
                         })
                         .map(|manifest| manifest_row(p.schema(), &manifest.text())),
                 )

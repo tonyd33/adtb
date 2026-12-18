@@ -269,7 +269,7 @@
 "crates/adtb-store/src/storage/quarantine.rs" = 1
 "crates/adtb-store/src/storage/record.rs" = 6
 "crates/adtb-store/src/storage/recovery.rs" = 1
-"crates/adtb/src/catalog/arrows.rs" = 4
+"crates/adtb/src/catalog/arrows.rs" = 1
 "crates/adtb/src/catalog/broken.rs" = 1
 "crates/adtb/src/catalog/hosts.rs" = 3
 "crates/adtb/src/catalog/mod.rs" = 1

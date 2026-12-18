@@ -825,8 +825,21 @@ impl<'a, R: Runtime> Stmt<'a, R> {
         rel: RelId,
         of: Option<&[u32]>,
     ) -> Result<Held<Vec<(u32, Val)>>, Error> {
-        let r = self.rel(rel);
         let mut out: Held<Vec<(u32, Val)>> = self.grant.held();
+        self.each_row(rel, of, |c, row| out.push((c, row)))?;
+        Ok(out)
+    }
+
+    /// Call `each` with every row of `rel` the statement reads, of the constructors `of` or of
+    /// every one, with its constructor, scanning a morsel at a time.
+    pub(crate) fn each_row<E: From<exec::Error>>(
+        &self,
+        rel: RelId,
+        of: Option<&[u32]>,
+        mut each: impl FnMut(u32, Val) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut failed = None;
+        let r = self.rel(rel);
         for (c, ctor) in r.ctors.iter().enumerate() {
             let c = c as u32;
             if of.is_some_and(|s| !s.contains(&c)) {
@@ -837,12 +850,19 @@ impl<'a, R: Runtime> Stmt<'a, R> {
             self.store
                 .scan(ctor.heap, listing, morsel, &self.grant, &self.spill, |b| {
                     for i in 0..b.len() {
-                        out.push((c, self.row(rel, c, &b.row(i))?))?;
+                        if failed.is_none()
+                            && let Err(e) = each(c, self.row(rel, c, &b.row(i))?)
+                        {
+                            failed = Some(e);
+                        }
                     }
                     Ok(ControlFlow::Continue(()))
                 })?;
+            if let Some(e) = failed {
+                return Err(e);
+            }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Returns whether `v` is a row of `rel` the statement's reads see.
@@ -1050,6 +1070,28 @@ pub(super) fn bind(env: &Env, x: Var, v: Val) -> Env {
 }
 
 impl<R: Runtime> Database<R> {
+    /// Call `each` with every row of constructor `ctor` of `rel` that `tx` reads, in ascending
+    /// order, holding at most an eighth of `grant` of them in memory and the rest in sorted runs
+    /// of a spill file of no bound.
+    pub(crate) fn each_sorted_row<E: From<Error>>(
+        &self,
+        tx: &Txn,
+        (rel, ctor): (RelId, u32),
+        grant: &Arc<exec::Grant>,
+        mut each: impl FnMut(Val) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let stmt = Stmt::reader(self, tx, grant.clone());
+        let spill = exec::Spill::new(self.pager.drives(), grant.clone(), usize::MAX);
+        let mut sorted = exec::Distinct::new(grant);
+        let scanned = stmt.each_row(rel, Some(&[ctor]), |_, row| sorted.insert(row, &spill));
+        tx.noted(scanned.map_err(Error::from))?;
+        let mut merged = tx.noted(sorted.merge(&spill).map_err(Error::from))?;
+        while let Some(row) = tx.noted(merged.pop().map_err(Error::from))? {
+            each(row)?;
+        }
+        Ok(())
+    }
+
     /// Returns the plan of term `t` of `terms`, in a root of `kind`.
     pub(super) fn plan(
         &self,

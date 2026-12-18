@@ -8,6 +8,7 @@ use crate::batch::ipc::{
     self, Budget, FileCtor, FileField, FileSchema, FileType, IpcError, SumKind,
 };
 use crate::exec::{Val, conv, from_stored, from_stored_row, to_stored};
+use crate::heap::FieldType;
 use crate::key::Value;
 use crate::plan::repr;
 
@@ -82,24 +83,12 @@ fn ctor_names(schema: &Schema, t: &Ty) -> Vec<String> {
 
 /// The most [`weight`] one record batch of [`write_rows`] holds: any column's offsets stay
 /// within `i32`.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
+#[cfg(any(test, feature = "testing"))]
 pub const BATCH_LIMIT: usize = (1 << 31) - 1;
 
 /// Returns `rows`, rows of constructor `ctor` of `rel`, as one Arrow IPC stream, a record batch
 /// ending before the row that would take its [`weight`] past `limit`.
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
+#[cfg(any(test, feature = "testing"))]
 pub fn write_rows<'a>(
     schema: &Schema,
     rel: RelId,
@@ -107,38 +96,78 @@ pub fn write_rows<'a>(
     rows: impl IntoIterator<Item = &'a Val>,
     limit: usize,
 ) -> Vec<u8> {
-    let file = file_schema(schema, rel, ctor);
-    let types: Vec<_> = row(schema, rel, ctor)
-        .iter()
-        .map(|(_, t)| field_type(schema, t))
-        .collect();
-    let stored: Vec<Vec<_>> = rows
-        .into_iter()
-        .map(|r| {
-            types
-                .iter()
-                .zip(r.fields().expect("a row is a constructor's fields"))
-                .map(|(t, v)| to_stored(t, v).expect("a stored row has its heap form"))
-                .collect()
-        })
-        .collect();
-    let batch = |rows: &[Vec<Value>]| {
-        Batch::from_rows(file.schema().clone(), rows.iter().map(Vec::as_slice))
-    };
-    let (mut batches, mut start, mut used) = (Vec::new(), 0, 0);
-    for (i, row) in stored.iter().enumerate() {
-        let w = 1 + row.iter().map(weight).sum::<usize>();
-        if i > start && used + w > limit {
-            batches.push(batch(&stored[start..i]));
-            (start, used) = (i, 0);
-        }
-        used += w;
-    }
-    batches.push(batch(&stored[start..]));
     let mut out = Vec::new();
-    ipc::write(&file, &batches, &mut out)
-        .expect("a Vec takes any bytes and each batch has the file's schema");
+    let mut w = RowsWriter::new(schema, rel, ctor, limit, &mut out);
+    for row in rows {
+        w.push(row, &mut out);
+    }
+    w.finish(&mut out);
     out
+}
+
+/// An Arrow IPC stream of rows of one constructor being written, the rows of its last record
+/// batch held until the next row would take the batch's [`weight`] past its limit.
+pub(crate) struct RowsWriter {
+    file: FileSchema,
+    types: Vec<FieldType>,
+    held: Vec<Vec<Value>>,
+    used: usize,
+    limit: usize,
+}
+
+impl RowsWriter {
+    /// Returns a writer of rows of constructor `ctor` of `rel`, writing the stream's start to
+    /// `out`.
+    pub(crate) fn new(
+        schema: &Schema,
+        rel: RelId,
+        ctor: u32,
+        limit: usize,
+        out: &mut Vec<u8>,
+    ) -> RowsWriter {
+        let file = file_schema(schema, rel, ctor);
+        let types = row(schema, rel, ctor)
+            .iter()
+            .map(|(_, t)| field_type(schema, t))
+            .collect();
+        ipc::write_head(&file, out).expect("a Vec takes any bytes");
+        RowsWriter {
+            file,
+            types,
+            held: Vec::new(),
+            used: 0,
+            limit,
+        }
+    }
+
+    /// Add `row`, writing to `out` the batch it does not fit.
+    pub(crate) fn push(&mut self, row: &Val, out: &mut Vec<u8>) {
+        let stored: Vec<Value> = (self.types.iter())
+            .zip(row.fields().expect("a row is a constructor's fields"))
+            .map(|(t, v)| to_stored(t, v).expect("a stored row has its heap form"))
+            .collect();
+        let w = 1 + stored.iter().map(weight).sum::<usize>();
+        if !self.held.is_empty() && self.used + w > self.limit {
+            self.flush(out);
+        }
+        self.used += w;
+        self.held.push(stored);
+    }
+
+    fn flush(&mut self, out: &mut Vec<u8>) {
+        let rows = self.held.iter().map(Vec::as_slice);
+        let batch = Batch::from_rows(self.file.schema().clone(), rows);
+        ipc::write_batch(&self.file, &batch, out)
+            .expect("a Vec takes any bytes and each batch has the file's schema");
+        self.held.clear();
+        self.used = 0;
+    }
+
+    /// Write the last batch and the stream's end to `out`.
+    pub(crate) fn finish(mut self, out: &mut Vec<u8>) {
+        self.flush(out);
+        ipc::write_end(out).expect("a Vec takes any bytes");
+    }
 }
 
 /// Returns at least what `v` adds to the elements or value bytes of any one column.
@@ -166,42 +195,56 @@ pub(crate) fn row_budget(file: &FileSchema, len: usize) -> usize {
 
 /// Returns the rows of constructor `ctor` of `rel` that the Arrow IPC stream `bytes` holds, at
 /// most [`row_budget`].
-#[cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        unreachable_pub,
-        reason = "goes if the testing feature stops exposing it"
-    )
-)]
+#[cfg(any(test, feature = "testing"))]
 pub fn read_rows(
     schema: &Schema,
     rel: RelId,
     ctor: u32,
     bytes: &[u8],
 ) -> Result<Vec<Val>, IpcError> {
+    let mut out = Vec::new();
+    each_batch(schema, (rel, ctor), (bytes, bytes.len()), |rows| {
+        out.extend(rows);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Call `each` with the rows of each record batch of constructor `ctor` of `rel` that the Arrow
+/// IPC stream of `len` bytes `src` reads holds, at most [`row_budget`] in all, holding one
+/// batch at a time.
+pub(crate) fn each_batch<E: From<IpcError>>(
+    schema: &Schema,
+    (rel, ctor): (RelId, u32),
+    (src, len): (impl std::io::Read, usize),
+    mut each: impl FnMut(Vec<Val>) -> Result<(), E>,
+) -> Result<(), E> {
     let file = file_schema(schema, rel, ctor);
     let fields = row(schema, rel, ctor);
     let convs: Vec<_> = fields.iter().map(|(_, t)| conv(schema, t)).collect();
-    let mut budget = Budget::new(row_budget(&file, bytes.len()));
-    let batches = ipc::read(bytes, &file, &mut budget)?;
-    batches
-        .iter()
-        .flat_map(|b| (0..b.len()).map(|i| b.row(i)))
-        .map(|r| {
-            let vs = from_stored_row(&convs, &r).map_err(|_| {
-                let at = convs
-                    .iter()
-                    .zip(&r)
-                    .position(|(c, v)| from_stored(c, v).is_err());
-                IpcError::BadValue {
-                    column: at.map_or_else(String::new, |i| fields[i].0.clone()),
-                    row: None,
-                    what: "is not of its field's type",
-                }
-            })?;
-            Ok(Val::ctor(ctor, vs))
-        })
-        .collect()
+    let budget = Budget::new(row_budget(&file, len));
+    let mut batches = ipc::Batches::new(src, len, &file, &budget)?;
+    while let Some(b) = batches.next_batch()? {
+        let rows = (0..b.len())
+            .map(|i| {
+                let r = b.row(i);
+                let vs = from_stored_row(&convs, &r).map_err(|_| {
+                    let at = convs
+                        .iter()
+                        .zip(&r)
+                        .position(|(c, v)| from_stored(c, v).is_err());
+                    IpcError::BadValue {
+                        column: at.map_or_else(String::new, |i| fields[i].0.clone()),
+                        row: None,
+                        what: "is not of its field's type",
+                    }
+                })?;
+                Ok(Val::ctor(ctor, vs))
+            })
+            .collect::<Result<Vec<_>, IpcError>>()?;
+        each(rows)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

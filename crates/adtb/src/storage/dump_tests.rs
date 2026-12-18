@@ -1206,9 +1206,9 @@ type Strikes = fn(&Struck) -> bool;
 /// Failed ops the default profile always searches: a read while the new file is formatted, a read
 /// of a catalog page while the new file first opens, and the listing of its log when it reopens.
 const PINNED: [(u64, Strikes); 3] = [
-    (64, reads_the_created_file),
-    (75, reads_the_created_file),
-    (876, lists_the_restored_log),
+    (91, reads_the_created_file),
+    (102, reads_the_created_file),
+    (903, lists_the_restored_log),
 ];
 
 #[test]

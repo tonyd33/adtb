@@ -10,6 +10,7 @@ use adtb_lang::schema::{Committed, Generator, Schema};
 use adtb_lang::textual::{Form, Header, print, read_document};
 use adtb_lang::types::{RelId, Ty};
 
+use crate::batch::ipc::IpcError;
 use crate::catalog::codec::{
     self, Codec, Ctor, Decode, Field, Fields, GrantKind, Relation, RoleGrant, RoleRow, SettingRow,
     ctor_fields, relation,
@@ -17,7 +18,7 @@ use crate::catalog::codec::{
 use crate::catalog::{
     self, Deployed, Dormant, Fact, KeptRow, Mark, OWNER_ROLE, Origin, Rot, arrows, engine_relation,
 };
-use crate::exec::Val;
+use crate::exec::{self, Val};
 use crate::runtime::Runtime;
 use crate::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
@@ -524,13 +525,6 @@ fn data_name(schema: &Schema, r: RelId, ctor: u32, form: &str) -> String {
     format!("data/{module}::{}.{ctor}.{form}", rel.name)
 }
 
-fn ctor_of(v: &Val) -> u32 {
-    match v {
-        Val::Ctor(c, _) => *c,
-        _ => panic!("a row of a relation is a value of a constructor of its sum: {v:?}"),
-    }
-}
-
 /// Restore the dump at `source`, encrypted under `phrase` when given, as the new database file
 /// `path` of runtime `rt`, which opens with `options`. Returns the dump's manifest and each
 /// dormant grant of the restored file.
@@ -541,7 +535,8 @@ pub(super) fn restore_dump<R: Runtime>(
     to: RestorePoint,
     options: &OpenOptions,
 ) -> Result<(DumpManifest, Vec<Dormant>), Error> {
-    let (manifest, entries) = storage::read_dump(rt, source, phrase).map_err(dump_refused)?;
+    let mut dump = storage::DumpReader::open(rt, source, phrase).map_err(dump_refused)?;
+    let manifest = dump.manifest().clone();
     let e = &manifest.envelope;
     if e.edition != EDITION || e.catalog_version != CATALOG_VERSION {
         return Err(Error::invalid(format!(
@@ -558,7 +553,22 @@ pub(super) fn restore_dump<R: Runtime>(
             newest: snapshot,
         }));
     }
-    let dormant = restore_entries(rt, (&manifest, &entries, Rows::new(), &[]), path, options)?;
+    let mut whole = BTreeMap::new();
+    for part in &manifest.parts {
+        if !part.name.starts_with(DATA) {
+            let bytes = dump.whole(&part.name).map_err(dump_refused)?;
+            whole.insert(part.name.clone(), bytes);
+        }
+    }
+    let input = Input {
+        manifest: &manifest,
+        whole: &whole,
+        names: manifest.parts.iter().map(|p| p.name.clone()).collect(),
+        data: &mut dump,
+        kept: Rows::new(),
+        carried: &[],
+    };
+    let dormant = restore_entries(rt, input, path, options)?;
     Ok((manifest, dormant))
 }
 
@@ -582,8 +592,14 @@ pub(super) fn restore_copy<R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let (manifest, entries, kept, carried) = copy.parts();
-    restore_entries(rt, (&manifest, &entries, kept, &carried), path, options)
+    let (manifest, mut entries, kept, carried) = copy.parts();
+    let whole = entries.clone();
+    restore_entries(
+        rt,
+        Input::of(&manifest, &whole, &mut entries, kept, &carried),
+        path,
+        options,
+    )
 }
 
 /// Build the new database file `aside` of runtime `rt`, with its log directory, from `copy` as
@@ -596,15 +612,11 @@ pub(super) fn build_copy<R: Runtime>(
     aside: &str,
     options: &OpenOptions,
 ) -> Result<(), Error> {
-    let (manifest, entries, kept, carried) = copy.parts();
+    let (manifest, mut entries, kept, carried) = copy.parts();
+    let whole = entries.clone();
     let mut named = || Ok(aside.to_owned());
-    build_entries(
-        rt,
-        (&manifest, &entries, kept, &carried),
-        &mut named,
-        options,
-    )
-    .map(drop)
+    let input = Input::of(&manifest, &whole, &mut entries, kept, &carried);
+    build_entries(rt, input, &mut named, options).map(drop)
 }
 
 impl Copy {
@@ -620,14 +632,108 @@ impl Copy {
     }
 }
 
-/// What a restore builds a database from: a dump's manifest and entries, the rows of each relation
-/// of [`KEPT`] and the kept rows of `verify` a compaction carries.
-type Input<'a> = (
-    &'a DumpManifest,
-    &'a BTreeMap<String, Vec<u8>>,
-    Rows,
-    &'a [KeptRow],
-);
+/// What a restore builds a database from: a dump's manifest, each entry but those of `data/`
+/// whole, the name of every entry, the reader of its Arrow entries, the rows of each relation of
+/// [`KEPT`] and the kept rows of `verify` a compaction carries.
+struct Input<'a> {
+    manifest: &'a DumpManifest,
+    whole: &'a BTreeMap<String, Vec<u8>>,
+    names: BTreeSet<String>,
+    data: &'a mut dyn Data,
+    kept: Rows,
+    carried: &'a [KeptRow],
+}
+
+impl<'a> Input<'a> {
+    /// Returns the input of a dump held in memory as `entries`, `whole` a copy of them.
+    fn of(
+        manifest: &'a DumpManifest,
+        whole: &'a BTreeMap<String, Vec<u8>>,
+        entries: &'a mut BTreeMap<String, Vec<u8>>,
+        kept: Rows,
+        carried: &'a [KeptRow],
+    ) -> Input<'a> {
+        Input {
+            manifest,
+            whole,
+            names: entries.keys().cloned().collect(),
+            data: entries,
+            kept,
+            carried,
+        }
+    }
+}
+
+/// The prefix of the name of every entry holding a relation's rows.
+const DATA: &str = "data/";
+
+/// The Arrow entries of a dump a restore reads, a record batch at a time.
+trait Data {
+    /// Call `each` with the rows of each record batch of the Arrow entry `name`, rows of
+    /// constructor `c` of `r` of `schema`.
+    ///
+    /// Fail with `DumpDamaged` naming `name` when the entry is no such stream.
+    fn batches(
+        &mut self,
+        schema: &Schema,
+        name: &str,
+        rc: (RelId, u32),
+        each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
+    ) -> Result<(), Error>;
+}
+
+/// Why the rows of an Arrow entry stopped being read.
+enum Unread {
+    Ipc,
+    Stopped(Error),
+}
+
+impl From<IpcError> for Unread {
+    fn from(_: IpcError) -> Unread {
+        Unread::Ipc
+    }
+}
+
+impl Data for BTreeMap<String, Vec<u8>> {
+    fn batches(
+        &mut self,
+        schema: &Schema,
+        name: &str,
+        rc: (RelId, u32),
+        each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let bytes = &self[name][..];
+        let read = arrows::each_batch(schema, rc, (bytes, bytes.len()), |rows| {
+            each(rows).map_err(Unread::Stopped)
+        });
+        match read {
+            Ok(()) => Ok(()),
+            Err(Unread::Ipc) => Err(damaged(name)),
+            Err(Unread::Stopped(e)) => Err(e),
+        }
+    }
+}
+
+impl<R: Runtime> Data for storage::DumpReader<R> {
+    fn batches(
+        &mut self,
+        schema: &Schema,
+        name: &str,
+        rc: (RelId, u32),
+        each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut entry = self.entry(name).map_err(dump_refused)?;
+        let len = usize::try_from(entry.plain_len()).map_err(|_| damaged(name))?;
+        let read = arrows::each_batch(schema, rc, (&mut entry, len), |rows| {
+            each(rows).map_err(Unread::Stopped)
+        });
+        match read {
+            Ok(()) => Ok(()),
+            Err(Unread::Ipc) => Err(entry.failure().map_or_else(|| damaged(name), dump_refused)),
+            Err(Unread::Stopped(e)) => Err(e),
+        }
+    }
+}
 
 /// Write the new database file `path` of runtime `rt` from `entries`, the entries of the dump
 /// `manifest` describes, each relation of `kept` holding its rows of `kept`. Returns each grant of
@@ -669,10 +775,18 @@ fn restore_entries<R: Runtime>(
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn build_entries<R: Runtime>(
     rt: &R,
-    (manifest, entries, kept, carried): Input<'_>,
+    input: Input<'_>,
     aside: &mut dyn FnMut() -> Result<String, Error>,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
+    let Input {
+        manifest,
+        whole: entries,
+        names,
+        data,
+        kept,
+        carried,
+    } = input;
     let e = &manifest.envelope;
     let entry = |name: &str| {
         entries
@@ -779,7 +893,8 @@ fn build_entries<R: Runtime>(
         })
         .and_then(|()| open(Log::new(log), &opening))
         .and_then(|db| {
-            let filled = fill(&db, manifest, entries, parsed, &generators).and_then(|dormant| {
+            let filled = fill(&db, (manifest, &names, data), parsed, &generators);
+            let filled = filled.and_then(|dormant| {
                 if carried.is_empty() {
                     return Ok(dormant);
                 }
@@ -876,8 +991,7 @@ fn security_rows(schema: &Schema, text: &str, e: &Envelope) -> Result<(Rows, Vec
 /// grant it wrote.
 fn fill<R: Runtime>(
     db: &Database<R>,
-    manifest: &DumpManifest,
-    entries: &BTreeMap<String, Vec<u8>>,
+    (manifest, entries, source): (&DumpManifest, &BTreeSet<String>, &mut dyn Data),
     parsed: Parsed,
     generators: &[(CatRelId, i64)],
 ) -> Result<Vec<Dormant>, Error> {
@@ -894,7 +1008,7 @@ fn fill<R: Runtime>(
                 .map(move |c| (r, c, data_name(schema, r, c, ARROWS)))
         })
         .collect();
-    if let Some((_, _, missing)) = data.iter().find(|(_, _, n)| !entries.contains_key(n)) {
+    if let Some((_, _, missing)) = data.iter().find(|(_, _, n)| !entries.contains(n)) {
         return Err(damaged(missing));
     }
     let mut allowed: BTreeSet<String> = [LOG, IDS, GENERATORS, SECURITY, SETTINGS, AUDIT]
@@ -904,7 +1018,7 @@ fn fill<R: Runtime>(
         allowed.extend([name.clone(), data_name(schema, *r, *c, TEXT)]);
     }
     let expected = |n: &str| allowed.contains(n) || n.starts_with(BUNDLES);
-    if let Some(unexpected) = entries.keys().find(|n| !expected(n)) {
+    if let Some(unexpected) = entries.iter().find(|n| !expected(n)) {
         return Err(damaged(unexpected));
     }
     let read = |r: RelId| {
@@ -944,17 +1058,18 @@ fn fill<R: Runtime>(
         || !resumed
             .keys()
             .copied()
-            .eq(generated(schema, entries.contains_key(SECURITY)))
+            .eq(generated(schema, entries.contains(SECURITY)))
     {
         return Err(damaged(GENERATORS));
     }
     let failed = |w| engine.write_error(super::TxnId(0), w);
     let restoring = engine.db.admit_restored_rows();
     for (r, c, name) in &data {
-        let rows = arrows::read_rows(schema, *r, *c, &entries[name]).map_err(|_| damaged(name))?;
-        restoring
-            .write(BTreeMap::from([((*r, *c), rows.into_iter().collect())]))
-            .map_err(failed)?;
+        source.batches(schema, name, (*r, *c), &mut |rows| {
+            restoring
+                .write(BTreeMap::from([((*r, *c), rows.into_iter().collect())]))
+                .map_err(failed)
+        })?;
     }
     restoring
         .validate(&dumped(schema).collect::<Vec<_>>())
@@ -1012,6 +1127,80 @@ fn on(from: &Schema, to: &Schema, rows: Rows) -> Rows {
 /// The rows a swap of rows removes from each relation, every row for `None`, and the rows it
 /// inserts.
 pub(super) type Swaps = Vec<(RelId, Option<BTreeSet<Val>>, BTreeSet<Val>)>;
+
+/// The most [`arrows::RowsWriter`] weight of a record batch of a dumped Arrow entry, and the
+/// bytes of a stream a dump holds before it writes them.
+const DUMP_BATCH: usize = 64 << 10;
+
+/// Where a dump's entries go as they are built.
+trait Sink {
+    type Entry: std::marker::Copy;
+
+    fn open(&mut self, name: &str) -> Result<Self::Entry, Refusal>;
+
+    fn put(&mut self, e: Self::Entry, bytes: &[u8]) -> Result<(), Refusal>;
+
+    fn close(&mut self, e: Self::Entry) -> Result<(), Refusal>;
+
+    /// Write the entry `name` holding `bytes`.
+    fn whole(&mut self, name: &str, bytes: &[u8]) -> Result<(), Refusal> {
+        let e = self.open(name)?;
+        self.put(e, bytes)?;
+        self.close(e)
+    }
+}
+
+impl Sink for Vec<(String, Vec<u8>)> {
+    type Entry = usize;
+
+    fn open(&mut self, name: &str) -> Result<usize, Refusal> {
+        self.push((name.to_owned(), Vec::new()));
+        Ok(self.len() - 1)
+    }
+
+    fn put(&mut self, e: usize, bytes: &[u8]) -> Result<(), Refusal> {
+        self[e].1.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn close(&mut self, _: usize) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// A dump's writer and the refusal of each of its failures.
+struct Writing<R: Runtime, F> {
+    w: storage::DumpWriter<R>,
+    refused: F,
+}
+
+impl<R: Runtime, F: Fn(BackupError) -> Refusal> Sink for Writing<R, F> {
+    type Entry = storage::EntryId;
+
+    fn open(&mut self, name: &str) -> Result<storage::EntryId, Refusal> {
+        self.w.open(name).map_err(&self.refused)
+    }
+
+    fn put(&mut self, e: storage::EntryId, bytes: &[u8]) -> Result<(), Refusal> {
+        self.w.write(e, bytes).map_err(&self.refused)
+    }
+
+    fn close(&mut self, e: storage::EntryId) -> Result<(), Refusal> {
+        self.w.close(e).map_err(&self.refused)
+    }
+}
+
+/// Why a dump's rows stopped being written.
+enum Stopped {
+    Write(write::Error),
+    Refused(Refusal),
+}
+
+impl From<write::Error> for Stopped {
+    fn from(e: write::Error) -> Stopped {
+        Stopped::Write(e)
+    }
+}
 
 /// The catalog rows a restore parsed before it made its file, by relation of `schema`.
 struct Parsed {
@@ -1158,26 +1347,23 @@ impl<R: Runtime> Entered<'_, R> {
     }
 
     /// Write the database as `tx` reads it to the dump directory `path`, at `target` from `root`
-    /// when given, with a `security` entry when `secured`, encrypted under `phrase` when given.
-    /// Returns its manifest.
+    /// when given, with a `security` entry when `secured`, encrypted under `phrase` when given,
+    /// sorting its rows under `grant`. Returns its manifest.
     pub(super) fn dump_to(
         &self,
-        id: super::TxnId,
-        tx: &Txn,
+        (id, tx): (super::TxnId, &Txn),
         (path, (root, target)): (&str, (Option<String>, String)),
-        secured: bool,
-        phrase: Option<&Passphrase>,
+        (secured, phrase): (bool, Option<&Passphrase>),
+        grant: &Arc<exec::Grant>,
     ) -> Result<DumpManifest, Refusal> {
-        let copy = self.copy(id, tx, secured, false)?;
-        let Copy {
-            envelope,
-            snapshot,
-            entries,
-            ..
-        } = copy;
+        self.admit_dump().map_err(Refusal::own)?;
         let at = (root.as_deref(), target.as_str());
-        storage::write_dump(&self.rt, at, envelope, snapshot, &entries, phrase)
-            .map_err(|e| Refusal::own(self.refused_at((path, at.0), e)))
+        let refused = |e| Refusal::own(self.refused_at((path, at.0), e));
+        let w = storage::DumpWriter::begin(&self.rt, at, phrase).map_err(refused)?;
+        let mut sink = Writing { w, refused };
+        let (envelope, snapshot) = self.copy_into(id, tx, (secured, false), grant, &mut sink)?;
+        let Writing { w, refused } = sink;
+        w.finish(envelope, snapshot).map_err(refused)
     }
 
     /// Returns the entries of a dump of the database as `tx` reads it, with a `security` entry
@@ -1191,6 +1377,51 @@ impl<R: Runtime> Entered<'_, R> {
         compacting: bool,
     ) -> Result<Copy, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
+        let failed = |e| self.met(id, e);
+        let grant = self.db.grant_of(tx, &Bounds::default()).map_err(failed)?;
+        let mut entries = Vec::new();
+        let (envelope, snapshot) =
+            self.copy_into(id, tx, (secured, compacting), &grant, &mut entries)?;
+        let schema = self.schema();
+        let rows = |r| self.db.relation_rows(tx, r, None).map_err(failed);
+        let kept = if compacting {
+            on(
+                schema,
+                &catalog::engine_schema(),
+                rows_of(schema, &KEPT, rows)?,
+            )
+        } else {
+            Rows::new()
+        };
+        let carried = if compacting {
+            self.verifier
+                .carried_rows(schema)
+                .map_err(|e| self.met(id, e.into()))?
+        } else {
+            Vec::new()
+        };
+        Ok(Copy {
+            envelope,
+            snapshot,
+            entries,
+            kept,
+            carried,
+        })
+    }
+
+    /// Write to `sink` the entries of a dump of the database as `tx` reads it, as [`Entered::copy`]
+    /// returns them, each constructor relation's rows sorted under `grant`. Returns the dump's
+    /// envelope and snapshot.
+    ///
+    /// Precondition: [`Entered::admit_dump`] admitted the dump.
+    fn copy_into<S: Sink>(
+        &self,
+        id: super::TxnId,
+        tx: &Txn,
+        (secured, compacting): (bool, bool),
+        grant: &Arc<exec::Grant>,
+        sink: &mut S,
+    ) -> Result<(Envelope, storage::Position), Refusal> {
         let envelope = self.envelope().map_err(Refusal::own)?;
         let failed = |e| self.met(id, e);
         let rotten = |r: Rot| failed(write::Error::from(write::Rot::Catalog(r)));
@@ -1214,9 +1445,9 @@ impl<R: Runtime> Entered<'_, R> {
         }
         sections.push((SETTINGS, rows_of(schema, &[engine_rel::SETTINGS], rows)?));
         sections.push((AUDIT, rows_of(schema, &[engine_rel::AUDIT], rows)?));
-        let mut entries = vec![(LOG.to_owned(), log_text(&envelope, self.source.log()))];
+        sink.whole(LOG, log_text(&envelope, self.source.log()).as_bytes())?;
         for (name, rows) in sections {
-            entries.push((name.to_owned(), sections_text(&envelope, schema, &rows)));
+            sink.whole(name, sections_text(&envelope, schema, &rows).as_bytes())?;
         }
         let mut generators = header_line(&envelope);
         for r in generated(schema, secured) {
@@ -1224,59 +1455,74 @@ impl<R: Runtime> Entered<'_, R> {
             let id = held_id(schema.ids().relation_id(r));
             generators.push_str(&format!("generator {id} {next}\n"));
         }
-        entries.push((GENERATORS.to_owned(), generators));
+        sink.whole(GENERATORS, generators.as_bytes())?;
         let deployed = self.db.deployed(tx, &self.deployment);
         let deployed = deployed.map_err(|e| self.met(id, e.into()))?;
         let bundled = rows_of(schema, &BUNDLED, rows)?;
         let bundles = bundle_entries(&envelope, schema, &bundled, &deployed).map_err(rotten)?;
-        entries.extend(bundles);
-        let mut streams = Vec::new();
+        for (name, text) in bundles {
+            sink.whole(&name, text.as_bytes())?;
+        }
         for r in dumped(schema) {
-            let mut by_ctor: BTreeMap<u32, BTreeSet<Val>> = BTreeMap::new();
-            for row in self.db.relation_rows(tx, r, None).map_err(failed)? {
-                by_ctor.entry(ctor_of(&row)).or_default().insert(row);
-            }
             let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
             for c in 0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors") {
-                let rows = by_ctor.remove(&c).unwrap_or_default();
-                if !compacting {
-                    let text = document(schema, r, &rows, &header_line(&envelope));
-                    entries.push((data_name(schema, r, c, TEXT), text));
-                }
-                let stream = arrows::write_rows(schema, r, c, &rows, arrows::BATCH_LIMIT);
-                streams.push((data_name(schema, r, c, ARROWS), stream));
+                let text = (!compacting).then(|| header_line(&envelope));
+                self.dump_rows(id, tx, (r, c, text), grant, sink)?;
             }
         }
-        let entries: Vec<(String, Vec<u8>)> = entries
-            .into_iter()
-            .map(|(name, text)| (name, text.into_bytes()))
-            .chain(streams)
-            .collect();
         for r in dumped(schema) {
             self.db.admit_heaps(r).map_err(failed)?;
         }
-        let kept = if compacting {
-            on(
-                schema,
-                &catalog::engine_schema(),
-                rows_of(schema, &KEPT, rows)?,
-            )
-        } else {
-            Rows::new()
+        Ok((envelope, self.db.read_position(tx)))
+    }
+
+    /// Write to `sink` the rows of constructor `c` of `r` as `tx` reads them, in ascending order
+    /// sorted under `grant`: as an Arrow entry and, with `text` its header line, a text entry.
+    fn dump_rows<S: Sink>(
+        &self,
+        id: super::TxnId,
+        tx: &Txn,
+        (r, c, text): (RelId, u32, Option<String>),
+        grant: &Arc<exec::Grant>,
+        sink: &mut S,
+    ) -> Result<(), Refusal> {
+        let schema = self.schema();
+        let rel = schema.relation(r);
+        let form = Form::of(schema, &rel.elem);
+        let text = match text {
+            Some(head) => {
+                let e = sink.open(&data_name(schema, r, c, TEXT))?;
+                let module = &schema.module(rel.module).name;
+                sink.put(e, format!("{head}data {module}::{}\n", rel.name).as_bytes())?;
+                Some(e)
+            }
+            None => None,
         };
-        let carried = if compacting {
-            self.verifier
-                .carried_rows(schema)
-                .map_err(|e| self.met(id, e.into()))?
-        } else {
-            Vec::new()
-        };
-        Ok(Copy {
-            envelope,
-            snapshot: self.db.read_position(tx),
-            entries,
-            kept,
-            carried,
-        })
+        let arrows = sink.open(&data_name(schema, r, c, ARROWS))?;
+        let mut out = Vec::new();
+        let mut stream = arrows::RowsWriter::new(schema, r, c, DUMP_BATCH, &mut out);
+        let written = self.db.each_sorted_row(tx, (r, c), grant, |row| {
+            if let Some(e) = text {
+                let mut line = print(&row, &form)
+                    .unwrap_or_else(|e| panic!("every stored value has a textual form: {e:?}"));
+                line.push('\n');
+                sink.put(e, line.as_bytes()).map_err(Stopped::Refused)?;
+            }
+            stream.push(&row, &mut out);
+            if out.len() >= DUMP_BATCH {
+                sink.put(arrows, &out).map_err(Stopped::Refused)?;
+                out.clear();
+            }
+            Ok(())
+        });
+        match written {
+            Ok(()) => {}
+            Err(Stopped::Write(e)) => return Err(self.met(id, e)),
+            Err(Stopped::Refused(r)) => return Err(r),
+        }
+        stream.finish(&mut out);
+        sink.put(arrows, &out)?;
+        sink.close(arrows)?;
+        text.map_or(Ok(()), |e| sink.close(e))
     }
 }
