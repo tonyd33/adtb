@@ -63,12 +63,6 @@ query
 }
 
 #[test]
-fn a_query_with_other_rows_differs() {
-    let found = differences("query rowsort\n  from t in ts select t.n\n----\n1\n3\n");
-    assert_eq!(vec!["got [1, 2]".to_string()], found);
-}
-
-#[test]
 fn rows_without_rowsort_are_in_printed_order() {
     let found = differences("query\n  from t in ts select t.n\n----\n2\n1\n");
     assert_eq!(1, found.len());

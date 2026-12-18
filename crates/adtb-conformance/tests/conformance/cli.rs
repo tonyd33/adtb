@@ -336,6 +336,80 @@ query rowsort
     assert_eq!(1, code);
 }
 
+#[test]
+fn a_record_with_its_fields_in_another_order_than_declared_fails_on_both_sides() {
+    let fields = "schema
+  module test
+  type T = { n: I64, id: I64 }
+  relation ts : T key id
+run
+  insert ts { id: 1, n: 2 }
+query
+  from t in ts select t
+----
+T { n: 2, id: 1 }
+query
+  from t in ts select t
+----
+T { id: 1, n: 2 }
+query rowsort
+  from t in ts select t
+----
+T { id: 1, n: 2 }
+";
+    let ws = workspace("field-order", &[("conformance/f.test", fields)]);
+    let (code, out) = runner(&ws, &["--file-name", "conformance"]);
+    assert_eq!(
+        "  FAIL f\n\n0 passed, 1 failed, 0 updated, 0 skipped\n\nf\n  \
+         conformance/f.test:11: reference: got [T { n: 2, id: 1 }]\n    - T { id: 1, n: 2 }\n    + T { n: 2, id: 1 }\n  \
+         conformance/f.test:15: reference: got [T { n: 2, id: 1 }]\n    - T { id: 1, n: 2 }\n    + T { n: 2, id: 1 }\n  \
+         conformance/f.test:11: engine: got [T { n: 2, id: 1 }]\n    - T { id: 1, n: 2 }\n    + T { n: 2, id: 1 }\n  \
+         conformance/f.test:15: engine: got [T { n: 2, id: 1 }]\n    - T { id: 1, n: 2 }\n    + T { n: 2, id: 1 }\n",
+        out
+    );
+    assert_eq!(1, code);
+}
+
+#[test]
+fn a_call_of_an_ordered_query_compares_its_rows_in_order() {
+    let script = "schema
+  module app
+  type T = { id: I64, n: I64 }
+  relation ts : T key id
+run
+  insert ts { id: 1, n: 1 }
+  insert ts { id: 2, n: 2 }
+loose app
+  import app
+  query down () -> Set I64 = from t in ts select t.n order by t.n desc
+reopen
+
+call app 1
+----
+2
+1
+
+call app 1 rowsort
+----
+1
+2
+
+call app 1
+----
+1
+2
+";
+    let path = format!("{SCRIPTS}/area/c.test");
+    let ws = workspace("call-order", &[(&path, script)]);
+    let (code, out) = runner(&ws, &["--file-name", &path]);
+    assert_eq!(
+        "  FAIL area/c\n\n0 passed, 1 failed, 0 updated, 0 skipped\n\narea/c\n  \
+         scripts/area/c.test:23: the rows differ\n    - 1\n      2\n    + 1\n",
+        out
+    );
+    assert_eq!(1, code);
+}
+
 /// Run the runner's `engine-case` over `file` in `dir` with `cap` bytes of heap.
 fn engine_case(dir: &Path, file: &str, cap: Option<&str>) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_adtb-conformance"));
