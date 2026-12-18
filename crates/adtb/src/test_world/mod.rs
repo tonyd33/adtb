@@ -5,6 +5,7 @@ pub mod api;
 pub(crate) mod grants;
 pub mod load;
 pub mod open;
+pub mod quarantine;
 pub mod support;
 #[cfg(test)]
 pub(crate) mod write_path;
