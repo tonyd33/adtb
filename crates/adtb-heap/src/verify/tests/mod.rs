@@ -15,6 +15,7 @@ use adtb_testkit::entropy::below;
 use adtb_testkit::process::run;
 use adtb_testkit::seeds::{share, sweep};
 
+mod scrub;
 mod structure;
 
 const FRAMES: usize = 6;
