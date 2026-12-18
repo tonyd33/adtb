@@ -7,7 +7,7 @@
 # REVSET's root, so a rise is a maintainer's act on main.
 
 [suffixed_tests]
-"crates/adtb" = 48
+"crates/adtb" = 46
 "crates/adtb-exec" = 3
 "crates/adtb-file" = 1
 "crates/adtb-heap" = 11
