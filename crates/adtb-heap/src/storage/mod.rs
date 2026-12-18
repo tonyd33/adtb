@@ -3,4 +3,4 @@
 pub(crate) use adtb_store::storage::*;
 
 #[cfg(test)]
-mod recycle_tests;
+mod tests;
