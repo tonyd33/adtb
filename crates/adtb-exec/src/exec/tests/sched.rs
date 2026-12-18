@@ -1,123 +1,23 @@
+use std::convert::Infallible;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
 use std::time::Duration;
 
-use adtb_sim::{Config, Outcome, Sim, SimRuntime};
+use adtb_sim::SimRuntime;
 use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::scratch::Scratch;
-use adtb_testkit::seeds::sweep;
 
 use super::super::{
     Admission, Entry, Priority, Refusal, Refused, Resumable, Scheduler, Step, Stopped, Task,
 };
 use crate::mvcc::{Waits, Watch, Xid};
-use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId};
+use crate::runtime::{FatalIo, Instant, Runtime, ThreadId};
+use crate::test_world::{entry, note, once, plain, sleep, switching};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Event {
-    Ran(&'static str),
-    Waiting(&'static str),
-    Done(&'static str),
-    Stopped(&'static str, Stopped),
-}
-
-/// What the calls of one test did, waking the thread that made it on each event.
-struct Log<R: Runtime> {
-    rt: R,
-    main: ThreadId,
-    events: Mutex<Vec<Event>>,
-}
-
-impl<R: Runtime> Log<R> {
-    fn new(rt: &R) -> Arc<Log<R>> {
-        Arc::new(Log {
-            rt: rt.clone(),
-            main: rt.current(),
-            events: Mutex::new(Vec::new()),
-        })
-    }
-
-    fn push(&self, e: Event) {
-        self.events.lock().unwrap().push(e);
-        self.rt.unpark(self.main);
-    }
-
-    fn events(&self) -> Vec<Event> {
-        self.events.lock().unwrap().clone()
-    }
-
-    fn count(&self, f: impl Fn(&Event) -> bool) -> usize {
-        self.events.lock().unwrap().iter().filter(|e| f(e)).count()
-    }
-
-    /// Park the calling thread, the one that made the log, until `done` holds of the events.
-    fn until(&self, done: impl Fn(&[Event]) -> bool) {
-        while !done(&self.events.lock().unwrap()) {
-            self.rt.park();
-        }
-    }
-
-    fn has(&self, e: &Event) -> bool {
-        self.events.lock().unwrap().contains(e)
-    }
-}
-
-fn sleep<R: Runtime>(rt: &R, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            return;
-        }
-        rt.park();
-    }
-}
-
-fn entry(priority: Priority, start: u64, bytes: usize, deadline: Option<Instant>) -> Entry {
-    Entry {
-        priority,
-        rank: 0,
-        start: Instant::from_nanos(start),
-        bytes,
-        deadline,
-    }
-}
-
-fn plain(start: u64) -> Entry {
-    entry(Priority::Regular, start, 0, None)
-}
-
-/// A call that records that it ran, and finishes.
-struct Note<R: Runtime> {
-    name: &'static str,
-    log: Arc<Log<R>>,
-}
-
-impl<R: Runtime> Resumable for Note<R> {
-    fn run(&mut self, _: &Waker) -> Step {
-        self.log.push(Event::Ran(self.name));
-        self.log.push(Event::Done(self.name));
-        Step::Done
-    }
-
-    fn fatal(self: Box<Self>, failure: FatalIo) {
-        panic!("a test call raised no fatal I/O failure, not {failure}");
-    }
-
-    fn stop(self: Box<Self>, why: Stopped) {
-        self.log.push(Event::Stopped(self.name, why));
-    }
-}
-
-fn note<R: Runtime>(name: &'static str, log: &Arc<Log<R>>) -> Box<Note<R>> {
-    Box::new(Note {
-        name,
-        log: log.clone(),
-    })
-}
+type Event = crate::test_world::Event<Infallible>;
+type Log<R> = crate::test_world::Log<R, Infallible>;
 
 /// A call that waits for transaction `on` to end, and finishes. With `end_first`, it ends
 /// `on` itself during its first step, after registering.
@@ -812,21 +712,5 @@ fn an_alarm_wakes_a_waiting_call_sim() {
 
 /// Run `body` in a simulator of each seed of [`SEEDS`], its threads switching often.
 fn sim_seeds(name: &str, body: impl Fn(&SimRuntime)) {
-    for seed in sweep(SEEDS) {
-        let mut sim = Sim::new(
-            seed,
-            Config {
-                switch_rate: 0.3,
-                ..Config::default()
-            },
-        );
-        let outcome = sim.run(|rt| body(&rt));
-        assert_eq!(Outcome::Finished, outcome, "{name}, seed {seed}");
-    }
-}
-
-/// Run `body` in one simulator.
-fn once(body: impl Fn(&SimRuntime)) {
-    let mut sim = Sim::new(0, Config::default());
-    assert_eq!(Outcome::Finished, sim.run(|rt| body(&rt)));
+    switching(name, SEEDS, body);
 }

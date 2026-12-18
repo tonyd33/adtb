@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::task::Waker;
 use std::time::Duration;
 
-use crate::exec::{self, Entry, Exceeded, Priority, Resumable, Scheduler, Step, Stopped, Val};
+use crate::exec::{self, Exceeded, Priority, Resumable, Scheduler, Step, Stopped, Val};
 use crate::mvcc::{Cause, Watch, Xid};
-use crate::runtime::{FatalIo, Instant, Io, Op, Runtime, ThreadId, Threads};
+use crate::runtime::{FatalIo, Runtime, Threads};
 use crate::write::{self, Awaited, Bounds, Database, Deferral, Failed, Local, Text, Txn};
 use crate::{CallOptions, CreateOptions, Log as SchemaLog, OpenOptions, Registration};
 use crate::{TxnCallOptions, TxnOptions, Value};
@@ -21,112 +21,11 @@ use adtb_sim::{Config, Outcome, SimRuntime};
 use adtb_testkit::fixture::Fixture;
 
 use crate::test_world::write_path::{self, WritePath};
+use adtb_exec::test_world::{entry, note, plain, sleep};
 use adtb_testkit::seeds::sweep;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Event {
-    Ran(&'static str),
-    Waiting(&'static str),
-    Done(&'static str),
-    Stopped(&'static str, Stopped),
-    Failed(&'static str, write::Error),
-}
-
-/// What the calls of one test did, waking the thread that made it on each event.
-struct Log<R: Runtime> {
-    rt: R,
-    main: ThreadId,
-    events: Mutex<Vec<Event>>,
-}
-
-impl<R: Runtime> Log<R> {
-    fn new(rt: &R) -> Arc<Log<R>> {
-        Arc::new(Log {
-            rt: rt.clone(),
-            main: rt.current(),
-            events: Mutex::new(Vec::new()),
-        })
-    }
-
-    fn push(&self, e: Event) {
-        self.events.lock().unwrap().push(e);
-        self.rt.unpark(self.main);
-    }
-
-    fn events(&self) -> Vec<Event> {
-        self.events.lock().unwrap().clone()
-    }
-
-    fn count(&self, f: impl Fn(&Event) -> bool) -> usize {
-        self.events.lock().unwrap().iter().filter(|e| f(e)).count()
-    }
-
-    /// Park the calling thread, the one that made the log, until `done` holds of the events.
-    fn until(&self, done: impl Fn(&[Event]) -> bool) {
-        while !done(&self.events.lock().unwrap()) {
-            self.rt.park();
-        }
-    }
-
-    fn has(&self, e: &Event) -> bool {
-        self.events.lock().unwrap().contains(e)
-    }
-}
-
-fn sleep<R: Runtime>(rt: &R, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            return;
-        }
-        rt.park();
-    }
-}
-
-fn entry(priority: Priority, start: u64, bytes: usize, deadline: Option<Instant>) -> Entry {
-    Entry {
-        priority,
-        rank: 0,
-        start: Instant::from_nanos(start),
-        bytes,
-        deadline,
-    }
-}
-
-fn plain(start: u64) -> Entry {
-    entry(Priority::Regular, start, 0, None)
-}
-
-/// A call that records that it ran, and finishes.
-struct Note<R: Runtime> {
-    name: &'static str,
-    log: Arc<Log<R>>,
-}
-
-impl<R: Runtime> Resumable for Note<R> {
-    fn run(&mut self, _: &Waker) -> Step {
-        self.log.push(Event::Ran(self.name));
-        self.log.push(Event::Done(self.name));
-        Step::Done
-    }
-
-    fn fatal(self: Box<Self>, failure: FatalIo) {
-        panic!("a test call raised no fatal I/O failure, not {failure}");
-    }
-
-    fn stop(self: Box<Self>, why: Stopped) {
-        self.log.push(Event::Stopped(self.name, why));
-    }
-}
-
-fn note<R: Runtime>(name: &'static str, log: &Arc<Log<R>>) -> Box<Note<R>> {
-    Box::new(Note {
-        name,
-        log: log.clone(),
-    })
-}
+type Event = adtb_exec::test_world::Event<write::Error>;
+type Log<R> = adtb_exec::test_world::Log<R, write::Error>;
 
 const SEEDS: Range<u64> = 0..4;
 

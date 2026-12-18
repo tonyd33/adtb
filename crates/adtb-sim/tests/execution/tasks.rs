@@ -2,6 +2,7 @@
 //! production that stops at the handoff, snapshots held until drained, and the outcome of
 //! cancel, idle expiry and drop against commit.
 
+use adtb_exec::test_world::{once as sim_once, sleep, switching};
 use adtb_simkit::open;
 use adtb_testkit::scratch::Scratch;
 use std::collections::BTreeSet;
@@ -13,7 +14,7 @@ use std::time::Duration;
 
 use adtb::batch::{self, Batch, BatchBuilder, Type};
 use adtb::key::Scalar;
-use adtb::runtime::{Clock, Io, Op, Runtime, ThreadId, Threads};
+use adtb::runtime::{Clock, Runtime, ThreadId, Threads};
 use adtb::testing::{Knobs, Plant};
 use adtb::{
     CallOptions, CancelToken, Completion, CreateOptions, Database, Determinism, Error, Format,
@@ -319,18 +320,6 @@ pub(super) fn drive<R: Runtime>(rt: &R, task: &Task<R>) -> (Vec<Value>, Completi
     }
 }
 
-pub(super) fn sleep<R: Runtime>(rt: &R, d: Duration) {
-    let mut io = rt.io();
-    let ticket = io.submit(Op::Timer { at: rt.now() + d });
-    loop {
-        if let Some(c) = io.poll() {
-            assert_eq!(ticket, c.ticket);
-            return;
-        }
-        rt.park();
-    }
-}
-
 /// Return once `done` holds, checking it each millisecond.
 pub(super) fn wait_for<R: Runtime>(rt: &R, done: impl Fn() -> bool) {
     while !done() {
@@ -339,22 +328,7 @@ pub(super) fn wait_for<R: Runtime>(rt: &R, done: impl Fn() -> bool) {
 }
 
 fn sim_seeds(name: &str, body: impl Fn(&SimRuntime)) {
-    for seed in sweep(SEEDS) {
-        let mut sim = Sim::new(
-            seed,
-            Config {
-                switch_rate: 0.3,
-                ..Config::default()
-            },
-        );
-        let outcome = sim.run(|rt| body(&rt));
-        assert_eq!(Outcome::Finished, outcome, "{name}, seed {seed}");
-    }
-}
-
-fn sim_once(body: impl Fn(&SimRuntime)) {
-    let mut sim = Sim::new(0, Config::default());
-    assert_eq!(Outcome::Finished, sim.run(|rt| body(&rt)));
+    switching(name, SEEDS, body);
 }
 
 pub(super) fn sim_seeds_in(seeds: Range<u64>, body: impl Fn(&SimRuntime)) {

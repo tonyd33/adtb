@@ -10,6 +10,7 @@ publish.workspace = true
 adtb-heap.workspace = true
 adtb-lang.workspace = true
 adtb-reference = { workspace = true, optional = true }
+adtb-sim = { workspace = true, optional = true }
 adtb-store.workspace = true
 adtb-sys.workspace = true
 adtb-testkit = { workspace = true, optional = true }
@@ -26,6 +27,7 @@ testing = [
     "adtb-lang/testing",
     "adtb-store/testing",
     "dep:adtb-reference",
+    "dep:adtb-sim",
     "dep:adtb-testkit",
 ]
 

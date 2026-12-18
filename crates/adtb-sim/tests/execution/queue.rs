@@ -17,9 +17,9 @@ use adtb_testkit::Rng;
 use adtb_testkit::admission::{self, Answer, Case};
 use adtb_testkit::profile::{assert_reached, deep, sweep};
 
-use super::tasks::{
-    CALLS, Gate, SCHEMA, Seen, drive, options, read_opts, sleep, version_hash, wait_for,
-};
+use adtb_exec::test_world::sleep;
+
+use super::tasks::{CALLS, Gate, SCHEMA, Seen, drive, options, read_opts, version_hash, wait_for};
 
 /// What a call of the queue test returned: the keys it gated, or its refusal.
 #[derive(Debug, PartialEq, Eq)]

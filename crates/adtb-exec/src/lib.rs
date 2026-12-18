@@ -4,6 +4,8 @@
 pub mod batch;
 pub mod exec;
 pub mod plan;
+#[cfg(any(test, feature = "testing"))]
+pub mod test_world;
 
 use adtb_heap::heap;
 use adtb_store::{btree, key, mvcc, ranks, steps, storage};

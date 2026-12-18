@@ -22,7 +22,9 @@ use adtb_testkit::Rng;
 use adtb_testkit::process::run;
 use adtb_testkit::profile::{assert_reached, draw_until, sweep};
 
-use super::tasks::{sleep, wait_for};
+use adtb_exec::test_world::sleep;
+
+use super::tasks::wait_for;
 
 const FILE: &str = "app.adt";
 
