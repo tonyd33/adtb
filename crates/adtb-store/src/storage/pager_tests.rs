@@ -20,7 +20,11 @@ use std::cell::RefCell;
 
 #[path = "lost_write_tests.rs"]
 mod lost_writes;
-use lost_writes::{log_range, logged_below, traced};
+use lost_writes::{log_range, logged_below, lost_batches, traced};
+
+#[path = "os_round_tests.rs"]
+mod os_rounds;
+use os_rounds::os_rounds;
 
 use adtb_testkit::Rng;
 use adtb_testkit::crash;
@@ -50,6 +54,8 @@ struct Layout {
     threads: usize,
     /// Pool frames; more than the pages every thread may latch at once.
     frames: usize,
+    /// Bytes of each log segment.
+    segment: u64,
 }
 
 const PLAIN: Layout = Layout {
@@ -57,6 +63,7 @@ const PLAIN: Layout = Layout {
     log_block: 512,
     threads: 0,
     frames: 5,
+    segment: 64 * 1024,
 };
 
 const THREADED: Layout = Layout {
@@ -64,6 +71,7 @@ const THREADED: Layout = Layout {
     log_block: 512,
     threads: 4,
     frames: 20,
+    segment: 64 * 1024,
 };
 
 fn options(layout: Layout) -> Options {
@@ -73,7 +81,7 @@ fn options(layout: Layout) -> Options {
     Options {
         page_size: PAGE as u32,
         log_block,
-        segment_size: 64 * 1024,
+        segment_size: layout.segment,
         pool_frames: layout.frames,
         threads: layout.threads.max(1),
         max_pages: 4096,
@@ -413,7 +421,8 @@ struct Report {
     /// When the open refused, the LSN its log was read from without an open: the data file holds
     /// the commits below it.
     checkpointed: Option<Lsn>,
-    /// The LSNs of each write to the log the round's faults lost, reporting success.
+    /// The LSNs of each write to the log the round's faults lost, reporting success, and of each
+    /// batch it held part of.
     lost_writes: Vec<Range<Lsn>>,
     /// The commits an earlier round lost with the loss accounted for.
     earlier: BTreeSet<u64>,
@@ -465,7 +474,10 @@ impl Reopened for Report {
     }
 }
 
-fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
+/// Reopen the database of `layout` and return what it shows of `pages`, given `lost`, the LSNs of
+/// each write to the log the device lost.
+fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout, lost: &[Range<Lsn>]) -> Report {
+    let lost_writes = lost_batches(rt.clone(), layout, lost);
     let (pager, opening) = match Pager::open(rt.clone(), &options(layout)) {
         Ok(opened) => opened,
         Err(e) => {
@@ -478,6 +490,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
                 open: Some(e),
                 commits,
                 checkpointed,
+                lost_writes,
                 ..Report::default()
             };
         }
@@ -495,6 +508,7 @@ fn inspect<R: Runtime>(rt: R, pages: &[Pid], layout: Layout) -> Report {
         findings,
         unread,
         commits: v.commits.into_iter().collect(),
+        lost_writes,
         ..Report::default()
     };
     for &pid in pages {
@@ -533,8 +547,8 @@ impl Report {
     /// Returns whether the round accounts for the loss of the commit record of `xid`: an earlier
     /// round lost it; the open refused for a lost header, for a page or a log block the device
     /// could not read, for damage of a page `xid` wrote or for the log at or below its record; a
-    /// lost write at or past the end of the log recovery kept held it; or a gap in the log or a
-    /// page LSN the log never wrote lies at or below it.
+    /// lost write at or past the end of the log recovery kept held it or part of its batch; or a
+    /// gap in the log or a page LSN the log never wrote lies at or below it.
     fn accounts_for(&self, xid: u64, world: &World) -> bool {
         let Some(&at) = world.logged.get(&xid) else {
             return false;
@@ -1007,9 +1021,8 @@ fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
         },
         &mut |rt, ledger| {
             let pages = world.lock().unwrap().pages.clone();
-            let mut report = inspect(rt, &pages, layout);
+            let mut report = inspect(rt, &pages, layout, &lost_writes.borrow());
             report.damage_allowed = fault.damages();
-            report.lost_writes.clone_from(&lost_writes.borrow());
             report.earlier.clone_from(&earlier.borrow());
             judge(&mut report, ledger, &world.lock().unwrap());
             earlier.borrow_mut().extend(report.lost.iter().copied());
@@ -1033,87 +1046,6 @@ fn crash_rounds(tally: &mut Tally, seed: u64, fault: Fault, layout: Layout) {
         tally.count(round.reopened());
     }
     tally.count_acked(&client, out.ledger());
-}
-
-/// The sector and atomic unit of a real device.
-const SECTOR: u64 = 4096;
-
-/// Run six rounds of a random workload under `fault` and `shape` on real files, each ending in a
-/// crash of the device and a reopen with no faults that is checked as [`crash_rounds`] checks it.
-fn os_rounds(tally: &mut Tally, backend: Backend, fault: Fault, shape: Shape, seed: u64) {
-    const ROUNDS: u64 = 6;
-    silence_fatal_panics();
-    let layout = Layout {
-        log_block: SECTOR as u32,
-        ..shape.layout()
-    };
-    let faults = fault.faults();
-    let held = Scratch::new("pager", &format!("{fault:?}-{shape:?}-{seed}"));
-    let dir = held.path();
-    let client = Client::new();
-    create(OsRuntime::new(dir, backend), &client, layout);
-    let mut earlier = BTreeSet::new();
-    for round in 0..ROUNDS {
-        let rt = OsRuntime::with_faults(
-            dir,
-            backend,
-            Faults {
-                seed: seed * ROUNDS + round,
-                sector: SECTOR,
-                atomic_unit: SECTOR,
-                ..faults
-            },
-        );
-        let host = Host::seeded(seed * ROUNDS + round);
-        let steps = 20 + (host.draw() % 60) as usize;
-        let run = panic::catch_unwind(AssertUnwindSafe(|| {
-            drive(rt.clone(), &host, &client, layout, steps);
-        }));
-        if let Err(payload) = run {
-            let Some(failure) = payload.downcast_ref::<FatalIo>() else {
-                panic::resume_unwind(payload)
-            };
-            assert_eq!(
-                IoError::Failed,
-                failure.cause(),
-                "seed {seed} round {round}: {failure}"
-            );
-            tally.failed += 1;
-        }
-        tally.torn += rt.crash().torn;
-        tally.crashes += 1;
-        let pages = client.world.lock().unwrap().pages.clone();
-        let mut report = inspect(OsRuntime::new(dir, backend), &pages, layout);
-        report.damage_allowed = fault.damages();
-        report.lost_writes = rt
-            .lost_writes()
-            .into_iter()
-            .filter_map(|(path, offset, len)| log_range(&path, offset, len, layout))
-            .collect();
-        report.earlier.clone_from(&earlier);
-        judge(&mut report, &client.ledger, &client.world.lock().unwrap());
-        let (allowed, violations): (Vec<Violation>, Vec<Violation>) =
-            check(&client.ledger, &report)
-                .into_iter()
-                .partition(|v| report.allows(v));
-        assert_eq!(
-            Vec::<Violation>::new(),
-            violations,
-            "{fault:?} {shape:?} seed {seed} round {round}"
-        );
-        for v in allowed {
-            if let Violation::Lost(x) = v {
-                tally.lost.push((seed, round as usize, x));
-            }
-        }
-        earlier.extend(report.lost.iter().copied());
-        report.settle(&client.ledger);
-        tally.count(&report);
-        if report.last() {
-            break;
-        }
-    }
-    tally.count_acked(&client, &client.ledger);
 }
 
 /// Run one seed of every fault under every shape `device` runs, each crashing and reopening in
@@ -1238,6 +1170,8 @@ fn threads_sharing_a_pager_lose_nothing_across_crashes() {
     crash_row(Simulated, Torn, Threaded, seeds, floors(11, 101, 0));
 }
 
+/// Run seeds from 896, whose 898 loses an acknowledged commit at its first crash to a write the
+/// device lost from the other segment of the batch holding its record.
 #[test]
 fn threads_sharing_a_pager_under_every_fault() {
     let floors = Floors {
@@ -1245,7 +1179,7 @@ fn threads_sharing_a_pager_under_every_fault() {
         logs: THREADED_LOGS,
         ..floors(7, 500, THREADED_REOPENS)
     };
-    let seeds = if every_case() { 800..808 } else { 800..804 };
+    let seeds = if every_case() { 896..904 } else { 896..900 };
     crash_row(Simulated, Every, Threaded, seeds, floors);
 }
 
@@ -1318,7 +1252,7 @@ fn crash_replay_at_every_flush_boundary() {
                 let mut report = Report::default();
                 assert_eq!(
                     Outcome::Finished,
-                    replay.run(|rt| report = inspect(rt, &world.pages, layout))
+                    replay.run(|rt| report = inspect(rt, &world.pages, layout, &[]))
                 );
                 let problems = judged(report, &ledger, &world);
                 assert!(
@@ -1356,7 +1290,7 @@ fn threads_finish_and_every_acknowledged_write_stays() {
             let mut report = Report::default();
             assert_eq!(
                 Outcome::Finished,
-                sim.run(|rt| report = inspect(rt, &pages, layout))
+                sim.run(|rt| report = inspect(rt, &pages, layout, &[]))
             );
             let world = client.world.lock().unwrap();
             let problems = judged(report, &client.ledger, &world);
