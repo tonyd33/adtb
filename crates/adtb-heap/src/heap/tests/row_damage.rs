@@ -778,10 +778,10 @@ fn case(kind: &str) -> Case {
         .expect("the case is listed")
 }
 
-/// Space: every case read by its TID, and the cases of each caller family beside a read: a scan,
-/// a chain, an update and a prune.
+/// Space: every listed case read by its TID, reaching every shape, and chosen cases through each
+/// other caller: a scan, a chain, an update and a prune.
 #[test]
-fn a_row_that_does_not_decode_refuses_its_page_through_every_caller() {
+fn each_listed_undecodable_row_refuses_its_page_by_tid_and_chosen_ones_through_other_callers() {
     let mut shapes = BTreeSet::new();
     for case in &cases() {
         shapes.insert(reached(case, Via::Read));

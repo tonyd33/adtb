@@ -590,7 +590,7 @@ fn a_printed_family_target_reads_back_as_the_same_ids() {
 }
 
 #[test]
-fn two_signatures_take_the_same_ids_exactly_when_they_name_the_same_objects_and_shapes() {
+fn chosen_signature_pairs_take_the_same_ids_exactly_when_they_name_the_same_objects_and_shapes() {
     let shop = sig_source(&[SIG_SHOP]).committed().unwrap();
     let after = |op: &str| sig_source(&[SIG_SHOP, op]).committed().unwrap();
     let item = "web::q at 1 () -> shop::Item";
