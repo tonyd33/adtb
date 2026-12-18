@@ -1,6 +1,6 @@
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 
-use super::{Error, FieldType, Heap, HeapNo, LargeStore, Undo, WriteTarget};
+use super::super::{Error, FieldType, Heap, HeapNo, LargeStore, Undo, WriteTarget};
 use crate::key::{Scalar, Tid, Value};
 use crate::mvcc::{Conflict, Xid};
 use crate::runtime::Threads;
@@ -38,7 +38,7 @@ fn rejected_changes(cross_page: bool) {
                 .unwrap();
             assert_eq!(next.tid.page() != old.page(), cross_page);
             let header = heap.read(&pager, old).unwrap().unwrap().header;
-            assert_eq!(header, super::tests::header(1, 2, Some(next.tid)));
+            assert_eq!(header, super::header(1, 2, Some(next.tid)));
             let unchanged = heap.headers(&pager).unwrap();
             let expected = Error::Changed(Conflict::changed(41, vec![Xid(2)]));
             assert_eq!(
@@ -46,7 +46,8 @@ fn rejected_changes(cross_page: bool) {
                 Err(expected.clone())
             );
             assert_eq!(
-                heap.delete(&pager, stale, Xid(3)).kept(&super::Tested),
+                heap.delete(&pager, stale, Xid(3))
+                    .kept(&super::super::Tested),
                 Err(expected.clone())
             );
             assert_eq!(
@@ -151,43 +152,33 @@ fn foreign_target(write: Write) -> (Result<(), Error>, Option<bool>, Pid) {
 }
 
 #[test]
-fn a_checked_delete_of_a_version_whose_page_another_heap_now_owns_is_changed() {
-    let (answer, kept, _) =
-        foreign_target(|h, p, t, _| h.delete(p, t, Xid(3)).kept(&super::Tested).map(drop));
-    assert_eq!(
-        (
-            Err(Error::Changed(Conflict::changed(41, Vec::new()))),
-            Some(true)
-        ),
-        (answer, kept)
-    );
-}
-
-#[test]
-fn a_take_back_of_a_version_whose_page_another_heap_now_owns_refuses_the_page() {
-    let (answer, kept, pid) =
-        foreign_target(|h, p, t, _| h.take_back(p, Undo::Restore(t.tid, Xid(1))));
-    let refused = PageError {
-        pid,
-        damage: Damage::Shape(Shape::Frame),
-    };
-    assert_eq!((Err(Error::Page(refused)), None), (answer, kept));
-}
-
-#[test]
-fn a_checked_update_or_retag_of_a_version_whose_page_another_heap_now_owns_is_changed() {
-    let writes: [(&str, Write); 2] = [
+fn each_write_meeting_a_page_another_heap_now_owns_is_changed_and_a_take_back_refused() {
+    let writes: [(&str, Write); 4] = [
+        ("delete", |h, p, t, _| {
+            h.delete(p, t, Xid(3)).kept(&super::super::Tested).map(drop)
+        }),
         ("update", |h, p, t, _| {
             h.update(p, t, Xid(3), &[Value::I64(3)], &[0]).map(drop)
         }),
         ("retag", |h, p, t, to| {
             h.retag(p, t, Xid(3), to, &[Value::I64(3)]).map(drop)
         }),
+        ("take back", |h, p, t, _| {
+            h.take_back(p, Undo::Restore(t.tid, Xid(1)))
+        }),
     ];
     for (what, write) in writes {
-        let (answer, kept, _) = foreign_target(write);
-        let changed = Err(Error::Changed(Conflict::changed(41, Vec::new())));
-        assert_eq!((changed, Some(true)), (answer, kept), "{what}");
+        let (answer, kept, pid) = foreign_target(write);
+        let expected = if what == "take back" {
+            let damage = Damage::Shape(Shape::Frame);
+            (Err(Error::Page(PageError { pid, damage })), None)
+        } else {
+            (
+                Err(Error::Changed(Conflict::changed(41, Vec::new()))),
+                Some(true),
+            )
+        };
+        assert_eq!(expected, (answer, kept), "{what}");
     }
 }
 

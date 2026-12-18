@@ -187,9 +187,9 @@
 "crates/adtb/src/write/stream.rs" = 1
 
 [literal_sweeps]
-"crates/adtb-heap/src/btree/btree_tests.rs" = 1
-"crates/adtb-heap/src/heap/heap_tests.rs" = 1
-"crates/adtb-heap/src/heap/heap_threads_tests.rs" = 4
+"crates/adtb-heap/src/btree/tests.rs" = 1
+"crates/adtb-heap/src/heap/tests/model.rs" = 1
+"crates/adtb-heap/src/heap/tests/threads.rs" = 4
 "crates/adtb-lang/src/evolve_ids_tests.rs" = 1
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 1
 "crates/adtb-sim/tests/maintenance/scrub.rs" = 1
@@ -411,15 +411,15 @@
 "crates/adtb-exec/src/plan/lower/mod.rs" = 2
 "crates/adtb-exec/src/plan/lower/probe.rs" = 6
 "crates/adtb-exec/src/plan/lower/split.rs" = 1
-"crates/adtb-heap/src/btree/btree_tests.rs" = 1
+"crates/adtb-heap/src/btree/tests.rs" = 1
 "crates/adtb-heap/src/heap/dir.rs" = 1
 "crates/adtb-heap/src/heap/handle/mod.rs" = 1
 "crates/adtb-heap/src/heap/handle/put.rs" = 1
 "crates/adtb-heap/src/heap/handle/successor.rs" = 4
-"crates/adtb-heap/src/heap/heap_threads_tests.rs" = 1
+"crates/adtb-heap/src/heap/tests/threads.rs" = 1
 "crates/adtb-heap/src/heap/prune.rs" = 1
-"crates/adtb-heap/src/heap/row_damage_tests.rs" = 1
-"crates/adtb-heap/src/storage/recycle_tests.rs" = 1
+"crates/adtb-heap/src/heap/tests/row_damage.rs" = 1
+"crates/adtb-heap/src/storage/tests.rs" = 1
 "crates/adtb-lang/src/analysis/totality_tests.rs" = 2
 "crates/adtb-lang/src/elab/adhoc.rs" = 1
 "crates/adtb-lang/src/elab/call.rs" = 4

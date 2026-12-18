@@ -22,7 +22,7 @@ use adtb_testkit::{profile, seeds};
 
 use crate::test_world::fixture::{Layout, Parts, Storage};
 use crash::{Reopen, Rounds, crash_loop};
-use harness::{PAGE, finished, options};
+use harness::{finished, options};
 use recovery::verify_after_crash;
 use rows::{APPLE, EMAIL, Live, Op, Rows, key_of, pair, replay, row_type};
 use seeds::{assert_reached, share, sweep};
@@ -321,69 +321,6 @@ fn a_hot_link_to_a_heap_only_version_of_another_writer_ends_the_chain() {
                 t.slot()
             )],
             heap.broken_links(pager, Pid(t.page())).unwrap()
-        );
-    });
-}
-
-#[test]
-fn large_values_go_out_of_line_an_update_keeps_their_pointers_and_a_retag_copies_them() {
-    let mut sim = Sim::new(4, Config::default());
-    finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 64);
-        let pager = &mut db.pager;
-        let large = db.heaps[EMAIL].large();
-        let big: Vec<u8> = (0..50_000u32).map(|i| (i * 7 + i / 300) as u8).collect();
-        let row = |text: &str, bytes: &[u8]| {
-            vec![
-                Value::I64(1),
-                Value::Text(text.into()),
-                Value::Bytes(bytes.to_vec()),
-            ]
-        };
-        let t = db.heaps[EMAIL]
-            .insert(pager, Xid(1), &row("a", &big))
-            .unwrap();
-        let stored = large.pages(pager).unwrap().len();
-        assert!(stored >= 50_000 / PAGE, "{stored} pages");
-        assert_eq!(1, db.heaps[EMAIL].pages(pager).unwrap().len());
-        assert_eq!(
-            row("a", &big),
-            db.heaps[EMAIL].read(pager, t).unwrap().unwrap().row
-        );
-        let (email, google) = pair(&mut db.heaps, EMAIL, GOOGLE);
-        let moved = email
-            .retag(pager, t, Xid(2), google, &row("b", &big))
-            .unwrap();
-        assert_eq!(stored, large.pages(pager).unwrap().len());
-        let copied = google.large().pages(pager).unwrap().len();
-        assert_eq!(
-            stored, copied,
-            "the retag copies the value to its new heap's store"
-        );
-        assert_eq!(
-            row("b", &big),
-            google.read(pager, moved).unwrap().unwrap().row
-        );
-        let u = google
-            .update(pager, moved, Xid(3), &row("c", &big), &[0])
-            .unwrap();
-        assert_eq!(copied, google.large().pages(pager).unwrap().len());
-        let mut other = big.clone();
-        other[49_999] ^= 1;
-        let v = google
-            .update(pager, u.tid, Xid(4), &row("c", &other), &[0])
-            .unwrap();
-        assert!(google.large().pages(pager).unwrap().len() > copied);
-        assert_eq!(
-            row("c", &other),
-            google.read(pager, v.tid).unwrap().unwrap().row
-        );
-        assert_eq!(row("a", &big), email.read(pager, t).unwrap().unwrap().row);
-        let mid = vec![9u8; 900];
-        let w = google.insert(pager, Xid(5), &row("mid", &mid)).unwrap();
-        assert_eq!(
-            row("mid", &mid),
-            google.read(pager, w).unwrap().unwrap().row
         );
     });
 }

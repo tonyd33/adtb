@@ -9,7 +9,6 @@
 [suffixed_tests]
 "crates/adtb-exec" = 3
 "crates/adtb-file" = 1
-"crates/adtb-heap" = 11
 "crates/adtb-lang" = 16
 "crates/adtb-reference" = 1
 "crates/adtb-store" = 17

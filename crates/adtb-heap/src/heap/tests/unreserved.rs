@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use adtb_testkit::process;
 
-use super::{Error as HeapError, FieldType, Heap};
+use super::super::{Error as HeapError, FieldType, Heap};
 use crate::key::{Scalar, Value};
 use crate::mvcc::{StatusError, Transactions, Xid};
 use crate::storage::{Damage, Options, PageError, Pager, Pid, Shape, Walk};

@@ -71,7 +71,7 @@ include = [
   "crates/adtb-store/src/btree/**/*.rs",
   "crates/adtb-exec/src/exec/store.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs"]
+exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
 
 [rule.rows.decode_panics]
 kind = "ratchet"
@@ -195,10 +195,10 @@ include = [
   "crates/adtb-exec/src/**/*_tests.rs",
   "crates/adtb-exec/src/**/tests/**/*.rs",
   "crates/adtb-heap/src/**/tests.rs",
-  "crates/adtb-heap/src/**/*_tests.rs",
+  "crates/adtb-heap/src/**/tests/**/*.rs",
   "crates/adtb-heap/src/**/test_world/**/*.rs",
   "crates/adtb-store/src/**/tests.rs",
-  "crates/adtb-store/src/**/*_tests.rs",
+  "crates/adtb-store/src/**/tests/**/*.rs",
   "crates/adtb-store/src/**/test_world/**/*.rs",
 ]
 

@@ -1435,5 +1435,5 @@ pub(super) mod planted;
 #[path = "dir_settle.rs"]
 mod settle;
 #[cfg(test)]
-#[path = "dir_tests.rs"]
+#[path = "tests/dir.rs"]
 mod tests;

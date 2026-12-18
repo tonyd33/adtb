@@ -21,17 +21,7 @@ mod vm;
 mod write;
 
 #[cfg(test)]
-mod claims_tests;
-#[cfg(test)]
-mod heap_tests;
-#[cfg(test)]
-mod heap_threads_tests;
-#[cfg(test)]
-mod row_damage_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod unreserved_tests;
 
 pub use chain::{successor, walk};
 #[cfg(any(test, feature = "testing"))]

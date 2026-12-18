@@ -778,8 +778,10 @@ fn case(kind: &str) -> Case {
         .expect("the case is listed")
 }
 
+/// Space: every case read by its TID, and the cases of each caller family beside a read: a scan,
+/// a chain, an update and a prune.
 #[test]
-fn a_page_that_does_not_decode_is_reported_as_damage_of_its_page() {
+fn a_row_that_does_not_decode_refuses_its_page_through_every_caller() {
     let mut shapes = BTreeSet::new();
     for case in &cases() {
         shapes.insert(reached(case, Via::Read));
@@ -789,38 +791,29 @@ fn a_page_that_does_not_decode_is_reported_as_damage_of_its_page() {
         .chain([Shape::Frame])
         .collect();
     assert_eq!(every, shapes, "every shape is reached");
-}
-
-#[test]
-fn each_caller_family_refuses_the_page_of_a_row_that_does_not_decode() {
-    let case = case("tag of a split sum");
-    for via in [Via::Scan, Via::Chain, Via::Update] {
-        assert_eq!(Shape::Row(Undecoded::Tag), reached(&case, via), "{via:?}");
-    }
-    let unframed = self::case("state of a line pointer");
-    assert_eq!(Shape::Frame, reached(&unframed, Via::Scan));
-}
-
-#[test]
-fn a_prune_refuses_the_page_of_a_version_it_frees_that_does_not_decode() {
-    let case = case("end offset of a variable-width field");
-    assert_eq!(Shape::Row(Undecoded::Cut), reached(&case, Via::Prune));
-}
-
-#[test]
-fn a_pointer_naming_a_page_of_no_store_refuses_the_page_holding_it_through_every_caller() {
-    let named = [
+    let families = [Via::Scan, Via::Chain, Via::Update];
+    let pointers = [
         "out-of-line pointer naming the allocation bitmap",
         "next of a chunk naming the allocation bitmap",
     ];
-    for kind in named {
-        for via in [Via::Scan, Via::Chain, Via::Update] {
-            let shape = reached(&case(kind), via);
-            assert_eq!(Shape::Row(Undecoded::Pointer), shape, "{kind} {via:?}");
+    let mut rows = vec![
+        ("state of a line pointer", Via::Scan, Shape::Frame),
+        (
+            "end offset of a variable-width field",
+            Via::Prune,
+            Shape::Row(Undecoded::Cut),
+        ),
+        (pointers[0], Via::Prune, Shape::Row(Undecoded::Pointer)),
+    ];
+    for via in families {
+        rows.push(("tag of a split sum", via, Shape::Row(Undecoded::Tag)));
+        for kind in pointers {
+            rows.push((kind, via, Shape::Row(Undecoded::Pointer)));
         }
     }
-    let shape = reached(&case(named[0]), Via::Prune);
-    assert_eq!(Shape::Row(Undecoded::Pointer), shape, "{} Prune", named[0]);
+    for (kind, via, shape) in rows {
+        assert_eq!(shape, reached(&case(kind), via), "{kind} {via:?}");
+    }
 }
 
 #[test]

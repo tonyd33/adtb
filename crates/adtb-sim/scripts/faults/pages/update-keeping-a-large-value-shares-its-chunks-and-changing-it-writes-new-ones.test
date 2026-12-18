@@ -1,0 +1,46 @@
+# An update that keeps a row's out-of-line value writes no chunk of it; one that changes it writes the
+# new value's chunks beside the old, which a snapshot taken before still reads.
+use pages
+
+run
+  insert docs.Final { id: 1, text: long::x1000() ++ long::x1000() ++ long::x1000() }
+
+probe large app::docs Final
+----
+1 chunks
+
+begin read only r
+
+in r query
+  from d in docs.Final select bytes_len(d.text)
+----
+3000
+
+run
+  update d in docs.Final where d.id == 1 set Final { d with text: d.text }
+
+probe large app::docs Final
+----
+1 chunks
+
+run
+  update d in docs.Final where d.id == 1 set Final { d with text: d.text ++ "y" }
+
+probe large app::docs Final
+----
+2 chunks
+
+in r query
+  from d in docs.Final select d.text == long::x1000() ++ long::x1000() ++ long::x1000()
+----
+True
+
+commit r
+
+query
+  from d in docs.Final select d.text == long::x1000() ++ long::x1000() ++ long::x1000() ++ "y"
+----
+True
+
+probe holding verify
+----
