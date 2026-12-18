@@ -219,10 +219,6 @@ fn first_scan<R: Runtime>(pager: &Pager<R>, mut cursor: Cursor) -> Vec<Vec<u8>> 
 #[test]
 fn random_operations_match_a_btreemap() {
     model_run(1, 12_000, 3);
-}
-
-#[test]
-fn random_operations_match_a_btreemap_on_other_seeds() {
     for seed in 2..5 {
         model_run(seed, 5_000, 2);
     }
