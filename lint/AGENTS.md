@@ -30,3 +30,8 @@ test tokens, each source past 10000 tokens, each source's bytes under nodes
 `rust-code-analysis-cli` cannot parse and each site the stage cannot resolve. It ratchets as the allowlist does, except that a member
 below its budget and a source below its entry under `[over]` pass, and a base revision without
 the file sets no bound. `cargo xtask size --counts` prints it for the tree.
+
+`layout.toml` holds each workspace member's count of files named with the suffix _tests.rs,
+which the repository stage of `cargo xtask check` compares with the tracked tree. It ratchets as
+the allowlist does: the count equals the entry, and `cargo xtask check` with a revset fails an
+entry above the one at the parent of the revset's root.

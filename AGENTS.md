@@ -47,9 +47,12 @@ For a fresh clone, host prerequisites and optional editor setup, read
   and fails on a nested `AGENTS.md` without a `CLAUDE.md` beside it holding only `@AGENTS.md`, or
   holding an em dash or bold, or naming a path, word, package, test target or nextest profile the
   tracked tree lacks, and on a page under `docs/manual`, `docs/spec` or `docs/design` that
-  `docs/SUMMARY.md` omits or a path it lists that is no tracked file. With REVSET it
-  also checks the lint and structure allowlists, the size budget and the upward references against
-  those of the parent of REVSET's root.
+  `docs/SUMMARY.md` omits or a path it lists that is no tracked file. It counts each workspace
+  member's files named `*_tests.rs` and fails when a count differs from the member's entry in
+  `lint/layout.toml` (none counts as 0), and on such a file in no member, printing where the test
+  goes instead. With REVSET it
+  also checks the lint and structure allowlists, the size budget, the upward references and the
+  counts of `lint/layout.toml` against those of the parent of REVSET's root.
   First the check runs `cargo fetch --locked` and fetches cargo-deny's advisory database and
   crate index, failing with their output when either fails; then every stage starts at once, and
   the dependency policy stage runs offline. Clippy lints the workspace with every target, then, with `-p`, every
@@ -225,7 +228,7 @@ Before writing code a correctness rule depends on, state the rule and what enfor
 
 A test earns its place by checking behaviour a user or caller relies on, at the level where that contract is stated, that no stronger test already covers. That is a judgement made when writing and reviewing it. Being able to fail is not enough: a test of a constructor fails when an assignment is deleted and is still worthless. Do not break code on purpose to prove a test can fail.
 
-Prefer structure to a test: make a defect impossible or obvious with a type, a single gate or a simpler design, and test only what structure cannot carry. Test through the runners (`cargo conformance` scripts). Internal state is tested by printing it in a probe section; its expected text is a reviewed snapshot, and a change to it is reviewed as a diff. An answer a contract fixes (rows, refusals, findings) is checked against an expected value from outside the engine. A Rust test stays in the crate only for a search, an interleaving, or a function checked over every input. A bug fix tests the contract the bug broke across its class, not only the input in hand. Name the contract each new test checks. Every test costs iteration time: it lengthens the Rust build and the suite every change waits on. When a subsystem needs many tests, simplify the subsystem before adding to them.
+Prefer structure to a test: make a defect impossible or obvious with a type, a single gate or a simpler design, and test only what structure cannot carry. Test through the runners (`cargo conformance` scripts). Internal state is tested by printing it in a probe section; its expected text is a reviewed snapshot, and a change to it is reviewed as a diff. An answer a contract fixes (rows, refusals, findings) is checked against an expected value from outside the engine. A Rust test stays in the crate only for a search, an interleaving, or a function checked over every input. A bug fix tests the contract the bug broke across its class, not only the input in hand. Name the contract each new test checks. A unit test of `foo.rs` goes in `foo/tests.rs`, declared `#[cfg(test)] mod tests;` from `foo.rs`, or in an inline `mod tests` when short; a whole-database test goes under the member's `tests/` directory. Write no new file named `*_tests.rs`: the repository stage counts them per member, and the counts only fall. Every test costs iteration time: it lengthens the Rust build and the suite every change waits on. When a subsystem needs many tests, simplify the subsystem before adding to them.
 
 A test failure is evidence to assess, not an automatic requirement. Before
 changing behavior or architecture to satisfy it, identify the governing contract

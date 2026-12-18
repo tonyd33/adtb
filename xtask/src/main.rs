@@ -76,15 +76,16 @@ enum Task {
     /// run. Otherwise run clippy, then, once it passes, the build, then, once it passes, the
     /// tests, then the damage profile. Beside them run rustfmt,
     /// the TQL rules, cargo-deny, cargo-shear, the source-size limits, the rules of the nested
-    /// `AGENTS.md` files and `docs/SUMMARY.md` over the files git tracks, the documentation build
+    /// `AGENTS.md` files, `docs/SUMMARY.md` and the count of files named `*_tests.rs` over the
+    /// files git tracks, the documentation build
     /// and its link check, the editor grammar's generated sources and its corpus and highlight
     /// tests, the module layering, the Loom models and Miri.
     /// Each stage's output goes to `check/STAGE.log` under the target directory. Print each
     /// stage's wall time as it ends, with the whole output of one that failed, and fail when any
     /// stage fails. Miri needs `ADTB_NIGHTLY_BIN`, which the dev shell sets.
     Check {
-        /// Also check the lint allowlist, the size budget and the upward references against those
-        /// of the parent of the revset's root.
+        /// Also check the lint allowlist, the size budget, the upward references and the count of
+        /// files named `*_tests.rs` against those of the parent of the revset's root.
         #[arg(value_name = "REVSET")]
         revset: Option<String>,
     },
@@ -93,8 +94,8 @@ enum Task {
     Stage {
         #[arg(value_parser = check::Stage::parse)]
         stage: check::Stage,
-        /// Check the lint allowlist, the size budget or the upward references against those at
-        /// this revision.
+        /// Check the lint allowlist, the size budget, the upward references or the count of files
+        /// named `*_tests.rs` against those at this revision.
         #[arg(long, value_name = "REV")]
         base: Option<String>,
         /// Run the tests or the damage search on this many test threads.
