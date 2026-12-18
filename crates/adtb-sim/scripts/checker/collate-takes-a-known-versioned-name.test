@@ -1,4 +1,4 @@
-# Collate takes a known versioned name.
+# Collate takes a well-formed locale, its keywords each once, and the supported version.
 schema use running
   fn f (t: Text) -> SortKey = collate(t, "de-u-ks-level2@cldr-49")
 schema use running refused Invalid { detail: "collation `de` names no version; write it as `name@version`" }
@@ -7,3 +7,28 @@ schema use running refused Invalid { detail: "collation `de@icu-1` names version
   fn f (t: Text) -> SortKey = collate(t, "de@icu-1")
 schema use running refused Invalid { detail: "collation `de-u-zz-yes@cldr-49` is not a collation this database supports" }
   fn f (t: Text) -> SortKey = collate(t, "de-u-zz-yes@cldr-49")
+schema use running
+  fn zh (t: Text) -> SortKey = collate(t, "zh-Hant-TW@cldr-49")
+  fn en (t: Text) -> SortKey = collate(t, "en-u-kn-true-ka-shifted-kf-upper@cldr-49")
+  fn und (t: Text) -> SortKey = collate(t, "und@cldr-49")
+  fn es (t: Text) -> SortKey = collate(t, "es-419@cldr-49")
+schema use running refused Invalid { detail: "collation `@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "@cldr-49")
+schema use running refused Invalid { detail: "collation `DE@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "DE@cldr-49")
+schema use running refused Invalid { detail: "collation `german@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "german@cldr-49")
+schema use running refused Invalid { detail: "collation `de-u@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u@cldr-49")
+schema use running refused Invalid { detail: "collation `de-u-ks@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u-ks@cldr-49")
+schema use running refused Invalid { detail: "collation `de-u-ks-level9@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u-ks-level9@cldr-49")
+schema use running refused Invalid { detail: "collation `de-u-ks-level1-ks-level2@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u-ks-level1-ks-level2@cldr-49")
+schema use running refused Invalid { detail: "collation `de-u-co-phonebk@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-u-co-phonebk@cldr-49")
+schema use running refused Invalid { detail: "collation `de-x-private@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-x-private@cldr-49")
+schema use running refused Invalid { detail: "collation `de-hant@cldr-49` is not a collation this database supports" }
+  fn f (t: Text) -> SortKey = collate(t, "de-hant@cldr-49")

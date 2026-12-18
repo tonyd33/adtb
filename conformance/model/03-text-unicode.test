@@ -65,6 +65,11 @@ query
   { a: collate("a", "und-u-ks-level1@cldr-49") == collate("A", "und-u-ks-level1@cldr-49"), b: collate("a", "und-u-ks-level1@cldr-49") == collate("\u{e1}", "und-u-ks-level1@cldr-49"), c: collate("a", "und-u-ks-level2@cldr-49") == collate("\u{e1}", "und-u-ks-level2@cldr-49"), d: collate("a", "und-u-ks-level2@cldr-49") == collate("A", "und-u-ks-level2@cldr-49"), e: collate("a", "und-u-ks-level3@cldr-49") == collate("A", "und-u-ks-level3@cldr-49"), f: collate("a", "und@cldr-49") == collate("A", "und@cldr-49") }
 ----
 { a: True, b: True, c: False, d: True, e: False, f: False }
+# Alternate shifted makes punctuation ignorable at the strengths below the fourth; upper first orders capitals before their lower case.
+query
+  { shifted: collate("a-b", "en-u-ka-shifted@cldr-49") == collate("ab", "en-u-ka-shifted@cldr-49"), plain: collate("a-b", "en@cldr-49") < collate("ab", "en@cldr-49"), upper: collate("A", "en-u-kf-upper@cldr-49") < collate("a", "en-u-kf-upper@cldr-49"), lower: collate("a", "en@cldr-49") < collate("A", "en@cldr-49") }
+----
+{ lower: True, plain: True, shifted: True, upper: True }
 # A sort key is fixed by its collation name.
 query
   collate("Straße", "de@cldr-49")
