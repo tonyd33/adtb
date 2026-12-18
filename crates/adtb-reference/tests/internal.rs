@@ -149,5 +149,11 @@ fn an_internal_error_is_not_caught_by_try() {
     let t = terms.add_ill_typed(Kind::Unreachable, int_ty());
     let tried = terms.add_ill_typed(Kind::Try(t), f.ty("Result I64 Fault"));
     let got = f.interp().eval(&terms, tried, &[]);
-    assert!(matches!(got, Err(Abort::Internal(_))), "{got:?}");
+    assert_eq!(
+        Err(Abort::Internal(
+            "evaluation reached a position that exhaustiveness or a dominating test excludes"
+                .to_string()
+        )),
+        got
+    );
 }

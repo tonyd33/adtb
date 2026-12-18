@@ -183,9 +183,9 @@ fn a_text_that_does_not_check_is_rejected_as_invalid() {
     create(&schema, &db);
     let out = refused_run(&db, "from u in nowhere select u");
     assert_eq!(Some(1), out.status.code(), "{out:?}");
-    assert!(
-        stderr(&out).starts_with("`nowhere` is a parameter of this text"),
-        "{out:?}"
+    assert_eq!(
+        "`nowhere` is a parameter of this text, but the call supplies no value for it\n",
+        stderr(&out)
     );
 }
 
@@ -427,9 +427,9 @@ fn opening_a_missing_file_without_create_fails() {
     let (_dir, _, db) = scratch("missing");
     let out = refused_run(&db, "from u in users select u.name");
     assert_eq!(Some(1), out.status.code(), "{out:?}");
-    assert!(
-        stderr(&out).ends_with("the file does not exist\n"),
-        "{out:?}"
+    assert_eq!(
+        "DB: the file does not exist\n",
+        stderr(&out).replace(db.to_str().unwrap(), "DB")
     );
 }
 
@@ -437,7 +437,16 @@ fn opening_a_missing_file_without_create_fails() {
 fn a_bad_argument_prints_the_usage() {
     let out = adtb(&["--nope"], "");
     assert_eq!(Some(2), out.status.code(), "{out:?}");
-    assert!(stderr(&out).contains("Usage: adtb "), "{out:?}");
+    assert_eq!(
+        concat!(
+            "error: unexpected argument '--nope' found\n\n",
+            "  tip: to pass '--nope' as a value, use '-- --nope'\n\n",
+            "Usage: adtb [OPTIONS] <FILE>\n",
+            "       adtb <COMMAND>\n\n",
+            "For more information, try '--help'.\n"
+        ),
+        stderr(&out)
+    );
 }
 
 const PETS: &str = "module demo
@@ -708,7 +717,10 @@ fn verify_exits_2_while_another_process_holds_the_file() {
     drop(input);
     holder.wait().unwrap();
     assert_eq!(Some(2), out.status.code(), "{out:?}");
-    assert!(stderr(&out).contains("the file is locked by"), "{out:?}");
+    assert_eq!(
+        "DB: the file is locked by another process\n",
+        stderr(&out).replace(db.to_str().unwrap(), "DB")
+    );
 }
 
 #[test]

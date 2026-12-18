@@ -33,5 +33,10 @@ fn at_needs_history() {
         "at instant t { from u in users select u }",
         &[("t", "Instant", Value::Instant(0))],
     );
-    assert!(matches!(got, Err(Abort::NotYet(_))), "{got:?}");
+    assert_eq!(
+        Err(Abort::NotYet(
+            "`at` reads history, and this database value has none".to_string()
+        )),
+        got
+    );
 }

@@ -523,14 +523,14 @@ fn binding_a_bundle_of_another_pin_is_refused() {
     once(0, |rt| {
         let db = open(&rt);
         let got = db.bundle(&Elsewhere).map(drop);
-        assert!(
-            matches!(
-                got,
-                Err(Error::Rejected {
-                    reason: RejectReason::VersionMismatch { .. }
-                })
-            ),
-            "{got:?}"
+        assert_eq!(
+            Err(Error::Rejected {
+                reason: RejectReason::VersionMismatch {
+                    bundle: queries::Bundle::NAME.to_owned(),
+                    version: i64::try_from(queries::Bundle::PINS).expect("a small version"),
+                }
+            }),
+            got
         );
     });
 }
