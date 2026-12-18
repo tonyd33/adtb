@@ -5,7 +5,7 @@ use crate::testing::{Knobs, Object, Plant, Probe};
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::open_damage_tests::{NOT_KEPT, UNREAD, places};
+use super::open_damage::{NOT_KEPT, UNREAD, places};
 use crate::heap::{Slot, slots_of};
 use crate::key::Value;
 use crate::mvcc::{Status, statuses_of};

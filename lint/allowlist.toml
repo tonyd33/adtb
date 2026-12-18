@@ -238,9 +238,10 @@
 "crates/adtb-sim/tests/server/server_authority.rs" = 5
 "crates/adtb-sim/tests/server/server_commands.rs" = 3
 "crates/adtb-testkit/tests/differential.rs" = 1
+"crates/adtb/src/api/tests/backup/faults.rs" = 1
+"crates/adtb/src/api/tests/backup/mod.rs" = 1
+"crates/adtb/src/api/tests/lost_bitmap.rs" = 1
 "crates/adtb/src/history_tests.rs" = 1
-"crates/adtb/src/storage/backup_tests.rs" = 2
-"crates/adtb/src/storage/lost_bitmap_tests.rs" = 1
 "crates/adtb/src/write/write_states_tests.rs" = 1
 
 [new_text]
@@ -464,20 +465,21 @@
 "crates/adtb-store/src/storage/pager_tests.rs" = 1
 "crates/adtb-store/src/test_world/mod.rs" = 1
 "crates/adtb/src/api/server/tests.rs" = 1
+"crates/adtb/src/api/tests/archive.rs" = 1
+"crates/adtb/src/api/tests/backup/faults.rs" = 5
+"crates/adtb/src/api/tests/backup/mod.rs" = 1
+"crates/adtb/src/api/tests/checkpointer.rs" = 2
+"crates/adtb/src/api/tests/clog_lost.rs" = 6
+"crates/adtb/src/api/tests/commit.rs" = 2
+"crates/adtb/src/api/tests/dump/mod.rs" = 2
+"crates/adtb/src/api/tests/lost_bitmap.rs" = 1
+"crates/adtb/src/api/tests/open_damage.rs" = 6
+"crates/adtb/src/api/tests/real_file.rs" = 2
 "crates/adtb/src/catalog/catalog_tests.rs" = 4
 "crates/adtb/src/catalog/grant_rows_tests.rs" = 1
 "crates/adtb/src/catalog/oplog_tests.rs" = 2
 "crates/adtb/src/history_tests.rs" = 1
-"crates/adtb/src/storage/archive_tests.rs" = 1
-"crates/adtb/src/storage/backup_tests.rs" = 6
-"crates/adtb/src/storage/checkpointer_tests.rs" = 2
-"crates/adtb/src/storage/clog_lost_tests.rs" = 6
-"crates/adtb/src/storage/commit_tests.rs" = 2
-"crates/adtb/src/storage/dump_tests.rs" = 2
-"crates/adtb/src/storage/lost_bitmap_tests.rs" = 1
-"crates/adtb/src/storage/open_damage_tests.rs" = 6
 "crates/adtb/src/storage/quarantine_tests.rs" = 2
-"crates/adtb/src/storage/real_file_tests.rs" = 2
 "crates/adtb/src/test_world/load.rs" = 2
 "crates/adtb/src/test_world/open.rs" = 2
 "crates/adtb/src/test_world/write_path.rs" = 1
@@ -619,6 +621,7 @@
 "crates/adtb/src/api/server/gate.rs" = 3
 "crates/adtb/src/api/server/mod.rs" = 1
 "crates/adtb/src/api/server/tables.rs" = 1
+"crates/adtb/src/api/tests/open_damage.rs" = 1
 "crates/adtb/src/api/value_tests.rs" = 1
 "crates/adtb/src/api/verify.rs" = 2
 "crates/adtb/src/catalog/codec/testing.rs" = 1
@@ -633,7 +636,6 @@
 "crates/adtb/src/delta/mod.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 1
 "crates/adtb/src/history_tests.rs" = 3
-"crates/adtb/src/storage/open_damage_tests.rs" = 1
 "crates/adtb/src/testing/plant.rs" = 1
 "crates/adtb/src/write/admit_tests.rs" = 2
 "crates/adtb/src/write/apply.rs" = 2

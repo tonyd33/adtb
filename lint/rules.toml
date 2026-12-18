@@ -190,6 +190,7 @@ include = [
   "crates/adtb-sim/tests/**/*.rs",
   "crates/adtb/src/**/tests.rs",
   "crates/adtb/src/**/*_tests.rs",
+  "crates/adtb/src/**/tests/**/*.rs",
   "crates/adtb/src/**/test_world/**/*.rs",
   "crates/adtb-exec/src/**/tests.rs",
   "crates/adtb-exec/src/**/*_tests.rs",

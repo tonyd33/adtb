@@ -1,6 +1,8 @@
 //! Offline compaction of a closed database into a new file: what the new file holds, the
 //! refusals of a taken target, and a crash at any point of the copy.
 
+mod online;
+
 use crate::test_world::open;
 use crate::{
     CallOptions, CompactError, Database, Error, Log, OpenOptions, RejectReason, compact_in,
@@ -227,7 +229,7 @@ const EVERY: [&str; 28] = [
 
 #[test]
 fn a_compacted_file_holds_every_catalog_row_findings_and_counters_of_its_source() {
-    let mut sim = Sim::with_files(7, Config::default(), super::dump_tests::undumped());
+    let mut sim = Sim::with_files(7, Config::default(), crate::api::tests::dump::undumped());
     process::run(&mut sim, |rt| {
         let read = |file: &str| {
             let db = open::opened(&rt, file, &Log::default(), &no_create());

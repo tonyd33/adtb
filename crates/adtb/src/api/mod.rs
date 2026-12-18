@@ -50,6 +50,8 @@ mod statements;
 mod stop;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
+#[cfg(test)]
+mod tests;
 mod text;
 mod ticker;
 mod txn;

@@ -26,7 +26,6 @@ use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, every_case, spread};
 use adtb_testkit::search::{self, Files};
 
-#[path = "dump_edit_tests.rs"]
 mod edits;
 
 use edits::{Restore, restored_as};
@@ -202,7 +201,7 @@ const READS: &str = "import app\nquery names () -> Set Text = from u in users se
 
 /// Returns bundle `name` pinned at the last version of [`app_log`], with `clauses`, holding
 /// `body`.
-pub(super) fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
+pub(in crate::api) fn bundle(name: &str, clauses: &str, body: &str) -> Registration {
     let mut source = Source::default();
     for text in app_log() {
         let file = parse_migration(&text, Options::default()).ok().unwrap();
@@ -1393,7 +1392,7 @@ fn assert_dumped_or_absent(files: &Files, seed: u64, label: &str) {
 }
 
 /// Returns the device of [`dumped`] before its dump, with the database closed.
-pub(super) fn undumped() -> Files {
+pub(in crate::api) fn undumped() -> Files {
     let (mut files, _) = dumped();
     files.retain(|p, _| !p.starts_with("d/"));
     files

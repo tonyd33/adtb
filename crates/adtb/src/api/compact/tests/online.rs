@@ -727,9 +727,9 @@ fn registered(facts: &crate::catalog::Deployed, name: &str) -> i64 {
 /// copy, are in the file the database switched to.
 #[test]
 fn deployment_facts_written_during_a_compaction_are_in_the_new_file() {
-    use super::dump_tests::bundle;
+    use crate::api::tests::dump::bundle;
     const READS: &str = "query one () -> I64 = 1\n";
-    let mut sim = Sim::with_files(8, Config::default(), super::dump_tests::undumped());
+    let mut sim = Sim::with_files(8, Config::default(), crate::api::tests::dump::undumped());
     process::run(&mut sim, |rt| {
         let log = Log::default();
         let db = open::opened(&rt, FILE, &log, &open::options(2));

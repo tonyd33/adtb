@@ -1,6 +1,8 @@
 //! Offline compaction: the rows and catalog of a closed database copied into a new file.
 
 mod online;
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub(crate) use online::{CAUGHT_WHILE_WAITING, OUTPACED};

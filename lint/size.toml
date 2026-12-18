@@ -18,7 +18,6 @@
 "crates/adtb-sim/tests/server/bundles.rs" = 14040
 "crates/adtb-store/src/storage/pager_tests.rs" = 10827
 "crates/adtb-testkit/tests/differential.rs" = 10362
-"crates/adtb/src/storage/backup_tests.rs" = 14788
 
 [prod]
 "crates/adtb" = 288557

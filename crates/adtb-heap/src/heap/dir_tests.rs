@@ -690,7 +690,7 @@ fn a_root_entry_past_the_last_position_refuses_the_root_within_a_bound() {
 }
 
 /// Push `path::function` for each function under `dir` that records damage or builds a
-/// `Damage`, skipping the storage layer and test files.
+/// `Damage`, skipping the storage layer, test files and `tests` directories.
 fn damage_sites(src: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet<String>) {
     for e in std::fs::read_dir(dir).expect("a source directory is readable") {
         let path = e.expect("a directory entry").path();
@@ -700,7 +700,7 @@ fn damage_sites(src: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet
             .to_string_lossy()
             .into_owned();
         if path.is_dir() {
-            if at != "storage" {
+            if at != "storage" && path.file_name() != Some("tests".as_ref()) {
                 damage_sites(src, &path, out);
             }
             continue;
