@@ -2,7 +2,7 @@ use super::*;
 use crate::storage::error::Undecoded;
 use crate::storage::page::FIRST_EDITABLE;
 
-const STORAGE: &str = include_str!("../../../../docs/design/storage.md");
+const STORAGE: &str = include_str!("../../../../../docs/design/storage.md");
 const PID: Pid = Pid(7);
 const SECOND: Lsn = Lsn(9);
 

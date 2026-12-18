@@ -548,5 +548,5 @@ impl<R: Runtime> Pager<R> {
 }
 
 #[cfg(test)]
-#[path = "damage_log_table_tests.rs"]
+#[path = "tests/damage_log_table.rs"]
 mod tests;

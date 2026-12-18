@@ -232,5 +232,5 @@ impl Opener {
 }
 
 #[cfg(test)]
-#[path = "dump_crypt_tests.rs"]
+#[path = "tests/dump_crypt.rs"]
 mod tests;

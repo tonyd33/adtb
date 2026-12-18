@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
-use super::evidence::{Against, Begun, Cause, Evidence, Judged, Met, Pending, refusal_for_test};
-use super::page::Verdict;
+use super::super::evidence::{
+    Against, Begun, Cause, Evidence, Judged, Met, Pending, refusal_for_test,
+};
+use super::super::page::Verdict;
 use crate::storage::error::Damage;
 use crate::storage::log::Log;
 use crate::storage::pager::{appending_for_test, wrote_for_test};

@@ -1,7 +1,7 @@
 //! The damage mapper racing a thread that frees, restarts, allocates or retires the page it maps.
 
-use super::damage_log::MapPoint;
-use super::quarantine::each_page;
+use super::super::damage_log::MapPoint;
+use super::super::quarantine::each_page;
 use crate::testing::Probe;
 
 use std::collections::BTreeSet;

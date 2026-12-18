@@ -1129,5 +1129,5 @@ impl<R: Runtime> Pager<R> {
 }
 
 #[cfg(test)]
-#[path = "marks_tests.rs"]
+#[path = "tests/marks.rs"]
 mod tests;

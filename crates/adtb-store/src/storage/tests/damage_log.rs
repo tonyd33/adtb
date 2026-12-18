@@ -1,8 +1,8 @@
 //! The damage the pager records: each detection a record that a crash keeps or the next open finds
 //! again, folded by checkpoints into the damage list.
 
-use super::damage_log::MapPoint;
-use super::quarantine::each_page;
+use super::super::damage_log::MapPoint;
+use super::super::quarantine::each_page;
 use crate::testing::Probe;
 use std::collections::{BTreeMap, BTreeSet};
 

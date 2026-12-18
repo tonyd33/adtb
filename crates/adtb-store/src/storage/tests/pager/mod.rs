@@ -18,13 +18,11 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_sys::runtime::Faults;
 use std::cell::RefCell;
 
-#[path = "lost_write_tests.rs"]
-mod lost_writes;
-use lost_writes::{log_range, logged_below, lost_batches, traced};
+mod lost_write;
+use lost_write::{log_range, logged_below, lost_batches, traced};
 
-#[path = "os_round_tests.rs"]
-mod os_rounds;
-use os_rounds::os_rounds;
+mod os_round;
+use os_round::os_rounds;
 
 use adtb_testkit::Rng;
 use adtb_testkit::crash;

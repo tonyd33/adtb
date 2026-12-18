@@ -22,6 +22,13 @@ mod backup;
 mod bitmap;
 mod checkpoint;
 mod commit;
+mod damage_log;
+mod damage_race;
+mod evidence;
+mod in_session;
+mod incarnation;
+mod mapping_race;
+mod pager;
 mod real_file;
 
 const BLOCK: usize = 128;

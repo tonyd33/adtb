@@ -32,4 +32,4 @@ runs one case of each page kind and fault under `cargo xtask test --profile dama
 `cargo xtask test --profile deep -E 'binary(=storage) and test(/^damage_search::/)'` it runs 32
 cases of each and 4 that reach each cell, fails on a row of the mark table no case asked, and
 needs two cases of each second fault. The pager crash table's cells run only under deep:
-`cargo xtask test --profile deep -E 'package(=adtb-store) and test(/^storage::pager_tests::every_cell_/)'`.
+`cargo xtask test --profile deep -E 'package(=adtb-store) and test(/^storage::tests::pager::every_cell_/)'`.

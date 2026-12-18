@@ -18,7 +18,7 @@ use super::header::REGION;
 use super::{Lsn, Position};
 
 #[cfg(test)]
-#[path = "dump_tests.rs"]
+#[path = "tests/dump.rs"]
 mod tests;
 
 /// The layout of a dump directory this engine reads and writes.

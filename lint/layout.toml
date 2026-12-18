@@ -11,5 +11,4 @@
 "crates/adtb-file" = 1
 "crates/adtb-lang" = 16
 "crates/adtb-reference" = 1
-"crates/adtb-store" = 17
 "crates/adtb-sys" = 2
