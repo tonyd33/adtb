@@ -694,6 +694,43 @@ fn a_row_beneath_the_constraint_check_is_a_violation_with_it_as_witness() {
     });
 }
 
+#[test]
+fn rows_sharing_a_key_are_a_violation_of_the_key_with_the_least_of_them_as_witness() {
+    process::once(49, |rt| {
+        let db = open_app(rt);
+        seed_app(&db);
+        let t = db.testing();
+        let heap = t.heap("app::users", "User").unwrap();
+        let ix = index(&db, "app::users", "key id");
+        let names = index(&db, "app::users", "index (name)");
+        let id = entry(&db, ix, Value::I64(1)).ctor;
+        let by_name = *t.ctors(names).unwrap().iter().next().unwrap();
+        let rows = [(2, "n2"), (3, "a")];
+        let planted = rows
+            .iter()
+            .map(|&(k, n)| vec![Value::I64(k), Value::Text(n.to_owned())])
+            .collect();
+        for (tid, (k, n)) in beneath(&db, heap, planted).into_iter().zip(rows) {
+            for (index, key, ctor) in [
+                (ix, Value::I64(k), id),
+                (names, Value::Text(n.to_owned()), by_name),
+            ] {
+                let entry = Entry {
+                    key: vec![key],
+                    ctor,
+                    tid,
+                };
+                t.plant(Plant::AddEntry { index, entry }).unwrap();
+            }
+        }
+        let got = verified(&db, None);
+        assert_eq!(1, got.len(), "{got:?}");
+        assert!(got[0].starts_with("Violation"), "{got:?}");
+        let witness = r#"witness: "User { id: users.key(2), name: \"n2\" }""#;
+        assert!(got[0].contains(witness), "{got:?}");
+    });
+}
+
 /// Run `body` as the one process of a simulation that switches threads often inside page memory.
 fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
     let config = Config {

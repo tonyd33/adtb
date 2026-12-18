@@ -21,6 +21,7 @@ use crate::storage::policy::Holder;
 use crate::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 use crate::verify::{Finding, Owner, Problem};
 
+use super::restore::Keyed;
 use super::schema::{Indexed, Rel};
 use super::{Database, Error, HoldWait, Txn, VacuumHold};
 
@@ -203,9 +204,6 @@ impl<R: Runtime> Drop for VerifySnapshot<'_, R> {
 
 /// What one index holds, keyed as the rows of its constructors key it.
 type Held = BTreeSet<(Vec<u8>, CtorId, Tid)>;
-
-/// The rows a key or unique holds, by encoded key.
-type Keyed = BTreeMap<Vec<u8>, Vec<Val>>;
 
 /// The keys of the rows of a relation variable, each with the constructors holding it.
 type Keys = BTreeMap<Val, BTreeSet<u32>>;
@@ -462,7 +460,10 @@ impl<R: Runtime> Database<R> {
             held.insert((encoded, e.ctor, e.tid));
         }
         let rule = self.index_rule(r, id);
-        let mut keyed = rule.map(|_| Keyed::new());
+        let grant = exec::Budget::new(self.grant)
+            .admit(self.grant)
+            .expect("a budget admits its whole limit");
+        let mut keyed = rule.map(|_| Keyed::new(self, &grant));
         for (&ctor, &c) in &stored.ctors {
             let heap = &self.bindings.heaps()[&r.ctors[c as usize].heap].heap;
             self.check_rows(
@@ -530,7 +531,7 @@ impl<R: Runtime> Database<R> {
         ix: &Indexed,
         (ctor, c): (CtorId, u32),
         heap: &Heap,
-        (held, mut keyed): (&Held, Option<&mut Keyed>),
+        (held, mut keyed): (&Held, Option<&mut Keyed<R>>),
         out: &mut Vec<Found>,
     ) -> Result<(), Error> {
         let schema = stored.schema();
@@ -543,7 +544,8 @@ impl<R: Runtime> Database<R> {
             let encoded = schema.encode(&key)?;
             if let Some(keyed) = keyed.as_deref_mut() {
                 let row = Val::ctor(c, from_stored_row(&r.ctors[c as usize].convs, &v.row)?);
-                keyed.entry(encoded.clone()).or_default().push(row);
+                let tid = [&v.tid.page().to_be_bytes()[..], &v.tid.slot().to_be_bytes()].concat();
+                keyed.insert(encoded.clone(), (Val::Bytes(tid.into()), row))?;
             }
             if !roots
                 .into_iter()
@@ -613,18 +615,23 @@ impl<R: Runtime> Database<R> {
     }
 
     /// Returns the violation of generated constraint `rule` of `r` that `keyed`, the rows of its
-    /// key or unique by encoded key, holds: the least row whose key another row holds too.
+    /// key or unique by encoded key, each of its own order, holds: the least row whose key another
+    /// row holds too.
     fn duplicated(
         &self,
         r: &Rel,
         rule: CatConstraintId,
-        keyed: Keyed,
+        keyed: Keyed<R>,
     ) -> Result<Option<Found>, Error> {
-        let least = keyed
-            .into_values()
-            .filter(|rows| rows.len() > 1)
-            .flatten()
-            .min();
+        let mut least: Option<Val> = None;
+        keyed.shared(|rows| {
+            for (_, row) in rows {
+                if least.as_ref().is_none_or(|l| row < *l) {
+                    least = Some(row);
+                }
+            }
+            Ok(())
+        })?;
         let Some(row) = least else {
             return Ok(None);
         };

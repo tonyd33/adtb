@@ -275,8 +275,7 @@ fn check_rows<R: Runtime>(
 
 /// Record the violation of unique index `id`, `ix`, of `rel`, holding the key or unique `name`:
 /// each key two rows share for its key index, else each row sharing one of its keys with a row of
-/// another key. Hold the rows in key order in a spilling set under the statement's grant, and the
-/// rows of one of its keys at a time.
+/// another key.
 fn duplicates<R: Runtime>(
     stmt: &Stmt<'_, R>,
     rel: RelId,
@@ -287,8 +286,7 @@ fn duplicates<R: Runtime>(
     let stored = &stmt.db.bindings.indexes()[&id];
     let of: Vec<u32> = stored.ctors.values().copied().collect();
     let types = stmt.store.key_types(id)?;
-    let spill = crate::exec::Spill::new(stmt.db.pager.drives(), stmt.grant().clone(), usize::MAX);
-    let mut sorted = crate::exec::Distinct::new(stmt.grant());
+    let mut keyed = Keyed::new(stmt.db, stmt.grant());
     stmt.each_row(rel, Some(&of), |c, row| -> Result<(), Error> {
         let at = stmt.stored(r.ctors[c as usize].heap, &row)?;
         if let Some(key) = ix.keys.key(c, &at, &types)? {
@@ -298,37 +296,69 @@ fn duplicates<R: Runtime>(
             } else {
                 stmt.key_of(rel, &row)?
             };
-            let entry = Val::record(vec![Val::Bytes(encoded.into()), ord, row]);
-            sorted.insert(entry, &spill)?;
+            keyed.insert(encoded, (ord, row))?;
         }
         Ok(())
     })?;
-    let mut merged = sorted.merge(&spill)?;
-    let mut group: Vec<(Val, Val)> = Vec::new();
-    let mut at: Option<Val> = None;
-    loop {
-        let next = merged.pop()?;
-        let parts = next.as_ref().map(|v| match v {
-            Val::Record(fs) => (fs[0].clone(), fs[1].clone(), fs[2].clone()),
-            v => unreachable!("a duplicate's entry is a record: {v:?}"),
-        });
-        if parts.as_ref().map(|(k, _, _)| k) != at.as_ref() {
-            if group.len() > 1 {
-                if id == r.key_index {
-                    violate_key(viol, name, rel, stmt.key_of(rel, &group[0].1)?)?;
-                } else {
-                    let rows = group.drain(..).map(|(_, row)| row);
-                    violate(viol, Violator::Unique(id), (name, &r.elem), rows)?;
-                }
-            }
-            group.clear();
-            at = parts.as_ref().map(|(k, _, _)| k.clone());
+    keyed.shared(|rows| {
+        if id == r.key_index {
+            violate_key(viol, name, rel, stmt.key_of(rel, &rows[0].1)?)
+        } else {
+            let rows = rows.into_iter().map(|(_, row)| row);
+            violate(viol, Violator::Unique(id), (name, &r.elem), rows)
         }
-        let Some((_, ord, row)) = parts else {
-            return Ok(());
-        };
-        if group.last().is_none_or(|(last, _)| *last != ord) {
-            group.push((ord, row));
+    })
+}
+
+/// Rows by the encoded key of an index, each with its order, held in key order in a spilling set:
+/// an eighth of a grant in memory and the rest in sorted runs of a spill file.
+pub(super) struct Keyed<R: Runtime> {
+    spill: crate::exec::Spill<R>,
+    sorted: crate::exec::Distinct,
+}
+
+impl<R: Runtime> Keyed<R> {
+    pub(super) fn new(db: &Database<R>, grant: &Arc<crate::exec::Grant>) -> Keyed<R> {
+        Keyed {
+            spill: crate::exec::Spill::new(db.pager.drives(), grant.clone(), usize::MAX),
+            sorted: crate::exec::Distinct::new(grant),
+        }
+    }
+
+    /// Hold `row`, of order `ord`, under the encoded key `key`.
+    pub(super) fn insert(&mut self, key: Vec<u8>, (ord, row): (Val, Val)) -> Result<(), Error> {
+        let entry = Val::record(vec![Val::Bytes(key.into()), ord, row]);
+        Ok(self.sorted.insert(entry, &self.spill)?)
+    }
+
+    /// Call `each` with the rows of each key that rows of two orders or more hold, in key order:
+    /// the least row of each order, with its order, in order. Hold the rows of one key at a time.
+    pub(super) fn shared(
+        self,
+        mut each: impl FnMut(Vec<(Val, Val)>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut merged = self.sorted.merge(&self.spill)?;
+        let mut group: Vec<(Val, Val)> = Vec::new();
+        let mut at: Option<Val> = None;
+        loop {
+            let next = merged.pop()?;
+            let parts = next.as_ref().map(|v| match v {
+                Val::Record(fs) => (fs[0].clone(), fs[1].clone(), fs[2].clone()),
+                v => unreachable!("a duplicate's entry is a record: {v:?}"),
+            });
+            if parts.as_ref().map(|(k, _, _)| k) != at.as_ref() {
+                if group.len() > 1 {
+                    each(std::mem::take(&mut group))?;
+                }
+                group.clear();
+                at = parts.as_ref().map(|(k, _, _)| k.clone());
+            }
+            let Some((_, ord, row)) = parts else {
+                return Ok(());
+            };
+            if group.last().is_none_or(|(last, _)| *last != ord) {
+                group.push((ord, row));
+            }
         }
     }
 }
