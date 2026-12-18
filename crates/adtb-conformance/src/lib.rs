@@ -4,7 +4,8 @@
 //! A script is a sequence of directives. A directive line starts in the first column; its body
 //! is the lines below it indented by two spaces. The rows of a `query`, and of a `run` that states
 //! the value of its last statement, follow a `----` line, one per line, unindented, and end at a
-//! blank line, a comment or the next directive. Lines starting with `#` between directives are
+//! blank line, a comment or the next directive. Each row must be the text its value prints as,
+//! record fields in the order they print. Lines starting with `#` between directives are
 //! comments.
 //! Use `query list` to require a reference List result in exact order. The engine runner
 //! reports this expectation as unobservable because its result interface exposes rows.
@@ -417,59 +418,34 @@ impl Run {
                 }
             }
         }
-        let shown = || match got {
-            Value::List(l) => {
-                let rows: Vec<String> = l.iter().map(|v| self.show(v, &elem)).collect();
-                format!("in order [{}]", rows.join(", "))
-            }
-            v => self.show(v, ty),
-        };
         if let Some(d) = repeated(line, &want) {
             return Err(d);
         }
-        let rows = || match got {
+        let printed: Vec<String> = match got {
             Value::Set(s) => s.iter().map(|v| self.show(v, &elem)).collect(),
             Value::List(l) => l.iter().map(|v| self.show(v, &elem)).collect(),
             v => vec![self.show(v, ty)],
         };
-        let mismatch = || differ_got(line, format!("got {}", shown()), Got::Rows(rows()));
-        match got {
-            Value::Set(s) => {
-                let want_set: std::collections::BTreeSet<Value> = want.iter().cloned().collect();
-                if &want_set != s {
-                    return Err(mismatch());
-                }
-                if !rowsort {
-                    let canonical: Vec<String> = want.iter().map(|v| self.show(v, &elem)).collect();
-                    if format!("[{}]", canonical.join(", ")) != shown() {
-                        return Err(differ_got(
-                            line,
-                            format!(
-                                "the rows are not in printed order; got {}; use `rowsort`",
-                                shown()
-                            ),
-                            Got::Rows(rows()),
-                        ));
-                    }
-                }
-                Ok(())
-            }
-            Value::List(l) => {
-                let (mut a, mut b) = (l.clone(), want);
-                if rowsort {
-                    a.sort();
-                    b.sort();
-                }
-                if a == b { Ok(()) } else { Err(mismatch()) }
-            }
-            v => {
-                if want.len() == 1 && &want[0] == v {
-                    Ok(())
-                } else {
-                    Err(mismatch())
-                }
-            }
+        if printed == rows {
+            return Ok(());
         }
+        let shown = match got {
+            Value::List(_) => format!("in order [{}]", printed.join(", ")),
+            v => self.show(v, ty),
+        };
+        let (mut a, mut b) = (printed.clone(), rows.to_vec());
+        a.sort();
+        b.sort();
+        let message = if a != b {
+            format!("got {shown}")
+        } else if rowsort {
+            return Ok(());
+        } else if matches!(got, Value::Set(_)) {
+            format!("the rows are not in printed order; got {shown}; use `rowsort`")
+        } else {
+            format!("got {shown}")
+        };
+        Err(differ_got(line, message, Got::Rows(printed)))
     }
 }
 

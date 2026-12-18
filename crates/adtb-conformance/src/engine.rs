@@ -333,12 +333,12 @@ fn last_start(body: &str) -> Option<usize> {
     Some(body[..start].rfind('\n').map_or(0, |n| n + 1))
 }
 
-/// Compare result `got`, printed at `form`, with the expected `rows` of the directive on `line`:
-/// in order, or as a multiset under `rowsort`.
+/// Compare result `got`, printed at `form`, with the expected `rows` of the directive on `line`
+/// as printed text: in order, or as a multiset under `rowsort`.
 pub fn compare(
     line: usize,
     form: &Form,
-    mut got: Vec<Value>,
+    got: Vec<Value>,
     rowsort: bool,
     rows: &[String],
 ) -> Result<(), Difference> {
@@ -374,11 +374,15 @@ pub fn compare(
     if let Some(d) = repeated(line, &want) {
         return Err(d);
     }
-    if rowsort {
-        got.sort();
-        want.sort();
-    }
-    if got == want {
+    let same = if rowsort {
+        let (mut a, mut b) = (printed.clone(), rows.to_vec());
+        a.sort();
+        b.sort();
+        a == b
+    } else {
+        printed == rows
+    };
+    if same {
         Ok(())
     } else {
         let message = format!("got [{}]", printed.join(", "));
