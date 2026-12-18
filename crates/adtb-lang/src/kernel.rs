@@ -755,6 +755,15 @@ impl Terms {
         &self.node(t).ty
     }
 
+    /// Returns the primitive `t` applies, if `t` is a primitive application.
+    #[cfg(test)]
+    pub(crate) fn prim_of(&self, t: Tm) -> Option<&Prim> {
+        match self.kind(t) {
+            Kind::Prim(p, _) => Some(p),
+            _ => None,
+        }
+    }
+
     pub fn var_info(&self, v: Var) -> &VarInfo {
         let at = v.0 as usize;
         match &self.base {

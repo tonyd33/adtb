@@ -257,63 +257,10 @@ store labels
     }
 
     /// Every rename and move operator that applies to the schema, each with its renaming.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn ops(self) -> Vec<Op> {
-        let op = |text: &str, rename: fn(&Desc) -> Desc| Op {
-            text: format!("module auth\n{text}"),
-            rename,
-        };
-        let mut out = vec![
-            op("rename type U to U2", |d| {
-                names(d, &|n| match n {
-                    Name::Type("auth::U") => "auth::U2",
-                    Name::Ctor("auth::U", "U") => "U2",
-                    n => n.text(),
-                })
-            }),
-            op("rename type Label to Label2", |d| {
-                names(d, &|n| match n {
-                    Name::Type("auth::Label") => "auth::Label2",
-                    Name::Ctor("auth::Label", "Label") => "Label2",
-                    n => n.text(),
-                })
-            }),
-            op("rename type T to T2", |d| {
-                names(d, &|n| match n {
-                    Name::Type("auth::T") => "auth::T2",
-                    n => n.text(),
-                })
-            }),
-            op("rename constructor T.A to A2", |d| {
-                names(d, &|n| match n {
-                    Name::Ctor("auth::T", "A") => "A2",
-                    n => n.text(),
-                })
-            }),
-            op("rename constructor T.B to B2", |d| {
-                names(d, &|n| match n {
-                    Name::Ctor("auth::T", "B") => "B2",
-                    n => n.text(),
-                })
-            }),
-            op("rename relation ts to ts2", |d| {
-                names(d, &|n| match n {
-                    Name::Relation("auth::ts") => "auth::ts2",
-                    n => n.text(),
-                })
-            }),
-            op("rename relation us to us2", |d| {
-                names(d, &|n| match n {
-                    Name::Relation("auth::us") => "auth::us2",
-                    n => n.text(),
-                })
-            }),
-            op("rename set S of ts to S2", |d| {
-                names(d, &|n| match n {
-                    Name::Set("auth::ts", "S") => "S2",
-                    n => n.text(),
-                })
-            }),
+        let op = renaming;
+        let mut out = name_ops();
+        out.extend([
             op("rename field T.A.x to x2", |d| {
                 names(d, &|n| match n {
                     Name::Field("auth::T", Some("A"), "x") => "x2",
@@ -351,7 +298,7 @@ store labels
             op("move field T.n to T.(B | A)", |d| {
                 moved(d, "n", None, Some("A"))
             }),
-        ];
+        ]);
         if self.header_ref {
             out.push(op("rename field T.h to h2", |d| {
                 names(d, &|n| match n {
@@ -378,6 +325,71 @@ store labels
         }
         out
     }
+}
+
+/// Returns the rename operator `text` of module `auth`, with `rename` its renaming.
+fn renaming(text: &str, rename: fn(&Desc) -> Desc) -> Op {
+    Op {
+        text: format!("module auth\n{text}"),
+        rename,
+    }
+}
+
+/// Every rename of a type, constructor, relation or set of the generated schema.
+fn name_ops() -> Vec<Op> {
+    let op = renaming;
+    vec![
+        op("rename type U to U2", |d| {
+            names(d, &|n| match n {
+                Name::Type("auth::U") => "auth::U2",
+                Name::Ctor("auth::U", "U") => "U2",
+                n => n.text(),
+            })
+        }),
+        op("rename type Label to Label2", |d| {
+            names(d, &|n| match n {
+                Name::Type("auth::Label") => "auth::Label2",
+                Name::Ctor("auth::Label", "Label") => "Label2",
+                n => n.text(),
+            })
+        }),
+        op("rename type T to T2", |d| {
+            names(d, &|n| match n {
+                Name::Type("auth::T") => "auth::T2",
+                n => n.text(),
+            })
+        }),
+        op("rename constructor T.A to A2", |d| {
+            names(d, &|n| match n {
+                Name::Ctor("auth::T", "A") => "A2",
+                n => n.text(),
+            })
+        }),
+        op("rename constructor T.B to B2", |d| {
+            names(d, &|n| match n {
+                Name::Ctor("auth::T", "B") => "B2",
+                n => n.text(),
+            })
+        }),
+        op("rename relation ts to ts2", |d| {
+            names(d, &|n| match n {
+                Name::Relation("auth::ts") => "auth::ts2",
+                n => n.text(),
+            })
+        }),
+        op("rename relation us to us2", |d| {
+            names(d, &|n| match n {
+                Name::Relation("auth::us") => "auth::us2",
+                n => n.text(),
+            })
+        }),
+        op("rename set S of ts to S2", |d| {
+            names(d, &|n| match n {
+                Name::Set("auth::ts", "S") => "S2",
+                n => n.text(),
+            })
+        }),
+    ]
 }
 
 /// One name of a description, with the names that place it.
@@ -457,7 +469,9 @@ fn a_built_schema_holds_the_ids_a_first_migration_of_its_declarations_gives() {
     ]
     .map(|t| (t.to_owned(), "auth"))
     .to_vec();
-    texts.extend((0..64).map(|seed| (adtb_testkit::fuzz::schema_file(seed), "m")));
+    let seeds = adtb_testkit::profile::sweep(0..64);
+    let generated = (seeds.end - seeds.start) as usize;
+    texts.extend(seeds.map(|seed| (adtb_testkit::fuzz::schema_file(seed), "m")));
     let mut differ = Vec::new();
     let mut compared = 0;
     for (text, module) in &texts {
@@ -474,7 +488,7 @@ fn a_built_schema_holds_the_ids_a_first_migration_of_its_declarations_gives() {
         compared += 1;
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(72, compared);
+    adtb_testkit::profile::assert_reached("schemas compared", compared, 8 + generated.max(1));
 }
 
 #[test]
@@ -634,17 +648,9 @@ set S of ts = {set}"
     /// Every structural operator that applies to the shape, after the migration it needs first
     /// if any, with the constructors it replaces, how it changes the names of the objects it
     /// does not create and where it takes the rows a clause covers.
-    #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
     fn ops(self) -> Vec<ScopedOp> {
         let b = self.b();
-        let op = |first: Option<&str>, text: String, replaced: &[&str], rename, rows| ScopedOp {
-            first: first.map(str::to_string),
-            text,
-            replaced: replaced.iter().map(ToString::to_string).collect(),
-            rename,
-            rows,
-            refuses: None,
-        };
+        let op = ScopedOp::new;
         let kept: fn(&Desc) -> Desc = Desc::clone;
         let both = || vec!["A".to_string(), b.to_string()];
         let mut out = vec![
@@ -686,20 +692,6 @@ set S of ts = {set}"
                 format!("move field T.n to T.(A | {b} | C | E)"),
                 &[],
                 |d| moved(d, "n", None, Some("A")),
-                Rows::Same,
-            ));
-        }
-        if !self.named_after {
-            out.push(op(
-                None,
-                "rename type T to T2".to_string(),
-                &[],
-                |d| {
-                    names(d, &|n| match n {
-                        Name::Type("auth::T") => "auth::T2",
-                        n => n.text(),
-                    })
-                },
                 Rows::Same,
             ));
         }
@@ -745,6 +737,30 @@ add index (n) in ts.S2"
                 Rows::Remove("C"),
             ));
         }
+        out.extend(self.renames());
+        out
+    }
+}
+
+impl Scoped {
+    /// The renames of [`Scoped::ops`].
+    fn renames(self) -> Vec<ScopedOp> {
+        let op = ScopedOp::new;
+        let mut out = Vec::new();
+        if !self.named_after {
+            out.push(op(
+                None,
+                "rename type T to T2".to_string(),
+                &[],
+                |d| {
+                    names(d, &|n| match n {
+                        Name::Type("auth::T") => "auth::T2",
+                        n => n.text(),
+                    })
+                },
+                Rows::Same,
+            ));
+        }
         if self.set_one && !self.wide {
             out.push(op(
                 None,
@@ -786,6 +802,25 @@ add index (n) in ts.S2"
             ));
         }
         out
+    }
+}
+
+impl ScopedOp {
+    fn new(
+        first: Option<&str>,
+        text: String,
+        replaced: &[&str],
+        rename: fn(&Desc) -> Desc,
+        rows: Rows,
+    ) -> ScopedOp {
+        ScopedOp {
+            first: first.map(str::to_string),
+            text,
+            replaced: replaced.iter().map(ToString::to_string).collect(),
+            rename,
+            rows,
+            refuses: None,
+        }
     }
 }
 

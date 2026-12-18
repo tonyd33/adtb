@@ -345,7 +345,6 @@ fn grants(s: &Source, objects: &BTreeMap<Object, u64>) -> Vec<Held> {
 /// `cased`, the source after the case, and `base` do not. Twins, clauses of one text, are
 /// compared as a sequence in written order: those of `now` that `base` lacks against those of
 /// `mid` a later migration gave.
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn id_changes(
     was: &Source,
     mid: &Source,
@@ -393,18 +392,7 @@ fn id_changes(
                 }
                 continue;
             }
-            let want = match om.get(o) {
-                Some(&m) => Some(m),
-                None => {
-                    let mut moved = om
-                        .iter()
-                        .filter(|(m, i)| unowned(m) == unowned(o) && later(m, **i));
-                    match (moved.next(), moved.next()) {
-                        (Some((_, &i)), None) => Some(i),
-                        _ => None,
-                    }
-                }
-            };
+            let want = later_id(&om, o, &later);
             if want.is_none() || got != want {
                 out.push(format!("{o:?}, created by a later migration, keeps no id"));
             }
@@ -425,14 +413,46 @@ fn id_changes(
             out.push(format!("{o:?} is new"));
         }
     }
+    out.extend(fresh_order([mid, now], &on, &held_was, &held_mid));
+    out.extend(ctor_order(now, &on, &held_was, &held_mid));
+    out.into_iter().map(|l| (Aspect::Ids, l)).collect()
+}
+
+/// Returns the id `mid` gives `o`, or else the one id a later migration gave an object of `mid`
+/// that differs from `o` only in the part of its type that holds it.
+fn later_id(
+    mid: &BTreeMap<Object, u64>,
+    o: &Object,
+    later: &dyn Fn(&Object, u64) -> bool,
+) -> Option<u64> {
+    if let Some(&m) = mid.get(o) {
+        return Some(m);
+    }
+    let mut moved = mid
+        .iter()
+        .filter(|(m, i)| unowned(m) == unowned(o) && later(m, **i));
+    match (moved.next(), moved.next()) {
+        (Some((_, &i)), None) => Some(i),
+        _ => None,
+    }
+}
+
+/// Returns each id space of `now` whose ids neither `was` nor `mid` held do not lie between the
+/// next id of `mid` and that of `now`.
+fn fresh_order(
+    [mid, now]: [&Source; 2],
+    on: &BTreeMap<Object, u64>,
+    held_was: &BTreeSet<(Space, u64)>,
+    held_mid: &BTreeSet<(Space, u64)>,
+) -> Vec<String> {
     let mut fresh: BTreeMap<Space, Vec<u64>> = BTreeMap::new();
-    for (o, &id) in &on {
+    for (o, &id) in on {
         if !held_was.contains(&(o.space(), id)) && !held_mid.contains(&(o.space(), id)) {
             fresh.entry(o.space()).or_default().push(id);
         }
     }
-    for (space, mut ids) in fresh {
-        ids.sort_unstable();
+    let mut out = Vec::new();
+    for (space, ids) in fresh {
         let first = mid.next.get(&space).copied().unwrap_or(1024);
         let end = now.next.get(&space).copied().unwrap_or(1024);
         if ids.iter().any(|id| !(first..end).contains(id)) {
@@ -441,8 +461,7 @@ fn id_changes(
             ));
         }
     }
-    out.extend(ctor_order(now, &on, &held_was, &held_mid));
-    out.into_iter().map(|l| (Aspect::Ids, l)).collect()
+    out
 }
 
 /// Returns each type of `now` whose constructors, created again, do not take ids in listed
@@ -956,11 +975,14 @@ fn the_migrations_of_the_script_corpus_keep_their_laws() {
     );
 }
 
+/// An operator refused alone: its text, its refusals, and whether its refusal poisons its name.
+type RefusedAlone = (String, Vec<String>, bool);
+
 /// Returns each operator of `alone` with the messages of its refusal when it applies alone to
 /// `start`, in module `auth`, and whether a refusal of it poisons the name it adds, as an added
 /// type, function or relation variable's does. Fail on one that applies or is refused for a
 /// recheck.
-fn failing_alone(start: &Source, alone: &[String]) -> Vec<(String, Vec<String>, bool)> {
+fn failing_alone(start: &Source, alone: &[String]) -> Vec<RefusedAlone> {
     let mut out = Vec::new();
     for op in alone {
         let text = format!("module auth\n{op}\n");
@@ -994,9 +1016,64 @@ const COMBINED: u64 = 60;
 /// operator that does not apply, every grant a merge cannot carry and every failure of an added
 /// declaration's own text. At most one added declaration whose refusal poisons its name is
 /// among them, at any position, and no operator naming a constructor a merge before it replaces.
+/// Returns `k` distinct operators of `pool` that `draw` picks, at most one of them poisoning and
+/// none naming `ts.A` or `ts.B` after a merge.
+fn pick(pool: &[RefusedAlone], k: usize, draw: &mut dyn FnMut(usize) -> usize) -> Vec<usize> {
+    let mut picked: Vec<usize> = Vec::new();
+    while picked.len() < k {
+        let j = draw(pool.len());
+        let poisoning = pool[j].2 && picked.iter().any(|&p| pool[p].2);
+        let merged = ["ts.A", "ts.B"].iter().any(|c| pool[j].0.contains(c))
+            && picked.iter().any(|&p| pool[p].0.starts_with("merge "));
+        if !picked.contains(&j) && !poisoning && !merged {
+            picked.push(j);
+        }
+    }
+    picked
+}
+
+/// Assert that the migration of the operators `picked` of `pool`, applied to `start`, is
+/// refused with each operator's refusals, in order, each within its operator's span.
+fn assert_refused_in_order(start: &Source, pool: &[RefusedAlone], picked: &[usize]) {
+    let mut text = String::from("module auth\n");
+    let mut spans = Vec::new();
+    let mut want = Vec::new();
+    for &p in picked {
+        let start = text.len();
+        text.push_str(&pool[p].0);
+        spans.push(start..text.len());
+        text.push('\n');
+        want.extend(pool[p].1.iter().cloned().map(|w| (spans.len() - 1, w)));
+    }
+    let m = parse_migration(&text, Options::default())
+        .ok()
+        .expect("the combined migration parses");
+    let r = match start.migrate(&m, &text) {
+        Ok(_) => panic!("{text}\napplies"),
+        Err(Failed::Broken(d)) => panic!("{text}\nthe model fails: {}", d.message),
+        Err(Failed::Refused(r)) => r,
+    };
+    assert_eq!(
+        want.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        r.blame(),
+        "{text}\nthe operator each refusal names"
+    );
+    let got: Vec<(usize, String)> = r
+        .operators
+        .into_iter()
+        .map(|d| {
+            let at = spans
+                .iter()
+                .position(|s| s.contains(&(d.span.start as usize)))
+                .unwrap_or_else(|| panic!("{text}\nrefusal outside every operator: {d:?}"));
+            (at, d.message)
+        })
+        .collect();
+    assert_eq!(want, got, "{text}");
+    assert!(r.recheck.is_empty(), "{text}\nrechecked: {:?}", r.recheck);
+}
+
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
     let f = fixture();
     let start = migrate(
@@ -1032,52 +1109,8 @@ fn a_migration_of_operators_each_refused_alone_lists_every_refusal_in_order() {
     let mut poisoned_at: BTreeMap<&str, usize> = BTreeMap::new();
     for i in 0..adtb_testkit::profile::deep(COMBINED) as usize {
         let k = 2 + i % 3;
-        let mut picked: Vec<usize> = Vec::new();
-        while picked.len() < k {
-            let j = draw(pool.len());
-            let poisoning = pool[j].2 && picked.iter().any(|&p| pool[p].2);
-            let merged = ["ts.A", "ts.B"].iter().any(|c| pool[j].0.contains(c))
-                && picked.iter().any(|&p| pool[p].0.starts_with("merge "));
-            if !picked.contains(&j) && !poisoning && !merged {
-                picked.push(j);
-            }
-        }
-        let mut text = String::from("module auth\n");
-        let mut spans = Vec::new();
-        let mut want = Vec::new();
-        for &p in &picked {
-            let start = text.len();
-            text.push_str(&pool[p].0);
-            spans.push(start..text.len());
-            text.push('\n');
-            want.extend(pool[p].1.iter().cloned().map(|w| (spans.len() - 1, w)));
-        }
-        let m = parse_migration(&text, Options::default())
-            .ok()
-            .expect("the combined migration parses");
-        let r = match start.migrate(&m, &text) {
-            Ok(_) => panic!("{text}\napplies"),
-            Err(Failed::Broken(d)) => panic!("{text}\nthe model fails: {}", d.message),
-            Err(Failed::Refused(r)) => r,
-        };
-        assert_eq!(
-            want.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
-            r.blame(),
-            "{text}\nthe operator each refusal names"
-        );
-        let got: Vec<(usize, String)> = r
-            .operators
-            .into_iter()
-            .map(|d| {
-                let at = spans
-                    .iter()
-                    .position(|s| s.contains(&(d.span.start as usize)))
-                    .unwrap_or_else(|| panic!("{text}\nrefusal outside every operator: {d:?}"));
-                (at, d.message)
-            })
-            .collect();
-        assert_eq!(want, got, "{text}");
-        assert!(r.recheck.is_empty(), "{text}\nrechecked: {:?}", r.recheck);
+        let picked = pick(&pool, k, &mut draw);
+        assert_refused_in_order(&start, &pool, &picked);
         for &p in &picked {
             *failures.entry(failure(p)).or_default() += 1;
         }

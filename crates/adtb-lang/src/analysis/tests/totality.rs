@@ -273,10 +273,7 @@ fn judge(case: &Case, text: &str) -> Result<(bool, Vec<Prim>), String> {
     let item = n.items()[0];
     let prims = reachable(n.terms(), item)
         .into_iter()
-        .filter_map(|t| match n.terms().kind(t) {
-            Kind::Prim(p, _) => Some(p.clone()),
-            _ => None,
-        })
+        .filter_map(|t| n.terms().prim_of(t).cloned())
         .collect();
     let normal = norm::program(&p).map_err(|e| format!("schema not normalised: {e:?}"))?;
     let kind = if case.hiding {
@@ -289,45 +286,61 @@ fn judge(case: &Case, text: &str) -> Result<(bool, Vec<Prim>), String> {
     Ok((totality.total(n.terms(), item), prims))
 }
 
-#[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-fn every_operator_and_partial_form_the_spec_lists_is_judged_as_listed_alone_and_under_try() {
-    let rows = prelude_rows();
-    let forms = partial_forms();
-    let files: HashMap<&str, String> = [
-        ("prelude.md", read(&format!("{SPEC}prelude.md"))),
-        ("interop.md", read(&format!("{SPEC}interop.md"))),
-        (
-            "typing.md",
-            section("typing.md", "### 10.1 Total and partial expressions"),
-        ),
-        ("semantics.md", section("semantics.md", "### 3.4 Totality")),
-    ]
-    .into_iter()
-    .map(|(f, text)| (f, squeeze(&text)))
-    .collect();
-    let cases = cases();
-    let mut wrong: Vec<String> = Vec::new();
-    let mut rows_covered: BTreeSet<&str> = BTreeSet::new();
-    let mut forms_covered: BTreeSet<usize> = BTreeSet::new();
-    let mut reached: BTreeSet<usize> = BTreeSet::new();
-    for case in &cases {
-        let at = format!("forms.txt:{}", case.line);
-        let class = match (&case.row, &case.form) {
+/// What the cases of `forms.txt` reach of the spec's lists, and each judgement that differs.
+#[derive(Default)]
+struct Reach<'a> {
+    rows: BTreeSet<&'a str>,
+    forms: BTreeSet<usize>,
+    prims: BTreeSet<usize>,
+    wrong: Vec<String>,
+}
+
+/// The spec's lists the cases are checked against.
+struct Listed {
+    rows: HashMap<String, bool>,
+    forms: Vec<String>,
+    files: HashMap<&'static str, String>,
+}
+
+impl Listed {
+    fn read() -> Self {
+        let files = [
+            ("prelude.md", read(&format!("{SPEC}prelude.md"))),
+            ("interop.md", read(&format!("{SPEC}interop.md"))),
+            (
+                "typing.md",
+                section("typing.md", "### 10.1 Total and partial expressions"),
+            ),
+            ("semantics.md", section("semantics.md", "### 3.4 Totality")),
+        ]
+        .into_iter()
+        .map(|(f, text)| (f, squeeze(&text)))
+        .collect();
+        Self {
+            rows: prelude_rows(),
+            forms: partial_forms(),
+            files,
+        }
+    }
+
+    /// Returns the class the spec lists `case` under, recording the row or form it covers.
+    fn class<'a>(&self, case: &'a Case, at: &str, reach: &mut Reach<'a>) -> Class {
+        match (&case.row, &case.form) {
             (Some(row), None) => {
                 assert!(
                     case.class.is_none(),
                     "{at}: a row's class is its Faults cell"
                 );
-                let partial = *rows
+                let partial = *self
+                    .rows
                     .get(row)
                     .unwrap_or_else(|| panic!("{at}: prelude.md has no row {row}"));
-                rows_covered.insert(row);
+                reach.rows.insert(row);
                 if partial { Class::Fault } else { Class::Total }
             }
             (None, Some((file, phrase))) => {
-                let spec = files
+                let spec = self
+                    .files
                     .get(file.as_str())
                     .unwrap_or_else(|| panic!("{at}: no spec file {file}"));
                 assert!(
@@ -335,57 +348,80 @@ fn every_operator_and_partial_form_the_spec_lists_is_judged_as_listed_alone_and_
                     "{at}: {file} does not say {phrase:?}"
                 );
                 if file == "semantics.md" {
-                    forms_covered.extend(forms.iter().position(|f| f.contains(phrase.as_str())));
+                    let found = self.forms.iter().position(|f| f.contains(phrase.as_str()));
+                    reach.forms.extend(found);
                 }
                 case.class
                     .unwrap_or_else(|| panic!("{at}: a form states its class"))
             }
             _ => panic!("{at}: a case is a row or a form"),
-        };
-        assert!(!case.texts.is_empty(), "{at}: a case has a text");
-        for (op, text) in &case.texts {
-            if case.row.is_some() && op.is_none() {
-                wrong.push(format!("{at}: `{text}` names no operator its row names"));
-            }
-            match judge(case, text) {
-                Ok((total, prims)) => {
-                    let shown: Vec<String> = prims.iter().map(|p| format!("{p:?}")).collect();
-                    if let Some(op) = op.as_ref().filter(|op| !shown.contains(op)) {
-                        wrong.push(format!("{at}: `{text}` reaches {shown:?}, not {op}"));
-                    }
-                    reached.extend(prims.into_iter().map(prim_form));
-                    if total != (class == Class::Total) {
-                        wrong.push(format!(
-                            "{at}: `{text}` judged total {total}, {class:?} as listed"
-                        ));
-                    }
-                }
-                Err(e) => wrong.push(format!("{at}: `{text}` {e}")),
-            }
-            if class == Class::Total || case.untried {
-                continue;
-            }
-            match judge(case, &format!("try ({text})")) {
-                Ok((total, _)) if total != (class == Class::Fault) => wrong.push(format!(
-                    "{at}: `try ({text})` judged total {total}, {class:?} as listed"
-                )),
-                Ok(_) => {}
-                Err(e) => wrong.push(format!("{at}: `try ({text})` {e}")),
-            }
         }
     }
-    let missing: Vec<&String> = rows
+}
+
+/// Judge each text of `case`, of class `class`, alone and under `try`, recording what differs.
+fn judge_texts(case: &Case, class: Class, at: &str, reach: &mut Reach<'_>) {
+    for (op, text) in &case.texts {
+        if case.row.is_some() && op.is_none() {
+            reach
+                .wrong
+                .push(format!("{at}: `{text}` names no operator its row names"));
+        }
+        match judge(case, text) {
+            Ok((total, prims)) => {
+                let shown: Vec<String> = prims.iter().map(|p| format!("{p:?}")).collect();
+                if let Some(op) = op.as_ref().filter(|op| !shown.contains(op)) {
+                    reach
+                        .wrong
+                        .push(format!("{at}: `{text}` reaches {shown:?}, not {op}"));
+                }
+                reach.prims.extend(prims.into_iter().map(prim_form));
+                if total != (class == Class::Total) {
+                    reach.wrong.push(format!(
+                        "{at}: `{text}` judged total {total}, {class:?} as listed"
+                    ));
+                }
+            }
+            Err(e) => reach.wrong.push(format!("{at}: `{text}` {e}")),
+        }
+        if class == Class::Total || case.untried {
+            continue;
+        }
+        match judge(case, &format!("try ({text})")) {
+            Ok((total, _)) if total != (class == Class::Fault) => reach.wrong.push(format!(
+                "{at}: `try ({text})` judged total {total}, {class:?} as listed"
+            )),
+            Ok(_) => {}
+            Err(e) => reach.wrong.push(format!("{at}: `try ({text})` {e}")),
+        }
+    }
+}
+
+#[test]
+fn every_operator_and_partial_form_the_spec_lists_is_judged_as_listed_alone_and_under_try() {
+    let listed = Listed::read();
+    let cases = cases();
+    let mut reach = Reach::default();
+    for case in &cases {
+        let at = format!("forms.txt:{}", case.line);
+        let class = listed.class(case, &at, &mut reach);
+        assert!(!case.texts.is_empty(), "{at}: a case has a text");
+        judge_texts(case, class, &at, &mut reach);
+    }
+    let missing: Vec<&String> = listed
+        .rows
         .keys()
-        .filter(|r| !rows_covered.contains(r.as_str()))
+        .filter(|r| !reach.rows.contains(r.as_str()))
         .collect();
     assert!(
         missing.is_empty(),
         "prelude.md rows no case covers: {missing:?}"
     );
-    let unlisted: Vec<&String> = forms
+    let unlisted: Vec<&String> = listed
+        .forms
         .iter()
         .enumerate()
-        .filter(|(i, _)| !forms_covered.contains(i))
+        .filter(|(i, _)| !reach.forms.contains(i))
         .map(|(_, f)| f)
         .collect();
     assert!(
@@ -401,16 +437,16 @@ fn every_operator_and_partial_form_the_spec_lists_is_judged_as_listed_alone_and_
     }
     let unreached: Vec<&Prim> = PRIMS
         .iter()
-        .filter(|p| !reached.contains(&prim_form((*p).clone())))
+        .filter(|p| !reach.prims.contains(&prim_form((*p).clone())))
         .collect();
     assert!(
         unreached.is_empty(),
         "operators no case reaches: {unreached:?}"
     );
     assert!(
-        wrong.is_empty(),
+        reach.wrong.is_empty(),
         "judged otherwise than listed:\n{}",
-        wrong.join("\n")
+        reach.wrong.join("\n")
     );
 }
 
