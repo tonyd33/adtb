@@ -14,7 +14,7 @@
 
 [over]
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 13470
-"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10278
+"crates/adtb-sim/tests/maintenance/reindex_review.rs" = 10271
 "crates/adtb-sim/tests/server/bundles.rs" = 14044
 "crates/adtb-store/src/storage/pager_tests.rs" = 11220
 "crates/adtb-testkit/tests/differential.rs" = 10362
