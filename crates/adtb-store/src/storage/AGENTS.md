@@ -13,6 +13,9 @@ tests of `damage_log.rs` read both tables from it.
   by an image that starts a chain; `DirtyTable::changing` panics otherwise.
 - A failed storage operation panics only through `fatal`; the row `storage_io_panics` of
   `lint/rules.toml` finds any other panic over one.
+- A decode of page, block or dump bytes returns the damage naming the page, block or part, never
+  a panic; the ratchet row `decode_panics` of `lint/rules.toml` counts the panics left in the
+  decoders, which guard values the engine built or a surface only tests reach.
 - The latch bound and the pool's frame reserve are sums over every holder, the daemons
   included. A new holder of a latch or a frame raises the sum it belongs to, and a test runs every
   holder at its bound at once.

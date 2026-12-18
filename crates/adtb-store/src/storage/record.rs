@@ -1,4 +1,5 @@
 use super::error::{Damage, Shape, Undecoded};
+use super::page::array_at;
 use super::{Lsn, Pid, Position};
 
 /// Bytes written at `offset` of a page.
@@ -218,10 +219,10 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
     pub fn u32(&mut self) -> Result<u32, Malformed> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        Ok(u32::from_le_bytes(array_at(self.take(4)?, 0)))
     }
     pub fn u64(&mut self) -> Result<u64, Malformed> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        Ok(u64::from_le_bytes(array_at(self.take(8)?, 0)))
     }
 }
 

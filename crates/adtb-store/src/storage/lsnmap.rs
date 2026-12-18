@@ -50,11 +50,7 @@ impl Mapped {
 }
 
 fn word(page: &[u8], i: usize) -> u64 {
-    u64::from_le_bytes(
-        page[HEADER_LEN + 8 * i..HEADER_LEN + 8 * i + 8]
-            .try_into()
-            .unwrap(),
-    )
+    u64::from_le_bytes(page::array_at(page, HEADER_LEN + 8 * i))
 }
 
 fn set_word(page: &mut [u8], i: usize, v: u64) {

@@ -7,7 +7,7 @@ use crate::runtime::{AlignedBuf, Runtime};
 use super::block::{LogFinding, LogProblem};
 use super::crc::{Crc32c, crc32c_skipping};
 use super::error::OpenError;
-use super::page::{MAX_PAGE_SIZE, MIN_PAGE_SIZE, valid_page_size};
+use super::page::{MAX_PAGE_SIZE, MIN_PAGE_SIZE, array_at, valid_page_size};
 use super::pager::Pager;
 use super::{Lsn, Pid};
 
@@ -84,7 +84,7 @@ struct Cursor<'a> {
 
 impl Cursor<'_> {
     fn take<const N: usize>(&mut self) -> [u8; N] {
-        let out = self.bytes[self.at..self.at + N].try_into().unwrap();
+        let out = array_at(self.bytes, self.at);
         self.at += N;
         out
     }
@@ -330,7 +330,7 @@ fn whole_copy(copy: u64, bytes: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let bytes = &bytes[..REGION];
-    let stored = u32::from_le_bytes(bytes[CHECKSUM..CHECKSUM + 4].try_into().unwrap());
+    let stored = u32::from_le_bytes(array_at(bytes, CHECKSUM));
     (stored == crc32c_skipping(Some(copy), bytes, CHECKSUM)).then_some(bytes)
 }
 

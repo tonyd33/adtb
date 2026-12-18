@@ -76,12 +76,17 @@ pub(super) fn valid_page_size(size: u32) -> bool {
     size.is_power_of_two() && (MIN_PAGE_SIZE..=MAX_PAGE_SIZE).contains(&size)
 }
 
+/// Returns the `N` bytes of `bytes` from `at`.
+pub(super) fn array_at<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    std::array::from_fn(|i| bytes[at + i])
+}
+
 fn u16_at(page: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([page[at], page[at + 1]])
+    u16::from_le_bytes(array_at(page, at))
 }
 
 pub fn lsn(page: &[u8]) -> Lsn {
-    Lsn(u64::from_le_bytes(page[LSN..LSN + 8].try_into().unwrap()))
+    Lsn(u64::from_le_bytes(array_at(page, LSN)))
 }
 
 /// Returns the offset and bytes of the LSN field holding `lsn`.
@@ -112,7 +117,7 @@ pub fn owner(page: &[u8]) -> u32 {
 }
 
 pub(super) fn owner_of(page: &[u8]) -> u32 {
-    u32::from_le_bytes(page[OWNER..OWNER + 4].try_into().unwrap())
+    u32::from_le_bytes(array_at(page, OWNER))
 }
 
 pub fn set_owner(page: &mut [u8], owner: u32) {
@@ -172,7 +177,7 @@ pub(super) enum Verdict {
 }
 
 pub(super) fn verify(pid: Pid, page: &[u8]) -> Verdict {
-    let stored = u32::from_le_bytes(page[CHECKSUM..CHECKSUM + 4].try_into().unwrap());
+    let stored = u32::from_le_bytes(array_at(page, CHECKSUM));
     if stored == checksum(pid, page) {
         Verdict::Valid
     } else if blank(page) {

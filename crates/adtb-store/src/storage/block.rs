@@ -6,7 +6,7 @@ use super::arming::Unarmed;
 use super::crc::crc32c_skipping;
 #[cfg(test)]
 use super::log::CHUNK;
-use super::page::blank;
+use super::page::{array_at, blank};
 use super::record::{Malformed, Record};
 use super::{Lsn, Pid};
 
@@ -80,8 +80,8 @@ pub(super) enum BlockState<'a> {
 }
 
 pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
-    let u32_at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-    let u64_at = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let u32_at = |i: usize| u32::from_le_bytes(array_at(b, i));
+    let u64_at = |i: usize| u64::from_le_bytes(array_at(b, i));
     if u32_at(CHECKSUM) != crc32c_skipping(None, b, CHECKSUM) {
         return if blank(b) {
             BlockState::Zero
@@ -95,8 +95,8 @@ pub(super) fn read_block(at: Lsn, b: &[u8]) -> BlockState<'_> {
         count: u32_at(16),
         index: u32_at(20),
         epoch: u64_at(24),
-        used: u16::from_le_bytes([b[36], b[37]]),
-        file_id: b[FILE_ID..BLOCK_HEADER].try_into().unwrap(),
+        used: u16::from_le_bytes(array_at(b, 36)),
+        file_id: array_at(b, FILE_ID),
     };
     let fits = usize::from(header.used) <= payload(b.len());
     if header.count == 0 || header.index >= header.count || !fits {

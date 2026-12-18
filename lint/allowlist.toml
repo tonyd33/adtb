@@ -104,6 +104,13 @@
 "crates/adtb-store/src/mvcc/wait.rs" = 1
 "crates/adtb-store/src/mvcc/watermark.rs" = 1
 "crates/adtb-store/src/mvcc/writers.rs" = 1
+"crates/adtb-store/src/storage/block.rs" = 2
+"crates/adtb-store/src/storage/damage_log.rs" = 3
+"crates/adtb-store/src/storage/dump.rs" = 4
+"crates/adtb-store/src/storage/dump_crypt.rs" = 2
+"crates/adtb-store/src/storage/header.rs" = 4
+"crates/adtb-store/src/storage/page.rs" = 2
+"crates/adtb-store/src/storage/record.rs" = 4
 
 [engine_names]
 "crates/adtb-lang/src/ids/fixed.rs" = 1

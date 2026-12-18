@@ -80,6 +80,24 @@ fix = "Return `Result` with the damage cause; `Result::unwrap(x)`, `std::panic!`
 
 [[rule]]
 query = "structure.tql"
+include = [
+  "crates/adtb-store/src/storage/block.rs",
+  "crates/adtb-store/src/storage/damage_log.rs",
+  "crates/adtb-store/src/storage/dump.rs",
+  "crates/adtb-store/src/storage/dump_crypt.rs",
+  "crates/adtb-store/src/storage/header.rs",
+  "crates/adtb-store/src/storage/lsnmap.rs",
+  "crates/adtb-store/src/storage/page.rs",
+  "crates/adtb-store/src/storage/record.rs",
+]
+
+[rule.rows.decode_panics]
+kind = "ratchet"
+why = "A panic in a decode of page bytes turns damage on disk into a crash where a refusal should name the damage."
+fix = "Return `Result` with the damage cause; `Result::unwrap(x)`, `std::panic!`, `.map(Option::unwrap)` or a helper returning `!` in its place does not count."
+
+[[rule]]
+query = "structure.tql"
 include = ["crates/adtb/src/catalog/codec/mod.rs", "crates/adtb/src/write/past.rs"]
 
 [rule.rows.adtb_decode_panics]

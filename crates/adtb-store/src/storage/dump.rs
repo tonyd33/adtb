@@ -3,7 +3,6 @@
 //! a restore built aside.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use crate::runtime::{FileId, IoError, Runtime};
 
@@ -80,12 +79,14 @@ impl DumpManifest {
             format!("schema_hash {}", e.schema_hash),
             format!("catalog_version {}", e.catalog_version),
         ] {
-            writeln!(body, "{line}").expect("a string takes any text");
+            body.push_str(&line);
+            body.push('\n');
         }
         if let Some((Kdf { m, t, p }, salt)) = &self.sealing {
             let salt = hex(salt);
-            writeln!(body, "{ENCRYPTED}\nkdf argon2id {m} {t} {p}\nsalt {salt}")
-                .expect("a string takes any text");
+            body.push_str(&format!(
+                "{ENCRYPTED}\nkdf argon2id {m} {t} {p}\nsalt {salt}\n"
+            ));
         }
         body
     }
@@ -97,8 +98,7 @@ impl DumpManifest {
             body.push_str("encrypted 0\n");
         }
         for p in &self.parts {
-            writeln!(body, "part {} {} {}", p.name, p.len, p.hash)
-                .expect("a string takes any text");
+            body.push_str(&format!("part {} {} {}\n", p.name, p.len, p.hash));
         }
         body
     }
@@ -572,7 +572,7 @@ impl<R: Runtime> DumpReader<R> {
         &self.manifest
     }
 
-    /// Returns the bytes of the entry `name`, which the manifest lists.
+    /// Returns the bytes of the entry `name`. Fail as [`DumpReader::entry`] does.
     pub fn whole(&mut self, name: &str) -> Result<Vec<u8>, BackupError> {
         let mut entry = self.entry(name)?;
         let mut out = Vec::new();
@@ -582,14 +582,16 @@ impl<R: Runtime> DumpReader<R> {
         Ok(out)
     }
 
-    /// Returns a reader of the entry `name`, which the manifest lists.
+    /// Returns a reader of the entry `name`. Fail with [`BackupError::Damaged`] naming it when the
+    /// manifest lists no such entry.
     ///
     /// Postcondition: the reader holds at most a stride and a sealed chunk.
     pub fn entry(&mut self, name: &str) -> Result<EntryReader<'_, R>, BackupError> {
-        let part = (self.manifest.parts.iter())
-            .find(|p| p.name == name)
-            .expect("a dump's reader reads only an entry its manifest lists")
-            .clone();
+        let listed = self.manifest.parts.iter().find(|p| p.name == name);
+        let Some(part) = listed.cloned() else {
+            let part = name.to_owned();
+            return Err(BackupError::Damaged { part });
+        };
         let damaged = || BackupError::Damaged {
             part: part.name.clone(),
         };
