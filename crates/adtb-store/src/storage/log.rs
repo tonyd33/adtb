@@ -104,6 +104,12 @@ impl Log {
         }
     }
 
+    /// Returns whether the records appended and not yet taken as a batch reach
+    /// [`UNFORCED_BOUND`].
+    pub(crate) fn unforced_full(&self) -> bool {
+        self.pending.len() >= UNFORCED_BOUND
+    }
+
     /// Returns the LSN the next appended record gets.
     pub(crate) fn next_lsn(&self) -> Lsn {
         data_lsn(self.start, self.pending.len(), self.block)
@@ -530,6 +536,10 @@ impl Segments {
 
 /// The bytes of a log read from its segment files, one chunk at a time.
 pub(crate) const CHUNK: usize = 64 * 1024;
+
+/// The bytes of records appended and not yet forced past which a call that changes pages forces
+/// them as a batch once its records are appended.
+pub(crate) const UNFORCED_BOUND: usize = 4 * CHUNK;
 
 /// The reader of a log's blocks from its segment files, holding one chunk of one segment at a time.
 pub(crate) struct FileSource<R: Runtime> {

@@ -1417,7 +1417,8 @@ impl<R: Runtime> Pager<R> {
 
     /// Apply as [`Pager::apply`] does, for the allocation `new` when given: each page it
     /// allocates is no longer blank and its record starts a chain, and the damage recorded of
-    /// each page it frees is dropped, logged in the batch before `tail`.
+    /// each page it frees is dropped, logged in the batch before `tail`. Then force the log when
+    /// the records it holds unforced reach `log::UNFORCED_BOUND`.
     pub(super) fn apply_freeing(
         &self,
         guards: &mut [&mut PageExclusive<'_, R>],
@@ -1440,7 +1441,7 @@ impl<R: Runtime> Pager<R> {
         if !freed.is_empty() {
             last = append.free(freed).unwrap_or(last);
         }
-        match tail {
+        let lsn = match tail {
             Some(Record::MapRoot { root, height }) => {
                 let lsn = guards
                     .iter()
@@ -1454,7 +1455,13 @@ impl<R: Runtime> Pager<R> {
             }
             Some(record) => append.record(&record),
             None => last,
+        };
+        let full = append.log.log.unforced_full();
+        drop(append);
+        if full {
+            self.flush_log();
         }
+        lsn
     }
 
     /// Close as [`Pager::close`] does, logging no closed record when `owing`.

@@ -1429,7 +1429,11 @@ log is durable past it. The first waiter that finds no batch being
 forced becomes the leader: under the segments lock it takes every record
 appended so far as one batch, writes and forces it, and records it
 durable. Appending takes only the log lock, so records keep arriving
-while a batch is forced. Waiters spin through the runtime, checking
+while a batch is forced. A call that changes pages and leaves 256 KiB
+or more of records unforced forces them before it returns, however many
+a transaction writes. It forces holding the exclusive latches of the
+pages it changed, so a thread waiting on one of them waits out the force.
+Waiters spin through the runtime, checking
 durability between attempts to lead; those the batch covered return
 with it, and the rest take the next batch. Under the quorum durability level
 ([replication.md §5](replication.md#5-commit-acknowledgement)) the
