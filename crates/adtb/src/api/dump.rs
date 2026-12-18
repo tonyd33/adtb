@@ -1065,10 +1065,8 @@ fn fill<R: Runtime>(
     let failed = |w| engine.write_error(super::TxnId(0), w);
     let restoring = engine.db.admit_restored_rows();
     for (r, c, name) in &data {
-        source.batches(schema, name, (*r, *c), &mut |rows| {
-            restoring
-                .write(BTreeMap::from([((*r, *c), rows.into_iter().collect())]))
-                .map_err(failed)
+        restoring.write_distinct((*r, *c), failed, |each| {
+            source.batches(schema, name, (*r, *c), each)
         })?;
     }
     restoring

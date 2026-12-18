@@ -1,7 +1,7 @@
 //! The write of a restore's rows without checks, and the one check of the whole database after.
 
 use adtb_lang::capability::RootKind;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adtb_lang::kernel::{Terms, Tm};
@@ -24,6 +24,9 @@ use super::schema::Indexed;
 use super::violation::{Violations, Violator, denial_row, refuse, violate, violate_key};
 use super::{Broken, Database, Error, Items, Local, Rows, Stop, Text, Txn};
 
+/// The bytes of rows, by [`Val::size`], past which a restore commits the rows it holds.
+const WRITTEN: usize = 64 << 10;
+
 /// The database a restore fills.
 #[derive(Debug)]
 pub(crate) struct Restoring<'d, R: Runtime> {
@@ -43,28 +46,66 @@ impl<R: Runtime> Database<R> {
 impl<R: Runtime> Abandons for Restoring<'_, R> {}
 
 impl<R: Runtime> Restoring<'_, R> {
-    /// Write `rows` into their heaps as one committed transaction, checking only their sizes and
-    /// entering no index entry.
-    pub(crate) fn write(&self, rows: Rows) -> Result<(), Error> {
-        let tx = self.db.begin()?;
-        let written = self
-            .db
+    /// Write each row `read` passes to its callback into the heap of constructor `ctor` of `rel`,
+    /// once however often it is passed, checking only its size and entering no index entry.
+    /// Hold an eighth of a grant of the rows in memory and the rest in sorted runs of a spill
+    /// file, and commit them in transactions of about `WRITTEN` bytes each.
+    pub(crate) fn write_distinct<E>(
+        &self,
+        (rel, ctor): (RelId, u32),
+        failed: impl Fn(Error) -> E,
+        read: impl FnOnce(&mut dyn FnMut(Vec<Val>) -> Result<(), E>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        #[cfg(test)]
+        if whole::chosen() {
+            return whole::write(self, (rel, ctor), failed, read);
+        }
+        let db = self.db;
+        let grant = db
             .admit_grant(
                 crate::exec::Priority::AdHoc,
-                (tx.began(), None),
+                (db.rt.now(), None),
                 &Stop::default(),
             )
-            .map(|grant| Stmt::reader(self.db, &tx, grant))
-            .and_then(|stmt| {
-                let mut set = ChangeSet::new(&unbounded());
-                for ((r, _), rows) in rows {
-                    for row in rows {
-                        set.insert(r, row)?;
-                    }
-                }
-                stmt.check_sizes(set)
-                    .and_then(|set| self.insert(&stmt, &tx, &set))
-            });
+            .map_err(&failed)?;
+        let spill = crate::exec::Spill::new(db.pager.drives(), grant.clone(), usize::MAX);
+        let mut sorted = crate::exec::Distinct::new(&grant);
+        read(&mut |rows| {
+            rows.into_iter()
+                .try_for_each(|row| sorted.insert(row, &spill))
+                .map_err(|e| failed(e.into()))
+        })?;
+        let mut merged = sorted.merge(&spill).map_err(|e| failed(e.into()))?;
+        let mut rows = BTreeSet::new();
+        let mut held = 0;
+        loop {
+            let next = merged.pop().map_err(|e| failed(e.into()))?;
+            if !rows.is_empty() && (next.is_none() || held >= WRITTEN) {
+                let rows = BTreeMap::from([((rel, ctor), std::mem::take(&mut rows))]);
+                self.write(&grant, rows).map_err(&failed)?;
+                held = 0;
+            }
+            let Some(row) = next else {
+                return Ok(());
+            };
+            held += row.size();
+            rows.insert(row);
+        }
+    }
+
+    /// Write `rows` into their heaps as one committed transaction under `grant`, checking only
+    /// their sizes and entering no index entry.
+    fn write(&self, grant: &Arc<crate::exec::Grant>, rows: Rows) -> Result<(), Error> {
+        let tx = self.db.begin()?;
+        let stmt = Stmt::reader(self.db, &tx, grant.clone());
+        let mut set = ChangeSet::new(&unbounded());
+        let written = rows
+            .into_iter()
+            .flat_map(|((r, _), rows)| rows.into_iter().map(move |row| (r, row)))
+            .try_for_each(|(r, row)| set.insert(r, row))
+            .and_then(|()| stmt.check_sizes(set))
+            .and_then(|set| self.insert(&stmt, &tx, &set));
+        drop(stmt);
         match written {
             Ok(()) => self.db.commit(tx).map(drop),
             Err(e) => Err(self.db.abandoned(tx, e)),

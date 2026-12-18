@@ -1619,9 +1619,12 @@ Rulings: ops/compact/offline-copy, ops/compact/online-copy, layout/files/shrink/
 A dump, and a restore of a dump this build writes, hold at most the
 call's memory grant, the buffers of one spill merge of 64 sorted runs,
 a 64 KiB stride and one sealed chunk for each of the two entries open
-at once, one record batch of at most 64 KiB of row weight, the rows of
-each violation a failing restore reports, and their catalog entries
-(`log`, `ids`, `generators`, `security`, `settings`, `audit` and
+at once, one record batch of at most 64 KiB of row weight, one
+transaction of restored rows that passes 64 KiB by at most one row, the
+rows of each violation a failing restore reports, and their catalog
+entries (`log`, `ids`, `generators`, `security`, `settings`, `audit` and
 `bundles/`) whole; nothing else they hold grows with a relation's rows.
+A restore writes each distinct row of a data entry once, however many
+of its record batches repeat it.
 A dump written before this build holds one record batch for each
 constructor, and its restore holds that batch whole.

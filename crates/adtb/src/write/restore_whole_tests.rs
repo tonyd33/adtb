@@ -1,21 +1,22 @@
 //! Restore's validation as it held whole relations in memory, the oracle the bounded one is
 //! checked against.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adtb_lang::types::RelId;
 
-use crate::exec::Val;
+use crate::exec::{Priority, Val};
 use crate::plan::IndexId;
 use crate::runtime::Runtime;
 
-use super::super::Error;
 use super::super::change::ChangeSet;
 use super::super::eval::Stmt;
 use super::super::grant::unbounded;
 use super::super::schema::Indexed;
 use super::super::violation::{Violations, Violator, shared, violate, violate_key};
+use super::super::{Error, Stop};
+use super::Restoring;
 
 static WHOLE: AtomicBool = AtomicBool::new(false);
 
@@ -26,6 +27,28 @@ pub(crate) fn choose(whole: bool) {
 
 pub(super) fn chosen() -> bool {
     WHOLE.load(Ordering::Relaxed)
+}
+
+/// Write every row `read` passes into the heap of constructor `rc` as one transaction, holding
+/// them all in one set.
+pub(super) fn write<R: Runtime, E>(
+    restoring: &Restoring<'_, R>,
+    rc: (RelId, u32),
+    failed: impl Fn(Error) -> E,
+    read: impl FnOnce(&mut dyn FnMut(Vec<Val>) -> Result<(), E>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut all = BTreeSet::new();
+    read(&mut |rows| {
+        all.extend(rows);
+        Ok(())
+    })?;
+    let db = restoring.db;
+    let grant = db
+        .admit_grant(Priority::AdHoc, (db.rt.now(), None), &Stop::default())
+        .map_err(&failed)?;
+    restoring
+        .write(&grant, BTreeMap::from([(rc, all)]))
+        .map_err(failed)
 }
 
 /// Record the violations of each of `duplicated` and of the references and domains of every row
