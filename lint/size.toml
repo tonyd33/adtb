@@ -29,7 +29,7 @@
 "crates/adtb-lang" = 368311
 "crates/adtb-server" = 3216
 "crates/adtb-shell" = 3858
-"crates/adtb-store" = 115825
+"crates/adtb-store" = 115822
 "crates/adtb-sys" = 23472
 "crates/adtb-tree-sitter" = 107
 "xtask" = 29273
@@ -50,7 +50,7 @@
 "crates/adtb-shell" = 8149
 "crates/adtb-sim" = 318779
 "crates/adtb-simkit" = 5365
-"crates/adtb-store" = 81278
+"crates/adtb-store" = 81236
 "crates/adtb-sys" = 11531
 "crates/adtb-testkit" = 155600
 "crates/adtb-tree-sitter" = 1237
