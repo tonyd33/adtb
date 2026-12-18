@@ -1100,7 +1100,7 @@ fn fill<R: Runtime>(
         })?;
     }
     restoring
-        .validate(&dumped(schema).collect::<Vec<_>>())
+        .validate(&engine.catalog, &dumped(schema).collect::<Vec<_>>())
         .map_err(failed)?;
     let dormant = dormant_grants(schema, &codec, &deployed[&grants]).ok_or_else(|| damaged(IDS))?;
     engine.replace_rows(deployed, &parsed.facts)?;

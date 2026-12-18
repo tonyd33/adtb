@@ -1,14 +1,13 @@
 //! The write of a restore's rows without checks, and the one check of the whole database after.
 
-use adtb_lang::capability::RootKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use adtb_lang::kernel::{Terms, Tm};
 use adtb_lang::schema::Generator;
-use adtb_lang::types::{RelId, Ty};
+use adtb_lang::types::RelId;
 
 use crate::btree::BTree;
+use crate::catalog::{Catalog, Denial, Denier, Within};
 use crate::exec::Val;
 use crate::heap::Abandons;
 use crate::plan::IndexId;
@@ -21,8 +20,8 @@ use super::eval::Stmt;
 use super::grant::unbounded;
 use super::reindex::Scan;
 use super::schema::Indexed;
-use super::violation::{Violations, Violator, denial_row, refuse, violate, violate_key};
-use super::{Broken, Database, Error, Items, Local, Rows, Stop, Text, Txn};
+use super::violation::{Violations, Violator, refuse, violate, violate_key};
+use super::{Broken, Database, Error, Rows, Stop, Txn};
 
 /// The bytes of rows, by [`Val::size`], past which a restore commits the rows it holds.
 const WRITTEN: usize = 64 << 10;
@@ -138,11 +137,11 @@ impl<R: Runtime> Restoring<'_, R> {
     }
 
     /// Build every index of each of `rels` from its heaps, then check every key, unique,
-    /// reference, domain, constraint and check once over the whole database.
+    /// reference, domain, and constraint and check of `catalog`, once over the whole database.
     ///
     /// Fail with the violation of least name, as a statement does. A constraint reads the change
     /// as empty: `inserted` and `deleted` are empty and `prior` is the relation.
-    pub(crate) fn validate(self, rels: &[RelId]) -> Result<(), Error> {
+    pub(crate) fn validate(self, catalog: &Catalog, rels: &[RelId]) -> Result<(), Error> {
         let db = self.db;
         let mut duplicated = Vec::new();
         for r in rels {
@@ -165,7 +164,7 @@ impl<R: Runtime> Restoring<'_, R> {
                 #[cfg(test)]
                 if whole::chosen() {
                     return whole::check(&stmt, &duplicated, rels, &mut viol)
-                        .and_then(|()| self.check_denials(&stmt, &mut viol));
+                        .and_then(|()| self.check_denials(catalog, &stmt, &mut viol));
                 }
                 duplicated
                     .iter()
@@ -173,7 +172,7 @@ impl<R: Runtime> Restoring<'_, R> {
                         duplicates(&stmt, r, (id, ix, name), &mut viol)
                     })
                     .and_then(|()| check_rows(&stmt, rels, &mut viol))
-                    .and_then(|()| self.check_denials(&stmt, &mut viol))
+                    .and_then(|()| self.check_denials(catalog, &stmt, &mut viol))
             });
         db.abort_returning(tx, checked)?;
         refuse(viol)
@@ -226,44 +225,27 @@ impl<R: Runtime> Restoring<'_, R> {
         Ok(duplicated)
     }
 
-    /// Check every constraint and check over the empty change.
-    fn check_denials(&self, stmt: &Stmt<'_, R>, viol: &mut Violations) -> Result<(), Error> {
+    /// Check every constraint and check of `catalog` over the empty change.
+    fn check_denials(
+        &self,
+        catalog: &Catalog,
+        stmt: &Stmt<'_, R>,
+        viol: &mut Violations,
+    ) -> Result<(), Error> {
         let db = self.db;
-        let schema = &*db.schema;
-        let mut terms = Terms::extending(Arc::clone(db.normal.valid().shared()));
-        let named: Vec<(Violator, (String, Ty), Tm)> = crate::delta::denials(schema, &db.normal)?
-            .into_iter()
-            .map(|(of, name, t)| {
-                let row =
-                    denial_row(&db.normal, of).ok_or_else(|| Broken::NoDenial(name.clone()))?;
-                let t = crate::delta::unchanged(schema, &mut terms, t);
-                Ok((Violator::Denial(of), (name, row), t))
-            })
-            .collect::<Result<_, Error>>()?;
-        let terms = Arc::new(terms);
-        for (of, (name, row), t) in named {
-            let text = Text {
-                schema,
-                terms: &terms,
-                items: Items::new(std::slice::from_ref(&t), RootKind::Constraint),
-                params: &[],
-                clock: 0,
-                caller: None,
-            };
-            let denial = Stmt::new(
-                db,
-                stmt.tx,
-                text,
-                t,
-                db.options,
-                (Stop::default(), stmt.grant().clone(), unbounded()),
-            )?;
-            match denial.run(&[], &mut Local::default())?.result.into_inner() {
-                Val::Set(report) => violate(viol, of, (&name, &row), report.iter().cloned())?,
-                other => return Err(Broken::DenialNotSet(other).into()),
+        let within = Within::Grant(stmt.grant().clone(), db.options);
+        let denials = |of: &Denier, _: &BTreeSet<RelId>| matches!(of, Denier::Denial { .. });
+        catalog.denied((&stmt.store, &db.normal), &within, denials, |d| match d {
+            Denial::Violated { of, rows, ty } => {
+                let violator = match &of {
+                    Denier::Denial { of, .. } => Violator::Denial(*of),
+                    Denier::Domain { of, .. } => Violator::Domain(*of),
+                };
+                violate(viol, violator, (of.name(), &ty), rows)
             }
-        }
-        Ok(())
+            Denial::Failed { error, .. } => Err(Error::Exec(error)),
+            Denial::Damaged(e) => Err(e.into()),
+        })
     }
 }
 

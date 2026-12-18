@@ -678,7 +678,6 @@
 "crates/adtb/src/write/check.rs" = 1
 "crates/adtb/src/write/eval.rs" = 2
 "crates/adtb/src/write/insert.rs" = 1
-"crates/adtb/src/write/restore.rs" = 1
 
 [write_collections]
 "crates/adtb/src/delta/admission.rs" = 4

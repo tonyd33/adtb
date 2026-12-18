@@ -16,7 +16,7 @@ use crate::catalog::codec::{
     Codec, Ctor, Decode, Field, Fields, IdField, MigrationRow, Relation, Row, ctor_fields, field,
     listed, relation,
 };
-use crate::catalog::{self, Catalog, Denial, KeptField, KeptRow, Rot, engine_relation};
+use crate::catalog::{self, Catalog, Denier, KeptField, KeptRow, Rot, Verdict, engine_relation};
 use crate::exec::{F64, Val, saturated};
 use crate::key::Value;
 use crate::mvcc::Transactions;
@@ -998,34 +998,47 @@ impl<R: Runtime> Engine<R> {
             found.extend(self.db.check_links(scope)?);
         }
         job.phase("constraints", 0.7);
-        let reads = |r: &BTreeSet<RelId>| match scope {
+        let reads = |_: &Denier, r: &BTreeSet<RelId>| match scope {
             VerifyScope::Database => true,
             VerifyScope::Relation(rel) => r.contains(&rel),
         };
-        let denied = self.catalog.denied(&snapshot.store(), reads)?;
-        for d in &denied {
-            if let Denial::Orphaned { index, .. } = d {
-                orphaned.insert(*index);
-            }
-        }
-        for d in denied {
-            found.insert(match d {
-                Denial::Violated { id, witness } => Found::Violation {
-                    constraint: id,
-                    witness,
-                },
-                Denial::Damaged(e) => Found::of_page(e).map_err(write::Error::Unread)?,
-                Denial::Rotten { id, rot } => Found::structure(format!("constraint {id}: {rot}")),
-                Denial::Orphaned { id, index } => {
-                    let tree = (self.db.structures().name(Owner::Tree(index)))
-                        .unwrap_or_else(|| format!("tree {index}, of no relation"));
-                    Found::structure(format!(
-                        "constraint {id}: an entry of {tree} names no version"
-                    ))
-                }
-                Denial::Unrun { id, why } => Found::structure(format!("constraint {id}: {why}")),
-            });
-        }
+        let normal = self.catalog.normal()?;
+        let schema = self.catalog.checking().committed();
+        let mut witnessed = BTreeSet::new();
+        let within = &catalog::Within::QueryMemory;
+        self.catalog.denied(
+            (&snapshot.store(), &normal),
+            within,
+            reads,
+            |d| -> Result<(), write::Error> {
+                let at = |of: &Denier, what| {
+                    Found::structure(format!("constraint {}: {what}", of.id().raw()))
+                };
+                found.insert(match d.verdict(schema)? {
+                    Verdict::Violated { of, why, .. } => {
+                        let first =
+                            matches!(of, Denier::Denial { .. }) || witnessed.insert(of.id());
+                        match why.into_iter().next() {
+                            Some(witness) if first => Found::Violation {
+                                constraint: of.id().raw(),
+                                witness,
+                            },
+                            _ => return Ok(()),
+                        }
+                    }
+                    Verdict::Unrun { of, why } => at(&of, why),
+                    Verdict::Rotten { of, rot } => at(&of, rot.to_string()),
+                    Verdict::Orphaned { of, index } => {
+                        orphaned.insert(index);
+                        let tree = (self.db.structures().name(Owner::Tree(index)))
+                            .unwrap_or_else(|| format!("tree {index}, of no relation"));
+                        at(&of, format!("an entry of {tree} names no version"))
+                    }
+                    Verdict::Damaged(e) => Found::of_page(e).map_err(write::Error::Unread)?,
+                });
+                Ok(())
+            },
+        )?;
         if matches!(scope, VerifyScope::Database) && !self.catalog.is_unread() {
             found.extend(self.unchained(tx)?);
         }

@@ -125,7 +125,7 @@ pub(crate) use rot::{Rot, detail};
 #[cfg(test)]
 pub(crate) use rows::declared;
 pub(crate) use rows::{ElementTexts, IndexSpec, Rows, indexes};
-pub(crate) use validate::Denial;
+pub(crate) use validate::{Denial, Denier, Verdict, Within};
 
 use admit::{Admitted, Indexing};
 use change::Data;
