@@ -445,7 +445,7 @@ impl LargeStore {
 
     /// Returns the pages a sweep reads: those touched since the sweep that last left them, in
     /// position order.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn touched<R: Runtime>(&self, pager: &Pager<R>) -> Result<Vec<Pid>, PageError> {
         Ok(self
             .space

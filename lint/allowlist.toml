@@ -577,8 +577,8 @@
 "crates/adtb-heap/src/heap/dir.rs" = 2
 "crates/adtb-heap/src/heap/dir_planted.rs" = 8
 "crates/adtb-heap/src/heap/handle/mod.rs" = 2
-"crates/adtb-heap/src/heap/large.rs" = 4
-"crates/adtb-heap/src/heap/mod.rs" = 11
+"crates/adtb-heap/src/heap/large.rs" = 3
+"crates/adtb-heap/src/heap/mod.rs" = 9
 "crates/adtb-heap/src/heap/named.rs" = 3
 "crates/adtb-heap/src/heap/page.rs" = 3
 "crates/adtb-heap/src/heap/rooted.rs" = 5
@@ -586,9 +586,9 @@
 "crates/adtb-heap/src/heap/slotted.rs" = 1
 "crates/adtb-heap/src/heap/undo.rs" = 3
 "crates/adtb-heap/src/lib.rs" = 1
-"crates/adtb-heap/src/vacuum/mod.rs" = 2
+"crates/adtb-heap/src/vacuum/mod.rs" = 1
 "crates/adtb-heap/src/vacuum/pace.rs" = 2
-"crates/adtb-heap/src/vacuum/run.rs" = 3
+"crates/adtb-heap/src/vacuum/run.rs" = 1
 "crates/adtb-heap/src/verify/mod.rs" = 5
 "crates/adtb-lang/src/evolve/logged.rs" = 1
 "crates/adtb-lang/src/evolve/memo.rs" = 4

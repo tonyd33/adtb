@@ -10,6 +10,6 @@ pub use crate::mvcc::{Busy, Holder, Vacuuming};
 #[cfg(any(test, feature = "testing"))]
 pub use pace::Charged;
 pub use pace::Pacer;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub use run::prune;
 pub use run::{Error, Freed, Phase, Progress, Report, Step, Sum, expire, vacuum, vacuum_keeping};

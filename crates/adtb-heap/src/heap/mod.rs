@@ -28,7 +28,7 @@ pub use chain::{successor, walk};
 pub use dir::planted::create_directories_with_fanout;
 #[cfg(any(test, feature = "testing"))]
 pub use handle::Laid;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub use handle::Pruned;
 pub use handle::{Heap, HeapNo, Link, Oversize, RowLimits, Slots, Version};
 pub use large::LargeStore;
@@ -39,7 +39,7 @@ pub use named::{OrphanEntry, refuse_named, vacant};
 pub use page::{Slot, slots_of};
 #[cfg(any(test, feature = "testing"))]
 pub use row::Layout;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub use row::Pointer;
 pub use row::put_uvarint;
 pub use row::{CtorType, FieldType, Unencodable};

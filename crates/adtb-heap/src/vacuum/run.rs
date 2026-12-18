@@ -8,7 +8,7 @@ use crate::key::CtorId;
 use crate::mvcc::{Horizon, Rule, Transactions, Xid};
 use crate::runtime::Runtime;
 use crate::steps::{self, Vacuum};
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 use crate::storage::Pager;
 use crate::storage::Walk;
 use crate::vacuum::Vacuuming;
@@ -70,7 +70,7 @@ pub struct Report {
 
 /// Prune page `pid` of `heap` of the versions dead to every snapshot its watermark admits,
 /// leaving its all-visible bit as it is unless the page changes.
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub fn prune<R: Runtime>(
     pager: &Pager<R>,
     txns: &Transactions<R>,
