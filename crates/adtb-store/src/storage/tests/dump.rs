@@ -1,21 +1,12 @@
 use adtb_sim::{Config, Outcome, Sim};
 
 use super::super::backup::Fs;
-use super::super::backup::{BackupError, Envelope, MANIFEST, inside};
+use super::super::backup::{BackupError, MANIFEST, inside};
 use super::super::digest::hex;
 use super::super::{Lsn, Position};
 use super::{DumpReader, STRIDE, read_dump, write_dump};
+use crate::test_world::envelope;
 use std::io::Read as _;
-
-fn envelope() -> Envelope {
-    Envelope {
-        release: "r".to_owned(),
-        edition: "e".to_owned(),
-        schema_version: 1,
-        schema_hash: "h".to_owned(),
-        catalog_version: 1,
-    }
-}
 
 const AT: Position = Position {
     epoch: 1,
