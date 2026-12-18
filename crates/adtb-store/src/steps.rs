@@ -197,7 +197,9 @@ impl Step {
     /// Returns the ranks of the engine locks a thread reaching this step may hold. A statement
     /// runs under the vacuum lock when a setting change runs it, and under the bundle writer
     /// lock when a registration does. A replan or registration begins and commits under the hold
-    /// on what registered calls run.
+    /// on what registered calls run. A setting change commits, and maps the damage recorded,
+    /// under the vacuum lock and the bundle writer lock; a renewal or supersession of a bundle
+    /// under the bundle writer lock.
     fn holds(self) -> &'static [adtb_sys::lock::Rank] {
         use crate::ranks::{
             BUNDLE_WRITER, CALLS_HELD, INDEX_LATCH, READERS, SERIALIZER, STATE, VACUUM,
@@ -210,15 +212,15 @@ impl Step {
             | Step::WriteChecked
             | Step::WriteInserted
             | Step::TakeBack
-            | Step::ActivityRead => &[VACUUM, BUNDLE_WRITER],
+            | Step::ActivityRead
+            | Step::Map(_) => &[VACUUM, BUNDLE_WRITER],
             Step::Checkpoint(_) | Step::Recycle(_) => &[],
             Step::Logged => &[VACUUM, BUNDLE_WRITER, CALLS_HELD, INDEX_LATCH, READERS],
-            Step::CommitMap(_) => &[CALLS_HELD, SERIALIZER],
-            Step::Map(_) | Step::Vacuum(_) | Step::Retire(Retire::Deleted | Retire::Freed) => {
+            Step::CommitMap(_) => &[VACUUM, BUNDLE_WRITER, CALLS_HELD, SERIALIZER],
+            Step::Reindex(Reindex::Sweep) | Step::Retire(Retire::Held) => &[VACUUM, INDEX_LATCH],
+            Step::Vacuum(_) | Step::Reindex(_) | Step::Retire(Retire::Deleted | Retire::Freed) => {
                 &[VACUUM]
             }
-            Step::Reindex(Reindex::Sweep) | Step::Retire(Retire::Held) => &[VACUUM, INDEX_LATCH],
-            Step::Reindex(_) => &[VACUUM],
             Step::Descended | Step::Recording => &[
                 VACUUM,
                 BUNDLE_WRITER,
