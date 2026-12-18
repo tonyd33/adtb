@@ -4,7 +4,7 @@ use adtb_testkit::scratch::Scratch;
 use crate::catalog::Catalog;
 use crate::key::Value;
 use crate::test_world::grants::deploy_fields;
-use adtb_store::storage::{self, Pager};
+use adtb_store::storage::{self, PageKind, Pager};
 
 use super::super::{CreateOptions, Database, Log, OpenError, OpenOptions};
 
@@ -53,6 +53,57 @@ fn a_migration_row_with_a_short_hash_refuses_the_open_of_a_file_with_no_scrub_cu
         "a row of catalog::migrations.Migration holds a hash of 31 bytes, not 32",
         detail
     );
+}
+
+/// A file whose catalog records any catalog format before this build's is refused at open naming
+/// that format.
+#[test]
+fn a_file_of_each_older_catalog_format_is_refused_at_open_naming_its_format() {
+    let scratch = Scratch::new("maintenance", "format");
+    let options = OpenOptions {
+        create: Some(CreateOptions::default()),
+        workers: Some(1),
+        pool_bytes: Some(4 * 1024 * 1024),
+        ..OpenOptions::default()
+    };
+    let older = 1..storage::FILE_FORMAT;
+    assert!(
+        !older.is_empty(),
+        "a format precedes {}",
+        storage::FILE_FORMAT
+    );
+    for format in older {
+        let file = format!("f{format}.adt");
+        let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
+        let pager = Pager::create(
+            rt.clone(),
+            &crate::api::Sized::of(&options, adtb_sys::os::host)
+                .unwrap()
+                .storage(&file)
+                .unwrap(),
+        )
+        .unwrap();
+        let (catalog, txns) = Catalog::open(rt, &pager).unwrap();
+        let root = pager.catalog_root();
+        let edit = storage::header_edit(format, PageKind::Catalog, 0, 0);
+        pager
+            .update(&[root], |p| {
+                p[0][storage::FIRST_EDITABLE..storage::HEADER_LEN].copy_from_slice(&edit);
+            })
+            .unwrap();
+        drop(catalog);
+        drop(txns);
+        pager.close();
+        drop(pager);
+        let rt = OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 });
+        let got = Database::open_in(rt, &file, &Log::default(), &options)
+            .map(|db| db.close().expect("the open file closes"));
+        assert_eq!(
+            Some(format!("{:?}", OpenError::FormatTooOld { format })),
+            got.err().map(|e| format!("{e:?}")),
+            "format {format}"
+        );
+    }
 }
 
 /// A file whose header records a format other than this build's is refused at open: as too new
