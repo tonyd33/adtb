@@ -842,7 +842,7 @@ impl<R: Runtime> Call<R> {
         e: &Entered<'_, R>,
         id: TxnId,
         tx: Txn,
-    ) -> Result<crate::storage::Position, Result<Error, Error>> {
+    ) -> Result<adtb_store::storage::Position, Result<Error, Error>> {
         e.db.commit_ending(tx).map_err(|ended| match ended {
             Ok(err) => Ok(e.write_error(id, err)),
             Err(record) => {

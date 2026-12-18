@@ -8,8 +8,8 @@ use adtb_sys::os::{Backend, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::Catalog;
-use crate::storage::{Damage, Opening, Options, Pager, Quarantine};
 use crate::testing::Probe;
+use adtb_store::storage::{Damage, Opening, Options, Pager, Quarantine};
 
 use super::{
     CreateOptions, Database, Log, OpenError, OpenOptions, file, mark_failed_open_damage,

@@ -12,9 +12,9 @@ use crate::catalog::{self, Catalog};
 use crate::faults::{self, Step};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::policy::Pageless;
-use crate::storage::{MarkFailure, Opening, Pager, Quarantine};
 use crate::write;
+use adtb_store::storage::policy::Pageless;
+use adtb_store::storage::{MarkFailure, Opening, Pager, Quarantine};
 
 use super::cause::{Broken, Failure, corrupt};
 use super::text::parse_new;

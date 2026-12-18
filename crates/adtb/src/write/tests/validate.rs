@@ -16,13 +16,13 @@ use adtb_testkit::search::Files;
 
 use crate::catalog::arrows::{BATCH_LIMIT, write_rows};
 use crate::exec::Val;
-use crate::storage;
 use crate::test_world::open;
 use crate::write::restore::whole;
 use crate::{
     ArchiveTarget, CallOptions, Database, Error, Log, OpenOptions, RejectReason, RestorePoint,
     restore_in,
 };
+use adtb_store::storage;
 
 const FILE: &str = "app.adt";
 const DUMP: &str = "d";

@@ -7,7 +7,7 @@ use std::fmt;
 use crate::heap::{Flags, Version};
 use crate::mvcc::{Conflict, Hold, Logged, On, Probe, Reader, Transactions, Write, Xid};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::Error;
 use super::deployment::Fact;

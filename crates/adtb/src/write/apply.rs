@@ -11,7 +11,7 @@ use crate::mvcc::{Logged, Probe, Reader, Write, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
 use crate::steps::Step;
-use crate::storage::Pid;
+use adtb_store::storage::Pid;
 
 use super::admit::Admitted;
 use super::eval::Stmt;

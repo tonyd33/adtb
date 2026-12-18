@@ -7,10 +7,10 @@ use adtb_testkit::profile::every_case;
 use crate::catalog::{Catalog, Error, Snapshot};
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
-use crate::storage::Pager;
 use crate::test_world::write_path::WritePath;
 use crate::test_world::{finished, options};
 use crate::write;
+use adtb_store::storage::Pager;
 
 /// The value limit the database lowers to, in place of 2^31 - 1.
 const VALUE_LIMIT: usize = 6000;

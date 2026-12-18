@@ -92,8 +92,8 @@ use crate::key::{CtorId, Dir, KeySchema, OrderKey, Tid, Value};
 use crate::mvcc::{self, Hold, Scope, Transactions, Xid};
 use crate::plan::{self, HeapId, IndexDesc, IndexId, RelationDesc};
 use crate::runtime::{IoError, Runtime};
-use crate::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 use crate::verify::{self, Depth, Problem, Report};
+use adtb_store::storage::{self, Lsn, PageError, PageKind, Pager, Pid, Quarantine};
 
 use broken::refusal;
 pub(crate) use broken::{Broken, model_fault, refused_by, unresolved};

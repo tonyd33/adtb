@@ -162,9 +162,9 @@ pub(crate) fn windows_unwritten(detail: &str) -> Error {
 /// Close `db`, each page of `pages` refused as failing its checksum, and assert the close fails
 /// naming one of them, as the write of its open window of query statistics meets it.
 #[cfg(test)]
-pub(crate) fn close_meeting_one_of(db: Database<SimRuntime>, pages: &[crate::storage::Pid]) {
+pub(crate) fn close_meeting_one_of(db: Database<SimRuntime>, pages: &[adtb_store::storage::Pid]) {
     let closed = db.close();
-    let named = |page: &crate::storage::Pid| {
+    let named = |page: &adtb_store::storage::Pid| {
         closed
             == Err(windows_unwritten(&format!(
                 "page {} fails its checksum",

@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::exec;
 use crate::runtime::{Runtime, ThreadId};
-use crate::storage::{self, Pager, Pid};
 use crate::testing::Site;
 use crate::write;
+use adtb_store::storage::{self, Pager, Pid};
 
 use super::{CreateOptions, Database, Engine};
 

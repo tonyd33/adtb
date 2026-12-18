@@ -8,8 +8,8 @@ use crate::key::{CtorId, Entry, KeySchema, Tid, Value};
 use crate::mvcc::{Status, StatusError, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
-use crate::storage::policy::Holder;
-use crate::storage::{Pid, Quarantine};
+use adtb_store::storage::policy::Holder;
+use adtb_store::storage::{Pid, Quarantine};
 
 use super::{Failed, Testing};
 

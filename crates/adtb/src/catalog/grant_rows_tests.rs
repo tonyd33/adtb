@@ -11,11 +11,11 @@ use crate::catalog::codec::testing::tag;
 use crate::catalog::{Catalog, Error as CatalogError, layout, values};
 use crate::key::Value;
 use crate::mvcc::Transactions;
-use crate::storage::Pager;
 use crate::verify::{self, Depth};
 use adtb_lang::evolve::{Granted, Privilege};
 use adtb_lang::ids::engine_ctor;
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::Pager;
 
 use harness::options as pager_options;
 

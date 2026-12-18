@@ -4,8 +4,8 @@
 use crate::faults;
 use crate::mvcc::{Begun, Committed, Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::{Lsn, Pager, Pid, Release};
 use crate::write::RebuildTurn;
+use adtb_store::storage::{Lsn, Pager, Pid, Release};
 
 use super::root::{self, Changing, Root};
 use super::{Catalog, Error, Migrating, update_root};

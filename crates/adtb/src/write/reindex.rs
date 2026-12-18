@@ -27,8 +27,8 @@ use crate::plan::IndexId;
 use crate::ranks;
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
 use crate::steps::{Reindex, Step};
-use crate::storage::{self, Damage, Lsn, Pid, Quarantine};
 use crate::vacuum::{Busy, Holder, Vacuuming};
+use adtb_store::storage::{self, Damage, Lsn, Pid, Quarantine};
 
 use super::schema::{Indexed, Rel};
 use super::{Bounds, Broken, Database, Error, Mapping, Rerun, Stop, Txn};

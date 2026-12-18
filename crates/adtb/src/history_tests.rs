@@ -10,10 +10,10 @@ use crate::history::History;
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Past, PastError, Pinned, Scope, Transactions, Writers};
 use crate::runtime::{Runtime, Threads};
-use crate::storage::{Options, PageError, Pager, Pid, Position};
 use crate::vacuum::{self, Error, Report, Sum, Vacuuming};
 use crate::verify::{self, Inventory};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{Options, PageError, Pager, Pid, Position};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::profile::{assert_reached, deep, every_case};
 
@@ -961,7 +961,7 @@ fn a_marker_a_read_of_the_past_used_survives_a_crash() {
 fn a_history_heap_write_that_fails_on_a_page_is_a_page_error() {
     let damaged = PageError {
         pid: Pid(7),
-        damage: crate::storage::Damage::Unreadable,
+        damage: adtb_store::storage::Damage::Unreadable,
     };
     let e = crate::write::Error::from(Error::Heap(crate::heap::Error::Page(damaged)));
     assert!(

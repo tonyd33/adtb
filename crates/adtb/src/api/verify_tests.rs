@@ -9,8 +9,8 @@ use crate::catalog::codec::testing::{Sample, Sampled, fields_reversed, reversed}
 use crate::catalog::{KeptField, KeptRow, layout};
 use crate::exec::Val;
 use crate::key::Value;
-use crate::storage::Pid;
 use crate::write::Found;
+use adtb_store::storage::Pid;
 
 fn table(schema: &Schema) -> RelId {
     crate::catalog::engine_relation(schema, engine_rel::VERIFY_FINDINGS)

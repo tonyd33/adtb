@@ -20,8 +20,8 @@ use crate::catalog::{
 };
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 use crate::write::{self, Bounds, Items, Local, Text, Txn};
+use adtb_store::storage::{self, BackupError, DumpManifest, Envelope, Passphrase};
 
 use super::backup::{CATALOG_VERSION, RestorePoint, refused};
 use super::bundle::{self, EDITION, Registered};

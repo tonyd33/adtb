@@ -4,7 +4,7 @@ use std::ops::Deref;
 
 use adtb_sys::runtime::{HostSize, HostUnread};
 
-use crate::storage::{self, LATCHES_PER_THREAD};
+use adtb_store::storage::{self, LATCHES_PER_THREAD};
 
 use super::settings::Shown;
 use super::{DAEMONS, OpenError, OpenOptions, PAGE_SIZE};

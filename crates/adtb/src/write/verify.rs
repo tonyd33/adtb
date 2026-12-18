@@ -16,10 +16,10 @@ use crate::key::{CtorId, Tid};
 use crate::plan::HeapId;
 use crate::plan::IndexId;
 use crate::runtime::Runtime;
-#[cfg(any(test, feature = "testing"))]
-use crate::storage::policy::Holder;
-use crate::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 use crate::verify::{Finding, Owner, Problem};
+#[cfg(any(test, feature = "testing"))]
+use adtb_store::storage::policy::Holder;
+use adtb_store::storage::{self, Damage, LogProblem, PageError, Pid, Shape};
 
 use super::restore::Keyed;
 use super::schema::{Indexed, Rel};

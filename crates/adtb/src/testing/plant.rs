@@ -1,8 +1,8 @@
 use crate::catalog::{Catalog, Unbegun};
 use crate::key::{Entry, Tid, Value};
 use crate::runtime::Runtime;
-use crate::storage::{Damage, PageError, PageKind, Pid, Quarantine};
 use crate::write;
+use adtb_store::storage::{Damage, PageError, PageKind, Pid, Quarantine};
 
 use super::{Failed, Object, Testing};
 
@@ -161,7 +161,7 @@ impl<R: Runtime> Testing<'_, R> {
                 })?;
             }
             Plant::FlipOwner(page) => {
-                pager.update(&[page], |p| crate::storage::flip_owner(p[0]))?;
+                pager.update(&[page], |p| adtb_store::storage::flip_owner(p[0]))?;
             }
             Plant::Replace { page, from } => pager.replace_contents(page, from, None)?,
             Plant::NamingSequences => {

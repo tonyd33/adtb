@@ -10,10 +10,10 @@ use std::collections::BTreeSet;
 
 use crate::catalog::Catalog;
 use crate::mvcc::Transactions;
-use crate::storage::Pager;
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Log, OpenError};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::Pager;
 
 use crate::test_world::grants;
 use crate::test_world::open::options;

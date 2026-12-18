@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::runtime::{Clock, Instant, OpKind, Runtime, Threads};
-use crate::storage::{
-    self, BackupRun, Crc32c, Damage, Envelope, HEADER_LEN, Lsn, Options, PageKind, Pager, Pid,
-};
 use crate::test_world as harness;
 use adtb_sim::{Action, Config, Match, Outcome, Plan, Sim, SimRuntime, Submitted};
+use adtb_store::storage::{
+    self, BackupRun, Crc32c, Damage, Envelope, HEADER_LEN, Lsn, Options, PageKind, Pager, Pid,
+};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};

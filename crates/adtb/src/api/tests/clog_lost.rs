@@ -9,14 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::key::{Entry, Tid, Value};
 use crate::mvcc::{CommitLog, Status, Transactions, Xid};
 use crate::runtime::Runtime;
-use crate::storage::{
-    self, Damage, Finding, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid, Quarantine,
-};
 use crate::test_world as harness;
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{Database, Error, FatalReason, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{
+    self, Damage, Finding, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid, Quarantine,
+};
 use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::assert_reached;

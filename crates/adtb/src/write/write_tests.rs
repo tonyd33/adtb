@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use crate::exec::{self, Val};
 use crate::mvcc::{Status, Xid};
-use crate::storage::Position;
 use crate::test_world::finished;
 use crate::test_world::support::{to_ref, to_val};
 use crate::test_world::write_path::{self, WritePath};
@@ -14,6 +13,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::{KeyCtors, RelRef, Ty};
 use adtb_reference::Value;
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
+use adtb_store::storage::Position;
 use adtb_testkit::fixture::Fixture;
 use adtb_testkit::profile::deep;
 use adtb_testkit::seeds::{assert_reached, share, sweep};
@@ -519,7 +519,7 @@ fn commit_updated(
 
 #[test]
 fn a_commit_refused_by_a_mark_returns_its_refusal_once_its_abort_is_recorded() {
-    use crate::storage::Quarantine;
+    use adtb_store::storage::Quarantine;
     let f = shop();
     let mut sim = write_path::sim(0, Config::default(), &f);
     finished(&mut sim, |rt| {
@@ -539,7 +539,7 @@ fn a_commit_refused_by_a_mark_returns_its_refusal_once_its_abort_is_recorded() {
 
 #[test]
 fn a_failed_commit_whose_abort_record_fails_returns_the_records_failure_and_counts_it() {
-    use crate::storage::{Damage, PageError};
+    use adtb_store::storage::{Damage, PageError};
     let f = shop();
     let mut sim = write_path::sim(0, Config::default(), &f);
     finished(&mut sim, |rt| {

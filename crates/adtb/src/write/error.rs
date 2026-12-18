@@ -5,8 +5,8 @@ use adtb_lang::types::{RelId, Ty};
 use crate::exec::{self, Val};
 use crate::mvcc::{Conflict, Gate, Xid};
 use crate::sequence;
-use crate::storage::{MarkFailure, PageError, Quarantine};
 use crate::vacuum;
+use adtb_store::storage::{MarkFailure, PageError, Quarantine};
 
 use super::{Broken, By, Rerun, Rot, Stage, Violator};
 
@@ -85,9 +85,9 @@ pub enum Error {
     /// The transactions layer refuses the call.
     Transactions(crate::mvcc::Error),
     /// The open could not arm the read-in gate, so it refuses the call.
-    Unarmed(crate::storage::Unarmed),
+    Unarmed(adtb_store::storage::Unarmed),
     /// The device failed a read the call needs.
-    Unread(crate::storage::Unread),
+    Unread(adtb_store::storage::Unread),
     Corrupt(Rot),
     /// The role the statement runs for lacks a privilege, as this text states.
     Denied(String),

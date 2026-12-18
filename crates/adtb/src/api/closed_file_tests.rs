@@ -34,12 +34,12 @@ fn log() -> Log {
 /// Returns what `verify` finds in the closed file `app.adt`, and whether its counters page is
 /// named.
 fn verified(rt: SimRuntime) -> (crate::verify::Report, bool) {
-    let options = crate::storage::Options {
+    let options = adtb_store::storage::Options {
         page_size: 8192,
         threads: 4,
-        ..crate::storage::Options::new("app.adt")
+        ..adtb_store::storage::Options::new("app.adt")
     };
-    let (pager, _) = crate::storage::Pager::open(rt.clone(), &options).expect("the pager");
+    let (pager, _) = adtb_store::storage::Pager::open(rt.clone(), &options).expect("the pager");
     let (catalog, txns) = crate::catalog::Catalog::open(rt, &pager).expect("the catalog");
     let report = crate::verify::verify(&pager, &catalog.structures().inventory(Some(&txns)));
     (report, catalog.sequences().is_some())

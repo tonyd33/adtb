@@ -16,8 +16,8 @@ use crate::key::{CtorId, Value};
 use crate::mvcc::{Marker, PastError, Pinned, Transactions, Xid};
 use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
-use crate::storage::{Lsn, Pager, Pid, Position};
 use crate::vacuum;
+use adtb_store::storage::{Lsn, Pager, Pid, Position};
 
 use super::reindex::VacuumHold;
 use super::schema::Rel;

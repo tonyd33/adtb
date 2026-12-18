@@ -4,8 +4,8 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
 use crate::mvcc::{Begun, Cause, Hold, On, Scope, Transactions, Xid};
-use crate::storage::Pager;
 use crate::test_world::options;
+use adtb_store::storage::Pager;
 
 use super::deployment::Fact;
 use super::kept::{KeptField, KeptRow};

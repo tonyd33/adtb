@@ -13,8 +13,8 @@ use crate::catalog::{Catalog, engine_relation, saturated};
 use crate::exec::{F64, Val};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::Pager;
 use crate::write::{self, EngineRow};
+use adtb_store::storage::Pager;
 
 use super::cause::Corruption;
 use super::{OpenError, bundle, corrupt};
@@ -239,8 +239,8 @@ pub(super) fn process_options(
     Ok(BTreeMap::from([(rel, rows)]))
 }
 
-/// The first release that opens a file of [`FILE_FORMAT`](crate::storage::FILE_FORMAT).
-const READABLE_BY: &str = match crate::storage::FILE_FORMAT {
+/// The first release that opens a file of [`FILE_FORMAT`](adtb_store::storage::FILE_FORMAT).
+const READABLE_BY: &str = match adtb_store::storage::FILE_FORMAT {
     6 => "0.1.0",
     _ => panic!("name the first release that opens the file format"),
 };

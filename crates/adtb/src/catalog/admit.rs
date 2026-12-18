@@ -12,7 +12,7 @@ use crate::btree;
 use crate::heap::{self, Heap, Oversize, RowLimits};
 use crate::key::{KeySchema, Value};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::change::Data;
 use super::roots::RootsRow;

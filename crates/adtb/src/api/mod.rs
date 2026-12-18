@@ -89,8 +89,8 @@ use crate::exec::{self, Budget, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};
-use crate::storage::{self, Opening, Pager};
 use crate::write::{self, Setup};
+use adtb_store::storage::{self, Opening, Pager};
 
 use entered::Entered;
 

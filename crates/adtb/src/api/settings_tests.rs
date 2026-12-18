@@ -3,8 +3,8 @@ use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::Catalog;
 use crate::key::Value;
-use crate::storage::Pager;
 use crate::test_world::grants::deploy_fields;
+use adtb_store::storage::Pager;
 
 use super::super::{CreateOptions, Database, Log, OpenError, OpenOptions};
 

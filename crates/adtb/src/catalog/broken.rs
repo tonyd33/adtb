@@ -9,8 +9,8 @@ use adtb_lang::types::Ty;
 
 use crate::exec::{self, Val};
 use crate::key::Value;
-use crate::storage::Quarantine;
 use crate::{delta, plan};
+use adtb_store::storage::Quarantine;
 
 use super::Error;
 use super::change::Failed;

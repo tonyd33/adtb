@@ -8,8 +8,10 @@ use adtb_lang::types::{Base, Fields, Ty};
 use crate::catalog::Dormant;
 use crate::exec::{self, Val};
 use crate::runtime::Runtime;
-use crate::storage::{self, BackupError, BackupRun, Envelope, Manifest, Passphrase, Point, Proved};
 use crate::write::{self, Bounds, Local, Stop, Txn};
+use adtb_store::storage::{
+    self, BackupError, BackupRun, Envelope, Manifest, Passphrase, Point, Proved,
+};
 
 use adtb_sys::panics::{Inside, inside};
 

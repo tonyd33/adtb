@@ -2,8 +2,8 @@ use std::fmt;
 
 use crate::exec;
 use crate::key::{Value, hex, listed};
-use crate::storage::policy::Holder;
 use crate::verify::Finding;
+use adtb_store::storage::policy::Holder;
 
 use super::Error;
 use super::ids::CatIndexId;
@@ -178,7 +178,10 @@ pub(crate) fn detail(e: &Error) -> String {
         Error::Conflict(_) => {
             "another transaction wrote a key of the catalog this one writes".into()
         }
-        Error::Spill(e) => format!("the spill file failed: {}", crate::storage::io_text(*e)),
+        Error::Spill(e) => format!(
+            "the spill file failed: {}",
+            adtb_store::storage::io_text(*e)
+        ),
         Error::Quarantined(_, what) => format!("{what} is quarantined"),
         Error::Exec(e) => exec::detail(e.error()),
         Error::FormatTooOld(format) => format!(

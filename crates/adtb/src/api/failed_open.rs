@@ -4,8 +4,8 @@ use std::io::ErrorKind;
 use crate::catalog::{Catalog, Structures};
 use crate::mvcc::Transactions;
 use crate::runtime::{IoError, Runtime};
-use crate::storage::policy::{self, Phase};
-use crate::storage::{self, MapPoint, MarkFailure, Opening, Pager, Quarantine, Unpublished};
+use adtb_store::storage::policy::{self, Phase};
+use adtb_store::storage::{self, MapPoint, MarkFailure, Opening, Pager, Quarantine, Unpublished};
 
 use super::{Engine, OpenError, corrupt, unsettled};
 

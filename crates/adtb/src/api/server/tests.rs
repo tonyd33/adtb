@@ -15,10 +15,10 @@ use crate::api::{Database, Log, OpenError, Registration, RejectReason};
 use crate::catalog::codec::{Codec, RoleRow};
 use crate::catalog::{Catalog, layout};
 use crate::runtime::{Runtime as _, Threads as _};
-use crate::storage::{Damage, HEADER_LEN, Pager};
 use crate::test_world::api::query as rows;
 use crate::test_world::open;
 use crate::write::RebuildTurn;
+use adtb_store::storage::{Damage, HEADER_LEN, Pager};
 
 use super::super::RoleAuthority;
 use super::{Capability, Error, Tables, Val};

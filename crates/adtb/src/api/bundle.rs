@@ -25,9 +25,9 @@ use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::Pager;
 use crate::write;
 use crate::write::Share;
+use adtb_store::storage::Pager;
 
 use super::cause::Corruption;
 use super::error::{Error, RejectReason};

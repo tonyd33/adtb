@@ -12,7 +12,7 @@ use crate::exec::Val;
 use crate::heap::Abandons;
 use crate::plan::IndexId;
 use crate::runtime::Runtime;
-use crate::storage::Pid;
+use adtb_store::storage::Pid;
 
 use super::admit::Admitted;
 use super::change::ChangeSet;

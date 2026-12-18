@@ -11,15 +11,15 @@ use crate::key::Value;
 use crate::mvcc::{Status, statuses_of};
 use crate::runtime::Threads;
 use crate::sequence::reservations;
-use crate::storage::policy::{Holder, Phase};
-use crate::storage::{
-    self, Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
-    Shape,
-};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenOptions};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::policy::{Holder, Phase};
+use adtb_store::storage::{
+    self, Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, PageKind, Pager, Pid, Quarantine,
+    Shape,
+};
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::profile::{assert_reached, sweep};
 

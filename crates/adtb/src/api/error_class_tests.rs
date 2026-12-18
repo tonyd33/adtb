@@ -8,8 +8,8 @@ use crate::mvcc::{self, Conflict, On, Xid};
 use crate::plan::HeapId;
 use crate::plan::explain::Unnamed;
 use crate::runtime::IoError;
-use crate::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};
 use crate::write::{By, Rerun, Rot};
+use adtb_store::storage::{self, Damage, Lsn, PageError, Pid, Quarantine};
 
 const NAMES: &str = "the objects";
 

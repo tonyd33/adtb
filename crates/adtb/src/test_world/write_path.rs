@@ -21,8 +21,8 @@ use adtb_testkit::load::{self, Files, Made, Running, Session, convert};
 use crate::catalog::Catalog;
 use crate::exec::{self, Budget, Scheduler};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
 use crate::write::{self, Setup, Txn};
+use adtb_store::storage::Pager;
 
 /// A write path over the engine's catalog of a file of the simulator, outside a database.
 pub(crate) struct WritePath<R: Runtime> {

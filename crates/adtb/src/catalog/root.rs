@@ -1,6 +1,6 @@
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::storage::{FILE_FORMAT, HEADER_LEN, Lsn, PageError, Pager, Pid};
+use adtb_store::storage::{FILE_FORMAT, HEADER_LEN, Lsn, PageError, Pager, Pid};
 
 /// The format of the catalog's root page: the file's.
 pub(super) const FORMAT: u16 = FILE_FORMAT;

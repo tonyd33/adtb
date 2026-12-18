@@ -413,7 +413,7 @@ fn each_commit_past_a_backup_restores_by_position_and_instant_as_the_source_held
         let indices: Vec<usize> = (0..acked.len()).collect();
         let mut sim = Sim::with_files(seed, Config::default(), run.files);
         process::run(&mut sim, |rt| {
-            let (manifest, _) = crate::storage::read_chain(&rt, TARGET).unwrap();
+            let (manifest, _) = adtb_store::storage::read_chain(&rt, TARGET).unwrap();
             let block = u64::from(manifest.header.log_block);
             let mut drawn = if every_case() {
                 indices.clone()
@@ -551,7 +551,7 @@ fn a_point_past_the_archive_a_damaged_archive_or_a_broken_chain_is_refused_and_w
     );
     let mut sim = Sim::with_files(1, Config::default(), files.clone());
     let (oldest, newest) = process::run(&mut sim, |rt| {
-        let (manifest, _) = crate::storage::read_chain(&rt, TARGET).unwrap();
+        let (manifest, _) = adtb_store::storage::read_chain(&rt, TARGET).unwrap();
         let oldest = Position::from(manifest.end);
         let target = ArchiveTarget::path(TARGET).unwrap();
         let restore = |point| restore_in(rt.clone(), &target, "x.adt", point, &restore_options());

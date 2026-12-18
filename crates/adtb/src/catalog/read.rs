@@ -13,7 +13,7 @@ use crate::key::Value;
 use crate::mvcc::{Hold, Scope, Transactions, Xid};
 use crate::plan::{self, HeapId};
 use crate::runtime::Runtime;
-use crate::storage::{PageError, Pager, Quarantine};
+use adtb_store::storage::{PageError, Pager, Quarantine};
 
 use super::codec::{Codec, MigrationRow};
 use super::oplog::StoredHashes;

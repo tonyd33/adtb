@@ -7,10 +7,10 @@ use crate::heap::{FieldType, Heap};
 use crate::key::{CtorId, Dir, Entry, KeySchema, KeyType, Scalar, Tid, Value};
 use crate::mvcc::{Transactions, Writers};
 use crate::runtime::Threads;
-use crate::storage::{PageKind, Pager, Pid};
 use crate::verify::{self, Inventory, Owner, Problem, Report, Sum};
 use crate::{CallOptions, Database, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{PageKind, Pager, Pid};
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
 

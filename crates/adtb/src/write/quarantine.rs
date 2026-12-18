@@ -15,8 +15,10 @@ use crate::mvcc::Serializer;
 use crate::plan::{Catalog, IndexId};
 use crate::ranks;
 use crate::runtime::Runtime;
-use crate::storage::policy::{Holder, Pageless, Phase};
-use crate::storage::{Damage, HeldBy, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine};
+use adtb_store::storage::policy::{Holder, Pageless, Phase};
+use adtb_store::storage::{
+    Damage, HeldBy, MapPoint, MarkFailure, Ordered, Orders, Pid, Quarantine,
+};
 
 use super::class::Met;
 use super::schema::Rel;

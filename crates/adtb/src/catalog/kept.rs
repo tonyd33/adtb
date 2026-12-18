@@ -7,7 +7,7 @@ use adtb_lang::ids::CatCtorId;
 
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::keyed::{self, Key, Writer};
 use super::roots::{self, RootsRow};
@@ -90,7 +90,7 @@ impl Catalog {
     pub(crate) fn kept_pages<R: Runtime>(
         &self,
         pager: &Pager<R>,
-    ) -> Result<Vec<crate::storage::Pid>, Error> {
+    ) -> Result<Vec<adtb_store::storage::Pid>, Error> {
         Ok(self.roots.pages(pager)?)
     }
 

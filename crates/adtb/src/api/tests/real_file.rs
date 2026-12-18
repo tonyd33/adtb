@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use adtb_testkit::scratch::Scratch;
 
 use crate::catalog::Catalog;
-use crate::storage::{OpenError, Options, Pager};
 use crate::verify;
 use adtb_lang::schema::ValueDef;
+use adtb_store::storage::{OpenError, Options, Pager};
 use adtb_sys::os::{Backend, OsRuntime};
 
 const SCHEMA: &str = r"module shop

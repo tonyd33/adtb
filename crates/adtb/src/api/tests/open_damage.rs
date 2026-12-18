@@ -7,14 +7,14 @@ use adtb_testkit::scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::{IoError, OpKind};
-use crate::storage::ordered_for_test;
-use crate::storage::{
-    Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
-};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions, TxnOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_store::storage::ordered_for_test;
+use adtb_store::storage::{
+    Crc32c, Damage, HEADER_LEN, Lsn, Options, PageError, Pager, Pid, Quarantine, Record,
+};
 use adtb_testkit::damage::{DataFile, Files};
 
 const FILE: &str = "open_damage.adt";
@@ -720,7 +720,7 @@ fn a_sealed_marks_page_that_does_not_decode_quarantines_the_database() {
     let mut files = sim.files();
     let page = DATA.page_mut(&mut files, marks);
     page[HEADER_LEN..HEADER_LEN + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    crate::storage::seal(marks, page);
+    adtb_store::storage::seal(marks, page);
     let mut sim = Sim::with_files(61, Config::default(), files);
     finished(&mut sim, |rt| {
         let db = open::open(&rt, FILE, &app(), &open::options(2)).unwrap();
@@ -843,7 +843,10 @@ fn page_kinds(file: &[u8]) -> BTreeMap<Pid, (u16, u32)> {
         .enumerate()
         .skip(Pid::FIRST_DATA.0 as usize)
         .map(|(n, page)| {
-            let found = (crate::storage::kind(page), crate::storage::owner(page));
+            let found = (
+                adtb_store::storage::kind(page),
+                adtb_store::storage::owner(page),
+            );
             (Pid(n as u64), found)
         })
         .collect()
@@ -1051,7 +1054,7 @@ fn an_open_whose_walk_of_the_roots_heap_cannot_read_its_damaged_page_marks_nothi
             (e.kind(), e.to_string())
         );
     });
-    let marked = crate::storage::decode(DATA.page(&sim.files(), marks));
+    let marked = adtb_store::storage::decode(DATA.page(&sim.files(), marks));
     assert_eq!(Some(BTreeSet::new()), marked);
 }
 
@@ -1071,11 +1074,11 @@ fn an_io_failure_opening_the_file_is_not_a_missing_header() {
             Pager::open(rt.clone(), &options).err()
         };
         assert_eq!(
-            Some(crate::storage::OpenError::Io(IoError::NotADirectory)),
+            Some(adtb_store::storage::OpenError::Io(IoError::NotADirectory)),
             opened("blocker/open.adt")
         );
         assert_eq!(
-            Some(crate::storage::OpenError::NoHeader),
+            Some(adtb_store::storage::OpenError::NoHeader),
             opened("empty.adt")
         );
         let Err(OpenError::Io(e)) =
@@ -1204,7 +1207,7 @@ fn first_segment(files: &mut Files) -> &mut Vec<u8> {
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed() {
-    use crate::storage::{LogFinding, LogProblem};
+    use adtb_store::storage::{LogFinding, LogProblem};
     let ours = with_users(7, 8);
     let (block, _, at, redo) = checkpoint_of(&ours);
     assert_eq!(at, redo, "a closed file checkpoints at its redo LSN");
@@ -1304,7 +1307,7 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
                 Database::open_in(rt, FILE, &app(), &none).map(Database::close),
             )
         });
-        let refusal = crate::storage::OpenError::Log(finding);
+        let refusal = adtb_store::storage::OpenError::Log(finding);
         assert_eq!(Some(&refusal), cause.as_ref(), "{name}");
         let Err(OpenError::Corrupt { detail }) = got else {
             panic!("{name}: the open answers {got:?}");
@@ -1314,14 +1317,14 @@ fn a_log_recovery_cannot_read_is_refused_as_foreign_or_damaged_where_it_failed()
 }
 
 /// Returns the detail of the open's refusal of a log for `finding`, foreign, damaged or a gap.
-fn expected(finding: crate::storage::LogFinding) -> String {
+fn expected(finding: adtb_store::storage::LogFinding) -> String {
     let at = finding.lsn.0;
     match finding.problem {
-        crate::storage::LogProblem::Foreign => {
+        adtb_store::storage::LogProblem::Foreign => {
             format!("the log block at LSN {at} was written by another file's log")
         }
-        crate::storage::LogProblem::Damaged => format!("the log block at LSN {at} is damaged"),
-        crate::storage::LogProblem::Gap => format!("the log continues past a gap at LSN {at}"),
+        adtb_store::storage::LogProblem::Damaged => format!("the log block at LSN {at} is damaged"),
+        adtb_store::storage::LogProblem::Gap => format!("the log continues past a gap at LSN {at}"),
         other => panic!("no refusal of a log is stated for {other:?}"),
     }
 }
@@ -1349,8 +1352,8 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
     let cause =
         adtb_testkit::process::run(&mut sim, |rt| Pager::open(rt, &Options::new(FILE)).err());
     let Some(
-        cause @ crate::storage::OpenError::Log(crate::storage::LogFinding {
-            problem: crate::storage::LogProblem::Foreign,
+        cause @ adtb_store::storage::OpenError::Log(adtb_store::storage::LogFinding {
+            problem: adtb_store::storage::LogProblem::Foreign,
             ..
         }),
     ) = cause
@@ -1368,7 +1371,7 @@ fn a_foreign_block_past_the_end_of_a_log_is_refused_as_foreign() {
     let Err(OpenError::Corrupt { detail }) = got else {
         panic!("the open is no refusal of a corrupt file");
     };
-    let crate::storage::OpenError::Log(finding) = cause else {
+    let adtb_store::storage::OpenError::Log(finding) = cause else {
         unreachable!("the cause is a log finding");
     };
     assert_eq!(expected(finding), detail);
@@ -1437,7 +1440,7 @@ fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_nam
     });
     let files = sim.files();
     let mut maps = page_kinds(&files[FILE]).into_iter();
-    let map = maps.find(|(_, (kind, _))| *kind == crate::storage::PageKind::LsnMap as u16);
+    let map = maps.find(|(_, (kind, _))| *kind == adtb_store::storage::PageKind::LsnMap as u16);
     let map = map.expect("a page LSN map page").0;
     let unarming = [pages.pop().unwrap(), map];
     let cases = unarming
@@ -1470,7 +1473,7 @@ fn an_unarmed_open_meeting_a_damaged_page_no_relation_holds_opens_and_verify_nam
             rt.plan(Plan::new());
             let found = api::printed(db.verify(None).unwrap());
             if blanked {
-                let lsn = crate::storage::lsn(DATA.page_mut(&mut written.clone(), page));
+                let lsn = adtb_store::storage::lsn(DATA.page_mut(&mut written.clone(), page));
                 assert_blank_named(&found, page, (unread != map).then_some(lsn));
             } else {
                 assert_findings(&found, Some(page));

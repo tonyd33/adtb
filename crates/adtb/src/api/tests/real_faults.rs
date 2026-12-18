@@ -12,12 +12,12 @@ use adtb_testkit::seeds::assert_reached;
 
 use crate::btree;
 use crate::runtime::FatalIo;
-use crate::storage::policy::Holder;
-use crate::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
 use crate::testing::{Failed, Object};
 use crate::{
     CallOptions, CreateOptions, Database, DynRows, Error, FatalReason, Log, OpenError, OpenOptions,
 };
+use adtb_store::storage::policy::Holder;
+use adtb_store::storage::{Damage as PageDamage, Finding, Pid, Quarantine, Unread};
 
 const RUNS: u64 = 12;
 const POOL_BYTES: u64 = 256 * 1024;

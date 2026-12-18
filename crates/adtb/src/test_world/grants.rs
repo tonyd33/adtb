@@ -9,7 +9,7 @@ use crate::catalog::{Catalog, OWNER_ROLE, Rewrite, values};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 /// Returns relation `catalog::name` of `schema`.
 pub(crate) fn relation(schema: &Schema, name: &str) -> RelId {

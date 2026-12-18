@@ -12,8 +12,8 @@ use adtb_lang::types::RelId;
 
 use crate::catalog::engine_relation;
 use crate::runtime::{Io, Op, Runtime};
-use crate::storage::{self, Compaction};
 use crate::write;
+use adtb_store::storage::{self, Compaction};
 
 use super::super::backup::refused;
 use super::super::dump::{Swaps, build_copy, dumped, generated};

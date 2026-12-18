@@ -6,7 +6,7 @@ use adtb_lang::types::RelId;
 use crate::key::CtorId;
 use crate::mvcc::Lock;
 use crate::runtime::Runtime;
-use crate::storage::{PageError, Pager, Pid};
+use adtb_store::storage::{PageError, Pager, Pid};
 
 use super::Catalog;
 use super::ids::{ctor_id, stored};

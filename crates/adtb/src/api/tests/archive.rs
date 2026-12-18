@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::runtime::{IoError, OpKind, Runtime};
-use crate::storage::{
-    self, ArchiveStatus, Archiver, BackupError, BackupRun, Envelope, Lsn, Options, PageKind, Pager,
-    Pid, Position,
-};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_store::storage::{
+    self, ArchiveStatus, Archiver, BackupError, BackupRun, Envelope, Lsn, Options, PageKind, Pager,
+    Pid, Position,
+};
 use adtb_testkit::common;
 use adtb_testkit::search::{self, Files};
 

@@ -12,9 +12,9 @@ use adtb_testkit::{process, search};
 
 use crate::api::OUTPACED;
 use crate::runtime::{Clock, Io, Op, OpKind, Runtime, Threads};
-use crate::storage::file_id_at;
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, Log, OpenOptions, Value};
+use adtb_store::storage::file_id_at;
 
 const FILE: &str = "app.adt";
 const COPY: &str = "copy.adt";
@@ -701,11 +701,11 @@ fn a_switch_keeps_findings_counters_and_the_positions_of_commits_made_during_the
 
 /// Returns the deployment facts the latest commit of the closed `file` holds.
 fn facts(rt: &SimRuntime, file: &str) -> crate::catalog::Deployed {
-    let options = crate::storage::Options {
+    let options = adtb_store::storage::Options {
         page_size: 8192,
-        ..crate::storage::Options::new(file)
+        ..adtb_store::storage::Options::new(file)
     };
-    let (pager, _) = crate::storage::Pager::open(rt.clone(), &options).unwrap();
+    let (pager, _) = adtb_store::storage::Pager::open(rt.clone(), &options).unwrap();
     let (catalog, txns) = crate::catalog::Catalog::open(rt.clone(), &pager).unwrap();
     let deployed = catalog.deployed(&pager, &txns).unwrap();
     drop((catalog, txns));

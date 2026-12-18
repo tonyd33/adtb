@@ -13,7 +13,6 @@ use adtb_testkit::refused_as;
 use adtb_testkit::search::Files;
 
 use crate::runtime::{IoError, OpKind};
-use crate::storage::{BackupError, PageKind, Pid, Quarantine, kind, read_manifest};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::testing::Plant;
@@ -21,6 +20,7 @@ use crate::{
     ArchiveTarget, CallOptions, Database, Error, FatalReason, Log, OpenError, OpenOptions,
     RestorePoint, TxnCallOptions, TxnOptions, restore_in,
 };
+use adtb_store::storage::{BackupError, PageKind, Pid, Quarantine, kind, read_manifest};
 
 const FILE: &str = "entry.adt";
 const PAGE: usize = 8192;

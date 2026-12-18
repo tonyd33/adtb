@@ -30,14 +30,14 @@ pub use crate::plan::{
     Check as PlanCheck, Checked as PlansChecked, Rewrites, checked as plans_checked, with_rewrites,
 };
 pub use crate::steps::{Change, Checkpoint, Map, Reindex, Retire, Step, StepFn, Vacuum};
-pub use crate::storage::policy::{Holder, Phase};
-pub use crate::storage::{
-    Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
-    Position as LogPosition, Quarantine, Record as LogRecord, Shape, Unread, manifest_hash,
-};
 pub use crate::vacuum::Charged;
 pub use crate::write::idle_deltas_checked;
 pub use adtb_store::panic_text;
+pub use adtb_store::storage::policy::{Holder, Phase};
+pub use adtb_store::storage::{
+    Damage, Finding, LogFinding, LogProblem, Lsn, PageError, PageKind, Pid,
+    Position as LogPosition, Quarantine, Record as LogRecord, Shape, Unread, manifest_hash,
+};
 
 pub const TEXT_BYTES: usize = crate::api::TEXT_BYTES;
 pub use adtb_store::testing::{Probe, Records, TxnProbe};
@@ -47,18 +47,18 @@ pub use plant::{Plant, Planted, Site};
 
 /// Read and seal the header every page of the file begins with.
 pub mod page {
-    pub use crate::storage::{Crc32c, FIRST_EDITABLE, HEADER_LEN, kind, lsn, owner, seal};
+    pub use adtb_store::storage::{Crc32c, FIRST_EDITABLE, HEADER_LEN, kind, lsn, owner, seal};
 }
 
 /// Read, write and encode the entries of a dump.
 pub mod dump {
     pub use crate::catalog::arrows::{BATCH_LIMIT, file_schema, read_rows, write_rows};
-    pub use crate::storage::{read_dump, write_dump};
+    pub use adtb_store::storage::{read_dump, write_dump};
 }
 
 /// Name the files a create leaves beside the database it makes until it finishes.
 pub mod create {
-    pub use crate::storage::{aside, creating, marker, marker_bytes};
+    pub use adtb_store::storage::{aside, creating, marker, marker_bytes};
 }
 
 /// The settings of an open only tests give. Each but the damage the open's migrations meet changes
@@ -159,7 +159,7 @@ impl Knobs {
         }
     }
 
-    pub(crate) fn damage_migration<R: Runtime>(&self, pager: &crate::storage::Pager<R>) {
+    pub(crate) fn damage_migration<R: Runtime>(&self, pager: &adtb_store::storage::Pager<R>) {
         for pid in &self.migration_damage {
             pager.plant_damage(*pid, Damage::Checksum);
         }
@@ -178,8 +178,11 @@ impl Knobs {
         (!self.no_background_vacuum, self.sweep_lag)
     }
 
-    pub(crate) fn storage(&self, defaults: crate::storage::Options) -> crate::storage::Options {
-        crate::storage::Options {
+    pub(crate) fn storage(
+        &self,
+        defaults: adtb_store::storage::Options,
+    ) -> adtb_store::storage::Options {
+        adtb_store::storage::Options {
             segment_size: self.segment_size.unwrap_or(defaults.segment_size),
             checkpoint_every: self.checkpoint_every.unwrap_or(defaults.checkpoint_every),
             ..defaults
@@ -206,7 +209,7 @@ pub enum Failed {
     /// The change found nothing to change.
     Unchanged,
     Page(PageError),
-    Mark(crate::storage::MarkFailure),
+    Mark(adtb_store::storage::MarkFailure),
     Tree(btree::Error),
     Heap(crate::heap::Error),
     Orphan(crate::heap::OrphanEntry),
@@ -220,8 +223,8 @@ impl From<PageError> for Failed {
     }
 }
 
-impl From<crate::storage::MarkFailure> for Failed {
-    fn from(e: crate::storage::MarkFailure) -> Failed {
+impl From<adtb_store::storage::MarkFailure> for Failed {
+    fn from(e: adtb_store::storage::MarkFailure) -> Failed {
         Failed::Mark(e)
     }
 }

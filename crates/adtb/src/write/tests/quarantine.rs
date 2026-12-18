@@ -1,5 +1,5 @@
-use crate::storage::{MapPoint, each_page};
 use crate::testing::{Object, Plant, Probe};
+use adtb_store::storage::{MapPoint, each_page};
 use adtb_testkit::process;
 use adtb_testkit::process::finished;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,16 +10,16 @@ use std::time::Duration;
 use crate::btree::{self, BTree};
 use crate::key::Value;
 use crate::runtime::{Clock, Runtime, Threads};
-use crate::storage::ordered_for_test;
-use crate::storage::policy::{self, Fault, Holder, Mark, Phase};
-use crate::storage::{
-    Damage, HEADER_LEN, MarkFailure, Options, PageError, Pager, Pid, Quarantine, Stopped,
-};
 use crate::{
     CallOptions, Database, Error, FatalReason, Log, OpenOptions, Registration, TxnCallOptions,
     TxnOptions,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::ordered_for_test;
+use adtb_store::storage::policy::{self, Fault, Holder, Mark, Phase};
+use adtb_store::storage::{
+    Damage, HEADER_LEN, MarkFailure, Options, PageError, Pager, Pid, Quarantine, Stopped,
+};
 use adtb_testkit::profile::assert_reached;
 
 use crate::test_world as harness;
@@ -89,7 +89,7 @@ fn marks_survive_a_restart_until_released() {
 fn with_damaged_marks_page(sim: &mut Sim) -> (Sim, [Pid; 2]) {
     create(sim);
     let pages = with_pager(sim, |p| {
-        let kind = crate::storage::PageKind::HeapSlotted;
+        let kind = adtb_store::storage::PageKind::HeapSlotted;
         let pages = [
             p.allocate(1, kind, 7).unwrap(),
             p.allocate(1, kind, 7).unwrap(),
@@ -256,7 +256,7 @@ fn a_page_vacuum_frees_during_the_walk_marks_nothing() {
     create(&mut sim);
     with_pager(&mut sim, |p| {
         let pid = p
-            .allocate(1, crate::storage::PageKind::Quarantine, 0)
+            .allocate(1, adtb_store::storage::PageKind::Quarantine, 0)
             .unwrap();
         let held = marked(p.holders_of(pid, Phase::Running, |_| {
             p.free(pid).unwrap();
@@ -588,7 +588,7 @@ fn with_unheld_page(seed_no: u64, body: impl FnOnce(&Pager<SimRuntime>, Pid)) {
     create(&mut sim);
     with_pager(&mut sim, |p| {
         let pid = p
-            .allocate(1, crate::storage::PageKind::Quarantine, 0)
+            .allocate(1, adtb_store::storage::PageKind::Quarantine, 0)
             .unwrap();
         body(p, pid);
     });
@@ -761,8 +761,8 @@ fn a_lost_write_recovery_finds_is_marked_by_an_open_that_succeeds_and_refuses_th
     let mut lost = written_whole(written.clone(), pid, true);
     DATA.replace(&mut lost, pid, DATA.page(&first, pid));
     let stale = Damage::Stale {
-        expected: crate::storage::lsn(DATA.page(&written, pid)),
-        found: crate::storage::lsn(DATA.page(&first, pid)),
+        expected: adtb_store::storage::lsn(DATA.page(&written, pid)),
+        found: adtb_store::storage::lsn(DATA.page(&first, pid)),
     };
     let mut sim = Sim::with_files(98, Config::default(), lost);
     process::run(&mut sim, |rt| {
@@ -798,7 +798,7 @@ fn an_unreadable_commit_times_page_leaves_every_mapping_of_its_running_walk_inco
         let times = t.root(Object::CommitTimes).unwrap();
         let orphan = t
             .plant(Plant::Orphan {
-                kind: crate::storage::PageKind::HeapSlotted,
+                kind: adtb_store::storage::PageKind::HeapSlotted,
                 owner: 7,
             })
             .unwrap()
@@ -920,8 +920,8 @@ fn damaged_tags_leaf(
     let after = adtb_testkit::common::read(rt, &mut io, file, at, API_PAGE).unwrap();
     let damaged = damage(leaf, before);
     let stale = Damage::Stale {
-        expected: crate::storage::lsn(&after),
-        found: crate::storage::lsn(&damaged),
+        expected: adtb_store::storage::lsn(&after),
+        found: adtb_store::storage::lsn(&damaged),
     };
     adtb_testkit::common::write(rt, &mut io, file, at, &damaged).unwrap();
     adtb_testkit::common::sync(rt, &mut io, file).unwrap();
@@ -936,7 +936,7 @@ fn damaged_tags_leaf(
 /// Record checksum damage on a page no structure holds, for the next commit to map.
 fn record_unheld_damage(db: &Database<SimRuntime>) {
     let t = db.testing();
-    let kind = crate::storage::PageKind::HeapSlotted;
+    let kind = adtb_store::storage::PageKind::HeapSlotted;
     let page = t.plant(Plant::Orphan { kind, owner: 7 }).unwrap();
     let page = page.page().unwrap();
     let damage = Damage::Checksum;
@@ -992,13 +992,13 @@ fn a_stale_page_whose_header_names_another_structure_marks_only_the_structure_wh
         let users_heap = t.heap("app::users", "User").unwrap();
         let users_owner = t.owner(users_heap).unwrap();
         let (leaf, stale) = damaged_tags_leaf(&db, &rt, |leaf, mut before| {
-            let kind = crate::storage::PageKind::HeapSlotted;
-            let format = crate::storage::format(&before);
-            let flags = crate::storage::flags(&before);
-            let edit = crate::storage::header_edit(format, kind, users_owner, flags);
-            let at = crate::storage::FIRST_EDITABLE;
+            let kind = adtb_store::storage::PageKind::HeapSlotted;
+            let format = adtb_store::storage::format(&before);
+            let flags = adtb_store::storage::flags(&before);
+            let edit = adtb_store::storage::header_edit(format, kind, users_owner, flags);
+            let at = adtb_store::storage::FIRST_EDITABLE;
             before[at..at + edit.len()].copy_from_slice(&edit);
-            crate::storage::seal(leaf, &mut before);
+            adtb_store::storage::seal(leaf, &mut before);
             before
         });
         let tags = t
@@ -1038,8 +1038,8 @@ fn the_page_of_marks_is_held_as_the_marks_page_in_either_phase() {
     let pages = file.bytes(&files).len() / PAGE;
     let marks: Vec<Pid> = (0..pages as u64)
         .filter(|&i| {
-            crate::storage::kind(file.page(&files, i))
-                == crate::storage::PageKind::Quarantine as u16
+            adtb_store::storage::kind(file.page(&files, i))
+                == adtb_store::storage::PageKind::Quarantine as u16
         })
         .map(Pid)
         .collect();

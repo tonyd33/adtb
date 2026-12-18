@@ -23,7 +23,7 @@ use crate::exec::{self, Estimates, F64, Frequent, Sketch, Val};
 use crate::mvcc::{Hold, On, Scope};
 use crate::plan::HeapId;
 use crate::runtime::Runtime;
-use crate::storage::Quarantine;
+use adtb_store::storage::Quarantine;
 
 use super::vacuums::Changed;
 use super::{Database, EngineRow, Error, VacuumHold};

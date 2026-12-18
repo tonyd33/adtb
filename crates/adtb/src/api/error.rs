@@ -12,8 +12,8 @@ use crate::catalog::saturated;
 use crate::exec::{self, Exceeded, Val};
 use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
-use crate::storage::{MarkFailure, Quarantine};
 use crate::write::{self, Rejection};
+use adtb_store::storage::{MarkFailure, Quarantine};
 
 pub use crate::exec::Fault;
 
@@ -476,10 +476,10 @@ impl Error {
             }
             write::Error::Transactions(e) => Error::storage(Failure::Transactions(e)),
             write::Error::Unarmed(why) => Error::storage(Failure::Unarmed(why)),
-            write::Error::Unread(crate::storage::Unread::Page(e)) => {
+            write::Error::Unread(adtb_store::storage::Unread::Page(e)) => {
                 Error::storage(Failure::Page(e))
             }
-            write::Error::Unread(crate::storage::Unread::Log(unread)) => {
+            write::Error::Unread(adtb_store::storage::Unread::Log(unread)) => {
                 Error::storage(Failure::Log(unread))
             }
             write::Error::Corrupt(r) => Error::storage(Failure::Write(r)),
@@ -968,9 +968,9 @@ mod tests {
     #[test]
     fn a_damaged_page_met_writing_catalog_rows_is_a_storage_failure() {
         let schema = catalog::engine_schema();
-        let damaged = crate::storage::PageError {
-            pid: crate::storage::Pid(3),
-            damage: crate::storage::Damage::Unreadable,
+        let damaged = adtb_store::storage::PageError {
+            pid: adtb_store::storage::Pid(3),
+            damage: adtb_store::storage::Damage::Unreadable,
         };
         let client = |e: catalog::Error| {
             let mapped = write::Mapped::unmapped_for_test(e.into());
@@ -1013,7 +1013,7 @@ mod tests {
                 (|_: &BTreeMap<_, _>| String::new(), |_| None),
             )
         };
-        let malformed = btree::Error::Rot(btree::Rot::Malformed(crate::storage::Pid(3)));
+        let malformed = btree::Error::Rot(btree::Rot::Malformed(adtb_store::storage::Pid(3)));
         assert_eq!(
             storage("page 3 is not a node of its tree"),
             client(catalog::Error::Index(malformed))

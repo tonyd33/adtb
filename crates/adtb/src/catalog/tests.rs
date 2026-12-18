@@ -457,9 +457,9 @@ fn the_fields_of_one_constructor_are_written_in_name_order() {
 #[test]
 fn a_refusal_met_enforcing_pending_drops_is_unaccepted_and_every_other_failure_keeps_its_class() {
     use super::readers::unaccepted_at;
-    let damaged = crate::storage::PageError {
-        pid: crate::storage::Pid(3),
-        damage: crate::storage::Damage::Unreadable,
+    let damaged = adtb_store::storage::PageError {
+        pid: adtb_store::storage::Pid(3),
+        damage: adtb_store::storage::Damage::Unreadable,
     };
     let refusals = [
         (

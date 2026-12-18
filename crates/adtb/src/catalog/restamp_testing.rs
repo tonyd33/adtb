@@ -4,7 +4,7 @@
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::codec::{Codec, MigrationRow, SettingRow};
 use super::{Catalog, Change, Error, Hash, Migrating, Snapshot, delete_rows, layout, read};

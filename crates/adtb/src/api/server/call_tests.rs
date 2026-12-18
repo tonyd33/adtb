@@ -18,9 +18,9 @@ use super::call::{Call, Work};
 use super::result::Completion;
 use super::task::{Request, Shared, State, TaskOptions};
 use crate::exec::Stopped;
-use crate::storage::Damage;
 use crate::test_world::open;
 use crate::testing::Plant;
+use adtb_store::storage::Damage;
 
 const APP: &str = "module app
 add module app

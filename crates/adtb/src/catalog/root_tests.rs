@@ -2,8 +2,8 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::process::finished;
 
 use crate::mvcc::Xid;
-use crate::storage::{PageKind, Pager, Pid};
 use crate::test_world::options;
+use adtb_store::storage::{PageKind, Pager, Pid};
 
 use super::{Changing, FORMAT, Root, Unbegun, Unended, begin, end, end_found};
 

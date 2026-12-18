@@ -8,7 +8,7 @@ use crate::key::{Tid, Value};
 
 use crate::mvcc::{Hold, Transactions, Xid};
 use crate::runtime::Runtime;
-use crate::storage::{PageError, Pager, Pid};
+use adtb_store::storage::{PageError, Pager, Pid};
 
 use super::admit::{RootsAdmitted, admit_roots};
 use super::roots::{self, RootsRow};

@@ -4,7 +4,7 @@ use std::fmt::Debug;
 use adtb_sys::os::{Backend, Faults, OsRuntime};
 use adtb_testkit::scratch::Scratch;
 
-use crate::storage::{Damage, HEADER_LEN, Options, PageError, PageKind, Pager, Shape};
+use adtb_store::storage::{Damage, HEADER_LEN, Options, PageError, PageKind, Pager, Shape};
 
 use super::{BLOCK, Counter, CounterError, Sequences};
 

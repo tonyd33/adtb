@@ -1,7 +1,7 @@
 use crate::heap::{self, Edit, Laid};
 use crate::mvcc::Xid;
 use crate::runtime::Runtime;
-use crate::storage::{self as page, PageKind, Pid};
+use adtb_store::storage::{self as page, PageKind, Pid};
 
 use super::{Failed, Object, Testing};
 

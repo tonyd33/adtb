@@ -12,7 +12,7 @@ use crate::exec::types::ctors;
 use crate::exec::{self, Budget, Call, Store, Val};
 use crate::plan;
 use crate::runtime::Runtime;
-use crate::storage::PageError;
+use adtb_store::storage::PageError;
 
 use super::hosts::{self, classify};
 use super::ids::{CatConstraintId, CatRelId};

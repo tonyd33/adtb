@@ -11,7 +11,7 @@ use adtb_lang::types::RelId;
 
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::Rot;
 use super::ids::{CatFieldId, CatIndexId, field_id, relation};

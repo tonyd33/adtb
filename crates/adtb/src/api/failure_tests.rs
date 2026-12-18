@@ -8,12 +8,12 @@ use adtb_sim::{Config, Sim};
 use adtb_testkit::process::run;
 
 use crate::runtime::{Runtime as _, Threads as _};
-use crate::storage::{Damage, Pid, Quarantine};
 use crate::test_world as harness;
 use crate::test_world::open::{self, options};
 use crate::testing::Plant;
 use crate::{CallOptions, Error, FatalReason, Log, RejectReason, TxnCallOptions, TxnOptions};
 use crate::{mvcc, write};
+use adtb_store::storage::{Damage, Pid, Quarantine};
 
 const APP: &str = r"module app
 add module app

@@ -8,13 +8,13 @@ use adtb_testkit::process::run;
 use crate::RejectReason;
 use crate::catalog::{Catalog, Error as CatalogError, Read, Reader};
 use crate::mvcc::{Status, StatusError, Transactions, Xid};
-use crate::storage::{self, Damage, Pager, Quarantine};
 use crate::testing::TxnProbe;
 use crate::verify::{self, Depth};
 use crate::{CallOptions, Database, Error, Log};
 use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 use adtb_sim::{Config, Sim, SimRuntime};
+use adtb_store::storage::{self, Damage, Pager, Quarantine};
 use std::collections::BTreeSet;
 
 use crate::test_world::open::options;

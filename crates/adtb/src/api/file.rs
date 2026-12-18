@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::OpenError;
 use crate::runtime::IoError;
-use crate::storage;
+use adtb_store::storage;
 
 /// The opens one [`Held::take`] tries while each finds its path no longer names the file it locked.
 const TAKE_ATTEMPTS: usize = 8;

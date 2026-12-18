@@ -5,7 +5,7 @@ use adtb_lang::ids::{CatCtorId, CatalogId, Stored};
 
 use crate::heap::{CtorType, FieldType};
 use crate::key::{CtorId, OrderKey, Scalar, Value};
-use crate::storage::Pid;
+use adtb_store::storage::Pid;
 
 use super::Rot;
 use super::deployment::{Fact, Mark, Origin};

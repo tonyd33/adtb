@@ -8,7 +8,7 @@ mod tests;
 pub(crate) use online::{CAUGHT_WHILE_WAITING, OUTPACED};
 
 use crate::runtime::Runtime;
-use crate::storage::{self, BackupError};
+use adtb_store::storage::{self, BackupError};
 
 use super::backup::refused;
 use super::entered::Enters;

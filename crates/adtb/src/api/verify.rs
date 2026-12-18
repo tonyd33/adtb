@@ -23,9 +23,9 @@ use crate::exec::{F64, Val};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::{Damage, PageError, Pager, Pid};
 use crate::verify::{self, Depth, Owner};
 use crate::write::{self, Found, HoldWait, VerifyScope};
+use adtb_store::storage::{Damage, PageError, Pager, Pid};
 
 use super::cause::{Corruption, Failure};
 use super::text::{DynRows, rows};

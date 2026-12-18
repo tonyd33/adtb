@@ -11,7 +11,6 @@ mod sequence;
 mod sharing_tests;
 #[cfg(test)]
 mod spend_tests;
-mod storage;
 #[cfg(any(test, feature = "testing"))]
 pub mod test_world;
 #[cfg(any(test, feature = "testing"))]
@@ -26,6 +25,7 @@ pub use adtb_store::key;
 use adtb_store::{btree, faults, mvcc, ranks, steps};
 pub use adtb_sys::runtime;
 
+pub use adtb_store::storage::Passphrase;
 pub use api::{
     AdHocTransaction, Appender, ArrowSchema, ArrowStream, CallOptions, Called, CancelToken,
     Capability, Committed, ConflictOn, CreateOptions, CtorMetrics, Database, Determinism,
@@ -49,4 +49,3 @@ pub use catalog::{Dormant, version_hash};
 pub use delta::{CheckPlan, Part as DeltaPart};
 pub use exec::HostError;
 pub use exec::Val as Value;
-pub use storage::Passphrase;

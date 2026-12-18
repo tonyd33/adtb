@@ -5,7 +5,7 @@ use crate::catalog::{Catalog, Rewrite};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::super::cause::Corruption;
 use super::super::{OWNER_ID, OWNER_ROLE, OpenError, corrupt, micros};

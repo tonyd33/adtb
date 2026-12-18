@@ -21,7 +21,7 @@ use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
 use crate::plan::{HeapId, repr};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::admit::{self, Indexing};
 use super::codec::{Codec, MigrationRow};

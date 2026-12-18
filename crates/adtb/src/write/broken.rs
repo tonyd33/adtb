@@ -9,7 +9,7 @@ use crate::exec::{self, Val};
 use crate::plan;
 use crate::{catalog, delta};
 
-use crate::storage::Quarantine;
+use adtb_store::storage::Quarantine;
 
 use super::{Error, Rejection};
 

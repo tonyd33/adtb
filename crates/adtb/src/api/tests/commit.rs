@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::runtime::{Clock, Entropy, Io, IoError, Op, OpKind, Runtime, Threads};
-use crate::storage::{Lsn, Options, Pager, Position};
 use adtb_sim::{Action, Config, Ledger, Match, Outcome, Plan, Sim, SimRuntime};
+use adtb_store::storage::{Lsn, Options, Pager, Position};
 
 use crate::test_world as harness;
 use crate::test_world::api;
@@ -233,7 +233,7 @@ fn a_pool_every_frame_of_which_stays_latched_reports_a_stall() {
         let pages: Vec<_> = (0..6)
             .map(|_| {
                 pager
-                    .allocate(1, crate::storage::PageKind::HeapSlotted, 1)
+                    .allocate(1, adtb_store::storage::PageKind::HeapSlotted, 1)
                     .unwrap()
             })
             .collect();

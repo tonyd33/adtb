@@ -718,9 +718,14 @@ fn damage_sites(src: &std::path::Path, dir: &std::path::Path, out: &mut BTreeSet
                 function = name.unwrap_or_default().to_owned();
             }
             let builds = ["(", "damage: "].iter().any(|before| {
-                ["Damage::", "storage::Damage::", "crate::storage::Damage::"]
-                    .iter()
-                    .any(|d| line.contains(&format!("{before}{d}")))
+                [
+                    "Damage::",
+                    "storage::Damage::",
+                    "crate::storage::Damage::",
+                    "adtb_store::storage::Damage::",
+                ]
+                .iter()
+                .any(|d| line.contains(&format!("{before}{d}")))
             });
             if line.contains(".damage(") || builds {
                 out.insert(format!("{at}::{function}"));

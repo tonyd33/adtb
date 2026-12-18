@@ -9,8 +9,8 @@ use crate::heap::Heap;
 use crate::key::{OrderKey, Value};
 use crate::mvcc::{Scope, Transactions, Xid};
 use crate::runtime::Runtime;
-use crate::storage::{Damage, Pager, Pid};
 use crate::test_world::options;
+use adtb_store::storage::{Damage, Pager, Pid};
 
 use super::super::deployment::{Fact, Mark, Origin};
 use super::super::ids::{CatConstraintId, CatFieldId, CatIndexId, CatRelId};

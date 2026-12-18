@@ -6,7 +6,7 @@ use adtb_lang::types::RelId;
 use crate::btree::{self, Index};
 use crate::key::Value;
 use crate::runtime::Runtime;
-use crate::storage::{self, HEADER_LEN, PageError, PageKind, Pager, Pid, Shape};
+use adtb_store::storage::{self, HEADER_LEN, PageError, PageKind, Pager, Pid, Shape};
 
 const FORMAT: u16 = 0x5351;
 

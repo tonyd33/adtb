@@ -18,9 +18,9 @@ use crate::catalog::codec::{Codec, MigrationRow};
 use crate::catalog::{self, Rot, engine_relation, saturated};
 use crate::exec::{self, F64};
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
-use crate::storage::{Pid, RetainedLog, Unread};
 use crate::verify::Mended;
 use crate::write::{self, Due, Found, Target};
+use adtb_store::storage::{Pid, RetainedLog, Unread};
 
 use super::Engine;
 use super::settings::Settings;

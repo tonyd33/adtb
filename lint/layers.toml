@@ -20,7 +20,6 @@
 
 [order]
 "adtb" = [
-  "storage",
   "verify",
   "sequence",
   "delta",

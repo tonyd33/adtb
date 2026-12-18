@@ -9,7 +9,7 @@ use adtb_lang::types::RelId;
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::{Pager, Position};
+use adtb_store::storage::{Pager, Position};
 
 use super::change::Data;
 use super::codec::{Codec, Decode, GrantKind, RoleGrant, SettingRow};

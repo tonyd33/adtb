@@ -12,7 +12,7 @@ use crate::key::Value;
 use crate::mvcc::{Hold, Scope, Transactions, Xid};
 use crate::runtime::Runtime;
 use crate::sequence::{CounterError, Sequences};
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::Rot;
 use super::codec::{

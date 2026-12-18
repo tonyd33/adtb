@@ -14,7 +14,7 @@ use crate::heap::{Heap, LargeStore, Slots};
 use crate::mvcc::{Past, Scope, Transactions, Xid};
 use crate::plan::{HeapId, IndexId};
 use crate::runtime::Runtime;
-use crate::storage::{Pager, Pid, Quarantine};
+use adtb_store::storage::{Pager, Pid, Quarantine};
 
 use super::ids::{CatCtorId, CatRelId, ctor_id, ctor_index, held_id, rel_id, relation, stored};
 use super::indexed::Indexes;

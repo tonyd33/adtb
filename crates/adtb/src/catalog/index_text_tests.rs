@@ -11,8 +11,8 @@ use adtb_sim::{Config, Sim, SimRuntime};
 use crate::catalog::{Catalog, Migrating, Snapshot, change, delete_rows, layout};
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
-use crate::storage::Pager;
 use crate::test_world::{finished, options};
+use adtb_store::storage::Pager;
 
 const TYPES: &str = "module app
 add module app

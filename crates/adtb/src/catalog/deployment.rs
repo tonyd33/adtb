@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::mvcc::{Hold, Scope, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::keyed::{self, Writer};
 use super::roots::RootsRow;

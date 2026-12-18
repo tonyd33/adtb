@@ -8,10 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::runtime::{Done, IoError, Op, OpKind, Runtime, Threads};
-use crate::storage::{
-    self, BackupError, BackupRun, Damage, Envelope, HEADER_LEN, Lsn, Manifest, Options, PageError,
-    PageKind, Pager, Pid,
-};
 use crate::test_world::api;
 use crate::test_world::open;
 use crate::{
@@ -20,6 +16,10 @@ use crate::{
     prove_in, restore_in,
 };
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
+use adtb_store::storage::{
+    self, BackupError, BackupRun, Damage, Envelope, HEADER_LEN, Lsn, Manifest, Options, PageError,
+    PageKind, Pager, Pid,
+};
 use adtb_sys::runtime::Faults;
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;

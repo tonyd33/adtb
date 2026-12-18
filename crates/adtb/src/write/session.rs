@@ -13,7 +13,7 @@ use crate::mvcc::{self, Access, Begun, Hold, Label, Limits, Scope, SerialId, Ser
 use crate::mvcc::{Transactions, Waits, Xid};
 use crate::ranks;
 use crate::runtime::Runtime;
-use crate::storage::Pager;
+use adtb_store::storage::Pager;
 
 use super::{Error, Held, Session, Txn, vacuums};
 

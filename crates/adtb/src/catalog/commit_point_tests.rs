@@ -21,8 +21,6 @@ use crate::faults::armed::{self, Run, Site};
 use crate::heap::{self, Heap, Tested, Undo};
 use crate::key::{CtorId, Tid, Value};
 use crate::mvcc::{Begun, Fate, StatusError, Writers};
-use crate::storage::{self, Pager};
-use crate::storage::{Quarantine, Walk};
 use crate::test_world;
 use crate::test_world::api::{printed, query};
 use crate::test_world::fixture::Storage;
@@ -32,6 +30,8 @@ use crate::test_world::rows::{EMAIL, key_of, row_type};
 use crate::testing::Plant;
 use crate::verify::{self, Depth, Finding, Inventory, Problem, Sum};
 use crate::{CallOptions, Database, Error, FatalReason, Log};
+use adtb_store::storage::{self, Pager};
+use adtb_store::storage::{Quarantine, Walk};
 
 const SEED: u64 = 71;
 

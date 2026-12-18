@@ -10,7 +10,8 @@ use adtb_lang::types::Ty;
 use crate::catalog::{self, KeptField, KeptRow};
 use crate::exec;
 use crate::runtime::{FatalIo, IoError};
-use crate::{mvcc, storage, write};
+use crate::{mvcc, write};
+use adtb_store::storage;
 
 use super::bundle::BadRow;
 use super::error::{Error, FatalReason, OpenError, RejectReason};

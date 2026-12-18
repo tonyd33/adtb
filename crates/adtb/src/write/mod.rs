@@ -82,10 +82,10 @@ use crate::plan::{Catalog, HeapId, IndexId};
 use crate::ranks;
 use crate::runtime::{Instant, Runtime, ThreadId};
 use crate::sequence::{self, Sequences};
-#[cfg(any(test, feature = "testing"))]
-use crate::storage::Pid;
-use crate::storage::{self, Pager, Position};
 use crate::vacuum;
+#[cfg(any(test, feature = "testing"))]
+use adtb_store::storage::Pid;
+use adtb_store::storage::{self, Pager, Position};
 
 pub(crate) use adtb_lang::schema::Stage;
 

@@ -12,9 +12,9 @@ use crate::heap::{Heap, HeapNo, LargeStore};
 use crate::key::CtorId;
 use crate::mvcc::{CommitLog, Transactions};
 use crate::runtime::Runtime;
-use crate::storage::policy::{Holder, Phase};
-use crate::storage::{HeldBy, PageError, Pager, Pid, Quarantine, Stopped};
 use crate::verify::{Inventory, Owner, Sum};
+use adtb_store::storage::policy::{Holder, Phase};
+use adtb_store::storage::{HeldBy, PageError, Pager, Pid, Quarantine, Stopped};
 
 use super::ids::{ctor_id, stored};
 use super::root::Root;

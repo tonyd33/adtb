@@ -1,5 +1,5 @@
 use crate::runtime::Runtime;
-use crate::storage::Position;
+use adtb_store::storage::Position;
 
 use super::session::SerialEnd;
 use super::{Database, Error, Held, Txn};
