@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use crate::catalog::Catalog;
 use crate::mvcc::Transactions;
 use crate::verify::{self, Depth};
-use crate::{CallOptions, Database, Log, OpenError};
+use crate::{CallOptions, Database, Log};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::Pager;
 
@@ -41,26 +41,6 @@ const CUSTOMERS: &str = r#"transact
   let c = insert customers { name: "ann" }
   insert payments.Card { customer: key c, last4: "4242" }
   insert customers { name: "bob" }"#;
-
-/// Open a database at `SHOP` with two customers and one card, then reopen it with `later`
-/// appended to the log, and run `body` over the result of that open.
-fn after(seed: u64, later: &[&str], body: impl FnOnce(Result<Database<SimRuntime>, OpenError>)) {
-    let mut sim = Sim::new(seed, Config::default());
-    run(&mut sim, |rt| {
-        let db = open::opened(&rt, open::FILE, &Log::new([SHOP]), &options(4));
-        write(&db, CUSTOMERS);
-    });
-    let mut log = vec![SHOP];
-    log.extend_from_slice(later);
-    run(&mut sim, |rt| {
-        body(open::open(
-            &rt,
-            open::FILE,
-            &Log::new(log.iter().copied()),
-            &options(4),
-        ));
-    });
-}
 
 const FRAMES: usize = 64;
 
@@ -248,29 +228,6 @@ fn a_crash_at_every_flush_of_a_revert_with_a_fill_reopens_to_the_revert_with_its
             );
         });
     }
-}
-
-#[test]
-#[ignore = "a script migration, which the engine runs once the evolution work builds it"]
-fn a_script_writes_on_the_state_the_operators_before_it_produce() {
-    let script = "module shop
-add field Customer.vip: Bool fill False
-script
-  update c in customers where c.name == \"ann\" set { c with vip: True }
-";
-    after(90, &[script], |db| {
-        let db = db.expect("the script applies");
-        assert_eq!(
-            vec![
-                r#"{ name: "ann", vip: True }"#,
-                r#"{ name: "bob", vip: False }"#
-            ],
-            query(
-                &db,
-                "from c in customers select { name: c.name, vip: c.vip }"
-            )
-        );
-    });
 }
 
 #[test]

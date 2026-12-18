@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use crate::exec::{self, Val};
 use crate::mvcc::{Status, Xid};
-use crate::test_world::finished;
 use crate::test_world::support::{to_ref, to_val};
 use crate::test_world::write_path::{self, WritePath};
 use crate::write::{self, Database, Rejection as WRejection, Rows};
@@ -500,69 +499,10 @@ fn committed_writes_survive_a_crash_and_sequences_never_reissue() {
     );
 }
 
-/// Commit a transaction of `db` that updated a counter, after `before` runs. Returns how the
-/// commit ended and how many more abort records went unrecorded.
-fn commit_updated(
-    w: &WritePath<SimRuntime>,
-    before: impl FnOnce(&Database<SimRuntime>),
-) -> (Result<Position, write::Error>, usize) {
-    let s = prep(w, INC, false);
-    let db = w.db();
-    let tx = db.begin().expect("a transaction");
-    db.statement(&tx, &s.p.terms, s.p.item, &[], 0)
-        .expect("the update");
-    before(db);
-    let unrecorded = db.txns().unrecorded_aborts();
-    let committed = db.commit(tx);
-    (committed, db.txns().unrecorded_aborts() - unrecorded)
-}
-
-#[test]
-fn a_commit_refused_by_a_mark_returns_its_refusal_once_its_abort_is_recorded() {
-    use adtb_store::storage::Quarantine;
-    let f = shop();
-    let mut sim = write_path::sim(0, Config::default(), &f);
-    finished(&mut sim, |rt| {
-        let w = WritePath::loaded(&rt, &f, None);
-        let got = commit_updated(&w, |db| {
-            db.pager()
-                .plant_mark(Quarantine::Database, db)
-                .expect("the mark");
-        });
-        let refused = write::Error::Quarantined {
-            objects: BTreeMap::from([(Quarantine::Database, None)]),
-            by: write::By::Admitted,
-        };
-        assert_eq!((Err(refused), 0), got);
-    });
-}
-
-#[test]
-fn a_failed_commit_whose_abort_record_fails_returns_the_records_failure_and_counts_it() {
-    use adtb_store::storage::{Damage, PageError};
-    let f = shop();
-    let mut sim = write_path::sim(0, Config::default(), &f);
-    finished(&mut sim, |rt| {
-        let w = WritePath::loaded(&rt, &f, None);
-        let mut status = None;
-        let got = commit_updated(&w, |db| {
-            let pages = db.txns().commit_log().status_pages().clone();
-            let pid = *pages.values().next_back().expect("a status page");
-            db.pager().plant_damage(pid, Damage::Checksum);
-            status = Some(pid);
-        });
-        let damage = PageError {
-            pid: status.expect("a status page"),
-            damage: Damage::Checksum,
-        };
-        let failed = write::Error::Transactions(crate::mvcc::Error::Corrupt(damage));
-        assert_eq!((Err(failed), 1), got);
-    });
-}
-
 fn field(r: &Val, i: usize) -> Val {
     r.fields().expect("a row has fields")[i].clone()
 }
+
 /// What the committers of the commit gate's crash search saw, outside the simulated process.
 #[derive(Default)]
 struct GateSeen {

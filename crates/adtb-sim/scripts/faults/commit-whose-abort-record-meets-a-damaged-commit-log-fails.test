@@ -1,0 +1,27 @@
+# A transaction that updated a row fails at its commit once its commit log status page is
+# damaged: the abort record meets the damage, which marks the database.
+migrate
+  module app
+  add module app
+  add type Counter = { id: Key counters, n: I64 }
+  add relation counters : Counter key id generate sequence
+
+run
+  insert counters { id: counters.key(1), n: 0 }
+
+begin w
+
+in w run
+  update c in counters where key c == counters.key(1) set Counter { c with n: c.n + 1 }
+
+damage status
+
+commit w fatal Quarantined { what: "the database" }
+
+probe damage
+----
+status: Checksum
+
+probe marks
+----
+the database

@@ -1,0 +1,22 @@
+# A transaction that updated a row is refused at its commit once the database is marked during it.
+migrate
+  module app
+  add module app
+  add type Counter = { id: Key counters, n: I64 }
+  add relation counters : Counter key id generate sequence
+
+run
+  insert counters { id: counters.key(1), n: 0 }
+
+begin w
+
+in w run
+  update c in counters where key c == counters.key(1) set Counter { c with n: c.n + 1 }
+
+mark database
+
+commit w fatal Quarantined { what: "the database" }
+
+probe marks
+----
+the database

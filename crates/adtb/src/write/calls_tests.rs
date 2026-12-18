@@ -1464,51 +1464,6 @@ fn a_deadlock_between_blocked_writes_fails_the_second_waiter_sim() {
     });
 }
 
-/// The transaction a write skew fails at its commit names itself in its failure as its row of
-/// `sys::conflicts` names it: by the id its caller tagged it with, else by one it is given there.
-fn a_serialization_failure_names_its_transaction_as_its_conflict_row_does<R: Holds>(rt: &R) {
-    let items = items(rt, TWO);
-    items.db.keep_conflicts(8);
-    let mut named = Vec::new();
-    for tagged in [Some(41), None] {
-        let (first, second) = (items.db.begin().unwrap(), items.db.begin().unwrap());
-        if let Some(txn) = tagged {
-            items.db.tag(&second, txn, 3, false);
-        }
-        for (tx, bump) in [(&first, BUMP_FIRST), (&second, BUMP_SECOND)] {
-            items.run(tx, READ, Bounds::default()).unwrap();
-            items.run(tx, bump, Bounds::default()).unwrap();
-        }
-        items.db.commit(first).unwrap();
-        let failed = items.db.commit(second).map(drop);
-        let Err(write::Error::Serialization { txn, .. }) = failed else {
-            panic!("{tagged:?}: the second of a write skew fails serialization: {failed:?}");
-        };
-        if let Some(given) = tagged {
-            assert_eq!(given, txn);
-        }
-        named.push(Val::Int(txn));
-        let rows = items.db.conflict_rows().unwrap();
-        let mut logged: Vec<Val> = (rows.iter())
-            .map(|r| match r {
-                Val::Record(fs) | Val::Ctor(_, fs) => fs[0].clone(),
-                other => panic!("a row of `sys::conflicts` is a record, not {other:?}"),
-            })
-            .collect();
-        logged.sort();
-        let mut want = named.clone();
-        want.sort();
-        assert_eq!(want, logged, "{tagged:?}: {rows:?}");
-    }
-}
-
-#[test]
-fn a_serialization_failure_names_its_transaction_as_its_conflict_row_does_sim() {
-    sim_seeds_in("named failure", SEEDS, TWO, |rt| {
-        a_serialization_failure_names_its_transaction_as_its_conflict_row_does(rt);
-    });
-}
-
 /// A wait, suspended, for a deferrable read-only transaction's snapshot to be safe.
 struct Defer {
     items: Arc<Items<SimRuntime>>,

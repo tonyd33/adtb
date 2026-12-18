@@ -1,0 +1,86 @@
+# A unique whose leaf lost its last write and that a live bundle holds pending: a later migration
+# meets the stale leaf and applies, and the open that releases the bundle settles the drop and
+# frees the leaf, the file verifying clean.
+seed 136
+log
+  module auth
+  add module auth
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+    unique (name)
+bundle web-2.0 pins 1 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+reopen
+
+run
+  insert users { name: "ann" }
+  insert users { name: "bob" }
+
+bundle web-2.0 pins 1 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+reopen
+
+lose index auth::users unique (name)
+
+run
+  insert users { name: "cy" }
+
+bundle web-2.0 pins 1 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+reopen
+
+bundle web-2.0 pins 1 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+migrate
+  module auth
+  drop unique (name) in users
+
+bundle web-2.0 pins 1 edition "2026-10"
+  import auth
+  query count () -> I64 = count(key u for u in users)
+migrate
+  module auth
+  add type Label = { name: Text, lang: Text }
+  add relation labels : Label key name
+
+probe damage
+----
+index auth::users unique (name): Stale
+
+probe catalog
+----
+change Schema
+next heap 10
+auth::labels.Label heap 5
+auth::labels key name over Label
+auth::users.User heap 0
+auth::users key id over User
+auth::users unique (name) over User
+
+reopen
+
+probe catalog
+----
+change None
+next heap 10
+auth::labels.Label heap 5
+auth::labels key name over Label
+auth::users.User heap 0
+auth::users key id over User
+
+probe marks
+----
+
+probe holding verify
+----
+
+query rowsort
+  from u in users select u.name
+----
+"ann"
+"bob"
+"cy"

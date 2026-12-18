@@ -1,0 +1,59 @@
+# Each migration that rewrites a relation gives it heaps of ids no structure held before, below the
+# catalog's next heap, and verify finds every page owned and none leaked.
+migrate
+  module m
+  add module m
+  add type T = { id: I64 }
+  add relation ts : T key id
+
+run
+  insert ts { id: 1 }
+
+probe catalog
+----
+change None
+next heap 5
+m::ts.T heap 0
+m::ts key id over T
+
+migrate
+  module m
+  add field T.f0: I64 fill 0
+
+probe catalog
+----
+change None
+next heap 10
+m::ts.T heap 5
+m::ts key id over T
+
+probe holding verify
+----
+
+migrate
+  module m
+  add field T.f1: I64 fill 0
+
+probe catalog
+----
+change None
+next heap 15
+m::ts.T heap 10
+m::ts key id over T
+
+probe holding verify
+----
+
+migrate
+  module m
+  add field T.f2: I64 fill 0
+
+probe catalog
+----
+change None
+next heap 20
+m::ts.T heap 15
+m::ts key id over T
+
+probe holding verify
+----

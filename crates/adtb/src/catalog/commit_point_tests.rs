@@ -1048,24 +1048,10 @@ fn a_wide_insert_tells_its_caller_success_exactly_when_it_is_durable_whatever_st
     fails_each_step(&WIDE_INSERT);
 }
 
-const DOCS: &str = r"module app
-add module app
-add type Doc { id: Key docs } = Draft { body: Text } | Plain { body: Text }
-add relation docs : Doc key id generate sequence
-";
-
-const DEPRECATED: &str = "module app\ndeprecate docs.Draft\n";
-const REMOVED: &str = "module app\nremove constructor Doc.Draft\n";
-const DROPPED: &str = "module app\ndrop relation notes\ndrop type Note\n";
 const VIOLATED: &str = r"module app
 add field Note.rank: I64 fill 7
 add constraint unranked = from n in notes where n.rank == 7 select n.title
 ";
-
-const UNRANKED: (&str, &[&str]) = (
-    "add constraint unranked = from n in notes where n.rank == 7 select n.title",
-    &["constraint app::unranked is violated by \"t0\", \"t1\", \"t2\", \"t3\""],
-);
 
 /// The pages of each large-value store, by the name of its constructor relation.
 type Stores = BTreeMap<String, usize>;
@@ -1089,120 +1075,6 @@ fn swept(rt: &SimRuntime) -> Stores {
     }
     pager.close();
     out
-}
-
-/// A change that frees a heap: its name, the migrations before it, the writes that fill them,
-/// its migrations, the refusal the last ends in, and the constructor relations whose stores keep
-/// the values they held.
-struct Freeing {
-    name: &'static str,
-    before: &'static [&'static str],
-    writes: fn() -> Vec<String>,
-    changes: &'static [&'static str],
-    refused: Option<(&'static str, &'static [&'static str])>,
-    kept: &'static [&'static str],
-}
-
-fn notes() -> Vec<String> {
-    vec![inserts("")]
-}
-
-fn deleted() -> Vec<String> {
-    vec![inserts(""), "delete n in notes".into()]
-}
-
-fn retagged() -> Vec<String> {
-    let rows: String = (0..ROWS)
-        .map(|i| format!("  insert docs.Draft {{ body: \"{}\" }}\n", body(i)))
-        .collect();
-    vec![
-        format!("transact\n{rows}"),
-        "update d in docs.Draft set Plain { body: d.body }".into(),
-    ]
-}
-
-const FREEINGS: &[Freeing] = &[
-    Freeing {
-        name: "rewrite",
-        before: &[NOTES],
-        writes: notes,
-        changes: &[RANKED],
-        refused: None,
-        kept: &["app::notes.Note"],
-    },
-    Freeing {
-        name: "aborted rewrite",
-        before: &[NOTES],
-        writes: notes,
-        changes: &[VIOLATED],
-        refused: Some(UNRANKED),
-        kept: &["app::notes.Note"],
-    },
-    Freeing {
-        name: "dropped relation",
-        before: &[NOTES],
-        writes: deleted,
-        changes: &[DROPPED],
-        refused: None,
-        kept: &[],
-    },
-    Freeing {
-        name: "removed constructor",
-        before: &[DOCS],
-        writes: retagged,
-        changes: &[DEPRECATED, REMOVED],
-        refused: None,
-        kept: &["app::docs.Plain"],
-    },
-];
-
-#[test]
-fn a_change_freeing_a_heap_frees_its_large_values_and_keeps_every_other_store() {
-    let mut found = Vec::new();
-    let mut expected = Vec::new();
-    for f in FREEINGS {
-        let what = f.name;
-        let mut sim = Sim::new(SEED, Config::default());
-        run(&mut sim, |rt| {
-            let db = opened(&rt, FILE, &log(f.before), &options(1));
-            for text in (f.writes)() {
-                write(&db, &text);
-            }
-            db.close().expect("the database closes");
-        });
-        let held = run(&mut sim, |rt| swept(&rt));
-        assert!(
-            held.values().sum::<usize>() > 0,
-            "{what}: the rows hold large values"
-        );
-        run(&mut sim, |rt| {
-            let (pager, mut catalog, txns) = catalog_at(&rt);
-            let (last, earlier) = f.changes.split_last().expect("a change migrates");
-            for text in earlier {
-                catalog
-                    .migrate(&pager, &txns, text)
-                    .expect("the migration applies");
-            }
-            let got = catalog.migrate(&pager, &txns, last);
-            match (f.refused, got) {
-                (None, Ok(())) => {}
-                (Some((by, why)), Err(super::Error::RefusedBy { operator, why: got })) => {
-                    assert_eq!(by, operator, "{what}");
-                    assert_eq!(why, got, "{what}");
-                }
-                (_, got) => panic!("{what}: {got:?}"),
-            }
-            pager.close();
-        });
-        let over = run(&mut sim, |rt| findings(&rt, what).overcounted);
-        let left = run(&mut sim, |rt| swept(&rt));
-        let kept = |(name, _): &(&String, &usize)| f.kept.contains(&name.as_str());
-        let kept = (held.iter().filter(kept)).map(|(n, p)| (n.clone(), *p));
-        let left: Stores = left.into_iter().filter(|(_, p)| *p > 0).collect();
-        found.push((what, over, left));
-        expected.push((what, 0, kept.collect()));
-    }
-    assert_eq!(expected, found);
 }
 
 /// The rows [`wide`] inserts, and one in how many of them a prune keeps.

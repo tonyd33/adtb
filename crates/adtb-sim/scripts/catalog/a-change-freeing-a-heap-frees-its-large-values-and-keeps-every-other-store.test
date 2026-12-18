@@ -1,0 +1,86 @@
+# A rewrite, a rewrite its constraint refuses, a removed constructor and a dropped relation each
+# free the large values of the heap they leave and keep every other store: verify finds no page
+# leaked and the stores still named hold their values.
+use long
+
+migrate
+  module app
+  add module app
+  add type Note = { id: Key notes, title: Text, body: Text }
+  add relation notes : Note key id generate sequence
+  add index (title) in notes
+  add type Doc { id: Key docs } = Draft { body: Text } | Plain { body: Text }
+  add relation docs : Doc key id generate sequence
+
+run
+  insert notes { title: "t0", body: long::x20000() }
+  insert notes { title: "t1", body: long::x20000() }
+  insert docs.Draft { body: long::x20000() }
+  insert docs.Draft { body: long::x20000() }
+
+probe large app::notes Note
+----
+6 chunks
+
+probe large app::docs Draft
+----
+6 chunks
+
+migrate
+  module app
+  drop index (title) in notes
+  add field Note.rank: I64 fill 7
+
+probe large app::notes Note
+----
+6 chunks
+
+probe holding verify
+----
+
+migrate refused MigrationRefused { version: 4, reason: Rejected { reason: SchemaRefused { operator: "add constraint unscored = from n in notes where n.score == 7 select n.title", detail: "constraint app::unscored is violated by \"t0\", \"t1\"" } } }
+  module app
+  add field Note.score: I64 fill 7
+  add constraint unscored = from n in notes where n.score == 7 select n.title
+
+reopen
+
+probe large app::notes Note
+----
+6 chunks
+
+probe holding verify
+----
+
+run
+  update d in docs.Draft set Plain { body: d.body }
+
+migrate
+  module app
+  deprecate docs.Draft
+
+migrate
+  module app
+  remove constructor Doc.Draft
+
+probe large app::docs Plain
+----
+6 chunks
+
+probe holding verify
+----
+
+run
+  delete n in notes
+
+migrate
+  module app
+  drop relation notes
+  drop type Note
+
+probe large app::docs Plain
+----
+6 chunks
+
+probe holding verify
+----
