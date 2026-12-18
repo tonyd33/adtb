@@ -6,7 +6,7 @@ use adtb_lang::ids::Rule;
 use adtb_lang::kernel::{self, Build, Kind, Terms, Tm, Valid, Var};
 use adtb_lang::norm::{self, NormalProgram, Root};
 use adtb_lang::schema::{Schema, TypeDefKind};
-use adtb_lang::types::{RelId, RelRef, Ty, TypeId};
+use adtb_lang::types::{DenialIdx, RelId, RelRef, Ty, TypeId};
 
 use crate::exec::types::ctors;
 use crate::exec::{self, Budget, Call, Store, Val};
@@ -29,7 +29,7 @@ impl Catalog {
     /// A constraint that reads a transition is validated over the empty change.
     ///
     /// Fail with [`Broken::ConstraintId`] when a constraint or check has no catalog id, and with
-    /// [`Broken::ConstraintTerm`] when it has no normal form.
+    /// [`Broken::Admission`] when it has no normal form.
     pub(super) fn violations<R: Runtime>(
         &self,
         m: &Migrating<'_, R>,
@@ -264,25 +264,22 @@ struct Held {
 
 /// Returns every constraint, then every check, of `schema`, in declaration order.
 ///
-/// Fail with [`Broken::ConstraintId`] when one has no catalog id, and with
-/// [`Broken::ConstraintTerm`] when `normal` holds no normal form of it.
+/// Fail with [`Broken::Admission`] when `normal` holds no normal form of one, and with
+/// [`Broken::ConstraintId`] when one has no catalog id.
 fn held(schema: &Schema, normal: &NormalProgram) -> Result<Vec<Held>, Error> {
     let ids = schema.ids();
-    let name = |m, n: &str| format!("{}::{n}", schema.module(m).name);
-    let constraints = schema.constraint_defs().map(|(c, def)| {
-        let name = name(def.module, &def.name);
-        (ids.constraint_id(c), normal.constraint(c), name)
-    });
-    let checks = schema.check_defs().map(|(c, def)| {
-        let name = name(def.module, &def.name);
-        (ids.check_id(c), normal.check(c), name)
-    });
-    constraints
-        .chain(checks)
-        .map(|(id, t, name)| match (id, t) {
-            (None, _) => Err(Error::from(Broken::ConstraintId(name))),
-            (_, None) => Err(Error::from(Broken::ConstraintTerm(name))),
-            (Some(id), Some(t)) => Ok(Held { name, id, t }),
+    let denials = crate::delta::denials(schema, normal).map_err(Broken::Admission)?;
+    denials
+        .into_iter()
+        .map(|(of, name, t)| {
+            let id = match of {
+                DenialIdx::Constraint(c) => ids.constraint_id(c),
+                DenialIdx::Check(c) => ids.check_id(c),
+            };
+            match id {
+                Some(id) => Ok(Held { name, id, t }),
+                None => Err(Error::from(Broken::ConstraintId(name))),
+            }
         })
         .collect()
 }
