@@ -121,6 +121,7 @@ offset  size  field
 1040    16m   (u64 LSN of the block, u64 kind 1)
 2032    4     length of the compaction note (§10.5) past byte 4096, 0 when the header names none
 2036    4     crc32c over the note, seeded with the copy number; 0 with no note
+2040    8     LSN where the file's log starts in its epoch: 0, or the end of the log the restore that made the file kept; 0 in a header written before the field existed
 2048    4     ended epochs of the file's history, n; at most 127, a restore past that forgets the oldest
 2052    16n   (u64 epoch, u64 log end where it ended), oldest first
 4088    8     allocation bitmap groups started (§1.1) as of the last checkpoint

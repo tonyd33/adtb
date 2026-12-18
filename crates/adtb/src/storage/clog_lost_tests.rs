@@ -28,6 +28,16 @@ add relation users : User key id generate sequence
 ";
 const DB_PAGE: usize = 8192;
 const DB: DataFile = DataFile::new(harness::NAME, DB_PAGE);
+/// Returns the last status page of the commit log of `db`.
+fn last_status(db: &Database<SimRuntime>) -> Pid {
+    *db.testing()
+        .commit_log()
+        .status()
+        .values()
+        .next_back()
+        .unwrap()
+}
+
 const PAGER: DataFile = DataFile::new(harness::NAME, harness::PAGE);
 const FRAMES: usize = 6;
 
@@ -70,13 +80,7 @@ fn insert(sim: &mut Sim, name: &str) -> (Pid, Vec<Xid>) {
         let done = statuses(&db, &ids);
         let committed = ids.into_iter().zip(done);
         let committed = committed.filter_map(|(x, s)| (s == Status::Committed).then_some(x));
-        let page = *db
-            .testing()
-            .commit_log()
-            .status()
-            .values()
-            .next_back()
-            .unwrap();
+        let page = last_status(&db);
         let out = (page, committed.collect());
         db.close().unwrap();
         out
@@ -595,18 +599,13 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
     let mut sim = Sim::new(3, Config::default());
     let page = process::run(&mut sim, |rt| {
         let db = open(&rt);
-        let page = *db
-            .testing()
-            .commit_log()
-            .status()
-            .values()
-            .next_back()
-            .unwrap();
+        let page = last_status(&db);
         db.close().unwrap();
         page
     });
     let before = sim.files();
-    let segment = storage::Options::new(harness::NAME).segment_size;
+    let layout = storage::Options::new(harness::NAME);
+    let segment = layout.segment_size;
     process::run(&mut sim, |rt| {
         let db = open(&rt);
         let t = db.testing();
@@ -630,8 +629,13 @@ fn a_dump_is_refused_once_the_log_cannot_prove_a_status_page_that_lost_its_write
         db.close().unwrap();
     });
     let lost = reverted(sim.files(), &before, page, DB);
-    let block = u32::from_le_bytes(DB.page(&lost, 0_u64)[44..48].try_into().unwrap());
+    let block = layout.log_block;
     let first = &lost[&format!("{}/{segment:016x}", harness::options(FRAMES).log_dir())];
+    let at = u64::from_le_bytes(first[0..8].try_into().unwrap());
+    assert_eq!(
+        segment, at,
+        "the segment's first block is written for its own LSN"
+    );
     let index = u32::from_le_bytes(first[20..24].try_into().unwrap());
     let straddling = Lsn(segment - u64::from(index * block));
     let mut sim = Sim::with_files(3, Config::default(), without_segment(lost, segment));
@@ -812,13 +816,7 @@ fn unprovable() -> Unprovable {
     let page = process::run(&mut sim, |rt| {
         let db = open(rt);
         api::results(&db, r#"insert users { name: "ann" }"#);
-        let page = *db
-            .testing()
-            .commit_log()
-            .status()
-            .values()
-            .next_back()
-            .unwrap();
+        let page = last_status(&db);
         db.close().unwrap();
         page
     });
@@ -948,9 +946,9 @@ fn resolved_then_lost(resolve: Resolve, recycled: bool, archived: bool) -> Lost 
     let page = process::run(&mut sim, |rt| {
         let db = open(rt);
         api::results(&db, r#"insert users { name: "ann" }"#);
-        let pages = db.testing().commit_log().status().clone();
+        let page = last_status(&db);
         db.close().unwrap();
-        *pages.values().next_back().unwrap()
+        page
     });
     let before = sim.files();
     let (ids, resolved) = process::run(&mut sim, |rt| {

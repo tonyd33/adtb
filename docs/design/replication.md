@@ -158,8 +158,8 @@ and publishes by `Rename` last, so a final name holds the whole result or
 nothing. A restore renames its log directory, then its file, whose name is
 the commit point. Nothing reads a private name.
 
-Every backup carries a manifest of page and segment checksums, checked
-without restoring, and is proven by a test restore: open, recover, then
+Every backup carries a manifest of page and segment checksums, the file
+`manifest` at the root of its backup directory, checked without restoring, and is proven by a test restore: open, recover, then
 run `verify` with every structural, cross and logical check over the
 result ([../spec/catalog.md §11.1](../spec/catalog.md#111-verification)).
 
