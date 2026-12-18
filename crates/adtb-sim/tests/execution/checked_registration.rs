@@ -157,18 +157,6 @@ fn calls(db: &Database<SimRuntime>, name: &str) -> Vec<String> {
     }
 }
 
-fn unknown<T: std::fmt::Debug>(got: Result<T, Error>) {
-    assert!(
-        matches!(
-            got,
-            Err(Error::Rejected {
-                reason: RejectReason::UnknownBundle { .. }
-            })
-        ),
-        "{got:?}"
-    );
-}
-
 #[test]
 fn a_name_taken_by_other_content_is_refused() {
     let mut sim = Sim::new(304, Config::default());
@@ -177,18 +165,26 @@ fn a_name_taken_by_other_content_is_refused() {
         let pins = &[SHOP, GRANTS];
         register(&db, "web", &bundle("shop-1.0", pins, NAMES)).expect("web registers");
         register(&db, "web", &bundle("shop-1.0", pins, NAMES)).expect("the same content again");
-        assert!(matches!(
+        adtb_testkit::refused_as(
             register(&db, "web", &bundle("shop-1.0", pins, EMAILS)),
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid { .. }
-            })
-        ));
-        assert!(matches!(
+            &Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: "bundle shop-1.0 is registered with different content; a new release is a bundle of a new name".to_owned(),
+                },
+            },
+            "bundle shop-1.0 is registered with different content; a new release is a bundle of a new name",
+        );
+        adtb_testkit::refused_as(
             register(&db, "web", &Registration::new("loose", NAMES)),
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid { .. }
-            })
-        ));
+            &Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail:
+                        "`loose` is no bundle file; only a bundle registers through a role session"
+                            .to_owned(),
+                },
+            },
+            "`loose` is no bundle file; only a bundle registers through a role session",
+        );
     });
 }
 
@@ -202,18 +198,29 @@ fn a_header_an_open_recorded_and_failed_claims_nothing() {
         }
         db.close().expect("close");
         let early = bundle("shop-1.0", &[SHOP, GRANTS], NAMES);
-        assert!(matches!(
-            open::open(
-                &rt,
-                "shop.adt",
-                &Log::new([SHOP].iter().copied()),
-                &OpenOptions {
-                    registrations: vec![early.clone()],
-                    ..options(2)
-                }
-            ),
-            Err(OpenError::RegistrationRefused { .. })
-        ));
+        let refused = open::open(
+            &rt,
+            "shop.adt",
+            &Log::new([SHOP].iter().copied()),
+            &OpenOptions {
+                registrations: vec![early.clone()],
+                ..options(2)
+            },
+        );
+        let (refused_bundle, reason) = match refused {
+            Err(OpenError::RegistrationRefused { bundle, reason }) => (bundle, reason),
+            other => panic!("not a refused registration: {:?}", other.map(drop)),
+        };
+        assert_eq!("shop-1.0", refused_bundle);
+        adtb_testkit::refused_as(
+            Err::<(), _>(reason),
+            &Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: "1:22: bundle shop-1.0 pins version 2, which the log does not hold: it is at version 1".to_owned(),
+                },
+            },
+            "1:22: bundle shop-1.0 pins version 2, which the log does not hold: it is at version 1",
+        );
         let db = opened(&rt, &[SHOP, GRANTS]);
         assert_eq!(Some(&"owner".to_owned()), owners(&db).get("shop-1.0"));
         register(&db, "web", &early).expect("web claims the failed header");
@@ -329,7 +336,15 @@ fn a_crash_at_every_flush_of_a_registration_keeps_all_of_it_or_none() {
                     );
                 }
                 None => {
-                    unknown(db.registered("shop-1.0"));
+                    adtb_testkit::refused_as(
+                        db.registered("shop-1.0").map(drop),
+                        &Error::Rejected {
+                            reason: RejectReason::UnknownBundle {
+                                bundle: "shop-1.0".to_owned(),
+                            },
+                        },
+                        "no bundle `shop-1.0`",
+                    );
                     ops.unwrap_or_else(|e| {
                         panic!("seed {at_seed}: the family is unclaimed: {e:?}")
                     });

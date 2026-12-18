@@ -77,13 +77,12 @@ fn reason(e: &Error) -> &RejectReason {
     }
 }
 
-fn is_closed(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Rejected {
-            reason: RejectReason::Closed,
-        }
-    )
+/// Assert that `got` is the refusal of a call on a closed database.
+fn closed<T: std::fmt::Debug>(got: Result<T, Error>) {
+    let closed = Error::Rejected {
+        reason: RejectReason::Closed,
+    };
+    adtb_testkit::refused_as(got, &closed, "the database is closed");
 }
 
 fn cancelled(tok: &CancelToken) -> CallOptions {
@@ -309,7 +308,7 @@ fn a_registration_held_past_close_refuses_its_calls_and_keeps_nothing_open() {
         let app = db.registered("app").expect("app binds");
         db.close().expect("close");
         let got = app.call(NAMES, &[], &CallOptions::default());
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
         assert_eq!("app", app.name());
         assert_eq!(Some(NAMES), app.ordinal("names"));
         let again = open::opened(&rt, open::FILE, &log(), &with_app());
@@ -332,13 +331,13 @@ fn closing_one_handle_closes_the_database_for_its_clones() {
         let other = db.clone();
         db.close().expect("close");
         let got = other.query_text("from c in customers select c", &[], &CallOptions::default());
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
         let got = other.begin(&TxnOptions::default()).map(drop);
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
         let got = other.registered("app");
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
         let got = other.load(&LoadOptions::default()).map(drop);
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
         other
             .close()
             .expect("closing a closed database again succeeds");
@@ -360,7 +359,7 @@ fn a_transaction_open_at_close_ends_uncommitted() {
         .expect("an insert");
         db.close().expect("close");
         let got = t.commit(None);
-        assert!(got.as_ref().is_err_and(is_closed), "{got:?}");
+        closed(got);
     });
     let after = run(&mut sim, |rt| {
         names(&open::opened(&rt, open::FILE, &log(), &with_app()))

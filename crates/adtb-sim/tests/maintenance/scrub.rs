@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use adtb::runtime::{Clock, IoError, OpKind, Runtime, Threads};
-use adtb::{CreateOptions, Database, Error, FatalReason, Log, OpenOptions};
+use adtb::{
+    CreateOptions, Database, Error, FatalReason, Log, OpenOptions, RejectReason, RetryReason,
+};
 use adtb_sim::{Action, Config, Match, OpLog, Outcome, Plan, Sim, SimRuntime, Submitted};
 use adtb_simkit::api;
 use adtb_simkit::open;
@@ -964,17 +966,17 @@ fn a_dropped_database_releases_a_real_file_while_the_worker_runs() {
     }
 }
 
-fn attempt(db: &Database, query: &str, done: &AtomicU64) {
+/// Run `query` on `db`, counting it in `done` when it succeeds. Assert that it fails only to
+/// serialize, or with `refused`.
+fn attempt(db: &Database, query: &str, refused: Option<&Error>, done: &AtomicU64) {
     match db.query_text(query, &[], &adtb::CallOptions::default()) {
         Ok(_) => {
             done.fetch_add(1, Ordering::Relaxed);
         }
-        Err(Error::Fatal { reason }) => panic!("`{query}` fails: {reason:?}"),
-        Err(Error::Rejected { reason }) => assert!(
-            !format!("{reason:?}").contains("Invalid"),
-            "`{query}` fails: {reason:?}"
-        ),
-        Err(_) => {}
+        Err(Error::Retry {
+            reason: RetryReason::Serialization { .. },
+        }) => {}
+        Err(e) => assert_eq!(refused, Some(&e), "`{query}` fails"),
     }
 }
 
@@ -1012,9 +1014,16 @@ fn scrubbing_under_real_writers_finds_nothing() {
                 while !stop.load(Ordering::Relaxed) {
                     let key = w * 1_000_000 + i % 100;
                     let name = "x".repeat(usize::try_from(i % 40).expect("small") * 100);
+                    let taken = Error::Rejected {
+                        reason: RejectReason::KeyViolation {
+                            relation: "app::users".to_owned(),
+                            key: format!("users.key({key})"),
+                        },
+                    };
                     attempt(
                         db,
                         &format!(r#"insert users {{ id: users.key({key}), name: "{name}" }}"#),
+                        Some(&taken),
                         writes,
                     );
                     attempt(
@@ -1022,12 +1031,14 @@ fn scrubbing_under_real_writers_finds_nothing() {
                         &format!(
                             r#"update u in users where key u == users.key({key}) set User {{ u with name: "y" }}"#
                         ),
+                        None,
                         writes,
                     );
                     if i % 3 == 0 {
                         attempt(
                             db,
                             &format!("delete u in users where key u == users.key({key})"),
+                            None,
                             writes,
                         );
                     }
@@ -1036,8 +1047,8 @@ fn scrubbing_under_real_writers_finds_nothing() {
             });
         }
         for round in 0..profile::deep(8) {
-            attempt(&db, "vacuum users", &writes);
-            attempt(&db, "reindex users", &writes);
+            attempt(&db, "vacuum users", None, &writes);
+            attempt(&db, "reindex users", None, &writes);
             std::thread::sleep(Duration::from_millis(50));
             assert_eq!(Vec::<String>::new(), text(&db, FINDINGS), "round {round}");
         }

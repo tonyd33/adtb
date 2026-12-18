@@ -1396,15 +1396,15 @@ fn a_doubling_concatenation_is_held_to_the_memory_grant() {
     text.push_str("return a13");
     scenario(677, |rt, db| {
         let got = send(&rt, &db, "owner", &text);
-        assert!(
-            matches!(
-                got,
-                Err(Error::Rejected {
-                    reason: RejectReason::StatementLimit { .. }
-                })
-            ),
-            "{:?}",
-            got.map(|rows| rows.len())
+        let limit = Error::Rejected {
+            reason: RejectReason::StatementLimit {
+                limit: adtb::Limit::Memory { bytes: 64 << 20 },
+            },
+        };
+        refused_as(
+            got.map(|rows| rows.len()),
+            &limit,
+            "the statement exceeded its memory limit of 67108864 bytes",
         );
     });
 }

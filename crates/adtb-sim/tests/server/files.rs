@@ -292,14 +292,16 @@ fn a_temp_relation_key_is_checked() {
             r"temp relation stage : Small key id
               insert stage from (from u in users select Small { id: 1, name: u.name })",
         );
-        assert!(
-            matches!(
-                e,
-                Error::Rejected {
-                    reason: RejectReason::KeyViolation { .. }
-                }
-            ),
-            "two rows of one insert sharing a key: {e:?}"
+        let taken = Error::Rejected {
+            reason: RejectReason::KeyViolation {
+                relation: "temp::stage".to_owned(),
+                key: "stage.key(1)".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            Err::<(), _>(e),
+            &taken,
+            "`temp::stage` would hold two rows with key `stage.key(1)`",
         );
     });
 }
@@ -318,32 +320,29 @@ fn a_temp_relation_belongs_to_its_interactive_transaction() {
             in_txn(&mut t, "from s in stage select s.name"),
             "a later call reads the rows of an earlier one"
         );
-        let e = t
-            .query_text(
-                "temp relation stage : Small key id",
-                &[],
-                &TxnCallOptions::default(),
-            )
-            .expect_err("the transaction has a temp relation of that name");
-        assert!(
-            matches!(
-                e,
-                Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                }
-            ),
-            "{e:?}"
+        let got = t.query_text(
+            "temp relation stage : Small key id",
+            &[],
+            &TxnCallOptions::default(),
         );
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "temp relation `stage` is declared twice".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(got, &invalid, "temp relation `stage` is declared twice");
         t.commit(None).expect("the transaction commits");
-        let e = failure(db, "(count(s for s in stage))");
-        assert!(
-            matches!(
-                e,
-                Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                }
-            ),
-            "a temp relation is gone when its transaction ends: {e:?}"
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail:
+                    "`stage` is a parameter of this text, but the call supplies no value for it"
+                        .to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            Err::<(), _>(failure(db, "(count(s for s in stage))")),
+            &invalid,
+            "`stage` is a parameter of this text, but the call supplies no value for it",
         );
     });
 }
@@ -360,22 +359,22 @@ fn a_failed_call_keeps_none_of_its_writes_to_temp_relations() {
             r#"temp relation stage : Small key id
                insert stage { id: 1, name: "ann" }"#,
         );
-        let e = t
-            .query_text(
-                r#"insert stage { id: 2, name: "bo" }
+        let got = t.query_text(
+            r#"insert stage { id: 2, name: "bo" }
                    insert users { id: users.key(1), name: "dup" }"#,
-                &[],
-                &TxnCallOptions::default(),
-            )
-            .expect_err("the second item collides on the key of users");
-        assert!(
-            matches!(
-                e,
-                Error::Rejected {
-                    reason: RejectReason::KeyViolation { .. }
-                }
-            ),
-            "{e:?}"
+            &[],
+            &TxnCallOptions::default(),
+        );
+        let taken = Error::Rejected {
+            reason: RejectReason::KeyViolation {
+                relation: "test::users".to_owned(),
+                key: "users.key(1)".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &taken,
+            "`test::users` would hold two rows with key `users.key(1)`",
         );
         assert_eq!(
             strings(&["1"]),

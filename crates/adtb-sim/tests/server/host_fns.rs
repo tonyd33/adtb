@@ -135,16 +135,20 @@ fn a_constraint_reaching_a_host_function_holds_at_every_write() {
     once(2, |rt| {
         let db = opened(&rt, &[NOTES, SLUGGED], deterministic());
         write(&db, r#"insert notes { body: "ok-slug" }"#).expect("a slugged note");
-        let err =
-            write(&db, r#"insert notes { body: "Not A Slug" }"#).expect_err("the constraint holds");
-        assert!(
-            matches!(
-                &err,
-                Error::Rejected {
-                    reason: RejectReason::Violated { constraint, .. }
-                } if constraint == "shop::slugged"
-            ),
-            "{err:?}"
+        let violated = Error::Rejected {
+            reason: RejectReason::Violated {
+                constraint: "shop::slugged".to_owned(),
+                report: adtb::Report::of_rows(vec![adtb::Value::ctor(
+                    0,
+                    vec![adtb::Value::Int(2), adtb::Value::text("Not A Slug")],
+                )]),
+                redacted: 0,
+            },
+        };
+        adtb_testkit::refused_as(
+            write(&db, r#"insert notes { body: "Not A Slug" }"#),
+            &violated,
+            "constraint `shop::slugged` is violated by 1 row",
         );
     });
 }

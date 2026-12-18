@@ -365,7 +365,6 @@ fn a_crash_during_an_open_with_bundles_reopens_to_the_bundle_recorded_or_not_at_
 }
 
 #[test]
-#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
     once(61, |rt| {
         let db = opened(
@@ -399,50 +398,53 @@ fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
             .ty(db.schema().principal)
             .ctor_index("Service")
             .expect("Service exists");
-        for (assertion, denied) in [
-            (Value::Int(1), false),
-            (Value::ctor(service, vec![Value::text("owner")]), true),
+        for (assertion, refusal, reason) in [
+            (
+                Value::Int(1),
+                RejectReason::Invalid {
+                    detail: "an asserted principal is a value of the schema's `Principal`"
+                        .to_owned(),
+                },
+                "an asserted principal is a value of the schema's `Principal`",
+            ),
+            (
+                Value::ctor(service, vec![Value::text("owner")]),
+                RejectReason::Denied {
+                    detail:
+                        "a service principal is the role the handle acts as; it is never asserted"
+                            .to_owned(),
+                },
+                "denied: a service principal is the role the handle acts as; it is never asserted",
+            ),
         ] {
             let opts = CallOptions {
                 assert: Some(assertion),
                 ..CallOptions::default()
             };
             let got = web.call(1, &[], &opts);
-            assert!(
-                matches!(
-                    got,
-                    Err(Error::Rejected {
-                        reason: RejectReason::Denied { .. }
-                    })
-                ) == denied,
-                "{got:?}"
-            );
-            if !denied {
-                assert!(
-                    matches!(
-                        got,
-                        Err(Error::Rejected {
-                            reason: RejectReason::Invalid { .. }
-                        })
-                    ),
-                    "{got:?}"
-                );
-            }
+            adtb_testkit::refused_as(got.map(drop), &Error::Rejected { reason: refusal }, reason);
             assert_eq!(before, renewed(), "a refused principal writes no renewal");
         }
         let got = web.call_arrow(1, &[Value::Int(1)], &CallOptions::default());
-        assert!(
-            matches!(
-                got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                })
-            ),
-            "{got:?}"
-        );
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "`names` takes 0 arguments, not 1".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(got.map(drop), &invalid, "`names` takes 0 arguments, not 1");
         assert_eq!(before, renewed(), "a refused Arrow call writes no renewal");
         let got = web.call_arrow(2, &[Value::Int(1)], &CallOptions::default());
-        assert!(matches!(got, Err(Error::Fatal { .. })), "{got:?}");
+        let malformed = Error::Fatal {
+            reason: adtb::FatalReason::Malformed {
+                detail: "argument 1 of `add` is not a value of its declared parameter type"
+                    .to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            got.map(drop),
+            &malformed,
+            "fatal: malformed: argument 1 of `add` is not a value of its declared parameter type",
+        );
         assert_eq!(before, renewed(), "a refused value writes no renewal");
         assert!(query(&db, "from u in auth::users select u.name").is_empty());
         web.call(1, &[], &CallOptions::default())
@@ -632,22 +634,23 @@ fn admission_ended_transaction_does_not_renew() {
             )
             .expect("the concurrent writer commits");
         assert!(updated.is_empty(), "an update returns no result");
-        let failed = t
-            .query_text(
-                r#"update u in auth::users set auth::User { u with name: "old" }"#,
-                &[],
-                &adtb::TxnCallOptions::default(),
-            )
-            .expect_err("the old writer fails serialization");
-        assert!(
-            matches!(
-                failed,
-                Error::Retry {
-                    reason: adtb::RetryReason::Serialization { .. }
-                }
-            ),
-            "{failed:?}"
+        let txn = t.id();
+        let got = t.query_text(
+            r#"update u in auth::users set auth::User { u with name: "old" }"#,
+            &[],
+            &adtb::TxnCallOptions::default(),
         );
+        let failed = Error::Retry {
+            reason: adtb::RetryReason::Serialization {
+                txn,
+                on: adtb::ConflictOn::Relation("auth::users.User".to_owned()),
+            },
+        };
+        let reason = format!(
+            "transaction {} conflicts with a concurrent transaction on `auth::users.User`; retry",
+            txn.0
+        );
+        adtb_testkit::refused_as(got, &failed, &reason);
         sleep(&rt, 4 * HOUR);
         let got = t.call(&web, 1, &[], &adtb::TxnCallOptions::default());
         assert_eq!(

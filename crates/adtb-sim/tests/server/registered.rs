@@ -88,11 +88,15 @@ fn asserting(p: Value) -> CallOptions {
     }
 }
 
-fn reason(e: &Error) -> &RejectReason {
-    match e {
-        Error::Rejected { reason } => reason,
-        other => panic!("not a rejection: {other:?}"),
-    }
+/// Assert that `got` is the refusal of a malformed argument with `detail`.
+#[track_caller]
+fn malformed<T: std::fmt::Debug>(got: Result<T, Error>, detail: &str) {
+    let malformed = Error::Fatal {
+        reason: FatalReason::Malformed {
+            detail: detail.to_owned(),
+        },
+    };
+    adtb_testkit::refused_as(got, &malformed, &format!("fatal: malformed: {detail}"));
 }
 
 #[test]
@@ -157,12 +161,15 @@ fn an_assertion_that_is_no_principal_is_invalid() {
         let db = open::opened(&rt, open::FILE, &log(), &with(vec![app()]));
         let app = db.registered("app").expect("app is registered");
         let got = app.call(ME, &[], &asserting(text("ann")));
-        assert!(
-            matches!(
-                got.as_ref().map_err(reason),
-                Err(RejectReason::Invalid { .. })
-            ),
-            "{got:?}"
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "an asserted principal is a value of the schema's `Principal`".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &invalid,
+            "an asserted principal is a value of the schema's `Principal`",
         );
     });
 }
@@ -176,12 +183,15 @@ fn a_registration_calls_only_in_a_transaction_of_its_own_database() {
         let app = other.registered("app").expect("app is registered");
         let mut t = db.begin(&TxnOptions::default()).expect("begin");
         let got = t.call(&app, NAMES, &[], &TxnCallOptions::default());
-        assert!(
-            matches!(
-                got.as_ref().map_err(reason),
-                Err(RejectReason::Invalid { .. })
-            ),
-            "{got:?}"
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "a registration calls only in a transaction of its own database".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &invalid,
+            "a registration calls only in a transaction of its own database",
         );
     });
 }
@@ -201,26 +211,14 @@ fn admission_checks_unused_parameters_before_running_a_write() {
         let db = Database::open_in(rt, "app.adt", &log(), &with(vec![reg]))
             .expect("the admission fixture opens");
         let app = db.registered("app").expect("app binds");
-        let got = app.call(1, &[Value::Int(128)], &CallOptions::default());
-        assert!(
-            matches!(
-                got,
-                Err(Error::Fatal {
-                    reason: FatalReason::Malformed { .. }
-                })
-            ),
-            "{got:?}"
+        malformed(
+            app.call(1, &[Value::Int(128)], &CallOptions::default()),
+            "argument 1 of `unused` is not a value of its declared parameter type",
         );
         assert!(printed(result(&db, "from c in shop::customers select c.name")).is_empty());
-        let got = app.call_arrow(1, &[Value::Int(128)], &CallOptions::default());
-        assert!(
-            matches!(
-                got,
-                Err(Error::Fatal {
-                    reason: FatalReason::Malformed { .. }
-                })
-            ),
-            "{got:?}"
+        malformed(
+            app.call_arrow(1, &[Value::Int(128)], &CallOptions::default()),
+            "argument 1 of `unused` is not a value of its declared parameter type",
         );
         let mut t = db.begin(&TxnOptions::default()).expect("begin");
         let good = t
@@ -228,14 +226,9 @@ fn admission_checks_unused_parameters_before_running_a_write() {
             .expect("a valid call stays pending");
         assert!(matches!(good, InTxn::Pending(_)));
         let bad = t.call(&app, 1, &[Value::Int(128)], &TxnCallOptions::default());
-        assert!(
-            matches!(
-                bad,
-                Err(Error::Fatal {
-                    reason: FatalReason::Malformed { .. }
-                })
-            ),
-            "{bad:?}"
+        malformed(
+            bad,
+            "argument 1 of `unused` is not a value of its declared parameter type",
         );
         assert_eq!(
             vec!["1"],
@@ -380,8 +373,6 @@ fn admission_cases() -> Vec<AdmissionCase> {
 }
 
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
-#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn admission_validates_all_representations_at_each_public_call_boundary() {
     once(31, |rt| {
         let db = Database::open_in(
@@ -395,37 +386,18 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
         let mut t = db.begin(&TxnOptions::default()).expect("begin");
         for (name, good, bad) in admission_cases() {
             let ordinal = app.ordinal(name).expect("the callable exists");
+            let detail =
+                format!("argument 1 of `{name}` is not a value of its declared parameter type");
             for arg in bad {
                 let args = [arg];
-                let got = app.call(ordinal, &args, &CallOptions::default());
-                assert!(
-                    matches!(
-                        got,
-                        Err(Error::Fatal {
-                            reason: FatalReason::Malformed { .. }
-                        })
-                    ),
-                    "{name} {args:?}: {got:?}"
+                malformed(app.call(ordinal, &args, &CallOptions::default()), &detail);
+                malformed(
+                    app.call_arrow(ordinal, &args, &CallOptions::default()),
+                    &detail,
                 );
-                let got = app.call_arrow(ordinal, &args, &CallOptions::default());
-                assert!(
-                    matches!(
-                        got,
-                        Err(Error::Fatal {
-                            reason: FatalReason::Malformed { .. }
-                        })
-                    ),
-                    "Arrow {name} {args:?}: {got:?}"
-                );
-                let got = t.call(&app, ordinal, &args, &TxnCallOptions::default());
-                assert!(
-                    matches!(
-                        got,
-                        Err(Error::Fatal {
-                            reason: FatalReason::Malformed { .. }
-                        })
-                    ),
-                    "interactive {name} {args:?}: {got:?}"
+                malformed(
+                    t.call(&app, ordinal, &args, &TxnCallOptions::default()),
+                    &detail,
                 );
             }
             for arg in good {
@@ -476,14 +448,17 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
             &[],
             &CallOptions::default(),
         );
-        assert!(
-            matches!(
-                got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Violated { .. }
-                })
-            ),
-            "a domain still rejects a stored value: {got:?}"
+        let violated = Error::Rejected {
+            reason: RejectReason::Violated {
+                constraint: "shop::Positive.domain".to_owned(),
+                report: adtb::Report::of_rows(vec![Value::Int(-1)]),
+                redacted: 0,
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &violated,
+            "constraint `shop::Positive.domain` is violated by 1 row",
         );
         assert_eq!(
             vec!["0"],

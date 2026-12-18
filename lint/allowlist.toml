@@ -209,39 +209,8 @@
 "crates/adtb-testkit/tests/serial.rs" = 3
 
 [loose_refusals]
-"crates/adtb-codegen-tests/tests/calls.rs" = 1
-"crates/adtb-lang/src/elab/tests/adhoc.rs" = 2
-"crates/adtb-lang/src/elab/tests/mod.rs" = 1
-"crates/adtb-lang/src/elab/tests/writes.rs" = 1
-"crates/adtb-lang/src/evolve_tests.rs" = 1
-"crates/adtb-lang/src/parse/tests.rs" = 3
-"crates/adtb-lang/src/schema_tests.rs" = 1
-"crates/adtb-reference/tests/forms.rs" = 1
-"crates/adtb-reference/tests/internal.rs" = 1
-"crates/adtb-shell/tests/shell.rs" = 4
-"crates/adtb-sim/tests/execution/checked_registration.rs" = 4
-"crates/adtb-sim/tests/execution/derived_index.rs" = 5
-"crates/adtb-sim/tests/execution/loads.rs" = 4
-"crates/adtb-sim/tests/execution/system_writes.rs" = 1
-"crates/adtb-sim/tests/execution/tasks.rs" = 2
 "crates/adtb-sim/tests/export/arrow_ipc.rs" = 2
-"crates/adtb-sim/tests/maintenance/scrub.rs" = 1
-"crates/adtb-sim/tests/server/api.rs" = 5
-"crates/adtb-sim/tests/server/api_real_file.rs" = 4
-"crates/adtb-sim/tests/server/bundles.rs" = 5
-"crates/adtb-sim/tests/server/embedding.rs" = 6
-"crates/adtb-sim/tests/server/files.rs" = 4
-"crates/adtb-sim/tests/server/host_fns.rs" = 1
-"crates/adtb-sim/tests/server/principal.rs" = 4
-"crates/adtb-sim/tests/server/registered.rs" = 9
-"crates/adtb-sim/tests/server/server_adhoc.rs" = 1
-"crates/adtb-sim/tests/server/server_authority.rs" = 5
-"crates/adtb-sim/tests/server/server_commands.rs" = 3
 "crates/adtb-testkit/tests/differential.rs" = 1
-"crates/adtb/src/api/tests/backup/faults.rs" = 1
-"crates/adtb/src/api/tests/backup/mod.rs" = 1
-"crates/adtb/src/api/tests/lost_bitmap.rs" = 1
-"crates/adtb/src/tests/history.rs" = 1
 
 [new_text]
 "crates/adtb/src/api/mod.rs" = 1
@@ -568,8 +537,7 @@
 "crates/adtb-sim/tests/maintenance/maintenance_faults.rs" = 2
 "crates/adtb-sim/tests/maintenance/reindex_interleavings.rs" = 1
 "crates/adtb-sim/tests/maintenance/reindex_review.rs" = 1
-"crates/adtb-sim/tests/server/bundles.rs" = 4
-"crates/adtb-sim/tests/server/registered.rs" = 2
+"crates/adtb-sim/tests/server/bundles.rs" = 3
 "crates/adtb-sim/tests/storage/damage_search/consumers.rs" = 1
 "crates/adtb-sim/tests/storage/damage_search/judge.rs" = 4
 "crates/adtb-sim/tests/storage/damage_search/mod.rs" = 4

@@ -1556,14 +1556,14 @@ from n in [1] select gate(n)";
     t.query_text("insert items { n: 2 }", &[], &TxnCallOptions::default())
         .unwrap();
     mark_items_key_index(&f.db);
-    assert!(
-        matches!(
-            t.commit(None),
-            Err(Error::Fatal {
-                reason: adtb::FatalReason::Quarantined { .. }
-            })
-        ),
-        "the interactive commit is refused"
+    adtb_testkit::refused_as(
+        t.commit(None).map(drop),
+        &Error::Fatal {
+            reason: adtb::FatalReason::Quarantined {
+                what: "shop::items key id".to_owned(),
+            },
+        },
+        "fatal: shop::items key id is quarantined",
     );
     assert_eq!(0, f.items());
 }
@@ -1605,14 +1605,15 @@ fn a_verify_task_runs_on_a_damaged_commit_log<R: Runtime>(rt: &R) {
             },
             Err(e) => e,
         };
-        assert!(
-            matches!(
-                err,
-                Error::Fatal {
-                    reason: adtb::FatalReason::Quarantined { .. }
-                }
-            ),
-            "{text}: {err:?}"
+        let quarantined = Error::Fatal {
+            reason: adtb::FatalReason::Quarantined {
+                what: "the database".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            Err::<(), _>(err),
+            &quarantined,
+            "fatal: the database is quarantined",
         );
     };
     refused("from i in items select i");

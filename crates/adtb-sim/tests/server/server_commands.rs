@@ -30,16 +30,15 @@ fn opened_schema(rt: &SimRuntime) -> Database<SimRuntime> {
         .expect("schema database opens")
 }
 
-fn denied(got: Result<(), Error>) {
-    assert!(
-        matches!(
-            got,
-            Err(Error::Rejected {
-                reason: RejectReason::Denied { .. }
-            })
-        ),
-        "{got:?}"
-    );
+/// Assert that `got` is a refusal as denied, with `detail`.
+#[track_caller]
+fn denied(got: Result<(), Error>, detail: &str) {
+    let denied = Error::Rejected {
+        reason: RejectReason::Denied {
+            detail: detail.to_owned(),
+        },
+    };
+    adtb_testkit::refused_as(got, &denied, &format!("denied: {detail}"));
 }
 
 const CATALOG_SPEC: &str = include_str!("../../../../docs/spec/catalog.md");
@@ -242,21 +241,18 @@ fn audit_denied(db: &Database<SimRuntime>, role: &str) -> usize {
     .len()
 }
 
-/// Assert `got` is `Denied` naming `needle`, and one more refusal of `role` is in the audit.
+/// Assert `got` is `Denied` as `role` lacks `capability`, and one more refusal of `role` is in
+/// the audit.
+#[track_caller]
 fn refused_and_audited(
     db: &Database<SimRuntime>,
     role: &str,
     text: &str,
-    needle: &str,
+    capability: &str,
     got: Result<(), Error>,
     before: usize,
 ) {
-    match &got {
-        Err(Error::Rejected {
-            reason: RejectReason::Denied { detail },
-        }) => assert!(detail.contains(needle), "{text}: {detail}"),
-        other => panic!("{text}: {other:?}"),
-    }
+    denied(got, &format!("role `{role}` lacks `{capability}`"));
     assert_eq!(before + 1, audit_denied(db, role), "{text}");
 }
 
@@ -282,7 +278,7 @@ fn every_command_that_runs_checks_the_capability_the_catalog_part_names() {
         for row in COMMANDS {
             for &(text, capabilities) in row.forms {
                 let before = audit_denied(&db, "none");
-                refused_and_audited(&db, "none", text, "`adhoc`", task(&rt, &none, text), before);
+                refused_and_audited(&db, "none", text, "adhoc", task(&rt, &none, text), before);
                 let before = audit_denied(&db, "adhoc");
                 let needed = capabilities[0].name();
                 refused_and_audited(&db, "adhoc", text, needed, task(&rt, &bare, text), before);
@@ -348,14 +344,23 @@ fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() 
         let web = authority.session("web").expect("session");
         let owner = authority.session("owner").expect("session");
         for text in COMMANDS.iter().flat_map(|r| r.unsupported) {
-            denied(task(&rt, &web, text));
+            denied(task(&rt, &web, text), "role `web` lacks `adhoc`");
         }
         authority
             .grant_capability("web", Capability::Adhoc, false)
             .expect("grant");
-        for text in COMMANDS.iter().flat_map(|r| r.unsupported) {
+        for (row, text) in COMMANDS
+            .iter()
+            .flat_map(|r| r.unsupported.iter().map(move |t| (r, t)))
+        {
             let before = audit_denied(&db, "web");
-            denied(task(&rt, &web, text));
+            let detail = match row.capability.split('`').nth(1) {
+                Some(capability) => format!("role `web` lacks `{capability}`"),
+                None => {
+                    "this command as written runs only for the embedded owner's role".to_owned()
+                }
+            };
+            denied(task(&rt, &web, text), &detail);
             assert_eq!(before + 1, audit_denied(&db, "web"), "{text}");
             let got = task(&rt, &owner, text);
             assert!(
@@ -367,7 +372,10 @@ fn a_command_the_engine_does_not_run_is_refused_after_what_the_role_must_hold() 
         for text in COMMANDS.iter().flat_map(|r| r.unsupported) {
             let got = task(&rt, &web, text);
             if OWNER_ONLY_UNSUPPORTED.contains(text) {
-                denied(got);
+                denied(
+                    got,
+                    "this command as written runs only for the embedded owner's role",
+                );
             } else {
                 assert!(
                     format!("{got:?}").contains("does not run"),
@@ -428,7 +436,7 @@ fn a_read_grant_revoked_while_queued_stops_the_text_with_its_audit_row() {
             .revoke(&owner, "revoke read catalog::roles from dba")
             .expect("revoke");
         release(&rt, &q);
-        denied(finish(&rt, &task));
+        denied(finish(&rt, &task), "role `dba` may not run this text");
         assert_eq!(1, audit_denied(&q.db, "dba"));
     });
 }
@@ -575,7 +583,7 @@ fn a_revoke_while_queued_stops_the_task_with_denied_and_its_audit_row() {
             .revoke_capability("dba", Capability::Maintain)
             .expect("revoke");
         release(&rt, &q);
-        denied(finish(&rt, &task));
+        denied(finish(&rt, &task), "role `dba` lacks `maintain`");
         assert_eq!(1, audit_denied(&q.db, "dba"));
         assert_eq!(0, audit_calls(&q.db, "dba"));
     });
@@ -593,7 +601,7 @@ fn a_revoke_of_adhoc_while_queued_stops_the_task() {
             .revoke_capability("dba", Capability::Adhoc)
             .expect("revoke");
         release(&rt, &q);
-        denied(finish(&rt, &task));
+        denied(finish(&rt, &task), "role `dba` lacks `adhoc`");
         assert_eq!(1, audit_denied(&q.db, "dba"));
     });
 }
@@ -902,7 +910,10 @@ fn an_audit_mark_writes_no_row_and_leaves_refusals_denied() {
         db.testing()
             .plant(Plant::Mark(audit_key(&db)))
             .expect("mark");
-        denied(task(&rt, &ops, "from s in secrets select s"));
+        denied(
+            task(&rt, &ops, "from s in secrets select s"),
+            "role `ops` may not run this text",
+        );
         task(&rt, &owner, "verify").expect("verify");
         let rows = "from a in catalog::audit select a.seq";
         let audit = query(&db, rows);
@@ -994,7 +1005,10 @@ fn a_refused_call_forces_no_rerun_of_another_roles_write() {
             rt.yield_now();
         }
         write(&db, "insert items { n: 2 }");
-        denied(task(&rt, &viewer, "vacuum items"));
+        denied(
+            task(&rt, &viewer, "vacuum items"),
+            "role `viewer` lacks `maintain`",
+        );
         gate.open.store(true, Ordering::Release);
         let Completion::Committed { attempts, .. } = completion(&rt, &gated) else {
             panic!("the write commits");
@@ -1166,14 +1180,15 @@ fn a_vacuum_never_precedes_a_write_in_one_text() {
         let db = counted(&rt, 2);
         let session = db.role_authority().session("owner").expect("session");
         let refused = task(&rt, &session, &format!("vacuum items\n{TOUCH}"));
-        assert!(
-            matches!(
-                refused,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                })
-            ),
-            "{refused:?}"
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "`vacuum` does not run inside a transaction".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            refused,
+            &invalid,
+            "`vacuum` does not run inside a transaction",
         );
         assert_eq!(vec!["0"], value(&db));
         db.close().unwrap();

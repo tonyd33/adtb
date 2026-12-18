@@ -28,15 +28,7 @@ fn ordinary_program_insert_into_catalog_is_denied() {
         let db = Database::open_in(rt, "system.adt", &Log::new([SCHEMA]), &open::options(2))
             .expect("open database");
         let result = db.query_text(INSERT_MAPPING, &[], &CallOptions::default());
-        assert!(
-            matches!(
-                result,
-                Err(Error::Rejected {
-                    reason: RejectReason::Denied { .. }
-                })
-            ),
-            "ordinary catalog insert must be Denied, got {result:?}"
-        );
+        denied(result, "catalog::peer_mappings");
         assert!(
             api::printed(api::result(
                 &db,

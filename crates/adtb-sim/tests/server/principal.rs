@@ -190,17 +190,19 @@ fn outcomes(db: &Database<SimRuntime>, assertion: Value) -> [Result<(), Error>; 
     ]
 }
 
+/// Assert that an ad hoc call, a registered call and a Begin each refuse the principal whose
+/// one field is `field` as no value of the schema's `Principal`.
+#[track_caller]
 fn refused_by_every_entry(db: &Database<SimRuntime>, field: Value) {
-    let outcomes = outcomes(db, assertion(db, field));
-    assert!(
-        outcomes.iter().all(|got| matches!(
-            got,
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid { .. }
-            })
-        )),
-        "ad hoc, registered and Begin must refuse an invalid principal: {outcomes:?}"
-    );
+    let detail = "an asserted principal is a value of the schema's `Principal`";
+    let invalid = Error::Rejected {
+        reason: RejectReason::Invalid {
+            detail: detail.to_owned(),
+        },
+    };
+    for got in outcomes(db, assertion(db, field)) {
+        adtb_testkit::refused_as(got, &invalid, detail);
+    }
 }
 
 fn values(mut results: Vec<adtb::DynRows>) -> Vec<Value> {
@@ -301,16 +303,19 @@ fn service_assertion_denial_precedes_nested_field_validation() {
             .ty(db.schema().principal)
             .ctor_index("Service")
             .unwrap();
-        let got = outcomes(&db, Value::ctor(service, vec![Value::Int(7)]));
-        assert!(
-            got.iter().all(|got| matches!(
+        let denied = Error::Rejected {
+            reason: RejectReason::Denied {
+                detail: "a service principal is the role the handle acts as; it is never asserted"
+                    .to_owned(),
+            },
+        };
+        for got in outcomes(&db, Value::ctor(service, vec![Value::Int(7)])) {
+            adtb_testkit::refused_as(
                 got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Denied { .. }
-                })
-            )),
-            "{got:?}"
-        );
+                &denied,
+                "denied: a service principal is the role the handle acts as; it is never asserted",
+            );
+        }
     });
 }
 
@@ -350,30 +355,40 @@ fn newtype_predicates_remain_write_only_while_representations_are_checked() {
         let db = open_with(rt, declarations, "number: Positive");
         accepted_by_every_entry(&db, Value::Int(-1));
         refused_by_every_entry(&db, Value::Int(128));
-        assert!(matches!(
+        let violated = Error::Rejected {
+            reason: RejectReason::Violated {
+                constraint: "identity::Positive.domain".to_owned(),
+                report: adtb::Report::of_rows(vec![Value::Int(-1)]),
+                redacted: 0,
+            },
+        };
+        adtb_testkit::refused_as(
             db.query_text(
                 "insert identity::items { number: identity::Positive(-1) }",
                 &[],
-                &CallOptions::default()
+                &CallOptions::default(),
             ),
-            Err(Error::Rejected {
-                reason: RejectReason::Violated { .. }
-            })
-        ));
+            &violated,
+            "constraint `identity::Positive.domain` is violated by 1 row",
+        );
         let opts = CallOptions {
             assert: Some(assertion(&db, Value::Int(128))),
             ..CallOptions::default()
         };
-        assert!(matches!(
+        let invalid = Error::Rejected {
+            reason: RejectReason::Invalid {
+                detail: "an asserted principal is a value of the schema's `Principal`".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
             db.query_text(
                 "insert identity::items { number: identity::Positive(1) }",
                 &[],
-                &opts
+                &opts,
             ),
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid { .. }
-            })
-        ));
+            &invalid,
+            "an asserted principal is a value of the schema's `Principal`",
+        );
         assert_eq!(
             vec![Value::Int(0)],
             result(&db, "count(i for i in identity::items)")

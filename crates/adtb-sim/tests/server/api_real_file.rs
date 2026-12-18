@@ -231,16 +231,32 @@ fn a_closed_database_holds_no_file_open() {
     assert_eq!(vec![r#""ann""#], names(&db));
 }
 
+/// Assert that `got` refuses migration 2, which removes a relation that does not exist.
+fn missing_removed(got: Result<(), OpenError>) {
+    let reason = match got {
+        Err(OpenError::MigrationRefused { version: 2, reason }) => reason,
+        other => panic!("not a refusal of migration 2: {other:?}"),
+    };
+    let refused = adtb::Error::Rejected {
+        reason: adtb::RejectReason::SchemaRefused {
+            operator: "".to_owned(),
+            detail: "expected `constructor`, found `relation`".to_owned(),
+        },
+    };
+    refused_as(
+        Err::<(), _>(reason),
+        &refused,
+        "expected `constructor`, found `relation`",
+    );
+}
+
 #[test]
 fn a_failed_open_holds_no_file_open() {
     let dir = scratch("refused");
     let rt = OsRuntime::new(dir.to_path_buf(), Backend::Pool { threads: 2 });
     let refused = Log::new([SHOP, "module shop\nremove relation missing"]);
     let got = Database::open_in(rt.clone(), "shop.adt", &refused, &options());
-    assert!(
-        matches!(got, Err(OpenError::MigrationRefused { version: 2, .. })),
-        "{got:?}"
-    );
+    missing_removed(got.map(drop));
     assert_eq!(Vec::<PathBuf>::new(), open_under(&dir));
     drop(rt);
 }
@@ -251,10 +267,7 @@ fn a_refused_create_leaves_no_file_behind() {
     let path = dir.join("shop.adt");
     let refused = Log::new([SHOP, "module shop\nremove relation missing"]);
     let got = adtb::open(&path, &refused, &options()).map(drop);
-    assert!(
-        matches!(got, Err(OpenError::MigrationRefused { version: 2, .. })),
-        "{got:?}"
-    );
+    missing_removed(got.map(drop));
     let left: Vec<PathBuf> = std::fs::read_dir(&*dir)
         .expect("the directory")
         .map(|e| e.expect("an entry").path())
@@ -397,10 +410,7 @@ fn a_refused_create_on_a_file_it_found_empty_keeps_it_empty_and_makes_no_log() {
     std::fs::write(&path, b"").expect("an empty file");
     let refused = Log::new([SHOP, "module shop\nremove relation missing"]);
     let got = adtb::open(&path, &refused, &options()).map(drop);
-    assert!(
-        matches!(got, Err(OpenError::MigrationRefused { version: 2, .. })),
-        "{got:?}"
-    );
+    missing_removed(got.map(drop));
     assert_eq!(
         vec![std::ffi::OsString::from("shop.adt")],
         entries(&dir),
@@ -658,14 +668,15 @@ fn open_returns_on_a_real_file_cut_before_the_first_roles_page() {
         &[],
         &CallOptions::default(),
     );
-    assert!(
-        matches!(
-            said,
-            Err(adtb::Error::Fatal {
-                reason: adtb::FatalReason::Quarantined { .. },
-            })
-        ),
-        "{said:?}"
+    let quarantined = adtb::Error::Fatal {
+        reason: adtb::FatalReason::Quarantined {
+            what: "the database".to_owned(),
+        },
+    };
+    refused_as(
+        said.map(drop),
+        &quarantined,
+        "fatal: the database is quarantined",
     );
     db.close().expect("a close");
 }

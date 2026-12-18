@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use adtb::runtime::Threads;
 use adtb::{
     CallOptions, Database, Error, Limit, Log, OpenError, OpenOptions, Position, RejectReason,
-    RetryReason, TxnCallOptions, TxnOptions, Value,
+    RetryReason, TxnCallOptions, TxnId, TxnOptions, Value,
 };
 use adtb_lang::types::{Base, Ty};
 use adtb_sim::{Config, Sim, SimRuntime};
@@ -184,10 +184,16 @@ insert notes { id: notes.key(1), body: "b" }"#,
             &[],
             &CallOptions::default(),
         );
-        let err = got.expect_err("the second item collides on the key");
-        assert!(
-            matches!(reason(&err), RejectReason::KeyViolation { relation, .. } if relation == "shop::notes"),
-            "{err:?}"
+        let taken = Error::Rejected {
+            reason: RejectReason::KeyViolation {
+                relation: "shop::notes".to_owned(),
+                key: "notes.key(1)".to_owned(),
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &taken,
+            "`shop::notes` would hold two rows with key `notes.key(1)`",
         );
         assert!(query(&db, "from n in notes select n.body").is_empty());
     });
@@ -456,13 +462,19 @@ fn a_call_whose_deadline_passed_before_it_starts_is_refused_with_deadline_exceed
 
 const NOTES: &str = "from n in notes select n.body";
 
-fn is_serialization(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Retry {
-            reason: RetryReason::Serialization { .. }
-        }
-    )
+/// Assert that `got` is the serialization failure of transaction `txn` on the notes.
+fn serialization<T: std::fmt::Debug>(got: Result<T, Error>, txn: TxnId) {
+    let serialization = Error::Retry {
+        reason: RetryReason::Serialization {
+            txn,
+            on: adtb::ConflictOn::Relation("shop::notes.Note".to_owned()),
+        },
+    };
+    let reason = format!(
+        "transaction {} conflicts with a concurrent transaction on `shop::notes.Note`; retry",
+        txn.0
+    );
+    adtb_testkit::refused_as(got, &serialization, &reason);
 }
 
 const BUMP: &str = "update n in notes where key n == notes.key(1) set Note { n with body: b }";
@@ -494,7 +506,7 @@ fn concurrent_interactive_transactions_fail_one_with_a_serialization_failure() {
             let err = b
                 .query_text(BUMP, &body("b"), &TxnCallOptions::default())
                 .expect_err("b writes the row a committed after b's snapshot");
-            assert!(is_serialization(&err), "seed {seed}: {err:?}");
+            serialization(Err::<(), _>(err.clone()), b.id());
             let later = b.query_text(NAMES, &[], &TxnCallOptions::default());
             assert_eq!(
                 Err(err.clone()),
@@ -600,8 +612,10 @@ fn the_retrying_closure_returns_the_failure_once_its_attempts_are_spent() {
         let db = open::opened(&rt, open::FILE, &log(), &options(4));
         seed_note(&db);
         let mut runs = 0;
+        let mut last = None;
         let got = db.transact(&TxnOptions::default(), 2, |t| {
             runs += 1;
+            last = Some(t.id());
             in_txn(t, "from n in notes select n.body");
             db.query_text(
                 BUMP,
@@ -612,7 +626,7 @@ fn the_retrying_closure_returns_the_failure_once_its_attempts_are_spent() {
             t.query_text(BUMP, &body("mine"), &TxnCallOptions::default())
         });
         assert_eq!(2, runs);
-        assert!(got.as_ref().is_err_and(is_serialization), "{got:?}");
+        serialization(got, last.expect("an attempt ran"));
     });
 }
 
@@ -630,14 +644,20 @@ fn the_retrying_closure_does_not_rerun_other_failures() {
             )
         });
         assert_eq!(1, runs);
-        assert!(
-            matches!(
-                &got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Violated { .. }
-                })
-            ),
-            "{got:?}"
+        let violated = Error::Rejected {
+            reason: RejectReason::Violated {
+                constraint: "shop::paid".to_owned(),
+                report: adtb::Report::of_rows(vec![Value::ctor(
+                    0,
+                    vec![Value::Int(1), Value::text("ann")],
+                )]),
+                redacted: 0,
+            },
+        };
+        adtb_testkit::refused_as(
+            got,
+            &violated,
+            "constraint `shop::paid` is violated by 1 row",
         );
     });
 }
@@ -782,7 +802,10 @@ fn a_row_too_large_takes_precedence_over_a_key_violation() {
 
 #[test]
 fn a_migration_declaring_a_constructor_that_can_never_fit_is_refused_naming_it() {
-    for (seed, (n, ty)) in [(600, "Decimal 0"), (4000, "Text")].into_iter().enumerate() {
+    for (seed, (n, ty, size)) in [(600, "Decimal 0", 9640), (4000, "Text", 8532)]
+        .into_iter()
+        .enumerate()
+    {
         once(seed as u64, |rt| {
             let got = Database::open_in(
                 rt,
@@ -790,16 +813,26 @@ fn a_migration_declaring_a_constructor_that_can_never_fit_is_refused_naming_it()
                 &Log::new([SHOP.to_string(), wide(n, ty)]),
                 &options(4),
             );
-            match got {
-                Err(OpenError::MigrationRefused {
-                    version: 2,
-                    reason:
-                        Error::Rejected {
-                            reason: RejectReason::SchemaRefused { detail, .. },
-                        },
-                }) => assert!(detail.contains("wides.Wide"), "seed {seed}: {detail}"),
+            let reason = match got {
+                Err(OpenError::MigrationRefused { version: 2, reason }) => reason,
                 other => panic!("seed {seed}: {n} fields of {ty} are not refused: {other:?}"),
-            }
+            };
+            let migration = wide(n, ty);
+            let operator = migration.lines().nth(1).expect("the type's operator");
+            let detail = format!(
+                "constructor relation wides.Wide stores its smallest row in {size} bytes, over the row limit of 8144"
+            );
+            let refused = Error::Rejected {
+                reason: RejectReason::SchemaRefused {
+                    operator: operator.to_owned(),
+                    detail: detail.clone(),
+                },
+            };
+            adtb_testkit::refused_as(
+                Err::<(), _>(reason),
+                &refused,
+                &format!("`{operator}`: {detail}"),
+            );
         });
     }
 }
@@ -893,10 +926,11 @@ fn seed_notes(db: &Database<SimRuntime>) {
 fn exists_beside_an_insert(
     db: &Database<SimRuntime>,
     exists: &str,
-) -> [Result<Position, Error>; 2] {
+) -> [(TxnId, Result<Position, Error>); 2] {
     let opts = TxnCallOptions::default;
     let mut a = db.begin(&TxnOptions::default()).expect("begin a");
     let mut b = db.begin(&TxnOptions::default()).expect("begin b");
+    let ids = (a.id(), b.id());
     in_txn(&mut a, exists);
     in_txn(
         &mut b,
@@ -910,7 +944,7 @@ fn exists_beside_an_insert(
     let b_wrote = b.query_text(r#"insert notes { body: "b" }"#, &[], &opts());
     let a_ended = a_wrote.and_then(|_| a.commit(None));
     let b_ended = b_wrote.and_then(|_| b.commit(None));
-    [a_ended, b_ended]
+    [(ids.0, a_ended), (ids.1, b_ended)]
 }
 
 #[test]
@@ -921,7 +955,10 @@ fn an_exists_that_stopped_at_a_row_does_not_conflict_with_an_insert_beside_it() 
             seed_notes(&db);
             exists_beside_an_insert(&db, r#"exists n in notes where n.body == "first""#)
         });
-        assert!(ends.iter().all(Result::is_ok), "seed {seed}: {ends:?}");
+        assert!(
+            ends.iter().map(|(_, end)| end).all(Result::is_ok),
+            "seed {seed}: {ends:?}"
+        );
     }
 }
 
@@ -933,11 +970,14 @@ fn an_exists_that_read_every_row_conflicts_with_an_insert_beside_it() {
             seed_notes(&db);
             exists_beside_an_insert(&db, r#"exists n in notes where n.body == "none""#)
         });
-        assert!(
-            ends.iter().any(|e| e.as_ref().is_err_and(is_serialization)),
-            "seed {seed}: {ends:?}"
-        );
-        assert!(ends.iter().any(Result::is_ok), "seed {seed}: {ends:?}");
+        let mut failed = 0;
+        for (txn, end) in ends {
+            if let Err(e) = end {
+                failed += 1;
+                serialization(Err::<(), _>(e), txn);
+            }
+        }
+        assert_eq!(1, failed, "seed {seed}: one transaction commits");
     }
 }
 

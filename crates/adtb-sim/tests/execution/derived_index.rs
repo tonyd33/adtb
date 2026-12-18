@@ -9,10 +9,11 @@ use adtb_testkit::profile::{assert_reached, sweep};
 
 use std::sync::{Arc, Mutex};
 
+use adtb::Value as Val;
 use adtb::runtime::Threads;
 use adtb::{
-    AdHocTransaction, CallOptions, Database, Error, Log, OpenError, RejectReason, TxnCallOptions,
-    TxnOptions,
+    AdHocTransaction, CallOptions, ConflictOn, Database, Error, Log, OpenError, RejectReason,
+    RetryReason, TxnCallOptions, TxnId, TxnOptions,
 };
 use adtb_sim::{Config, Sim, SimRuntime};
 
@@ -51,13 +52,70 @@ fn paid(r: &str) -> String {
     format!(r#"Paid {{ ref: "{r}" }}"#)
 }
 
-fn is_violated(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Rejected {
-            reason: RejectReason::Violated { .. }
-        }
-    )
+/// Assert that `got` is the violation of the unique `billing::invoices.UNIQUE` by the invoices
+/// `rows`, each its status, email and `n` after its generated key.
+#[track_caller]
+fn violated(got: Result<(), Error>, unique: &str, rows: &[[Val; 3]]) {
+    let constraint = format!("billing::invoices.{unique}");
+    let Err(Error::Rejected {
+        reason:
+            RejectReason::Violated {
+                constraint: named,
+                report,
+                redacted,
+            },
+    }) = &got
+    else {
+        panic!("not a violation of {constraint}: {got:?}");
+    };
+    let unkeyed: Vec<&[Val]> = report
+        .rows()
+        .iter()
+        .map(|row| match row {
+            Val::Ctor(0, fields) => &fields[1..],
+            other => panic!("not an invoice: {other:?}"),
+        })
+        .collect();
+    let want: Vec<&[Val]> = rows.iter().map(<[Val; 3]>::as_slice).collect();
+    assert_eq!(
+        (constraint.as_str(), want, 0),
+        (named.as_str(), unkeyed, *redacted)
+    );
+    assert_eq!(
+        Err(format!(
+            "constraint `{constraint}` is violated by {} rows",
+            rows.len()
+        )),
+        got.map_err(|e| e.to_string())
+    );
+}
+
+/// Returns an invoice's status, email and `n`, with `n` 0.
+fn invoice(status: Val, email: &str) -> [Val; 3] {
+    [status, Val::text(email), Val::Int(0)]
+}
+
+fn draft() -> Val {
+    Val::ctor(0, Vec::new())
+}
+
+fn paid_by(r: &str) -> Val {
+    Val::ctor(1, vec![Val::text(r)])
+}
+
+/// Assert that `got` is the serialization failure of transaction `txn` on the invoices.
+fn serialization(got: Result<(), Error>, txn: TxnId) {
+    let serialization = Error::Retry {
+        reason: RetryReason::Serialization {
+            txn,
+            on: ConflictOn::Relation("billing::invoices.Invoice".to_owned()),
+        },
+    };
+    let reason = format!(
+        "transaction {} conflicts with a concurrent transaction on `billing::invoices.Invoice`; retry",
+        txn.0
+    );
+    adtb_testkit::refused_as(got, &serialization, &reason);
 }
 
 /// Returns the emails of the invoices whose lowered email is `lowered`, read through the
@@ -182,8 +240,11 @@ fn an_expression_unique_added_by_migration_holds_for_later_writes() {
             &Log::new([BILLING, LOWER_UNIQUE].iter().copied()),
             &options(2),
         );
-        let got = write(&db, &insert("aNN@x", "Draft")).expect_err("a duplicate lowered email");
-        assert!(is_violated(&got), "{got:?}");
+        violated(
+            write(&db, &insert("aNN@x", "Draft")),
+            "unique#1027",
+            &[invoice(draft(), "Ann@X"), invoice(draft(), "aNN@x")],
+        );
         write(&db, &insert("cy@x", "Draft")).expect("a new lowered email");
         assert_eq!(vec![r#""Ann@X""#], by_lower(&db, "ann@x"));
     });
@@ -231,10 +292,10 @@ fn a_migration_adding_an_expression_unique_survives_a_crash_whole_or_not_at_all(
                 "crash at {at}"
             );
             assert_eq!(vec![r#""Ann@X""#], by_lower(&db, "ann@x"), "crash at {at}");
-            let got = write(&db, &insert("ANN@X", "Draft"));
-            assert!(
-                got.as_ref().is_err_and(is_violated),
-                "crash at {at}: {got:?}"
+            violated(
+                write(&db, &insert("ANN@X", "Draft")),
+                "unique#1027",
+                &[invoice(draft(), "Ann@X"), invoice(draft(), "ANN@X")],
             );
             db.close().expect("close");
         });
@@ -290,10 +351,10 @@ fn expression_and_path_indexes_hold_every_committed_row_after_a_crash() {
                         "crash at {at}"
                     );
                     assert_eq!(vec![quoted], by_ref(&db, &r), "crash at {at}");
-                    let got = write(&db, &insert("z@x", &paid(&r)));
-                    assert!(
-                        got.as_ref().is_err_and(is_violated),
-                        "crash at {at}: {got:?}"
+                    violated(
+                        write(&db, &insert("z@x", &paid(&r))),
+                        "unique(status.Paid.ref)",
+                        &[invoice(paid_by(&r), e), invoice(paid_by(&r), "z@x")],
                     );
                 } else {
                     assert!(by_lower(&db, &e.to_lowercase()).is_empty(), "crash at {at}");
@@ -324,12 +385,10 @@ fn a_writer_of_a_path_unique_value_committed_after_its_snapshot_fails_to_seriali
             in_txn(&mut b, EMAILS).expect("b reads");
             in_txn(&mut a, &insert("a@x", &paid("r9"))).expect("a inserts");
             a.commit(None).expect("a commits");
+            let txn = b.id();
             let got =
                 in_txn(&mut b, &insert("b@x", &paid("r9"))).and_then(|()| b.commit(None).map(drop));
-            assert!(
-                got.as_ref().is_err_and(Error::is_serialization),
-                "seed {seed}: {got:?}"
-            );
+            serialization(got, txn);
             assert_eq!(vec![r#""a@x""#], by_ref(&db, "r9"), "seed {seed}");
         });
     }
@@ -358,11 +417,9 @@ fn an_upsert_on_a_path_unique_against_a_row_committed_after_its_snapshot_fails_t
             in_txn(&mut b, EMAILS).expect("b reads");
             in_txn(&mut a, &upsert("a@x")).expect("a upserts");
             a.commit(None).expect("a commits");
+            let txn = b.id();
             let got = in_txn(&mut b, &upsert("b@x")).and_then(|()| b.commit(None).map(drop));
-            assert!(
-                got.as_ref().is_err_and(Error::is_serialization),
-                "seed {seed}: {got:?}"
-            );
+            serialization(got, txn);
             assert_eq!(
                 vec![r#"{ email: "a@x", n: 0 }"#],
                 query(&db, "from i in invoices select { email: i.email, n: i.n }"),
@@ -394,10 +451,11 @@ fn a_writer_of_a_path_unique_value_another_is_writing_waits_and_fails_if_it_comm
                     let mut b = db.begin(&TxnOptions::default()).expect("begin b");
                     in_txn(&mut b, EMAILS).expect("b reads");
                     events.lock().unwrap().push("b begun");
+                    let txn = b.id();
                     let got = in_txn(&mut b, &insert("b@x", &paid("r9")))
                         .and_then(|()| b.commit(None).map(drop));
                     events.lock().unwrap().push("b ends");
-                    *ended.lock().unwrap() = Some(got);
+                    *ended.lock().unwrap() = Some((txn, got));
                 })
             };
             while events.lock().unwrap().is_empty() {
@@ -406,11 +464,8 @@ fn a_writer_of_a_path_unique_value_another_is_writing_waits_and_fails_if_it_comm
             events.lock().unwrap().push("a commits");
             a.commit(None).expect("a commits");
             rt.join(waiter);
-            let got = ended.lock().unwrap().take().expect("b ends");
-            assert!(
-                got.as_ref().is_err_and(Error::is_serialization),
-                "seed {seed}: {got:?}"
-            );
+            let (txn, got) = ended.lock().unwrap().take().expect("b ends");
+            serialization(got, txn);
             assert_eq!(
                 vec!["b begun", "a commits", "b ends"],
                 *events.lock().unwrap(),

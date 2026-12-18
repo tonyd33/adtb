@@ -17,16 +17,26 @@ fn opened(rt: &SimRuntime) -> Database<SimRuntime> {
         .expect("database opens")
 }
 
-fn denied<T: std::fmt::Debug>(got: Result<T, Error>) {
-    assert!(
-        matches!(
-            got,
-            Err(Error::Rejected {
-                reason: RejectReason::Denied { .. }
-            })
-        ),
-        "{got:?}"
-    );
+/// Assert that `got` is a refusal as denied, with `detail`.
+#[track_caller]
+fn denied<T: std::fmt::Debug>(got: Result<T, Error>, detail: &str) {
+    let denied = Error::Rejected {
+        reason: RejectReason::Denied {
+            detail: detail.to_owned(),
+        },
+    };
+    adtb_testkit::refused_as(got, &denied, &format!("denied: {detail}"));
+}
+
+/// Assert that `got` is a refusal as invalid, with `detail`.
+#[track_caller]
+fn invalid<T: std::fmt::Debug>(got: Result<T, Error>, detail: &str) {
+    let invalid = Error::Rejected {
+        reason: RejectReason::Invalid {
+            detail: detail.to_owned(),
+        },
+    };
+    adtb_testkit::refused_as(got, &invalid, detail);
 }
 
 fn ids(db: &Database<SimRuntime>) -> Vec<Value> {
@@ -92,14 +102,21 @@ fn stale_and_foreign_sessions_cannot_gain_recreated_role_authority() {
             other
                 .role_authority()
                 .require(&session, Capability::Assert, false),
+            "the role session belongs to another database",
         );
         authority.drop_role("web").expect("drop web");
-        denied(authority.require(&session, Capability::Assert, false));
+        denied(
+            authority.require(&session, Capability::Assert, false),
+            "the authenticated role no longer exists",
+        );
         authority.create_role("web").expect("recreate web");
         authority
             .grant_capability("web", Capability::Assert, false)
             .expect("grant new web");
-        denied(authority.require(&session, Capability::Assert, false));
+        denied(
+            authority.require(&session, Capability::Assert, false),
+            "the role session no longer names its authenticated role",
+        );
         assert!(ids(&db) > old, "new role id exceeds old identity");
         let old = ids_value(&ids(&db));
         authority.drop_role("web").expect("drop recreated web");
@@ -141,15 +158,13 @@ fn refused_mutations_leave_roles_grants_and_audit_unchanged() {
         let authority = db.role_authority();
         authority.create_role("web").expect("create web");
         let before = sorted(result(&db, "from a in catalog::audit select a"));
-        denied(authority.drop_role("owner"));
+        denied(
+            authority.drop_role("owner"),
+            "the role is required by the schema log",
+        );
         let got = refused(authority.grant_capability("absent", Capability::Schema, true));
         assert!(got.contains("`absent`"), "{got}");
-        assert!(matches!(
-            authority.create_role("web"),
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid { .. }
-            })
-        ));
+        invalid(authority.create_role("web"), "role `web` already exists");
         for name in [
             "",
             "two words",
@@ -157,14 +172,9 @@ fn refused_mutations_leave_roles_grants_and_audit_unchanged() {
             "schema",
             "Owner",
         ] {
-            assert!(
-                matches!(
-                    authority.create_role(name),
-                    Err(Error::Rejected {
-                        reason: RejectReason::Invalid { .. }
-                    })
-                ),
-                "name={name:?}"
+            invalid(
+                authority.create_role(name),
+                "a role name is one lowercase identifier",
             );
         }
         assert_eq!(
@@ -246,7 +256,10 @@ fn concurrent_capability_mutations_and_role_replacement_cannot_leave_authority_b
                 gate.load(Ordering::SeqCst),
                 "seed={seed}: actors both reached the gate"
             );
-            denied(authority.require(&session, Capability::Schema, false));
+            denied(
+                authority.require(&session, Capability::Schema, false),
+                "the authenticated role no longer exists",
+            );
             assert_eq!(
                 vec!["0"],
                 sorted(result(&db, "count(g for g in catalog::grants)")),
@@ -356,13 +369,11 @@ fn asserted_principals_use_the_shared_value_domain_validation() {
             vec![Value::text("x")],
             Vec::new(),
         ] {
-            let invalid = Value::ctor(ctor, fields);
-            assert!(matches!(
-                authority.principal(&session, Some(&invalid)),
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                })
-            ));
+            let principal = Value::ctor(ctor, fields);
+            invalid(
+                authority.principal(&session, Some(&principal)),
+                "an asserted principal is a value of the schema's `Principal`",
+            );
         }
     });
 }
@@ -399,11 +410,17 @@ fn a_stale_session_neither_grants_nor_revokes() {
             .grant_capability("web", Capability::Schema, false)
             .expect("schema");
         let web = authority.session("web").expect("session");
-        denied(authority.grant_capability_as(&stale, "bob", Capability::Monitor, false));
+        denied(
+            authority.grant_capability_as(&stale, "bob", Capability::Monitor, false),
+            "the role session no longer names its authenticated role",
+        );
         authority
             .grant_capability_as(&web, "bob", Capability::Monitor, false)
             .expect("the new role gives");
-        denied(authority.revoke(&stale, "revoke monitor from bob"));
+        denied(
+            authority.revoke(&stale, "revoke monitor from bob"),
+            "the role session no longer names its authenticated role",
+        );
         assert_eq!(vec![r#""bob web False""#], monitors(&db));
     });
 }
@@ -417,11 +434,17 @@ fn a_session_of_another_database_neither_grants_nor_revokes() {
         let authority = db.role_authority();
         let foreign = other.role_authority().session("owner").expect("session");
         authority.create_role("bob").expect("create");
-        denied(authority.grant_capability_as(&foreign, "bob", Capability::Monitor, false));
+        denied(
+            authority.grant_capability_as(&foreign, "bob", Capability::Monitor, false),
+            "the role session belongs to another database",
+        );
         authority
             .grant_capability("bob", Capability::Monitor, false)
             .expect("grant");
-        denied(authority.revoke(&foreign, "revoke monitor from bob"));
+        denied(
+            authority.revoke(&foreign, "revoke monitor from bob"),
+            "the role session belongs to another database",
+        );
         assert_eq!(vec![r#""bob owner False""#], monitors(&db));
     });
 }
@@ -620,11 +643,12 @@ fn a_family_grant_beside_a_registration_records_the_signature_it_saw_or_names_bo
                     assert!(target.contains("(n: Text)"), "seed={seed}: {target}");
                 }
                 Err(e) => {
-                    let got = format!("{e:?}");
-                    assert!(
-                        got.contains("web-1.0") && got.contains("web-2.0"),
-                        "seed={seed}: {got}"
-                    );
+                    let raced = Error::Rejected {
+                        reason: RejectReason::Invalid {
+                            detail: "the live bundles of family web declare `q` with different signatures: web-1.0, web-2.0".to_owned(),
+                        },
+                    };
+                    adtb_testkit::refused_as(Err::<(), _>(e), &raced, "the live bundles of family web declare `q` with different signatures: web-1.0, web-2.0");
                     assert_eq!(Vec::<String>::new(), call_rows(&db), "seed={seed}");
                 }
             }

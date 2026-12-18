@@ -122,17 +122,24 @@ fn an_appender_offers_the_row_type_of_its_constructor_relation() {
             .appender("shop::notes")
             .expect("a qualified record relation");
         assert_eq!(3, notes.schema().fields.len());
-        for unknown in ["payments", "payments.Cash", "nothing", "nothing.Card"] {
-            let got = load.appender(unknown).map(drop);
-            assert!(
-                matches!(
-                    got,
-                    Err(Error::Rejected {
-                        reason: RejectReason::Invalid { .. }
-                    })
-                ),
-                "{unknown}: {got:?}"
-            );
+        for (unknown, detail) in [
+            ("payments", "`payments` names no constructor relation"),
+            (
+                "payments.Cash",
+                "`payments.Cash` names no constructor relation",
+            ),
+            ("nothing", "`nothing` names no constructor relation"),
+            (
+                "nothing.Card",
+                "`nothing.Card` names no constructor relation",
+            ),
+        ] {
+            let invalid = Error::Rejected {
+                reason: RejectReason::Invalid {
+                    detail: detail.to_owned(),
+                },
+            };
+            adtb_testkit::refused_as(load.appender(unknown).map(drop), &invalid, detail);
         }
     });
 }
@@ -228,10 +235,15 @@ fn two_staged_rows_with_one_key_fail_with_a_key_violation_at_commit() {
             ],
         )
         .expect("rows land in staging unconstrained");
-        let err = load.commit().expect_err("one key twice");
-        assert!(
-            matches!(reason(&err), RejectReason::KeyViolation { .. }),
-            "{err:?}"
+        adtb_testkit::refused_as(
+            load.commit(),
+            &Error::Rejected {
+                reason: RejectReason::KeyViolation {
+                    relation: "shop::notes".to_owned(),
+                    key: "notes.key(7)".to_owned(),
+                },
+            },
+            "`shop::notes` would hold two rows with key `notes.key(7)`",
         );
         assert!(query(&db, "from n in notes select n.body").is_empty());
     });
@@ -309,10 +321,15 @@ fn a_row_equal_to_another_once_its_default_is_filled_still_violates_the_key() {
             &[vec![Stored::I64(7), text("a")]],
         )
         .expect("a row with the default tag");
-        let err = load.commit().expect_err("one key twice");
-        assert!(
-            matches!(reason(&err), RejectReason::KeyViolation { .. }),
-            "{err:?}"
+        adtb_testkit::refused_as(
+            load.commit(),
+            &Error::Rejected {
+                reason: RejectReason::KeyViolation {
+                    relation: "shop::notes".to_owned(),
+                    key: "notes.key(7)".to_owned(),
+                },
+            },
+            "`shop::notes` would hold two rows with key `notes.key(7)`",
         );
         assert!(query(&db, "from n in notes select n.body").is_empty());
     });
@@ -335,21 +352,29 @@ fn a_batch_of_another_schema_is_refused_at_push_and_stages_nothing() {
             .expect("a test row fits a batch");
         let wrong_type = RecordBatch::new(wrong_type, b.finish()).expect("a batch");
         let refused = [
-            batch(&full, &["tag"], &[vec![text("x")]]),
-            batch(&full, &["tag", "body"], &[vec![text("x"), text("y")]]),
-            wrong_type,
+            (
+                batch(&full, &["tag"], &[vec![text("x")]]),
+                "a batch of fields (tag) is not of the row type of shop::notes",
+            ),
+            (
+                batch(&full, &["tag", "body"], &[vec![text("x"), text("y")]]),
+                "a batch of fields (tag, body) is not of the row type of shop::notes",
+            ),
+            (
+                wrong_type,
+                "a batch of fields (body) is not of the row type of shop::notes",
+            ),
         ];
-        for b in &refused {
-            let got = load.appender("notes").expect("notes").push(b);
-            assert!(
-                matches!(
-                    got,
-                    Err(Error::Rejected {
-                        reason: RejectReason::SchemaMismatch { .. }
-                    })
-                ),
-                "{:?}: {got:?}",
-                b.schema()
+        for (b, detail) in &refused {
+            let mismatch = Error::Rejected {
+                reason: RejectReason::SchemaMismatch {
+                    detail: (*detail).to_owned(),
+                },
+            };
+            adtb_testkit::refused_as(
+                load.appender("notes").expect("notes").push(b),
+                &mismatch,
+                &format!("schema mismatch: {detail}"),
             );
         }
         assert_eq!(0, load.commit().expect("an empty load commits").rows);
