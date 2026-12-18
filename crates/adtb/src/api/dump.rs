@@ -727,11 +727,12 @@ impl<R: Runtime> Data for storage::DumpReader<R> {
         let read = arrows::each_batch(schema, rc, (&mut entry, len), |rows| {
             each(rows).map_err(Unread::Stopped)
         });
-        match read {
-            Ok(()) => Ok(()),
-            Err(Unread::Ipc) => Err(entry.failure().map_or_else(|| damaged(name), dump_refused)),
-            Err(Unread::Stopped(e)) => Err(e),
-        }
+        let failed = match read {
+            Ok(()) => return Ok(()),
+            Err(Unread::Ipc) => entry.failure().map_or_else(|| damaged(name), dump_refused),
+            Err(Unread::Stopped(e)) => e,
+        };
+        Err(entry.rest_checked().map_or_else(dump_refused, |()| failed))
     }
 }
 
