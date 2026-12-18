@@ -9,7 +9,8 @@ use adtb_lang::types::RelId;
 
 use adtb_sys::lock::Lock;
 
-use crate::exec::{self, F64, Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::{self, F64, Val};
 use crate::key::CtorId;
 use crate::mvcc::{Truncation, Xid};
 use crate::plan::HeapId;

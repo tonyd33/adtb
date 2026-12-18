@@ -273,6 +273,11 @@ impl<'a, R: Runtime> Testing<'a, R> {
         TxnProbe::of(self.db.tested_db().txns())
     }
 
+    /// Returns the database's transactions.
+    pub fn transactions(self) -> &'a crate::mvcc::Transactions<R> {
+        self.db.tested_db().txns()
+    }
+
     /// Returns the id the next transaction gets.
     pub fn next_xid(self) -> Xid {
         self.txn_probe().next_xid()

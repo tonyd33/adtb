@@ -9,7 +9,8 @@ use adtb_lang::ids::{engine_ctor as k, engine_field as f};
 use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
-use crate::exec::{Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::Val;
 use crate::runtime::Runtime;
 use crate::write::{self, EngineRow};
 

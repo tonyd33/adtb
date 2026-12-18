@@ -2,19 +2,19 @@
 //! against their declarations, called once per batch of rows from queries, writes and
 //! constraints.
 
-use crate::test_world::open;
+use adtb::test_world::open;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::batch::{self, Batch, BatchBuilder, Type};
-use crate::key::{Scalar, Value as Stored};
-use crate::runtime::FatalIo;
-use crate::runtime::{IoError, OpKind};
-use crate::storage::Pager;
-use crate::{CallOptions, Database, Determinism, Error, HostError, HostFns, Log, OpenOptions};
+use adtb::batch::{self, Batch, BatchBuilder, Type};
+use adtb::key::{Scalar, Value as Stored};
+use adtb::runtime::FatalIo;
+use adtb::runtime::{IoError, OpKind};
+use adtb::{CallOptions, Database, Determinism, Error, HostError, HostFns, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_store::storage::Pager;
 
-use crate::test_world::open::options;
+use adtb::test_world::open::options;
 
 const NOTES: &str = r#"module shop
 add module shop
@@ -49,11 +49,6 @@ fn with(fns: HostFns) -> OpenOptions {
     }
 }
 
-fn opened(rt: &SimRuntime, log: &[&str], fns: HostFns) -> Database<SimRuntime> {
-    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &with(fns))
-        .unwrap_or_else(|e| panic!("the database opens: {e:?}"))
-}
-
 fn write(db: &Database<SimRuntime>, text: &str) -> Result<(), Error> {
     db.query_text(text, &[], &CallOptions::default()).map(drop)
 }
@@ -75,17 +70,18 @@ fn a_host_callback_preserves_a_genuine_storage_failure() {
             rt.plan(Plan::new().at(0, Action::Fail(IoError::Full)));
             let pager_rt = rt.clone();
             let fns = failing(move |b| {
-                let opts = crate::storage::Options {
+                let opts = adtb_store::storage::Options {
                     name: "callback.adt".into(),
                     segment_size: 64 * 1024,
                     max_pages: 1024,
-                    ..crate::test_world::options(16)
+                    ..adtb_heap::test_world::options(16)
                 };
                 Pager::create(pager_rt.clone(), &opts)
                     .expect("the injected storage failure must stop creation");
                 Ok(texts(b, slug))
             });
-            let db = opened(&rt, &[NOTES], fns);
+            let db = open::open(&rt, open::FILE, &Log::new([NOTES]), &with(fns))
+                .unwrap_or_else(|e| panic!("the database opens: {e:?}"));
             write(&db, r#"insert notes { body: "a" }"#).expect("a note");
             returned = Some(db.query_text(
                 "from n in notes select slugify(n.body)",

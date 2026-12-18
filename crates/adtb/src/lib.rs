@@ -4,7 +4,6 @@
 mod api;
 mod catalog;
 mod delta;
-mod exec;
 #[cfg(test)]
 mod history_tests;
 mod sequence;
@@ -21,7 +20,7 @@ mod verify;
 mod write;
 
 pub use adtb_exec::batch;
-use adtb_exec::plan;
+use adtb_exec::{exec, plan};
 use adtb_heap::{heap, history, vacuum};
 pub use adtb_store::key;
 use adtb_store::{btree, faults, mvcc, ranks, steps};

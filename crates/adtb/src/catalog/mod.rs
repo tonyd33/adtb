@@ -150,6 +150,11 @@ const FIRST_HEAP: u32 = LARGE + 2;
 /// No heap or tree the catalog makes has this id or a higher one.
 const HEAP_IDS_END: u32 = 1 << 31;
 
+/// Returns `n` as an `i64`, `i64::MAX` when it does not fit.
+pub(crate) fn saturated(n: impl TryInto<i64>) -> i64 {
+    n.try_into().unwrap_or(i64::MAX)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(any(test, feature = "testing")),

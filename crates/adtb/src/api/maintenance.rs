@@ -15,8 +15,8 @@ use adtb_sys::gated::GatedWeak;
 use adtb_sys::lock::Lock;
 
 use crate::catalog::codec::{Codec, MigrationRow};
-use crate::catalog::{self, Rot, engine_relation};
-use crate::exec::{self, F64, saturated};
+use crate::catalog::{self, Rot, engine_relation, saturated};
+use crate::exec::{self, F64};
 use crate::runtime::{Instant, Io, Op, Runtime, ThreadId};
 use crate::storage::{Pid, RetainedLog, Unread};
 use crate::verify::Mended;

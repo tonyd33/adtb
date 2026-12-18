@@ -3,6 +3,8 @@ mod checks;
 mod constraints;
 mod create;
 mod derived_index;
+mod executor;
+mod host_fns;
 mod isolation;
 mod key_renames;
 mod loads;

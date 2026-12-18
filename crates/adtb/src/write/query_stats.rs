@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_sys::lock::{Lock, Ranked, RankedGuard};
 
-use crate::exec::{RowsRead, Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::{RowsRead, Val};
 use crate::plan::HeapId;
 use crate::ranks;
 use crate::runtime::Runtime;

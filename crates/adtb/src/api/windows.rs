@@ -10,8 +10,8 @@ use adtb_lang::ids::{engine_ctor, engine_rel, held_id};
 use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
-use crate::catalog::{KeptRow, Rot, engine_relation};
-use crate::exec::{Val, saturated};
+use crate::catalog::{KeptRow, Rot, engine_relation, saturated};
+use crate::exec::Val;
 use crate::runtime::Runtime;
 use crate::write::{self, WindowLayout, WindowRow, WindowSource};
 

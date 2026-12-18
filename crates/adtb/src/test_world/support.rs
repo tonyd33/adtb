@@ -38,7 +38,7 @@ fn ctors_of(schema: &Schema, ty: &Ty) -> Vec<(String, Vec<(String, Ty)>)> {
 }
 
 /// Returns reference value `v` of type `ty` as the executor holds it.
-pub(crate) fn to_val(schema: &Schema, ty: &Ty, v: &Value) -> Val {
+pub fn to_val(schema: &Schema, ty: &Ty, v: &Value) -> Val {
     let t = repr(schema, ty);
     match (&t, v) {
         (Ty::Key { rel, .. }, Value::Key(inner)) => {
@@ -89,7 +89,7 @@ pub(crate) fn to_val(schema: &Schema, ty: &Ty, v: &Value) -> Val {
 }
 
 /// Returns executor value `v` of type `ty` as the reference interpreter holds it.
-pub(crate) fn to_ref(schema: &Schema, ty: &Ty, v: &Val) -> Value {
+pub fn to_ref(schema: &Schema, ty: &Ty, v: &Val) -> Value {
     let t = repr(schema, ty);
     match (&t, v) {
         (Ty::Key { rel, .. }, v) => Value::key(to_ref(schema, &key_value_ty(schema, *rel), v)),
@@ -143,7 +143,7 @@ pub(crate) fn to_ref(schema: &Schema, ty: &Ty, v: &Val) -> Value {
 
 /// Returns the fields of constructor `c` of relation `rel`, its header's first, each with its
 /// type.
-pub(crate) fn row_ty(schema: &Schema, rel: RelId, c: u32) -> Vec<(String, Ty)> {
+pub fn row_ty(schema: &Schema, rel: RelId, c: u32) -> Vec<(String, Ty)> {
     ctors_of(schema, &schema.relation(rel).elem)[c as usize]
         .1
         .clone()

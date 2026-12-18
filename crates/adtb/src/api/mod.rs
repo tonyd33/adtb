@@ -82,8 +82,8 @@ use adtb_lang::schema::Committed as CommittedSchema;
 use adtb_lang::types::Ty;
 use adtb_sys::lock::{Lock, RwLock};
 
-use crate::catalog::{self, Catalog};
-use crate::exec::{self, Budget, Priority, Scheduler, Val, saturated};
+use crate::catalog::{self, Catalog, saturated};
+use crate::exec::{self, Budget, Priority, Scheduler, Val};
 use crate::mvcc::Limits;
 use crate::mvcc::Transactions;
 use crate::runtime::{Runtime, ThreadId};

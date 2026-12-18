@@ -6,7 +6,8 @@ use std::time::UNIX_EPOCH;
 
 use adtb_lang::ids::{engine_ctor as k, engine_field as f};
 
-use crate::exec::{Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::Val;
 use crate::mvcc::Label;
 use crate::runtime::Runtime;
 

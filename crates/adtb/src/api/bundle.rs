@@ -18,7 +18,9 @@ use crate::catalog::codec::{
     self, Codec, Ctor, Decode, Field, Fields, Kind, Relation, Sum, ctor_fields, field, nullary,
     payload, relation, sum,
 };
-use crate::catalog::{self, Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout};
+use crate::catalog::{
+    self, Catalog, Deployed, Fact, Mark, Origin, Rewrite, Rot, layout, saturated,
+};
 use crate::exec::{self, F64, Val};
 use crate::key::{Scalar, Value};
 use crate::mvcc::Transactions;
@@ -308,7 +310,7 @@ impl Stored {
                 };
                 rows.insert(layout.row([
                     Val::text(&d.object),
-                    Val::Int(exec::saturated(d.dropped)),
+                    Val::Int(saturated(d.dropped)),
                     Val::Int(row.id),
                 ]));
             }

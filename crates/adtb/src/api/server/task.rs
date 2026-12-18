@@ -13,7 +13,8 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::Ty;
 use adtb_sys::lock::Lock;
 
-use crate::exec::{self, Grant, Refusal, Refused, Stopped, Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::{self, Grant, Refusal, Refused, Stopped, Val};
 use crate::runtime::Runtime;
 
 use super::super::admitted::Admitted;

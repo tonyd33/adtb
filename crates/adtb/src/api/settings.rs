@@ -9,8 +9,8 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::RelId;
 
 use crate::catalog::codec::{Codec, NonNegative, SettingRow};
-use crate::catalog::{Catalog, engine_relation};
-use crate::exec::{F64, Val, saturated};
+use crate::catalog::{Catalog, engine_relation, saturated};
+use crate::exec::{F64, Val};
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;
 use crate::storage::Pager;

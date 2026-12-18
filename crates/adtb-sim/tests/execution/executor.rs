@@ -1,4 +1,4 @@
-use crate::plan::fixture;
+use adtb_exec::plan::fixture;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,40 +6,42 @@ use std::ops::{Bound, ControlFlow};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::batch;
-use crate::exec::{
+use adtb::batch;
+use adtb::key::{CtorId, Tid};
+use adtb::runtime::{IoError, OpKind};
+use adtb::testing::Knobs;
+use adtb::{OpenOptions, TxnCallOptions, TxnOptions};
+use adtb_exec::exec::{
     self, Broken, Budget, Call, Error, Exceeded, Options as XOptions, ProbeBounds, Program, Reads,
     Routes, Rows, Scheduler, StopsEarly, Store, Val,
 };
-use crate::heap::{FieldType, HeapNo};
-use crate::key::{CtorId, Tid};
-use crate::mvcc::{Conflict, ScanId, Scope, Writers};
-use crate::plan::{Error as PlanError, HeapId, IndexId, Options as PlanOptions, Rewrites, plan};
-use crate::runtime::{IoError, OpKind};
-use crate::storage::Pid;
-use crate::testing::Knobs;
-use crate::{OpenOptions, TxnCallOptions, TxnOptions};
+use adtb_exec::plan::{
+    Error as PlanError, HeapId, IndexId, Options as PlanOptions, Rewrites, plan,
+};
+use adtb_heap::heap::{FieldType, HeapNo};
 use adtb_lang::capability::RootKind;
 use adtb_lang::kernel::Var;
 use adtb_lang::schema::{Committed, Schema};
 use adtb_lang::types::Ty;
 use adtb_reference::{Abort, R, Value};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
+use adtb_store::mvcc::{Conflict, ScanId, Scope, Writers};
+use adtb_store::storage::Pid;
 use adtb_testkit::uuid;
 
 use fixture::{Fixture, variants};
 
-use crate::catalog::layout::field_type;
-use crate::test_world::finished;
-use crate::test_world::support::{row_ty, to_ref, to_val};
-use crate::test_world::{load, open};
+use adtb::test_world::support::{row_ty, to_ref, to_val};
+use adtb::test_world::{load, open};
+use adtb_exec::exec::layout::field_type;
+use adtb_testkit::process::finished;
 use adtb_testkit::seeds::{assert_reached, sweep};
 
 /// Returns `f` as [`planner`] answers it over a new database of `f`'s declarations, opening one
 /// database per declarations.
 fn planned(f: &Fixture) -> Fixture {
     thread_local! {
-        static PLANNED: RefCell<BTreeMap<String, (Committed, crate::plan::Catalog)>> =
+        static PLANNED: RefCell<BTreeMap<String, (Committed, adtb_exec::plan::Catalog)>> =
             const { RefCell::new(BTreeMap::new()) };
     }
     let known = PLANNED.with_borrow(|p| p.get(f.decls()).cloned());
@@ -210,7 +212,7 @@ fn with_database<T>(
     f: &Fixture,
     workers: usize,
     running: Running,
-    body: impl FnOnce(&crate::Database<SimRuntime>, Over<'_>) -> T,
+    body: impl FnOnce(&adtb::Database<SimRuntime>, Over<'_>) -> T,
 ) -> T {
     let mut out = None;
     let mut sim = loaded(seed, f);
@@ -642,11 +644,11 @@ fn a_scan_passes_its_first_batch_before_it_reads_the_heap_s_last_page() {
 
 /// Returns a store over the heaps and indexes of `store` whose reader holds back only `heaps`.
 fn scoped(
-    db: &crate::Database<SimRuntime>,
+    db: &adtb::Database<SimRuntime>,
     store: &Store<SimRuntime>,
     heaps: &[HeapId],
 ) -> Store<SimRuntime> {
-    let txns = db.tested_db().txns();
+    let txns = db.testing().transactions();
     let scope = heaps.iter().map(|h| store.stored(*h).heap.id().0).collect();
     let hold = txns.take(Scope::Heaps(scope)).expect("a snapshot");
     Store::safe(
@@ -710,7 +712,7 @@ fn a_store_probes_an_index_only_when_its_reader_covers_every_route_heap() {
     let (inside, outside, unscoped) =
         with_database(0, &f, 0, Running::None, |db, (_, store, _)| {
             let scoped = scoped(db, store, &[stock.heaps[&0]]);
-            let visible = |rel: &crate::plan::RelationDesc| -> Result<usize, Error> {
+            let visible = |rel: &adtb_exec::plan::RelationDesc| -> Result<usize, Error> {
                 let mut found = BTreeSet::new();
                 for named in probed(&scoped, rel.key_index, &rel.heaps)? {
                     if let Some((tid, _)) = scoped.fetch(rel.heaps[&named.ctor], &named)? {
@@ -766,11 +768,11 @@ fn a_store_narrowed_to_a_plan_s_reads_refuses_a_heap_or_index_they_do_not_list()
         f.catalog.relation(f.rel("stock")),
         f.catalog.relation(f.rel("notes")),
     );
-    let listed = Arc::new(crate::plan::Reads {
+    let listed = Arc::new(adtb_exec::plan::Reads {
         heaps: [stock.heaps[&0]].into(),
         indexes: [stock.key_index].into(),
     });
-    let unbound = Arc::new(crate::plan::Reads {
+    let unbound = Arc::new(adtb_exec::plan::Reads {
         heaps: [HeapId(u64::MAX)].into(),
         indexes: BTreeSet::new(),
     });
@@ -791,7 +793,7 @@ fn a_store_narrowed_to_a_plan_s_reads_refuses_a_heap_or_index_they_do_not_list()
                     })
                     .map(|()| n)
             };
-            let everything = Arc::new(crate::plan::Reads {
+            let everything = Arc::new(adtb_exec::plan::Reads {
                 heaps: [stock.heaps[&0], notes.heaps[&0]].into(),
                 indexes: BTreeSet::new(),
             });
@@ -832,7 +834,7 @@ fn a_store_fetches_only_when_it_lists_every_heap_of_the_relation() {
             .find(|n| store.fetch(email, n).is_ok_and(|row| row.is_some()))
             .expect("an email identity");
         let fetched = |heaps: &[HeapId]| {
-            let listed = Arc::new(crate::plan::Reads {
+            let listed = Arc::new(adtb_exec::plan::Reads {
                 heaps: heaps.iter().copied().collect(),
                 indexes: [rel.key_index].into(),
             });
@@ -854,7 +856,7 @@ fn an_execution_over_a_store_that_does_not_list_its_program_s_reads_is_refused()
     );
     let cases = cases_of(&f, "count(n for n in notes)", &[]);
     assert!(!cases.is_empty(), "the text has cases");
-    let listed = Arc::new(crate::plan::Reads {
+    let listed = Arc::new(adtb_exec::plan::Reads {
         heaps: [stock].into(),
         indexes: BTreeSet::new(),
     });
@@ -952,8 +954,8 @@ fn stopped_scan_beside_a_writer_of_its_row(
 /// each by its key, then commit `reader` and then `writer`. Returns whether either failed with
 /// a serialization failure.
 fn skew(
-    mut reader: crate::AdHocTransaction<'_, SimRuntime>,
-    mut writer: crate::AdHocTransaction<'_, SimRuntime>,
+    mut reader: adtb::AdHocTransaction<'_, SimRuntime>,
+    mut writer: adtb::AdHocTransaction<'_, SimRuntime>,
 ) -> bool {
     let touch = |key: u32| {
         format!(
@@ -1024,17 +1026,33 @@ fn a_mistyped_value_is_an_internal_error_in_batches() {
     let schema = batch::Schema::of_heap(&row);
     let text = |t: &str| Val::Text(t.into());
     let set = |xs: Vec<Val>| Val::Set(Arc::new(xs.into_iter().collect()));
-    for v in [
-        Val::Int(1),
-        set(vec![Val::Int(1)]),
-        set(vec![Val::Record(Arc::from([]))]),
-        set(vec![Val::Record(vec![text("a"); row.len()].into())]),
+    for (v, broken) in [
+        (Val::Int(1), Broken::NotBatchable(Val::Int(1))),
+        (
+            set(vec![Val::Int(1)]),
+            Broken::Mistyped {
+                want: "a value with fields",
+                found: Val::Int(1),
+            },
+        ),
+        (
+            set(vec![Val::Record(Arc::from([]))]),
+            Broken::FieldCount {
+                values: Vec::new(),
+                types: schema.fields().to_vec(),
+            },
+        ),
+        (
+            set(vec![Val::Record(vec![text("a"); row.len()].into())]),
+            Broken::NotBatchTyped {
+                value: text("a"),
+                ty: schema.fields()[0].clone(),
+            },
+        ),
     ] {
-        assert!(
-            matches!(
-                exec::batches(&v, &schema, Rows::Fields, 2),
-                Err(Error::Internal(_))
-            ),
+        assert_eq!(
+            Error::Internal(Box::new(broken)),
+            exec::batches(&v, &schema, Rows::Fields, 2).unwrap_err(),
             "{v:?}"
         );
     }

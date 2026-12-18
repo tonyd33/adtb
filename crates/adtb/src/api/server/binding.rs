@@ -5,7 +5,8 @@ use adtb_lang::evolve::{Granted, Privilege, RowTarget, target_covers};
 use adtb_lang::types::Ty;
 
 use crate::catalog::codec::GrantKind;
-use crate::exec::{Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::Val;
 use crate::runtime::Runtime;
 
 use super::super::bundle::{Callable, EDITION, Row, Stored};

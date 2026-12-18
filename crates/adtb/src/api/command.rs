@@ -15,8 +15,8 @@ use adtb_lang::textual::{Form, print};
 use adtb_lang::types::{Base, CtorSet, Ctors, DenialIdx, Fields, KeyCtors, RelId, RelRef, Ty};
 
 use crate::catalog::codec::{Codec, SettingRow};
-use crate::catalog::{Rot, engine_relation};
-use crate::exec::{self, Val, saturated};
+use crate::catalog::{Rot, engine_relation, saturated};
+use crate::exec::{self, Val};
 use crate::plan::explain::Node;
 use crate::runtime::Runtime;
 use crate::write::{

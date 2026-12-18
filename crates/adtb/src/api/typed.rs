@@ -9,7 +9,8 @@ pub use adtb_lang::textual::{Scalar, Textual};
 pub use adtb_lang::types::Base;
 use adtb_lang::types::Ty;
 
-use crate::exec::{Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::Val;
 use crate::runtime::Runtime;
 
 use super::arrow::ArrowStream;

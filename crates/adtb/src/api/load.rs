@@ -9,7 +9,8 @@ use adtb_lang::textual::key_names;
 use adtb_lang::types::{Base, RelId, Ty};
 
 use crate::catalog::layout::{self, batch_type};
-use crate::exec::{self, Conv, Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::{self, Conv, Val};
 use crate::runtime::Runtime;
 
 use super::arrow::{ArrowSchema, Field, RecordBatch};

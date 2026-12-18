@@ -8,7 +8,8 @@ use adtb_lang::span::{Diag, DiagKind};
 use adtb_lang::textual::{Form, PrintError, print};
 use adtb_lang::types::{Base, KeyCtors, RelId, RelRef, Ty};
 
-use crate::exec::{self, Exceeded, Val, saturated};
+use crate::catalog::saturated;
+use crate::exec::{self, Exceeded, Val};
 use crate::mvcc::{Conflict, On};
 use crate::runtime::Runtime;
 use crate::storage::{MarkFailure, Quarantine};

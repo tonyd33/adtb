@@ -1,6 +1,5 @@
 //! What ad hoc text of a role reads and writes against what the role holds.
 
-use crate::exec::saturated;
 use std::collections::BTreeSet;
 
 use adtb_lang::check::Command;
@@ -14,7 +13,7 @@ use adtb_lang::schema::Schema;
 use adtb_lang::types::{DenialIdx, FnId, RelId};
 
 use crate::catalog::codec::GrantKind;
-use crate::catalog::engine_relation;
+use crate::catalog::{engine_relation, saturated};
 use crate::runtime::Runtime;
 use crate::write;
 

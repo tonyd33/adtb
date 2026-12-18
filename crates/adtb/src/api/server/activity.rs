@@ -10,8 +10,8 @@ use adtb_lang::ids::{CatCtorId, CatRelId, engine_ctor as k, engine_field as f, e
 use adtb_lang::schema::Schema;
 use adtb_sys::lock::Lock;
 
-use crate::catalog::OWNER_ROLE;
-use crate::exec::{Priority, Val, saturated};
+use crate::catalog::{OWNER_ROLE, saturated};
+use crate::exec::{Priority, Val};
 use crate::mvcc::Gate;
 use crate::runtime::Runtime;
 use crate::steps::{Step, Steps};

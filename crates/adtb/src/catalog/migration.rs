@@ -13,9 +13,10 @@ use adtb_lang::textual::{self, Form, key_names};
 use adtb_lang::translate::operator_text;
 use adtb_lang::types::{RelId, Ty, TypeId};
 
+use super::saturated;
 use crate::btree::Index;
 use crate::delta::{self, admission::Unadmitted};
-use crate::exec::{self, conv, from_stored_row, saturated};
+use crate::exec::{self, conv, from_stored_row};
 use crate::key::{CtorId, Value};
 use crate::mvcc::{Scope, Transactions};
 use crate::plan::{HeapId, repr};

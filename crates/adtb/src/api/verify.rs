@@ -16,8 +16,10 @@ use crate::catalog::codec::{
     Codec, Ctor, Decode, Field, Fields, IdField, MigrationRow, Relation, Row, ctor_fields, field,
     listed, relation,
 };
-use crate::catalog::{self, Catalog, Denier, KeptField, KeptRow, Rot, Verdict, engine_relation};
-use crate::exec::{F64, Val, saturated};
+use crate::catalog::{
+    self, Catalog, Denier, KeptField, KeptRow, Rot, Verdict, engine_relation, saturated,
+};
+use crate::exec::{F64, Val};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::runtime::Runtime;

@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use adtb_lang::ids::{CatFieldId, engine_ctor as k, engine_field as f};
 use adtb_sys::lock::Lock;
 
-use crate::catalog::KeptField;
-use crate::exec::{Val, saturated};
+use crate::catalog::{KeptField, saturated};
+use crate::exec::Val;
 use crate::runtime::Runtime;
 
 use super::{Database, EngineRow, Error};

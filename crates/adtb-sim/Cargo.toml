@@ -15,6 +15,10 @@ blake3 = { version = "1.8.3", default-features = false }
 adtb-conformance = { workspace = true, features = ["scripts"] }
 adtb-lang = { workspace = true, features = ["test-heap-cap"] }
 adtb = { workspace = true, features = ["latch-checks", "testing"] }
+adtb-exec = { workspace = true, features = ["testing"] }
+adtb-heap.workspace = true
+adtb-reference.workspace = true
+adtb-store.workspace = true
 adtb-simkit.workspace = true
 adtb-testkit = { workspace = true, features = ["sim"] }
 adtb-sys = { workspace = true, features = ["latch-checks"] }
