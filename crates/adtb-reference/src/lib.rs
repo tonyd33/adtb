@@ -4,13 +4,12 @@
 mod big;
 mod boundary;
 mod eval;
-#[cfg(test)]
-#[path = "tests/fault.rs"]
-mod fault_tests;
 mod num;
 mod observe;
 mod prim;
 mod stmt;
+#[cfg(test)]
+mod tests;
 pub mod textual;
 mod time;
 mod unicode;
