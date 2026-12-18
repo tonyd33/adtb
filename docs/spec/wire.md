@@ -378,14 +378,16 @@ signature on the client, are preceded by a ResultType message (§7.2).
 A newtype is encoded as the type it wraps. A reference is encoded as
 the key it holds, whatever constructor set its type names. A server receiving an argument
 that is not a value of its type (text not in NFC, a NaN other than
-the canonical one, -0.0) must refuse the call with Error `Malformed`.
+the canonical one, -0.0, a zoned date-time whose zone the time zone
+rules do not name) must refuse the call with Error `Malformed`.
 The base types are those of [model.md](model.md#3-base-types).
 
 ### 4.3 Records and sums
 
 A record (a one-constructor sum) is its fields in the order the type
 declares them, with no tag and no field names. An anonymous record in
-a signature has its fields in the order written.
+a signature has its fields in the order written. The unit type `()`
+is the record with no fields and takes no bytes.
 
 A value carries a tag exactly when its static constructor set at the
 bound version has two or more members. Such a value is a `uvarint`
@@ -406,11 +408,14 @@ reason sums, `Notice`, `Outcome` and the others) and the types of the
 `catalog` and `sys` modules have fixed ids below 1024: prelude ids per
 edition, catalog ids per catalog version, listed in
 [catalog.md](catalog.md#4-error-sums); ids from the log start at
-1024. The tag of a constructor of a result sum anonymous to the query
-is its position in the query signature, counting from 1. In an ad hoc
-statement, which has no signature, the constructors of an anonymous
-result sum are numbered by their first appearance in the statement
-text, counting from 1. Numbering does not change type equality
+1024. The tag of a constructor of a sum anonymous to a signature, in a
+parameter or in the result, is its position among the constructors as
+the signature writes them, counting from 1, and its payload is its
+fields in the order written. The signature of an imported function is
+its declaration. In an ad hoc statement, which has no signature, the
+constructors of an anonymous result sum are numbered by their first
+appearance in the statement text, counting from 1. Numbering does not
+change type equality
 ([queries.md §4.3](queries.md#43-result-sums)).
 
 With constructor ids Identity 1040, EmailPass 1041 and Google 1042,
@@ -450,9 +455,11 @@ one must close the connection as malformed.
 
 ### 4.4 Nested collections
 
-A field of type `Set T` is a `uvarint` element count followed by the
-elements. Nested collections travel inline in their parent row: a row
-is complete when its last nested element is.
+A value of type `Set T` is a `uvarint` element count followed by the
+elements in ascending order of their encodings, compared as byte
+strings, so each set has one encoding. Nested collections travel
+inline in their parent row: a row is complete when its last nested
+element is.
 
 ```adt fragment
 query user_logins (n: Text) -> Set ({ name: Text, logins: Set Text }) = ...
@@ -460,7 +467,7 @@ query user_logins (n: Text) -> Set ({ name: Text, logins: Set Text }) = ...
 
 ```text
 { name: "ann", logins: ["a@example.com", "g-123"] }
-=> 03 61 6e 6e  02  0d 61 40 ... 05 67 2d 31 32 33
+=> 03 61 6e 6e  02  05 67 2d 31 32 33  0d 61 40 ...
 ```
 
 Rulings: net/types/signature, surface/sum-encoding/stable-tag, surface/query-scoped, net/nested/inline

@@ -572,8 +572,8 @@ writes one `Call` row, except a call refused with `Denied`, which has its
 its type, and a registered argument of another type, refuses the call before it
 checks, with no row. A write's row commits with it; any other call's row commits in
 a system transaction before the call settles. A task stopped while the engine
-closes writes none. `args` hashes the canonical text of the parameters;
-the wire encoding of values is not implemented in the engine. Retiring a
+closes writes none. A registered call's `args` hashes its arguments' wire
+encoding, ad hoc text's the canonical text of its parameters. Retiring a
 bundle writes its `Retire` row in the transaction that retires it. `Grant`
 rows name the role that issued the change. Calls through the synchronous
 facade write no `Call` row, and `Register`, `SchemaOp`, `Commit` and `Login`

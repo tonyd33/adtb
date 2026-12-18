@@ -236,7 +236,7 @@ pub fn restore_decrypted(
 ) -> Result<Vec<u64>, Error> {
     entry(|marked| {
         let (rt, path) = host_runtime(path.as_ref(), &options)?;
-        let source = std::path::absolute(&archive.0).map_err(|e| Error::invalid(e.to_string()))?;
+        let source = std::path::absolute(&archive.0).map_err(Error::invalid)?;
         let source = source.to_string_lossy();
         Ok(restored(&rt, (&source, phrase), &path, to, &options, marked)?.damaged)
     })
@@ -248,10 +248,9 @@ pub(super) fn host_runtime(
     path: &std::path::Path,
     options: &OpenOptions,
 ) -> Result<(adtb_sys::os::OsRuntime, String), Error> {
-    let absolute = std::path::absolute(path).map_err(|e| Error::invalid(e.to_string()))?;
+    let absolute = std::path::absolute(path).map_err(Error::invalid)?;
     let dir = absolute.parent().unwrap_or(std::path::Path::new("/"));
-    let sized =
-        super::Sized::of(options, adtb_sys::os::host).map_err(|e| Error::invalid(e.to_string()))?;
+    let sized = super::Sized::of(options, adtb_sys::os::host).map_err(Error::invalid)?;
     let rt = super::os_runtime(dir, sized.workers());
     Ok((rt, absolute.to_string_lossy().into_owned()))
 }

@@ -15,22 +15,27 @@ struct Arg<'a> {
     written: Option<&'a ast::Type>,
 }
 
-/// Append `v`, a value of `ty` at `schema`, in the wire value encoding, the fields of each
-/// anonymous record in the order `written`, the type expression of a signature, writes them.
-/// Returns `None` when the encoding of `v` is not fixed: a set, whose element order is free, an
-/// anonymous record with no written order, an anonymous sum, a key of a relation not yet declared,
-/// a zone the rules do not define, or a value not of `ty`.
+/// Append `v`, a value of `ty` at `schema`, in the wire value encoding, the fields and
+/// constructors of each anonymous record and sum in the order `written`, the type expression of a
+/// signature, writes them. Returns `None` for a value not of `ty`, an anonymous record or sum
+/// `written` does not write, a key of a relation not yet declared or a zone the rules do not
+/// define.
 pub(in crate::api) fn encode(
     schema: &Schema,
     (ty, written): (&Ty, Option<&ast::Type>),
     v: &Val,
     out: &mut Vec<u8>,
 ) -> Option<()> {
-    let cx = Cx {
-        schema,
-        free: false,
-    };
-    value(cx, (ty, written), &[], v, out)
+    value(
+        Cx {
+            schema,
+            free: false,
+        },
+        (ty, written),
+        &[],
+        v,
+        out,
+    )
 }
 
 /// Returns the report of `rows`, rows of type `row` at `schema`: the result descriptor of `row`,
@@ -45,15 +50,14 @@ pub(in crate::api) fn report(
     descriptor(schema, row, &mut head)?;
     let mut body = Vec::new();
     put_uvarint(rows.len() as u64, &mut body);
-    let cx = Cx { schema, free: true };
     for v in rows {
-        value(cx, (row, None), &[], v, &mut body)?;
+        value(Cx { schema, free: true }, (row, None), &[], v, &mut body)?;
     }
     Some((head, body))
 }
 
-/// The schema values are encoded at, and whether an order the encoding leaves free is taken: a
-/// set's elements in value order and an anonymous record's fields in name order.
+/// The schema values are encoded at, and whether an anonymous record's fields are taken in name
+/// order.
 #[derive(Clone, Copy)]
 struct Cx<'s> {
     schema: &'s Schema,
@@ -118,43 +122,73 @@ fn value(
             (fs.is_empty() && (*at as usize) < all.len()).then_some(())?;
             tag(schema, (*def, ctors.as_ref(), all.len()), *at, out)
         }
-        Ty::Record(fs) if cx.free => {
-            let Val::Record(xs) = v else {
-                return None;
-            };
-            (fs.len() == xs.len()).then_some(())?;
-            (fs.iter().zip(xs.iter())).try_for_each(|((_, t), x)| value(cx, (t, None), env, x, out))
-        }
-        Ty::Set(t) | Ty::NonEmpty(t) if cx.free => {
+        Ty::Set(t) | Ty::NonEmpty(t) => {
             let Val::Set(xs) = v else {
                 return None;
             };
-            put_uvarint(xs.len() as u64, out);
-            xs.iter()
-                .try_for_each(|x| value(cx, (t, None), env, x, out))
+            let mut elems = Vec::new();
+            for x in xs.iter() {
+                elems.push(Vec::new());
+                value(cx, (t, written_arg(written, 0)), env, x, elems.last_mut()?)?;
+            }
+            elems.sort();
+            put_uvarint(elems.len() as u64, out);
+            out.extend(elems.concat());
+            Some(())
         }
         Ty::Record(fs) => {
-            let (Val::Record(xs), Some(ast::TypeKind::Record(wfs))) = (v, written.map(|w| &w.kind))
+            let Val::Record(xs) = v else {
+                return None;
+            };
+            let wfs = written.map(|w| match &w.kind {
+                ast::TypeKind::Record(wfs) => &wfs[..],
+                _ => &[],
+            });
+            record(cx, (fs, xs), wfs, env, out)
+        }
+        Ty::Sum { ctors, sel } => {
+            let (Val::Ctor(at, xs), Some(ast::TypeKind::Sum(wcs))) = (v, written.map(|w| &w.kind))
             else {
                 return None;
             };
-            (fs.len() == xs.len() && wfs.len() == fs.len()).then_some(())?;
-            wfs.iter().try_for_each(|w| {
-                let at = fs.iter().position(|(n, _)| *n == w.name.text)?;
-                value(cx, (&fs.get(at)?.1, Some(&w.ty)), env, xs.get(at)?, out)
-            })
+            let (name, fs) = ctors.get(*at as usize)?;
+            let (pos, w) = wcs.iter().enumerate().find(|(_, c)| c.name.text == *name)?;
+            if sel.as_ref().map_or(wcs.len(), Vec::len) > 1 {
+                put_uvarint(pos as u64 + 1, out);
+            }
+            let wfs = w.record.as_deref().unwrap_or_default();
+            record(cx, (fs, xs), Some(wfs), env, out)
         }
+        Ty::Unit => matches!(v, Val::Record(xs) if xs.is_empty()).then_some(()),
         Ty::Key {
             rel: RelRef::Ahead(_),
             ..
         }
-        | Ty::Set(_)
-        | Ty::NonEmpty(_)
-        | Ty::Sum { .. }
         | Ty::Group(..)
         | Ty::Fn(..)
-        | Ty::Unit
         | Ty::Change => None,
+    }
+}
+
+/// Append `xs`, the values of fields `fs`, in the order `written` writes the fields, or in name
+/// order when nothing is written and `cx` takes it.
+fn record(
+    cx: Cx<'_>,
+    (fs, xs): (&[(String, Ty)], &[Val]),
+    written: Option<&[ast::FieldType]>,
+    env: &[Arg<'_>],
+    out: &mut Vec<u8>,
+) -> Option<()> {
+    (fs.len() == xs.len()).then_some(())?;
+    match written {
+        Some(wfs) if wfs.len() == fs.len() => wfs.iter().try_for_each(|w| {
+            let at = fs.iter().position(|(n, _)| *n == w.name.text)?;
+            value(cx, (&fs.get(at)?.1, Some(&w.ty)), env, xs.get(at)?, out)
+        }),
+        None if cx.free => {
+            (fs.iter().zip(xs)).try_for_each(|((_, t), x)| value(cx, (t, None), env, x, out))
+        }
+        _ => None,
     }
 }
 
@@ -340,12 +374,8 @@ fn key_descriptor(
     match (&r.generate, r.key.as_slice()) {
         (Some(Generator::Sequence), _) => out.push(0x04),
         (Some(Generator::Uuidv7), _) => {
-            let uuid = schema.ty(schema.prelude().uuid());
             out.push(0x24);
-            text(
-                &format!("{}::{}", schema.module(uuid.module).name, uuid.name),
-                out,
-            );
+            text(&type_name(schema, schema.prelude().uuid()), out);
             out.push(0x09);
         }
         (None | Some(Generator::Clock), [f]) => {
@@ -417,13 +447,8 @@ fn base(b: Base, v: &Val, out: &mut Vec<u8>) -> Option<()> {
         | (Base::Time, Val::Time(n))
         | (Base::DateTime, Val::DateTime(n))
         | (Base::Duration, Val::Duration(n)) => out.extend_from_slice(&n.to_le_bytes()),
-        (Base::F32, Val::F32(x)) => {
-            let x = canonical(f64::from(x.get())) as f32;
-            out.extend_from_slice(&x.to_bits().to_le_bytes());
-        }
-        (Base::F64, Val::F64(x)) => {
-            out.extend_from_slice(&canonical(x.get()).to_bits().to_le_bytes());
-        }
+        (Base::F32, Val::F32(x)) => out.extend_from_slice(&x.get().to_bits().to_le_bytes()),
+        (Base::F64, Val::F64(x)) => out.extend_from_slice(&x.get().to_bits().to_le_bytes()),
         (Base::Decimal(_), Val::Decimal(n)) => out.extend_from_slice(&n.to_le_bytes()),
         (Base::Text, Val::Text(s)) => bytes(s.as_bytes(), out),
         (Base::Bytes, Val::Bytes(b)) | (Base::SortKey, Val::SortKey(b)) => bytes(b, out),
@@ -441,17 +466,6 @@ fn base(b: Base, v: &Val, out: &mut Vec<u8>) -> Option<()> {
         _ => return None,
     }
     Some(())
-}
-
-/// Returns `x` with every NaN the canonical quiet NaN and -0.0 as 0.0.
-fn canonical(x: f64) -> f64 {
-    if x.is_nan() {
-        f64::NAN
-    } else if x == 0.0 {
-        0.0
-    } else {
-        x
-    }
 }
 
 fn bytes(b: &[u8], out: &mut Vec<u8>) {

@@ -18,7 +18,7 @@ use crate::runtime::Runtime;
 use crate::write::{self, Txn};
 
 use super::super::cause::Broken;
-use super::super::{Entered, Error, FatalReason, TxnId};
+use super::super::{Entered, Error, TxnId};
 use super::store::Changes;
 use super::{Capability, denied};
 
@@ -561,7 +561,7 @@ impl<'s> Tables<'s> {
             ctors: None,
         };
         let principal = print(principal, &Form::of(self.schema, &ty))
-            .map_err(|_| malformed("a principal prints"))?;
+            .map_err(|_| Error::malformed("a principal prints"))?;
         let mut fields = vec![
             (head.seq, Val::Int(seq)),
             (head.at, Val::Instant(e.clock())),
@@ -815,14 +815,6 @@ impl Decode for AuditRow {
             })
         }),
     ];
-}
-
-fn malformed(detail: impl Into<String>) -> Error {
-    Error::Fatal {
-        reason: FatalReason::Malformed {
-            detail: detail.into(),
-        },
-    }
 }
 
 #[cfg(test)]

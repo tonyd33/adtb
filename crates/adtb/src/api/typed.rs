@@ -13,7 +13,7 @@ use crate::exec::{Val, saturated};
 use crate::runtime::Runtime;
 
 use super::arrow::ArrowStream;
-use super::error::{Error, FatalReason, RejectReason};
+use super::error::{Error, RejectReason};
 use super::registered::{Called, InTxn, Registered, Registration};
 use super::text::DynRows;
 use super::txn::{AdHocTransaction, Committed, TxnCallOptions, TxnOptions};
@@ -477,22 +477,18 @@ pub struct Pending<T> {
 }
 
 fn host<T: HostValue>(v: &Val) -> Result<T, Error> {
-    T::from_value(v).ok_or_else(|| Error::Fatal {
-        reason: FatalReason::Malformed {
-            detail: format!(
-                "a result {v} is no value of the host type {}",
-                std::any::type_name::<T>()
-            ),
-        },
+    T::from_value(v).ok_or_else(|| {
+        Error::malformed(format!(
+            "a result {v} is no value of the host type {}",
+            std::any::type_name::<T>()
+        ))
     })
 }
 
 fn only<T: HostValue>(mut rows: DynRows) -> Result<T, Error> {
-    let v = rows.next().ok_or_else(|| Error::Fatal {
-        reason: FatalReason::Malformed {
-            detail: "a call of a result that is no set returned no value".into(),
-        },
-    })??;
+    let v = rows
+        .next()
+        .ok_or_else(|| Error::malformed("a call of a result that is no set returned no value"))??;
     host(&v)
 }
 

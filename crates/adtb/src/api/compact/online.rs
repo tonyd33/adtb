@@ -227,9 +227,8 @@ impl<R: Runtime> Engine<R> {
             }),
         };
         let settled = self.compacting_options().restore_storage(&self.file);
-        let settled = settled.and_then(|o| {
-            storage::settle(&self.rt, &o, &note).map_err(|e| Error::invalid(e.to_string()))
-        });
+        let settled =
+            settled.and_then(|o| storage::settle(&self.rt, &o, &note).map_err(Error::invalid));
         let at = match settled {
             Ok(()) => {
                 self.pager.name_compaction(None);

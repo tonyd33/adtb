@@ -256,7 +256,7 @@ impl OpenOptions {
     /// Returns [`files`](Self::files) for a restore, its refusal as `Invalid` with the text of
     /// the open's.
     fn restore_storage(&self, name: &str) -> Result<storage::Options, Error> {
-        self.files(name).map_err(|e| Error::invalid(e.to_string()))
+        self.files(name).map_err(Error::invalid)
     }
 }
 

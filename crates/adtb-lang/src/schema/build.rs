@@ -150,7 +150,8 @@ impl Builder<'_> {
         }
     }
 
-    fn check_fn_name(&mut self, file: FileId, name: &ast::Ident) {
+    /// Declare function or aggregate `name` as `v`, refusing the name of a prelude function.
+    fn declare_fn(&mut self, file: FileId, module: ModuleId, name: &ast::Ident, v: ValueDef) {
         if PRELUDE_FUNCTIONS.contains(&name.text.as_str()) {
             self.err(
                 file,
@@ -158,6 +159,7 @@ impl Builder<'_> {
                 format!("`{}` is a prelude function", name.text),
             );
         }
+        self.declare_value(file, module, name, v);
     }
 
     fn declare_value(&mut self, file: FileId, module: ModuleId, name: &ast::Ident, v: ValueDef) {
@@ -179,41 +181,46 @@ impl Builder<'_> {
             mode: TypeMode::Signature,
             names: None,
         };
-        let mut params: Vec<(String, Ty)> = Vec::new();
-        for p in &a.params {
-            if params.iter().any(|(n, _)| *n == p.name.text) {
-                self.err(
-                    file,
-                    p.name.span,
-                    format!("parameter `{}` is declared twice", p.name.text),
-                );
-            }
-            let ty = self
-                .resolve_type(file, &scope, &p.ty, FnTypes::Refused(FN_AGGREGATE))
-                .unwrap_or(Ty::Unit);
-            params.push((p.name.text.clone(), ty));
-        }
+        let params = self.resolve_named(
+            (file, &scope, FnTypes::Refused(FN_AGGREGATE)),
+            "parameter",
+            a.params.iter().map(|p| (&p.name, &p.ty)),
+        );
         let result = self
             .resolve_type(file, &scope, &a.result, FnTypes::Refused(FN_AGGREGATE))
             .unwrap_or(Ty::Unit);
-        let mut fields: Vec<(String, Ty)> = Vec::new();
-        for f in &a.state {
-            if fields.iter().any(|(n, _)| *n == f.name.text) {
-                self.err(
-                    file,
-                    f.name.span,
-                    format!("state field `{}` is declared twice", f.name.text),
-                );
-            }
-            let ty = self
-                .resolve_type(file, &scope, &f.ty, FnTypes::Refused(FN_FIELD))
-                .unwrap_or(Ty::Unit);
-            fields.push((f.name.text.clone(), ty));
-        }
+        let fields = self.resolve_named(
+            (file, &scope, FnTypes::Refused(FN_FIELD)),
+            "state field",
+            a.state.iter().map(|f| (&f.name, &f.ty)),
+        );
         let def = &mut self.schema.defs_mut().aggregates[i];
         def.params = params;
         def.result = result;
         def.state = Ty::Record(Fields::new(fields));
+    }
+
+    /// Returns the name and resolved type of each of `named`, `Unit` for a type that does not
+    /// resolve, reporting a name given twice as a duplicate `what`.
+    fn resolve_named<'n>(
+        &mut self,
+        (file, scope, fns): (FileId, &TypeScope<'_>, FnTypes),
+        what: &str,
+        named: impl Iterator<Item = (&'n ast::Ident, &'n ast::Type)>,
+    ) -> Vec<(String, Ty)> {
+        let mut out = Vec::new();
+        for (name, ty) in named {
+            if out.iter().any(|p: &(String, Ty)| p.0 == name.text) {
+                self.err(
+                    file,
+                    name.span,
+                    format!("{what} `{}` is declared twice", name.text),
+                );
+            }
+            let ty = self.resolve_type(file, scope, ty, fns);
+            out.push((name.text.clone(), ty.unwrap_or(Ty::Unit)));
+        }
+        out
     }
 
     fn fn_signature(&mut self, file: FileId, module: ModuleId, id: FnId, f: &ast::FnDecl) {
@@ -250,20 +257,11 @@ impl Builder<'_> {
             mode: TypeMode::Signature,
             names: None,
         };
-        let mut params = Vec::new();
-        for p in &f.params {
-            if params.iter().any(|(n, _): &(String, Ty)| *n == p.name.text) {
-                self.err(
-                    file,
-                    p.name.span,
-                    format!("parameter `{}` is declared twice", p.name.text),
-                );
-            }
-            let ty = self
-                .resolve_type(file, &scope, &p.ty, FnTypes::Allowed)
-                .unwrap_or(Ty::Unit);
-            params.push((p.name.text.clone(), ty));
-        }
+        let params = self.resolve_named(
+            (file, &scope, FnTypes::Allowed),
+            "parameter",
+            f.params.iter().map(|p| (&p.name, &p.ty)),
+        );
         let result = self
             .resolve_type(file, &scope, &f.result, FnTypes::Allowed)
             .unwrap_or(Ty::Unit);
@@ -687,13 +685,13 @@ impl<'a> Builder<'a> {
             ast::Decl::Set(s) => d.sets.push((file, module, s)),
             ast::Decl::Fn(f) => {
                 let id = FnId(self.schema.functions.len() as u32);
-                self.check_fn_name(file, &f.name);
-                self.declare_value(file, module, &f.name, ValueDef::Function(id));
+                self.declare_fn(file, module, &f.name, ValueDef::Function(id));
                 self.schema.defs_mut().functions.push(FunctionDef {
                     name: f.name.text.clone(),
                     module,
                     type_params: Vec::new(),
                     params: Vec::new(),
+                    written: f.params.iter().map(|p| p.ty.clone()).collect(),
                     result: Ty::Unit,
                     body: f.body.clone(),
                     stored: None,
@@ -720,8 +718,7 @@ impl<'a> Builder<'a> {
             }
             ast::Decl::Aggregate(a) => {
                 let id = self.schema.aggregates.len() as u32;
-                self.check_fn_name(file, &a.name);
-                self.declare_value(file, module, &a.name, ValueDef::Aggregate(id));
+                self.declare_fn(file, module, &a.name, ValueDef::Aggregate(id));
                 self.schema.defs_mut().aggregates.push(AggregateDef {
                     name: a.name.text.clone(),
                     module,

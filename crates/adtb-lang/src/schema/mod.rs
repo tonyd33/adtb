@@ -334,6 +334,7 @@ pub struct FunctionDef {
     pub module: ModuleId,
     pub type_params: Vec<(String, Vec<Bound>)>,
     pub params: Vec<(String, Ty)>,
+    written: Vec<ast::Type>,
     pub result: Ty,
     pub body: ast::FnBody,
     pub stored: Option<(FileId, ast::StoreDecl)>,

@@ -159,7 +159,7 @@ struct Entry {
     types: Vec<Ty>,
     /// The name of each declared parameter, in order.
     names: Vec<String>,
-    /// The type each declared parameter's signature writes, in order; empty for an import.
+    /// The type each declared parameter's signature writes, in order.
     written: Vec<ast::Type>,
     /// The result type as declared.
     result: Ty,
@@ -1226,7 +1226,7 @@ impl<R: Runtime> Registered<R> {
         }
         let due = e.admit(&checked.name, &entry.name)?;
         let caller = caller()?;
-        arguments(checked, entry, args)?;
+        self.arguments(ordinal, args)?;
         if in_txn == Some(true) && entry.writes {
             return Err(Error::invalid("a read-only transaction does not write"));
         }
@@ -1288,27 +1288,6 @@ impl<R: Runtime> AdHocTransaction<'_, R> {
             Callable::Query | Callable::Fn => InTxn::Rows(value),
         })
     }
-}
-
-fn arguments(checked: &Checked, entry: &Entry, args: &[Val]) -> Result<(), Error> {
-    if args.len() != entry.params.len() {
-        return Err(Error::invalid(format!(
-            "`{}` takes {} arguments, not {}",
-            entry.name,
-            entry.params.len(),
-            args.len()
-        )));
-    }
-    for (i, (ty, value)) in entry.types.iter().zip(args).enumerate() {
-        if !super::value::valid(checked.schema(), ty, value) {
-            return Err(Error::invalid(format!(
-                "argument {} of `{}` is not a value of its declared parameter type",
-                i + 1,
-                entry.name
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Returns the kind of root the callables of a registration with `header` are.
@@ -1378,15 +1357,7 @@ pub(super) struct Callee<'c> {
     pub(super) function_name: Option<&'c str>,
     pub(super) names: &'c [String],
     pub(super) types: &'c [Ty],
-    written: &'c [ast::Type],
     pub(super) result: &'c Ty,
-}
-
-impl Callee<'_> {
-    /// Returns the type its signature writes for parameter `i`; `None` for an import.
-    pub(super) fn written(&self, i: usize) -> Option<&ast::Type> {
-        self.written.get(i)
-    }
 }
 
 impl Entry {
@@ -1398,7 +1369,6 @@ impl Entry {
             function_name: self.function_name.as_deref(),
             names: &self.names,
             types: &self.types,
-            written: &self.written,
             result: &self.result,
         }
     }
@@ -1459,18 +1429,37 @@ impl<R: Runtime> Registered<R> {
         self.checked.header.as_ref()
     }
 
-    /// Returns the schema of the version the registration is checked at.
-    pub(super) fn schema(&self) -> &Arc<CommittedSchema> {
-        self.checked.schema()
-    }
-
-    /// Refuse `args` unless they are the arguments of the callable of `ordinal`.
-    pub(super) fn arguments(&self, ordinal: u32, args: &[Val]) -> Result<(), Error> {
+    /// Returns the audit's arguments hash of `args`, the BLAKE3-256 hash of their wire encodings
+    /// concatenated in declared order. Refuses them unless they are the arguments of the callable
+    /// of `ordinal`, each a value of its parameter's type.
+    pub(super) fn arguments(&self, ordinal: u32, args: &[Val]) -> Result<[u8; 32], Error> {
         let entry = self
             .checked
             .entry(ordinal)
             .ok_or_else(|| Error::rejected(RejectReason::UnknownQuery))?;
-        arguments(&self.checked, entry, args)
+        if args.len() != entry.params.len() {
+            return Err(Error::invalid(format!(
+                "`{}` takes {} arguments, not {}",
+                entry.name,
+                entry.params.len(),
+                args.len()
+            )));
+        }
+        let mut wire = Vec::new();
+        for (i, (ty, value)) in entry.types.iter().zip(args).enumerate() {
+            let schema = self.checked.schema();
+            if !super::value::valid(schema, ty, value)
+                || super::wire::encode(schema, (ty, entry.written.get(i)), value, &mut wire)
+                    .is_none()
+            {
+                return Err(Error::malformed(format!(
+                    "argument {} of `{}` is not a value of its declared parameter type",
+                    i + 1,
+                    entry.name
+                )));
+            }
+        }
+        Ok(*blake3::hash(&wire).as_bytes())
     }
 }
 

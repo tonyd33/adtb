@@ -206,8 +206,7 @@ impl<R: Runtime> RoleBinding<R> {
         )?;
         let entered = e.call()?;
         let e = &entered;
-        self.registered().arguments(ordinal, args)?;
-        let hash = wire_args_hash(self.registered().schema(), &callee, args);
+        let hash = self.registered().arguments(ordinal, args)?;
         let (bound, p) = match self.registered().bound(e, ordinal, args, caller.clone()) {
             Ok(bound) => bound,
             Err(err) => {
@@ -626,20 +625,6 @@ fn commanded(schema: &Schema, items: &[AdhocItem]) -> Vec<RelId> {
         }
     }
     out
-}
-
-/// Returns the audit's arguments hash of the call of `callee` with `args`: the BLAKE3-256 hash of
-/// the arguments in the wire value encoding, concatenated in declared order, or that of the
-/// parameter names when the encoding of one is not fixed.
-fn wire_args_hash(schema: &Schema, callee: &Callee<'_>, args: &[Val]) -> [u8; 32] {
-    let mut out = Vec::new();
-    let encoded = (callee.types.iter().zip(args).enumerate()).try_for_each(|(i, (ty, v))| {
-        super::super::wire::encode(schema, (ty, callee.written(i)), v, &mut out)
-    });
-    match encoded {
-        Some(()) => *blake3::hash(&out).as_bytes(),
-        None => names_hash(callee.names),
-    }
 }
 
 /// Returns the audit's arguments hash of a text whose values do not print: that of their names.

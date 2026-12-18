@@ -1,13 +1,15 @@
 //! Registered queries and transactions in process: registration at open, calls by ordinal, the
 //! principal a call runs for, and the recheck of a registration when the schema changes.
 
+use std::sync::Arc;
+
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_testkit::process::once;
 
 use adtb::{
-    CallOptions, Called, Database, Error, InTxn, Log, OpenOptions, Registration, RejectReason,
-    TxnCallOptions, TxnOptions, Value,
+    CallOptions, Called, Database, Error, FatalReason, InTxn, Log, OpenOptions, Registration,
+    RejectReason, TxnCallOptions, TxnOptions, Value,
 };
 
 use adtb_simkit::open::options;
@@ -203,8 +205,8 @@ fn admission_checks_unused_parameters_before_running_a_write() {
         assert!(
             matches!(
                 got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
+                Err(Error::Fatal {
+                    reason: FatalReason::Malformed { .. }
                 })
             ),
             "{got:?}"
@@ -214,8 +216,8 @@ fn admission_checks_unused_parameters_before_running_a_write() {
         assert!(
             matches!(
                 got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
+                Err(Error::Fatal {
+                    reason: FatalReason::Malformed { .. }
                 })
             ),
             "{got:?}"
@@ -229,8 +231,8 @@ fn admission_checks_unused_parameters_before_running_a_write() {
         assert!(
             matches!(
                 bad,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
+                Err(Error::Fatal {
+                    reason: FatalReason::Malformed { .. }
                 })
             ),
             "{bad:?}"
@@ -332,7 +334,7 @@ fn admission_cases() -> Vec<AdmissionCase> {
             ],
             vec![
                 Value::set([Value::Int(128)].into()),
-                Value::List(std::sync::Arc::from([Value::Int(1)])),
+                Value::List(Arc::from([Value::Int(1)])),
             ],
         ),
         (
@@ -343,9 +345,9 @@ fn admission_cases() -> Vec<AdmissionCase> {
         (
             "uuid",
             vec![
-                Value::Bytes(std::sync::Arc::from([])),
-                Value::Bytes(std::sync::Arc::from([1])),
-                Value::Bytes(std::sync::Arc::from([1; 16])),
+                Value::Bytes(Arc::from([])),
+                Value::Bytes(Arc::from([1])),
+                Value::Bytes(Arc::from([1; 16])),
             ],
             vec![text("bad")],
         ),
@@ -362,7 +364,7 @@ fn admission_cases() -> Vec<AdmissionCase> {
         (
             "unicode",
             vec![text("é")],
-            vec![Value::Text(std::sync::Arc::from("e\u{301}"))],
+            vec![Value::Text(Arc::from("e\u{301}"))],
         ),
         (
             "unit",
@@ -399,8 +401,8 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
                 assert!(
                     matches!(
                         got,
-                        Err(Error::Rejected {
-                            reason: RejectReason::Invalid { .. }
+                        Err(Error::Fatal {
+                            reason: FatalReason::Malformed { .. }
                         })
                     ),
                     "{name} {args:?}: {got:?}"
@@ -409,8 +411,8 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
                 assert!(
                     matches!(
                         got,
-                        Err(Error::Rejected {
-                            reason: RejectReason::Invalid { .. }
+                        Err(Error::Fatal {
+                            reason: FatalReason::Malformed { .. }
                         })
                     ),
                     "Arrow {name} {args:?}: {got:?}"
@@ -419,8 +421,8 @@ fn admission_validates_all_representations_at_each_public_call_boundary() {
                 assert!(
                     matches!(
                         got,
-                        Err(Error::Rejected {
-                            reason: RejectReason::Invalid { .. }
+                        Err(Error::Fatal {
+                            reason: FatalReason::Malformed { .. }
                         })
                     ),
                     "interactive {name} {args:?}: {got:?}"

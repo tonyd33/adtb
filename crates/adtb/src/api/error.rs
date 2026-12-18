@@ -334,10 +334,18 @@ impl Error {
         Error::Rejected { reason }
     }
 
-    pub(super) fn invalid(detail: impl Into<String>) -> Error {
+    pub(super) fn invalid(detail: impl fmt::Display) -> Error {
         Error::rejected(RejectReason::Invalid {
-            detail: detail.into(),
+            detail: detail.to_string(),
         })
+    }
+
+    pub(super) fn malformed(detail: impl Into<String>) -> Error {
+        Error::Fatal {
+            reason: FatalReason::Malformed {
+                detail: detail.into(),
+            },
+        }
     }
 
     /// Returns the refusal of a schema change blaming `operator`, or no operator when it is

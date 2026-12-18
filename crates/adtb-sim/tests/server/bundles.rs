@@ -442,15 +442,7 @@ fn admission_principal_ordinal_and_argument_refusals_leave_renewal_unchanged() {
         );
         assert_eq!(before, renewed(), "a refused Arrow call writes no renewal");
         let got = web.call_arrow(2, &[Value::Int(1)], &CallOptions::default());
-        assert!(
-            matches!(
-                got,
-                Err(Error::Rejected {
-                    reason: RejectReason::Invalid { .. }
-                })
-            ),
-            "{got:?}"
-        );
+        assert!(matches!(got, Err(Error::Fatal { .. })), "{got:?}");
         assert_eq!(before, renewed(), "a refused value writes no renewal");
         assert!(query(&db, "from u in auth::users select u.name").is_empty());
         web.call(1, &[], &CallOptions::default())
