@@ -117,6 +117,18 @@ fn found_marking_users(db: &Database<SimRuntime>) -> Vec<String> {
     rows
 }
 
+/// Fail unless `rows` are the findings of rot on `page` of `users`: one `Checksum` row naming the
+/// page and the row naming the mark of `users`.
+fn users_rot(rows: Vec<String>, page: Pid) {
+    let (marks, rest) = marks_apart(rows);
+    assert_eq!(vec![USERS_MARKED], marks, "{rest:?}");
+    let [row] = &rest[..] else { panic!("{rest:?}") };
+    assert!(
+        row.starts_with("Checksum {") && row.contains(&format!("page {}", page.0)),
+        "{row}"
+    );
+}
+
 /// Returns the `where` of each row of `rows` an open keeps for an object quarantined, and the
 /// other rows.
 pub(super) fn marks_apart(rows: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -174,18 +186,7 @@ fn rot_is_found_and_marked_within_an_interval_with_no_call_touching_it() {
         rot(&rt, page);
         assert_eq!(Vec::<String>::new(), found(&db), "no pass has run yet");
         nap(&rt, Duration::from_secs(3600 + 60));
-        let rows = found_marking_users(&db);
-        assert_eq!(1, rows.len(), "{rows:?}");
-        assert!(rows[0].starts_with("Checksum"), "{rows:?}");
-        assert!(rows[0].contains(&format!("page {}", page.0)), "{rows:?}");
-        assert!(
-            db.testing()
-                .probe()
-                .marks()
-                .iter()
-                .any(|q| matches!(q, Quarantine::Heap(_))),
-            "the heap holding the page is marked"
-        );
+        users_rot(found(&db), page);
         assert!(quarantined(reads(&db, USERS)).contains("users"));
         reads(&db, OTHERS).expect("what does not hold the page still reads");
     });
@@ -200,12 +201,11 @@ fn rot_on_a_page_the_pool_holds_is_found_from_the_file() {
         insert(&db, 0, 5);
         flush(&db);
         api::query(&db, USERS);
-        rot(&rt, users_page(&db));
+        let page = users_page(&db);
+        rot(&rt, page);
         api::query(&db, USERS);
         nap(&rt, Duration::from_secs(3600 + 60));
-        let rows = found_marking_users(&db);
-        assert_eq!(1, rows.len(), "{rows:?}");
-        assert!(rows[0].starts_with("Checksum"), "{rows:?}");
+        users_rot(found(&db), page);
     });
 }
 
@@ -940,11 +940,11 @@ fn a_real_file_rots_and_the_worker_finds_it() {
         &db,
         "set setting ScrubInterval = { every: Some { value: 1ms } }",
     );
-    let rows = awaited("the worker finds the rot", || {
+    let rows = awaited("the worker keeps a row beside the mark", || {
         let rows = text(&db, FINDINGS);
-        (!rows.is_empty()).then_some(rows)
+        (rows.len() > 1).then_some(rows)
     });
-    assert!(rows[0].starts_with("Checksum"), "{rows:?}");
+    users_rot(rows, page);
 }
 
 #[test]
