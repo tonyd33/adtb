@@ -121,7 +121,7 @@ impl Log {
     }
 
     /// Returns the number of batches forced since open.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub(crate) fn batches(&self) -> u64 {
         self.batches
     }
@@ -750,7 +750,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns the number of log batches forced since the pager opened.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn batches(&self) -> u64 {
         self.log().batches()
     }

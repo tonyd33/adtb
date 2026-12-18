@@ -456,7 +456,7 @@ impl PageShared<'_> {
         page::owner_of(self)
     }
 
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn pid(&self) -> Pid {
         Pid(self.g.pid())
     }
@@ -822,11 +822,6 @@ impl<R: Runtime> std::fmt::Debug for PageOptimistic<'_, R> {
 }
 
 impl<'a, R: Runtime> PageOptimistic<'a, R> {
-    #[cfg(any(test, feature = "testing"))]
-    pub fn pid(&self) -> Pid {
-        Pid(self.o.pid())
-    }
-
     /// Returns what `f` computes from a copy of the page taken through atomic loads.
     ///
     /// The copy may be torn by a concurrent writer: `f` bounds-checks what it reads, and its
@@ -837,19 +832,6 @@ impl<'a, R: Runtime> PageOptimistic<'a, R> {
 
     pub fn validate(&self) -> bool {
         self.o.validate()
-    }
-
-    /// Take the exclusive latch if no exclusive latch was taken since this read began.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "permanent: the optimistic upgrade clippy.toml admits"
-    )]
-    #[cfg(any(test, feature = "testing"))]
-    pub fn upgrade(self) -> Option<PageExclusive<'a, R>> {
-        let pager = self.pager;
-        let g = self.o.upgrade()?;
-        pager.check_bound();
-        Some(Held { pager, g }.latched())
     }
 }
 
@@ -976,7 +958,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns the most threads the pool serves: those that may latch pages at once.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn max_threads(&self) -> usize {
         self.pool_frames / LATCHES_PER_THREAD
     }

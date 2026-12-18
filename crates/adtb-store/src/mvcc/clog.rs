@@ -321,7 +321,7 @@ impl CommitLog {
 
     /// Load the commit log rooted at `root` from a recovered pager, and settle every reserved id
     /// still in progress as [`CommitLog::settle_unresolved`] does.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn open<R: Runtime>(pager: &Pager<R>, root: Pid) -> Result<CommitLog, PageError> {
         let mut clog = CommitLog::load(pager, root)?;
         clog.settle_unresolved(pager)?;
@@ -765,7 +765,7 @@ impl CommitLog {
     ///
     /// Panics:
     /// - `x` is not reserved above the bound.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn commit<R: Runtime>(&mut self, pager: &Pager<R>, x: Xid) -> Result<Lsn, PageError> {
         let (pid, i) = self.slot(pager, x)?;
         pager.commit(x.0, &[pid], |p| set_status(p[0], i, Status::Committed))
@@ -797,7 +797,7 @@ impl CommitLog {
     }
 
     /// Abort `x` as [`CommitLog::abort`] does, in a commit log no transactions hold.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn abort_tested<R: Runtime>(&mut self, pager: &Pager<R>, x: Xid) -> Result<Lsn, PageError> {
         self.abort(pager, x)
     }
@@ -822,7 +822,7 @@ impl CommitLog {
 
     /// Truncate below `bound` as [`CommitLog::truncate`] does, in a commit log no transactions
     /// hold.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn truncate_tested<R: Runtime>(
         &mut self,
         pager: &Pager<R>,

@@ -276,7 +276,7 @@ impl<R: Runtime> Pager<R> {
     /// records, in the same batch.
     ///
     /// Returns the LSN of the commit record.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn commit_all<F>(&self, xid: u64, guards: &mut [&mut PageExclusive<'_, R>], f: F) -> Lsn
     where
         F: FnOnce(&mut [&mut [u8]]),
