@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use adtb_sim::{Config, Outcome, SimRuntime};
-use adtb_sys::lock::Ranked;
+use adtb_sys::lock::Rank;
 use adtb_testkit::fixture::Fixture;
+use adtb_testkit::profile::assert_reached;
 
 use crate::mvcc::{Gate, Status, Xid};
 use crate::ranks::{self, broken, order_broken};
@@ -124,98 +125,60 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
     assert_eq!(Outcome::Finished, outcome);
 }
 
-#[test]
-fn the_vacuum_lock_waited_for_under_the_bundle_writer_panics() {
-    at(9, |db| {
-        let _writer = ranks::BUNDLE_WRITER.hold();
-        assert_eq!(
-            broken("the vacuum lock", "the bundle writer lock"),
-            order_broken(|| drop(db.holding_off_vacuum()))
-        );
-    });
-}
+/// Every rank of the engine's ordered locks, lowest first, with the name its panic gives.
+const RANKS: [(Rank, &str); 13] = [
+    (ranks::VACUUM, "the vacuum lock"),
+    (ranks::BUNDLE_WRITER, "the bundle writer lock"),
+    (ranks::CALLS_HELD, "the hold on what registered calls run"),
+    (ranks::INDEX_LATCH, "an index latch"),
+    (ranks::SERIALIZER, "the serializer lock"),
+    (ranks::READERS, "the readers lock"),
+    (ranks::WAITS, "the waits lock"),
+    (ranks::DEAD, "the dead counts lock"),
+    (ranks::SEQUENCES, "the sequences lock"),
+    (ranks::TASK_QUEUE, "the task queue lock"),
+    (ranks::CALLS, "the calls lock"),
+    (ranks::IDLE, "the idle workers lock"),
+    (ranks::STATE, "the transaction state lock"),
+];
 
-#[test]
-fn an_index_latch_waited_for_under_another_or_the_serializer_panics() {
-    at(10, |db| {
+/// A wait of the session for one of its ranked locks, by the lock's place in [`RANKS`].
+type Take = (usize, fn(&Database<SimRuntime>));
+
+/// Each ranked lock the session waits for.
+const TAKES: [Take; 7] = [
+    (0, |db| drop(db.holding_off_vacuum())),
+    (3, |db| {
         let latch = db
             .latches
             .values()
             .next()
             .expect("the items have a key index");
-        let ser = db.session.ser.lock(&db.rt);
-        assert_eq!(
-            broken("an index latch", "the serializer lock"),
-            order_broken(|| drop(latch.lock(&db.rt)))
-        );
-        drop(ser);
-        let _held = latch.lock(&db.rt);
-        let other = Ranked::new(ranks::INDEX_LATCH, ());
-        assert_eq!(
-            broken("an index latch", "an index latch"),
-            order_broken(|| drop(other.lock(&db.rt)))
-        );
-    });
-}
+        drop(latch.lock(&db.rt));
+    }),
+    (4, |db| drop(db.session.ser.lock(&db.rt))),
+    (5, |db| drop(db.session.readers.lock(&db.rt))),
+    (6, |db| drop(db.session.waits().running())),
+    (7, |db| drop(db.session.dead.lock(&db.rt))),
+    (8, |db| drop(db.sequences.lock(&db.rt))),
+];
 
+/// A wait for each lock the session takes panics, naming both locks, while the thread holds a
+/// lock of its rank or any rank above it, and damage is never mapped under the serializer.
 #[test]
-fn the_serializer_waited_for_under_the_readers_panics() {
-    at(11, |db| {
-        let _readers = db.session.readers.lock(&db.rt);
-        assert_eq!(
-            broken("the serializer lock", "the readers lock"),
-            order_broken(|| drop(db.session.ser.lock(&db.rt)))
-        );
-    });
-}
-
-#[test]
-fn the_readers_waited_for_under_the_waits_panics() {
-    at(12, |db| {
-        let _waits = ranks::WAITS.hold();
-        assert_eq!(
-            broken("the readers lock", "the waits lock"),
-            order_broken(|| drop(db.session.readers.lock(&db.rt)))
-        );
-    });
-}
-
-#[test]
-fn the_waits_waited_for_under_the_dead_counts_panics() {
-    at(13, |db| {
-        let _dead = db.session.dead.lock(&db.rt);
-        assert_eq!(
-            broken("the waits lock", "the dead counts lock"),
-            order_broken(|| drop(db.session.waits().running()))
-        );
-    });
-}
-
-#[test]
-fn the_dead_counts_waited_for_under_the_sequences_panics() {
-    at(14, |db| {
-        let _sequences = db.sequences.lock(&db.rt);
-        assert_eq!(
-            broken("the dead counts lock", "the sequences lock"),
-            order_broken(|| drop(db.session.dead.lock(&db.rt)))
-        );
-    });
-}
-
-#[test]
-fn the_sequences_waited_for_under_the_task_queue_panics() {
-    at(15, |db| {
-        let _queue = ranks::TASK_QUEUE.hold();
-        assert_eq!(
-            broken("the sequences lock", "the task queue lock"),
-            order_broken(|| drop(db.sequences.lock(&db.rt)))
-        );
-    });
-}
-
-#[test]
-fn damage_mapped_under_the_serializer_panics() {
-    at(16, |db| {
+fn every_ranked_lock_of_the_session_waited_for_at_or_under_a_higher_rank_panics() {
+    at(9, |db| {
+        let mut want = Vec::new();
+        let mut got = Vec::new();
+        for (taken, take) in TAKES {
+            for (held, name) in &RANKS[taken..] {
+                let _held = held.hold();
+                want.push(broken(RANKS[taken].1, name));
+                got.push(order_broken(|| take(db)));
+            }
+        }
+        assert_reached("a pair of ranks", got.len(), 1);
+        assert_eq!(want, got);
         let _ser = db.session.ser.lock(&db.rt);
         assert_eq!(
             "damage is mapped under the serialization lock",
