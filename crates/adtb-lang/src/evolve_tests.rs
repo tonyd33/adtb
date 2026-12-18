@@ -190,16 +190,13 @@ fn printed_or(src: &Source) -> String {
         .join("\n")
 }
 
-fn refuses(src: &Source, text: &str, needle: &str) {
+fn refuses(src: &Source, text: &str, refusals: &[&str]) {
     match migrate(src, text) {
         Ok(s) => panic!(
-            "{text}\napplied; expected a refusal containing {needle:?}\n{}",
+            "{text}\napplied; expected the refusals {refusals:?}\n{}",
             printed_or(&s)
         ),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{text}\nno refusal containing {needle:?} in {errs:?}"
-        ),
+        Err(errs) => assert_eq!(refusals, errs, "{text}"),
     }
 }
 
@@ -310,7 +307,7 @@ fn install_adds_the_declarations_its_package_holds() {
     refuses(
         &running(),
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
-        "the package `geo-1.2.adtx` is not available",
+        &["the package `geo-1.2.adtx` is not available"],
     );
     let mut bad = running();
     bad.packages.insert(
@@ -320,7 +317,7 @@ fn install_adds_the_declarations_its_package_holds() {
     refuses(
         &bad,
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
-        "nosuch",
+        &["no `nosuch` in scope"],
     );
     let mut unparsed = running();
     unparsed
@@ -329,7 +326,7 @@ fn install_adds_the_declarations_its_package_holds() {
     refuses(
         &unparsed,
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
-        "the package `geo-1.2.adtx` does not parse: ",
+        &["the package `geo-1.2.adtx` does not parse: expected a type, found `=`"],
     );
 }
 
@@ -345,7 +342,7 @@ fn extensions_install_and_uninstall() {
     refuses(
         &running(),
         "module auth\nuninstall geo",
-        "`geo` is not an installed extension",
+        &["`geo` is not an installed extension"],
     );
     let used = applies(
         &s,
@@ -354,7 +351,7 @@ fn extensions_install_and_uninstall() {
     refuses(
         &used,
         "module auth\nuninstall geo",
-        "`uninstall geo` is refused while fn `near` names it",
+        &["`uninstall geo` is refused while fn `near` names it"],
     );
 }
 
@@ -391,7 +388,7 @@ script
     refuses(
         &running(),
         "module auth\nscript\n  update i in identities.Google set Corp { i with domain: i.gid }",
-        "Corp",
+        &["`Corp { x with ... }` needs a declared constructor"],
     );
 }
 
@@ -410,7 +407,11 @@ fn revert_is_refused_for_a_migration_holding_a_script() {
         &running(),
         "module auth\nadd index (user) in identities\nscript\n  delete u in users where u.name == \"\"",
     );
-    refuses(&s, "module auth\nrevert 0001", "holds a `script`");
+    refuses(
+        &s,
+        "module auth\nrevert 0001",
+        &["the inverse of migration 0001 is undefined: it holds a `script`"],
+    );
 }
 
 const SCALES: &str = "module auth

@@ -189,8 +189,19 @@ fn chain_in_parens(op: &str, operand: &str, n: usize, m: usize) -> String {
     )
 }
 
+/// Returns whether `text` parses, failing the test when it is refused for anything but its depth.
 fn parses(text: &str) -> bool {
-    parse_adhoc(text, Options::default()).ok().is_ok()
+    match parse_adhoc(text, Options::default()).ok() {
+        Ok(_) => true,
+        Err(ds) => {
+            let messages: Vec<String> = ds.into_iter().map(|d| d.message).collect();
+            assert_eq!(
+                vec!["the text nests more than 64 levels deep, found `)`"],
+                messages
+            );
+            false
+        }
+    }
 }
 
 #[test]
@@ -622,13 +633,10 @@ fn explained(params: &[(&str, &str)], text: &str) -> (Adhoc, Explained) {
     }
 }
 
-fn explain_refused(bundles: &[RegisteredQuery], text: &str, needle: &str) {
+fn explain_refused(bundles: &[RegisteredQuery], text: &str, refusals: &[&str]) {
     match adhoc_in(bundles, &[], text) {
-        Ok(_) => panic!("{text}\naccepted; expected an error containing {needle:?}"),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{text}\nno error containing {needle:?} in {errs:?}"
-        ),
+        Ok(_) => panic!("{text}\naccepted; expected the refusals {refusals:?}"),
+        Err(errs) => assert_eq!(refusals, errs, "{text}"),
     }
 }
 
@@ -662,17 +670,17 @@ fn explain_of_a_call_of_an_unknown_bundle_is_refused() {
     explain_refused(
         &[],
         "explain web-2.4::login_key(users.key(3))",
-        "bundle `web-2.4` is not registered",
+        &["bundle `web-2.4` is not registered"],
     );
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.5::login_key(users.key(3))",
-        "bundle `web-2.5` is not registered",
+        &["bundle `web-2.5` is not registered"],
     );
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.4::logout(users.key(3))",
-        "bundle `web-2.4` registers no query `logout`",
+        &["bundle `web-2.4` registers no query `logout`"],
     );
 }
 
@@ -681,22 +689,22 @@ fn explain_of_a_registered_call_checks_its_arguments() {
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.4::login_key(3)",
-        "expected Key users",
+        &["expected Key users, found I64"],
     );
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.4::login_key(users.key(3), 4)",
-        "`web-2.4::login_key` takes 1 argument, given 2",
+        &["`web-2.4::login_key` takes 1 argument, given 2"],
     );
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.4::login_key()",
-        "`web-2.4::login_key` takes 1 argument, given 0",
+        &["`web-2.4::login_key` takes 1 argument, given 0"],
     );
     explain_refused(
         &[LOGIN_KEY],
         "explain web-2.4::login_key(nosuch)",
-        "supplies no value",
+        &["`nosuch` is a parameter of this text, but the call supplies no value for it"],
     );
 }
 

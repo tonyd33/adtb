@@ -61,7 +61,10 @@ fn precedence_follows_the_table() {
 
 #[test]
 fn comparisons_do_not_chain() {
-    assert!(expr_err("a < b < c").contains("do not chain"));
+    assert_eq!(
+        "comparisons do not chain; parenthesise one, found `<`",
+        expr_err("a < b < c")
+    );
 }
 
 #[test]
@@ -79,7 +82,10 @@ fn call_needs_an_adjacent_parenthesis() {
 
 #[test]
 fn method_call_syntax_is_refused() {
-    assert!(expr_err("x.f(y)").contains("is a call only"));
+    assert_eq!(
+        "`x.f(...)` is a call only as `T.f(...)` on a type or `r.key(...)`, found `(`",
+        expr_err("x.f(y)")
+    );
 }
 
 #[test]
@@ -559,7 +565,10 @@ else update old set Google { old with user: new.user }",
 
 #[test]
 fn bare_query_after_the_first_item_is_refused() {
-    assert!(adhoc_err("insert users { name: n }\ncount(u for u in users)").contains("first item"));
+    assert_eq!(
+        "a query that starts with neither a keyword nor `(` must be the first item or be parenthesised",
+        adhoc_err("insert users { name: n }\ncount(u for u in users)")
+    );
     assert_eq!(
         adhoc("insert users { name: n }\n(count(u for u in users))").len(),
         2

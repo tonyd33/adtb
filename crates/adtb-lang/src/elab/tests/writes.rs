@@ -122,5 +122,8 @@ fn a_feed_names_no_volatile_relation() {
     let (_, ctors) = feed("feed identity_changes of identities.(Google | Apple)")
         .unwrap_or_else(|e| panic!("refused: {e}"));
     assert_eq!(2, ctors.len());
-    assert!(feed("feed nothing of nosuch").is_err_and(|e| e.contains("nosuch")));
+    assert_eq!(
+        Err("no `nosuch` in scope".to_string()),
+        feed("feed nothing of nosuch")
+    );
 }

@@ -89,13 +89,10 @@ fn accepts(extra: &str) {
     }
 }
 
-fn refuses(extra: &str, needle: &str) {
+fn refuses(extra: &str, refusals: &[&str]) {
     match program(extra) {
-        Ok(_) => panic!("{extra}\naccepted; expected an error containing {needle:?}"),
-        Err(errs) => assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "{extra}\nno error containing {needle:?} in {errs:?}"
-        ),
+        Ok(_) => panic!("{extra}\naccepted; expected the refusals {refusals:?}"),
+        Err(errs) => assert_eq!(refusals, errs, "{extra}"),
     }
 }
 
@@ -348,7 +345,7 @@ fn a_constructor_of_four_thousand_fields_is_checked_for_coverage() {
         ));
         refuses(
             &format!("{ty}\nfn f (w: Wide) -> I64 = match w | A {{ f3999: 1 }} -> 1 | B -> 3"),
-            "match does not cover `A _`",
+            &["match does not cover `A _`"],
         );
     });
 }

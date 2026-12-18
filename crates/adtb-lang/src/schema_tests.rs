@@ -42,12 +42,8 @@ fn errors(srcs: &[&str]) -> Vec<String> {
     }
 }
 
-fn assert_error(srcs: &[&str], needle: &str) {
-    let errs = errors(srcs);
-    assert!(
-        errs.iter().any(|e| e.contains(needle)),
-        "no error containing {needle:?} in {errs:?}"
-    );
+fn assert_errors(srcs: &[&str], refusals: &[&str]) {
+    assert_eq!(refusals, errors(srcs));
 }
 
 fn module(body: &str) -> String {
@@ -142,7 +138,10 @@ fn reference_selections_name_constructors_or_sets() {
     let bad = format!(
         "{RUNNING}\ntype R = {{ id: Key rs, g: Key identities.Apple }}\nrelation rs : R key id"
     );
-    assert_error(&[&bad], "`Apple` is neither a constructor");
+    assert_errors(
+        &[&bad],
+        &["`Apple` is neither a constructor of `Identity` nor a named set of `identities`"],
+    );
 }
 
 #[test]
@@ -254,16 +253,19 @@ fn ordered_requirements_use_the_instantiation_and_current_parameter_context() {
             ctors: None,
         }
     ));
-    assert_error(&[&module("type Invalid a = new a")], "over a base type");
+    assert_errors(
+        &[&module("type Invalid a = new a")],
+        &["a newtype is over a base type"],
+    );
 }
 
 #[test]
 fn ordered_fields_do_not_reuse_another_instantiation_or_schema_state() {
-    assert_error(
+    assert_errors(
         &[&module(
             "type Invalid ordered = { good: Option I8, bad: Option Period }",
         )],
-        "unordered type",
+        &["`Invalid` is declared ordered but field `bad` has an unordered type"],
     );
     let stage = |ordered: &str| {
         let schema = build_src(&[&module(&format!("type Stage{ordered} = A | B"))]).unwrap();
@@ -412,10 +414,13 @@ fn function_signatures() {
     let f = &s.functions[0];
     assert_eq!(f.type_params, vec![("a".to_string(), vec![Bound::Ord])]);
     assert_eq!(s.show_ty_with(&f.result, &["a".to_string()]), "Option a");
-    assert_error(&[&module("fn f [a: Show] (x: a) -> a = x")], "not a bound");
-    assert_error(
+    assert_errors(
+        &[&module("fn f [a: Show] (x: a) -> a = x")],
+        &["`Show` is not a bound; use `Eq`, `Ord`, `Hash` or `Num`"],
+    );
+    assert_errors(
         &[&module("fn f (x: b) -> I64 = 1")],
-        "no type parameter `b`",
+        &["no type parameter `b`"],
     );
 }
 
