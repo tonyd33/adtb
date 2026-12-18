@@ -1,0 +1,25 @@
+# A vacuum that moves a version onto a damaged page of its constructor's history heap fails as
+# damage naming that constructor relation, and marks it.
+use history
+
+run
+  vacuum items
+
+begin w
+
+in w run
+  update i in items.Open where key i == items.key(1) set Open { i with name: "dee" }
+
+commit w
+
+run
+  from i in items select key i
+
+damage history stock::items Open
+
+fatal Quarantined { what: "stock::items.Open" }
+  vacuum items
+
+probe marks
+----
+stock::items.Open
