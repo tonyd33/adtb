@@ -1,0 +1,59 @@
+# A grant of a whole relation or of a named set covers a constructor the set gains after it, and a
+# bundle's requirement is covered only by a grant with grant option to the role registering it.
+schema
+  module auth
+  type User = { id: Key users, name: Text }
+  type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text, hash: Bytes }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  relation users : User key id generate sequence
+  relation identities : Identity key id generate uuidv7
+  set OAuth of identities = Google | Apple
+role web
+role ops
+role mail
+migrate
+  module auth
+  grant read identities to web with grant option
+  grant read identities.OAuth to ops with grant option
+  grant read identities.EmailPass (email) to mail
+migrate
+  module auth
+  add constructor Identity.Github { login: Text }
+    joins identities.OAuth
+
+as web register logins-1.0 pins 3 edition "2026-10"
+  import auth
+  query logins () -> Set Text = from i in identities.Github select i.login
+
+as ops register federated-1.0 pins 3 edition "2026-10"
+  import auth
+  query logins () -> Set Text = from i in identities.Github select i.login
+
+as ops register hashes-1.0 pins 3 edition "2026-10" error Denied { detail: "hashes reads identities.EmailPass; ops lacks read with grant option\nhashes reads identities.EmailPass (id); ops lacks read with grant option\nhashes reads identities.EmailPass (hash); ops lacks read with grant option" }
+  import auth
+  query hashes () -> Set Bytes = from i in identities.EmailPass select i.hash
+
+as mail register mail-1.0 pins 3 edition "2026-10" error Denied { detail: "emails reads identities.EmailPass; mail lacks read with grant option\nemails reads identities.EmailPass (id); mail lacks read with grant option\nemails reads identities.EmailPass (email); mail lacks read with grant option" }
+  import auth
+  query emails () -> Set Text = from i in identities.EmailPass select i.email
+
+as ops register mail-1.0 pins 3 edition "2026-10" error Denied { detail: "emails reads identities.EmailPass; ops lacks read with grant option\nemails reads identities.EmailPass (id); ops lacks read with grant option\nemails reads identities.EmailPass (email); ops lacks read with grant option" }
+  import auth
+  query emails () -> Set Text = from i in identities.EmailPass select i.email
+
+as web register retags-1.0 pins 3 edition "2026-10" error Denied { detail: "retag retags identities.Google to identities.Apple; web lacks retag with grant option" }
+  import auth
+  txn retag () -> () =
+    transact
+      update i in identities.Google set Apple { sub: i.gid }
+
+migrate
+  module auth
+  revoke read identities.EmailPass (email) from mail
+  grant read identities.EmailPass (email) to mail with grant option
+
+as mail register mail-1.0 pins 4 edition "2026-10"
+  import auth
+  query emails () -> Set Text = from i in identities.EmailPass select i.email

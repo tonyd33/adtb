@@ -286,22 +286,34 @@ fn with_geo() -> Source {
 }
 
 #[test]
-fn install_adds_the_declarations_its_package_holds() {
+fn install_adds_its_package_and_uninstall_drops_it_unless_a_declaration_names_it() {
     let s = applies(
         &with_geo(),
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
     );
+    assert!(s.installed.contains("geo"));
     assert_eq!(
         "type Cell = { lat: F64, lon: F64 }",
         s.decls[s.find("type", "geo", "Cell").expect("geo::Cell")].text
     );
     assert!(s.find("fn", "geo", "scale").is_some());
-    applies(
+    let used = applies(
         &s,
         "module auth\ndefine fn near (x: F64) -> F64 = geo::scale(x)",
     );
+    refuses(
+        &used,
+        "module auth\nuninstall geo",
+        &["`uninstall geo` is refused while fn `near` names it"],
+    );
     let t = applies(&s, "module auth\nuninstall geo");
     assert!(t.find("fn", "geo", "scale").is_none());
+    assert!(!t.modules.contains("geo"));
+    refuses(
+        &running(),
+        "module auth\nuninstall geo",
+        &["`geo` is not an installed extension"],
+    );
     refuses(
         &running(),
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
@@ -325,31 +337,6 @@ fn install_adds_the_declarations_its_package_holds() {
         &unparsed,
         "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
         &["the package `geo-1.2.adtx` does not parse: expected a type, found `=`"],
-    );
-}
-
-#[test]
-fn extensions_install_and_uninstall() {
-    let s = applies(
-        &with_geo(),
-        "module auth\ninstall geo \"1.2\" from \"geo-1.2.adtx\"",
-    );
-    assert!(s.installed.contains("geo"));
-    let t = applies(&s, "module auth\nuninstall geo");
-    assert!(!t.modules.contains("geo"));
-    refuses(
-        &running(),
-        "module auth\nuninstall geo",
-        &["`geo` is not an installed extension"],
-    );
-    let used = applies(
-        &s,
-        "module auth\ndefine fn near (x: F64) -> F64 = geo::scale(x)",
-    );
-    refuses(
-        &used,
-        "module auth\nuninstall geo",
-        &["`uninstall geo` is refused while fn `near` names it"],
     );
 }
 

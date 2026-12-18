@@ -187,50 +187,6 @@ fn lacking(src: &Source, role: &str, text: &str) -> Vec<(String, &'static str)> 
 }
 
 #[test]
-fn effective_grants_cover_constructors_a_whole_or_set_grant_gains_later() {
-    let s = applies(
-        &grants(),
-        "module auth\ngrant read identities to web with grant option\ngrant read identities.OAuth to ops with grant option",
-    );
-    let s = applies(
-        &s,
-        "module auth\nadd constructor Identity.Github { login: Text }\n  joins identities.OAuth",
-    );
-    let read = "from i in identities.Github select i.login";
-    assert_eq!(Vec::<(String, &str)>::new(), lacking(&s, "web", read));
-    assert_eq!(Vec::<(String, &str)>::new(), lacking(&s, "ops", read));
-    assert_eq!(
-        vec![
-            ("reads identities.EmailPass".to_owned(), "read"),
-            ("reads identities.EmailPass (id)".to_owned(), "read"),
-            ("reads identities.EmailPass (hash)".to_owned(), "read"),
-        ],
-        lacking(&s, "ops", "from i in identities.EmailPass select i.hash")
-    );
-}
-
-#[test]
-fn a_grant_without_grant_option_or_of_another_role_covers_nothing_at_registration() {
-    let s = applies(
-        &grants(),
-        "module auth\ngrant read identities.EmailPass (email) to web",
-    );
-    let text = "from i in identities.EmailPass select i.email";
-    let want = vec![
-        ("reads identities.EmailPass".to_owned(), "read"),
-        ("reads identities.EmailPass (id)".to_owned(), "read"),
-        ("reads identities.EmailPass (email)".to_owned(), "read"),
-    ];
-    assert_eq!(want, lacking(&s, "web", text));
-    assert_eq!(want, lacking(&s, "ops", text));
-    let s = applies(
-        &s,
-        "module auth\nrevoke read identities.EmailPass (email) from web\ngrant read identities.EmailPass (email) to web with grant option",
-    );
-    assert_eq!(Vec::<(String, &str)>::new(), lacking(&s, "web", text));
-}
-
-#[test]
 fn a_dormant_grant_covers_nothing() {
     let mut s = applies(
         &grants(),
@@ -246,26 +202,6 @@ fn a_dormant_grant_covers_nothing() {
             ("reads identities.EmailPass (email)".to_owned(), "read"),
         ],
         lacking(&s, "web", "from i in identities.EmailPass select i.email")
-    );
-}
-
-#[test]
-fn writes_and_retags_name_their_constructors_and_privileges() {
-    let s = applies(
-        &grants(),
-        "module auth\ngrant read identities to web with grant option",
-    );
-    let got = lacking(
-        &s,
-        "web",
-        "update i in identities.Google set Apple { sub: i.gid }",
-    );
-    assert!(
-        got.contains(&(
-            "retags identities.Google to identities.Apple".to_owned(),
-            "retag"
-        )),
-        "{got:?}"
     );
 }
 
@@ -480,63 +416,77 @@ fn monitor_row<'a>(grantor: &'a str, grantee: &'a str) -> GrantRow<'a> {
 }
 
 #[test]
-fn an_option_supports_a_row_its_grantee_gave_of_the_same_privilege_on_a_covered_target() {
+fn an_option_supports_and_keeps_a_row_its_grantee_gave_as_its_holder_and_state_allow() {
     let schema = grants().schema().unwrap();
     let option = monitor_row("owner", "ann");
     let given = GrantRow {
         grant_option: false,
         ..monitor_row("ann", "bob")
     };
-    assert!(option.supports(&schema, &NoCalls, &given));
-    assert!(option.keeps(&schema, &NoCalls, &given));
-    let unheld = GrantRow {
-        grant_option: false,
-        ..option
-    };
-    assert!(!unheld.supports(&schema, &NoCalls, &given));
-    assert!(!unheld.keeps(&schema, &NoCalls, &given));
-    let other_grantor = monitor_row("cal", "bob");
-    assert!(!option.supports(&schema, &NoCalls, &other_grantor));
-    let other_privilege = GrantRow {
-        privilege: Privilege::Capability(Capability::Cancel),
-        ..given
-    };
-    assert!(!option.supports(&schema, &NoCalls, &other_privilege));
-    let other_target = GrantRow {
-        target: Some(call("web-2.4")),
-        ..given
-    };
-    assert!(!option.supports(&schema, &NoCalls, &other_target));
-}
-
-#[test]
-fn a_dormant_option_supports_a_row_but_does_not_keep_it() {
-    let schema = grants().schema().unwrap();
-    let given = monitor_row("ann", "bob");
-    let dormant = GrantRow {
-        dormant: true,
-        ..monitor_row("owner", "ann")
-    };
-    assert!(dormant.supports(&schema, &NoCalls, &given));
-    assert!(!dormant.keeps(&schema, &NoCalls, &given));
-}
-
-#[test]
-fn a_role_s_own_option_does_not_keep_a_row_it_gave() {
-    let schema = grants().schema().unwrap();
-    let given = monitor_row("ann", "bob");
-    let own = monitor_row("ann", "ann");
-    assert!(own.supports(&schema, &NoCalls, &given));
-    assert!(!own.keeps(&schema, &NoCalls, &given));
-}
-
-#[test]
-fn the_schema_owner_s_option_supports_nothing_that_can_be_orphaned() {
-    let schema = grants().schema().unwrap();
-    let option = monitor_row("web", "owner");
-    let given = monitor_row("owner", "bob");
-    assert!(!option.supports(&schema, &NoCalls, &given));
-    assert!(option.keeps(&schema, &NoCalls, &given));
+    let cases = [
+        ("an option of the giver", option, given, (true, true)),
+        (
+            "a row of the giver without the option",
+            GrantRow {
+                grant_option: false,
+                ..option
+            },
+            given,
+            (false, false),
+        ),
+        (
+            "an option of another role",
+            option,
+            monitor_row("cal", "bob"),
+            (false, false),
+        ),
+        (
+            "an option of another privilege",
+            option,
+            GrantRow {
+                privilege: Privilege::Capability(Capability::Cancel),
+                ..given
+            },
+            (false, false),
+        ),
+        (
+            "an option on another target",
+            option,
+            GrantRow {
+                target: Some(call("web-2.4")),
+                ..given
+            },
+            (false, false),
+        ),
+        (
+            "a dormant option",
+            GrantRow {
+                dormant: true,
+                ..option
+            },
+            monitor_row("ann", "bob"),
+            (true, false),
+        ),
+        (
+            "the giver's own option",
+            monitor_row("ann", "ann"),
+            monitor_row("ann", "bob"),
+            (true, false),
+        ),
+        (
+            "an option the schema owner holds",
+            monitor_row("web", "owner"),
+            monitor_row("owner", "bob"),
+            (false, true),
+        ),
+    ];
+    for (what, option, given, want) in cases {
+        let got = (
+            option.supports(&schema, &NoCalls, &given),
+            option.keeps(&schema, &NoCalls, &given),
+        );
+        assert_eq!(want, got, "{what}");
+    }
 }
 
 /// Returns the target a row of `privilege` with target text `text` holds: a call target as a
@@ -640,70 +590,69 @@ fn a_printed_family_target_reads_back_as_the_same_ids() {
 }
 
 #[test]
-fn a_rename_keeps_the_ids_and_a_constructor_or_field_change_does_not() {
-    let source = sig_source(&[SIG_SHOP]);
-    let target = "web::q at 1 () -> shop::Item";
-    let before = ids_at(&source.committed().unwrap(), target);
-    let renamed = sig_source(&[SIG_SHOP, "module shop\nrename type Item to Thing\n"]);
-    assert_eq!(
-        before,
-        ids_at(
-            &renamed.committed().unwrap(),
-            "web::q at 2 () -> shop::Thing"
-        )
-    );
-    let widened = sig_source(&[SIG_SHOP, "module shop\nadd constructor Kind.C\n"]);
-    assert_ne!(
-        before,
-        ids_at(
-            &widened.committed().unwrap(),
-            "web::q at 2 () -> shop::Item"
+fn two_signatures_take_the_same_ids_exactly_when_they_name_the_same_objects_and_shapes() {
+    let shop = sig_source(&[SIG_SHOP]).committed().unwrap();
+    let after = |op: &str| sig_source(&[SIG_SHOP, op]).committed().unwrap();
+    let item = "web::q at 1 () -> shop::Item";
+    let key = "web::q at 1 (u: Key shop::items) -> Text";
+    let cases = [
+        (
+            "a renamed type",
+            item,
+            after("module shop\nrename type Item to Thing\n"),
+            "web::q at 2 () -> shop::Thing",
+            true,
         ),
-        "a nested named type's new constructor changes the signature"
-    );
-    let other = sig_source(&[
-        SIG_SHOP,
-        "module shop\nadd type Other = { id: I64, kind: Kind }\n",
-    ]);
-    assert_ne!(
-        before,
-        ids_at(&other.committed().unwrap(), "web::q at 2 () -> shop::Other"),
-    );
-}
-
-#[test]
-fn a_key_is_its_relation_and_selection_whatever_the_relation_gains() {
-    let source = sig_source(&[SIG_SHOP]);
-    let target = "web::q at 1 (u: Key shop::items) -> Text";
-    let before = ids_at(&source.committed().unwrap(), target);
-    let changed = sig_source(&[
-        SIG_SHOP,
-        "module shop\nadd field Item.note: Text fill \"\"\n",
-    ]);
-    assert_eq!(
-        before,
-        ids_at(
-            &changed.committed().unwrap(),
-            "web::q at 2 (u: Key shop::items) -> Text"
+        (
+            "a nested type's new constructor",
+            item,
+            after("module shop\nadd constructor Kind.C\n"),
+            "web::q at 2 () -> shop::Item",
+            false,
         ),
-    );
-}
-
-#[test]
-fn a_parameter_name_is_not_part_of_the_ids() {
-    let schema = sig_source(&[SIG_SHOP]).committed().unwrap();
-    assert_eq!(
-        ids_at(&schema, "web::q at 1 (a: I64) -> Text"),
-        ids_at(&schema, "web::q at 1 (b: I64) -> Text"),
-    );
-    assert_ne!(
-        ids_at(&schema, "web::q at 1 (a: I64) -> Text"),
-        ids_at(&schema, "web::q at 1 (a: Text) -> Text"),
-    );
-    assert_ne!(
-        ids_at(&schema, "web::q at 1 () -> { a: I64 }"),
-        ids_at(&schema, "web::q at 1 () -> { b: I64 }"),
-    );
+        (
+            "another type",
+            item,
+            after("module shop\nadd type Other = { id: I64, kind: Kind }\n"),
+            "web::q at 2 () -> shop::Other",
+            false,
+        ),
+        (
+            "a key of a relation that gains a field",
+            key,
+            after("module shop\nadd field Item.note: Text fill \"\"\n"),
+            "web::q at 2 (u: Key shop::items) -> Text",
+            true,
+        ),
+        (
+            "another parameter name",
+            "web::q at 1 (a: I64) -> Text",
+            shop.clone(),
+            "web::q at 1 (b: I64) -> Text",
+            true,
+        ),
+        (
+            "another parameter type",
+            "web::q at 1 (a: I64) -> Text",
+            shop.clone(),
+            "web::q at 1 (a: Text) -> Text",
+            false,
+        ),
+        (
+            "another field name",
+            "web::q at 1 () -> { a: I64 }",
+            shop.clone(),
+            "web::q at 1 () -> { b: I64 }",
+            false,
+        ),
+    ];
+    for (what, before, schema, target, same) in cases {
+        assert_eq!(
+            same,
+            ids_at(&shop, before) == ids_at(&schema, target),
+            "{what}"
+        );
+    }
 }
 
 #[test]
