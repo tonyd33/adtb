@@ -3,6 +3,10 @@
 #[cfg(test)]
 pub use adtb_testkit::process::finished;
 
+use std::collections::BTreeMap;
+
+use adtb_sim::{Config, Sim};
+
 use crate::runtime::Runtime;
 use crate::storage::{BackupError, BackupRun, Envelope, Manifest, OpenError, Options, Pager, Pid};
 use crate::testing::held_by_nothing;
@@ -52,4 +56,18 @@ pub fn backup_with<R: Runtime>(
         },
         &held_by_nothing,
     )
+}
+
+/// Returns the first LSN of each segment in `log_dir`, in order.
+pub fn segments(files: &BTreeMap<String, Vec<u8>>, log_dir: &str) -> Vec<u64> {
+    let names = files
+        .keys()
+        .filter_map(|p| p.strip_prefix(&format!("{log_dir}/")));
+    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
+}
+
+/// Returns a simulation whose device holds the archive's root `dest`.
+pub fn rooted(seed: u64, dest: &str) -> Sim {
+    let root = BTreeMap::from([(format!("{dest}/keep"), Vec::new())]);
+    Sim::with_files(seed, Config::default(), root)
 }

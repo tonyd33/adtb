@@ -10,26 +10,12 @@ use crate::testing::Knobs;
 use crate::{CallOptions, CreateOptions, Database, Log, OpenOptions};
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime};
 use adtb_store::storage::ArchiveStatus;
+use adtb_store::test_world::{rooted, segments};
 use adtb_testkit::common;
 use adtb_testkit::process;
-use adtb_testkit::search::Files;
 
 const DEST: &str = "store";
 const SEGMENT: u64 = 1 << 14;
-
-/// Returns the first LSN of each segment in `log_dir`, in order.
-fn segments(files: &Files, log_dir: &str) -> Vec<u64> {
-    let names = files
-        .keys()
-        .filter_map(|p| p.strip_prefix(&format!("{log_dir}/")));
-    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
-}
-
-/// Returns a simulation whose device holds the archive's root.
-fn rooted(seed: u64) -> Sim {
-    let root = Files::from([(format!("{DEST}/keep"), Vec::new())]);
-    Sim::with_files(seed, Config::default(), root)
-}
 
 const ROWS: i64 = 8;
 const APP: &str = r"module app
@@ -49,7 +35,7 @@ fn insert<R: Runtime>(db: &Database<R>, ids: std::ops::Range<i64>) {
 
 #[test]
 fn a_segment_size_off_the_log_block_is_refused() {
-    let mut sim = rooted(19);
+    let mut sim = rooted(19, DEST);
     let refused = process::run(&mut sim, |rt| {
         let options = OpenOptions {
             create: Some(CreateOptions::default()),
@@ -102,7 +88,7 @@ fn archive_creates() -> Match {
 
 #[test]
 fn an_engine_recycles_only_the_segments_its_archive_holds() {
-    let mut sim = rooted(20);
+    let mut sim = rooted(20, DEST);
     engine_session(&mut sim, true, none(), 0..3 * ROWS).unwrap();
     engine_session(&mut sim, true, archive_creates(), 3 * ROWS..6 * ROWS).unwrap();
     let behind = sim.files();
@@ -141,7 +127,7 @@ fn archive_row(db: &Database<SimRuntime>) -> Vec<String> {
 /// reaches every complete segment.
 #[test]
 fn a_failing_archive_shows_in_sys_archive_and_verify_until_a_pass_catches_up() {
-    let mut sim = rooted(30);
+    let mut sim = rooted(30, DEST);
     let (failing, found, lag, caught_up, lag_after) = process::run(&mut sim, |rt| {
         let full = Match::kind(OpKind::CreateDir).prefixed(&format!("{DEST}/"));
         rt.plan(Plan::new().rule(full, Action::Fail(IoError::Full)));

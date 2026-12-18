@@ -29,9 +29,7 @@ fn options() -> Options {
 
 /// Returns the first LSN of every log segment of `files`.
 fn segments(files: &Files) -> Vec<u64> {
-    let dir = format!("{}/", options().log_dir());
-    let names = files.keys().filter_map(|k| k.strip_prefix(&dir));
-    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
+    harness::segments(files, &options().log_dir())
 }
 
 /// Returns a closed file of `n` data pages, and them.

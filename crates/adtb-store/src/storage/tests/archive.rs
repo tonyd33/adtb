@@ -10,7 +10,7 @@ use crate::runtime::{IoError, OpKind, Runtime};
 use crate::storage::{
     self, ArchiveStatus, Archiver, BackupError, Lsn, Options, PageKind, Pager, Pid, Position,
 };
-use crate::test_world::backup_with;
+use crate::test_world::{backup_with, rooted, segments};
 use crate::testing::Probe;
 
 const FILE: &str = "archived.adt";
@@ -45,17 +45,9 @@ fn fill_page<R: Runtime>(pager: &Pager<R>, pid: Pid, segments: u64) {
     }
 }
 
-/// Returns the first LSN of each segment in `log_dir`, in order.
-fn segments(files: &Files, log_dir: &str) -> Vec<u64> {
-    let names = files
-        .keys()
-        .filter_map(|p| p.strip_prefix(&format!("{log_dir}/")));
-    names.map(|n| u64::from_str_radix(n, 16).unwrap()).collect()
-}
-
 /// Returns a closed file whose first three segments are complete, none archived.
 fn filled() -> Files {
-    let mut sim = rooted(1);
+    let mut sim = rooted(1, DEST);
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FILE)).unwrap();
         fill(&pager, 3);
@@ -82,12 +74,6 @@ fn archived(
         status
     });
     (status, sim.files())
-}
-
-/// Returns a simulation whose device holds the archive's root.
-fn rooted(seed: u64) -> Sim {
-    let root = Files::from([(format!("{DEST}/keep"), Vec::new())]);
-    Sim::with_files(seed, Config::default(), root)
 }
 
 fn ok(through: u64) -> ArchiveStatus {
@@ -179,7 +165,7 @@ fn assert_archived(
 
 #[test]
 fn every_complete_segment_is_archived_in_order_under_its_hash() {
-    let mut sim = rooted(2);
+    let mut sim = rooted(2, DEST);
     let (first, last, epoch) = process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FILE)).unwrap();
         let archiver = Archiver::new(pager.clone(), DEST);
@@ -257,7 +243,7 @@ fn a_segment_missing_from_the_log_stops_the_archive_with_a_recorded_failure() {
 fn a_failed_copy_holds_through_and_the_next_pass_catches_up_gapless() {
     let (mut failures, mut files, mut created) = (Vec::new(), Files::new(), Vec::new());
     for kind in ["create", "rename", "force"] {
-        let mut sim = rooted(6);
+        let mut sim = rooted(6, DEST);
         let (failed, caught_up, creates) = process::run(&mut sim, |rt| {
             let pager = Pager::create(rt.clone(), &options(FILE)).unwrap();
             let archiver = Archiver::new(pager.clone(), DEST);
@@ -367,7 +353,7 @@ fn a_crash_during_an_archive_copy_publishes_no_partial_segment_and_the_next_pass
 /// with other writes to 4.
 #[test]
 fn an_archive_of_another_history_is_claimed_only_where_it_matches_the_log() {
-    let mut sim = rooted(10);
+    let mut sim = rooted(10, DEST);
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt, &options(FILE)).unwrap();
         fill(&pager, 3);
@@ -440,7 +426,7 @@ fn a_missing_destination_is_refused_and_not_made() {
 /// holding its branch, under its own directory, naming where it branched.
 #[test]
 fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
-    let mut sim = rooted(8);
+    let mut sim = rooted(8, DEST);
     let end = process::run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options(FILE)).unwrap();
         fill(&pager, 2);
@@ -501,7 +487,7 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
 /// no parent.
 #[test]
 fn a_new_file_after_a_position_archives_its_own_log_from_the_start() {
-    let mut sim = rooted(18);
+    let mut sim = rooted(18, DEST);
     let status = process::run(&mut sim, |rt| {
         let after = Position {
             epoch: 1,
