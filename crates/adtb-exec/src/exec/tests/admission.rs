@@ -9,8 +9,8 @@ use adtb_testkit::Rng;
 use adtb_testkit::admission::{self, Answer, Case};
 use adtb_testkit::profile::{assert_reached, sweep};
 
-use super::memory::{Budget, Grant, Quota, Requested, Ticket};
-use super::sched::{Admission, Entry, Priority, Refusal};
+use crate::exec::memory::{Budget, Grant, Quota, Requested, Ticket};
+use crate::exec::sched::{Admission, Entry, Priority, Refusal};
 use crate::runtime::Instant;
 
 const SEEDS: std::ops::Range<u64> = 0..16;

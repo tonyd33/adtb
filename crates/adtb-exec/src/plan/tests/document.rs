@@ -1,7 +1,7 @@
 use adtb_lang::ids::{CatCtorId, Stored};
 use adtb_testkit::Rng;
 
-use super::explain::{Actual, Arm, Node, Pruned};
+use crate::plan::explain::{Actual, Arm, Node, Pruned};
 
 /// Characters a drawn text takes: plain, escaped by the writer and outside ASCII.
 const CHARS: &[char] = &[
@@ -75,7 +75,10 @@ fn a_plan_document_holds_the_node_it_was_written_from_and_no_other() {
     let mut last = Node::new("Scan", String::new(), Vec::new());
     for i in 0..400 {
         let n = node(&mut rng, 0, &mut reached);
-        let extra = [("replanned", super::explain::json_text(&text(&mut rng)))];
+        let extra = [(
+            "replanned",
+            crate::plan::explain::json_text(&text(&mut rng)),
+        )];
         let members: &[(&str, String)] = if i % 2 == 0 { &extra } else { &[] };
         let document = n.document(members);
         assert_eq!(

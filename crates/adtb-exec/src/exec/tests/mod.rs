@@ -1,5 +1,7 @@
+mod admission;
 mod history;
 mod sched;
+mod textual;
 
 use std::sync::Arc;
 

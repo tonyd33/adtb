@@ -1,3 +1,4 @@
+mod document;
 mod valid;
 
 use adtb_lang::capability::RootKind;

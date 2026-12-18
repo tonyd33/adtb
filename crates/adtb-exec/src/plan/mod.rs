@@ -17,8 +17,6 @@ mod terms;
 mod validate;
 
 #[cfg(test)]
-mod document_tests;
-#[cfg(test)]
 mod tests;
 
 pub use broken::Broken;

@@ -1,7 +1,5 @@
 //! Compile physical plans and run them on morsels of batches.
 
-#[cfg(test)]
-mod admission_tests;
 mod broken;
 mod class;
 mod code;
@@ -31,8 +29,6 @@ mod wide;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod textual_tests;
 
 pub use crate::mvcc::StopsEarly;
 pub use broken::Broken;
