@@ -621,13 +621,13 @@
 "crates/adtb/src/api/verify.rs" = 2
 "crates/adtb/src/catalog/codec/testing.rs" = 1
 "crates/adtb/src/catalog/codec/tests.rs" = 1
-"crates/adtb/src/catalog/commit_point_tests.rs" = 2
 "crates/adtb/src/catalog/grants.rs" = 1
 "crates/adtb/src/catalog/migration.rs" = 3
 "crates/adtb/src/catalog/mod.rs" = 1
 "crates/adtb/src/catalog/oplog.rs" = 1
 "crates/adtb/src/catalog/readers.rs" = 1
 "crates/adtb/src/catalog/roots.rs" = 2
+"crates/adtb/src/catalog/tests/commit_point.rs" = 2
 "crates/adtb/src/delta/mod.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 1
 "crates/adtb/src/history_tests.rs" = 3
@@ -635,9 +635,9 @@
 "crates/adtb/src/write/apply.rs" = 2
 "crates/adtb/src/write/mod.rs" = 2
 "crates/adtb/src/write/schema.rs" = 1
+"crates/adtb/src/write/tests/commits.rs" = 3
 "crates/adtb/src/write/vacuums.rs" = 1
 "crates/adtb/src/write/verify.rs" = 1
-"crates/adtb/src/write/write_tests.rs" = 3
 "xtask/src/check.rs" = 1
 
 [stops_early_judgements]
@@ -657,8 +657,8 @@
 "crates/adtb/src/api/command.rs" = 3
 "crates/adtb/src/api/dump.rs" = 1
 "crates/adtb/src/api/server/store.rs" = 1
-"crates/adtb/src/write/calls_tests.rs" = 1
 "crates/adtb/src/write/mod.rs" = 1
+"crates/adtb/src/write/tests/calls.rs" = 1
 
 [unchecked_impls]
 "crates/adtb-heap/src/heap/undo.rs" = 1

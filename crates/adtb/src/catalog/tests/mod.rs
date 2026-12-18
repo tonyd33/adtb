@@ -1,5 +1,6 @@
 mod admit;
 mod arrows;
+mod commit_point;
 mod fn_dependents;
 mod grant_rows;
 mod hash_corpus;

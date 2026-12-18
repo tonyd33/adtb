@@ -13,9 +13,9 @@ use adtb_testkit::process::run;
 use adtb_testkit::profile;
 use adtb_testkit::search::Files;
 
-use super::codec::testing;
-use super::root::{Changing, Root};
-use super::{Catalog, Read, Reader, Rewrite, Transactions};
+use super::super::codec::testing;
+use super::super::root::{Changing, Root};
+use super::super::{Catalog, Read, Reader, Rewrite, Transactions};
 use crate::faults::Step;
 use crate::faults::armed::{self, Run, Site};
 use crate::heap::{self, Heap, Tested, Undo};
@@ -1071,7 +1071,10 @@ fn swept(rt: &SimRuntime) -> Stores {
             )
             .expect("the sweep runs");
         let pages = store.pages(&pager).expect("the store reads").len();
-        out.insert(super::structures::ctor_named(catalog.schema(), r, c), pages);
+        out.insert(
+            super::super::structures::ctor_named(catalog.schema(), r, c),
+            pages,
+        );
     }
     pager.close();
     out

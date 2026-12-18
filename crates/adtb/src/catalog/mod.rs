@@ -48,8 +48,6 @@ pub(crate) use structures::index_holder;
 pub(crate) use structures::relation_holder;
 
 #[cfg(test)]
-mod commit_point_tests;
-#[cfg(test)]
 mod tests;
 
 use std::cell::Cell;

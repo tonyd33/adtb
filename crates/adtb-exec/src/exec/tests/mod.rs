@@ -1,3 +1,5 @@
+mod sched;
+
 use std::sync::Arc;
 
 use adtb_lang::check::check_schema;

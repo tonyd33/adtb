@@ -40,11 +40,7 @@ mod violation;
 mod writing;
 
 #[cfg(test)]
-mod calls_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod write_tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
