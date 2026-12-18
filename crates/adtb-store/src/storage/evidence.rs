@@ -267,20 +267,26 @@ pub(super) struct Epoch(u64);
 /// The records a mapping takes, whether a full list is unmapped, and the epoch it begins at.
 pub(super) type Begun = (Vec<Pending>, bool, Epoch);
 
-/// A file's copy of a page as read: its LSN and verdict, none when the device failed the read.
-pub(super) type FileCopy = Option<(Lsn, Verdict)>;
+/// A file's copy of a page as read: its LSN and verdict.
+pub(super) type FileCopy = (Lsn, Verdict);
 
-/// A file's copy of a page with its judgement.
+/// A read of a file's copy of a page.
 #[must_use]
 #[derive(Debug)]
-pub(super) struct JudgedRead {
-    judged: Judged,
-    copy: Option<AlignedBuf>,
+pub(super) enum JudgedRead {
+    /// The device failed the read.
+    Unread,
+    /// The copy as read, with its judgement.
+    Read(Judged, AlignedBuf),
 }
 
 impl JudgedRead {
-    pub(super) fn parts(self) -> (Judged, Option<AlignedBuf>) {
-        (self.judged, self.copy)
+    /// Returns why a read refuses the copy, `Unreadable` when the device failed the read.
+    pub(super) fn refused(&self) -> Option<Damage> {
+        match self {
+            JudgedRead::Unread => Some(Damage::Unreadable),
+            JudgedRead::Read(judged, _) => judged.refused(),
+        }
     }
 }
 
@@ -307,10 +313,8 @@ pub(super) enum Against {
 )]
 pub enum Judged {
     Sound,
-    /// The device failed the read of the copy.
-    Unread,
     /// The copy fails its checksum.
-    Bad(Damage),
+    Corrupt,
     /// The copy's LSN is at or past the log's end.
     Stale(Damage),
     /// The copy's LSN is below what it must reach.
@@ -328,8 +332,8 @@ impl Judged {
     pub(super) fn refused(self) -> Option<Damage> {
         match self {
             Judged::Sound | Judged::Unlogged(_) | Judged::Orphan => None,
-            Judged::Unread => Some(Damage::Unreadable),
-            Judged::Bad(d) | Judged::Stale(d) | Judged::Behind(d) => Some(d),
+            Judged::Corrupt => Some(Damage::Checksum),
+            Judged::Stale(d) | Judged::Behind(d) => Some(d),
         }
     }
 
@@ -1238,9 +1242,8 @@ impl Evidence {
         file_end: Lsn,
     ) -> Judged {
         let found = match file {
-            None => return Judged::Unread,
-            Some((_, Verdict::Corrupt)) => return Judged::Bad(Damage::Checksum),
-            Some((found, Verdict::Valid | Verdict::Blank)) => found,
+            (_, Verdict::Corrupt) => return Judged::Corrupt,
+            (found, Verdict::Valid | Verdict::Blank) => found,
         };
         if let Some(damage) = Damage::past_log_end(found, file_end) {
             return Judged::Stale(damage);

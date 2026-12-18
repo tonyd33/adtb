@@ -4,7 +4,7 @@ use crate::runtime::Runtime;
 use crate::steps::{Retire, Step};
 
 use super::alloc::{Bitmapped, diff};
-use super::evidence::{Cause, Evidence, Judged};
+use super::evidence::{Cause, Evidence, Judged, JudgedRead};
 use super::order::Ordered;
 use super::page::{self, FIRST_EDITABLE, HEADER_LEN, PageKind};
 use super::pager::{PageError, PageExclusive, Pager};
@@ -852,8 +852,10 @@ impl<R: Runtime> Pager<R> {
         if !matches!(e.damage, Damage::Stale { .. }) {
             return Err(e);
         }
-        match self.read_judged(pid).parts() {
-            (Judged::Sound | Judged::Behind(_), Some(buf)) if page::lsn(&buf) != Lsn(0) => {
+        match self.read_judged(pid) {
+            JudgedRead::Read(Judged::Sound | Judged::Behind(_), buf)
+                if page::lsn(&buf) != Lsn(0) =>
+            {
                 Ok((buf.to_vec(), Some(StaleCopy::of(self, pid, e.damage))))
             }
             _ => Err(e),
@@ -868,11 +870,11 @@ impl<R: Runtime> Pager<R> {
         if held.resident() || self.refusal(pid).is_some() {
             return None;
         }
-        let (judged, read) = self.read_judged(pid).parts();
-        let Judged::Behind(damage @ Damage::Stale { found, .. }) = judged else {
+        let JudgedRead::Read(Judged::Behind(damage @ Damage::Stale { found, .. }), buf) =
+            self.read_judged(pid)
+        else {
             return None;
         };
-        let buf = read?;
         let lost = found != Lsn(0) && self.bitmapped(pid) != Bitmapped::Free;
         lost.then(|| (buf.to_vec(), damage))
     }

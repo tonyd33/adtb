@@ -37,7 +37,7 @@ impl<R: Runtime> Pager<R> {
 
     /// Returns the judgement of `lsn`, the LSN of the pool's copy of `pid`, as `verify`'s.
     pub(in crate::storage) fn judge_resident(&self, pid: Pid, lsn: Lsn) -> Judged {
-        let file = Some((lsn, Verdict::Valid));
+        let file = (lsn, Verdict::Valid);
         self.evidence()
             .judge(pid, file, Against::Verify, Lsn(u64::MAX))
     }
@@ -49,10 +49,14 @@ impl<R: Runtime> Pager<R> {
         self.read_seen(pid, |_| (), || None).1
     }
 
-    /// Returns the file's copy of `pid` and its judgement as [`Pager::read_judged`] does.
+    /// Returns the file's copy of `pid` and its judgement as [`Pager::read_judged`] does, `None`
+    /// when the device failed the read.
     #[cfg(any(test, feature = "testing"))]
-    pub fn read_judged_tested(&self, pid: Pid) -> (Judged, Option<AlignedBuf>) {
-        self.read_judged(pid).parts()
+    pub fn read_judged_tested(&self, pid: Pid) -> Option<(Judged, AlignedBuf)> {
+        match self.read_judged(pid) {
+            JudgedRead::Unread => None,
+            JudgedRead::Read(judged, copy) => Some((judged, copy)),
+        }
     }
 
     /// Returns the file's copy of `pid` with `verify`'s judgement of it, which checks the copy
@@ -91,13 +95,18 @@ impl<R: Runtime> Pager<R> {
             Some(buf) => see(buf),
             None => see(&mut []),
         };
-        let file = (read.as_ref()).map(|buf| (page::lsn(buf), page::verify(pid, buf)));
         // `against` may latch the page, which must not happen under the evidence lock.
         let (against, end) = (against(), self.file_end(pid));
         let mut evidence = self.evidence();
         evidence.note_read(pid, against, read.is_none());
-        let judged = evidence.judge(pid, file, against, end);
-        (seen, JudgedRead { judged, copy: read })
+        let judged = match read {
+            Some(buf) => {
+                let file = (page::lsn(&buf), page::verify(pid, &buf));
+                JudgedRead::Read(evidence.judge(pid, file, against, end), buf)
+            }
+            None => JudgedRead::Unread,
+        };
+        (seen, judged)
     }
 
     /// End recovery: set each page's expected LSN from the page LSN map, then the retained log,

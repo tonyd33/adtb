@@ -8,7 +8,7 @@ use super::block::{
     Batch, LogFinding, LogProblem, Mode, Resolutions, Unsettled, resolutions_from, scan,
 };
 use super::error::{Damage, LogUnread};
-use super::evidence::Judged;
+use super::evidence::{Judged, JudgedRead};
 use super::page;
 use super::pager::{PageError, Pager};
 use super::record::Record;
@@ -60,10 +60,11 @@ impl Verification {
     }
 }
 
-/// How a check sees a page: the damage of the file's copy, the LSN it judges, `None` when the
-/// copy is bad and the pool holds none, and that LSN's judgement.
+/// How a check sees a page whose file copy the device read: whether that copy fails its checksum,
+/// the LSN it judges, `None` when the copy fails it and the pool holds none, and that LSN's
+/// judgement.
 struct Seen {
-    bad: Option<Damage>,
+    corrupt: bool,
     found: Option<Lsn>,
     judged: Judged,
 }
@@ -387,8 +388,10 @@ impl<R: Runtime> Pager<R> {
     /// last incarnation the log holds and no settle excuses, unless already refused. Report the
     /// damage recorded of it as well.
     ///
-    /// Fail with the page unreadable when the device fails a read of it, a changed page's
-    /// included, or recovery's, recording nothing of it, so the next check reads it again.
+    /// Fail with the page unreadable when the device fails a read of it the judgement needs, a
+    /// changed page's included, or recovery's, recording nothing of it, so the next check reads it
+    /// again. Unless refused, a page the allocation bitmap calls free needs no read of its copy, so
+    /// a read of it the device fails is no failure.
     pub fn check_page(&self, pid: Pid, log: &RetainedLog) -> Result<Vec<Finding>, PageError> {
         let mut findings = self.judge_page(pid, log)?;
         let recorded = self.evidence().damage(pid);
@@ -414,10 +417,9 @@ impl<R: Runtime> Pager<R> {
             if damage == Damage::Unreadable {
                 return unread;
             }
-            let (judged, _) = self.read_verified(pid).parts();
-            if judged == Judged::Unread {
+            let JudgedRead::Read(judged, _) = self.read_verified(pid) else {
                 return unread;
-            }
+            };
             findings.push(Finding::Page { pid, damage });
             findings.extend(unlogged(pid, judged));
             findings.extend(chained);
@@ -425,12 +427,14 @@ impl<R: Runtime> Pager<R> {
         }
         let resident = self.shared_resident(pid).map(|g| page::lsn(&g));
         let mut seen = self.seen(pid, resident, false);
-        let wrong = |seen: &Seen| {
-            seen.bad.is_some()
-                || seen.judged != Judged::Sound
-                || seen
-                    .found
-                    .is_none_or(|found| broken.is_some() && found < log.end)
+        let wrong = |seen: &Option<Seen>| {
+            seen.as_ref().is_none_or(|seen| {
+                seen.corrupt
+                    || seen.judged != Judged::Sound
+                    || seen
+                        .found
+                        .is_none_or(|found| broken.is_some() && found < log.end)
+            })
         };
         // Twice: a page freed and allocated again between the latched read and the look at the
         // bitmap is judged afresh. The bitmap's latch is never taken under this page's.
@@ -456,18 +460,23 @@ impl<R: Runtime> Pager<R> {
             return Ok(findings);
         }
         let latch = latched.expect("the second judgement holds its latch");
-        let Seen { bad, found, judged } = seen;
-        if bad == Some(Damage::Unreadable) {
+        let Some(Seen {
+            corrupt,
+            found,
+            judged,
+        }) = seen
+        else {
             return unread;
-        }
-        if let Some(damage) = bad {
+        };
+        let damage = Damage::Checksum;
+        if corrupt {
             findings.push(Finding::Page { pid, damage });
             if found.is_some() {
                 self.evidence().hold(pid, damage);
             }
         }
         let Some(found) = found else {
-            self.refuse_latched(latch, bad.unwrap_or(Damage::Checksum));
+            self.refuse_latched(latch, damage);
             return Ok(findings);
         };
         findings.extend(unlogged(pid, judged));
@@ -487,30 +496,27 @@ impl<R: Runtime> Pager<R> {
         Ok(findings)
     }
 
-    /// Returns how `pid` is seen: the damage of the file's copy unless `changed` says the pool's
-    /// copy is to overwrite it, and the LSN and judgement of `resident`, the pool's copy, when
-    /// there is one, else of the file's copy.
-    fn seen(&self, pid: Pid, resident: Option<Lsn>, changed: bool) -> Seen {
-        let (judged, read) = self.read_verified(pid).parts();
-        let bad = match judged {
-            Judged::Unread => Some(Damage::Unreadable),
-            Judged::Bad(d) if !changed => Some(d),
-            _ => None,
+    /// Returns how `pid` is seen: whether the file's copy fails its checksum unless `changed` says
+    /// the pool's copy is to overwrite it, and the LSN and judgement of `resident`, the pool's
+    /// copy, when there is one, else of the file's copy. `None` when the device failed the read of
+    /// the file's copy, a changed page's included.
+    fn seen(&self, pid: Pid, resident: Option<Lsn>, changed: bool) -> Option<Seen> {
+        let JudgedRead::Read(judged, read) = self.read_verified(pid) else {
+            return None;
         };
-        match resident {
+        let corrupt = judged == Judged::Corrupt;
+        Some(match resident {
             Some(lsn) => Seen {
-                bad,
+                corrupt: corrupt && !changed,
                 found: Some(lsn),
                 judged: self.judge_resident(pid, lsn),
             },
             None => Seen {
-                bad,
-                found: read
-                    .filter(|_| !matches!(judged, Judged::Bad(_)))
-                    .map(|b| page::lsn(&b)),
+                corrupt: corrupt && !changed,
+                found: (!corrupt).then(|| page::lsn(&read)),
                 judged,
             },
-        }
+        })
     }
 
     /// Returns whether `pid` is recorded settled at the LSNs `damage` finds it stale at.

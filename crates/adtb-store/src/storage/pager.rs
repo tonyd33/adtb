@@ -10,7 +10,7 @@ use super::alloc::{Allocation, Hold, Reservation, diff};
 use super::damage_log::Recorded;
 use super::driver::{Driver, Drivers, Drives};
 use super::error::{Damage, OpenError, Shape};
-use super::evidence::{Evidence, Judged, Met, Refusal, Unmapped};
+use super::evidence::{Evidence, Judged, JudgedRead, Met, Refusal, Unmapped};
 use super::header::{FileHeader, Header};
 use super::holding::{Holding, NO_HOLDER};
 use super::log::{Log, LogPin, Segments};
@@ -781,11 +781,11 @@ impl<R: Runtime> Pager<R> {
     pub(super) fn replay_page_in(&self, pid: Pid) -> Option<Damage> {
         let mut g = self.hold(pid);
         self.make_room(pid);
-        let (judged, read) = self.read_judged(pid).parts();
-        let failed = judged.refused();
+        let read = self.read_judged(pid);
+        let failed = read.refused();
         match read {
-            Some(buf) if failed.is_none() => g.read_in(&buf),
-            _ => self.unreserve(pid),
+            JudgedRead::Read(_, buf) if failed.is_none() => g.read_in(&buf),
+            JudgedRead::Read(..) | JudgedRead::Unread => self.unreserve(pid),
         }
         failed
     }
@@ -1249,21 +1249,19 @@ impl<R: Runtime> Pager<R> {
             return Ok(None);
         }
         self.make_room(pid);
-        let (judged, read) = self.read_judged(pid).parts();
+        let JudgedRead::Read(judged, buf) = self.read_judged(pid) else {
+            drop(g);
+            self.unreserve(pid);
+            let damage = Damage::Unreadable;
+            return Err(PageError { pid, damage });
+        };
         let refused = match judged {
             Judged::Behind(_) if self.admit_unchained(pid) => None,
             judged => judged.refused(),
         };
-        let buf = match (refused, read) {
-            (None, Some(buf)) => buf,
-            (Some(Damage::Unreadable), _) | (None, None) => {
-                drop(g);
-                self.unreserve(pid);
-                let damage = Damage::Unreadable;
-                return Err(PageError { pid, damage });
-            }
-            (Some(damage), _) => return Err(self.refuse_latched(g, damage)),
-        };
+        if let Some(damage) = refused {
+            return Err(self.refuse_latched(g, damage));
+        }
         g.read_in(&buf);
         Ok(Some(g))
     }

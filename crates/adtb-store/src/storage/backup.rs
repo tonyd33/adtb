@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::runtime::{Done, FileId, IoError, Op, Runtime};
+use crate::runtime::{AlignedBuf, Done, FileId, IoError, Op, Runtime};
 
 use super::alloc::Bitmapped;
 use super::block::{
@@ -17,7 +17,7 @@ use super::create::parent;
 use super::digest::{hex, sealed, unhex, unsealed};
 use super::driver::{Driver, Failed};
 use super::error::{Damage, OpenError};
-use super::evidence::Judged;
+use super::evidence::JudgedRead;
 use super::fs::failed;
 use super::header::{self, FileHeader, HISTORY_CAPACITY, REGION};
 use super::log::{FileSource, parse_segment, segment_name};
@@ -674,25 +674,22 @@ impl<R: Runtime> Pager<R> {
     ) -> Result<Vec<u8>, BackupError> {
         let pool = || self.shared_resident(pid).map(|g| page::lsn(&g));
         let (go, read) = self.read_seen(pid, |buf| (run.visit)(pid, buf), pool);
-        let (judged, first) = read.parts();
         if !go {
             return Err(BackupError::Stopped);
         }
-        let bytes = match first {
-            Some(buf) if self.trusted(pid, judged) => return Ok(buf.to_vec()),
-            bytes => bytes,
+        let bytes = match self.trusted_copy(pid, read) {
+            Ok(trusted) => return Ok(trusted),
+            Err(bytes) => bytes,
         };
         // Reading the bitmap under this latch can deadlock with a writer latching in page order.
         let free = self.bitmapped(pid) == Bitmapped::Free;
         let g = self.hold(pid);
         let pool = g.resident().then(|| page::lsn(&g));
         let ((), read) = self.read_seen(pid, |_| (), || pool);
-        let (judged, again) = read.parts();
-        if let Some(buf) = &again
-            && self.trusted(pid, judged)
-        {
-            return Ok(buf.to_vec());
-        }
+        let again = match self.trusted_copy(pid, read) {
+            Ok(trusted) => return Ok(trusted),
+            Err(again) => again,
+        };
         if g.resident() && self.is_unwritten(pid) {
             return Ok(self.staged(pid, &g).to_vec());
         }
@@ -729,11 +726,18 @@ impl<R: Runtime> Pager<R> {
         Ok(copy)
     }
 
-    /// Returns whether the file's copy of `pid`, `judged`, is one a read serves and this open has
-    /// not refused the page as stale.
-    fn trusted(&self, pid: Pid, judged: Judged) -> bool {
+    /// Returns the bytes of `read`, the file's copy of `pid`, when a read serves it and this open
+    /// has not refused the page as stale. Fail with the copy otherwise, `None` when the device
+    /// failed the read.
+    fn trusted_copy(&self, pid: Pid, read: JudgedRead) -> Result<Vec<u8>, Option<AlignedBuf>> {
+        let JudgedRead::Read(judged, buf) = read else {
+            return Err(None);
+        };
         let stale = matches!(self.refusal(pid), Some(Damage::Stale { .. }));
-        !stale && judged.refused().is_none()
+        if stale || judged.refused().is_some() {
+            return Err(Some(buf));
+        }
+        Ok(buf.to_vec())
     }
 
     fn copy_log(

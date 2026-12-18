@@ -247,20 +247,18 @@ const JUDGES: usize = 11;
 /// its last record at 50 and of one with a map entry of 40; by a read of a page of a log retained
 /// from its start with no record; of a page whose last record at 50 lies before a gap, by
 /// `verify` and by a read; and of one whose last record at 50 lies after the last gap, by `verify`.
-type Row = (Option<(Lsn, Verdict)>, [Judged; JUDGES]);
+type Row = ((Lsn, Verdict), [Judged; JUDGES]);
 
 #[test]
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach() {
-    use Judged::{Bad, Orphan, Sound, Unread};
-    let (unreadable, rot) = (Unread, Bad(Damage::Checksum));
-    let valid = |lsn| Some((Lsn(lsn), Verdict::Valid));
+    use Judged::{Corrupt, Orphan, Sound};
+    let valid = |lsn| (Lsn(lsn), Verdict::Valid);
     let (b, u, s) = (behind, unlogged, Sound);
-    let rows: [Row; 9] = [
-        (None, [unreadable; JUDGES]),
-        (Some((Lsn(50), Verdict::Corrupt)), [rot; JUDGES]),
+    let rows: [Row; 8] = [
+        ((Lsn(50), Verdict::Corrupt), [Corrupt; JUDGES]),
         (
-            Some((Lsn(0), Verdict::Blank)),
+            (Lsn(0), Verdict::Blank),
             [
                 b(50, 0),
                 s,
@@ -358,12 +356,7 @@ fn a_copy_is_judged_by_its_read_its_checksum_the_log_end_and_what_it_must_reach(
         }
     }
     assert_eq!(rows.len() * JUDGES, cells);
-    let blank = recovering.judge(
-        P,
-        Some((Lsn(0), Verdict::Blank)),
-        Against::Read(None),
-        Lsn(0),
-    );
+    let blank = recovering.judge(P, (Lsn(0), Verdict::Blank), Against::Read(None), Lsn(0));
     assert_eq!(Sound, blank, "LSN 0 is never past the log");
 }
 
@@ -372,7 +365,7 @@ fn a_freed_pages_next_incarnation_is_judged_by_its_own_expected_lsn() {
     let mut e = expecting();
     e.free(&appending_for_test(), &mut log(), P, false);
     e.logged_page(&appending_for_test(), P, Lsn(60), Some(Met::Start));
-    let found = e.judge(P, Some((Lsn(55), Verdict::Valid)), Against::Read(None), END);
+    let found = e.judge(P, (Lsn(55), Verdict::Valid), Against::Read(None), END);
     assert_eq!(behind(60, 55), found);
 }
 

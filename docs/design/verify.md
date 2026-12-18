@@ -180,7 +180,10 @@ A read the device fails, of a page or of the log, its directory listing
 included, is never a finding: `Pager::verify_live` and
 `Pager::check_page` return it apart from their findings, and the run
 fails with it as a storage failure naming the page, the log block or the
-path.
+path, keeping none of its findings. The read of a page refused before,
+for its checksum or otherwise, and of a page the pool holds changed are
+such reads. A page the allocation bitmap calls free and no refusal holds
+needs no read of its copy: a failed read of it fails nothing.
 
 | Check | Runs | Why a problem it reports is not a writer's |
 | --- | --- | --- |

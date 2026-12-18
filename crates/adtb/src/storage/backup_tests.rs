@@ -47,6 +47,16 @@ fn no_create() -> OpenOptions {
     }
 }
 
+/// Restore the backup in [`TARGET`] to [`COPY`], its log beside it.
+fn restored_copy<R: Runtime>(rt: &R) -> Result<Manifest, BackupError> {
+    storage::restore_file(rt, TARGET, COPY, &format!("{COPY}-log"))
+}
+
+/// Returns the manifest of the backup in [`TARGET`].
+fn backed_up_manifest<R: Runtime>(rt: &R) -> Manifest {
+    storage::read_manifest(rt, TARGET).unwrap().0
+}
+
 fn insert_text(id: i64) -> String {
     format!(r#"insert users {{ id: users.key({id}), name: "user {id}" }}"#)
 }
@@ -233,7 +243,7 @@ fn a_backup_under_a_writer_restores_exactly_the_commits_acked_below_its_end() {
         });
         let mut restored = Sim::with_files(seed, Config::default(), sim.files());
         let (end, rows) = process::run(&mut restored, |rt| {
-            let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
+            let manifest = backed_up_manifest(&rt);
             restore(&rt).unwrap();
             let db = open::open(&rt, COPY, &Log::new([APP]), &no_create()).unwrap();
             let rows = ids(&db);
@@ -411,6 +421,10 @@ fn page_allocated_after_copy_rebuilt_from_log() {
     });
 }
 
+fn plain_options(name: &str) -> Options {
+    pager_options(name, false, 1 << 20)
+}
+
 fn pager_options(name: &str, atomic: bool, segment: u64) -> Options {
     Options {
         page_size: 4096,
@@ -441,7 +455,7 @@ fn atomic_page_writes_backup_restores() {
         let last = n - 1;
         pager.update(&[pid], |v| v[0][100] = 99).unwrap();
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
+        restored_copy(&rt).unwrap();
         let (copy, _) = Pager::open(rt, &pager_options(COPY, true, 1 << 16)).unwrap();
         assert_eq!(last, copy.read(pid).unwrap()[100]);
         assert!(copy.verify().findings.is_empty());
@@ -670,7 +684,7 @@ fn segments_covering_redo_retained_through_backup() {
             "the last part stops at end"
         );
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
+        restored_copy(&rt).unwrap();
         let (copy, opening) = Pager::open(rt, &pager_options(COPY, false, 1 << 14)).unwrap();
         let recovery = opening.recovery().cloned().expect("the open recovered");
         assert_eq!(manifest.end.lsn, recovery.end);
@@ -709,7 +723,7 @@ fn a_backup_restores_at_its_end_only_and_each_restore_begins_an_epoch() {
         let inside = commit(&db, 2);
         backup_text(&db).unwrap();
         let past = commit(&db, 3);
-        let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
+        let manifest = backed_up_manifest(&rt);
         let end = Position::from(manifest.end);
         assert!(past.lsn >= end.lsn, "{past:?} {end:?}");
         let moved = |lsn| RestorePoint::Position(Position { lsn, ..end });
@@ -786,7 +800,7 @@ fn backup_of_quarantined_heap_lists_it() {
         t.plant(Plant::Mark(heap)).unwrap();
         backup_text(&db).unwrap();
         db.close().unwrap();
-        let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
+        let manifest = backed_up_manifest(&rt);
         assert_eq!(vec!["app::users.User".to_owned()], manifest.quarantined);
     });
 }
@@ -951,7 +965,7 @@ fn pager_with_bitmap(options: &Options) -> (Files, Pid, Pid) {
 /// List a corrupt page of a group whose bitmap cannot be read.
 #[test]
 fn a_corrupt_page_under_an_unreadable_bitmap_is_listed() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let (mut files, used, bitmap) = pager_with_bitmap(&options);
     let data = DataFile::new(&options.name, options.page_size as usize);
     data.flip(&mut files, bitmap, 200 - HEADER_LEN);
@@ -969,7 +983,7 @@ fn a_corrupt_page_under_an_unreadable_bitmap_is_listed() {
 /// Leave out of the list a corrupt page the bitmap calls free.
 #[test]
 fn a_corrupt_free_page_is_not_listed() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let (mut files, _, _) = pager_with_bitmap(&options);
     let mut sim = Sim::with_files(47, Config::default(), files.clone());
     let free = process::run(&mut sim, |rt| {
@@ -998,7 +1012,7 @@ fn a_corrupt_free_page_is_not_listed() {
 /// Copy the pool's changed version of a page whose stored bytes have gone bad during the backup.
 #[test]
 fn a_changed_page_with_a_corrupt_store_is_copied_from_the_pool() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let mut sim = Sim::new(49, Config::default());
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options).unwrap();
@@ -1029,8 +1043,8 @@ fn a_changed_page_with_a_corrupt_store_is_copied_from_the_pool() {
         assert!(spoiled);
         assert!(!manifest.damaged.contains(&page), "{:?}", manifest.damaged);
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
-        let (copy, _) = Pager::open(rt, &pager_options(COPY, false, 1 << 20)).unwrap();
+        restored_copy(&rt).unwrap();
+        let (copy, _) = Pager::open(rt, &plain_options(COPY)).unwrap();
         assert_eq!(7, copy.read(page).unwrap()[100]);
         copy.close();
     });
@@ -1064,7 +1078,7 @@ fn a_page_that_lost_a_write_before_the_open_is_listed() {
 /// List a page the device refuses to read, and show the visit an empty page.
 #[test]
 fn an_unreadable_page_is_listed() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let mut sim = Sim::new(50, Config::default());
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options).unwrap();
@@ -1092,7 +1106,7 @@ fn an_unreadable_page_is_listed() {
 /// Close every file a stopped or failed backup or restore opened.
 #[test]
 fn early_returns_close_their_files() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let mut sim = Sim::new(61, Config::default());
     process::run(&mut sim, |rt| {
         let pager = Pager::create(rt.clone(), &options).unwrap();
@@ -1112,7 +1126,7 @@ fn early_returns_close_their_files() {
         backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
         rt.arm(Match::kind(OpKind::Write));
         rt.plan(Plan::new().at(2, Action::Fail(IoError::Full)));
-        let got = storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log"));
+        let got = restored_copy(&rt);
         assert!(matches!(got, Err(BackupError::Io { .. })), "{got:?}");
         assert_eq!(open, rt.files_open(), "a failed restore");
     });
@@ -1189,7 +1203,7 @@ fn a_failed_read_of_a_backup_is_a_storage_failure_and_changes_nothing() {
         );
         rt.plan(Plan::new());
         assert!(before == rt.files(), "the failed manifest read wrote");
-        let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
+        let manifest = backed_up_manifest(&rt);
         prove_in(rt.clone(), &archive(), &log, &no_create()).unwrap();
         let pages = Match::kind(OpKind::Open).prefixed("bk/pages/");
         let before = rt.files();
@@ -1269,7 +1283,7 @@ fn listed(rt: &SimRuntime, dir: &str) -> Vec<String> {
 fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
     let mut sim = Sim::new(74, Config::default());
     process::run(&mut sim, |rt| {
-        let pager = Pager::create(rt.clone(), &pager_options(FILE, false, 1 << 20)).unwrap();
+        let pager = Pager::create(rt.clone(), &plain_options(FILE)).unwrap();
         let mut io = rt.io();
         for dir in ["up", "up/mid", "up/found"] {
             let dir = dir.to_owned();
@@ -1321,7 +1335,7 @@ fn a_backup_or_restore_removes_and_forces_only_the_directories_it_creates() {
 /// Restore a backup taken under a rotted bitmap: the copy opens and lists the damage.
 #[test]
 fn a_restore_under_a_rotted_bitmap_opens_and_lists_it() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let (mut files, used, bitmap) = pager_with_bitmap(&options);
     DataFile::new(&options.name, options.page_size as usize).flip(
         &mut files,
@@ -1333,9 +1347,9 @@ fn a_restore_under_a_rotted_bitmap_opens_and_lists_it() {
         let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
         backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
         pager.close();
-        let manifest = storage::restore_file(&rt, TARGET, COPY, "copy.adt-log").unwrap();
+        let manifest = restored_copy(&rt).unwrap();
         assert!(manifest.damaged.contains(&bitmap), "{:?}", manifest.damaged);
-        let copy = pager_options(COPY, false, 1 << 20);
+        let copy = plain_options(COPY);
         let (pager, _) = Pager::open(rt, &copy).unwrap();
         assert_eq!(
             Some(PageError {
@@ -1357,7 +1371,7 @@ fn a_restore_under_a_rotted_bitmap_opens_and_lists_it() {
 /// it was refused as stale.
 #[test]
 fn a_refused_page_with_sound_bytes_restores_as_copied_unless_stale() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let (files, used, _) = pager_with_bitmap(&options);
     let stale = Damage::Stale {
         expected: Lsn(1 << 40),
@@ -1376,8 +1390,8 @@ fn a_refused_page_with_sound_bytes_restores_as_copied_unless_stale() {
             let manifest = backup_with(&pager, TARGET, &mut |_, _| true).unwrap();
             assert_eq!(listed, manifest.damaged, "{damage:?}");
             pager.close();
-            storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
-            let (copy, _) = Pager::open(rt, &pager_options(COPY, false, 1 << 20)).unwrap();
+            restored_copy(&rt).unwrap();
+            let (copy, _) = Pager::open(rt, &plain_options(COPY)).unwrap();
             let got = copy.read(used).map(|p| p[100]).map_err(|e| e.damage);
             copy.close();
             got
@@ -1432,8 +1446,8 @@ fn backup_after_flush(seed: u64, lost: bool, at: Flushed) -> (FlushedCopy, Pid, 
             assert_eq!(Some(source), during, "{at:?}");
         }
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
-        let (copy, _) = Pager::open(rt, &pager_options(COPY, false, 1 << 20)).unwrap();
+        restored_copy(&rt).unwrap();
+        let (copy, _) = Pager::open(rt, &plain_options(COPY)).unwrap();
         let restored = byte(&copy);
         copy.close();
         let listed = manifest.damaged;
@@ -1521,7 +1535,7 @@ fn a_lost_write_changed_again_before_its_copy_restores_both_changes() {
         .unwrap();
         let source = bytes(&pager);
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
+        restored_copy(&rt).unwrap();
         let (copy, _) = Pager::open(rt, &pager_options(COPY, true, 1 << 20)).unwrap();
         let restored = bytes(&copy);
         copy.close();
@@ -1533,7 +1547,7 @@ fn a_lost_write_changed_again_before_its_copy_restores_both_changes() {
 /// Heal in the restored file a listed page that a full-page image in the backup's log overwrites.
 #[test]
 fn a_listed_page_a_replayed_image_overwrites_restores_healed() {
-    let options = pager_options(FILE, false, 1 << 20);
+    let options = plain_options(FILE);
     let (mut files, used, _) = pager_with_bitmap(&options);
     DataFile::new(&options.name, options.page_size as usize).flip(
         &mut files,
@@ -1560,8 +1574,8 @@ fn a_listed_page_a_replayed_image_overwrites_restores_healed() {
         assert!(replaced);
         assert_eq!(vec![used], manifest.damaged);
         pager.close();
-        storage::restore_file(&rt, TARGET, COPY, &format!("{COPY}-log")).unwrap();
-        let (copy, _) = Pager::open(rt, &pager_options(COPY, false, 1 << 20)).unwrap();
+        restored_copy(&rt).unwrap();
+        let (copy, _) = Pager::open(rt, &plain_options(COPY)).unwrap();
         assert_eq!(5, copy.read(used).unwrap()[100]);
         copy.close();
     });
@@ -2319,7 +2333,7 @@ fn a_restore_that_fails_its_check_never_shows_a_file() {
             &rt,
             Match::kind(OpKind::Open).prefixed("copy.adt-log"),
         ));
-        let (manifest, _) = storage::read_manifest(&rt, TARGET).unwrap();
+        let manifest = backed_up_manifest(&rt);
         let start = manifest.start.lsn.0;
         let first = start - start % u64::from(manifest.header.log_block);
         let detail = format!("`log block at {first}`: the device refused the operation");

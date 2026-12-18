@@ -38,6 +38,9 @@ add relation users : User key id generate sequence
 /// The reads of each entry a default run fails.
 const READS: u64 = 3;
 
+/// The pages the pool holds changed when the last verify began.
+static CHANGED: Mutex<BTreeSet<Pid>> = Mutex::new(BTreeSet::new());
+
 /// A call a client makes that reads a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Entry {
@@ -182,6 +185,8 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
         }
         Entry::Verify => {
             let db = open::opened(rt, FILE, &log(), &options());
+            api::results(&db, &insert(100));
+            *CHANGED.lock().unwrap() = db.testing().probe().dirty().into_keys().collect();
             within(&|| db.verify(None).map(|_| Reported::Nothing).map_err(refused))?;
             let found = "from f in sys::verify_findings.Checksum select f.where";
             let found = api::query(&db, found);
@@ -224,9 +229,13 @@ fn run(entry: Entry, rt: &SimRuntime, window: &dyn Fn(bool)) -> Result<Reported,
     }
 }
 
+fn sim(files: &Files) -> Sim {
+    Sim::with_files(SEED, Config::default(), files.clone())
+}
+
 /// Returns each file and offset `entry` reads between its start and its end.
 fn reads_of(files: &Files, entry: Entry) -> Vec<(String, u64)> {
-    let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
+    let mut sim = sim(files);
     let logged = Mutex::new(None);
     let read = Mutex::new(BTreeSet::new());
     process::run(&mut sim, |rt| {
@@ -250,7 +259,7 @@ fn reads_of(files: &Files, entry: Entry) -> Vec<(String, u64)> {
 /// Returns what `entry` reported, or what its caller was told, when every read of `path` covering
 /// `at` fails between its start and its end.
 fn failed_at(files: &Files, entry: Entry, path: &str, at: u64) -> Result<Reported, Told> {
-    let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
+    let mut sim = sim(files);
     process::run(&mut sim, |rt| {
         let window = |open: bool| {
             let mut plan = Plan::new();
@@ -353,25 +362,27 @@ fn finishes_past(entry: Entry, kind: Option<PageKind>) -> bool {
 #[test]
 fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports_it() {
     let files = seeded();
-    let (mut whole, mut walked) = (0, 0);
+    let (mut whole, mut walked, mut changed) = (0, 0, 0);
     let mut unexpected = Vec::new();
     for entry in Entry::every() {
         let read = reads_of(&files, entry);
         let every: Vec<usize> = (0..read.len()).collect();
-        let walk: Vec<usize> = (every.iter().copied())
-            .filter(|i| {
-                let (path, at) = &read[*i];
-                entry == Entry::Backup
-                    && path == FILE
-                    && walk_reads(kind_of(&files, Pid(at / PAGE as u64)))
-            })
-            .collect();
+        let of_pages = |keep: &dyn Fn(Pid) -> bool| -> Vec<usize> {
+            let pid = |i: usize| Pid(read[i].1 / PAGE as u64);
+            (every.iter().copied())
+                .filter(|&i| read[i].0 == FILE && keep(pid(i)))
+                .collect()
+        };
+        let walk = of_pages(&|p| entry == Entry::Backup && walk_reads(kind_of(&files, p)));
+        let dirty = CHANGED.lock().unwrap().clone();
+        let of_dirty = of_pages(&|p| entry == Entry::Verify && dirty.contains(&p));
         let picked = |most: u64| -> BTreeSet<usize> {
             if every_case() {
                 every.iter().copied().collect()
             } else {
                 (spread(&every, most).into_iter())
                     .chain(spread(&walk, most))
+                    .chain(spread(&of_dirty, most))
                     .collect()
             }
         };
@@ -400,6 +411,7 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     if told.as_ref().err() == Some(&want) {
                         refused_as(told, &want, &reason);
                         named += usize::from(!by_finish);
+                        changed += usize::from(of_dirty.contains(&i));
                         if entry == Entry::Backup {
                             whole += 1;
                             walked += usize::from(walk_reads(page));
@@ -409,7 +421,9 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
                     }
                 }
             }
-            named == 0 || entry == Entry::Backup && (whole == 0 || walked == 0)
+            named == 0
+                || entry == Entry::Backup && (whole == 0 || walked == 0)
+                || entry == Entry::Verify && changed < 2
         });
         assert_eq!(Vec::<String>::new(), unexpected);
         assert_reached(
@@ -428,6 +442,11 @@ fn every_entry_refused_a_read_is_told_a_typed_failure_naming_the_page_or_reports
         walked,
         1,
     );
+    assert_reached(
+        "a verify refused the read of a page held changed",
+        changed,
+        2,
+    );
 }
 
 /// Returns whether a page of kind `kind` is one a relation holds that the walk of what holds a
@@ -442,7 +461,7 @@ fn walk_reads(kind: Option<PageKind>) -> bool {
 /// Returns what `entry` reported, or what its caller was told, when every listing of the log's
 /// directory fails between its start and its end, and how many listings failed.
 fn unlisted(files: &Files, entry: Entry) -> (Result<Reported, Told>, usize) {
-    let mut sim = Sim::with_files(SEED, Config::default(), files.clone());
+    let mut sim = sim(files);
     let failed = Mutex::new(None);
     let told = process::run(&mut sim, |rt| {
         let window = |open: bool| {

@@ -683,9 +683,10 @@ fn changed_after_its_write(pager: &Pager<SimRuntime>, pid: Pid, pages: &[Pid]) -
     for &other in pages {
         drop(pager.read(other).unwrap());
     }
-    let (judged, file) = pager.read_judged_tested(pid);
+    let (judged, file) = pager
+        .read_judged_tested(pid)
+        .expect("the device reads the copy");
     assert_eq!(Judged::Sound, judged, "the copy written at {first:?}");
-    let file = file.unwrap();
     assert_eq!(1u64.to_le_bytes(), file[HEADER_LEN..HEADER_LEN + 8]);
     [first, set(2)]
 }
