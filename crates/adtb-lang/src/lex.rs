@@ -4,7 +4,7 @@ use crate::span::{Diag, Span};
 use unicode_normalization::UnicodeNormalization;
 
 #[cfg(test)]
-#[path = "lex_tests.rs"]
+#[path = "tests/lex.rs"]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -1,0 +1,16 @@
+# An identifier is ASCII and starts with a letter.
+schema use running
+probe type
+  café
+----
+Invalid { detail: "unexpected character \"é\"\nexpected an expression, found `é`" }
+
+probe type
+  café
+----
+Invalid { detail: "unexpected character \"\\u{301}\"\nexpected an expression, found `́`" }
+
+probe type
+  _x
+----
+Invalid { detail: "an identifier must start with a letter\nexpected an expression, found `_x`" }

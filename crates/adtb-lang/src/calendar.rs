@@ -1,7 +1,7 @@
 //! Convert between civil dates and day counts.
 
 #[cfg(test)]
-#[path = "calendar_tests.rs"]
+#[path = "tests/calendar.rs"]
 mod tests;
 
 pub const MICROS_PER_DAY: i64 = 86_400_000_000;

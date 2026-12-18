@@ -12,6 +12,14 @@ query
 ----
 "é"
 query
+  { raw: bytes_len("é"), angstrom: bytes_len("\u{212b}"), reordered: "\u{1e0b}\u{323}" == "\u{1e0d}\u{307}" }
+----
+{ angstrom: 2, raw: 2, reordered: True }
+query
+  "a\"b\n\u{e9}\t\\"
+----
+"a\"b\né\t\\"
+query
   ["e\u{301}", "é"]
 ----
 "é"

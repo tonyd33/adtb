@@ -1,0 +1,36 @@
+# A text escape names a Unicode scalar value, and a bad escape or an unterminated text is refused, the excerpt it shows ending on a character.
+schema use running
+probe type
+  "\u{d800}"
+----
+Invalid { detail: "escape names no Unicode scalar value" }
+
+probe type
+  "\q"
+----
+Invalid { detail: "unknown escape" }
+
+probe type
+  "open
+----
+Invalid { detail: "unterminated text literal\nexpected an expression, found `\"open`" }
+
+probe type
+  "a\é"
+----
+Invalid { detail: "unknown escape" }
+
+probe type
+  "\😀
+----
+Invalid { detail: "unknown escape\nunterminated text literal\nexpected an expression, found `\"\\😀`" }
+
+probe type
+  "a\
+----
+Invalid { detail: "unknown escape\nunterminated text literal\nexpected an expression, found `\"a\\\n`" }
+
+probe type
+  "\
+----
+Invalid { detail: "unknown escape\nunterminated text literal\nexpected an expression, found `\"\\\n`" }

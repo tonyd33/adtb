@@ -1,0 +1,16 @@
+# Each numeric and duration literal form takes its type, and a digit run ends at a letter or at a dot no digit follows.
+schema use running
+probe type
+  { a: 3, b: 3.25, c: 1e5, d: 2.5E-3, e: 90d, f: 5min, g: 30s, h: 007.50, i: 1.50E+003 }
+----
+{ a: I64, b: Decimal 2, c: F64, d: F64, e: Duration, f: Duration, g: Duration, h: Decimal 2, i: F64 }
+
+probe type with e: I64
+  2e
+----
+Invalid { detail: "a query that starts with neither a keyword nor `(` must be the first item or be parenthesised" }
+
+probe type
+  1.f
+----
+Invalid { detail: "I64 has no field `f`" }

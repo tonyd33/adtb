@@ -8,7 +8,7 @@ use crate::span::{Diag, Span};
 use crate::types::{ModuleId, PRELUDE_FUNCTIONS, RelId, TypeId};
 
 #[cfg(test)]
-#[path = "resolve_tests.rs"]
+#[path = "tests/resolve.rs"]
 mod tests;
 
 /// Lexical scopes of local names, innermost last.
