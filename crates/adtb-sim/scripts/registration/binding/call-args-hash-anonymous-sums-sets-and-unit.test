@@ -1,0 +1,98 @@
+# A registered call's audit `args` hashes every argument a signature admits in the wire encoding,
+# never the parameter names: an anonymous sum's constructor tagged by its position as the
+# signature writes it, counting from 1, with its fields in the order written, and untagged with one
+# constructor; the unit value as no bytes; a set as its count and then its elements in ascending
+# order of their encodings, whatever order the value is written in; and an imported function's
+# anonymous record and sum in the order its declaration writes them. Each expected hash is BLAKE3
+# over bytes written by hand from wire.md 4, so a call with `P { n: 1, m: "x" }` and one with
+# `P { n: 2, m: "x" }` audit different args.
+seed 7
+migrate
+  module w
+  add module w
+  add type Item = { id: Key items, name: Text }
+  add relation items : Item key id generate sequence
+  define fn pick (r: { b: I64, a: Text }, p: Q | P { n: I64 }) -> Text = r.a
+
+role web
+
+migrate
+  module w
+  grant call fn pick to web
+
+run
+  insert w::items { name: "a" }
+
+register probe-1.0 pins 2 edition "2026-10"
+  import w
+  import fn pick
+  query anon (p: Q | P { n: I64, m: Text }) -> Set Text = from i in items select i.name
+  query one (o: Only { k: I32 }) -> Set Text = from i in items select i.name
+  query unit (u: ()) -> Set Text = from i in items select i.name
+  query ints (s: Set I32) -> Set Text = from i in items select i.name
+  query texts (s: Set Text) -> Set Text = from i in items select i.name
+
+grant
+  grant call probe-1.0 to web
+
+as web call probe-1.0 1
+  { b: 1, a: "x" }
+  P { n: 1 }
+----
+"x"
+
+as web call probe-1.0 2
+  P { n: 1, m: "x" }
+----
+"a"
+
+as web call probe-1.0 2
+  P { n: 2, m: "x" }
+----
+"a"
+
+as web call probe-1.0 2
+  from r in [P { n: 0, m: "" }, Q] where match r | P _ -> false | Q -> true select r
+----
+"a"
+
+as web call probe-1.0 3
+  Only { k: 7 }
+----
+"a"
+
+as web call probe-1.0 4
+  from r in [{ u: () }] select r.u
+----
+"a"
+
+as web call probe-1.0 5
+  from r in [{ s: [1, 256] }] select r.s
+----
+"a"
+
+as web call probe-1.0 5
+  from r in [{ s: [256, 1] }] select r.s
+----
+"a"
+
+as web call probe-1.0 6
+  from r in [{ s: ["g-123", "a@example.com"] }] select r.s
+----
+"a"
+
+# pick: 01 00 00 00 00 00 00 00, 01 78, 02, 01 00 00 00 00 00 00 00 (b, a, tag of P, n).
+# anon: 02, 01 00 00 00 00 00 00 00, 01 78; then 02, 02 00 .. 00, 01 78; then 01 (tag of Q).
+# one: 07 00 00 00. unit: no bytes. ints: 02, 00 01 00 00, 01 00 00 00.
+# texts: 02, 05 67 2d 31 32 33, 0d 61 40 65 78 61 6d 70 6c 65 2e 63 6f 6d.
+query rowsort
+  from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 1 | AdHoc _ -> 0, args: a.args }
+----
+{ args: 0x14fa4dc0144e74f9e2f7f2309e247b50d412fd7260ed3078505df902aa794717, q: 1 }
+{ args: 0x1e4352280868ba90923a4c3b203520a5962fa0748545438578464424ee4e6806, q: 2 }
+{ args: 0xed59706c83cd085b6f5446de5cb7202e93fffe6deefcaa70a84828ef4568a442, q: 2 }
+{ args: 0x48fc721fbbc172e0925fa27af1671de225ba927134802998b10a1568a188652b, q: 2 }
+{ args: 0xf273102d33b910ab8b1eda6e483bb587ec34372c3562cd9bfb68bcf8890ba9cd, q: 3 }
+{ args: 0xaf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262, q: 4 }
+{ args: 0xaaff01f1149d9b126ab811234f034647bd591aeb7bca9ca950060004efbd17f9, q: 5 }
+{ args: 0x2a5ae44b1cce36742d78f103173b270369a9fdeb4b792f65a82335a17c832073, q: 6 }

@@ -1,0 +1,41 @@
+# A registered call whose argument is no value of its declared parameter type is refused at binding
+# with `Malformed`, in process and through a role's session, and writes no audit row; the binding
+# then takes a well-formed call, whose `args` is BLAKE3 over its wire encoding written by hand: the
+# tag 05 of `Some`, the civil time 2026-01-01T00:00:00 as an I64 of microseconds,
+# 00 40 20 46 48 47 06 00, the zone as text, 0c then the 12 bytes of "Europe/Paris", and the
+# offset 3600 as an I32, 10 0e 00 00.
+seed 7
+migrate
+  module w
+  add module w
+  add type Item = { id: Key items, name: Text }
+  add relation items : Item key id generate sequence
+
+role web
+
+run
+  insert w::items { name: "a" }
+
+register probe-1.0 pins 1 edition "2026-10"
+  import w
+  query zoned (z: Option ZonedDateTime) -> Set Text = from i in items select i.name
+  query named (t: Text) -> Set Text = from i in items select t
+
+grant
+  grant call probe-1.0 to web
+
+call probe-1.0 2 fatal Malformed { detail: "argument 1 of `named` is not a value of its declared parameter type" }
+  1
+
+as web call probe-1.0 2 fatal Malformed { detail: "argument 1 of `named` is not a value of its declared parameter type" }
+  1
+
+as web call probe-1.0 1
+  ZonedDateTime.parse("2026-01-01T00:00:00.000000[Europe/Paris]")
+----
+"a"
+
+query
+  from a in catalog::audit.Call where a.role == "web" select { q: match a.origin | Registered r -> r.query | Function _ -> 0 | AdHoc _ -> 0, args: a.args }
+----
+{ args: 0x5b215750a14c6640f8bebc6ee84b64d88b5017308b599d0ce86d19cc33f6435a, q: 1 }
