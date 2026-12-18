@@ -27,7 +27,7 @@ panics = r"^\{?\s*((::)?(std|core)::)?(panic|unreachable|assert)!";
 exact = r"\brefused_as\s*\(|\bassert_eq!";
 
 in_tests n = case filename n of {
-  Just f -> f ~ r"(^|/)(tests\.rs|\w+_tests\.rs)$|/tests/|/test_world/";
+  Just f -> f ~ r"(^|/)tests\.rs$|/tests/|/test_world/";
   Nothing -> False;
 };
 

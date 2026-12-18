@@ -27,7 +27,7 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 #[test]
-fn only_tracked_files_are_read_or_held_or_counted() {
+fn only_tracked_files_are_read_or_held_or_refused_by_name() {
     let root = std::env::temp_dir().join(format!("xtask-repo-{}", std::process::id()));
     let tracked = [
         (".gitignore", "/work/\n"),
@@ -41,25 +41,10 @@ fn only_tracked_files_are_read_or_held_or_counted() {
             "# Lint\n\n`rules.toml` holds `held_word`, not `notes_word`; see `work/AGENTS.md`.\n",
         ),
         ("lint/rules.toml", "held_word = 1\n"),
-        (
-            "Cargo.toml",
-            "[workspace]\nmembers = [\"crates/*\", \"tool\"]\n",
-        ),
-        ("crates/a/Cargo.toml", ""),
         ("crates/a/src/x_tests.rs", ""),
         ("crates/a/src/y/z_tests.rs", ""),
         ("crates/a/src/y/tests.rs", ""),
-        ("crates/b/Cargo.toml", ""),
-        ("crates/b/src/x_tests.rs", ""),
-        ("crates/c/Cargo.toml", ""),
-        ("tool/Cargo.toml", ""),
-        ("tool/fixture/Cargo.toml", ""),
         ("tool/fixture/x_tests.rs", ""),
-        ("crates/loose_tests.rs", ""),
-        (
-            "lint/layout.toml",
-            "[suffixed_tests]\n\"crates/a\" = 2\n\"crates/c\" = 1\n\"tool\" = 2\n",
-        ),
     ];
     let untracked = [
         ("work/AGENTS.md", "# Work **bold**\n\n`unheld_word`\n"),
@@ -83,10 +68,9 @@ fn only_tracked_files_are_read_or_held_or_counted() {
             "lint/AGENTS.md: names `work/AGENTS.md`, which the tree does not hold".to_owned(),
             "lint/AGENTS.md: names `notes_word`, which no file under its directory or a path it names holds".to_owned(),
             "docs/SUMMARY.md omits [\"design/c.md\"]".to_owned(),
-            format!("crates/loose_tests.rs: a file named *_tests.rs in no workspace member: {FIX}"),
-            format!("crates/b: files named *_tests.rs: 1, lint/layout.toml allows 0: {FIX}"),
-            "crates/c: files named *_tests.rs: 0, lint/layout.toml lists 1: lower the entry, deleting it at 0".to_owned(),
-            "tool: files named *_tests.rs: 1, lint/layout.toml lists 2: lower the entry, deleting it at 0".to_owned(),
+            format!("crates/a/src/x_tests.rs: a file named *_tests.rs: {FIX}"),
+            format!("crates/a/src/y/z_tests.rs: a file named *_tests.rs: {FIX}"),
+            format!("tool/fixture/x_tests.rs: a file named *_tests.rs: {FIX}"),
         ])
     );
 }

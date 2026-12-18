@@ -96,7 +96,7 @@ impl Stage {
 
 /// Download what the stages read from the network, then run every stage of the check, each a process of this program with its output in
 /// `check/STAGE.log` under the target directory, and print each stage's result as it ends with the
-/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget, the upward references and the count of files named `*_tests.rs` against those of its base. Fails when the download or any stage fails.
+/// whole output of one that failed. With `revset`, also check the lint allowlist, the size budget and the upward references against those of its base. Fails when the download or any stage fails.
 #[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 pub(crate) fn run(workspace: &Workspace, revset: Option<&str>) -> Result<(), String> {
     let base = match revset {
@@ -260,9 +260,8 @@ fn overlap() -> Option<usize> {
 }
 
 /// Run `stage` of `workspace` with the standard streams of this process. With `base`, the lint
-/// stage checks the allowlist, the size stage the budget, the layers stage the upward
-/// references and the repository stage the count of files named `*_tests.rs`, against those at
-/// that revision.
+/// stage checks the allowlist, the size stage the budget and the layers stage the upward
+/// references, against those at that revision.
 /// With `threads`, the tests and the damage search run that many test threads. With `own_target`,
 /// clippy builds into `clippy` under the target directory.
 pub(crate) fn stage(
@@ -314,7 +313,7 @@ pub(crate) fn stage(
         ),
         Stage::Size => size::run(workspace, base, false),
         Stage::Layers => layers::run(workspace, base, false),
-        Stage::Repo => repo::run(&workspace.root, base),
+        Stage::Repo => repo::run(&workspace.root),
         Stage::Docs => docs(workspace, name),
         Stage::TreeSitter => grammar::run(workspace),
     }

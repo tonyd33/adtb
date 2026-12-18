@@ -331,7 +331,7 @@ under `cfg(test)` only.
   test the public open and the simulator.
 - Local open helpers remain. `lint/allowlist.toml` counts
   them, in `adtb-sim`'s tests and in `adtb`'s unit-test files
-  (`tests.rs`, `*_tests.rs`, `tests/`) and `test_world`, by name:
+  (`tests.rs`, `tests/`) and `test_world`, by name:
   functions taking parameters whose name begins or ends with an `open`
   form, closures bound to an `open` form, and `fn engine`
   where it opens the engine. A helper under another name is not

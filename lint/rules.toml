@@ -71,7 +71,7 @@ include = [
   "crates/adtb-store/src/btree/**/*.rs",
   "crates/adtb-exec/src/exec/store.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.decode_panics]
 kind = "ratchet"
@@ -108,7 +108,7 @@ fix = "Return `Result` with the damage cause; `Result::unwrap(x)`, `std::panic!`
 [[rule]]
 query = "engine.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.engine_names]
 kind = "ratchet"
@@ -123,7 +123,7 @@ include = [
   "crates/adtb-heap/src/**/*.rs",
   "crates/adtb-store/src/**/*.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.engine_names]
 kind = "ratchet"
@@ -133,7 +133,7 @@ fix = "Name it by its id: a relation by `engine_rel` through `catalog::engine_re
 [[rule]]
 query = "refs-new.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.refs_new]
 kind = "zero"
@@ -143,7 +143,7 @@ fix = "Get it from the `TypeDef` that holds it, by `ctor_at`, `ctor_named`, `cto
 [[rule]]
 query = "from-raw.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.from_raw]
 kind = "ratchet"
@@ -153,7 +153,7 @@ fix = "Take the id from the catalog read or the value that holds it typed; `from
 [[rule]]
 query = "schema-refusals.tql"
 include = ["crates/adtb/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.schema_refusals]
 kind = "zero"
@@ -163,7 +163,7 @@ fix = "Build it with `Error::schema_refused`, which makes a refusal with no reas
 [[rule]]
 query = "prelude.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**"]
 
 [rule.rows.prelude_positions]
 kind = "zero"
@@ -192,7 +192,6 @@ include = [
   "crates/adtb/src/**/tests/**/*.rs",
   "crates/adtb/src/**/test_world/**/*.rs",
   "crates/adtb-exec/src/**/tests.rs",
-  "crates/adtb-exec/src/**/*_tests.rs",
   "crates/adtb-exec/src/**/tests/**/*.rs",
   "crates/adtb-heap/src/**/tests.rs",
   "crates/adtb-heap/src/**/tests/**/*.rs",
@@ -210,7 +209,7 @@ fix = "Open through `adtb::test_world::open` or `load`, which `adtb_simkit` re-e
 [[rule]]
 query = "holder-builders.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/catalog/structures.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/catalog/structures.rs"]
 
 [rule.rows.holder_builders]
 kind = "zero"
@@ -220,7 +219,7 @@ fix = "Call `catalog::structures::relation_holder` or `index_holder`; a helper e
 [[rule]]
 query = "decoded-index.tql"
 include = ["crates/adtb-exec/src/exec/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.decoded_index]
 kind = "zero"
@@ -230,7 +229,7 @@ fix = "Look it up with `.get(..)` and refuse a miss as internal, naming the id; 
 [[rule]]
 query = "catch-unwind.tql"
 include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb-exec/src/exec/host.rs", "crates/adtb-store/src/ranks.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb-exec/src/exec/host.rs", "crates/adtb-store/src/ranks.rs"]
 
 [rule.rows.catch_unwind]
 kind = "zero"
@@ -240,7 +239,7 @@ fix = "Let the panic crash the process, or let a fatal I/O failure end the threa
 [[rule]]
 query = "unserved-spawns.tql"
 include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-store/src/**/*.rs", "crates/adtb-heap/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs"]
 
 [rule.rows.unserved_spawns]
 kind = "zero"
@@ -259,7 +258,7 @@ fix = "Hold the engine as `Handle<R>` or `GatedWeak<Engine<R>>` and reach it thr
 [[rule]]
 query = "gated-detach.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb/src/api/entered.rs", "crates/adtb/src/api/testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "crates/adtb/src/api/entered.rs", "crates/adtb/src/api/testing.rs"]
 
 [rule.rows.gated_detach]
 kind = "zero"
@@ -269,7 +268,7 @@ fix = "Borrow the value through `Gated::enter` for as long as it is used; a func
 [[rule]]
 query = "map-points.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/testing/**", "crates/adtb/src/write/quarantine.rs", "crates/adtb/src/api/entered.rs", "crates/adtb/src/api/maintenance.rs", "crates/adtb/src/api/migrate.rs", "crates/adtb/src/api/reindex.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb/src/testing/**", "crates/adtb/src/write/quarantine.rs", "crates/adtb/src/api/entered.rs", "crates/adtb/src/api/maintenance.rs", "crates/adtb/src/api/migrate.rs", "crates/adtb/src/api/reindex.rs"]
 
 [rule.rows.map_points]
 kind = "zero"
@@ -279,7 +278,7 @@ fix = "Use the mapping point of the call or pass that runs; a helper that builds
 [[rule]]
 query = "marked-readers.tql"
 include = ["crates/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb-store/src/storage/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "crates/adtb-store/src/storage/**"]
 
 [rule.rows.marked_readers]
 kind = "zero"
@@ -289,7 +288,7 @@ fix = "Ask `refused_whole`, or `database_marked` where the commit log's damage i
 [[rule]]
 query = "api-aborts.tql"
 include = ["crates/adtb/src/api/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.api_aborts]
 kind = "zero"
@@ -317,7 +316,7 @@ fix = "Assert with `adtb_testkit::refused_as`, its value and whole reason; movin
 [[rule]]
 query = "storage-io.tql"
 include = ["crates/adtb-store/src/storage/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.storage_io_panics]
 kind = "zero"
@@ -327,7 +326,7 @@ fix = "Pass the failure to `fatal`, or refuse it as a stated refusal; `.expect` 
 [[rule]]
 query = "host-paths.tql"
 include = ["crates/adtb-file/src/**/*.rs"]
-exclude = ["crates/adtb-file/src/host.rs", "**/*_tests.rs"]
+exclude = ["crates/adtb-file/src/host.rs", "crates/adtb-file/src/tests/**"]
 
 [rule.rows.host_paths]
 kind = "zero"
@@ -337,7 +336,7 @@ fix = "Open beneath a root that `adtb_sys::confined::Roots` holds, or move an in
 [[rule]]
 query = "replay.tql"
 include = ["crates/adtb/src/catalog/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb/src/catalog/*_testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "crates/adtb/src/catalog/*_testing.rs"]
 
 [rule.rows.source_replays]
 kind = "zero"
@@ -347,7 +346,7 @@ fix = "Call `Catalog::apply`, `fold_onto`, `enforcing`, `held`, `chain` or `chai
 [[rule]]
 query = "hash-replays.tql"
 include = ["crates/adtb/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.hash_replays]
 kind = "zero"
@@ -364,7 +363,6 @@ query = "catalog-transactions.tql"
 include = ["crates/adtb/src/catalog/**/*.rs"]
 exclude = [
   "**/tests.rs",
-  "**/*_tests.rs",
   "**/tests/**",
   "crates/adtb/src/catalog/transaction.rs",
   "crates/adtb/src/catalog/root.rs",
@@ -380,7 +378,6 @@ query = "catalog-reads.tql"
 include = ["crates/adtb/src/catalog/**/*.rs"]
 exclude = [
   "**/tests.rs",
-  "**/*_tests.rs",
   "**/tests/**",
   "crates/adtb/src/catalog/read.rs",
   "crates/adtb/src/catalog/roots_heap.rs",
@@ -397,7 +394,6 @@ query = "catalog-compiles.tql"
 include = ["crates/adtb/src/catalog/**/*.rs"]
 exclude = [
   "**/tests.rs",
-  "**/*_tests.rs",
   "**/tests/**",
   "crates/adtb/src/catalog/hosts.rs",
   "crates/adtb/src/catalog/keying.rs",
@@ -421,7 +417,7 @@ include = [
   "crates/adtb-lang/src/schema/scope.rs",
   "crates/adtb-lang/src/schema/ty.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "crates/adtb-lang/src/elab/adhoc.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "crates/adtb-lang/src/elab/adhoc.rs"]
 
 [rule.rows.schema_labels]
 kind = "zero"
@@ -433,7 +429,6 @@ query = "domain.tql"
 include = ["crates/**/*.rs", "xtask/**/*.rs"]
 exclude = [
   "**/tests.rs",
-  "**/*_tests.rs",
   "**/tests/**",
   "crates/adtb-lang/src/calendar.rs",
   "crates/adtb-lang/src/types.rs",
@@ -454,7 +449,7 @@ include = [
   "crates/adtb-heap/src/**/*.rs",
   "crates/adtb-store/src/**/*.rs",
 ]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.discarded_heap_writes]
 kind = "zero"
@@ -516,7 +511,7 @@ fix = "Name the capability by its own name outside a macro, where its row counts
 [[rule]]
 query = "serializer.tql"
 include = ["crates/**/*.rs"]
-exclude = ["crates/adtb-lang/**", "**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["crates/adtb-lang/**", "**/tests.rs", "**/tests/**"]
 
 [rule.rows.serializer_writes]
 kind = "zero"
@@ -531,7 +526,7 @@ fix = "Refuse through `Refused::of_heap` or `WriteTarget::check`; a helper that 
 [[rule]]
 query = "failure-text.tql"
 include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs", "crates/adtb-heap/src/verify/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
 
 [rule.rows.debug_text]
 kind = "zero"
@@ -543,7 +538,6 @@ query = "catalog-begins.tql"
 include = ["crates/adtb/src/**/*.rs"]
 exclude = [
   "**/tests.rs",
-  "**/*_tests.rs",
   "**/tests/**",
   "**/test_world/**",
   "crates/adtb/src/catalog/*_testing.rs",
@@ -585,7 +579,7 @@ fix = "Build through `BuildInputs::build`; a helper that calls `build_ahead` or 
 [[rule]]
 query = "wildcard-broken.tql"
 include = ["crates/adtb/src/**/*.rs", "crates/adtb-exec/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
 
 [rule.rows.wildcard_broken]
 kind = "ratchet"
@@ -595,7 +589,7 @@ fix = "Name each case, or take the lower error's internal part with its `broken(
 [[rule]]
 query = "api-broken.tql"
 include = ["crates/adtb/src/api/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**", "**/testing.rs", "**/*_testing.rs"]
 
 [rule.rows.api_broken]
 kind = "ratchet"
@@ -605,7 +599,7 @@ fix = "Refuse the case where its fact is known in the class it has, or do the wo
 [[rule]]
 query = "cargo-calls.tql"
 include = ["xtask/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**"]
+exclude = ["**/tests.rs", "**/tests/**"]
 
 [rule.rows.cargo_calls]
 kind = "zero"
@@ -661,8 +655,8 @@ exclude = [
   "crates/adtb-lang/src/kernel_build.rs",
   "crates/adtb-lang/src/kernel_ends.rs",
   "crates/adtb-lang/src/kernel_prim.rs",
-  "crates/adtb-lang/src/kernel_tests.rs",
   "crates/adtb-lang/src/kernel_valid.rs",
+  "crates/adtb-lang/src/tests/kernel.rs",
 ]
 
 [rule.rows.kind_matches]
@@ -673,7 +667,7 @@ fix = "Ask the kernel through a method that names the question, such as a walk o
 [[rule]]
 query = "new-text.tql"
 include = ["crates/adtb/src/**/*.rs"]
-exclude = ["**/tests.rs", "**/*_tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**"]
+exclude = ["**/tests.rs", "**/tests/**", "**/test_world/**", "**/testing/**"]
 
 [rule.rows.new_text]
 kind = "ratchet"

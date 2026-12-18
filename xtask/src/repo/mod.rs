@@ -105,15 +105,11 @@ pub(crate) fn join(dir: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Fail when a tracked file of the checkout at `root` breaks a rule of the nested `AGENTS.md`
-/// files or of `docs/SUMMARY.md`, or when a member's count of files named `*_tests.rs` differs
-/// from its entry in `lint/layout.toml`, printing each break. Reads only the files git tracks.
-/// With `base`, also fail on an entry of `lint/layout.toml` above the one it holds at that revision.
-pub(crate) fn run(root: &Path, base: Option<&str>) -> Result<(), String> {
+/// files or of `docs/SUMMARY.md`, or is named `*_tests.rs`, printing each break. Reads only the
+/// files git tracks.
+pub(crate) fn run(root: &Path) -> Result<(), String> {
     let tree = Tree::tracked(root)?;
-    let mut problems = problems(&tree)?;
-    if let Some(revision) = base {
-        problems.extend(layout::rises(root, &tree, revision)?);
-    }
+    let problems = problems(&tree)?;
     for problem in &problems {
         say(problem)?;
     }
@@ -130,7 +126,7 @@ pub(crate) fn run(root: &Path, base: Option<&str>) -> Result<(), String> {
 fn problems(tree: &Tree) -> Result<Vec<String>, String> {
     let mut problems = agents::problems(tree)?;
     problems.extend(summary(tree)?);
-    problems.extend(layout::problems(tree)?);
+    problems.extend(layout::problems(tree));
     Ok(problems)
 }
 
