@@ -25,7 +25,7 @@
 "crates/adtb-codegen" = 4764
 "crates/adtb-exec" = 109780
 "crates/adtb-file" = 6559
-"crates/adtb-heap" = 48740
+"crates/adtb-heap" = 48736
 "crates/adtb-lang" = 368326
 "crates/adtb-server" = 3216
 "crates/adtb-shell" = 3858
@@ -35,7 +35,7 @@
 "xtask" = 29973
 
 [test]
-"crates/adtb" = 224669
+"crates/adtb" = 217713
 "crates/adtb-codegen" = 996
 "crates/adtb-codegen-tests" = 4440
 "crates/adtb-conformance" = 49141
