@@ -141,6 +141,14 @@ impl Log {
         lsn
     }
 
+    /// Append `bytes` to the next batch as they are, whole records or not.
+    #[cfg(test)]
+    pub(crate) fn append_bytes(&mut self, bytes: &[u8]) -> Lsn {
+        let lsn = self.next_lsn();
+        self.pending.extend_from_slice(bytes);
+        lsn
+    }
+
     /// Take every record appended so far as the next batch, framed in blocks, and start the batch
     /// after it.
     ///

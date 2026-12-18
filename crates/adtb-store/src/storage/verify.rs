@@ -128,13 +128,15 @@ pub(super) struct LogReading {
 }
 
 impl LogReading {
-    /// Read `batch`, the next batch of the scan, which follows a gap when `after_gap`.
+    /// Read `batch`, the next batch of the scan, which follows a gap when `after_gap`. A batch
+    /// whose records do not decode is read as a gap: no record before it chains to one after it.
     pub(super) fn visit(&mut self, batch: &Batch, after_gap: bool, block: usize) {
         if after_gap {
             self.last.clear();
         }
         for record in batch.records(block) {
             let Ok((lsn, record)) = record else {
+                self.last.clear();
                 return;
             };
             match &record {
@@ -229,7 +231,7 @@ impl<R: Runtime> Pager<R> {
     }
 
     /// Returns the transaction of every commit record in the retained log, none when its segments
-    /// cannot be listed or opened.
+    /// cannot be listed or opened and none of a batch whose records do not decode.
     pub fn logged_commits(&self) -> BTreeSet<u64> {
         let loaded = self.load_log();
         let mut commits = BTreeSet::new();

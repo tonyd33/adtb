@@ -19,20 +19,41 @@ use super::{Lsn, Pid, Position};
 
 const BLOCK: usize = 128;
 
+/// A pager's options and the scratch directory holding its files.
+struct Bed {
+    scratch: Scratch,
+    options: Options,
+}
+
+impl Bed {
+    fn new(name: &str) -> Bed {
+        let options = Options {
+            pool_frames: 16,
+            max_pages: 1024,
+            ..Options::new("bed.adt")
+        };
+        let scratch = Scratch::new("storage", name);
+        Bed { scratch, options }
+    }
+
+    fn rt(&self) -> OsRuntime {
+        let (pool, faults) = (Backend::Pool { threads: 1 }, Faults::none(4096));
+        OsRuntime::with_faults(self.scratch.path(), pool, faults)
+    }
+
+    fn create(&self) -> Pager<OsRuntime> {
+        Pager::create(self.rt(), &self.options).expect("create pager")
+    }
+
+    fn file(&self) -> std::path::PathBuf {
+        self.scratch.path().join(&self.options.name)
+    }
+}
+
 #[test]
 fn an_older_checkpoint_keeps_the_group_count_and_a_lower_one_never_lowers_it() {
-    let scratch = Scratch::new("storage", "group-count");
-    let rt = OsRuntime::with_faults(
-        scratch.path(),
-        Backend::Pool { threads: 1 },
-        Faults::none(4096),
-    );
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("count.adt")
-    };
-    let pager = Pager::create(rt, &options).expect("create pager");
+    let bed = Bed::new("group-count");
+    let pager = bed.create();
     pager.write_header(Some((Lsn(u64::MAX / 2), 7)));
     pager.write_header(Some((Lsn(1), 9)));
     pager.write_header(Some((Lsn(u64::MAX / 2), 3)));
@@ -41,7 +62,7 @@ fn an_older_checkpoint_keeps_the_group_count_and_a_lower_one_never_lowers_it() {
     assert_eq!(9, pager.read_header(|h| h.bitmap_groups));
     pager.write_header(None);
     pager.close();
-    let file = std::fs::read(scratch.path().join("count.adt")).expect("read the file");
+    let file = std::fs::read(bed.file()).expect("read the file");
     let page = pager.page_size();
     let copies = [
         FileHeader::decode(0, &file[..page]),
@@ -56,20 +77,8 @@ const SEGMENT: u64 = 16 * BLOCK as u64;
 
 #[test]
 fn a_map_root_whose_root_has_no_record_in_its_batch_refuses_the_open() {
-    let scratch = Scratch::new("storage", "unproven-root");
-    let rt = || {
-        OsRuntime::with_faults(
-            scratch.path(),
-            Backend::Pool { threads: 1 },
-            Faults::none(4096),
-        )
-    };
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("root.adt")
-    };
-    let pager = Pager::create(rt(), &options).expect("create pager");
+    let bed = Bed::new("unproven-root");
+    let pager = bed.create();
     pager
         .fold(&BTreeMap::from([(Pid(1), Lsn(1))]))
         .expect("fold");
@@ -81,7 +90,7 @@ fn a_map_root_whose_root_has_no_record_in_its_batch_refuses_the_open() {
     let damage = Damage::LogUnproven { at };
     assert_eq!(
         Some(OpenError::Page(PageError { pid: root, damage })),
-        Pager::open(rt(), &options).err()
+        Pager::open(bed.rt(), &bed.options).err()
     );
 }
 
@@ -90,20 +99,8 @@ fn a_map_root_whose_root_has_no_record_in_its_batch_refuses_the_open() {
 #[test]
 fn a_checkpoint_names_the_map_root_at_its_last_change_in_session_or_replayed() {
     for crash in [false, true] {
-        let scratch = Scratch::new("storage", "root-lsn");
-        let rt = || {
-            OsRuntime::with_faults(
-                scratch.path(),
-                Backend::Pool { threads: 1 },
-                Faults::none(4096),
-            )
-        };
-        let options = Options {
-            pool_frames: 16,
-            max_pages: 1024,
-            ..Options::new("root-lsn.adt")
-        };
-        let mut pager = Pager::create(rt(), &options).expect("create pager");
+        let bed = Bed::new("root-lsn");
+        let mut pager = bed.create();
         pager
             .fold(&BTreeMap::from([(Pid(1), Lsn(1))]))
             .expect("fold");
@@ -115,7 +112,7 @@ fn a_checkpoint_names_the_map_root_at_its_last_change_in_session_or_replayed() {
         if crash {
             pager.flush_log();
             drop(pager);
-            pager = Pager::open(rt(), &options).expect("reopen").0;
+            pager = Pager::open(bed.rt(), &bed.options).expect("reopen").0;
         }
         pager.checkpoint();
         let at = pager.checkpoint_lsn();
@@ -200,18 +197,8 @@ fn header_copy_round_trips_and_binds_its_copy_number() {
 
 #[test]
 fn a_header_written_names_the_marks_and_list_pages_as_they_are_at_the_write() {
-    let scratch = Scratch::new("storage", "header-owners");
-    let rt = OsRuntime::with_faults(
-        scratch.path(),
-        Backend::Pool { threads: 1 },
-        Faults::none(4096),
-    );
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("owners.adt")
-    };
-    let pager = Pager::create(rt, &options).expect("create pager");
+    let bed = Bed::new("header-owners");
+    let pager = bed.create();
     let first = (pager.quarantine_page(), pager.damage_list_page());
     let (new, marks) = pager.reserve_marks().expect("reserve a marks page");
     pager
@@ -223,7 +210,7 @@ fn a_header_written_names_the_marks_and_list_pages_as_they_are_at_the_write() {
     assert_ne!(first.1, now.1);
     assert_eq!(now, pager.read_header(|h| (h.quarantine, h.damage_list)));
     pager.write_header(None);
-    let file = std::fs::read(scratch.path().join("owners.adt")).expect("read the file");
+    let file = std::fs::read(bed.file()).expect("read the file");
     let page = pager.page_size();
     let copies = [
         FileHeader::decode(0, &file[..page]),
@@ -847,35 +834,12 @@ fn commits_from_a_log_are_those_from_the_batch_holding_the_start_or_fail_at_its_
 
 #[test]
 fn a_chain_break_after_a_replayed_change_refuses_the_page() {
-    let scratch = Scratch::new("storage", "chain-break");
-    let rt = || {
-        OsRuntime::with_faults(
-            scratch.path(),
-            Backend::Pool { threads: 1 },
-            Faults::none(4096),
-        )
-    };
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("chain.adt")
-    };
-    let pager = Pager::create(rt(), &options).expect("create pager");
-    let p = pager
-        .allocate(1, super::PageKind::HeapSlotted, 7)
-        .expect("allocate");
-    let updated = pager
-        .update(&[p], |x| x[0][page::HEADER_LEN] = 1)
-        .expect("update");
+    let (bed, pager, p, updated) = changed_page("chain-break");
     pager.flush_log();
-    pager.log().append(&Record::Change {
-        pid: p,
-        prev: Lsn(1),
-        edits: vec![],
-    });
+    pager.log().append(&change(p, Lsn(1)));
     pager.flush_log();
     drop(pager);
-    let (pager, opening) = Pager::open(rt(), &options).expect("open");
+    let (pager, opening) = Pager::open(bed.rt(), &bed.options).expect("open");
     let recovery = opening.recovery().cloned().expect("the open recovered");
     let damage = Damage::Stale {
         expected: updated,
@@ -887,29 +851,8 @@ fn a_chain_break_after_a_replayed_change_refuses_the_page() {
 
 #[test]
 fn verify_reports_a_chain_break_of_a_page_freed_since() {
-    let scratch = Scratch::new("storage", "freed-break");
-    let rt = OsRuntime::with_faults(
-        scratch.path(),
-        Backend::Pool { threads: 1 },
-        Faults::none(4096),
-    );
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("freed.adt")
-    };
-    let pager = Pager::create(rt, &options).expect("create pager");
-    let p = pager
-        .allocate(1, super::PageKind::HeapSlotted, 7)
-        .expect("allocate");
-    let updated = pager
-        .update(&[p], |x| x[0][page::HEADER_LEN] = 1)
-        .expect("update");
-    pager.log().append(&Record::Change {
-        pid: p,
-        prev: Lsn(1),
-        edits: vec![],
-    });
+    let (_bed, pager, p, updated) = changed_page("freed-break");
+    pager.log().append(&change(p, Lsn(1)));
     pager.free(p).expect("free");
     pager.flush_log();
     let broken = super::Finding::Page {
@@ -925,26 +868,37 @@ fn verify_reports_a_chain_break_of_a_page_freed_since() {
     pager.close();
 }
 
-fn order_pager(name: &str) -> (Scratch, Pager<OsRuntime>) {
-    let scratch = Scratch::new("storage", name);
-    let rt = OsRuntime::with_faults(
-        scratch.path(),
-        Backend::Pool { threads: 1 },
-        Faults::none(4096),
-    );
-    let options = Options {
-        pool_frames: 16,
-        max_pages: 1024,
-        ..Options::new("order.adt")
-    };
-    let pager = Pager::create(rt, &options).expect("create pager");
-    (scratch, pager)
+/// Returns a new pager in the scratch directory `name`, a page it allocated and changed, and the
+/// LSN of that change.
+fn changed_page(name: &str) -> (Bed, Pager<OsRuntime>, Pid, Lsn) {
+    let (bed, pager) = order_pager(name);
+    let p = pager
+        .allocate(1, super::PageKind::HeapSlotted, 7)
+        .expect("allocate");
+    let updated = pager
+        .update(&[p], |x| x[0][page::HEADER_LEN] = 1)
+        .expect("update");
+    (bed, pager, p, updated)
+}
+
+fn change(pid: Pid, prev: Lsn) -> Record {
+    Record::Change {
+        pid,
+        prev,
+        edits: vec![],
+    }
+}
+
+fn order_pager(name: &str) -> (Bed, Pager<OsRuntime>) {
+    let bed = Bed::new(name);
+    let pager = bed.create();
+    (bed, pager)
 }
 
 #[test]
 #[should_panic(expected = "the log lock is never taken under the meta lock")]
 fn taking_the_log_under_the_meta_lock_panics() {
-    let (_scratch, pager) = order_pager("meta-then-log");
+    let (_bed, pager) = order_pager("meta-then-log");
     let _meta = pager.dirty_table();
     drop(pager.log());
 }
@@ -952,7 +906,7 @@ fn taking_the_log_under_the_meta_lock_panics() {
 #[test]
 #[should_panic(expected = "the meta lock is taken under the log lock only by an append")]
 fn taking_the_meta_lock_under_the_log_outside_an_append_panics() {
-    let (_scratch, pager) = order_pager("log-then-meta");
+    let (_bed, pager) = order_pager("log-then-meta");
     let _log = pager.log();
     drop(pager.dirty_table());
 }
@@ -960,7 +914,7 @@ fn taking_the_meta_lock_under_the_log_outside_an_append_panics() {
 #[test]
 #[should_panic(expected = "a thread holding the log lock does not take it again")]
 fn an_append_under_a_held_log_guard_panics() {
-    let (_scratch, pager) = order_pager("append-under-log");
+    let (_bed, pager) = order_pager("append-under-log");
     let _log = pager.log();
     drop(pager.append());
 }
@@ -1165,4 +1119,33 @@ fn a_block_after_a_blank_run_of_any_length_is_found_and_cleared() {
         left,
         "clears that left a byte"
     );
+}
+
+#[test]
+fn verify_judges_the_batches_after_one_that_does_not_decode_and_no_chain_across_it() {
+    let (_bed, pager, p, updated) = changed_page("malformed-batch");
+    pager.flush_log();
+    let batch = pager.durable();
+    let mut bytes = Vec::new();
+    change(p, updated).encode(&mut bytes);
+    bytes.extend_from_slice(&[0xff, 0, 0, 0, 0]);
+    let undecoded = pager.log().append_bytes(&bytes);
+    pager.flush_log();
+    let after = pager.log().append(&change(p, undecoded));
+    pager.flush_log();
+    pager.log().append(&change(p, Lsn(1)));
+    pager.flush_log();
+    let broken = super::Finding::Page {
+        pid: p,
+        damage: Damage::Stale {
+            expected: after,
+            found: Lsn(1),
+        },
+    };
+    let malformed = super::Finding::Log(LogFinding {
+        lsn: batch,
+        problem: LogProblem::Malformed,
+    });
+    assert_eq!(vec![broken, malformed], pager.verify().findings);
+    pager.close();
 }
