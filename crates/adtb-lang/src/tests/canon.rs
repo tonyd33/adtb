@@ -71,37 +71,29 @@ fn auth(more: &[(&str, &str)]) -> Source {
 }
 
 #[test]
-fn numeric_literals_drop_leading_zeros() {
-    assert_eq!(literal("0012"), "12");
-    assert_eq!(literal("0"), "0");
-    assert_eq!(literal("000"), "0");
-    assert_eq!(literal("007.50"), "7.50");
-    assert_eq!(literal("00.5"), "0.5");
-    assert_eq!(literal("0012ms"), "12ms");
-    assert_eq!(literal("0s"), "0s");
-    assert_eq!(literal("3min"), "3min");
-}
-
-#[test]
-fn float_literals_write_a_plain_exponent() {
-    assert_eq!(literal("001.50E+003"), "1.50e3");
-    assert_eq!(literal("1e-05"), "1e-5");
-    assert_eq!(literal("2E0"), "2e0");
-    assert_eq!(literal("0.0e00"), "0.0e0");
-}
-
-#[test]
-fn text_literals_are_their_value_escaped_one_way() {
-    assert_eq!(literal(r#""a\u{9}b""#), r#""a\tb""#);
-    assert_eq!(literal(r#""q\"\\\u{a}\u{d}""#), r#""q\"\\\n\r""#);
-    assert_eq!(literal(r#""\u{e9}\u{263a}""#), "\"\u{e9}\u{263a}\"");
-    assert_eq!(literal("\"e\u{301}\""), "\"\u{e9}\"");
-}
-
-#[test]
-fn whitespace_and_comments_are_dropped() {
-    assert_eq!(literal("f(a,   b) -- trailing\n  +   1"), "f ( a , b ) + 1");
-    assert_eq!(literal("x.<y"), "x .< y");
+fn each_literal_and_spacing_takes_its_canonical_spelling() {
+    for (written, canonical) in [
+        ("0012", "12"),
+        ("0", "0"),
+        ("000", "0"),
+        ("007.50", "7.50"),
+        ("00.5", "0.5"),
+        ("0012ms", "12ms"),
+        ("0s", "0s"),
+        ("3min", "3min"),
+        ("001.50E+003", "1.50e3"),
+        ("1e-05", "1e-5"),
+        ("2E0", "2e0"),
+        ("0.0e00", "0.0e0"),
+        (r#""a\u{9}b""#, r#""a\tb""#),
+        (r#""q\"\\\u{a}\u{d}""#, r#""q\"\\\n\r""#),
+        (r#""\u{e9}\u{263a}""#, "\"\u{e9}\u{263a}\""),
+        ("\"e\u{301}\"", "\"\u{e9}\""),
+        ("f(a,   b) -- trailing\n  +   1", "f ( a , b ) + 1"),
+        ("x.<y", "x .< y"),
+    ] {
+        assert_eq!(canonical, literal(written), "{written}");
+    }
 }
 
 #[test]

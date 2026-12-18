@@ -12,7 +12,7 @@ use crate::span::{Diag, Span};
 use crate::types::{ModuleId, RelId, Ty, TypeId};
 
 #[cfg(test)]
-#[path = "canon_tests.rs"]
+#[path = "tests/canon.rs"]
 mod tests;
 
 /// The module each schema object name of a text resolves to, by the span of the name's identifier.

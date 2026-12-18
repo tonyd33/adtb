@@ -10,7 +10,7 @@ use crate::schema::Schema;
 use crate::types::{DenialIdx, FnId, RelId, RelRef, Ty, TypeId};
 
 #[cfg(test)]
-#[path = "depends_tests.rs"]
+#[path = "tests/depends.rs"]
 mod tests;
 
 /// Returns each body of `new`, the program of schema `b`, whose meaning may differ from that of
