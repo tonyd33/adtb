@@ -592,14 +592,9 @@ pub(super) fn restore_copy<R: Runtime>(
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let (manifest, mut entries, kept, carried) = copy.parts();
-    let whole = entries.clone();
-    restore_entries(
-        rt,
-        Input::of(&manifest, &whole, &mut entries, kept, &carried),
-        path,
-        options,
-    )
+    let (manifest, (whole, mut data), kept, carried) = copy.parts();
+    let input = Input::of(&manifest, (&whole, &mut data), kept, &carried);
+    restore_entries(rt, input, path, options)
 }
 
 /// Build the new database file `aside` of runtime `rt`, with its log directory, from `copy` as
@@ -612,23 +607,24 @@ pub(super) fn build_copy<R: Runtime>(
     aside: &str,
     options: &OpenOptions,
 ) -> Result<(), Error> {
-    let (manifest, mut entries, kept, carried) = copy.parts();
-    let whole = entries.clone();
+    let (manifest, (whole, mut data), kept, carried) = copy.parts();
     let mut named = || Ok(aside.to_owned());
-    let input = Input::of(&manifest, &whole, &mut entries, kept, &carried);
+    let input = Input::of(&manifest, (&whole, &mut data), kept, &carried);
     build_entries(rt, input, &mut named, options).map(drop)
 }
 
 impl Copy {
-    fn parts(self) -> (DumpManifest, BTreeMap<String, Vec<u8>>, Rows, Vec<KeptRow>) {
+    /// Returns its manifest, its entries but those of `data/` and those of `data/`, its kept
+    /// rows and its carried rows.
+    fn parts(self) -> (DumpManifest, (Entries, Entries), Rows, Vec<KeptRow>) {
         let manifest = DumpManifest {
             envelope: self.envelope,
             snapshot: self.snapshot,
             parts: Vec::new(),
             sealing: None,
         };
-        let entries = self.entries.into_iter().collect();
-        (manifest, entries, self.kept, self.carried)
+        let (data, whole) = (self.entries.into_iter()).partition(|(n, _)| n.starts_with(DATA));
+        (manifest, (whole, data), self.kept, self.carried)
     }
 }
 
@@ -645,24 +641,27 @@ struct Input<'a> {
 }
 
 impl<'a> Input<'a> {
-    /// Returns the input of a dump held in memory as `entries`, `whole` a copy of them.
+    /// Returns the input of a dump held in memory as `whole`, its entries but those of `data/`,
+    /// and `data`, those of `data/`.
     fn of(
         manifest: &'a DumpManifest,
-        whole: &'a BTreeMap<String, Vec<u8>>,
-        entries: &'a mut BTreeMap<String, Vec<u8>>,
+        (whole, data): (&'a Entries, &'a mut Entries),
         kept: Rows,
         carried: &'a [KeptRow],
     ) -> Input<'a> {
         Input {
             manifest,
             whole,
-            names: entries.keys().cloned().collect(),
-            data: entries,
+            names: whole.keys().chain(data.keys()).cloned().collect(),
+            data,
             kept,
             carried,
         }
     }
 }
+
+/// The bytes of each of several entries of a dump, by name.
+type Entries = BTreeMap<String, Vec<u8>>;
 
 /// The prefix of the name of every entry holding a relation's rows.
 const DATA: &str = "data/";
