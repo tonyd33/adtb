@@ -1,0 +1,25 @@
+-- testing_gates: each `cfg` or `cfg_attr` attribute, outer or inner, and each `cfg!` call whose
+-- arguments name the feature `testing`, once per attribute or call. Not seen: an attribute or call
+-- inside a macro's token tree, one a macro emits, and a feature that enables `testing` under
+-- another name.
+
+gated t = text t ~ r"\bfeature\s*=\s*\x22testing\x22";
+
+attributes = do {
+  a <- descendants_of_kind :attribute;
+  n <- pure a | children_of_kind :identifier;
+  guard $ text n ~ r"^(cfg|cfg_attr)$";
+  g <- pure a | #arguments;
+  guard $ gated g;
+  return a;
+};
+
+calls = do {
+  m <- descendants_of_kind :macro_invocation;
+  guard $ has (#macro | keep (\n -> text n ~ r"^((::)?(std|core)::)?cfg$")) m;
+  t <- pure m | children_of_kind :token_tree;
+  guard $ gated t;
+  return m;
+};
+
+main = attributes `alt` calls | arr (\n -> ("testing_gates", range n));
