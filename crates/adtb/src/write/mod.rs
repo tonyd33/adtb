@@ -40,17 +40,9 @@ mod violation;
 mod writing;
 
 #[cfg(test)]
-mod admit_tests;
-#[cfg(test)]
 mod calls_tests;
 #[cfg(test)]
-mod mend_tests;
-#[cfg(test)]
-mod session_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod write_states_tests;
 #[cfg(test)]
 mod write_tests;
 

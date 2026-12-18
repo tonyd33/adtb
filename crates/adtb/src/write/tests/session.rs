@@ -9,7 +9,7 @@ use crate::mvcc::{Gate, Status, Xid};
 use crate::ranks::{self, broken, order_broken};
 use crate::test_world::write_path::{self, WritePath};
 
-use super::Database;
+use super::super::Database;
 
 const ITEMS: &str =
     "type Item = { id: Key items, n: I64 }\nrelation items : Item key id generate sequence\n";
@@ -219,7 +219,7 @@ fn damage_mapped_under_the_serializer_panics() {
         let _ser = db.session.ser.lock(&db.rt);
         assert_eq!(
             "damage is mapped under the serialization lock",
-            order_broken(|| drop(db.mapping().fail(super::Broken::ReadOnly.into())))
+            order_broken(|| drop(db.mapping().fail(super::super::Broken::ReadOnly.into())))
         );
     });
 }

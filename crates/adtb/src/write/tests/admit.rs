@@ -204,6 +204,10 @@ struct Case<'w> {
     next: i64,
     /// The heap writes and take-backs the hook saw since the last statement began.
     writes: Arc<AtomicUsize>,
+    /// The statements run at and one byte past each limit.
+    reached: BTreeMap<(Limit, Side), usize>,
+    /// The row limit each probe of it found.
+    row_limits: Vec<usize>,
 }
 
 impl Case<'_> {
@@ -299,7 +303,6 @@ impl Case<'_> {
 
     /// Run `at`, a row at `limit`, then the row one byte past it, `grow` adding the byte, which
     /// must be refused with `refusal`.
-    #[expect(clippy::too_many_arguments, reason = "group its arguments")]
     fn both_sides(
         &mut self,
         limit: Limit,
@@ -307,13 +310,12 @@ impl Case<'_> {
         grow: impl Fn(&mut Row),
         over: Option<i64>,
         refusal: Error,
-        reached: &mut BTreeMap<(Limit, Side), usize>,
     ) {
         let s = self.subject(at.clone(), over);
         let (out, writes) = self.run(s);
         assert_eq!(Ok(()), out, "a row at the {limit:?} limit is admitted");
         assert!(0 < writes, "a row at the {limit:?} limit is written");
-        *reached.entry((limit, Side::At)).or_default() += 1;
+        *self.reached.entry((limit, Side::At)).or_default() += 1;
         let mut past = at;
         grow(&mut past);
         let s = self.subject(past, over);
@@ -323,7 +325,60 @@ impl Case<'_> {
             0, writes,
             "a row past the {limit:?} limit is refused before any heap write"
         );
-        *reached.entry((limit, Side::Past)).or_default() += 1;
+        *self.reached.entry((limit, Side::Past)).or_default() += 1;
+    }
+
+    /// Run a row at `limit` and one byte past it, drawn from `short`, as a new row or over row 0
+    /// when `over`.
+    fn limit(&mut self, limit: Limit, short: Row, over: Option<i64>) {
+        match limit {
+            Limit::Row => {
+                let mut wide = short;
+                wide.k = INLINE;
+                wide.v = INLINE;
+                wide.t.iter_mut().for_each(|t| *t = INLINE);
+                let (size, limit) = self.probe(Limit::Row, wide.clone(), over);
+                self.row_limits.push(limit);
+                let mut excess = size - limit;
+                for t in &mut wide.t {
+                    let cut = excess.min(*t);
+                    *t -= cut;
+                    excess -= cut;
+                }
+                assert_eq!(0, excess, "the drawn texts cover the row's excess");
+                let refusal = self.row_too_large(limit + 1, limit);
+                let grow = |r: &mut Row| {
+                    let t = r.t.iter_mut().find(|t| **t < INLINE);
+                    *t.expect("a text was cut") += 1;
+                };
+                self.both_sides(Limit::Row, wide, grow, over, refusal);
+            }
+            Limit::Value => {
+                let mut long = short;
+                long.v = VALUE_LIMIT;
+                let refusal = self.row_too_large(VALUE_LIMIT + 1, VALUE_LIMIT);
+                self.both_sides(Limit::Value, long, |r| r.v += 1, over, refusal);
+            }
+            Limit::Whole => {
+                let mut long = short;
+                long.q = (PART_PROBE, PART_PROBE);
+                let (size, limit) = self.probe(Limit::Whole, long.clone(), over);
+                assert_eq!(VALUE_LIMIT, limit, "a record field has the value limit");
+                let parts = limit - (size - 2 * PART_PROBE);
+                let a = PART_LEAST + self.rng.below((parts - 2 * PART_LEAST) as u64) as usize;
+                long.q = (a, parts - a);
+                let refusal = self.row_too_large(VALUE_LIMIT + 1, VALUE_LIMIT);
+                self.both_sides(Limit::Whole, long, |r| r.q.0 += 1, over, refusal);
+            }
+            Limit::Key => {
+                let mut long = short;
+                long.k = KEY_PROBE;
+                let (size, limit) = self.probe(Limit::Key, long.clone(), over);
+                long.k = limit - (size - KEY_PROBE);
+                let refusal = self.key_too_large(limit + 1, limit);
+                self.both_sides(Limit::Key, long, |r| r.k += 1, over, refusal);
+            }
+        }
     }
 }
 
@@ -334,7 +389,6 @@ impl Case<'_> {
 /// heap write, whatever rows the statement writes beside it and in whatever order, by insert or
 /// update, over drawn record types.
 #[test]
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
 fn a_row_past_each_limit_is_refused_before_any_heap_write_and_one_at_it_is_written() {
     const CASES: std::ops::Range<u64> = 0..4;
     let reached: Arc<Mutex<BTreeMap<(Limit, Side), usize>>> = Arc::default();
@@ -367,11 +421,12 @@ fn a_row_past_each_limit_is_refused_before_any_heap_write_and_one_at_it_is_writt
                 rs,
                 next: 1,
                 writes,
+                reached: BTreeMap::new(),
+                row_limits: Vec::new(),
             };
             let base = case.drawn.short(&mut case.rng, 0);
             let (out, _) = case.run(case.drawn.insert(&base));
             assert_eq!(Ok(()), out, "the base row is admitted");
-            let mut reached = reached.lock().unwrap();
             let mut limits = [Limit::Row, Limit::Value, Limit::Whole, Limit::Key];
             for i in (1..limits.len()).rev() {
                 limits.swap(i, case.rng.below(i as u64 + 1) as usize);
@@ -379,59 +434,13 @@ fn a_row_past_each_limit_is_refused_before_any_heap_write_and_one_at_it_is_writt
             for limit in limits {
                 let over = (case.rng.below(2) == 0).then_some(0);
                 let short = case.drawn.short(&mut case.rng, 0);
-                match limit {
-                    Limit::Row => {
-                        let mut wide = short;
-                        wide.k = INLINE;
-                        wide.v = INLINE;
-                        wide.t.iter_mut().for_each(|t| *t = INLINE);
-                        let (size, limit) = case.probe(Limit::Row, wide.clone(), over);
-                        row_limits.lock().unwrap().push(limit);
-                        let mut excess = size - limit;
-                        for t in &mut wide.t {
-                            let cut = excess.min(*t);
-                            *t -= cut;
-                            excess -= cut;
-                        }
-                        assert_eq!(0, excess, "the drawn texts cover the row's excess");
-                        let refusal = case.row_too_large(limit + 1, limit);
-                        let grow = |r: &mut Row| {
-                            let t = r.t.iter_mut().find(|t| **t < INLINE);
-                            *t.expect("a text was cut") += 1;
-                        };
-                        case.both_sides(Limit::Row, wide, grow, over, refusal, &mut reached);
-                    }
-                    Limit::Value => {
-                        let mut long = short;
-                        long.v = VALUE_LIMIT;
-                        let refusal = case.row_too_large(VALUE_LIMIT + 1, VALUE_LIMIT);
-                        let grow = |r: &mut Row| r.v += 1;
-                        case.both_sides(Limit::Value, long, grow, over, refusal, &mut reached);
-                    }
-                    Limit::Whole => {
-                        let mut long = short;
-                        long.q = (PART_PROBE, PART_PROBE);
-                        let (size, limit) = case.probe(Limit::Whole, long.clone(), over);
-                        assert_eq!(VALUE_LIMIT, limit, "a record field has the value limit");
-                        let parts = limit - (size - 2 * PART_PROBE);
-                        let a =
-                            PART_LEAST + case.rng.below((parts - 2 * PART_LEAST) as u64) as usize;
-                        long.q = (a, parts - a);
-                        let refusal = case.row_too_large(VALUE_LIMIT + 1, VALUE_LIMIT);
-                        let grow = |r: &mut Row| r.q.0 += 1;
-                        case.both_sides(Limit::Whole, long, grow, over, refusal, &mut reached);
-                    }
-                    Limit::Key => {
-                        let mut long = short;
-                        long.k = KEY_PROBE;
-                        let (size, limit) = case.probe(Limit::Key, long.clone(), over);
-                        long.k = limit - (size - KEY_PROBE);
-                        let refusal = case.key_too_large(limit + 1, limit);
-                        let grow = |r: &mut Row| r.k += 1;
-                        case.both_sides(Limit::Key, long, grow, over, refusal, &mut reached);
-                    }
-                }
+                case.limit(limit, short, over);
             }
+            let mut reached = reached.lock().unwrap();
+            for (at, n) in case.reached {
+                *reached.entry(at).or_default() += n;
+            }
+            row_limits.lock().unwrap().extend(case.row_limits);
         });
     }
     let row_limits = row_limits.lock().unwrap();

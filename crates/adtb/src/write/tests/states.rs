@@ -20,11 +20,6 @@ use std::collections::BTreeSet;
 use crate::test_world::open::options;
 use api::query;
 
-fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
-    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
-        .unwrap_or_else(|e| panic!("the database opens at {}: {e:?}", log.len()))
-}
-
 fn write(db: &Database<SimRuntime>, text: &str) {
     db.query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
@@ -82,12 +77,12 @@ add constraint no_blank = from c in customers where c.name == "" select c
     sim.record();
     let mut start = 0;
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[SHOP]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP]), &options(4));
         write(&db, ROWS);
         write(&db, &format!("transact\n{many}"));
         db.close().expect("the database closes");
         start = rt.recorded();
-        let db = opened(&rt, &[SHOP, staged]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP, staged]), &options(4));
         db.close().expect("the database closes");
     });
     let recording = sim.recording();
@@ -114,21 +109,28 @@ add constraint no_blank = from c in customers where c.name == "" select c
         );
         let mut sim = Sim::with_files(at_seed, Config::default(), files);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[SHOP, staged]);
+            let db = open::opened(&rt, open::FILE, &Log::new([SHOP, staged]), &options(4));
             assert_eq!(
                 42,
                 query(&db, "from c in customers select c.name").len(),
                 "after a crash at event {at}"
             );
             let got = fails(&db, r#"insert customers { name: "c1" }"#);
-            assert!(
-                matches!(
-                    got,
-                    Error::Rejected {
-                        reason: RejectReason::Violated { .. } | RejectReason::KeyViolation { .. }
-                    }
-                ),
-                "after a crash at event {at}, the unique does not hold: {got:?}"
+            let Error::Rejected {
+                reason:
+                    RejectReason::Violated {
+                        constraint,
+                        redacted,
+                        ..
+                    },
+            } = got
+            else {
+                panic!("after a crash at event {at}, the unique does not hold: {got:?}");
+            };
+            assert_eq!(
+                ("shop::customers.unique(name)", 0),
+                (constraint.as_str(), redacted),
+                "after a crash at event {at}"
             );
         });
     }
@@ -202,7 +204,7 @@ fn at_catalog<T>(
 ) -> T {
     let mut sim = Sim::new(seed, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, log);
+        let db = open::opened(&rt, open::FILE, &Log::new(log.iter().copied()), &options(4));
         write(&db, AUTH_ROWS);
         db.close().expect("the database closes");
     });
@@ -383,13 +385,13 @@ fn a_release_failing_on_an_unreadable_catalog_root_leaves_no_transaction_running
 
 /// Run `body` over the catalog of a file at `[AUTH, d.added, d.dropped]` whose drop `web-2` held
 /// pending in an earlier open of the catalog.
-fn reopened_with_pending<T>(
+fn with_pending_drop<T>(
     sim: &mut Sim,
     d: &Dropping,
     body: impl FnOnce(&SimRuntime, &mut Catalog, &Pager<SimRuntime>, &Transactions<SimRuntime>) -> T,
 ) -> T {
     run(sim, |rt| {
-        let db = opened(&rt, &[AUTH, d.added]);
+        let db = open::opened(&rt, open::FILE, &Log::new([AUTH, d.added]), &options(4));
         write(&db, AUTH_ROWS);
         db.close().expect("the database closes");
     });
@@ -412,11 +414,11 @@ fn reopened_with_pending<T>(
     })
 }
 
-fn reopens_held_or_released_after_a_crash_at_every_flush(seed: u64, d: &Dropping) {
+fn held_or_released_after_a_crash_at_every_flush(seed: u64, d: &Dropping) {
     let mut sim = Sim::new(seed, Config::default());
     sim.record();
     let mut start = 0;
-    reopened_with_pending(&mut sim, d, |rt, catalog, pager, txns| {
+    with_pending_drop(&mut sim, d, |rt, catalog, pager, txns| {
         start = rt.recorded();
         catalog.settle(pager, txns).expect("the holds settle");
     });
@@ -447,12 +449,12 @@ fn reopens_held_or_released_after_a_crash_at_every_flush(seed: u64, d: &Dropping
 
 #[test]
 fn a_crash_at_every_flush_of_releasing_a_pending_unique_reopens_held_or_released() {
-    reopens_held_or_released_after_a_crash_at_every_flush(129, &UNIQUE);
+    held_or_released_after_a_crash_at_every_flush(129, &UNIQUE);
 }
 
 #[test]
 fn a_crash_at_every_flush_of_releasing_a_pending_old_key_reopens_held_or_released() {
-    reopens_held_or_released_after_a_crash_at_every_flush(135, &OLD_KEY);
+    held_or_released_after_a_crash_at_every_flush(135, &OLD_KEY);
 }
 
 /// Returns the bundles of `readers` that refuse `enable` after `add`, and those that
@@ -570,7 +572,7 @@ fn a_lost_write_under_a_pending_drop_is_met_by_a_migration_and_freed_by_the_sett
     let mut sim = Sim::new(seed, Config::default());
     let mut leaves = Vec::new();
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[AUTH, UNIQUE_NAME]);
+        let db = open::opened(&rt, open::FILE, &Log::new([AUTH, UNIQUE_NAME]), &options(4));
         write(&db, AUTH_ROWS);
         let t = db.testing();
         let unique = t.index("auth::users", "unique (name)").expect("the unique");
@@ -580,7 +582,7 @@ fn a_lost_write_under_a_pending_drop_is_met_by_a_migration_and_freed_by_the_sett
     });
     let before = sim.files();
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[AUTH, UNIQUE_NAME]);
+        let db = open::opened(&rt, open::FILE, &Log::new([AUTH, UNIQUE_NAME]), &options(4));
         write(&db, r#"insert users { name: "cy" }"#);
         db.testing().flush();
         db.close().expect("the database closes");

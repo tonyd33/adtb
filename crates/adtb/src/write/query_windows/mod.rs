@@ -324,5 +324,4 @@ impl<R: Runtime> Database<R> {
 }
 
 #[cfg(test)]
-#[path = "query_windows_tests.rs"]
 mod tests;

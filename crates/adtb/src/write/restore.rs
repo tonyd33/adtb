@@ -364,7 +364,7 @@ impl<R: Runtime> Keyed<R> {
 }
 
 #[cfg(test)]
-#[path = "restore_whole_tests.rs"]
+#[path = "restore_whole.rs"]
 pub(crate) mod whole;
 
 #[cfg(test)]
