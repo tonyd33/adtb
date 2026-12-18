@@ -39,9 +39,13 @@ probe catalog
 change None
 next heap 20
 auth::labels.Label heap 15
+auth::labels.Label history heap 17
+auth::labels history key index 19
 auth::labels key (name, lang) over Label
 auth::labels key name over Label
 auth::users.User heap 10
+auth::users.User history heap 12
+auth::users history key index 14
 auth::users key id over User
 auth::users unique (name) over User
 
@@ -52,8 +56,12 @@ probe catalog
 change None
 next heap 20
 auth::labels.Label heap 15
+auth::labels.Label history heap 17
+auth::labels history key index 19
 auth::labels key (name, lang) over Label
 auth::users.User heap 10
+auth::users.User history heap 12
+auth::users history key index 14
 auth::users key id over User
 
 probe holding verify

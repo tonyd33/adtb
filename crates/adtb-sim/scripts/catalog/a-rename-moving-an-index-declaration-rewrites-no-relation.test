@@ -17,6 +17,8 @@ probe catalog
 change None
 next heap 5
 app::items.Item heap 0
+app::items.Item history heap 2
+app::items history key index 4
 app::items index (match s | app::Draft -> 0 | app::Sent t -> t . at) over Item
 app::items key id over Item
 app::Status order Draft < Sent
@@ -30,6 +32,8 @@ probe catalog
 change None
 next heap 5
 app::stock_items.Item heap 0
+app::stock_items.Item history heap 2
+app::stock_items history key index 4
 app::stock_items index (match s | app::Draft -> 0 | app::Sent t -> t . at) over Item
 app::stock_items key id over Item
 app::Status order Draft < Sent

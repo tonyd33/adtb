@@ -45,6 +45,8 @@ probe catalog
 change None
 next heap 10
 app::notes.Note heap 5
+app::notes.Note history heap 7
+app::notes history key index 9
 app::notes key id over Note
 
 probe holding verify

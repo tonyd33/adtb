@@ -229,12 +229,14 @@
 //!   `change C`, the change in progress the catalog's root records, `None`, `Schema`,
 //!   `NamingSequences` or `Reindexing`; `next heap N`, the id the next heap takes; then for each
 //!   module in name order and each of its relations in name order, a row `RELATION.CTOR heap N`
-//!   for each constructor in declaration order, then `RELATION CLAUSE over CTOR | ...` for each of
-//!   its indexes, sorted, its clause as the catalog writes it; then `TYPE order CTOR < ...` for
-//!   each sum of several constructors the module declares, its constructors in the order the
-//!   catalog stores them. A heap id counts from 0 at one past the highest id a structure of a
-//!   relation the engine declares holds, its history included, and is negative below it; the
-//!   heaps of those relations show `heap` alone.
+//!   for each constructor in declaration order, each followed by `RELATION.CTOR history heap N`
+//!   when the constructor has a history heap, then `RELATION history key index N`, the owner of
+//!   the pages of its history key index, when it has one, then `RELATION CLAUSE over CTOR | ...`
+//!   for each of its indexes, sorted, its clause as the catalog writes it; then `TYPE order CTOR
+//!   < ...` for each sum of several constructors the module declares, its constructors in the
+//!   order the catalog stores them. A heap id or owner counts from 0 at one past the highest id a
+//!   structure of a relation the engine declares holds, its history included, and is negative
+//!   below it; the structures of those relations show no id.
 //! - `probe type [with NAME: TYPE; ...]`: the body, ad hoc text, checked against the schema of
 //!   the open database, or of the `schema` step before it when that opened nothing, each NAME a
 //!   parameter of type TYPE; the rows are the type of each of its items as a signature writes

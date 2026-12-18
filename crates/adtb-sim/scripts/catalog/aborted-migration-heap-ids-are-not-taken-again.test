@@ -16,6 +16,8 @@ probe catalog
 change None
 next heap 5
 app::notes.Note heap 0
+app::notes.Note history heap 2
+app::notes history key index 4
 app::notes index (title) over Note
 app::notes key id over Note
 
@@ -34,4 +36,6 @@ probe catalog
 change None
 next heap 15
 app::notes.Note heap 10
+app::notes.Note history heap 12
+app::notes history key index 14
 app::notes key id over Note

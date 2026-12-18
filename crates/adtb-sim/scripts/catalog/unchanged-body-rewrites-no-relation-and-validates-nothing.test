@@ -23,6 +23,8 @@ probe catalog
 change None
 next heap 5
 app::items.Item heap 0
+app::items.Item history heap 2
+app::items history key index 4
 app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item
@@ -38,6 +40,8 @@ probe catalog
 change None
 next heap 5
 app::items.Item heap 0
+app::items.Item history heap 2
+app::items history key index 4
 app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item
@@ -57,6 +61,8 @@ probe catalog
 change None
 next heap 15
 app::items.Item heap 10
+app::items.Item history heap 12
+app::items history key index 14
 app::items index (app::f ( n )) over Item
 app::items key id over Item
 app::items unique (app::f ( n )) over Item

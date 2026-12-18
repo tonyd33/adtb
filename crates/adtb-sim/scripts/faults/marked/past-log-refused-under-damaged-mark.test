@@ -31,6 +31,8 @@ probe catalog
 change None
 next heap 5
 app::users.User heap 0
+app::users.User history heap 2
+app::users history key index 4
 app::users key id over User
 
 fatal Quarantined { what: "the database" }

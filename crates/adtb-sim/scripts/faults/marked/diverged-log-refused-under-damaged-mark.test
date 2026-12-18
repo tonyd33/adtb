@@ -53,6 +53,10 @@ probe catalog
 change None
 next heap 10
 app::users.User heap 0
+app::users.User history heap 2
+app::users history key index 4
 app::users key id over User
 more::ts.T heap 5
+more::ts.T history heap 7
+more::ts history key index 9
 more::ts key id over T

@@ -1,5 +1,6 @@
-# Each migration that rewrites a relation gives it heaps of ids no structure held before, below the
-# catalog's next heap, and verify finds every page owned and none leaked.
+# Each migration that rewrites a relation gives its heap, history heap and history key index ids no
+# structure held before, below the catalog's next heap, and verify finds every page owned and none
+# leaked.
 migrate
   module m
   add module m
@@ -14,6 +15,8 @@ probe catalog
 change None
 next heap 5
 m::ts.T heap 0
+m::ts.T history heap 2
+m::ts history key index 4
 m::ts key id over T
 
 migrate
@@ -25,6 +28,8 @@ probe catalog
 change None
 next heap 10
 m::ts.T heap 5
+m::ts.T history heap 7
+m::ts history key index 9
 m::ts key id over T
 
 probe holding verify
@@ -39,6 +44,8 @@ probe catalog
 change None
 next heap 15
 m::ts.T heap 10
+m::ts.T history heap 12
+m::ts history key index 14
 m::ts key id over T
 
 probe holding verify
@@ -53,6 +60,8 @@ probe catalog
 change None
 next heap 20
 m::ts.T heap 15
+m::ts.T history heap 17
+m::ts history key index 19
 m::ts key id over T
 
 probe holding verify

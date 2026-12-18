@@ -9,14 +9,20 @@ probe catalog
 change None
 next heap 18
 auth::identities.EmailPass heap 2
+auth::identities.EmailPass history heap 10
 auth::identities.Google heap 4
+auth::identities.Google history heap 12
 auth::identities.Apple heap 6
+auth::identities.Apple history heap 14
+auth::identities history key index 17
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass
 auth::identities unique (gid) in Google over Google
 auth::identities unique (sub) in Apple over Apple
 auth::users.User heap 0
+auth::users.User history heap 8
+auth::users history key index 16
 auth::users key id over User
 auth::Identity order EmailPass < Google < Apple
 
@@ -30,15 +36,23 @@ probe catalog
 change None
 next heap 23
 auth::identities.EmailPass heap 2
+auth::identities.EmailPass history heap 10
 auth::identities.Google heap 4
+auth::identities.Google history heap 12
 auth::identities.Apple heap 6
+auth::identities.Apple history heap 14
+auth::identities history key index 17
 auth::identities index (user) over EmailPass | Google | Apple
 auth::identities key id over EmailPass | Google | Apple
 auth::identities unique (email) in EmailPass over EmailPass
 auth::identities unique (gid) in Google over Google
 auth::identities unique (sub) in Apple over Apple
 auth::tags.Label heap 18
+auth::tags.Label history heap 20
+auth::tags history key index 22
 auth::tags key id over Label
 auth::users.User heap 0
+auth::users.User history heap 8
+auth::users history key index 16
 auth::users key id over User
 auth::Identity order EmailPass < Google < Apple

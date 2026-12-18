@@ -56,8 +56,12 @@ probe catalog
 change Schema
 next heap 10
 auth::labels.Label heap 5
+auth::labels.Label history heap 7
+auth::labels history key index 9
 auth::labels key name over Label
 auth::users.User heap 0
+auth::users.User history heap 2
+auth::users history key index 4
 auth::users key id over User
 auth::users unique (name) over User
 
@@ -68,8 +72,12 @@ probe catalog
 change None
 next heap 10
 auth::labels.Label heap 5
+auth::labels.Label history heap 7
+auth::labels history key index 9
 auth::labels key name over Label
 auth::users.User heap 0
+auth::users.User history heap 2
+auth::users history key index 4
 auth::users key id over User
 
 probe marks

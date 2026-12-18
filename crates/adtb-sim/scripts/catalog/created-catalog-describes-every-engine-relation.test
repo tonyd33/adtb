@@ -7,106 +7,205 @@ probe catalog engine
 change None
 next heap 0
 catalog::audit.Login heap
+catalog::audit.Login history heap
 catalog::audit.Grant heap
+catalog::audit.Grant history heap
 catalog::audit.Register heap
+catalog::audit.Register history heap
 catalog::audit.Retire heap
+catalog::audit.Retire history heap
 catalog::audit.SchemaOp heap
+catalog::audit.SchemaOp history heap
 catalog::audit.Call heap
+catalog::audit.Call history heap
 catalog::audit.Denied heap
+catalog::audit.Denied history heap
 catalog::audit.Commit heap
+catalog::audit.Commit history heap
 catalog::audit.Truncate heap
+catalog::audit.Truncate history heap
+catalog::audit history key index
 catalog::audit key seq over Login | Grant | Register | Retire | SchemaOp | Call | Denied | Commit | Truncate
 catalog::bundles.Bundle heap
+catalog::bundles.Bundle history heap
+catalog::bundles history key index
 catalog::bundles key id over Bundle
 catalog::computed.Computed heap
+catalog::computed.Computed history heap
+catalog::computed history key index
 catalog::computed key id over Computed
 catalog::constraints.Constraint heap
+catalog::constraints.Constraint history heap
+catalog::constraints history key index
 catalog::constraints key id over Constraint
 catalog::constructors.Constructor heap
+catalog::constructors.Constructor history heap
+catalog::constructors history key index
 catalog::constructors key id over Constructor
 catalog::credentials.Credential heap
+catalog::credentials.Credential history heap
+catalog::credentials history key index
 catalog::credentials key id over Credential
 catalog::credentials unique (role) over Credential
 catalog::ctor_states.CtorState heap
+catalog::ctor_states.CtorState history heap
+catalog::ctor_states history key index
 catalog::ctor_states key (relation, ctor) over CtorState
 catalog::defaults.Default heap
+catalog::defaults.Default history heap
+catalog::defaults history key index
 catalog::defaults key id over Default
 catalog::extensions.Extension heap
+catalog::extensions.Extension history heap
+catalog::extensions history key index
 catalog::extensions key id over Extension
 catalog::feed_members.FeedMember heap
+catalog::feed_members.FeedMember history heap
+catalog::feed_members history key index
 catalog::feed_members key (feed, relation, ctor) over FeedMember
 catalog::feeds.Feed heap
+catalog::feeds.Feed history heap
+catalog::feeds history key index
 catalog::feeds key id over Feed
 catalog::fields.Header heap
+catalog::fields.Header history heap
 catalog::fields.Payload heap
+catalog::fields.Payload history heap
+catalog::fields history key index
 catalog::fields key id over Header | Payload
 catalog::functions.Language heap
+catalog::functions.Language history heap
 catalog::functions.Wasm heap
+catalog::functions.Wasm history heap
 catalog::functions.Host heap
+catalog::functions.Host history heap
 catalog::functions.Aggregate heap
+catalog::functions.Aggregate history heap
+catalog::functions history key index
 catalog::functions key id over Language | Wasm | Host | Aggregate
 catalog::grants.RoleGrant heap
+catalog::grants.RoleGrant history heap
+catalog::grants history key index
 catalog::grants key id over RoleGrant
 catalog::index_ctors.IndexCtor heap
+catalog::index_ctors.IndexCtor history heap
+catalog::index_ctors history key index
 catalog::index_ctors key (index, ctor) over IndexCtor
 catalog::indexes.Index heap
+catalog::indexes.Index history heap
+catalog::indexes history key index
 catalog::indexes key id over Index
 catalog::migration_clauses.OpClause heap
+catalog::migration_clauses.OpClause history heap
+catalog::migration_clauses history key index
 catalog::migration_clauses key (migration, ordinal, clause) over OpClause
 catalog::migration_ops.MigrationOp heap
+catalog::migration_ops.MigrationOp history heap
+catalog::migration_ops history key index
 catalog::migration_ops key (migration, ordinal) over MigrationOp
 catalog::migrations.Migration heap
+catalog::migrations.Migration history heap
+catalog::migrations history key index
 catalog::migrations key version over Migration
 catalog::named_sets.NamedSet heap
+catalog::named_sets.NamedSet history heap
+catalog::named_sets history key index
 catalog::named_sets key id over NamedSet
 catalog::peer_mappings.PeerMapping heap
+catalog::peer_mappings.PeerMapping history heap
+catalog::peer_mappings history key index
 catalog::peer_mappings key (listener, ordinal) over PeerMapping
 catalog::plans.Plan heap
+catalog::plans.Plan history heap
+catalog::plans history key index
 catalog::plans key id over Plan
 catalog::registered.Query heap
+catalog::registered.Query history heap
 catalog::registered.Txn heap
+catalog::registered.Txn history heap
 catalog::registered.ImportedFn heap
+catalog::registered.ImportedFn history heap
+catalog::registered history key index
 catalog::registered key id over Query | Txn | ImportedFn
 catalog::relations.Relation heap
+catalog::relations.Relation history heap
+catalog::relations history key index
 catalog::relations key id over Relation
 catalog::roles.Role heap
+catalog::roles.Role history heap
+catalog::roles history key index
 catalog::roles key id over Role
 catalog::roles unique (name) over Role
 catalog::set_members.SetMember heap
+catalog::set_members.SetMember history heap
+catalog::set_members history key index
 catalog::set_members key (set, ctor) over SetMember
 catalog::settings.StatementLimit heap
+catalog::settings.StatementLimit history heap
 catalog::settings.TransactionLimit heap
+catalog::settings.TransactionLimit history heap
 catalog::settings.IdleLimit heap
+catalog::settings.IdleLimit history heap
 catalog::settings.StreamIdleLimit heap
+catalog::settings.StreamIdleLimit history heap
 catalog::settings.RequestWindow heap
+catalog::settings.RequestWindow history heap
 catalog::settings.SafePointDelay heap
+catalog::settings.SafePointDelay history heap
 catalog::settings.ReplicaWait heap
+catalog::settings.ReplicaWait history heap
 catalog::settings.DefaultLease heap
+catalog::settings.DefaultLease history heap
 catalog::settings.FeedRetention heap
+catalog::settings.FeedRetention history heap
 catalog::settings.StatsWindow heap
+catalog::settings.StatsWindow history heap
 catalog::settings.StatsRetention heap
+catalog::settings.StatsRetention history heap
 catalog::settings.WaitSampling heap
+catalog::settings.WaitSampling history heap
 catalog::settings.ConflictLog heap
+catalog::settings.ConflictLog history heap
 catalog::settings.VacuumBudget heap
+catalog::settings.VacuumBudget history heap
 catalog::settings.ScrubInterval heap
+catalog::settings.ScrubInterval history heap
 catalog::settings.LeaseGrace heap
+catalog::settings.LeaseGrace history heap
 catalog::settings.BlockingNoticePeriod heap
+catalog::settings.BlockingNoticePeriod history heap
 catalog::settings.ReplicaVacuumWait heap
+catalog::settings.ReplicaVacuumWait history heap
 catalog::settings.RetryLimit heap
+catalog::settings.RetryLimit history heap
 catalog::settings.RetentionWindow heap
+catalog::settings.RetentionWindow history heap
 catalog::settings.QueryStatsLimit heap
+catalog::settings.QueryStatsLimit history heap
+catalog::settings history key index
 catalog::settings key id over StatementLimit | TransactionLimit | IdleLimit | StreamIdleLimit | RequestWindow | SafePointDelay | ReplicaWait | DefaultLease | FeedRetention | StatsWindow | StatsRetention | WaitSampling | ConflictLog | VacuumBudget | ScrubInterval | LeaseGrace | BlockingNoticePeriod | ReplicaVacuumWait | RetryLimit | RetentionWindow | QueryStatsLimit
 catalog::types.SumType heap
+catalog::types.SumType history heap
 catalog::types.Newtype heap
+catalog::types.Newtype history heap
+catalog::types history key index
 catalog::types key id over SumType | Newtype
 catalog::tz_releases.TzRelease heap
+catalog::tz_releases.TzRelease history heap
+catalog::tz_releases history key index
 catalog::tz_releases key id over TzRelease
 catalog::tz_releases unique (release) over TzRelease
 catalog::value_states.ValueState heap
+catalog::value_states.ValueState history heap
+catalog::value_states history key index
 catalog::value_states key ctor over ValueState
 catalog::wasm_modules.WasmModule heap
+catalog::wasm_modules.WasmModule history heap
+catalog::wasm_modules history key index
 catalog::wasm_modules key hash over WasmModule
 catalog::zones.Zone heap
+catalog::zones.Zone history heap
+catalog::zones history key index
 catalog::zones key (release, name) over Zone
 catalog::ArmTarget order OfFn < OfConstraint < OfComputed
 catalog::AuditEvent order Login < Grant < Register < Retire < SchemaOp < Call < Denied < Commit < Truncate
@@ -142,60 +241,112 @@ prelude::Result order Ok < Err
 prelude::RetryReason order Serialization < SafePointTimeout < Overloaded < StreamIdle < FileChanged < Fenced < ReplayConflict
 prelude::Rounding order HalfEven < HalfUp < HalfDown < Up < Down < Ceiling < Floor
 sys::archive.ArchiveState heap
+sys::archive.ArchiveState history heap
+sys::archive history key index
 sys::archive key destination over ArchiveState
 sys::calls.Call heap
+sys::calls.Call history heap
+sys::calls history key index
 sys::calls key id over Call
 sys::collations.Collation heap
+sys::collations.Collation history heap
+sys::collations history key index
 sys::collations key id over Collation
 sys::collations unique (name) over Collation
 sys::commit_times.CommitTime heap
+sys::commit_times.CommitTime history heap
+sys::commit_times history key index
 sys::commit_times key position over CommitTime
 sys::conflicts.Conflict heap
+sys::conflicts.Conflict history heap
+sys::conflicts history key index
 sys::conflicts key (aborted, at) over Conflict
 sys::ctor_stats.CtorStats heap
+sys::ctor_stats.CtorStats history heap
+sys::ctor_stats history key index
 sys::ctor_stats key (relation, ctor) over CtorStats
 sys::field_stats.FieldStats heap
+sys::field_stats.FieldStats history heap
+sys::field_stats history key index
 sys::field_stats key (relation, ctor, field) over FieldStats
 sys::field_values.FieldValue heap
+sys::field_values.FieldValue history heap
+sys::field_values history key index
 sys::field_values key (relation, ctor, field, value) over FieldValue
 sys::format.Format heap
+sys::format.Format history heap
+sys::format history key index
 sys::format key id over Format
 sys::horizons.Horizon heap
+sys::horizons.Horizon history heap
+sys::horizons history key index
 sys::horizons key (relation, ctor) over Horizon
 sys::jobs.Job heap
+sys::jobs.Job history heap
+sys::jobs history key index
 sys::jobs key id over Job
 sys::pending_drops.PendingDrop heap
+sys::pending_drops.PendingDrop history heap
+sys::pending_drops history key index
 sys::pending_drops key (object, blocking) over PendingDrop
 sys::process_options.ProcessOption heap
+sys::process_options.ProcessOption history heap
+sys::process_options history key index
 sys::process_options key id over ProcessOption
 sys::process_options unique (name) over ProcessOption
 sys::query_ctor_stats.QueryCtorStats heap
+sys::query_ctor_stats.QueryCtorStats history heap
+sys::query_ctor_stats history key index
 sys::query_ctor_stats key (query, fingerprint, plan, relation, ctor) over QueryCtorStats
 sys::query_stats.QueryStats heap
+sys::query_stats.QueryStats history heap
+sys::query_stats history key index
 sys::query_stats key (query, fingerprint, plan) over QueryStats
 sys::query_windows.QueryWindow heap
+sys::query_windows.QueryWindow history heap
+sys::query_windows history key index
 sys::query_windows key (query, fingerprint, plan, start) over QueryWindow
 sys::request_marks.RequestMark heap
+sys::request_marks.RequestMark history heap
+sys::request_marks history key index
 sys::request_marks key id over RequestMark
 sys::request_marks unique (client) over RequestMark
 sys::safe_snapshots.SafeSnapshotMark heap
+sys::safe_snapshots.SafeSnapshotMark history heap
+sys::safe_snapshots history key index
 sys::safe_snapshots key position over SafeSnapshotMark
 sys::sessions.Session heap
+sys::sessions.Session history heap
+sys::sessions history key index
 sys::sessions key id over Session
 sys::vacuums.Vacuum heap
+sys::vacuums.Vacuum history heap
+sys::vacuums history key index
 sys::vacuums key id over Vacuum
 sys::vacuums unique (relation, ctor) over Vacuum
 sys::verify_findings.Checksum heap
+sys::verify_findings.Checksum history heap
 sys::verify_findings.StalePage heap
+sys::verify_findings.StalePage history heap
 sys::verify_findings.Order heap
+sys::verify_findings.Order history heap
 sys::verify_findings.Orphan heap
+sys::verify_findings.Orphan history heap
 sys::verify_findings.Missing heap
+sys::verify_findings.Missing history heap
 sys::verify_findings.Violation heap
+sys::verify_findings.Violation history heap
 sys::verify_findings.Structure heap
+sys::verify_findings.Structure history heap
+sys::verify_findings history key index
 sys::verify_findings key id over Checksum | StalePage | Order | Orphan | Missing | Violation | Structure
 sys::wait_samples.WaitSample heap
+sys::wait_samples.WaitSample history heap
+sys::wait_samples history key index
 sys::wait_samples key (at, call) over WaitSample
 sys::wait_totals.WaitTotal heap
+sys::wait_totals.WaitTotal history heap
+sys::wait_totals history key index
 sys::wait_totals key (reason, query, fingerprint) over WaitTotal
 sys::CallState order Queued < Running < Waiting
 sys::Finding order Checksum < StalePage < Order < Orphan < Missing < Violation < Structure

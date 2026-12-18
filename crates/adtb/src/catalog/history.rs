@@ -225,6 +225,18 @@ impl Kept {
             .collect()
     }
 
+    /// Returns the heap id of the history heap of constructor `c` of relation `r`, if it has one.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn heap_id(&self, r: RelId, c: u32) -> Option<u32> {
+        self.heaps.get(&(r, c)).map(|(h, _)| h.id().0)
+    }
+
+    /// Returns the page owner of the history key index of relation `r`, if it has one.
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn index_owner(&self, r: RelId) -> Option<u32> {
+        self.indexes.get(&r).map(|(i, _)| i.tree().owner())
+    }
+
     fn heap_of(&self, old: &Schema, rid: CatRelId, cid: CatCtorId) -> Arc<Heap> {
         let r = relation(old, rid).expect("a relation kept has history heaps");
         let c = ctor_index(old, r, cid).expect("a constructor kept has a history heap");

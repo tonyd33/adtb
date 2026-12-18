@@ -16,11 +16,13 @@ impl Catalog {
     /// Returns the structures of the relations of the modules the engine declares when `engine`,
     /// else of every other module, each line naming relations and constructors by name: the
     /// root's change in progress, the next heap id, then for each module in name order a line
-    /// `RELATION.CTOR heap N` for each constructor, a line `RELATION CLAUSE over CTOR | ...` for
-    /// each index, and a line `TYPE order CTOR < ...` for each sum of several constructors the
-    /// module declares, its constructors in order key order. A heap id counts from 0 at one past
-    /// the highest id a structure of a relation the engine declares holds, its history
-    /// included, and is negative below it; a relation the engine declares shows `heap` alone.
+    /// `RELATION.CTOR heap N` for each constructor, followed by `RELATION.CTOR history heap N`
+    /// when it has a history heap, a line `RELATION history key index N` when the relation has a
+    /// history key index, a line `RELATION CLAUSE over CTOR | ...` for each index, and a line
+    /// `TYPE order CTOR < ...` for each sum of several constructors the module declares, its
+    /// constructors in order key order. A heap id or history key index owner counts from 0 at one
+    /// past the highest id a structure of a relation the engine declares holds, its history
+    /// included, and is negative below it; a relation the engine declares shows no id.
     pub(crate) fn probed<R: Runtime>(
         &self,
         pager: &Pager<R>,
@@ -67,14 +69,22 @@ impl Catalog {
             let qualified = format!("{}::{name}", m.name);
             let ctors = schema.ty(schema.relation(r).elem_def).ctors();
             let ctor_names = ctors.iter().map(|c| c.name.as_str());
-            for (c, ctor) in ctor_names.enumerate() {
-                let heap = &self.heaps[&(r, c as u32)];
-                let id = if m.engine {
+            let id = |id: u32| {
+                if m.engine {
                     String::new()
                 } else {
-                    format!(" {}", i64::from(heap.id().0) - i64::from(base))
-                };
-                out.push(format!("{qualified}.{ctor} heap{id}"));
+                    format!(" {}", i64::from(id) - i64::from(base))
+                }
+            };
+            for (c, ctor) in ctor_names.enumerate() {
+                let heap = &self.heaps[&(r, c as u32)];
+                out.push(format!("{qualified}.{ctor} heap{}", id(heap.id().0)));
+                if let Some(past) = self.kept.heap_id(r, c as u32) {
+                    out.push(format!("{qualified}.{ctor} history heap{}", id(past)));
+                }
+            }
+            if let Some(owner) = self.kept.index_owner(r) {
+                out.push(format!("{qualified} history key index{}", id(owner)));
             }
             let named = |c: &u32| ctors[*c as usize].name.as_str();
             let mut indexes: Vec<String> = self

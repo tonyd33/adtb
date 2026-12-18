@@ -36,9 +36,14 @@ probe catalog
 change Schema
 next heap 14
 app::shapes.Circle heap 2
+app::shapes.Circle history heap 8
 app::shapes.Square heap 4
+app::shapes.Square history heap 10
+app::shapes history key index 13
 app::shapes key name over Circle | Square
 app::users.User heap 0
+app::users.User history heap 6
+app::users history key index 12
 app::users key id over User
 app::Shape order Circle < Square
 

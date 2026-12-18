@@ -27,8 +27,12 @@ probe catalog
 change None
 next heap 25
 auth::labels.Label heap 17
+auth::labels.Label history heap 21
+auth::labels history key index 24
 auth::labels key (name, lang) over Label
 auth::users.User heap 15
+auth::users.User history heap 19
+auth::users history key index 23
 auth::users key id over User
 
 run
