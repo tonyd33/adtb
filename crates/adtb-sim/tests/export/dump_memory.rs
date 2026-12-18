@@ -1,7 +1,7 @@
-//! A dump and a restore on a real file hold memory bounded by their call's grant, not by the
-//! rows of the database: each at n rows and at 2n holds no more than at a handful of rows plus
-//! the stated bound, and little more at 2n than at n, while the dumped rows at n pass twice that
-//! bound.
+//! A dump, a restore and an online compaction on a real file hold memory bounded by their call's
+//! grant, not by the rows of the database: each at n rows and at 2n holds no more than at a
+//! handful of rows plus the stated bound, and little more at 2n than at n, while the dumped rows
+//! at n pass twice that bound.
 
 use adtb::{
     ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, QueryMemory, RestorePoint,
@@ -89,27 +89,71 @@ fn dumped(rows: usize) -> Dumped {
     Dumped { held, data, dir }
 }
 
-/// Returns the heap a restore of `d`'s dump held at most, once the copy holds its `rows` rows.
-fn restored(d: &Dumped, rows: usize) -> usize {
-    let archive = ArchiveTarget::path(d.dir.join("d")).expect("the dump's path");
-    let copy = d.dir.join("copy.adt");
-    adtb_heap_cap::take_peak();
-    let before = adtb_heap_cap::live();
-    adtb::restore(&archive, &copy, RestorePoint::Latest, options(Some(GRANT)))
-        .expect("the restore");
-    let held = adtb_heap_cap::take_peak().saturating_sub(before);
-    let db = adtb::open(&copy, &Log::new([APP]), &options(None)).expect("the copy opens");
-    let counted = db
-        .query_text("count(i for i in items)", &[], &CallOptions::default())
-        .expect("the count")
+/// Returns the rows `text` reads in `db`, each printed.
+fn printed(db: &adtb::Database, text: &str) -> Vec<String> {
+    db.query_text(text, &[], &CallOptions::default())
+        .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
         .remove(0)
         .map(|r| format!("{:?}", r.expect("a row")))
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// Assert that the database at `path` holds `rows` items.
+#[track_caller]
+fn assert_holds(path: &std::path::Path, rows: usize) {
+    let db = adtb::open(path, &Log::new([APP]), &options(None)).expect("the copy opens");
+    let counted = printed(&db, "count(i for i in items)");
     assert_eq!(
         vec![format!("Int({rows})")],
         counted,
         "the copy holds every row"
     );
+    db.close().expect("close");
+}
+
+/// Returns the heap `f` held at most past what was live before it.
+fn peak(f: impl FnOnce()) -> usize {
+    adtb_heap_cap::take_peak();
+    let before = adtb_heap_cap::live();
+    f();
+    adtb_heap_cap::take_peak().saturating_sub(before)
+}
+
+/// Returns the heap a restore of `d`'s dump held at most, once the copy holds its `rows` rows.
+fn restored(d: &Dumped, rows: usize) -> usize {
+    let archive = ArchiveTarget::path(d.dir.join("d")).expect("the dump's path");
+    let copy = d.dir.join("copy.adt");
+    let held = peak(|| {
+        adtb::restore(&archive, &copy, RestorePoint::Latest, options(Some(GRANT)))
+            .expect("the restore");
+    });
+    assert_holds(&copy, rows);
+    held
+}
+
+/// Returns the heap an online compaction of `d`'s database held at most, from its command to
+/// the end of its job, once the database holds its `rows` rows.
+fn compacted_online(d: &Dumped, rows: usize) -> usize {
+    let path = d.dir.join("app.adt");
+    let db = adtb::open(&path, &Log::new([APP]), &options(Some(GRANT))).expect("reopen");
+    let into = d.dir.join("online.adt");
+    let jobs = "count(j for j in sys::jobs)";
+    let held = peak(|| {
+        run(&db, &format!("compact into \"{}\"", into.display()));
+        let ended = (0..12_000).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            printed(&db, jobs) == ["Int(0)"]
+        });
+        assert!(ended, "the compaction ends within 240 s");
+    });
+    let findings = printed(&db, "count(f for f in sys::verify_findings)");
+    assert_eq!(
+        vec!["Int(0)".to_owned()],
+        findings,
+        "the compaction records no failure"
+    );
+    db.close().expect("close");
+    assert_holds(&path, rows);
     held
 }
 
@@ -154,4 +198,14 @@ fn a_restore_holds_the_same_bound_at_n_and_2n_rows() {
         (restored(&d, rows), d.data)
     });
     assert_bounded("a restore", few, at);
+}
+
+#[test]
+fn an_online_compaction_holds_the_same_bound_at_n_and_2n_rows() {
+    let few = compacted_online(&dumped(FEW), FEW);
+    let at = [N, 2 * N].map(|rows| {
+        let d = dumped(rows);
+        (compacted_online(&d, rows), d.data)
+    });
+    assert_bounded("an online compaction", few, at);
 }

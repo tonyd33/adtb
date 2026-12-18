@@ -572,28 +572,40 @@ pub(super) fn restore_dump<R: Runtime>(
     Ok((manifest, dormant))
 }
 
-/// A dump of a database held in memory: what its directory would hold but the manifest, and the
-/// rows of [`KEPT`] by relation of the engine's schema.
-pub(super) struct Copy {
+/// A dump of a database for a compaction: the entries its directory would hold but the manifest
+/// and those of `data/`, held in memory, the reader of the rows of its constructor relations at
+/// its snapshot, and the rows of [`KEPT`] by relation of the engine's schema.
+pub(super) struct Copy<'s, 'e, R: Runtime> {
     envelope: Envelope,
     snapshot: storage::Position,
     entries: Vec<(String, Vec<u8>)>,
+    rows: Snapshot<'s, 'e, R>,
     kept: Rows,
     /// The kept rows of `verify` a compaction carries.
     carried: Vec<KeptRow>,
 }
 
+/// The rows of each constructor relation of an open database at the snapshot of `tx`, the
+/// transaction `id`, by the name of its Arrow entry in a dump.
+struct Snapshot<'s, 'e, R: Runtime> {
+    e: &'s Entered<'e, R>,
+    id: super::TxnId,
+    tx: &'s Txn,
+    grant: Arc<exec::Grant>,
+    names: BTreeMap<String, (RelId, u32)>,
+}
+
 /// Write the new database file `path` of runtime `rt` from `copy`, as a restore of its dump
 /// does, each relation of [`KEPT`] holding the rows of `copy`. Returns each grant of the new file
 /// that is dormant.
-pub(super) fn restore_copy<R: Runtime>(
+pub(super) fn restore_copy<S: Runtime, R: Runtime>(
     rt: &R,
-    copy: Copy,
+    copy: Copy<'_, '_, S>,
     path: &str,
     options: &OpenOptions,
 ) -> Result<Vec<Dormant>, Error> {
-    let (manifest, (whole, mut data), kept, carried) = copy.parts();
-    let input = Input::of(&manifest, (&whole, &mut data), kept, &carried);
+    let (manifest, whole, mut rows, kept, carried) = copy.parts();
+    let input = Input::of(&manifest, (&whole, &mut rows), kept, &carried);
     restore_entries(rt, input, path, options)
 }
 
@@ -601,30 +613,38 @@ pub(super) fn restore_copy<R: Runtime>(
 /// [`restore_copy`] does, publishing it under no other name.
 ///
 /// Postcondition: on a failure, files the build made may be left under `aside`'s names.
-pub(super) fn build_copy<R: Runtime>(
+pub(super) fn build_copy<S: Runtime, R: Runtime>(
     rt: &R,
-    copy: Copy,
+    copy: Copy<'_, '_, S>,
     aside: &str,
     options: &OpenOptions,
 ) -> Result<(), Error> {
-    let (manifest, (whole, mut data), kept, carried) = copy.parts();
+    let (manifest, whole, mut rows, kept, carried) = copy.parts();
     let mut named = || Ok(aside.to_owned());
-    let input = Input::of(&manifest, (&whole, &mut data), kept, &carried);
+    let input = Input::of(&manifest, (&whole, &mut rows), kept, &carried);
     build_entries(rt, input, &mut named, options).map(drop)
 }
 
-impl Copy {
-    /// Returns its manifest, its entries but those of `data/` and those of `data/`, its kept
-    /// rows and its carried rows.
-    fn parts(self) -> (DumpManifest, (Entries, Entries), Rows, Vec<KeptRow>) {
+impl<'s, 'e, R: Runtime> Copy<'s, 'e, R> {
+    /// Returns its manifest, its entries, the reader of its rows, its kept rows and its carried
+    /// rows.
+    fn parts(
+        self,
+    ) -> (
+        DumpManifest,
+        Entries,
+        Snapshot<'s, 'e, R>,
+        Rows,
+        Vec<KeptRow>,
+    ) {
         let manifest = DumpManifest {
             envelope: self.envelope,
             snapshot: self.snapshot,
             parts: Vec::new(),
             sealing: None,
         };
-        let (data, whole) = (self.entries.into_iter()).partition(|(n, _)| n.starts_with(DATA));
-        (manifest, (whole, data), self.kept, self.carried)
+        let whole = self.entries.into_iter().collect();
+        (manifest, whole, self.rows, self.kept, self.carried)
     }
 }
 
@@ -641,19 +661,19 @@ struct Input<'a> {
 }
 
 impl<'a> Input<'a> {
-    /// Returns the input of a dump held in memory as `whole`, its entries but those of `data/`,
-    /// and `data`, those of `data/`.
-    fn of(
+    /// Returns the input of a compaction's copy: `whole`, its entries but those of `data/`, and
+    /// `rows`, the reader of its rows.
+    fn of<R: Runtime>(
         manifest: &'a DumpManifest,
-        (whole, data): (&'a Entries, &'a mut Entries),
+        (whole, rows): (&'a Entries, &'a mut Snapshot<'_, '_, R>),
         kept: Rows,
         carried: &'a [KeptRow],
     ) -> Input<'a> {
         Input {
             manifest,
             whole,
-            names: whole.keys().chain(data.keys()).cloned().collect(),
-            data,
+            names: whole.keys().chain(rows.names.keys()).cloned().collect(),
+            data: rows,
             kept,
             carried,
         }
@@ -693,22 +713,32 @@ impl From<IpcError> for Unread {
     }
 }
 
-impl Data for BTreeMap<String, Vec<u8>> {
+impl<R: Runtime> Data for Snapshot<'_, '_, R> {
     fn batches(
         &mut self,
-        schema: &Schema,
+        _: &Schema,
         name: &str,
-        rc: (RelId, u32),
+        _: (RelId, u32),
         each: &mut dyn FnMut(Vec<Val>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let bytes = &self[name][..];
-        let read = arrows::each_batch(schema, rc, (bytes, bytes.len()), |rows| {
-            each(rows).map_err(Unread::Stopped)
+        let &(r, c) = self.names.get(name).ok_or_else(|| damaged(name))?;
+        let db = &self.e.db;
+        let mut rows = Vec::new();
+        let mut held = 0;
+        let mut put = |rows: &mut Vec<Val>| each(std::mem::take(rows)).map_err(Refusal::own);
+        let read = db.each_sorted_row(self.tx, (r, c), &self.grant, |row| {
+            held += row.size();
+            rows.push(row);
+            if held >= DUMP_BATCH {
+                held = 0;
+                put(&mut rows).map_err(Stopped::Refused)?;
+            }
+            Ok(())
         });
-        match read {
-            Ok(()) => Ok(()),
-            Err(Unread::Ipc) => Err(damaged(name)),
-            Err(Unread::Stopped(e)) => Err(e),
+        match read.and_then(|()| Ok(db.admit_heaps(r)?)) {
+            Ok(()) => put(&mut rows).map_err(Refusal::into_error),
+            Err(Stopped::Write(e)) => Err(self.e.write_error(self.id, e)),
+            Err(Stopped::Refused(r)) => Err(r.into_error()),
         }
     }
 }
@@ -1231,7 +1261,7 @@ fn dormant_grants(
     Some(out)
 }
 
-impl<R: Runtime> Entered<'_, R> {
+impl<'e, R: Runtime> Entered<'e, R> {
     /// Fail with `Quarantined` naming the database when it is quarantined whole and a page the
     /// schema or the visibility of a row is read from fails its check against the retained log, or
     /// the retained log cannot settle an id in progress. Fail with the storage failure of such a
@@ -1359,65 +1389,68 @@ impl<R: Runtime> Entered<'_, R> {
         let refused = |e| Refusal::own(self.refused_at((path, at.0), e));
         let w = storage::DumpWriter::begin(&self.rt, at, phrase).map_err(refused)?;
         let mut sink = Writing { w, refused };
-        let (envelope, snapshot) = self.copy_into(id, tx, (secured, false), grant, &mut sink)?;
+        let (envelope, snapshot) = self.copy_into(id, tx, (secured, Some(grant)), &mut sink)?;
         let Writing { w, refused } = sink;
         w.finish(envelope, snapshot).map_err(refused)
     }
 
-    /// Returns the entries of a dump of the database as `tx` reads it, with a `security` entry
-    /// when `secured`. A copy for a compaction, when `compacting`, holds the rows of [`KEPT`] and
-    /// no text form of a constructor relation's rows.
-    pub(super) fn copy(
-        &self,
+    /// Returns the copy of the database a compaction writes as `tx` reads it, with a `security`
+    /// entry, the rows of [`KEPT`] and no text form of a constructor relation's rows.
+    pub(super) fn copy<'s>(
+        &'s self,
         id: super::TxnId,
-        tx: &Txn,
-        secured: bool,
-        compacting: bool,
-    ) -> Result<Copy, Refusal> {
+        tx: &'s Txn,
+    ) -> Result<Copy<'s, 'e, R>, Refusal> {
         self.admit_dump().map_err(Refusal::own)?;
         let failed = |e| self.met(id, e);
         let grant = self.db.grant_of(tx, &Bounds::default()).map_err(failed)?;
         let mut entries = Vec::new();
-        let (envelope, snapshot) =
-            self.copy_into(id, tx, (secured, compacting), &grant, &mut entries)?;
+        let (envelope, snapshot) = self.copy_into(id, tx, (true, None), &mut entries)?;
         let schema = self.schema();
         let rows = |r| self.db.relation_rows(tx, r, None).map_err(failed);
-        let kept = if compacting {
-            on(
-                schema,
-                &catalog::engine_schema(),
-                rows_of(schema, &KEPT, rows)?,
-            )
-        } else {
-            Rows::new()
-        };
-        let carried = if compacting {
-            self.verifier
-                .carried_rows(schema)
-                .map_err(|e| self.met(id, e.into()))?
-        } else {
-            Vec::new()
+        let kept = on(
+            schema,
+            &catalog::engine_schema(),
+            rows_of(schema, &KEPT, rows)?,
+        );
+        let carried = self
+            .verifier
+            .carried_rows(schema)
+            .map_err(|e| self.met(id, e.into()))?;
+        let names = dumped(schema)
+            .flat_map(|r| {
+                let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
+                (0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors"))
+                    .map(move |c| (data_name(schema, r, c, ARROWS), (r, c)))
+            })
+            .collect();
+        let rows = Snapshot {
+            e: self,
+            id,
+            tx,
+            grant,
+            names,
         };
         Ok(Copy {
             envelope,
             snapshot,
             entries,
+            rows,
             kept,
             carried,
         })
     }
 
-    /// Write to `sink` the entries of a dump of the database as `tx` reads it, as [`Entered::copy`]
-    /// returns them, each constructor relation's rows sorted under `grant`. Returns the dump's
-    /// envelope and snapshot.
+    /// Write to `sink` the entries of a dump of the database as `tx` reads it, with a `security`
+    /// entry when `secured`, and with `rows`, each constructor relation's rows sorted under it.
+    /// Returns the dump's envelope and snapshot.
     ///
     /// Precondition: [`Entered::admit_dump`] admitted the dump.
     fn copy_into<S: Sink>(
         &self,
         id: super::TxnId,
         tx: &Txn,
-        (secured, compacting): (bool, bool),
-        grant: &Arc<exec::Grant>,
+        (secured, rows_under): (bool, Option<&Arc<exec::Grant>>),
         sink: &mut S,
     ) -> Result<(Envelope, storage::Position), Refusal> {
         let envelope = self.envelope().map_err(Refusal::own)?;
@@ -1461,51 +1494,47 @@ impl<R: Runtime> Entered<'_, R> {
         for (name, text) in bundles {
             sink.whole(&name, text.as_bytes())?;
         }
-        for r in dumped(schema) {
-            let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
-            for c in 0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors") {
-                let text = (!compacting).then(|| header_line(&envelope));
-                self.dump_rows(id, tx, (r, c, text), grant, sink)?;
+        if let Some(grant) = rows_under {
+            for r in dumped(schema) {
+                let ctors = schema.ty(schema.relation(r).elem_def).ctors().len();
+                for c in 0..u32::try_from(ctors).expect("a sum has fewer than 2^32 constructors") {
+                    self.dump_rows(id, tx, (r, c, header_line(&envelope)), grant, sink)?;
+                }
             }
-        }
-        for r in dumped(schema) {
-            self.db.admit_heaps(r).map_err(failed)?;
+            for r in dumped(schema) {
+                self.db.admit_heaps(r).map_err(failed)?;
+            }
         }
         Ok((envelope, self.db.read_position(tx)))
     }
 
     /// Write to `sink` the rows of constructor `c` of `r` as `tx` reads them, in ascending order
-    /// sorted under `grant`: as an Arrow entry and, with `text` its header line, a text entry.
+    /// sorted under `grant`: as an Arrow entry and as a text entry under the header line `head`.
     fn dump_rows<S: Sink>(
         &self,
         id: super::TxnId,
         tx: &Txn,
-        (r, c, text): (RelId, u32, Option<String>),
+        (r, c, head): (RelId, u32, String),
         grant: &Arc<exec::Grant>,
         sink: &mut S,
     ) -> Result<(), Refusal> {
         let schema = self.schema();
         let rel = schema.relation(r);
         let form = Form::of(schema, &rel.elem);
-        let text = match text {
-            Some(head) => {
-                let e = sink.open(&data_name(schema, r, c, TEXT))?;
-                let module = &schema.module(rel.module).name;
-                sink.put(e, format!("{head}data {module}::{}\n", rel.name).as_bytes())?;
-                Some(e)
-            }
-            None => None,
-        };
+        let text = sink.open(&data_name(schema, r, c, TEXT))?;
+        let module = &schema.module(rel.module).name;
+        sink.put(
+            text,
+            format!("{head}data {module}::{}\n", rel.name).as_bytes(),
+        )?;
         let arrows = sink.open(&data_name(schema, r, c, ARROWS))?;
         let mut out = Vec::new();
         let mut stream = arrows::RowsWriter::new(schema, r, c, DUMP_BATCH, &mut out);
         let written = self.db.each_sorted_row(tx, (r, c), grant, |row| {
-            if let Some(e) = text {
-                let mut line = print(&row, &form)
-                    .unwrap_or_else(|e| panic!("every stored value has a textual form: {e:?}"));
-                line.push('\n');
-                sink.put(e, line.as_bytes()).map_err(Stopped::Refused)?;
-            }
+            let mut line = print(&row, &form)
+                .unwrap_or_else(|e| panic!("every stored value has a textual form: {e:?}"));
+            line.push('\n');
+            sink.put(text, line.as_bytes()).map_err(Stopped::Refused)?;
             stream.push(&row, &mut out);
             if out.len() >= DUMP_BATCH {
                 sink.put(arrows, &out).map_err(Stopped::Refused)?;
@@ -1521,6 +1550,6 @@ impl<R: Runtime> Entered<'_, R> {
         stream.finish(&mut out);
         sink.put(arrows, &out)?;
         sink.close(arrows)?;
-        text.map_or(Ok(()), |e| sink.close(e))
+        sink.close(text)
     }
 }

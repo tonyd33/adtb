@@ -10,6 +10,7 @@ use crate::storage::{self, BackupError};
 
 use super::backup::refused;
 use super::entered::Enters;
+use super::statements::Refusal;
 use super::{Database, Error, Log, OpenError, OpenOptions, entry};
 
 /// Why a compaction did not finish.
@@ -146,36 +147,39 @@ fn compacted<S: Runtime, R: Runtime>(
     into: &str,
     options: &OpenOptions,
 ) -> Result<(), CompactError> {
-    let written = copied(&source)
-        .and_then(|copy| super::dump::restore_copy(rt, copy, into, options).map(drop));
+    let written = copied(&source, |copy| {
+        super::dump::restore_copy(rt, copy, into, options).map(drop)
+    });
     let closed = source.close();
     written.and(closed).map_err(CompactError::Run)
 }
 
-/// Returns the copy of `source` at one snapshot a compaction writes, with its `security` entry.
-fn copied<R: Runtime>(source: &Database<R>) -> Result<super::dump::Copy, Error> {
+/// Returns what `build` returns given the copy of `source` at one snapshot a compaction writes,
+/// with its `security` entry.
+fn copied<R: Runtime, T>(
+    source: &Database<R>,
+    build: impl FnOnce(super::dump::Copy<'_, '_, R>) -> Result<T, Error>,
+) -> Result<T, Error> {
     let e = source.engine.call()?;
     let id = e.txn_id();
     let tx = e.begin_read(id, false)?;
-    snapshot_copy(&e, id, tx)
+    snapshot_copy(&e, id, tx, build)
 }
 
-/// Returns the copy of the engine `e` holds open at the snapshot of `tx`, the read-only
-/// transaction `id`, as [`copied`] does, ending `tx`.
-pub(super) fn snapshot_copy<R: Runtime>(
+/// Returns what `build` returns given the copy of the engine `e` holds open at the snapshot of
+/// `tx`, the read-only transaction `id`, as [`copied`] does, ending `tx` once `build` returns.
+pub(super) fn snapshot_copy<R: Runtime, T>(
     e: &super::Entered<'_, R>,
     id: super::TxnId,
     tx: crate::write::Txn,
-) -> Result<super::dump::Copy, Error> {
-    match e.copy(id, &tx, true, true) {
-        Ok(copy) => {
-            e.db.commit(tx)
-                .map(|_| copy)
-                .map_err(|w| e.write_error(id, w))
-        }
-        Err(refused) => Err(crate::write::either(e.db.abandon(
+    build: impl FnOnce(super::dump::Copy<'_, '_, R>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let built = e.copy(id, &tx).map_err(Refusal::into_error).and_then(build);
+    match built {
+        Ok(t) => e.db.commit(tx).map(|_| t).map_err(|w| e.write_error(id, w)),
+        Err(failed) => Err(crate::write::either(e.db.abandon(
             tx,
-            || refused.into_error(),
+            || failed,
             |w| e.write_error(id, w),
         ))),
     }

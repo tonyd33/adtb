@@ -262,7 +262,7 @@ impl<R: Runtime> Engine<R> {
         job.phase("waiting for older transactions", 0.0);
         self.wait_older(mapping).map_err(Ended::before)?;
         job.phase("copying", 0.05);
-        let copy = {
+        {
             let e = self.enter().map_err(Ended::before)?;
             let id = e.txn_id();
             let (_, tx) = self
@@ -270,9 +270,11 @@ impl<R: Runtime> Engine<R> {
                 .take_changes()
                 .map_err(|w| e.write_error(id, w))
                 .map_err(Ended::before)?;
-            super::snapshot_copy(&e, id, tx).map_err(Ended::before)?
-        };
-        build_copy(&self.rt, copy, &work.aside, &options).map_err(Ended::before)?;
+            super::snapshot_copy(&e, id, tx, |copy| {
+                build_copy(&self.rt, copy, &work.aside, &options)
+            })
+            .map_err(Ended::before)?;
+        }
         let id = storage::file_id_at(&self.rt, &work.aside)
             .map_err(refused)
             .map_err(Ended::before)?
