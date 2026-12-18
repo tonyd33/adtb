@@ -312,15 +312,14 @@ fn rows_differ(step: &Step, d: Difference) -> Differs {
     }
 }
 
-/// Compare the rows of a call with the step's, a set result in printed order, or as a
+/// Compare the rows of a call with the step's, in the order the call delivers them, or as a
 /// multiset under `rowsort`.
 pub(super) fn call_rows(
     step: &Step,
     form: &Form,
-    mut got: Vec<Value>,
+    got: Vec<Value>,
     rowsort: bool,
 ) -> Result<(), Differs> {
-    got.sort();
     engine::compare(step.line, form, got, rowsort, &step.rows).map_err(|d| rows_differ(step, d))
 }
 

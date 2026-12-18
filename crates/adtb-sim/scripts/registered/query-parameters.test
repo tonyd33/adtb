@@ -62,20 +62,20 @@ call app 2 rowsort
 ----
 Invoice { id: invoices.key(2), status: Sent { at: 1970-01-01T00:00:00.000010Z }, issued: 1970-01-01T00:00:00.000020Z }
 
-call app 3 rowsort
+call app 3
   no_user()
 ----
 User { id: users.key(1), name: "ann" }
 User { id: users.key(2), name: "bo" }
 User { id: users.key(3), name: "cy" }
 
-call app 3 rowsort
+call app 3
   Some { value: users.key(1) }
 ----
 User { id: users.key(2), name: "bo" }
 User { id: users.key(3), name: "cy" }
 
-call app 4 rowsort
+call app 4
   no_cursor()
 ----
 Post { id: posts.key(5), author: users.key(1), created_at: 1970-01-01T00:00:00.000050Z, title: "fifth" }
@@ -84,7 +84,7 @@ Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.0
 Post { id: posts.key(2), author: users.key(1), created_at: 1970-01-01T00:00:00.000020Z, title: "again" }
 Post { id: posts.key(1), author: users.key(1), created_at: 1970-01-01T00:00:00.000010Z, title: "hello" }
 
-call app 4 rowsort
+call app 4
   from e in (match Instant.parse("1970-01-01T00:00:00Z") | Some v -> [v.value] | None -> []) select Some { value: { at: e + micros(40), id: posts.key(4) } }
 ----
 Post { id: posts.key(3), author: users.key(2), created_at: 1970-01-01T00:00:00.000030Z, title: "bo's" }
