@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::runtime::{IoError, Runtime};
+use crate::runtime::{FileId, IoError, Runtime};
 
 use super::backup::{
     BackupError, Envelope, FIRST_LINE, Fs, Io, KIND as BACKUP, MANIFEST, MAX_EPOCH, Part,
@@ -14,7 +14,7 @@ use super::backup::{
 use super::create::parent;
 use super::digest::{hex, sealed, unhex, unhex_all, unsealed};
 use super::driver::Failed;
-use super::dump_crypt::{DumpKey, Kdf, Passphrase, SALT};
+use super::dump_crypt::{DumpKey, Kdf, Opener, Passphrase, SALT, Sealer};
 use super::header::REGION;
 use super::{Lsn, Position};
 
@@ -250,86 +250,243 @@ pub fn is_dump<R: Runtime>(rt: &R, source: &str) -> Io<bool> {
 /// - On a failure before the rename, the target is as it was and the private copy removed.
 pub fn write_dump<R: Runtime>(
     rt: &R,
-    (root, target): (Option<&str>, &str),
+    at: (Option<&str>, &str),
     envelope: Envelope,
     snapshot: Position,
     entries: &[(String, Vec<u8>)],
     phrase: Option<&Passphrase>,
 ) -> Result<DumpManifest, BackupError> {
-    let sealing = phrase.map(|phrase| {
-        let mut salt = [0; SALT];
-        rt.fill(&mut salt);
-        let key = DumpKey::derive(phrase, Kdf::DUMP, &salt);
-        (key.expect("Argon2id takes the dump's parameters"), salt)
-    });
-    let key = sealing.as_ref().map(|(key, _)| key);
-    let mut fs = Fs::under(rt.clone(), root)?;
-    let target = final_name(target);
-    let taken = || BackupError::Occupied(target.to_owned());
-    occupied(&mut fs, target, taken)?;
-    make_parent(&mut fs, target, taken)?;
-    let aside = fs.aside_dir(target)?;
-    let done =
-        write_entries(&mut fs, &aside, entries, key.map(|key| (rt, key))).and_then(|mut parts| {
-            parts.sort_by(|a, b| a.name.cmp(&b.name));
-            let manifest = DumpManifest {
-                envelope,
-                snapshot,
-                parts,
-                sealing: sealing.as_ref().map(|&(_, salt)| (Kdf::DUMP, salt)),
-            };
-            let path = inside(&aside, MANIFEST);
-            let file = fs.create(&path)?;
-            fs.write_text(&path, file, &manifest.file_text(rt, key))?;
-            fs.sync_dir(&aside)?;
-            fs.publish(&aside, target, taken)?;
-            Ok(manifest)
-        });
-    if done.is_err() {
-        fs.discard(&aside).ok();
+    let mut w = DumpWriter::begin(rt, at, phrase)?;
+    for (name, bytes) in entries {
+        let e = w.open(name)?;
+        w.write(e, bytes)?;
+        w.close(e)?;
     }
-    done
+    w.finish(envelope, snapshot)
 }
 
-fn write_entries<R: Runtime>(
-    fs: &mut Fs<R>,
-    aside: &str,
-    entries: &[(String, Vec<u8>)],
-    key: Option<(&R, &DumpKey)>,
-) -> Io<Vec<Part>> {
-    for dir in DIRS {
-        fs.make_dirs(&inside(aside, dir), || {
-            BackupError::Occupied(aside.to_owned())
-        })?;
+/// The bytes an entry's writer and reader take at once: a multiple of [`REGION`].
+const STRIDE: usize = 16 * REGION;
+
+/// A dump being written under a private name, each entry written to its file as it is given,
+/// sealed and hashed as it goes.
+///
+/// Postconditions:
+/// - Until [`DumpWriter::finish`] succeeds, nothing exists at the target.
+/// - Dropped before then, the writer closes every entry and removes the private copy.
+pub struct DumpWriter<R: Runtime> {
+    rt: R,
+    fs: Fs<R>,
+    aside: String,
+    target: String,
+    sealing: Option<(DumpKey, [u8; SALT])>,
+    entries: Vec<Option<Entry>>,
+    parts: Vec<Part>,
+    published: bool,
+}
+
+impl<R: Runtime> std::fmt::Debug for DumpWriter<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DumpWriter")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
     }
-    let mut parts = Vec::with_capacity(entries.len());
-    for (name, bytes) in entries {
-        let sealed;
-        let bytes = match key {
-            Some((rt, key)) => {
-                sealed = key.seal(rt, name.as_bytes(), bytes);
-                &sealed
-            }
-            None => bytes,
+}
+
+/// An entry of a [`DumpWriter`] open for writing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryId(usize);
+
+/// An entry being written: its bytes past the last stride written, with its length and hash so far.
+struct Entry {
+    name: String,
+    path: String,
+    file: FileId,
+    /// The bytes of the file written, a multiple of [`REGION`].
+    at: u64,
+    held: Vec<u8>,
+    len: u64,
+    hash: blake3::Hasher,
+    sealer: Option<Sealer>,
+}
+
+impl Entry {
+    fn put(&mut self, bytes: &[u8]) {
+        self.hash.update(bytes);
+        self.len += bytes.len() as u64;
+        self.held.extend_from_slice(bytes);
+    }
+
+    /// Write each whole stride held, and when `last` the rest zeroed to a whole region.
+    fn flush<R: Runtime>(&mut self, fs: &mut Fs<R>, last: bool) -> Io<()> {
+        let n = if last {
+            self.held
+                .resize(self.held.len().next_multiple_of(REGION), 0);
+            self.held.len()
+        } else if self.held.len() >= STRIDE {
+            self.held.len() / REGION * REGION
+        } else {
+            return Ok(());
         };
-        let path = inside(aside, name);
-        let file = fs.create(&path)?;
-        let mut padded = bytes.clone();
-        padded.resize(bytes.len().next_multiple_of(REGION), 0);
-        fs.closing(&path, file, |fs| {
-            fs.write(&path, file, 0, &padded)?;
+        fs.write(&self.path, self.file, self.at, &self.held[..n])?;
+        self.held.drain(..n);
+        self.at += n as u64;
+        Ok(())
+    }
+}
+
+impl<R: Runtime> DumpWriter<R> {
+    /// Returns a writer of a dump to the absent or empty directory `target`, resolved from the
+    /// directory `root` held open when given, each entry sealed under a key `phrase` derives when
+    /// given.
+    pub fn begin(
+        rt: &R,
+        (root, target): (Option<&str>, &str),
+        phrase: Option<&Passphrase>,
+    ) -> Result<DumpWriter<R>, BackupError> {
+        let sealing = phrase.map(|phrase| {
+            let mut salt = [0; SALT];
+            rt.fill(&mut salt);
+            let key = DumpKey::derive(phrase, Kdf::DUMP, &salt);
+            (key.expect("Argon2id takes the dump's parameters"), salt)
+        });
+        let mut fs = Fs::under(rt.clone(), root)?;
+        let target = final_name(target).to_owned();
+        let taken = || BackupError::Occupied(target.clone());
+        occupied(&mut fs, &target, taken)?;
+        make_parent(&mut fs, &target, taken)?;
+        let aside = fs.aside_dir(&target)?;
+        let mut w = DumpWriter {
+            rt: rt.clone(),
+            fs,
+            aside,
+            target,
+            sealing,
+            entries: Vec::new(),
+            parts: Vec::new(),
+            published: false,
+        };
+        for dir in DIRS {
+            let aside = w.aside.clone();
+            (w.fs).make_dirs(&inside(&aside, dir), || {
+                BackupError::Occupied(aside.clone())
+            })?;
+        }
+        Ok(w)
+    }
+
+    /// Returns the entry `name`, a path inside the dump, made empty and open for writing.
+    pub fn open(&mut self, name: &str) -> Result<EntryId, BackupError> {
+        let path = inside(&self.aside, name);
+        let file = self.fs.create(&path)?;
+        let mut entry = Entry {
+            name: name.to_owned(),
+            path,
+            file,
+            at: 0,
+            held: Vec::new(),
+            len: 0,
+            hash: blake3::Hasher::new(),
+            sealer: None,
+        };
+        if let Some((key, _)) = &self.sealing {
+            let (sealer, prefix) = key.sealer(&self.rt, name.as_bytes());
+            entry.put(&prefix);
+            entry.sealer = Some(sealer);
+        }
+        self.entries.push(Some(entry));
+        Ok(EntryId(self.entries.len() - 1))
+    }
+
+    /// Append `bytes` to the open entry `id`.
+    ///
+    /// Postcondition: the entry holds less than a stride, a sealed chunk and a region.
+    pub fn write(&mut self, id: EntryId, bytes: &[u8]) -> Result<(), BackupError> {
+        let entry = self.entries[id.0]
+            .as_mut()
+            .expect("an entry is written only while open");
+        match &mut entry.sealer {
+            Some(sealer) => {
+                let mut out = Vec::new();
+                sealer.push(bytes, &mut out);
+                entry.put(&out);
+            }
+            None => entry.put(bytes),
+        }
+        entry.flush(&mut self.fs, false)
+    }
+
+    /// Write the rest of the open entry `id`, force it and close it.
+    pub fn close(&mut self, id: EntryId) -> Result<(), BackupError> {
+        let mut entry = self.entries[id.0]
+            .take()
+            .expect("an entry is closed only while open");
+        if let Some(sealer) = entry.sealer.take() {
+            let mut out = Vec::new();
+            sealer.finish(&mut out);
+            entry.put(&out);
+        }
+        let (path, file) = (entry.path.clone(), entry.file);
+        self.fs.closing(&path, file, |fs| {
+            entry.flush(fs, true)?;
             fs.sync(&path, file)
         })?;
-        parts.push(Part {
-            name: name.clone(),
-            len: bytes.len() as u64,
-            hash: hex(blake3::hash(bytes).as_bytes()),
+        self.parts.push(Part {
+            name: entry.name,
+            len: entry.len,
+            hash: hex(entry.hash.finalize().as_bytes()),
         });
+        Ok(())
     }
-    for dir in DIRS {
-        fs.sync_dir(&inside(aside, dir))?;
+
+    /// Write the manifest of the dump of `envelope` at `snapshot`, force the dump and publish it
+    /// at its target. Returns its manifest.
+    ///
+    /// Precondition: no entry is open.
+    pub fn finish(
+        mut self,
+        envelope: Envelope,
+        snapshot: Position,
+    ) -> Result<DumpManifest, BackupError> {
+        assert!(
+            self.entries.iter().all(Option::is_none),
+            "a dump is finished with every entry closed"
+        );
+        for dir in DIRS {
+            self.fs.sync_dir(&inside(&self.aside, dir))?;
+        }
+        let mut parts = std::mem::take(&mut self.parts);
+        parts.sort_by(|a, b| a.name.cmp(&b.name));
+        let manifest = DumpManifest {
+            envelope,
+            snapshot,
+            parts,
+            sealing: self.sealing.as_ref().map(|&(_, salt)| (Kdf::DUMP, salt)),
+        };
+        let path = inside(&self.aside, MANIFEST);
+        let file = self.fs.create(&path)?;
+        let key = self.sealing.as_ref().map(|(key, _)| key);
+        let text = manifest.file_text(&self.rt, key);
+        self.fs.write_text(&path, file, &text)?;
+        self.fs.sync_dir(&self.aside)?;
+        let target = self.target.clone();
+        let taken = || BackupError::Occupied(target.clone());
+        self.fs.publish(&self.aside.clone(), &target, taken)?;
+        self.published = true;
+        Ok(manifest)
     }
-    Ok(parts)
+}
+
+impl<R: Runtime> Drop for DumpWriter<R> {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        for entry in self.entries.iter().flatten() {
+            self.fs.close(&entry.path, entry.file).ok();
+        }
+        self.fs.discard(&self.aside).ok();
+    }
 }
 
 /// Returns the manifest of the dump at `source` and the bytes of each entry it lists, once
@@ -340,52 +497,237 @@ pub fn read_dump<R: Runtime>(
     source: &str,
     phrase: Option<&Passphrase>,
 ) -> Result<(DumpManifest, BTreeMap<String, Vec<u8>>), BackupError> {
-    let mut fs = Fs::new(rt.clone());
-    let text = fs
-        .read_text(&inside(source, MANIFEST))?
-        .ok_or_else(|| BackupError::Absent(source.to_owned()))?;
-    let (manifest, key) = DumpManifest::parse(&text, phrase)?;
+    let mut dump = DumpReader::unchecked(rt, source, phrase)?;
     let mut entries = BTreeMap::new();
-    for part in &manifest.parts {
-        let mut bytes = read_entry(&mut fs, source, part)?;
-        if let Some(key) = &key {
-            bytes = key
-                .open(part.name.as_bytes(), &bytes)
-                .ok_or(BackupError::Damaged {
-                    part: part.name.clone(),
-                })?;
-        }
-        entries.insert(part.name.clone(), bytes);
+    for part in dump.manifest.parts.clone() {
+        let bytes = dump.whole(&part.name)?;
+        entries.insert(part.name, bytes);
     }
-    Ok((manifest, entries))
+    Ok((dump.manifest, entries))
 }
 
-fn read_entry<R: Runtime>(fs: &mut Fs<R>, source: &str, part: &Part) -> Io<Vec<u8>> {
-    let damaged = || BackupError::Damaged {
-        part: part.name.clone(),
-    };
-    let path = inside(source, &part.name);
-    let (file, len) = match fs.open_file(&path, false).map_err(Failed::cause) {
-        Ok(opened) => opened,
-        Err(IoError::NotFound | IoError::NotADirectory) => return Err(damaged()),
-        Err(e) => return Err(io_error(&path)(e)),
-    };
-    let whole = part
-        .len
-        .checked_next_multiple_of(REGION as u64)
-        .filter(|&n| n == len)
-        .and_then(|n| usize::try_from(n).ok());
-    let bytes = fs.closing(&path, file, |fs| match whole {
-        Some(0) => Ok(None),
-        Some(whole) => fs.read(&path, file, 0, whole).map(Some),
-        None => Err(damaged()),
-    })?;
-    let bytes = bytes.as_ref().map_or(&[][..], |b| &b[..]);
-    let (body, pad) = bytes.split_at(part.len as usize);
-    if pad.iter().any(|&b| b != 0) || hex(blake3::hash(body).as_bytes()) != part.hash {
-        return Err(damaged());
+/// A dump whose every entry checked against its length and hash and, encrypted, opened under its
+/// key, its entries read a stride at a time.
+pub struct DumpReader<R: Runtime> {
+    fs: Fs<R>,
+    source: String,
+    manifest: DumpManifest,
+    key: Option<DumpKey>,
+}
+
+impl<R: Runtime> std::fmt::Debug for DumpReader<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DumpReader")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
     }
-    Ok(body.to_vec())
+}
+
+impl<R: Runtime> DumpReader<R> {
+    /// Returns the reader of the dump at `source`, encrypted under `phrase` when given, once
+    /// every entry it lists checks against its length and hash and, encrypted, opens under its
+    /// key, in the manifest's order.
+    pub fn open(
+        rt: &R,
+        source: &str,
+        phrase: Option<&Passphrase>,
+    ) -> Result<DumpReader<R>, BackupError> {
+        let mut dump = DumpReader::unchecked(rt, source, phrase)?;
+        for i in 0..dump.manifest.parts.len() {
+            let name = dump.manifest.parts[i].name.clone();
+            let mut entry = dump.entry(&name)?;
+            while entry.next()? {}
+        }
+        Ok(dump)
+    }
+
+    /// Returns the reader of the dump at `source`, encrypted under `phrase` when given, once its
+    /// manifest reads, each entry checked only as it is read.
+    fn unchecked(
+        rt: &R,
+        source: &str,
+        phrase: Option<&Passphrase>,
+    ) -> Result<DumpReader<R>, BackupError> {
+        let mut fs = Fs::new(rt.clone());
+        let text = fs
+            .read_text(&inside(source, MANIFEST))?
+            .ok_or_else(|| BackupError::Absent(source.to_owned()))?;
+        let (manifest, key) = DumpManifest::parse(&text, phrase)?;
+        Ok(DumpReader {
+            fs,
+            source: source.to_owned(),
+            manifest,
+            key,
+        })
+    }
+
+    pub fn manifest(&self) -> &DumpManifest {
+        &self.manifest
+    }
+
+    /// Returns the bytes of the entry `name`, which the manifest lists.
+    pub fn whole(&mut self, name: &str) -> Result<Vec<u8>, BackupError> {
+        let mut entry = self.entry(name)?;
+        let mut out = Vec::new();
+        while entry.next()? {
+            out.append(&mut entry.plain);
+        }
+        Ok(out)
+    }
+
+    /// Returns a reader of the entry `name`, which the manifest lists.
+    ///
+    /// Postcondition: the reader holds at most a stride and a sealed chunk.
+    pub fn entry(&mut self, name: &str) -> Result<EntryReader<'_, R>, BackupError> {
+        let part = (self.manifest.parts.iter())
+            .find(|p| p.name == name)
+            .expect("a dump's reader reads only an entry its manifest lists")
+            .clone();
+        let damaged = || BackupError::Damaged {
+            part: part.name.clone(),
+        };
+        let path = inside(&self.source, &part.name);
+        let (file, len) = match self.fs.open_file(&path, false).map_err(Failed::cause) {
+            Ok(opened) => opened,
+            Err(IoError::NotFound | IoError::NotADirectory) => return Err(damaged()),
+            Err(e) => return Err(io_error(&path)(e)),
+        };
+        let whole = part.len.checked_next_multiple_of(REGION as u64);
+        let opener = match &self.key {
+            Some(key) => usize::try_from(part.len)
+                .ok()
+                .and_then(|len| key.opener(part.name.as_bytes(), len)),
+            None => None,
+        };
+        let entry = EntryReader {
+            fs: &mut self.fs,
+            path,
+            file: Some(file),
+            part,
+            at: 0,
+            whole: len,
+            hash: blake3::Hasher::new(),
+            opener,
+            plain: Vec::new(),
+            pos: 0,
+            failed: None,
+        };
+        if whole != Some(len) || (self.key.is_some() && entry.opener.is_none()) {
+            return Err(entry.damaged());
+        }
+        Ok(entry)
+    }
+}
+
+/// An entry of a [`DumpReader`] being read: the plaintext of the last stride read.
+pub struct EntryReader<'d, R: Runtime> {
+    fs: &'d mut Fs<R>,
+    path: String,
+    file: Option<FileId>,
+    part: Part,
+    /// The bytes of the file read.
+    at: u64,
+    /// The length of the file, a multiple of [`REGION`].
+    whole: u64,
+    hash: blake3::Hasher,
+    opener: Option<Opener>,
+    plain: Vec<u8>,
+    /// The bytes of `plain` read through `io::Read`.
+    pos: usize,
+    failed: Option<BackupError>,
+}
+
+impl<R: Runtime> std::fmt::Debug for EntryReader<'_, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntryReader")
+            .field("part", &self.part.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Runtime> EntryReader<'_, R> {
+    fn damaged(&self) -> BackupError {
+        BackupError::Damaged {
+            part: self.part.name.clone(),
+        }
+    }
+
+    /// Read the next stride's plaintext into `plain`. Returns `false` past the end of an entry
+    /// that checked against its length and hash and, sealed, opened whole.
+    fn next(&mut self) -> Result<bool, BackupError> {
+        self.plain.clear();
+        self.pos = 0;
+        let Some(file) = self.file else {
+            return Ok(false);
+        };
+        if self.at == self.whole {
+            self.file = None;
+            self.fs.close(&self.path, file)?;
+            return Ok(false);
+        }
+        let n = usize::try_from(self.whole - self.at).map_or(STRIDE, |left| left.min(STRIDE));
+        let read = self.fs.read(&self.path, file, self.at, n)?;
+        let body = usize::try_from(self.part.len.saturating_sub(self.at)).map_or(n, |b| b.min(n));
+        let (body, pad) = read[..n].split_at(body);
+        self.at += n as u64;
+        self.hash.update(body);
+        let end = self.at == self.whole;
+        if pad.iter().any(|&b| b != 0)
+            || (end && hex(self.hash.finalize().as_bytes()) != self.part.hash)
+        {
+            return Err(self.damaged());
+        }
+        match &mut self.opener {
+            Some(opener) => {
+                let opened = opener.push(body, &mut self.plain);
+                if opened.is_none() || (end && !opener.finish()) {
+                    return Err(self.damaged());
+                }
+            }
+            None => self.plain.extend_from_slice(body),
+        }
+        Ok(true)
+    }
+
+    /// Returns the bytes the entry holds once opened.
+    pub fn plain_len(&self) -> u64 {
+        match &self.opener {
+            Some(_) => super::dump_crypt::opened_len(self.part.len),
+            None => self.part.len,
+        }
+    }
+
+    /// Returns the failure a read through `io::Read` met, taking it.
+    pub fn failure(&mut self) -> Option<BackupError> {
+        self.failed.take()
+    }
+}
+
+impl<R: Runtime> std::io::Read for EntryReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.pos == self.plain.len() {
+            match self.next() {
+                Ok(true) => {}
+                Ok(false) => return Ok(0),
+                Err(e) => {
+                    self.failed = Some(e);
+                    return Err(std::io::Error::other("a dump's entry does not read"));
+                }
+            }
+        }
+        let n = buf.len().min(self.plain.len() - self.pos);
+        buf[..n].copy_from_slice(&self.plain[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl<R: Runtime> Drop for EntryReader<'_, R> {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            self.fs.close(&self.path, file).ok();
+        }
+    }
 }
 
 /// Returns a private name beside `path` for a restore to build a database at, once `path` is
