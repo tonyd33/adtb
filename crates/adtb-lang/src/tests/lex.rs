@@ -3,7 +3,17 @@ use super::*;
 #[test]
 fn each_form_lexes_to_its_tokens() {
     for (src, want) in [
-        ("x.1 1.f", &[Tok::Lower, Tok::Dot, Tok::Int, Tok::Int, Tok::Dot, Tok::Lower][..]),
+        (
+            "x.1 1.f",
+            &[
+                Tok::Lower,
+                Tok::Dot,
+                Tok::Int,
+                Tok::Int,
+                Tok::Dot,
+                Tok::Lower,
+            ][..],
+        ),
         (
             "== != <= >= ++ :: .< -> | _",
             &[

@@ -471,7 +471,6 @@
 "crates/adtb-lang/src/schema/relation.rs" = 1
 "crates/adtb-lang/src/schema/same.rs" = 2
 "crates/adtb-lang/src/schema/types.rs" = 2
-"crates/adtb-lang/src/schema_tests.rs" = 2
 "crates/adtb-lang/src/translate/forms.rs" = 1
 "crates/adtb-lang/src/translate/walk.rs" = 5
 "crates/adtb-lang/tests/spec_corpus.rs" = 1

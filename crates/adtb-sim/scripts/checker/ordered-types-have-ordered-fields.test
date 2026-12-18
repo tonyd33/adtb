@@ -19,3 +19,11 @@ schema refused Invalid { detail: "`Span a` needs an ordered `a`" }
 schema
   module m
   type B = { s: Span Instant }
+
+schema refused Invalid { detail: "`Invalid` is declared ordered but field `bad` has an unordered type" }
+  module m
+  type Invalid ordered = { good: Option I8, bad: Option Period }
+
+schema
+  module m
+  type Holder ordered = { value: Option (Option I8) }

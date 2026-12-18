@@ -7,3 +7,7 @@ schema refused Invalid { detail: "a newtype is over a base type" }
   module m
   type A = X
   type B = new A
+
+schema refused Invalid { detail: "a newtype is over a base type" }
+  module m
+  type Invalid a = new a

@@ -1,4 +1,4 @@
-# Reserved and prelude names are refused.
+# Reserved and prelude names are refused as type and function names, and a constructor or field may take one.
 schema refused Invalid { detail: "`Set` is a reserved type name" }
   module m
   type Set = A | B
@@ -14,3 +14,7 @@ schema refused Invalid { detail: "`Text` is a prelude type" }
 schema refused Invalid { detail: "`count` is a prelude function" }
   module m
   fn count () -> I64 = 1
+
+schema
+  module m
+  type T = Set { key: I64 } | Num

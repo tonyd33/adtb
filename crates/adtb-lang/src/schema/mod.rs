@@ -23,7 +23,6 @@ pub fn reserved_module(name: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../schema_tests.rs"]
 mod tests;
 
 mod names;

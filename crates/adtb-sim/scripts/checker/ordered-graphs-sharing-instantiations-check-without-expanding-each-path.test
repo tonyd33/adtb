@@ -1,0 +1,103 @@
+# An ordered type or key graph whose instantiations share requirements checks without expanding each path: thirty levels, each holding the one below twice.
+schema
+  module m
+  type T0 ordered = { leaf: I8 }
+  type T1 ordered = { left: T0, right: T0 }
+  type T2 ordered = { left: T1, right: T1 }
+  type T3 ordered = { left: T2, right: T2 }
+  type T4 ordered = { left: T3, right: T3 }
+  type T5 ordered = { left: T4, right: T4 }
+  type T6 ordered = { left: T5, right: T5 }
+  type T7 ordered = { left: T6, right: T6 }
+  type T8 ordered = { left: T7, right: T7 }
+  type T9 ordered = { left: T8, right: T8 }
+  type T10 ordered = { left: T9, right: T9 }
+  type T11 ordered = { left: T10, right: T10 }
+  type T12 ordered = { left: T11, right: T11 }
+  type T13 ordered = { left: T12, right: T12 }
+  type T14 ordered = { left: T13, right: T13 }
+  type T15 ordered = { left: T14, right: T14 }
+  type T16 ordered = { left: T15, right: T15 }
+  type T17 ordered = { left: T16, right: T16 }
+  type T18 ordered = { left: T17, right: T17 }
+  type T19 ordered = { left: T18, right: T18 }
+  type T20 ordered = { left: T19, right: T19 }
+  type T21 ordered = { left: T20, right: T20 }
+  type T22 ordered = { left: T21, right: T21 }
+  type T23 ordered = { left: T22, right: T22 }
+  type T24 ordered = { left: T23, right: T23 }
+  type T25 ordered = { left: T24, right: T24 }
+  type T26 ordered = { left: T25, right: T25 }
+  type T27 ordered = { left: T26, right: T26 }
+  type T28 ordered = { left: T27, right: T27 }
+  type T29 ordered = { left: T28, right: T28 }
+  type T30 ordered = { left: T29, right: T29 }
+
+schema
+  module m
+  type K0 ordered = { id: I8 }
+  relation k0 : K0 key id
+  type K1 ordered = { left: Key k0, right: Key k0 }
+  relation k1 : K1 key (left, right)
+  type K2 ordered = { left: Key k1, right: Key k1 }
+  relation k2 : K2 key (left, right)
+  type K3 ordered = { left: Key k2, right: Key k2 }
+  relation k3 : K3 key (left, right)
+  type K4 ordered = { left: Key k3, right: Key k3 }
+  relation k4 : K4 key (left, right)
+  type K5 ordered = { left: Key k4, right: Key k4 }
+  relation k5 : K5 key (left, right)
+  type K6 ordered = { left: Key k5, right: Key k5 }
+  relation k6 : K6 key (left, right)
+  type K7 ordered = { left: Key k6, right: Key k6 }
+  relation k7 : K7 key (left, right)
+  type K8 ordered = { left: Key k7, right: Key k7 }
+  relation k8 : K8 key (left, right)
+  type K9 ordered = { left: Key k8, right: Key k8 }
+  relation k9 : K9 key (left, right)
+  type K10 ordered = { left: Key k9, right: Key k9 }
+  relation k10 : K10 key (left, right)
+  type K11 ordered = { left: Key k10, right: Key k10 }
+  relation k11 : K11 key (left, right)
+  type K12 ordered = { left: Key k11, right: Key k11 }
+  relation k12 : K12 key (left, right)
+  type K13 ordered = { left: Key k12, right: Key k12 }
+  relation k13 : K13 key (left, right)
+  type K14 ordered = { left: Key k13, right: Key k13 }
+  relation k14 : K14 key (left, right)
+  type K15 ordered = { left: Key k14, right: Key k14 }
+  relation k15 : K15 key (left, right)
+  type K16 ordered = { left: Key k15, right: Key k15 }
+  relation k16 : K16 key (left, right)
+  type K17 ordered = { left: Key k16, right: Key k16 }
+  relation k17 : K17 key (left, right)
+  type K18 ordered = { left: Key k17, right: Key k17 }
+  relation k18 : K18 key (left, right)
+  type K19 ordered = { left: Key k18, right: Key k18 }
+  relation k19 : K19 key (left, right)
+  type K20 ordered = { left: Key k19, right: Key k19 }
+  relation k20 : K20 key (left, right)
+  type K21 ordered = { left: Key k20, right: Key k20 }
+  relation k21 : K21 key (left, right)
+  type K22 ordered = { left: Key k21, right: Key k21 }
+  relation k22 : K22 key (left, right)
+  type K23 ordered = { left: Key k22, right: Key k22 }
+  relation k23 : K23 key (left, right)
+  type K24 ordered = { left: Key k23, right: Key k23 }
+  relation k24 : K24 key (left, right)
+  type K25 ordered = { left: Key k24, right: Key k24 }
+  relation k25 : K25 key (left, right)
+  type K26 ordered = { left: Key k25, right: Key k25 }
+  relation k26 : K26 key (left, right)
+  type K27 ordered = { left: Key k26, right: Key k26 }
+  relation k27 : K27 key (left, right)
+  type K28 ordered = { left: Key k27, right: Key k27 }
+  relation k28 : K28 key (left, right)
+  type K29 ordered = { left: Key k28, right: Key k28 }
+  relation k29 : K29 key (left, right)
+  type K30 ordered = { left: Key k29, right: Key k29 }
+  relation k30 : K30 key (left, right)
+probe type with k: Key k30; l: Key k30
+  k < l
+----
+Bool

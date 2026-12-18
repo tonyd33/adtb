@@ -1,0 +1,17 @@
+# A type parameter takes one of the declared bounds and a signature names only its own parameters.
+schema
+  module m
+  fn latest [a: Ord] (xs: Set a) -> Option a = max(x for x in xs)
+  fn having (p: I64 -> Bool) -> Set I64 = []
+probe type
+  m::latest([3, 1, 2])
+----
+Option I64
+
+schema refused Invalid { detail: "`Show` is not a bound; use `Eq`, `Ord`, `Hash` or `Num`" }
+  module m
+  fn f [a: Show] (x: a) -> a = x
+
+schema refused Invalid { detail: "no type parameter `b`" }
+  module m
+  fn f (x: b) -> I64 = 1

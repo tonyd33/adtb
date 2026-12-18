@@ -10,3 +10,6 @@ schema use email-google
 
 schema use email-google refused Invalid { detail: "no `scalar_len` in scope" }
   fn f () -> I64 = scalar_len
+
+schema use email-google refused Invalid { detail: "no `nosuch` in scope" }
+  check c on nosuch (true)

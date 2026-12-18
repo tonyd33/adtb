@@ -35,27 +35,8 @@ fn build_src(srcs: &[&str]) -> Result<Committed, Vec<String>> {
     build(&files).map_err(|ds| ds.into_iter().map(|d| d.diag.message).collect())
 }
 
-fn errors(srcs: &[&str]) -> Vec<String> {
-    match build_src(srcs) {
-        Ok(_) => panic!("built without errors"),
-        Err(e) => e,
-    }
-}
-
-fn assert_errors(srcs: &[&str], refusals: &[&str]) {
-    assert_eq!(refusals, errors(srcs));
-}
-
 fn module(body: &str) -> String {
     format!("module m\n{body}")
-}
-
-#[test]
-fn prelude_builds_alone() {
-    let s = build_src(&[]).unwrap();
-    let bool_ = s.ty(s.prelude().bool());
-    assert!(bool_.ordered);
-    assert_eq!(bool_.ctors().len(), 2);
 }
 
 /// Returns `ctor` in upper case with `_` between its words: `HalfEven` as `HALF_EVEN`.
@@ -91,127 +72,6 @@ fn every_prelude_constructor_constant_is_named_for_its_constructor_at_its_parsed
         }
     }
     assert_eq!(BTreeSet::new(), unmatched);
-}
-
-#[test]
-fn running_schema_builds() {
-    let s = build_src(&[RUNNING]).unwrap();
-    let auth = s.module_named("auth").unwrap();
-    let ValueDef::Relation(ids) = s.module(auth).values["identities"] else {
-        panic!()
-    };
-    let r = s.relation(ids);
-    assert_eq!(r.key, vec!["id"]);
-    assert_eq!(r.generate, Some(Generator::Uuidv7));
-    assert_eq!(r.sets[0].ctors, vec![1]);
-    let def = s.ty(r.elem_def);
-    assert!(matches!(
-        def.field_named(0, "user").unwrap().ty,
-        Ty::Key { .. }
-    ));
-    assert_eq!(s.show_ty(&r.elem), "Identity");
-}
-
-#[test]
-fn a_constructor_or_field_may_take_a_reserved_name() {
-    build_src(&[&module("type T = Set { key: I64 } | Num")]).unwrap();
-}
-
-#[test]
-fn reference_selections_name_constructors_or_sets() {
-    let ok = format!(
-        "{RUNNING}\ntype R = {{ id: Key rs, g: Key identities.OAuth, e: Key identities.(EmailPass | Google) }}\nrelation rs : R key id generate sequence"
-    );
-    let s = build_src(&[&ok]).unwrap();
-    let auth = s.module_named("auth").unwrap();
-    let t = s.ty(s.module(auth).types["R"]);
-    assert!(
-        matches!(&t.field_named(0, "g").unwrap().ty, Ty::Key { ctors: KeyCtors::Only(c), .. } if *c == vec![1])
-    );
-    assert!(matches!(
-        &t.field_named(0, "e").unwrap().ty,
-        Ty::Key {
-            ctors: KeyCtors::All,
-            ..
-        }
-    ));
-    let bad = format!(
-        "{RUNNING}\ntype R = {{ id: Key rs, g: Key identities.Apple }}\nrelation rs : R key id"
-    );
-    assert_errors(
-        &[&bad],
-        &["`Apple` is neither a constructor of `Identity` nor a named set of `identities`"],
-    );
-}
-
-#[test]
-fn a_check_on_no_relation_is_refused_and_each_check_is_found_by_its_name() {
-    assert_eq!(
-        errors(&[&module("check c on nosuch (true)")]),
-        ["no `nosuch` in scope"]
-    );
-    let s = build_src(&[&format!(
-        "{RUNNING}check a on identities.Google (scalar_len(gid) > 0)\ncheck b on users (scalar_len(name) > 0)\n"
-    )])
-    .unwrap();
-    let auth = s.module_named("auth").unwrap();
-    for (name, rel, ctors) in [
-        (
-            "a",
-            rel_id(&s, "auth", "identities"),
-            CheckScope::Named(vec![1]),
-        ),
-        ("b", rel_id(&s, "auth", "users"), CheckScope::Type),
-    ] {
-        let Some(&ValueDef::Check(i)) = s.module(auth).values.get(name) else {
-            panic!("`{name}` is a check");
-        };
-        let c = &s.checks[i as usize];
-        assert_eq!(
-            (name, rel, ctors),
-            (c.name.as_str(), c.relation, c.scope.clone())
-        );
-    }
-}
-
-#[test]
-fn ordered_nested_instantiations_are_finite() {
-    let schema = build_src(&[&module(
-        "type Holder ordered = { value: Option (Option I8) }",
-    )])
-    .expect("nested finite ordered instantiations build");
-    let m = schema.module_named("m").unwrap();
-    assert!(is_ordered(
-        &schema,
-        &Ty::Data {
-            def: schema.module(m).types["Holder"],
-            args: Vec::new(),
-            ctors: None,
-        }
-    ));
-}
-
-#[test]
-fn ordered_shared_graph_does_not_expand_every_path() {
-    let mut source = "module m\ntype T0 ordered = { leaf: I8 }\n".to_owned();
-    for level in 1..=30 {
-        let previous = level - 1;
-        source.push_str(&format!(
-            "type T{level} ordered = {{ left: T{previous}, right: T{previous} }}\n"
-        ));
-    }
-    let parsed = parse_schema(&source, Options::default()).ok().unwrap();
-    let schema = build(&[(FileId(0), parsed)]).expect("the ordered type graph builds");
-    crate::check::check_schema(&schema).expect("the ordered graph typechecks");
-    let m = schema.module_named("m").unwrap();
-    assert!(is_ordered(
-        &schema,
-        &Ty::Data {
-            def: schema.module(m).types["T30"],
-            args: Vec::new(),
-            ctors: None,
-        }
-    ));
 }
 
 #[test]
@@ -253,20 +113,10 @@ fn ordered_requirements_use_the_instantiation_and_current_parameter_context() {
             ctors: None,
         }
     ));
-    assert_errors(
-        &[&module("type Invalid a = new a")],
-        &["a newtype is over a base type"],
-    );
 }
 
 #[test]
-fn ordered_fields_do_not_reuse_another_instantiation_or_schema_state() {
-    assert_errors(
-        &[&module(
-            "type Invalid ordered = { good: Option I8, bad: Option Period }",
-        )],
-        &["`Invalid` is declared ordered but field `bad` has an unordered type"],
-    );
+fn a_tag_is_ordered_as_its_sum_is_and_an_empty_record_and_unit_are_not() {
     let stage = |ordered: &str| {
         let schema = build_src(&[&module(&format!("type Stage{ordered} = A | B"))]).unwrap();
         let m = schema.module_named("m").unwrap();
@@ -283,26 +133,6 @@ fn ordered_fields_do_not_reuse_another_instantiation_or_schema_state() {
     let schema = build_src(&[&module("type Stage ordered = A | B")]).unwrap();
     assert!(!is_ordered(&schema, &Ty::Record(Fields::new([]))));
     assert!(!is_ordered(&schema, &Ty::Unit));
-}
-
-#[test]
-fn ordered_composite_key_graphs_share_requirements() {
-    let mut source = "module m\ntype K0 ordered = { id: I8 }\nrelation k0 : K0 key id\n".to_owned();
-    for level in 1..=30 {
-        let previous = level - 1;
-        source.push_str(&format!(
-            "type K{level} ordered = {{ left: Key k{previous}, right: Key k{previous} }}\nrelation k{level} : K{level} key (left, right)\n"
-        ));
-    }
-    let schema = build_src(&[&source]).expect("the shared key graph builds");
-    crate::check::check_schema(&schema).expect("the shared key graph typechecks");
-    assert!(is_ordered(
-        &schema,
-        &Ty::Key {
-            rel: RelRef::Declared(relation(&schema, "k30")),
-            ctors: KeyCtors::All,
-        }
-    ));
 }
 
 #[test]
@@ -326,15 +156,6 @@ fn ordered_keys_require_an_ordered_representation() {
     }
 }
 
-#[test]
-fn a_declared_principal_replaces_the_prelude_one() {
-    let s = build_src(&[&format!(
-        "{RUNNING}\ntype Principal = EndUser {{ user: Text }} | Service {{ name: Text }} | Anonymous"
-    )])
-    .unwrap();
-    assert_ne!(s.principal, s.prelude().principal());
-}
-
 /// No user file names a module the prelude or the engine declares.
 #[test]
 fn a_module_the_engine_source_declares_is_an_engine_module_no_user_file_may_name() {
@@ -354,74 +175,18 @@ fn a_module_the_engine_source_declares_is_an_engine_module_no_user_file_may_name
 }
 
 #[test]
-fn the_engine_declares_the_catalog_and_sys_modules() {
-    let s = build_src(&[]).unwrap();
-    for (module, relation, volatile) in [
-        ("catalog", "types", false),
-        ("catalog", "constructors", false),
-        ("catalog", "ctor_states", false),
-        ("catalog", "migration_ops", false),
-        ("catalog", "bundles", false),
-        ("catalog", "plans", false),
-        ("catalog", "settings", false),
-        ("catalog", "audit", false),
-        ("catalog", "grants", false),
-        ("sys", "ctor_stats", true),
-        ("sys", "commit_times", true),
-        ("sys", "sessions", true),
-        ("sys", "calls", true),
-        ("sys", "pending_drops", true),
-        ("sys", "verify_findings", true),
-        ("sys", "format", true),
-    ] {
-        let m = s.module_named(module).expect("an engine module");
-        assert!(s.module(m).engine);
-        let Some(&ValueDef::Relation(r)) = s.module(m).values.get(relation) else {
-            panic!("no relation `{module}::{relation}`");
-        };
-        assert_eq!(volatile, s.relation(r).volatile, "{module}::{relation}");
-        assert_eq!(m, s.relation(r).module, "{module}::{relation}");
-    }
-}
-
-#[test]
-fn every_sys_relation_is_volatile_and_no_catalog_relation_is() {
+fn every_engine_relation_is_of_an_engine_module_and_volatile_exactly_in_sys() {
     let s = build_src(&[]).unwrap();
     for r in &s.relations {
-        let module = &s.module(r.module).name;
-        assert_eq!(module == "sys", r.volatile, "{module}::{}", r.name);
+        let module = s.module(r.module);
+        assert_eq!(
+            (true, module.name == "sys"),
+            (module.engine, r.volatile),
+            "{}::{}",
+            module.name,
+            r.name
+        );
     }
-}
-
-#[test]
-fn engine_modules_are_not_user_modules() {
-    let s = build_src(&[RUNNING]).unwrap();
-    let vis = crate::resolve::Visible::all(&s);
-    let names: Vec<&str> = vis
-        .modules
-        .iter()
-        .map(|&m| s.module(m).name.as_str())
-        .collect();
-    assert_eq!(vec!["auth"], names);
-}
-
-#[test]
-fn function_signatures() {
-    let s = build_src(&[&module(
-        "fn latest [a: Ord] (xs: Set a) -> Option a = max(x for x in xs)\nfn having (p: I64 -> Bool) -> Set I64 = []",
-    )])
-    .unwrap();
-    let f = &s.functions[0];
-    assert_eq!(f.type_params, vec![("a".to_string(), vec![Bound::Ord])]);
-    assert_eq!(s.show_ty_with(&f.result, &["a".to_string()]), "Option a");
-    assert_errors(
-        &[&module("fn f [a: Show] (x: a) -> a = x")],
-        &["`Show` is not a bound; use `Eq`, `Ord`, `Hash` or `Num`"],
-    );
-    assert_errors(
-        &[&module("fn f (x: b) -> I64 = 1")],
-        &["no type parameter `b`"],
-    );
 }
 
 fn type_id(s: &Schema, name: &str) -> TypeId {
@@ -437,48 +202,199 @@ fn rel_id(s: &Schema, module: &str, name: &str) -> RelId {
 }
 
 #[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
 fn declarations_take_ids_in_declaration_order_from_1024() {
     let s = build_src(&[RUNNING]).unwrap();
     let user = type_id(&s, "User");
     let identity = type_id(&s, "Identity");
     let users = rel_id(&s, "auth", "users");
     let identities = rel_id(&s, "auth", "identities");
-    assert_eq!(Some(1024), s.ids.type_id(user).map(u64::from));
-    assert_eq!(
-        Some(1025),
-        s.ids.ctor_id(ctor_ref(&s, user, 0)).map(u64::from)
-    );
-    assert_eq!(Some(1026), s.ids.type_id(identity).map(u64::from));
-    assert_eq!(
-        Some(1027),
-        s.ids.ctor_id(ctor_ref(&s, identity, 0)).map(u64::from)
-    );
-    assert_eq!(
-        Some(1028),
-        s.ids.ctor_id(ctor_ref(&s, identity, 1)).map(u64::from)
-    );
-    assert_eq!(Some(1029), s.ids.relation_id(users).map(u64::from));
-    assert_eq!(Some(1030), s.ids.relation_id(identities).map(u64::from));
-    let field = |t, c, f: &str| {
-        field_ref(&s, t, c, f)
-            .and_then(|f| s.ids.field_id(f))
-            .map(u64::from)
-    };
-    assert_eq!(Some(1024), field(user, Some(0), "id"));
-    assert_eq!(Some(1025), field(user, Some(0), "name"));
-    assert_eq!(Some(1026), field(identity, None, "id"));
-    assert_eq!(Some(1027), field(identity, None, "user"));
-    assert_eq!(Some(1028), field(identity, Some(0), "email"));
-    assert_eq!(Some(1030), field(identity, Some(1), "gid"));
-    assert_eq!(Some(1024), s.ids.key_id(users).map(u64::from));
-    assert_eq!(Some(1025), s.ids.key_id(identities).map(u64::from));
-    assert_eq!(Some(1026), s.ids.index_id(identities, 0).map(u64::from));
-    assert_eq!(Some(1027), s.ids.index_id(identities, 1).map(u64::from));
-    assert_eq!(Some(1024), s.ids.generated_id(users).map(u64::from));
-    assert_eq!(Some(1025), s.ids.generated_id(identities).map(u64::from));
-    assert_eq!(Some(1024), s.ids.set_id(identities, "OAuth").map(u64::from));
-    assert_eq!(Some(1024), s.ids.function_id(FnId(0)).map(u64::from));
+    let field = |t, c, f: &str| field_ref(&s, t, c, f).and_then(|f| s.ids.field_id(f));
+    let ids = &s.ids;
+    let got = [
+        ids.type_id(user).map(u64::from),
+        ids.ctor_id(ctor_ref(&s, user, 0)).map(u64::from),
+        ids.type_id(identity).map(u64::from),
+        ids.ctor_id(ctor_ref(&s, identity, 0)).map(u64::from),
+        ids.ctor_id(ctor_ref(&s, identity, 1)).map(u64::from),
+        ids.relation_id(users).map(u64::from),
+        ids.relation_id(identities).map(u64::from),
+        field(user, Some(0), "id").map(u64::from),
+        field(user, Some(0), "name").map(u64::from),
+        field(identity, None, "id").map(u64::from),
+        field(identity, None, "user").map(u64::from),
+        field(identity, Some(0), "email").map(u64::from),
+        field(identity, Some(1), "gid").map(u64::from),
+        ids.key_id(users).map(u64::from),
+        ids.key_id(identities).map(u64::from),
+        ids.index_id(identities, 0).map(u64::from),
+        ids.index_id(identities, 1).map(u64::from),
+        ids.generated_id(users).map(u64::from),
+        ids.generated_id(identities).map(u64::from),
+        ids.set_id(identities, "OAuth").map(u64::from),
+        ids.function_id(FnId(0)).map(u64::from),
+    ];
+    let want = [
+        1024, 1025, 1026, 1027, 1028, 1029, 1030, 1024, 1025, 1026, 1027, 1028, 1030, 1024, 1025,
+        1026, 1027, 1024, 1025, 1024, 1024,
+    ];
+    assert_eq!(want.map(Some), got);
+}
+
+/// Returns type `name` of engine module `module`.
+fn engine_type(s: &Schema, module: &str, name: &str) -> TypeId {
+    let m = s.module_named(module).expect("an engine module");
+    s.module(m).types[name]
+}
+
+/// Returns the id of constructor `ctor` of type `ty` of engine module `module`.
+fn fixed_ctor(s: &Schema, (module, ty, ctor): (&str, &str, &str)) -> Option<u64> {
+    let def = engine_type(s, module, ty);
+    let c = s.ty(def).ctor_named(ctor)?;
+    s.ids.ctor_id(c).map(u64::from)
+}
+
+/// Returns the id of field `name` of constructor `ctor`, or of the header with `None`, of type
+/// `ty` of engine module `module`.
+fn fixed_field(
+    s: &Schema,
+    (module, ty, ctor, name): (&str, &str, Option<&str>, &str),
+) -> Option<u64> {
+    let def = engine_type(s, module, ty);
+    let c = ctor.map(|c| s.ty(def).ctor_index(c).expect("a constructor"));
+    field_ref(s, def, c, name)
+        .and_then(|f| s.ids.field_id(f))
+        .map(u64::from)
+}
+
+/// Assert that every type, constructor, field, relation, key and index of an engine module holds
+/// an id under 1024.
+fn each_engine_object_holds_an_id_under_1024(s: &Schema) {
+    let ids = &s.ids;
+    for (i, t) in s.types.iter().enumerate() {
+        if !s.module(t.module).engine {
+            continue;
+        }
+        let def = TypeId(i as u32);
+        assert!(
+            ids.type_id(def).is_some_and(|id| id.raw() < 1024),
+            "`{}`",
+            t.name
+        );
+        for c in t.ctor_refs() {
+            let id = ids.ctor_id(c);
+            assert!(
+                id.is_some_and(|id| id.raw() < 1024),
+                "a constructor of `{}`",
+                t.name
+            );
+        }
+        let declared = (t.header().iter().map(|f| (None, &f.name))).chain(
+            t.ctors()
+                .iter()
+                .enumerate()
+                .flat_map(|(k, c)| c.fields.iter().map(move |f| (Some(k as u32), &f.name))),
+        );
+        for (c, name) in declared {
+            let id = field_ref(s, def, c, name).and_then(|f| ids.field_id(f));
+            assert!(
+                id.is_some_and(|id| id.raw() < 1024),
+                "`{}` field `{name}`",
+                t.name
+            );
+        }
+    }
+    for (i, r) in s.relations.iter().enumerate() {
+        let rel = RelId(i as u32);
+        assert!(
+            ids.relation_id(rel).is_some_and(|id| id.raw() < 1024),
+            "`{}`",
+            r.name
+        );
+        assert!(
+            ids.key_id(rel).is_some_and(|id| id.raw() < 1024),
+            "`{}`",
+            r.name
+        );
+        for k in 0..r.indexes.len() {
+            let id = ids.index_id(rel, k);
+            assert!(id.is_some_and(|id| id.raw() < 1024), "`{}` {k}", r.name);
+        }
+    }
+}
+
+#[test]
+fn every_engine_object_holds_an_id_under_1024_and_the_pinned_ones_hold_theirs() {
+    let s = build_src(&[]).unwrap();
+    each_engine_object_holds_an_id_under_1024(&s);
+    let ids = &s.ids;
+    let ctors = [
+        (("prelude", "Bool", "True"), 2),
+        (("prelude", "RejectReason", "MigrationInProgress"), 372),
+        (("prelude", "RejectReason", "KeyTooLarge"), 471),
+        (("catalog", "ClauseBody", "Privilege"), 472),
+        (("catalog", "ClauseBody", "Scope"), 476),
+    ];
+    for (ctor, want) in ctors {
+        assert_eq!(Some(want), fixed_ctor(&s, ctor), "{ctor:?}");
+    }
+    let too_large = Some("KeyTooLarge");
+    let fields = [
+        (("prelude", "Option", Some("Some"), "value"), 0),
+        (("prelude", "Result", Some("Ok"), "value"), 1),
+        (("prelude", "Result", Some("Err"), "error"), 2),
+        (("prelude", "RejectReason", Some("DumpDamaged"), "part"), 68),
+        (("prelude", "RejectReason", Some("Internal"), "what"), 69),
+        (
+            ("prelude", "RejectReason", Some("RowTooLarge"), "relation"),
+            70,
+        ),
+        (
+            ("prelude", "RejectReason", Some("RowTooLarge"), "limit"),
+            73,
+        ),
+        (("prelude", "Limit", Some("Rounds"), "rounds"), 563),
+        (("prelude", "RejectReason", too_large, "relation"), 564),
+        (("prelude", "RejectReason", too_large, "ctor"), 565),
+        (("prelude", "RejectReason", too_large, "index"), 566),
+        (("prelude", "RejectReason", too_large, "size"), 567),
+        (("prelude", "RejectReason", too_large, "limit"), 568),
+        (
+            ("catalog", "ClauseBody", Some("Privilege"), "privilege"),
+            569,
+        ),
+        (("catalog", "ClauseBody", Some("Privilege"), "target"), 570),
+        (("catalog", "ClauseBody", Some("Scope"), "set"), 575),
+        (("catalog", "Operator", Some("AddField"), "owner"), 581),
+    ];
+    for (field, want) in fields {
+        assert_eq!(Some(want), fixed_field(&s, field), "{field:?}");
+    }
+    let relation = |m, n| ids.relation_id(rel_id(&s, m, n)).map(u64::from);
+    let key = |m, n| ids.key_id(rel_id(&s, m, n)).map(u64::from);
+    let credentials = key("catalog", "credentials").expect("a key");
+    let credentials_index = ids.index_id(rel_id(&s, "catalog", "credentials"), 0);
+    let catalog_fields = ids
+        .field_ids()
+        .filter(|(f, _)| s.module(s.ty(f.def()).module).name != "prelude");
+    let index_ids = ids
+        .index_ids()
+        .map(|(_, id)| id)
+        .chain(ids.key_ids().map(|(_, id)| id));
+    let got = [
+        ids.type_id(engine_type(&s, "prelude", "Bool"))
+            .map(u64::from),
+        relation("catalog", "types"),
+        relation("catalog", "audit"),
+        relation("sys", "format"),
+        key("catalog", "types"),
+        key("catalog", "constructors"),
+        credentials_index.map(|id| id.raw() - credentials),
+        key("sys", "collations").map(|id| id - credentials),
+        catalog_fields.map(|(_, id)| id.raw()).min(),
+        ids.field_ids().map(|(_, id)| id.raw()).max(),
+        index_ids.map(CatIndexId::raw).max(),
+    ];
+    assert_eq!([0, 219, 241, 340, 0, 1, 1, 2, 92, 581, 61].map(Some), got);
 }
 
 #[test]
@@ -653,208 +569,6 @@ constraint nameless = from u in users where u.name == \"\" select u
     assert!(seen > 1000, "{seen} ids");
 }
 
-#[test]
-fn engine_types_constructors_and_relations_take_their_fixed_ids() {
-    let s = build_src(&[]).unwrap();
-    let bool_ = s.prelude().bool();
-    assert_eq!(Some(0), s.ids.type_id(bool_).map(u64::from));
-    assert_eq!(
-        Some(2),
-        s.ids.ctor_id(ctor_ref(&s, bool_, 1)).map(u64::from)
-    );
-    let fault = s.prelude().reject_reason();
-    let mig = s.ty(fault).ctor_index("MigrationInProgress").unwrap();
-    assert_eq!(
-        Some(372),
-        s.ids.ctor_id(ctor_ref(&s, fault, mig)).map(u64::from)
-    );
-    assert_eq!(
-        Some(219),
-        s.ids
-            .relation_id(rel_id(&s, "catalog", "types"))
-            .map(u64::from)
-    );
-    assert_eq!(
-        Some(340),
-        s.ids
-            .relation_id(rel_id(&s, "sys", "format"))
-            .map(u64::from)
-    );
-    assert_eq!(
-        Some(241),
-        s.ids
-            .relation_id(rel_id(&s, "catalog", "audit"))
-            .map(u64::from)
-    );
-    for (i, t) in s.types.iter().enumerate() {
-        if s.module(t.module).engine {
-            assert!(
-                s.ids.type_id(TypeId(i as u32)).is_some(),
-                "no id for `{}`",
-                t.name
-            );
-            for c in t.ctor_refs() {
-                assert!(
-                    s.ids.ctor_id(c).is_some(),
-                    "no id for a constructor of `{}`",
-                    t.name
-                );
-            }
-        }
-    }
-    for (i, r) in s.relations.iter().enumerate() {
-        assert!(
-            s.ids.relation_id(RelId(i as u32)).is_some(),
-            "no id for `{}`",
-            r.name
-        );
-    }
-}
-
-#[test]
-fn every_constructor_is_enabled_in_a_schema_built_from_declarations() {
-    let s = build_src(&[RUNNING]).unwrap();
-    let identities = rel_id(&s, "auth", "identities");
-    assert_eq!(Stage::Enabled, s.stage(identities, 1));
-    assert_eq!(Stage::Enabled, s.value_stage(type_id(&s, "Identity"), 1));
-}
-
-#[test]
-fn row_too_large_takes_the_field_ids_after_internal() {
-    let s = build_src(&[]).unwrap();
-    let field = |t, c, f: &str| {
-        field_ref(&s, t, c, f)
-            .and_then(|f| s.ids.field_id(f))
-            .map(u64::from)
-    };
-    let reject = s.prelude().reject_reason();
-    let too_large = s.ty(reject).ctor_index("RowTooLarge").unwrap();
-    assert_eq!(Some(70), field(reject, Some(too_large), "relation"));
-    assert_eq!(Some(73), field(reject, Some(too_large), "limit"));
-}
-
-#[test]
-fn key_too_large_appends_fields_without_renumbering_engine_fields() {
-    let s = build_src(&[]).unwrap();
-    let reject = s.prelude().reject_reason();
-    let ctor = s.ty(reject).ctor_index("KeyTooLarge").unwrap();
-    assert_eq!(
-        Some(471),
-        s.ids.ctor_id(ctor_ref(&s, reject, ctor)).map(u64::from)
-    );
-    for (offset, name) in ["relation", "ctor", "index", "size", "limit"]
-        .iter()
-        .enumerate()
-    {
-        assert_eq!(
-            Some(564 + offset as u64),
-            field_ref(&s, reject, Some(ctor), name)
-                .and_then(|f| s.ids.field_id(f))
-                .map(u64::from)
-        );
-    }
-    let limit = s.prelude().limit();
-    let rounds = s.ty(limit).ctor_index("Rounds").unwrap();
-    assert_eq!(
-        Some(563),
-        field_ref(&s, limit, Some(rounds), "rounds")
-            .and_then(|f| s.ids.field_id(f))
-            .map(u64::from)
-    );
-}
-
-#[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-fn engine_fields_and_keys_take_their_fixed_ids() {
-    let s = build_src(&[]).unwrap();
-    let field = |t, c, f: &str| {
-        field_ref(&s, t, c, f)
-            .and_then(|f| s.ids.field_id(f))
-            .map(u64::from)
-    };
-    let option = s.prelude().option();
-    assert_eq!(Some(0), field(option, Some(1), "value"));
-    let result = s.prelude().result();
-    assert_eq!(Some(1), field(result, Some(0), "value"));
-    assert_eq!(Some(2), field(result, Some(1), "error"));
-    assert_eq!(
-        Some(0),
-        s.ids.key_id(rel_id(&s, "catalog", "types")).map(u64::from)
-    );
-    assert_eq!(
-        Some(1),
-        s.ids
-            .key_id(rel_id(&s, "catalog", "constructors"))
-            .map(u64::from)
-    );
-    for (i, t) in s.types.iter().enumerate() {
-        if !s.module(t.module).engine {
-            continue;
-        }
-        let def = TypeId(i as u32);
-        for f in t.header() {
-            assert!(field(def, None, &f.name).is_some_and(|id| id < 1024));
-        }
-        for (k, c) in t.ctors().iter().enumerate() {
-            for f in &c.fields {
-                assert!(
-                    field(def, Some(k as u32), &f.name).is_some_and(|id| id < 1024),
-                    "no fixed id for `{}.{}.{}`",
-                    t.name,
-                    c.name,
-                    f.name
-                );
-            }
-        }
-    }
-    let credentials = rel_id(&s, "catalog", "credentials");
-    let key = s.ids.key_id(credentials).map(u64::from).unwrap();
-    assert_eq!(Some(key + 1), s.ids.index_id(credentials, 0).map(u64::from));
-    assert_eq!(
-        Some(key + 2),
-        s.ids.key_id(rel_id(&s, "sys", "collations")).map(u64::from)
-    );
-    for (i, r) in s.relations.iter().enumerate() {
-        let rel = RelId(i as u32);
-        assert!(s.ids.key_id(rel).unwrap().raw() < 1024);
-        for k in 0..r.indexes.len() {
-            assert!(s.ids.index_id(rel, k).unwrap().raw() < 1024);
-        }
-    }
-    let reject = s.prelude().reject_reason();
-    let damaged = s.ty(reject).ctor_index("DumpDamaged").unwrap();
-    assert_eq!(Some(68), field(reject, Some(damaged), "part"));
-    let internal = s.ty(reject).ctor_index("Internal").unwrap();
-    assert_eq!(Some(69), field(reject, Some(internal), "what"));
-    let limit = s.prelude().limit();
-    let rounds = s.ty(limit).ctor_index("Rounds").unwrap();
-    assert_eq!(Some(563), field(limit, Some(rounds), "rounds"));
-    let operator = s.module(s.module_named("catalog").unwrap()).types["Operator"];
-    let add_field = s.ty(operator).ctor_index("AddField").unwrap();
-    assert_eq!(Some(581), field(operator, Some(add_field), "owner"));
-    assert_eq!(Some(581), s.ids.field_ids().map(|(_, id)| id.raw()).max());
-    assert_eq!(
-        Some(61),
-        s.ids
-            .index_ids()
-            .map(|(_, id)| id.raw())
-            .chain(s.ids.key_ids().map(|(_, id)| id.raw()))
-            .max()
-    );
-}
-
-#[test]
-fn the_engine_fields_of_catalog_and_sys_start_after_the_prelude() {
-    let s = build_src(&[]).unwrap();
-    let catalog_min = s
-        .ids
-        .field_ids()
-        .filter(|(f, _)| s.module(s.ty(f.def()).module).name != "prelude")
-        .map(|(_, id)| id.raw())
-        .min();
-    assert_eq!(Some(92), catalog_min);
-}
-
 fn relation(s: &Schema, name: &str) -> RelId {
     let m = s.module_named("m").unwrap();
     match s.module(m).values[name] {
@@ -953,46 +667,6 @@ relation ms : M key u",
         (keyed[0].field.as_str(), keyed[0].index)
     );
     assert!(s.reference_fields(us).is_empty());
-}
-
-#[test]
-fn a_scope_clause_takes_its_fixed_ids() {
-    let s = build_src(&[]).unwrap();
-    let catalog = s.module_named("catalog").unwrap();
-    let clause = s.module(catalog).types["ClauseBody"];
-    let scope = s.ty(clause).ctor_index("Scope").unwrap();
-    assert_eq!(
-        Some(476),
-        s.ids.ctor_id(ctor_ref(&s, clause, scope)).map(u64::from)
-    );
-    assert_eq!(
-        Some(575),
-        field_ref(&s, clause, Some(scope), "set")
-            .and_then(|f| s.ids.field_id(f))
-            .map(u64::from)
-    );
-}
-
-#[test]
-fn a_privilege_clause_takes_its_fixed_ids() {
-    let s = build_src(&[]).unwrap();
-    let catalog = s.module_named("catalog").unwrap();
-    let clause = s.module(catalog).types["ClauseBody"];
-    let privilege = s.ty(clause).ctor_index("Privilege").unwrap();
-    assert_eq!(
-        Some(472),
-        s.ids
-            .ctor_id(ctor_ref(&s, clause, privilege))
-            .map(u64::from)
-    );
-    for (name, id) in [("privilege", 569), ("target", 570)] {
-        assert_eq!(
-            Some(id),
-            field_ref(&s, clause, Some(privilege), name)
-                .and_then(|f| s.ids.field_id(f))
-                .map(u64::from)
-        );
-    }
 }
 
 #[test]

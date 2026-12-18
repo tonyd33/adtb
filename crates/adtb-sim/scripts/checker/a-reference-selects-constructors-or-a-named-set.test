@@ -1,0 +1,12 @@
+# A reference field selects constructors of its target or a named set of it, and a selection of every constructor is the whole relation.
+schema use running
+  type R = { id: Key rs, g: Key identities.OAuth, e: Key identities.(EmailPass | Google), a: Key identities.(EmailPass | Google | Apple) }
+  relation rs : R key id generate sequence
+probe type with r: R
+  { g: r.g, e: r.e, a: r.a }
+----
+{ a: Key identities, e: Key identities.(EmailPass | Google), g: Key identities.(Google | Apple) }
+
+schema use running refused Invalid { detail: "`Nope` is neither a constructor of `Identity` nor a named set of `identities`" }
+  type R = { id: Key rs, g: Key identities.Nope }
+  relation rs : R key id
