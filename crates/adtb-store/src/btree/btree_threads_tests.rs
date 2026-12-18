@@ -1013,3 +1013,99 @@ fn a_churned_tree_holds_pages_bounded_by_its_live_leaves() {
         "unlinks onto the left, across parents and above one level: {reached:?}"
     );
 }
+
+/// Run `body` as the one process of a simulation that switches threads often inside page memory.
+fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
+    let config = Config {
+        switch_rate: 0.3,
+        ..Config::default()
+    };
+    let mut sim = Sim::new(seed, config);
+    adtb_testkit::process::run(&mut sim, body);
+}
+
+/// Returns a pager and a tree of 300 keys in it.
+fn checked_tree(rt: SimRuntime) -> (Pager<SimRuntime>, BTree) {
+    let pager = Pager::create(rt, &options(32)).expect("create");
+    let tree = BTree::create(&pager, 30).unwrap();
+    for key in 0..300i64 {
+        tree.insert(&pager, &key.to_be_bytes()).unwrap();
+    }
+    pager.flush_log();
+    (pager, tree)
+}
+
+#[test]
+fn a_live_tree_check_finds_nothing_while_writers_split_and_unlink_pages() {
+    for seed in sweep(200..203) {
+        stressed(seed, |rt| {
+            let (pager, tree) = checked_tree(rt.clone());
+            let stop = Arc::new(AtomicBool::new(false));
+            let workers: Vec<_> = (0..3u64)
+                .map(|w| {
+                    let (rt2, pager, stop) = (rt.clone(), pager.clone(), stop.clone());
+                    rt.spawn(&format!("tree writer {w}"), move || {
+                        let mut n = 0u64;
+                        while !stop.load(Relaxed) {
+                            let keys = (0..80).map(|i| (w, n, i));
+                            for (a, b, c) in keys.clone() {
+                                let key = format!("{a:03}-{b:06}-{c:03}-{:0200}", 0);
+                                tree.insert(&pager, key.as_bytes()).unwrap();
+                            }
+                            for (a, b, c) in keys {
+                                let key = format!("{a:03}-{b:06}-{c:03}-{:0200}", 0);
+                                tree.delete(&pager, key.as_bytes()).unwrap();
+                            }
+                            n += 1;
+                            rt2.yield_now();
+                        }
+                    })
+                })
+                .collect();
+            for round in 0..100 {
+                let found = tree.check_live(&pager).unwrap();
+                assert!(found.is_empty(), "seed {seed} round {round}: {found:?}");
+            }
+            stop.store(true, Relaxed);
+            for t in workers {
+                rt.join(t);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_tree_check_out_of_retries_goes_on_past_the_changing_pair() {
+    for seed in sweep(210..213) {
+        stressed(seed, |rt| {
+            let (pager, tree) = checked_tree(rt.clone());
+            let key = |a: u64, b: u64| format!("{a:03}-{b:06}-{:0200}", 0);
+            for b in 0..200 {
+                tree.insert(&pager, key(5, b).as_bytes()).unwrap();
+            }
+            let leaf = *tree.pages(&pager).unwrap().last().unwrap();
+            tree.misorder_leaf(&pager, leaf).unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let (rt2, hot, stopped) = (rt.clone(), pager.clone(), stop.clone());
+            let writer = rt.spawn("hot", move || {
+                let mut n = 0;
+                while !stopped.load(Relaxed) {
+                    let k = format!("001-{n:06}-{:0200}", 0);
+                    tree.insert(&hot, k.as_bytes()).unwrap();
+                    tree.delete(&hot, k.as_bytes()).unwrap();
+                    n = (n + 1) % 40;
+                    rt2.yield_now();
+                }
+            });
+            for round in 0..20 {
+                let found = tree.check_live_trying(&pager, 0).unwrap();
+                assert!(
+                    found.iter().any(|(p, _)| *p == leaf),
+                    "seed {seed} round {round}: {found:?}"
+                );
+            }
+            stop.store(true, Relaxed);
+            rt.join(writer);
+        });
+    }
+}

@@ -15,6 +15,8 @@ use adtb_testkit::entropy::below;
 use adtb_testkit::process::run;
 use adtb_testkit::seeds::{share, sweep};
 
+mod structure;
+
 const FRAMES: usize = 6;
 
 /// Create a database with a commit log and `heap_pages` scratch pages, returning their ids.
