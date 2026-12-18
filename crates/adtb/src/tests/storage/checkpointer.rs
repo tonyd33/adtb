@@ -1,4 +1,4 @@
-//! Commits acknowledged under live writers, page flushes and checkpoints survive a crash.
+//! A crash under live writers, page flushes and checkpoints: every acknowledged commit is kept.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};

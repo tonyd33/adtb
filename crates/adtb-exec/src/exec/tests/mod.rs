@@ -1,3 +1,4 @@
+mod history;
 mod sched;
 
 use std::sync::Arc;

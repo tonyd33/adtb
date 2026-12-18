@@ -20,11 +20,13 @@ tests of `damage_log.rs` read both tables from it.
   included. A new holder of a latch or a frame raises the sum it belongs to, and a test runs every
   holder at its bound at once.
 - A value standing for a held resource gives it back on drop, or cannot be dropped unconsumed.
-- The engine's tests that open a database sit in `crates/adtb/src/api/tests/`,
-  `crates/adtb/src/api/compact/tests/` and `crates/adtb/src/write/tests/`.
+- The engine's tests that open a database sit in `crates/adtb/src/tests/storage/`,
+  `crates/adtb/src/api/tests/`, `crates/adtb/src/api/compact/tests/` and
+  `crates/adtb/src/write/tests/`; those of a pager alone in
+  `crates/adtb-store/src/storage/tests/`.
 
 Tests: `cargo nextest run -p adtb-store -E 'test(/^storage::/)'`;
-`cargo nextest run -p adtb --lib -E 'test(/^(api|api::compact|write)::tests::/)'`; the scripts under
+`cargo nextest run -p adtb --lib -E 'test(/^(tests::storage|(api|api::compact|write)::tests)::/)'`; the scripts under
 `crates/adtb-sim/scripts/faults/`. The damage search, `crates/adtb-sim/tests/storage/damage_search/`,
 runs one case of each page kind and fault under `cargo xtask test --profile damage`. Under
 `cargo xtask test --profile deep -E 'binary(=storage) and test(/^damage_search::/)'` it runs 32

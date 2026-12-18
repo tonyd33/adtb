@@ -175,3 +175,7 @@ fn held<R: Runtime>(
     }
     Ok(found)
 }
+
+#[cfg(test)]
+#[path = "tests/history.rs"]
+mod tests;

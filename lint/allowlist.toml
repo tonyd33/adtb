@@ -530,7 +530,7 @@
 "crates/adtb/src/api/server/gate.rs" = 3
 "crates/adtb/src/api/server/mod.rs" = 1
 "crates/adtb/src/api/server/tables.rs" = 1
-"crates/adtb/src/api/tests/open_damage.rs" = 1
+"crates/adtb/src/tests/storage/open_damage.rs" = 1
 "crates/adtb/src/api/verify.rs" = 2
 "crates/adtb/src/catalog/codec/testing.rs" = 1
 "crates/adtb/src/catalog/codec/tests.rs" = 1
@@ -543,7 +543,8 @@
 "crates/adtb/src/catalog/tests/commit_point.rs" = 2
 "crates/adtb/src/delta/mod.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 1
-"crates/adtb/src/tests/history.rs" = 3
+"crates/adtb-exec/src/exec/tests/history.rs" = 2
+"crates/adtb-heap/src/tests/history.rs" = 1
 "crates/adtb/src/testing/plant.rs" = 1
 "crates/adtb/src/write/apply.rs" = 2
 "crates/adtb/src/write/mod.rs" = 2

@@ -1,5 +1,5 @@
-//! Commits through the database under failed writes and forces and under crashes: every
-//! acknowledged pair of rows survives, and none is half applied.
+//! Pairs of rows committed through the database under failed writes and forces and under
+//! crashes: every acknowledged pair is kept, and none is half applied.
 
 use adtb_testkit::process;
 use std::collections::BTreeSet;
