@@ -13,33 +13,33 @@ fn free(terms: &Terms, t: Tm) -> BTreeSet<Var> {
 }
 
 #[test]
-fn a_let_variable_read_in_its_own_value_is_free() {
+fn a_binder_binds_its_variable_only_in_the_children_it_scopes() {
     let mut terms = Terms::default();
     let x = terms.var("x", int());
     let read = terms.add(Kind::Var(x), int());
-    let t = terms.add(Kind::Let(x, read, read), int());
-    assert_eq!(free(&terms, t), BTreeSet::from([x]));
-}
-
-#[test]
-fn a_for_variable_read_in_its_own_source_is_free() {
-    let mut terms = Terms::default();
-    let set = Ty::Set(Box::new(int()));
-    let x = terms.var("x", set.clone());
-    let read = terms.add(Kind::Var(x), set.clone());
-    let t = terms.add(Kind::For(x, read, read), set);
-    assert_eq!(free(&terms, t), BTreeSet::from([x]));
-}
-
-#[test]
-fn a_variable_bound_around_every_child_is_not_free() {
-    let mut terms = Terms::default();
-    let x = terms.var("x", int());
-    let read = terms.add(Kind::Var(x), int());
-    let lam = terms.add(Kind::Lam(x, read), Ty::Fn(Box::new(int()), Box::new(int())));
-    let fix = terms.add(Kind::Fix(vec![(x, read)], read), int());
-    assert_eq!(free(&terms, lam), BTreeSet::new());
-    assert_eq!(free(&terms, fix), BTreeSet::new());
+    let xs = terms.var("xs", set(int()));
+    let read_xs = terms.add(Kind::Var(xs), set(int()));
+    let fn_ty = Ty::Fn(Box::new(int()), Box::new(int()));
+    let cases = [
+        (
+            "a let read in its own value",
+            Kind::Let(x, read, read),
+            int(),
+            vec![x],
+        ),
+        (
+            "a for read in its own source",
+            Kind::For(xs, read_xs, read_xs),
+            set(int()),
+            vec![xs],
+        ),
+        ("a lambda", Kind::Lam(x, read), fn_ty, Vec::new()),
+        ("a fix", Kind::Fix(vec![(x, read)], read), int(), Vec::new()),
+    ];
+    for (what, kind, ty, want) in cases {
+        let t = terms.add(kind, ty);
+        assert_eq!(BTreeSet::from_iter(want), free(&terms, t), "{what}");
+    }
 }
 
 #[test]
@@ -336,12 +336,16 @@ fn data_refusals() -> Vec<(&'static str, Build)> {
     ]
 }
 
-/// Returns the refusals of constants, primitives, sets, keys and writes.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+/// Returns the refusals of constants, primitives, sets and aggregates.
 fn value_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the constant is typed `I64`", |_, terms| {
             alone(terms, Kind::Const(Const::Text("w".into())), int())
+        }),
+        ("the constant is typed `I64`", |_, terms| {
+            let child = terms.add(Kind::Const(Const::Text("w".into())), int());
+            let parent = terms.add(Kind::Singleton(child), set(int()));
+            (parent, Vec::new(), child)
         }),
         ("`Add` takes 2 arguments, given 1", |_, terms| {
             let c = one(terms);
@@ -392,6 +396,12 @@ fn value_refusals() -> Vec<(&'static str, Build)> {
             };
             alone(terms, agg, int())
         }),
+    ]
+}
+
+/// Returns the refusals of term formers over an operand of another type than they take.
+fn former_refusals() -> Vec<(&'static str, Build)> {
+    vec![
         ("the count is `Text`, not `I64`", |_, terms| {
             let x = terms.var("x", int());
             let w = word(terms);
@@ -811,8 +821,7 @@ fn shape_refusals() -> Vec<(&'static str, Build)> {
     ]
 }
 
-/// Returns the refusals of writes and blocks.
-#[expect(clippy::too_many_lines, reason = "split it below the threshold")]
+/// Returns the refusals of writes.
 fn write_refusals() -> Vec<(&'static str, Build)> {
     vec![
         ("the rows of a write are not a set", |fx, terms| {
@@ -854,6 +863,12 @@ fn write_refusals() -> Vec<(&'static str, Build)> {
             );
             alone(terms, Kind::Replace(fx.ts, rows, f), Ty::Change)
         }),
+    ]
+}
+
+/// Returns the refusals of upserts and blocks.
+fn upsert_refusals() -> Vec<(&'static str, Build)> {
+    vec![
         (
             "a proposed row is `T`, not a subtype of `T.A`",
             |fx, terms| {
@@ -1113,30 +1128,6 @@ fn validate_refuses_arithmetic_over_a_type_parameter_without_its_num_bound() {
 }
 
 #[test]
-fn validate_refuses_a_broken_child_at_the_child_under_a_parent_that_holds() {
-    let fx = Fixture::new();
-    let mut terms = Terms::default();
-    let child = terms.add(Kind::Const(Const::Text("w".into())), int());
-    let parent = terms.add(Kind::Singleton(child), set(int()));
-    let got = validate(&fx.schema, &terms, &[(parent, Vec::new())])
-        .map(drop)
-        .map_err(|e| (e.at(), e.reason().to_string()));
-    assert_eq!(Err((child, "the constant is typed `I64`".to_string())), got);
-}
-
-#[test]
-fn validate_accepts_a_self_key_field_at_the_key_of_the_rows_constructor_set() {
-    let fx = Fixture::new();
-    let mut terms = Terms::default();
-    let (r, read) = row_var(&fx, &mut terms, Some(vec![0]));
-    let field = terms.add(Kind::Field(read, "id".into()), key(fx.ts, Some(vec![0])));
-    assert_eq!(
-        Ok(()),
-        validate(&fx.schema, &terms, &[(field, vec![r])]).map(drop)
-    );
-}
-
-#[test]
 fn a_dereference_admitting_fewer_constructors_than_its_key_is_typed_at_their_rows() {
     let fx = Fixture::new();
     let mut terms = Terms::default();
@@ -1187,7 +1178,9 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         generator_refusals(),
         group_refusals(),
         shape_refusals(),
+        former_refusals(),
         write_refusals(),
+        upsert_refusals(),
         operand_refusals(),
     ]
     .concat();
@@ -1204,7 +1197,7 @@ fn validate_refuses_each_broken_invariant_at_the_node_that_breaks_it() {
         }
     }
     assert_eq!(Vec::<String>::new(), differ);
-    assert_eq!(89, cases.len());
+    assert_eq!(90, cases.len());
 }
 
 /// Returns each primitive with the number of operands it takes.
@@ -1416,60 +1409,71 @@ fn validate_refuses_every_primitive_over_operands_of_a_function_type() {
     assert_eq!(67, every_prim().len());
 }
 
-#[test]
-fn validate_accepts_a_parameter_read_at_its_type_and_a_lambda_at_a_wider_one() {
-    let fx = Fixture::new();
-    let mut terms = Terms::default();
-    let x = terms.var("x", fx.row(Some(vec![0])));
-    let read = terms.add(Kind::Var(x), fx.row(Some(vec![0])));
-    let ty = Ty::Fn(Box::new(fx.row(Some(vec![0]))), Box::new(fx.row(None)));
-    let lam = terms.add(Kind::Lam(x, read), ty);
-    let y = terms.var("y", int());
-    let param = terms.add(Kind::Var(y), int());
-    let roots = [(lam, Vec::new()), (param, vec![y])];
-    assert_eq!(Ok(()), validate(&fx.schema, &terms, &roots).map(drop));
-}
+/// A builder of the roots of one accepted case, each with its parameters.
+type Accepted = fn(&Fixture, &mut Terms) -> Vec<(Tm, Vec<Var>)>;
 
 #[test]
-fn validate_accepts_a_grouping_at_a_wider_key_than_its_by() {
+fn validate_accepts_each_term_at_the_wider_type_its_rule_allows() {
     let fx = Fixture::new();
-    let mut terms = Terms::default();
-    let (r, read) = row_var(&fx, &mut terms, Some(vec![0]));
-    let by = terms.add(Kind::Field(read, "id".into()), key(fx.ts, Some(vec![0])));
-    let source = terms.add(Kind::EmptySet, set(int()));
-    let x = terms.var("x", int());
-    let group = Kind::Group { var: x, source, by };
-    let ty = set(Ty::Record(Fields::new([
-        ("key".into(), key(fx.ts, None)),
-        ("rows".into(), Ty::NonEmpty(Box::new(int()))),
-    ])));
-    let t = terms.add(group, ty);
-    assert_eq!(
-        Ok(()),
-        validate(&fx.schema, &terms, &[(t, vec![r])]).map(drop)
-    );
-}
-
-#[test]
-fn validate_accepts_a_min_over_a_nonempty_source_at_its_body_type_or_an_option_of_it() {
-    let fx = Fixture::new();
-    let mut terms = Terms::default();
-    let option = super::Build::data(fx.schema.prelude().option(), vec![int()]);
-    let mut roots = Vec::new();
-    for ty in [int(), option] {
-        let x = terms.var("x", int());
-        let r = terms.var("s", Ty::NonEmpty(Box::new(int())));
-        let source = terms.add(Kind::Var(r), Ty::NonEmpty(Box::new(int())));
-        let body = terms.add(Kind::Var(x), int());
-        let agg = Kind::Agg {
-            op: Agg::Min,
-            var: x,
-            source,
-            body,
-        };
-        roots.push((terms.add(agg, ty), vec![r]));
+    let cases: [(&str, Accepted); 5] = [
+        (
+            "a self key field at the key of the row's constructor set",
+            |fx, terms| {
+                let (r, read) = row_var(fx, terms, Some(vec![0]));
+                let field = terms.add(Kind::Field(read, "id".into()), key(fx.ts, Some(vec![0])));
+                vec![(field, vec![r])]
+            },
+        ),
+        ("a parameter read at its type", |_, terms| {
+            let y = terms.var("y", int());
+            vec![(terms.add(Kind::Var(y), int()), vec![y])]
+        }),
+        ("a lambda at a wider result", |fx, terms| {
+            let x = terms.var("x", fx.row(Some(vec![0])));
+            let read = terms.add(Kind::Var(x), fx.row(Some(vec![0])));
+            let ty = Ty::Fn(Box::new(fx.row(Some(vec![0]))), Box::new(fx.row(None)));
+            vec![(terms.add(Kind::Lam(x, read), ty), Vec::new())]
+        }),
+        ("a grouping at a wider key than its by", |fx, terms| {
+            let (r, read) = row_var(fx, terms, Some(vec![0]));
+            let by = terms.add(Kind::Field(read, "id".into()), key(fx.ts, Some(vec![0])));
+            let source = terms.add(Kind::EmptySet, set(int()));
+            let x = terms.var("x", int());
+            let group = Kind::Group { var: x, source, by };
+            let ty = set(Ty::Record(Fields::new([
+                ("key".into(), key(fx.ts, None)),
+                ("rows".into(), Ty::NonEmpty(Box::new(int()))),
+            ])));
+            vec![(terms.add(group, ty), vec![r])]
+        }),
+        (
+            "a min over a nonempty source at its body's type or an option of it",
+            |fx, terms| {
+                let option = super::Build::data(fx.schema.prelude().option(), vec![int()]);
+                let mut roots = Vec::new();
+                for ty in [int(), option] {
+                    let x = terms.var("x", int());
+                    let r = terms.var("s", Ty::NonEmpty(Box::new(int())));
+                    let source = terms.add(Kind::Var(r), Ty::NonEmpty(Box::new(int())));
+                    let body = terms.add(Kind::Var(x), int());
+                    let agg = Kind::Agg {
+                        op: Agg::Min,
+                        var: x,
+                        source,
+                        body,
+                    };
+                    roots.push((terms.add(agg, ty), vec![r]));
+                }
+                roots
+            },
+        ),
+    ];
+    for (what, build) in cases {
+        let mut terms = Terms::default();
+        let roots = build(&fx, &mut terms);
+        let got = validate(&fx.schema, &terms, &roots).map(drop);
+        assert_eq!(Ok(()), got.map_err(|e| e.reason().to_string()), "{what}");
     }
-    assert_eq!(Ok(()), validate(&fx.schema, &terms, &roots).map(drop));
 }
 
 #[test]

@@ -16,7 +16,7 @@ mod ends;
 #[path = "kernel_prim.rs"]
 pub(crate) mod prim_ty;
 #[cfg(test)]
-#[path = "kernel_tests.rs"]
+#[path = "tests/kernel.rs"]
 mod tests;
 #[path = "kernel_valid.rs"]
 mod valid;
