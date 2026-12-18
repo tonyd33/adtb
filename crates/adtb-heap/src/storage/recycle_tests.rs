@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use crate::storage::policy::{Holder, Phase};
 use crate::storage::{
-    self, BackupRun, Damage, Envelope, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError,
-    PageKind, Pager, Pid, Quarantine,
+    self, Damage, Finding, HEADER_LEN, Lsn, MarkFailure, Options, PageError, PageKind, Pager, Pid,
+    Quarantine,
 };
 use crate::storage::{Judged, MapPoint, each_page, ordered_for_test};
-use crate::test_world as harness;
+use crate::test_world::{self as harness, backup_with};
 use crate::verify::{self, Inventory, Problem};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::damage::{DataFile, Files};
@@ -158,16 +158,6 @@ fn an_archive_holding_nothing_keeps_every_segment_and_one_bounds_the_recycle() {
     assert_eq!((1, before[1..].to_vec()), (removed, kept));
 }
 
-fn envelope() -> Envelope {
-    Envelope {
-        release: "test".into(),
-        edition: "2026-10".into(),
-        schema_version: 1,
-        schema_hash: "00".into(),
-        catalog_version: 1,
-    }
-}
-
 /// Space: recycles while a backup copies the file's first page and while it copies a data page,
 /// each after the log has grown by four segments and a checkpoint has passed them.
 #[test]
@@ -195,15 +185,7 @@ fn recycles_while_a_backup_runs_remove_nothing_and_it_restores_every_value() {
             }
             true
         };
-        let run = &mut BackupRun {
-            target: "backup",
-            envelope: envelope(),
-            visit: &mut visit,
-            name: &|q| format!("{q:?}"),
-        };
-        let backup = pager
-            .backup(run, &adtb_store::testing::held_by_nothing)
-            .map(|m| (m.start, m.end));
+        let backup = backup_with(pager, "backup", &mut visit).map(|m| (m.start, m.end));
         pager.recycle_log();
         let left = segments(&rt.files());
         let after = held.iter().filter(|s| !left.contains(s)).count();

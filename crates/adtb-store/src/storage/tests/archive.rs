@@ -8,9 +8,9 @@ use adtb_testkit::search::{self, Files};
 
 use crate::runtime::{IoError, OpKind, Runtime};
 use crate::storage::{
-    self, ArchiveStatus, Archiver, BackupError, BackupRun, Envelope, Lsn, Options, PageKind, Pager,
-    Pid, Position,
+    self, ArchiveStatus, Archiver, BackupError, Lsn, Options, PageKind, Pager, Pid, Position,
 };
+use crate::test_world::backup_with;
 use crate::testing::Probe;
 
 const FILE: &str = "archived.adt";
@@ -363,16 +363,6 @@ fn a_crash_during_an_archive_copy_publishes_no_partial_segment_and_the_next_pass
     );
 }
 
-fn envelope() -> Envelope {
-    Envelope {
-        release: "test".into(),
-        edition: "2026-10".into(),
-        schema_version: 1,
-        schema_hash: "00".into(),
-        catalog_version: 1,
-    }
-}
-
 /// Archive a log to 6 segments, then pass over a copy of the file as it was at 3: unchanged, and
 /// with other writes to 4.
 #[test]
@@ -455,20 +445,11 @@ fn a_restored_epoch_archives_from_its_branch_to_its_own_directory() {
         let pager = Pager::create(rt.clone(), &options(FILE)).unwrap();
         fill(&pager, 2);
         let pid = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
-        let manifest = pager
-            .backup(
-                &mut BackupRun {
-                    target: "bk",
-                    envelope: envelope(),
-                    visit: &mut |_, _| {
-                        fill_page(&pager, pid, 3);
-                        true
-                    },
-                    name: &|q| format!("{q:?}"),
-                },
-                &crate::testing::held_by_nothing,
-            )
-            .unwrap();
+        let manifest = backup_with(&pager, "bk", &mut |_, _| {
+            fill_page(&pager, pid, 3);
+            true
+        })
+        .unwrap();
         fill(&pager, 5);
         let source = Archiver::new(pager.clone(), DEST);
         source.archive();

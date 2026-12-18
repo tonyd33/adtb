@@ -16,9 +16,8 @@ use crate::{
     prove_in, restore_in,
 };
 use adtb_sim::{Action, Config, Match, Plan, Sim, SimRuntime, Struck};
-use adtb_store::storage::{
-    self, BackupError, BackupRun, Envelope, HEADER_LEN, Lsn, Manifest, Options, Pager, Pid,
-};
+use adtb_store::storage::{self, BackupError, HEADER_LEN, Lsn, Manifest, Options, Pager, Pid};
+use adtb_store::test_world::{backup_with, envelope};
 use adtb_testkit::common;
 use adtb_testkit::damage::DataFile;
 use adtb_testkit::profile::{assert_reached, deep, every_case, spread, sweep};
@@ -80,16 +79,6 @@ fn ids(db: &Database<SimRuntime>) -> BTreeSet<i64> {
         .collect()
 }
 
-fn envelope() -> Envelope {
-    Envelope {
-        release: "test".into(),
-        edition: "2026-10".into(),
-        schema_version: 1,
-        schema_hash: "00".into(),
-        catalog_version: 1,
-    }
-}
-
 /// Back `db` up to `target`, calling `visit` with each page as it is first read.
 fn db_backup<R: Runtime>(
     db: &Database<R>,
@@ -97,23 +86,6 @@ fn db_backup<R: Runtime>(
     visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
 ) -> Result<Manifest, BackupError> {
     db.testing().backup(target, envelope(), visit)
-}
-
-/// Back `pager` up to `target`, calling `visit` with each page as it is first read.
-fn backup_with<R: Runtime>(
-    pager: &Pager<R>,
-    target: &str,
-    visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
-) -> Result<Manifest, BackupError> {
-    pager.backup(
-        &mut BackupRun {
-            target,
-            envelope: envelope(),
-            visit,
-            name: &|q| format!("{q:?}"),
-        },
-        &adtb_store::testing::held_by_nothing,
-    )
 }
 
 fn archive() -> ArchiveTarget {

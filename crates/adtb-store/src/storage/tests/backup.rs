@@ -13,9 +13,9 @@ use adtb_testkit::search::Files;
 
 use crate::runtime::{Done, IoError, Op, OpKind, Runtime};
 use crate::storage::{
-    self, BackupError, BackupRun, Damage, Envelope, HEADER_LEN, Lsn, Manifest, Options, PageError,
-    PageKind, Pager, Pid,
+    self, BackupError, Damage, HEADER_LEN, Lsn, Manifest, Options, PageError, PageKind, Pager, Pid,
 };
+use crate::test_world::backup_with;
 use crate::testing::Probe;
 
 const FILE: &str = "backup.adt";
@@ -25,33 +25,6 @@ const COPY: &str = "copy.adt";
 /// Restore the backup in [`TARGET`] to [`COPY`], its log beside it.
 fn restored_copy<R: Runtime>(rt: &R) -> Result<Manifest, BackupError> {
     storage::restore_file(rt, TARGET, COPY, &format!("{COPY}-log"))
-}
-
-fn envelope() -> Envelope {
-    Envelope {
-        release: "test".into(),
-        edition: "2026-10".into(),
-        schema_version: 1,
-        schema_hash: "00".into(),
-        catalog_version: 1,
-    }
-}
-
-/// Back `pager` up to `target`, calling `visit` with each page as it is first read.
-fn backup_with<R: Runtime>(
-    pager: &Pager<R>,
-    target: &str,
-    visit: &mut dyn FnMut(Pid, &mut [u8]) -> bool,
-) -> Result<Manifest, BackupError> {
-    pager.backup(
-        &mut BackupRun {
-            target,
-            envelope: envelope(),
-            visit,
-            name: &|q| format!("{q:?}"),
-        },
-        &crate::testing::held_by_nothing,
-    )
 }
 
 fn plain_options(name: &str) -> Options {
