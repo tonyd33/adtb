@@ -1,0 +1,31 @@
+# Each check of the whole database runs a constraint over the empty change, `prior(R)` read as
+# `R`. A constraint whose query faults over the rows refuses a restore with the fault, writing
+# nothing, is a violation stating the fault in a migration's refusal and a verify's finding.
+migrate
+  module app
+  add module app
+  add type R = { id: Key rs, n: I64 }
+  add relation rs : R key id generate sequence
+  add constraint was = from o in prior(rs) where 1 / o.n > 1 select o
+
+run
+  insert rs { n: 0 }
+
+run
+  dump to "d"
+
+restore d to copy.adt error Faulted { fault: DivisionByZero }
+
+probe files copy
+----
+
+migrate refused MigrationRefused { version: 2, reason: Rejected { reason: SchemaRefused { operator: "add constraint also = from o in rs where 2 / o.n > 1 select o", detail: "constraint app::also is violated by its query faults with DivisionByZero" } } }
+  module app
+  add constraint also = from o in rs where 2 / o.n > 1 select o
+
+reopen
+
+command rowsort
+  verify
+----
+Violation { id: verify_findings.key(1), run: RunId(1), at: t1, constraint: constraints.key(1025), witness: "its query faults with DivisionByZero" }
