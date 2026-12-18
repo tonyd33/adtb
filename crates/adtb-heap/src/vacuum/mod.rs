@@ -4,9 +4,7 @@ mod dead;
 mod pace;
 mod run;
 #[cfg(test)]
-mod vacuum_tests;
-#[cfg(test)]
-mod vacuum_threads_tests;
+mod tests;
 
 pub use crate::mvcc::{Busy, Holder, Vacuuming};
 #[cfg(any(test, feature = "testing"))]

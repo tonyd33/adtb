@@ -669,8 +669,13 @@ fn crash_rounds(seed: u64, faults: Faults, rounds: usize) -> (usize, usize) {
 #[test]
 fn crashes_beside_concurrent_vacuum_recover_clean() {
     const SEEDS: u64 = 3;
-    let (crashes, during): (Vec<usize>, Vec<usize>) = (0..profile::deep(SEEDS))
-        .map(|seed| {
+    const PINNED: u64 = 13;
+    let seeds: Vec<u64> = (0..profile::deep(SEEDS))
+        .chain((profile::deep(SEEDS) <= PINNED).then_some(PINNED))
+        .collect();
+    let (crashes, during): (Vec<usize>, Vec<usize>) = seeds
+        .iter()
+        .map(|&seed| {
             crash_rounds(
                 seed,
                 Faults {
@@ -681,20 +686,12 @@ fn crashes_beside_concurrent_vacuum_recover_clean() {
             )
         })
         .unzip();
+    let pinned = seeds
+        .iter()
+        .position(|&s| s == PINNED)
+        .expect("the pinned seed runs");
+    assert_reached("a crash at seed 13", crashes[pinned], 1);
     let (crashes, during): (usize, usize) = (crashes.iter().sum(), during.iter().sum());
     assert_reached("a crash", crashes, profile::deep(4) as usize);
     assert_reached("a crash during a vacuum", during, profile::deep(1) as usize);
-}
-
-#[test]
-fn crash_beside_vacuum_at_seed_13_recovers_clean() {
-    let (crashes, _) = crash_rounds(
-        13,
-        Faults {
-            torn_p: 0.5,
-            ..Faults::none(512)
-        },
-        3,
-    );
-    assert_reached("a crash at seed 13", crashes, 1);
 }

@@ -1,0 +1,27 @@
+# A transaction rolled back after it inserted a row with an out-of-line value leaves the chunks it
+# wrote until vacuum, which frees them and the version.
+use pages
+
+begin w
+
+in w run
+  insert docs.Draft { id: 1, text: long::x1000() ++ long::x1000() ++ long::x1000() }
+
+rollback w
+
+probe large app::docs Draft
+----
+1 chunks
+
+run
+  vacuum docs
+
+probe large app::docs Draft
+----
+0 chunks
+
+probe heap app::docs Draft
+----
+
+probe holding verify
+----

@@ -25,6 +25,8 @@ use harness::{PAGE, finished, options};
 use rows::{APPLE, EMAIL, Live, Op, Rows, key_of, pair, replay, row_type};
 use seeds::{share, sweep};
 
+mod threads;
+
 const FRAMES: usize = 16;
 
 /// The fields of each heap that some index keys.
@@ -785,29 +787,6 @@ fn a_version_copy_clears_the_all_visible_flag_of_the_page_it_lands_on() {
         assert_eq!(Some(&(true, true)), before.get(&landed), "seed {seed}");
         assert_eq!(Some(&(false, false)), after.get(&landed), "seed {seed}");
     }
-}
-
-#[test]
-fn an_aborted_large_value_leaves_no_chunk_behind() {
-    let mut sim = Sim::new(34, Config::default());
-    finished(&mut sim, |rt| {
-        let (mut db, _) = Db::create(&rt, 64);
-        let large = db.heaps[EMAIL].large();
-        let big: Vec<u8> = (0..50_000u32).map(|i| (i * 7 + i / 300) as u8).collect();
-        let row = vec![Value::I64(1), Value::Text("a".into()), Value::Bytes(big)];
-        let begun = db.txns.begin(&db.pager).unwrap();
-        let x = begun.xid();
-        let tid = db.heaps[EMAIL].insert(&db.pager, x, &row).unwrap();
-        db.index(EMAIL, &row, tid);
-        assert!(large.pages(&db.pager).unwrap().len() >= 50_000 / PAGE);
-        db.txns.abort(&db.pager, begun).unwrap();
-        let report = db.vacuum(usize::MAX);
-        assert!(report.chunks >= 50_000 / PAGE, "{report:?}");
-        assert_eq!(2, report.entries, "{report:?}");
-        assert!(large.pages(&db.pager).unwrap().is_empty());
-        assert!(db.heaps[EMAIL].pages(&db.pager).unwrap().is_empty());
-        assert_eq!(Vec::<String>::new(), db.verify());
-    });
 }
 
 #[test]
