@@ -3,49 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::CallOptions;
 use crate::runtime::Threads;
-use crate::{CallOptions, Database, Log};
-use adtb_sim::{Config, Sim, SimRuntime};
-use adtb_testkit::process;
+use adtb_sim::SimRuntime;
 
 use crate::test_world::api;
-use crate::test_world::open;
-
-const APP: &str = r"module app
-add module app
-add type User = { id: Key users, name: Text }
-add relation users : User key id generate sequence
-  index (name)
-add type Identity { id: Key identities, user: Key users }
-  = EmailPass { email: Text }
-  | Google    { gid: Text }
-add relation identities : Identity key id generate sequence
-  index (user) in Google
-  index (user)
-add constraint named =
-  from u in users
-  where scalar_len(u.name) == 0
-  select u
-";
-
-const NAME: &str = "verify.adt";
-const PAGE_SIZE: usize = 8192;
-
-fn seed_app(db: &Database<SimRuntime>) {
-    for i in 1..=20 {
-        api::results(
-            db,
-            &format!(
-                r#"insert users {{ id: users.key({i}), name: "n{i}" }}
-                   insert identities.Google {{ id: identities.key({i}), user: users.key({i}), gid: "g{i}" }}"#
-            ),
-        );
-    }
-}
-
-fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String> {
-    api::printed(db.verify(relation).expect("verify runs"))
-}
+use crate::test_world::verify::{run_text, seed_app, stressed, stressed_db, verified};
 
 #[test]
 fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
@@ -101,28 +64,4 @@ fn a_run_finds_nothing_under_writers_of_hot_chains_some_rolled_back() {
             assert_eq!(Vec::<String>::new(), got, "seed {seed}");
         });
     }
-}
-
-/// Run `body` as the one process of a simulation that switches threads often inside page memory.
-fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
-    let config = Config {
-        switch_rate: 0.3,
-        ..Config::default()
-    };
-    let mut sim = Sim::new(seed, config);
-    process::run(&mut sim, body);
-}
-
-/// Open the database over a pool small enough that the checks of a run read from the file.
-fn stressed_db(rt: SimRuntime) -> Database<SimRuntime> {
-    let options = crate::OpenOptions {
-        pool_bytes: Some(64 * PAGE_SIZE as u64),
-        ..open::options(2)
-    };
-    open::open(&rt, NAME, &Log::new([APP]), &options).expect("the database opens")
-}
-
-fn run_text(db: &Database<SimRuntime>, text: &str) {
-    db.query_text(text, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("`{text}`: {e}"));
 }

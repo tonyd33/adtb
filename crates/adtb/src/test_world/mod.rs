@@ -7,6 +7,7 @@ pub mod load;
 pub mod open;
 pub mod quarantine;
 pub mod support;
+pub mod verify;
 #[cfg(test)]
 pub(crate) mod write_path;
 

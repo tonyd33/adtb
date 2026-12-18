@@ -10,51 +10,19 @@ use adtb::{CallOptions, Capability, Database, Fault, Log, RejectReason};
 use adtb_sim::{Config, Outcome, Sim, SimRuntime};
 use adtb_testkit::process;
 
+use adtb::test_world::verify::{
+    APP, NAME, PAGE_SIZE, run_text, seed_app, stressed, stressed_db, verified,
+};
 use adtb_simkit::api;
 use adtb_simkit::open;
 use adtb_sys::runtime::Faults;
 use adtb_testkit::crash;
 use adtb_testkit::damage::DataFile;
 
-const APP: &str = r"module app
-add module app
-add type User = { id: Key users, name: Text }
-add relation users : User key id generate sequence
-  index (name)
-add type Identity { id: Key identities, user: Key users }
-  = EmailPass { email: Text }
-  | Google    { gid: Text }
-add relation identities : Identity key id generate sequence
-  index (user) in Google
-  index (user)
-add constraint named =
-  from u in users
-  where scalar_len(u.name) == 0
-  select u
-";
-
-const NAME: &str = "verify.adt";
-const PAGE_SIZE: usize = 8192;
 const DATA: DataFile = DataFile::new(NAME, PAGE_SIZE);
 
 fn app_db(rt: SimRuntime) -> Database<SimRuntime> {
     open::open(&rt, NAME, &Log::new([APP]), &open::options(2)).expect("the database opens")
-}
-
-fn seed_app(db: &Database<SimRuntime>) {
-    for i in 1..=20 {
-        api::results(
-            db,
-            &format!(
-                r#"insert users {{ id: users.key({i}), name: "n{i}" }}
-                   insert identities.Google {{ id: identities.key({i}), user: users.key({i}), gid: "g{i}" }}"#
-            ),
-        );
-    }
-}
-
-fn verified(db: &Database<SimRuntime>, relation: Option<&str>) -> Vec<String> {
-    api::printed(db.verify(relation).expect("verify runs"))
 }
 
 /// The `where` of the row an open keeps for the mark of the key index of `users`.
@@ -731,25 +699,6 @@ fn rows_sharing_a_key_are_a_violation_of_the_key_with_the_least_of_them_as_witne
     });
 }
 
-/// Run `body` as the one process of a simulation that switches threads often inside page memory.
-fn stressed(seed: u64, body: impl FnOnce(SimRuntime)) {
-    let config = Config {
-        switch_rate: 0.3,
-        ..Config::default()
-    };
-    let mut sim = Sim::new(seed, config);
-    process::run(&mut sim, body);
-}
-
-/// Open the database over a pool small enough that the checks of a run read from the file.
-fn stressed_db(rt: SimRuntime) -> Database<SimRuntime> {
-    let options = adtb::OpenOptions {
-        pool_bytes: Some(64 * PAGE_SIZE as u64),
-        ..open::options(2)
-    };
-    open::open(&rt, NAME, &Log::new([APP]), &options).expect("the database opens")
-}
-
 /// Returns whether `text` ran, or `false` when a finding of a run quarantined what it writes.
 fn writes(db: &Database<SimRuntime>, text: &str) -> bool {
     match db.query_text(text, &[], &CallOptions::default()) {
@@ -1005,11 +954,6 @@ add relation invoices : Invoice key id generate sequence
   index (score, email)
   index (n)
 ";
-
-fn run_text(db: &Database<SimRuntime>, text: &str) {
-    db.query_text(text, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("`{text}`: {e}"));
-}
 
 #[test]
 fn verify_is_refused_in_any_open_transaction_and_in_text_that_writes() {
