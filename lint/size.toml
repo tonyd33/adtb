@@ -29,7 +29,7 @@
 "crates/adtb-lang" = 368312
 "crates/adtb-server" = 3216
 "crates/adtb-shell" = 3858
-"crates/adtb-store" = 115833
+"crates/adtb-store" = 115907
 "crates/adtb-sys" = 23472
 "crates/adtb-tree-sitter" = 107
 "xtask" = 29273
