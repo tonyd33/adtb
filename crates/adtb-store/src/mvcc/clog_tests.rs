@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::mvcc::{
     Begun, CommitLog, Fate as Verdict, Hold, Rule, Scope, Status, Transactions, Xid,
 };
-use crate::storage::{Damage, HEADER_LEN, PageKind, Pager, Pid};
+use crate::storage::{self, Damage, HEADER_LEN, Lsn, PageError, PageKind, Pager, Pid};
 use crate::test_world::{PAGE, finished, options};
-use crate::testing::{TxnProbe, writers};
+use crate::testing::{Probe, TxnProbe, writers};
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_testkit::Rng;
+use adtb_testkit::common;
 use adtb_testkit::damage::{DataFile, Files};
 use adtb_testkit::process::run;
 
@@ -870,8 +871,6 @@ fn fail_clog_reads(
 /// commit log failing to read.
 #[test]
 fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
-    use crate::storage::PageError;
-    use crate::testing::Probe;
     use adtb_sim::Plan;
     let kinds = [
         ClogRead::Reserve,
@@ -925,7 +924,6 @@ fn a_commit_log_read_the_device_fails_refuses_nothing_and_is_read_again() {
 #[test]
 fn an_unresolved_id_aborts_and_releases_the_commit_log_within_two_truncation_passes() {
     use crate::mvcc::Error;
-    use crate::storage::PageError;
     for n in [2, 4] {
         let mut sim = Sim::new(12, Config::default());
         let (root, scratch) = setup(&mut sim, 2 * FRAMES);
@@ -984,4 +982,276 @@ fn an_unresolved_id_aborts_and_releases_the_commit_log_within_two_truncation_pas
             pager.close();
         });
     }
+}
+
+const PAGER: DataFile = DataFile::new(crate::test_world::NAME, PAGE);
+
+/// Returns `files` with page `pid` of `data` set to its bytes in `from`.
+fn reverted(mut files: Files, from: &Files, pid: Pid, data: DataFile) -> Files {
+    data.replace(&mut files, pid, data.page(from, pid));
+    files
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Op {
+    Commit,
+    Abort,
+}
+
+const SEQUENCE: [Op; 4] = [Op::Commit, Op::Abort, Op::Commit, Op::Commit];
+
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Close,
+    Crash,
+}
+
+/// What one process of the sweep leaves: the commit log's root, its one status page, and each id
+/// it assigned with the status it must read after a reopen.
+type Session = (Pid, Pid, Vec<(Xid, Status)>);
+
+/// Run `ops` on the commit log rooted at `root`, or a new one, leave one more id running, force the
+/// log, which acknowledges each commit, write every page, and end as `end` says.
+fn session(sim: &mut Sim, root: Option<Pid>, ops: &[Op], end: End) -> Session {
+    let mut out = None;
+    let mut body = |rt: &SimRuntime| {
+        let options = options(FRAMES);
+        let (pager, txns) = match root {
+            None => {
+                let pager = Pager::create(rt.clone(), &options).unwrap();
+                let txns = Transactions::create(rt.clone(), &pager).unwrap();
+                (pager, txns)
+            }
+            Some(root) => {
+                let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+                let txns = Transactions::open(rt.clone(), &pager, root).unwrap();
+                (pager, txns)
+            }
+        };
+        let mut ids = Vec::new();
+        for op in ops {
+            let begun = txns.begin(&pager).unwrap();
+            let x = begun.xid();
+            let status = match op {
+                Op::Commit => txns.commit(&pager, begun).map(|_| Status::Committed),
+                Op::Abort => txns.abort(&pager, begun).map(|_| Status::Aborted),
+            };
+            ids.push((x, status.unwrap()));
+        }
+        let left = txns.begin(&pager).unwrap();
+        ids.push((left.xid(), Status::Aborted));
+        std::mem::forget(left);
+        pager.flush_log();
+        let clog = txns.commit_log();
+        assert_eq!(1, clog.status_pages().len(), "one status page");
+        out = Some((clog.root(), clog.status_pages()[&0], ids));
+        drop(clog);
+        match end {
+            End::Close => pager.close(),
+            End::Crash => {
+                pager.flush_pages(usize::MAX);
+                pager.checkpoint();
+            }
+        }
+    };
+    match end {
+        End::Close => finished(sim, |rt| body(&rt)),
+        End::Crash => common::run_then_crash(sim, Box::new(|rt, _| body(rt))),
+    }
+    out.unwrap()
+}
+
+/// Returns the status of each of `ids` after an open of the commit log rooted at `root` in `files`,
+/// through the transactions layer and through the commit log alone.
+fn statuses_after_restart(seed: u64, files: &Files, root: Pid, ids: &[Xid]) -> [Vec<Status>; 2] {
+    [false, true].map(|alone| {
+        let mut sim = Sim::with_files(seed, Config::default(), files.clone());
+        let mut out = None;
+        finished(&mut sim, |rt| {
+            let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).unwrap();
+            out = Some(if alone {
+                let clog = CommitLog::open(&pager, root).unwrap();
+                ids.iter()
+                    .map(|&x| clog.status(&pager, x).unwrap())
+                    .collect()
+            } else {
+                let txns = Transactions::open(rt, &pager, root).unwrap();
+                ids.iter()
+                    .map(|&x| txns.recorded(&pager, x).unwrap())
+                    .collect()
+            });
+        });
+        out.unwrap()
+    })
+}
+
+#[test]
+fn every_point_a_written_status_change_is_lost_at_keeps_exactly_the_acknowledged_commits() {
+    let mut reached = 0;
+    for end in [End::Close, End::Crash] {
+        for k in 0..SEQUENCE.len() {
+            let mut sim = Sim::new(k as u64, Config::default());
+            let (root, page, mut ids) = session(&mut sim, None, &SEQUENCE[..k], End::Close);
+            let before = sim.files();
+            let (_, _, later) = session(&mut sim, Some(root), &SEQUENCE[k..], end);
+            ids.extend(later);
+            let files = reverted(sim.files(), &before, page, PAGER);
+            assert_ne!(
+                files,
+                sim.files(),
+                "{end:?}, op {k}: the revert loses a write"
+            );
+            let (xs, want): (Vec<Xid>, Vec<Status>) = ids.into_iter().unzip();
+            let got = statuses_after_restart(k as u64, &files, root, &xs);
+            assert_eq!([want.clone(), want], got, "{end:?}, lost from op {k}");
+            reached += 1;
+        }
+    }
+    assert_eq!(2 * SEQUENCE.len(), reached);
+}
+
+/// Returns the files of a commit log whose status page was last written in the first log segment,
+/// then `commits` commits, each forced alone, and one id left running, with every write of the
+/// status page after the first segment lost; the root, the status page and each id with the status
+/// it must read.
+fn lost_past_the_first_segment(commits: usize) -> (Files, Pid, Pid, Vec<(Xid, Status)>) {
+    let options = options(FRAMES);
+    let mut sim = Sim::new(5, Config::default());
+    let mut out = None;
+    finished(&mut sim, |rt| {
+        let pager = Pager::create(rt.clone(), &options).unwrap();
+        let txns = Transactions::create(rt, &pager).unwrap();
+        let scratch = pager.allocate(1, PageKind::HeapSlotted, 7).unwrap();
+        let begun = txns.begin(&pager).unwrap();
+        txns.commit(&pager, begun).unwrap().done();
+        while Probe::of(&pager).appended().0 <= options.segment_size {
+            pager.update(&[scratch], |p| p[0][HEADER_LEN] ^= 1).unwrap();
+            pager.flush_log();
+        }
+        let clog = txns.commit_log();
+        out = Some((clog.root(), clog.status_pages()[&0]));
+        drop(clog);
+        pager.close();
+    });
+    let (root, page) = out.unwrap();
+    let before = sim.files();
+    let mut ids = Vec::new();
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+        let txns = Transactions::open(rt, &pager, root).unwrap();
+        for _ in 0..commits {
+            let begun = txns.begin(&pager).unwrap();
+            let x = begun.xid();
+            txns.commit(&pager, begun).unwrap().done();
+            pager.flush_log();
+            ids.push((x, Status::Committed));
+        }
+        let left = txns.begin(&pager).unwrap();
+        ids.push((left.xid(), Status::Aborted));
+        std::mem::forget(left);
+        pager.close();
+    });
+    (reverted(sim.files(), &before, page, PAGER), root, page, ids)
+}
+
+/// Returns `files` without the log segment starting at `base`.
+fn without_segment(mut files: Files, base: u64) -> Files {
+    let path = format!("{}/{base:016x}", options(FRAMES).log_dir());
+    assert!(files.remove(&path).is_some(), "{path} is a segment");
+    files
+}
+
+/// Space: a status page that lost its writes after the first segment, its log without the first
+/// segment, which holds none of the lost writes' records, or without a later one that does.
+#[test]
+fn a_status_page_settles_from_the_log_it_keeps_and_is_unproven_past_a_missing_segment() {
+    let segment = options(FRAMES).segment_size;
+    let (files, root, _, ids) = lost_past_the_first_segment(3);
+    let files = without_segment(files, 0);
+    let (xs, want): (Vec<Xid>, Vec<Status>) = ids.into_iter().unzip();
+    assert_eq!(
+        [want.clone(), want],
+        statuses_after_restart(5, &files, root, &xs)
+    );
+
+    let commits = (segment / 512) as usize + 16;
+    let (files, root, page, ids) = lost_past_the_first_segment(commits);
+    let files = without_segment(files, segment);
+    let damage = PageError {
+        pid: page,
+        damage: Damage::LogUnproven { at: Lsn(segment) },
+    };
+    let mut sim = Sim::with_files(5, Config::default(), files);
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).unwrap();
+        assert_eq!(Some(damage), CommitLog::open(&pager, root).err());
+        let txns = Transactions::open(rt, &pager, root).unwrap();
+        assert_eq!(Some(damage), TxnProbe::of(&txns).commit_log_damage());
+        let clog = txns.commit_log();
+        let got: Vec<Status> = ids
+            .iter()
+            .map(|&(x, _)| clog.status(&pager, x).unwrap())
+            .collect();
+        assert_eq!(vec![Status::InProgress; ids.len()], got);
+    });
+}
+
+#[test]
+fn a_status_page_reverted_to_an_older_page_at_its_pid_is_refused() {
+    let options = options(FRAMES);
+    let mut sim = Sim::new(8, Config::default());
+    let mut first = None;
+    finished(&mut sim, |rt| {
+        let pager = Pager::create(rt, &options).unwrap();
+        let mut clog = CommitLog::create(&pager).unwrap();
+        let per = clog.ids_per_page();
+        clog.reserve(&pager, Xid(per), Xid::FIRST).unwrap();
+        for x in 1..per {
+            clog.abort_tested(&pager, Xid(x)).unwrap();
+        }
+        clog.reserve(&pager, Xid(2 * per), Xid(per)).unwrap();
+        let old = clog.status_pages()[&0];
+        clog.truncate_tested(&pager, Xid(per)).unwrap();
+        first = Some((clog.root(), old, per));
+        pager.close();
+    });
+    let (root, old, per) = first.unwrap();
+    let before = sim.files();
+    let committed = Xid(2 * per + 5);
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt, &options).unwrap();
+        let mut clog = CommitLog::open(&pager, root).unwrap();
+        clog.reserve(&pager, Xid(3 * per), Xid(per)).unwrap();
+        assert_eq!(
+            old,
+            clog.status_pages()[&2],
+            "the new status page reuses the freed pid"
+        );
+        clog.commit(&pager, committed).unwrap();
+        clog.reserve(&pager, Xid(4 * per), Xid(per)).unwrap();
+        pager.close();
+    });
+    let lsn = |f: &Files| storage::lsn(PAGER.page(f, old));
+    let damage = PageError {
+        pid: old,
+        damage: Damage::Stale {
+            expected: lsn(&sim.files()),
+            found: lsn(&before),
+        },
+    };
+    let files = reverted(sim.files(), &before, old, PAGER);
+    let mut sim = Sim::with_files(8, Config::default(), files);
+    finished(&mut sim, |rt| {
+        let (pager, _) = Pager::open(rt.clone(), &options).unwrap();
+        assert_eq!(Some(damage), CommitLog::open(&pager, root).err());
+        let txns = Transactions::open(rt, &pager, root).unwrap();
+        assert_eq!(Some(damage), TxnProbe::of(&txns).commit_log_damage());
+        assert_eq!(
+            Some(&damage.damage),
+            Probe::of(&pager).records().pages().get(&old)
+        );
+        let intact = Xid(3 * per + 1);
+        let status = txns.commit_log().status(&pager, intact);
+        assert_eq!(Ok(Status::InProgress), status, "{intact:?} on page 3");
+    });
 }
