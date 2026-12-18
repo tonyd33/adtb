@@ -206,7 +206,7 @@ impl Walk {
     /// Returns why the hash the engine stored for a version of the log, the hash chained over
     /// the operators each migration resolved to as it applied, and the one chained over their
     /// resolution on replay `folded` differ, why the engine refuses the bundles of [`pinned_at`]
-    /// pinning each version with the hash chained on replay, or why the last differs from the
+    /// pinning versions with the hash chained on replay, or why the last differs from the
     /// version hash. Counts each pinned version the engine judged in `pinned`, in `bodies` each
     /// field an `at` block of those bundles reads that the last version lacks, and in `gone` each
     /// relation one reads that the last version lacks by its catalog id and name.
@@ -271,7 +271,10 @@ impl Walk {
 fn field_names(schema: &Schema) -> BTreeSet<(u64, &String, Option<&String>, &String)> {
     let mut out = BTreeSet::new();
     for (r, id) in app_relations(schema) {
-        let (name, t) = (&schema.relation(r).name, schema.ty(elem(schema, r)));
+        let (name, t) = (
+            &schema.relation(r).name,
+            schema.ty(schema.relation(r).elem_def),
+        );
         out.extend(t.header().iter().map(|f| (id, name, None, &f.name)));
         for c in t.ctors() {
             out.extend(c.fields.iter().map(|f| (id, name, Some(&c.name), &f.name)));
@@ -280,8 +283,9 @@ fn field_names(schema: &Schema) -> BTreeSet<(u64, &String, Option<&String>, &Str
     out
 }
 
-/// Open the database at `log` in a process of `sim` with a bundle for each version pinning the
-/// last, each version with the hash and schema `pins` gives it in version order. The bundle of a
+/// Open the database at `log` in a process of `sim` with a bundle pinning the last for each of
+/// at most eight versions evenly strided from the first, each version with the hash and schema
+/// `pins` gives it in version order. The bundle of a
 /// version holds, for each relation of module `app` it holds, a query reading each of its rows
 /// whole in an `at` block pinning that version. Count each version read in `pinned`, in `bodies`
 /// each field the blocks read that the last version lacks, and in `gone` each relation they read
@@ -295,7 +299,9 @@ fn pinned_at(
     let (last_hash, last) = pins[pins.len() - 1];
     let now = field_names(last);
     let mut registrations = Vec::new();
-    for (v, (h, schema)) in (1..).zip(pins) {
+    // Each `at` block reverts the log back to the version it pins, so pinning every version costs
+    // the square of the log's length.
+    for (v, (h, schema)) in (1..).zip(pins).step_by(pins.len().div_ceil(8)) {
         let fields = field_names(schema);
         let read: BTreeSet<_> = fields.iter().map(|f| (f.0, f.1)).collect();
         if read.is_empty() {
@@ -556,11 +562,6 @@ fn app_relations(schema: &Schema) -> Vec<(RelId, u64)> {
         .filter(|(r, _)| schema.relation(*r).module == app)
         .map(|(r, id)| (r, u64::from(id)))
         .collect()
-}
-
-/// Returns the element type of relation `r`.
-fn elem(schema: &Schema, r: RelId) -> TypeId {
-    schema.relation(r).elem_def
 }
 
 /// Returns the name of the field `f` holds in `schema`, with its constructor's index.

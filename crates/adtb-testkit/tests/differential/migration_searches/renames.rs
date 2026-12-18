@@ -25,7 +25,7 @@ fn witnesses(schema: &Schema) -> String {
     let mut out = String::from("module app\n");
     for (r, _) in app_relations(schema) {
         let rel = schema.relation(r);
-        let t = elem(schema, r);
+        let t = schema.relation(r).elem_def;
         let ty = schema.ty(t);
         let name = &rel.name;
         let tn = &ty.name;
@@ -95,7 +95,7 @@ fn witnesses(schema: &Schema) -> String {
 fn twins(schema: &Schema) -> String {
     let mut out = format!("module {TWIN}\nadd module {TWIN}\n");
     for (r, _) in app_relations(schema) {
-        let t = elem(schema, r);
+        let t = schema.relation(r).elem_def;
         if !is_sum(schema, t) {
             continue;
         }

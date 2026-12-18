@@ -76,7 +76,7 @@ fn covers(
     let mut all = BTreeMap::new();
     for (r, rel_id) in app_relations(schema) {
         let rel = schema.relation(r);
-        let t = elem(schema, r);
+        let t = schema.relation(r).elem_def;
         let ty = schema.ty(t);
         let names: Vec<&str> = ty.ctors().iter().map(|c| c.name.as_str()).collect();
         let held: Held = keyed(case, rows, &rel.name)

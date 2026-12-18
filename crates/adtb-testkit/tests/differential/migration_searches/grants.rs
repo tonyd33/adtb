@@ -44,7 +44,7 @@ fn granting(schema: &Schema) -> Vec<String> {
             grant(format!("{p} {name}"));
         }
         grant(format!("retag {name} -> {name}"));
-        let def = schema.ty(elem(schema, r));
+        let def = schema.ty(schema.relation(r).elem_def);
         let ctors = def.ctors();
         let Some(first) = ctors.first() else {
             continue;
@@ -185,7 +185,7 @@ fn each_constructor(schema: &Schema) -> String {
     let mut out = String::from("module app\n");
     for (r, _) in app_relations(schema) {
         let name = &schema.relation(r).name;
-        for c in schema.ty(elem(schema, r)).ctors() {
+        for c in schema.ty(schema.relation(r).elem_def).ctors() {
             out.push_str(&format!("grant read {name}.{} to {STEER}\n", c.name));
         }
     }
