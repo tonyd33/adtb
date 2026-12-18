@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::{fmt, io};
 
 use super::flat::{Reader, Tab};
 use super::schema::{Plan, check, kids, resolve};
@@ -94,55 +95,118 @@ impl Meter {
 /// type's domain or more than `budget` allows; never read past `bytes` or allocate past what the
 /// budget and `bytes` bound.
 pub fn read(bytes: &[u8], file: &FileSchema, budget: &mut Budget) -> R<Vec<Batch>> {
-    let mut msgs = Messages { bytes, at: 0 };
-    let (r, kind, header, _) = msgs.next()?.ok_or(bad("a stream with no schema"))?;
-    if kind != 1 {
-        return Err(bad("a stream that does not start with its schema"));
-    }
-    if r.num(header, 0, 2, 0)? != 0 {
-        return Err(bad("a big-endian stream"));
-    }
-    let got = r.tables(header, 1)?;
-    if got.len() != file.fields.len() {
-        let path = "schema".into();
-        return Err(IpcError::SchemaDiffers {
-            path,
-            what: "column count",
-        });
-    }
-    let plans = (file.fields.iter().zip(got))
-        .map(|(f, g)| check(r, g, (&f.name, form(&f.ty)), false, ""))
-        .collect::<R<Vec<_>>>()?;
-    let per_row: usize = file.fields.iter().map(|f| cost(form(&f.ty))).sum();
-    let mut meter = Meter {
-        caps: [
-            budget.rows,
-            budget.rows.saturating_mul(per_row),
-            bytes.len(),
-        ],
-        used: [0; 3],
-    };
-    let mut names = HashMap::new();
-    for (f, p) in file.fields.iter().zip(&plans) {
-        enums(form(&f.ty), p, &mut names);
-    }
-    let mut dicts = HashMap::new();
+    let mut batches = Batches::new(bytes, bytes.len(), file, budget)?;
     let mut out = Vec::new();
     let read = (|| {
-        while let Some((r, kind, header, body)) = msgs.next()? {
-            match kind {
-                2 => dictionary(r, (header, body), &names, &mut dicts, &mut meter)?,
-                3 => out.push(record_batch(
-                    r, header, body, file, &plans, &dicts, &mut meter,
-                )?),
-                _ => return Err(bad("a message neither a dictionary nor a record batch")),
-            }
+        while let Some(b) = batches.next_batch()? {
+            out.push(b);
         }
         Ok(())
     })();
-    budget.datums = meter.used[DATUMS];
-    budget.bytes = meter.used[BYTES];
+    budget.datums = batches.meter.used[DATUMS];
+    budget.bytes = batches.meter.used[BYTES];
     read.map(|()| out)
+}
+
+/// The record batches of an Arrow IPC stream read from a source one message at a time, each
+/// refused as [`read`] refuses it.
+pub struct Batches<'f, S> {
+    msgs: Messages<S>,
+    file: &'f FileSchema,
+    plans: Vec<Plan>,
+    names: Enums<'f>,
+    dicts: HashMap<i64, Vec<Option<usize>>>,
+    meter: Meter,
+}
+
+impl<S> fmt::Debug for Batches<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Batches").finish_non_exhaustive()
+    }
+}
+
+impl<'f, S: io::Read> Batches<'f, S> {
+    /// Returns the batches of the stream of `len` bytes `src` reads, once its schema message
+    /// reads and is `file`'s, charged against `budget`.
+    ///
+    /// Postcondition: no message is held past the one being read, and none is read past `len`.
+    pub fn new(src: S, len: usize, file: &'f FileSchema, budget: &Budget) -> R<Self> {
+        let mut msgs = Messages {
+            src,
+            left: len,
+            buf: Vec::new(),
+            meta: 0,
+        };
+        if !msgs.next()? {
+            return Err(bad("a stream with no schema"));
+        }
+        let (r, kind, header, _) = msgs.message()?;
+        if kind != 1 {
+            return Err(bad("a stream that does not start with its schema"));
+        }
+        if r.num(header, 0, 2, 0)? != 0 {
+            return Err(bad("a big-endian stream"));
+        }
+        let got = r.tables(header, 1)?;
+        if got.len() != file.fields.len() {
+            let path = "schema".into();
+            return Err(IpcError::SchemaDiffers {
+                path,
+                what: "column count",
+            });
+        }
+        let plans = (file.fields.iter().zip(got))
+            .map(|(f, g)| check(r, g, (&f.name, form(&f.ty)), false, ""))
+            .collect::<R<Vec<_>>>()?;
+        let per_row: usize = file.fields.iter().map(|f| cost(form(&f.ty))).sum();
+        let meter = Meter {
+            caps: [budget.rows, budget.rows.saturating_mul(per_row), len],
+            used: [0; 3],
+        };
+        let mut names = HashMap::new();
+        for (f, p) in file.fields.iter().zip(&plans) {
+            enums(form(&f.ty), p, &mut names);
+        }
+        Ok(Batches {
+            msgs,
+            file,
+            plans,
+            names,
+            dicts: HashMap::new(),
+            meter,
+        })
+    }
+
+    /// Returns the next record batch, reading the dictionaries before it, or `None` past the
+    /// end marker.
+    pub fn next_batch(&mut self) -> R<Option<Batch>> {
+        while self.msgs.next()? {
+            let (r, kind, header, body) = self.msgs.message()?;
+            match kind {
+                2 => dictionary(
+                    r,
+                    (header, body),
+                    &self.names,
+                    &mut self.dicts,
+                    &mut self.meter,
+                )?,
+                3 => {
+                    let b = record_batch(
+                        r,
+                        header,
+                        body,
+                        self.file,
+                        &self.plans,
+                        &self.dicts,
+                        &mut self.meter,
+                    )?;
+                    return Ok(Some(b));
+                }
+                _ => return Err(bad("a message neither a dictionary nor a record batch")),
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn dictionary(
@@ -238,48 +302,75 @@ fn transpose(cols: Vec<Vec<Datum>>, n: usize) -> Vec<Vec<Datum>> {
 /// A message's metadata, kind, header and body.
 type Message<'a> = (Reader<'a>, i64, Tab, &'a [u8]);
 
-struct Messages<'a> {
-    bytes: &'a [u8],
-    at: usize,
+/// The messages of a stream, the one last read held whole: its metadata, then its body.
+struct Messages<S> {
+    src: S,
+    /// The bytes of the stream not yet read.
+    left: usize,
+    buf: Vec<u8>,
+    /// The length of the metadata at the start of `buf`.
+    meta: usize,
 }
 
-impl<'a> Messages<'a> {
-    /// Returns the next message, or `None` at the end marker.
-    fn next(&mut self) -> R<Option<Message<'a>>> {
-        let b = self.bytes;
-        let head = b
-            .get(self.at..self.at + 8)
-            .ok_or(bad("a stream without its end marker"))?;
-        if head[..4] != [0xff; 4] {
+impl<S: io::Read> Messages<S> {
+    /// Append the next `n` bytes of the stream to `buf`, failing with `what` when the stream
+    /// holds fewer.
+    fn take(&mut self, n: usize, what: &'static str) -> R<()> {
+        if n > self.left {
+            return Err(bad(what));
+        }
+        let at = self.buf.len();
+        self.buf.resize(at + n, 0);
+        self.src.read_exact(&mut self.buf[at..]).map_err(|e| {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                bad(what)
+            } else {
+                IpcError::Unread(e.kind())
+            }
+        })?;
+        self.left -= n;
+        Ok(())
+    }
+
+    /// Read the next message into `buf`. Returns `false` at the end marker.
+    fn next(&mut self) -> R<bool> {
+        self.buf.clear();
+        self.take(8, "a stream without its end marker")?;
+        if self.buf[..4] != [0xff; 4] {
             return Err(bad("a message without the continuation marker"));
         }
-        let len = i32::from_le_bytes(head[4..].try_into().unwrap());
+        let len = i32::from_le_bytes(self.buf[4..8].try_into().unwrap());
         if len == 0 {
-            if self.at + 8 != b.len() {
+            if self.left != 0 {
                 return Err(bad("bytes past the end marker"));
             }
-            return Ok(None);
+            return Ok(false);
         }
         let len = usize::try_from(len).map_err(|_| bad("a negative metadata length"))?;
         if len % 8 != 0 {
             return Err(bad("metadata not padded to a multiple of 8 bytes"));
         }
-        let start = self.at + 8 + len;
-        let meta = b
-            .get(self.at + 8..start)
-            .ok_or(bad("metadata past the end of the stream"))?;
-        let r = Reader(meta);
+        self.buf.clear();
+        self.take(len, "metadata past the end of the stream")?;
+        self.meta = len;
+        let r = Reader(&self.buf);
         let m = r.root()?;
         if r.num(m, 0, 2, 0)? != 4 {
             return Err(bad("a metadata version other than V5"));
         }
-        let header = r.table(m, 2)?.ok_or(bad("a message with no header"))?;
         let body_len =
             usize::try_from(r.num(m, 3, 8, 0)?).map_err(|_| bad("a negative body length"))?;
-        let end = start.checked_add(body_len).filter(|e| *e <= b.len());
-        let body = &b[start..end.ok_or(bad("a body past the end of the stream"))?];
-        self.at = start + body_len;
-        Ok(Some((r, r.num(m, 1, 1, 0)?, header, body)))
+        self.take(body_len, "a body past the end of the stream")?;
+        Ok(true)
+    }
+
+    /// Returns the message [`Messages::next`] read last.
+    fn message(&self) -> R<Message<'_>> {
+        let (meta, body) = self.buf.split_at(self.meta);
+        let r = Reader(meta);
+        let m = r.root()?;
+        let header = r.table(m, 2)?.ok_or(bad("a message with no header"))?;
+        Ok((r, r.num(m, 1, 1, 0)?, header, body))
     }
 }
 

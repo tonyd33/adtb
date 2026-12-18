@@ -23,6 +23,15 @@ pub fn write<'a>(
     batches: impl IntoIterator<Item = &'a Batch>,
     out: &mut impl Write,
 ) -> io::Result<()> {
+    write_head(file, out)?;
+    for batch in batches {
+        write_batch(file, batch, out)?;
+    }
+    write_end(out)
+}
+
+/// Write the schema and dictionaries that start an Arrow IPC stream of `file`'s columns.
+pub fn write_head(file: &FileSchema, out: &mut impl Write) -> io::Result<()> {
     let (schema, dicts) = schema::schema(file);
     message(out, 1, schema, &[])?;
     for (id, cs) in dicts.into_iter().enumerate() {
@@ -42,20 +51,31 @@ pub fn write<'a>(
             .num(2, 1, 0, 0);
         message(out, 2, d, &b.data)?;
     }
-    for batch in batches {
-        if batch.schema() != file.schema() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a batch's schema is not the stream's",
-            ));
-        }
-        let mut b = Body::default();
-        for (i, f) in file.fields.iter().enumerate() {
-            let ds: Vec<Datum> = (0..batch.len()).map(|r| batch.datum(i, r)).collect();
-            b.column(form(&f.ty), &ds.iter().map(Some).collect::<Vec<_>>(), false);
-        }
-        message(out, 3, b.record_batch(batch.len()), &b.data)?;
+    Ok(())
+}
+
+/// Write `batch` as the next record batch of a stream [`write_head`] started for `file`.
+///
+/// Preconditions: as [`write`]'s.
+///
+/// Errors: `InvalidInput`, writing nothing, when the batch's schema is not `file`'s.
+pub fn write_batch(file: &FileSchema, batch: &Batch, out: &mut impl Write) -> io::Result<()> {
+    if batch.schema() != file.schema() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a batch's schema is not the stream's",
+        ));
     }
+    let mut b = Body::default();
+    for (i, f) in file.fields.iter().enumerate() {
+        let ds: Vec<Datum> = (0..batch.len()).map(|r| batch.datum(i, r)).collect();
+        b.column(form(&f.ty), &ds.iter().map(Some).collect::<Vec<_>>(), false);
+    }
+    message(out, 3, b.record_batch(batch.len()), &b.data)
+}
+
+/// Write the marker that ends a stream.
+pub fn write_end(out: &mut impl Write) -> io::Result<()> {
     out.write_all(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
 }
 

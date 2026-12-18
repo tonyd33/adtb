@@ -16,8 +16,8 @@ use super::{Schema, Type};
 use crate::exec::Val;
 use crate::key::{CtorId, Scalar, Value};
 
-pub use read::read;
-pub use write::write;
+pub use read::{Batches, read};
+pub use write::{write, write_batch, write_end, write_head};
 
 /// A column or field: its name and type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +128,8 @@ pub enum IpcError {
     },
     /// The stream holds more than its [`Budget`] allows of `what`.
     OverBudget(&'static str),
+    /// The source of the stream failed to read with this kind of error.
+    Unread(std::io::ErrorKind),
 }
 
 /// What one [`read`] may materialise.
@@ -191,6 +193,7 @@ impl fmt::Display for IpcError {
                 what,
             } => write!(f, "a value of column {column} does not convert: {what}"),
             IpcError::OverBudget(what) => write!(f, "the stream holds more {what} than allowed"),
+            IpcError::Unread(kind) => write!(f, "the stream's source failed to read: {kind}"),
         }
     }
 }
