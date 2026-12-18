@@ -1,0 +1,16 @@
+# A call whose renewal of its bundle's lease, under the bundle writer lock, meets a damaged page of
+# the bundles heap is refused naming the database, and marks it.
+use dump-app
+
+register s-1.0 pins 1 edition "2026-10" lease 1d
+  query hello () -> Text = "hi"
+
+advance 20h
+
+damage heap catalog::bundles Bundle
+
+call s-1.0 1 fatal Quarantined { what: "the database" }
+
+probe marks
+----
+the database
