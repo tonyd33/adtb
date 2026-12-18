@@ -1,0 +1,16 @@
+# A vacuum whose sweep of the large-value store meets a chunk no version counts whose writer is past
+# the reservation refuses the chunk's page as out of frame, and the relation is quarantined.
+use pages
+
+scribble large app::notes Note
+  slot 0 count 0
+
+scribble large app::notes Note
+  slot 0 writer unreserved
+
+fatal Quarantined { what: "app::notes.Note" }
+  vacuum notes
+
+probe damage
+----
+large app::notes Note: Shape(Frame)

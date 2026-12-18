@@ -8,7 +8,7 @@ use adtb_testkit::process;
 use super::super::{Error as HeapError, FieldType, Heap};
 use crate::key::{Scalar, Value};
 use crate::mvcc::{StatusError, Transactions, Xid};
-use crate::storage::{Damage, Options, PageError, Pager, Pid, Shape, Walk};
+use crate::storage::{Damage, Options, PageError, Pager, Pid, Shape};
 
 const PAST: Xid = Xid(1 << 40);
 
@@ -82,34 +82,6 @@ fn a_status_lookup_of_a_version_whose_header_changed_before_the_latch_reads_agai
             Err(refused_page(page)),
             kept.looked_up(&pager, unreserved())
         );
-        assert_eq!(BTreeMap::from([(page, FRAME)]), pager.damaged());
-        pager.close();
-    });
-}
-
-#[test]
-fn a_sweep_meeting_a_chunk_of_an_unreserved_writer_refuses_its_page() {
-    process::once(6, |rt| {
-        let pager = Pager::create(rt.clone(), &options()).unwrap();
-        let txns = Transactions::create(rt, &pager).unwrap();
-        let fields = vec![
-            FieldType::Scalar(Scalar::I64),
-            FieldType::Scalar(Scalar::Bytes),
-        ];
-        let heap = Heap::create(&pager, 41, 40, fields).unwrap();
-        let large = heap.large();
-        let row = [Value::I64(1), Value::Bytes(vec![7; 20_000])];
-        heap.insert(&pager, PAST, &row).unwrap();
-        let head = heap.out_of_line(&pager).unwrap().unwrap()[0].first;
-        large.recount(&pager, head, 0).unwrap();
-        let page = Pid(head.page());
-        let resolved = |x| txns.resolved(&pager, x);
-        let got = large.sweep(
-            &crate::vacuum::Vacuuming::unheld(&pager, &txns),
-            resolved,
-            &mut || true,
-        );
-        assert_eq!(Err::<Walk, _>(refused_page(page)), got);
         assert_eq!(BTreeMap::from([(page, FRAME)]), pager.damaged());
         pager.close();
     });
