@@ -942,20 +942,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use adtb_sys::os::{Backend, OsRuntime};
-    use adtb_testkit::scratch::Scratch;
-
     use super::Allocation;
     use crate::storage::recovery::replaying_for_test;
-
-    fn runtime(scratch: &Scratch) -> OsRuntime {
-        OsRuntime::new(scratch.path(), Backend::Pool { threads: 1 })
-    }
+    use crate::storage::tests::Bed;
 
     #[test]
     fn the_started_count_never_falls() {
-        let scratch = Scratch::new("storage", "alloc-started");
-        let rt = runtime(&scratch);
+        let rt = Bed::new("alloc-started").rt();
         let alloc = Allocation::new(4);
         alloc.lock(&rt).committed(std::iter::empty(), None);
         assert_eq!(4, alloc.started());

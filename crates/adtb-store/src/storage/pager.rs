@@ -1426,7 +1426,14 @@ impl<R: Runtime> Pager<R> {
     ) -> Lsn {
         let allocated: Vec<Pid> = new.map(|n| n.allocated().collect()).unwrap_or_default();
         let freed = new.map_or(&[][..], Reservation::freed);
-        page::check_edits(edits.iter().flatten(), self.page_size);
+        assert!(
+            edits.iter().flatten().all(|e| page::edit_fits(
+                e.offset as usize,
+                e.bytes.len(),
+                self.page_size
+            )),
+            "an edit writes outside its page's contents"
+        );
         let mut append = self.append();
         let mut last = append.log.log.next_lsn();
         for (g, edits) in guards.iter_mut().zip(edits) {

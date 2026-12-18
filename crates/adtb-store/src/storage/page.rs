@@ -136,13 +136,14 @@ pub fn flags(page: &[u8]) -> u16 {
 
 /// Returns the bytes that set a page's format, kind and owner, to be written at [`FIRST_EDITABLE`].
 pub fn header_edit(format: u16, kind: PageKind, owner: u32, flags: u16) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEADER_LEN - FIRST_EDITABLE);
-    out.extend_from_slice(&format.to_le_bytes());
-    out.extend_from_slice(&(kind as u16).to_le_bytes());
-    out.extend_from_slice(&owner.to_le_bytes());
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&[0; 2]);
-    out
+    [
+        &format.to_le_bytes()[..],
+        &(kind as u16).to_le_bytes(),
+        &owner.to_le_bytes(),
+        &flags.to_le_bytes(),
+        &[0; 2],
+    ]
+    .concat()
 }
 
 fn checksum(pid: Pid, page: &[u8]) -> u32 {
@@ -164,8 +165,8 @@ pub fn seal(pid: Pid, page: &mut [u8]) {
 
 /// Write into the header of `page` a checksum it fails as page `pid`.
 pub(super) fn spoil(pid: Pid, page: &mut [u8]) {
-    let sum = !checksum(pid, page);
-    page[CHECKSUM..CHECKSUM + 4].copy_from_slice(&sum.to_le_bytes());
+    seal(pid, page);
+    page[CHECKSUM] ^= 1;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,14 +188,7 @@ pub(super) fn verify(pid: Pid, page: &[u8]) -> Verdict {
     }
 }
 
-/// Panic unless every edit of `edits` writes inside the contents of a page of `size` bytes.
-pub(super) fn check_edits<'a>(edits: impl Iterator<Item = &'a super::record::Edit>, size: usize) {
-    for e in edits {
-        let at = e.offset as usize;
-        assert!(
-            at >= FIRST_EDITABLE && at + e.bytes.len() <= size,
-            "edit of {} bytes at {at} is outside the page's contents",
-            e.bytes.len()
-        );
-    }
+/// Returns whether `len` bytes written at `at` lie inside the contents of a page of `size` bytes.
+pub(super) fn edit_fits(at: usize, len: usize, size: usize) -> bool {
+    (FIRST_EDITABLE..=size).contains(&at) && len <= size - at
 }

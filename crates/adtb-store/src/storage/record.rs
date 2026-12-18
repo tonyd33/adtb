@@ -1,5 +1,5 @@
 use super::error::{Damage, Shape, Undecoded};
-use super::page::array_at;
+use super::page::{array_at, edit_fits};
 use super::{Lsn, Pid, Position};
 
 /// Bytes written at `offset` of a page.
@@ -372,8 +372,9 @@ impl Record {
     }
 
     /// Returns the record at the start of `bytes`, of a file whose pages are `page_size` bytes,
-    /// and the number of bytes it takes. An image whose zero run does not fit a page of
-    /// `page_size` bytes is malformed.
+    /// and the number of bytes it takes. A page record naming a file header page, an edit
+    /// outside the contents of a page of `page_size` bytes and an image whose zero run does not
+    /// fit such a page are malformed.
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(
@@ -397,6 +398,9 @@ impl Record {
                 for _ in 0..n {
                     let offset = b.u32()?;
                     let len = b.u32()? as usize;
+                    if !edit_fits(offset as usize, len, page_size) {
+                        return Err(Malformed);
+                    }
                     edits.push(Edit {
                         offset,
                         bytes: b.take(len)?.to_vec(),
@@ -470,7 +474,7 @@ impl Record {
             CLOSED => Record::Closed,
             _ => return Err(Malformed),
         };
-        if !b.bytes.is_empty() {
+        if !b.bytes.is_empty() || record.page().is_some_and(|(pid, _)| pid < Pid::FIRST_DATA) {
             return Err(Malformed);
         }
         Ok((record, PREFIX + len))

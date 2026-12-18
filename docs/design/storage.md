@@ -604,7 +604,9 @@ An image leaves out the page's first longest run of zero bytes and
 records the run's offset and length; a page with no zero byte records a
 run of length 0. A batch holding an image whose run starts past the
 bytes it holds, or whose bytes and run do not add up to the file's page
-size, does not decode, and recovery refuses the log.
+size, does not decode, and recovery refuses the log. So does a batch
+holding a page record that names page 0 or 1, or a page change with an
+edit that starts before byte 12 or ends past the page size.
 
 A consumer that dirties a page by a change it does not log as a
 record (kill bits, [indexes.md §8](indexes.md#8-notes-for-the-implementation))
