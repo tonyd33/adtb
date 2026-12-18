@@ -246,7 +246,3 @@ pub(crate) fn each_batch<E: From<IpcError>>(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "arrows_tests.rs"]
-mod tests;

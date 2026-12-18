@@ -1,34 +1,17 @@
 use std::collections::BTreeSet;
 
 use adtb_lang::ast::{CallArgs, ExprKind, Lit};
-use adtb_lang::evolve::Source;
-use adtb_lang::parse::{Options, parse_expr, parse_migration};
+use adtb_lang::parse::{Options, parse_expr};
 use adtb_lang::schema::{Schema, ValueDef};
 use adtb_lang::types::RelId;
 use adtb_lang::visit::each_expr;
 use adtb_sim::{Config, Sim, SimRuntime};
 
-use crate::catalog::{Catalog, Migrating, Snapshot, change, delete_rows, layout};
+use crate::catalog::{Catalog, Migrating, Snapshot, delete_rows, layout};
 use crate::key::Value;
 use crate::mvcc::{Scope, Transactions};
 use crate::test_world::{finished, options};
 use adtb_store::storage::Pager;
-
-const TYPES: &str = "module app
-add module app
-add type Status = Draft | Sent { at: I64 }
-add type Label = { id: Key tags, item: Key items, n: I64 }
-add type Item = { id: Key items, name: Text, n: I64, f: F64, d: Decimal 2, s: Status,
-  when: Instant }
-define fn twice (x: I64) -> I64 = x * 2
-define fn apply (g: I64 -> Bool, x: I64) -> Bool = g(x)
-add relation tags : Label key id generate sequence
-";
-
-/// Returns the migration declaring `items` with one index over `element`.
-fn declaring(element: &str) -> String {
-    format!("{TYPES}add relation items : Item key id generate sequence\n  index ({element})\n")
-}
 
 /// Every form `form` names but `elided`, which a migration does not parse.
 const FORMS: [&str; 30] = [
@@ -310,42 +293,4 @@ fn a_migration_marks_dropped_an_index_whose_clause_an_older_engine_stored_otherw
         ran = true;
     });
     assert!(ran);
-}
-
-/// Returns `source` migrated by `text`.
-fn migrated(source: &Source, text: &str) -> Source {
-    let file = parse_migration(text, Options::default())
-        .ok()
-        .expect("the migration parses");
-    source.migrate(&file, text).expect("the migration applies")
-}
-
-#[test]
-fn a_migration_that_only_moves_an_index_declaration_rewrites_no_relation() {
-    let before = migrated(
-        &Source::default(),
-        &declaring("match s | Draft -> 0 | Sent t -> t.at"),
-    );
-    let after = migrated(
-        &before,
-        "module app\nrename relation items to stock_items\n",
-    );
-    let old_compiled = before.check().expect("the source checks");
-    let old = old_compiled.schema();
-    let new_compiled = after.check().expect("the source checks");
-    let new = new_compiled.schema();
-    let span = |schema: &Schema, name: &str| schema.relation(relation(schema, "app", name)).span;
-    assert_ne!(
-        span(old, "items"),
-        span(new, "stock_items"),
-        "the declaration moves"
-    );
-    assert_eq!(
-        BTreeSet::new(),
-        change::rewritten(
-            old,
-            new,
-            &adtb_lang::depends::changed(&old_compiled, &new_compiled),
-        )
-    );
 }

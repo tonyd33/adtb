@@ -32,11 +32,6 @@ add relation payments : Payment
   index (customer)
 ";
 
-fn opened(rt: &SimRuntime, log: &[&str]) -> Database<SimRuntime> {
-    open::open(rt, open::FILE, &Log::new(log.iter().copied()), &options(4))
-        .unwrap_or_else(|e| panic!("the database opens at {}: {e:?}", log.len()))
-}
-
 fn write(db: &Database<SimRuntime>, text: &str) {
     db.query_text(text, &[], &CallOptions::default())
         .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
@@ -52,7 +47,7 @@ const CUSTOMERS: &str = r#"transact
 fn after(seed: u64, later: &[&str], body: impl FnOnce(Result<Database<SimRuntime>, OpenError>)) {
     let mut sim = Sim::new(seed, Config::default());
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[SHOP]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP]), &options(4));
         write(&db, CUSTOMERS);
     });
     let mut log = vec![SHOP];
@@ -106,7 +101,7 @@ fn assert_clean(pager: &Pager<SimRuntime>, catalog: &Catalog, txns: &Transaction
 }
 
 /// Returns the version the catalog of `files` opens at, after checking it verifies clean.
-fn reopened(seed: u64, files: std::collections::BTreeMap<String, Vec<u8>>) -> u64 {
+fn version_after(seed: u64, files: std::collections::BTreeMap<String, Vec<u8>>) -> u64 {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     let mut version = None;
     finished(&mut sim, |rt| {
@@ -133,7 +128,7 @@ fn a_crash_at_every_flush_of_a_second_migration_reopens_to_all_or_none_of_it() {
     let mut versions = Vec::new();
     for at in flushes {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        versions.push(reopened(seed + at as u64, files));
+        versions.push(version_after(seed + at as u64, files));
     }
     assert_eq!(Some(&1), versions.first());
     assert_eq!(Some(&2), versions.last());
@@ -156,7 +151,7 @@ fn a_crash_between_flushes_of_a_second_migration_reopens_to_all_or_none_of_it() 
     let mut versions = BTreeSet::new();
     for at in (start..n).step_by((n - start).div_ceil(20)) {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        versions.insert(reopened(seed + at as u64, files));
+        versions.insert(version_after(seed + at as u64, files));
     }
     assert_eq!(BTreeSet::from([1, 2]), versions);
 }
@@ -173,11 +168,11 @@ split constructor Payment.Card into Visa { digits: Text } | Other { digits: Text
     sim.record();
     let mut start = 0;
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[SHOP]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP]), &options(4));
         write(&db, CUSTOMERS);
         db.close().expect("the database closes");
         start = rt.recorded();
-        let db = opened(&rt, &[SHOP, split]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP, split]), &options(4));
         db.close().expect("the database closes");
     });
     let recording = sim.recording();
@@ -191,7 +186,7 @@ split constructor Payment.Card into Visa { digits: Text } | Other { digits: Text
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
         let mut sim = Sim::with_files(seed + at as u64, Config::default(), files);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[SHOP, split]);
+            let db = open::opened(&rt, open::FILE, &Log::new([SHOP, split]), &options(4));
             assert_eq!(
                 vec![r#""4242""#],
                 query(&db, "from p in payments.Visa select p.digits"),
@@ -215,13 +210,18 @@ fn a_crash_at_every_flush_of_a_revert_with_a_fill_reopens_to_the_revert_with_its
     sim.record();
     let mut start = 0;
     run(&mut sim, |rt| {
-        let db = opened(&rt, &[SHOP]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP]), &options(4));
         write(&db, CUSTOMERS);
         db.close().expect("the database closes");
-        let db = opened(&rt, &[SHOP, drop_field]);
+        let db = open::opened(&rt, open::FILE, &Log::new([SHOP, drop_field]), &options(4));
         db.close().expect("the database closes");
         start = rt.recorded();
-        let db = opened(&rt, &[SHOP, drop_field, revert]);
+        let db = open::opened(
+            &rt,
+            open::FILE,
+            &Log::new([SHOP, drop_field, revert]),
+            &options(4),
+        );
         db.close().expect("the database closes");
     });
     let recording = sim.recording();
@@ -235,7 +235,12 @@ fn a_crash_at_every_flush_of_a_revert_with_a_fill_reopens_to_the_revert_with_its
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
         let mut sim = Sim::with_files(seed + at as u64, Config::default(), files);
         run(&mut sim, |rt| {
-            let db = opened(&rt, &[SHOP, drop_field, revert]);
+            let db = open::opened(
+                &rt,
+                open::FILE,
+                &Log::new([SHOP, drop_field, revert]),
+                &options(4),
+            );
             assert_eq!(
                 vec![r#""0000""#],
                 query(&db, "from p in payments.Card select p.last4"),
@@ -290,7 +295,7 @@ grant read customers to support
     let mut versions = Vec::new();
     for at in flushes {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        versions.push(reopened(seed + at as u64, files));
+        versions.push(version_after(seed + at as u64, files));
     }
     assert_eq!(Some(&1), versions.first());
     assert_eq!(Some(&2), versions.last());

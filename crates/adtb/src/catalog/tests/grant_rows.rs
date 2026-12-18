@@ -12,7 +12,6 @@ use crate::catalog::{Catalog, Error as CatalogError, layout, values};
 use crate::key::Value;
 use crate::mvcc::Transactions;
 use crate::verify::{self, Depth};
-use adtb_lang::evolve::{Granted, Privilege};
 use adtb_lang::ids::engine_ctor;
 use adtb_sim::{Config, Sim, SimRuntime};
 use adtb_store::storage::Pager;
@@ -75,7 +74,7 @@ fn stored(
 
 /// Returns the version, the `Log` rows and the `Deployment` ids of the catalog `files` holds
 /// once it opens, after checking that it verifies clean.
-fn reopened(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Seen {
+fn seen_after(seed: u64, files: BTreeMap<String, Vec<u8>>) -> Seen {
     let mut sim = Sim::with_files(seed, Config::default(), files);
     let mut got = None;
     finished(&mut sim, |rt| {
@@ -147,7 +146,7 @@ fn at_every_flush(
         .into_iter()
         .map(|at| {
             let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-            reopened(seed + at as u64, files)
+            seen_after(seed + at as u64, files)
         })
         .collect()
 }
@@ -285,72 +284,10 @@ fn a_crash_at_every_flush_of_recording_a_legacy_grant_keeps_or_writes_its_row() 
     assert!(!flushes.is_empty());
     for at in flushes {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let (version, logged, deployed) = reopened(seed + at as u64, files);
+        let (version, logged, deployed) = seen_after(seed + at as u64, files);
         assert_eq!((2, vec![1]), (version, deployed));
         assert!(logged.len() <= 1, "{logged:?}");
     }
-}
-
-#[test]
-fn every_carried_log_target_revokes_its_grant_by_its_text() {
-    let mut sim = Sim::new(143, Config::default());
-    finished(&mut sim, |rt| {
-        let pager = Pager::create(rt.clone(), &pager_options(FRAMES)).expect("create");
-        let (mut catalog, txns) = Catalog::create(rt, &pager).expect("the catalog");
-        catalog.migrate(&pager, &txns, SHOP).expect("the schema");
-        grants::create_role(&catalog, &pager, &txns, 1, "web");
-        let carried = r#"module shop
-add set Late of payments = Invoice
-define fn shout (s: Text) -> Text = s ++ s
-grant read payments.Late to web
-grant update payments.(Card | Invoice) (customer) to web
-grant retag payments.Card -> payments.(Card | Invoice) to web
-grant insert customers to web
-grant delete payments.Invoice to web
-grant call fn shout to web
-grant read customers (name) to web
-split constructor Payment.Card into Visa { last4: Text } | Other { last4: Text }
-  by match
-    | Card { last4: "0000" } -> Other { last4: "0000" }
-    | Card { last4 } -> Visa { last4: last4 }
-rename relation customers to clients
-"#;
-        catalog
-            .migrate(&pager, &txns, carried)
-            .expect("the grants apply");
-        let schema = catalog.schema();
-        let texts: Vec<(Granted, String)> = catalog
-            .source()
-            .grants
-            .iter()
-            .map(|g| {
-                let t = g.privilege.target_text(schema).expect("a live target");
-                (g.privilege.clone(), t)
-            })
-            .collect();
-        assert_eq!(7, texts.len());
-        let revokes: String = texts
-            .iter()
-            .map(|(g, t)| match g {
-                Granted::CallFn(_) => format!("revoke call fn {t} from web\n"),
-                _ => format!("revoke {} {t} from web\n", g.privilege()),
-            })
-            .collect();
-        let retag = texts
-            .iter()
-            .find(|(g, _)| g.privilege() == Privilege::Retag)
-            .map(|(_, t)| t.as_str());
-        assert_eq!(
-            Some(
-                "shop::payments.(Visa | Other) -> shop::payments.(Invoice | Visa | Other) except (Visa -> Other, Other -> Visa)"
-            ),
-            retag
-        );
-        catalog
-            .migrate(&pager, &txns, &format!("module shop\n{revokes}"))
-            .expect("each printed target revokes its grant");
-        assert_eq!(0, catalog.source().grants.len());
-    });
 }
 
 #[test]

@@ -12,13 +12,14 @@ use crate::runtime::Runtime;
 use crate::test_world::options;
 use adtb_store::storage::{Damage, Pager, Pid};
 
+use super::super::Rot;
 use super::super::deployment::{Fact, Mark, Origin};
 use super::super::ids::{CatConstraintId, CatFieldId, CatIndexId, CatRelId};
 use super::super::kept::{KeptField, KeptRow};
 use super::super::readers::Kind;
 use super::super::roots;
+use super::super::roots::RootsRow;
 use super::super::{Abandoning, Catalog, Error, LARGE, ROOTS};
-use super::{RootsRow, Rot};
 
 /// Insert `row`, unadmitted, into the roots heap `roots` as transaction `x`.
 fn insert_row<R: Runtime>(

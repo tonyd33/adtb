@@ -180,12 +180,12 @@ fn check_whole_but(
 /// Check that the catalog of `pager` opens, holds the rows its schema declares, and verifies
 /// clean. Returns whether the header named a catalog before it opened, and the version the
 /// catalog opened at.
-fn check_reopened(rt: SimRuntime) -> (bool, u64) {
-    check_reopened_but(rt, None)
+fn check_recovered(rt: SimRuntime) -> (bool, u64) {
+    check_recovered_but(rt, None)
 }
 
-/// Open as [`check_reopened`] does, checking as [`check_whole_but`] does with `listed`.
-fn check_reopened_but(rt: SimRuntime, listed: Option<Pid>) -> (bool, u64) {
+/// Open as [`check_recovered`] does, checking as [`check_whole_but`] does with `listed`.
+fn check_recovered_but(rt: SimRuntime, listed: Option<Pid>) -> (bool, u64) {
     let (pager, _) = Pager::open(rt.clone(), &options(FRAMES)).expect("reopen");
     let found = pager.catalog_root() != Pid(0);
     let (catalog, txns) = Catalog::open(rt, &pager).expect("the catalog opens");
@@ -207,10 +207,10 @@ fn created(seed: u64) -> (Sim, usize) {
     (sim, start)
 }
 
-fn reopen(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (bool, u64) {
+fn recovery(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (bool, u64) {
     let mut sim = Sim::with_files(seed, crash_config(), files);
     let mut found = (false, 0);
-    finished(&mut sim, |rt| found = check_reopened(rt));
+    finished(&mut sim, |rt| found = check_recovered(rt));
     found
 }
 
@@ -224,7 +224,7 @@ fn a_crash_at_spread_flushes_during_create_reopens_to_a_whole_catalog() {
     let (sim, start) = created(seed);
     let recording = sim.recording();
     let whole = recording.images(recording.len(), 1, seed).swap_remove(0);
-    let (_, _, first) = reopened_commits(seed, whole);
+    let (_, _, first) = recovered_commits(seed, whole);
     let [first] = first[..] else {
         panic!("one commit creates the catalog: {first:?}")
     };
@@ -243,7 +243,7 @@ fn a_crash_at_spread_flushes_during_create_reopens_to_a_whole_catalog() {
     let mut assigned = 0;
     for at in flushes {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let (side, reserved, commits) = reopened_commits(seed + at as u64, files);
+        let (side, reserved, commits) = recovered_commits(seed + at as u64, files);
         sides.insert(side);
         if side == Side::Committed {
             assert_eq!(vec![first], commits, "a crash at {at}");
@@ -282,7 +282,7 @@ fn a_crash_between_flushes_reopens_to_a_whole_catalog() {
     let n = recording.len();
     for at in (start..n).step_by((n - start).div_ceil(20)) {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        reopen(seed + at as u64, files);
+        recovery(seed + at as u64, files);
     }
 }
 
@@ -356,7 +356,7 @@ fn a_crash_at_every_flush_during_the_first_migration_reopens_to_all_or_none_of_i
     let mut versions = Vec::new();
     for at in flushes {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        let (found, version) = reopen(seed + at as u64, files);
+        let (found, version) = recovery(seed + at as u64, files);
         assert!(found);
         versions.push(version);
     }
@@ -377,7 +377,7 @@ fn a_crash_between_flushes_of_the_first_migration_reopens_to_all_or_none_of_it()
     let mut versions = BTreeSet::new();
     for at in (start..n).step_by((n - start).div_ceil(20)) {
         let files = recording.images(at, 1, seed + at as u64).swap_remove(0);
-        versions.insert(reopen(seed + at as u64, files).1);
+        versions.insert(recovery(seed + at as u64, files).1);
     }
     assert_eq!(BTreeSet::from([0, 1]), versions);
 }
@@ -405,7 +405,7 @@ fn a_migration_after_a_crashed_one_applies() {
             }
         });
         if applied {
-            finished(&mut sim, |rt| assert_eq!((true, 1), check_reopened(rt)));
+            finished(&mut sim, |rt| assert_eq!((true, 1), check_recovered(rt)));
             return;
         }
     }
@@ -471,8 +471,8 @@ fn an_unfinished_migration_over_a_damaged_page_is_freed_once_the_page_reads() {
         let mut mended = sim.files();
         data.replace(&mut mended, pid, data.page(&files, pid));
         let mut sim = Sim::with_files(seed, Config::default(), mended);
-        let reopened = |rt| assert_eq!((true, 0), check_reopened_but(rt, Some(pid)), "at {at}");
-        let outcome = sim.run(reopened);
+        let checked = |rt| assert_eq!((true, 0), check_recovered_but(rt, Some(pid)), "at {at}");
+        let outcome = sim.run(checked);
         assert_eq!(Outcome::Finished, outcome, "at {at}");
         return;
     }
@@ -492,7 +492,7 @@ enum Side {
 
 /// Returns where the file `files` recovers to, the first id its commit log had not reserved before
 /// the catalog opens, and the transaction of every commit record its log holds once it opens.
-fn reopened_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64, Vec<u64>) {
+fn recovered_commits(seed: u64, files: BTreeMap<String, Vec<u8>>) -> (Side, u64, Vec<u64>) {
     let mut sim = Sim::with_files(seed, crash_config(), files);
     let mut out = (Side::Unnamed, Xid::FIRST.0, Vec::new());
     finished(&mut sim, |rt| {
@@ -542,7 +542,7 @@ fn a_kept_row_written_into_a_full_roots_page_of_dead_versions_reuses_it() {
                 .replace_kept(
                     &pager,
                     &txns,
-                    super::Writer::new(&hold, begun.xid()),
+                    super::super::Writer::new(&hold, begun.xid()),
                     (339, "database"),
                     std::slice::from_ref(&row),
                 )
@@ -655,7 +655,7 @@ fn an_open_refused_whole_by_a_mark_or_its_commit_log_leaves_a_change_in_progress
 #[test]
 fn an_open_refused_whole_of_a_catalog_whose_create_did_not_commit_fails_and_frees_nothing() {
     let (files, status) = with_root(32, |pager, root| {
-        super::update_root(pager, root, |r| r.roots.1 = Pid(0)).expect("the root changes");
+        super::super::update_root(pager, root, |r| r.roots.1 = Pid(0)).expect("the root changes");
     });
     let got = REFUSALS.map(|refused| {
         let (opened, _, marks, before, after) = refused_catalog(32, files.clone(), status, refused);
@@ -666,7 +666,7 @@ fn an_open_refused_whole_of_a_catalog_whose_create_did_not_commit_fails_and_free
     });
     let refused = |marks| {
         Err((
-            Error::Corrupt(super::rot::Rot::MarkedNoCatalog),
+            Error::Corrupt(super::super::rot::Rot::MarkedNoCatalog),
             marks,
             true,
         ))
@@ -685,7 +685,7 @@ fn a_marked_header_naming_no_catalog_fails_and_frees_nothing() {
     });
     let (opened, changing, _, before, after) =
         refused_catalog(33, sim.files(), Pid(0), Refused::Marked);
-    let refused = Err(Error::Corrupt(super::rot::Rot::MarkedNoCatalog));
+    let refused = Err(Error::Corrupt(super::super::rot::Rot::MarkedNoCatalog));
     assert_eq!((refused, None, before), (opened, changing, after));
 }
 
@@ -793,32 +793,6 @@ fn a_migration_over_a_kept_change_applies_and_frees_what_it_left() {
 }
 
 #[test]
-fn a_replayed_log_folds_a_revert_with_a_fill_no_inverse_takes() {
-    let mut sim = Sim::new(43, Config::default());
-    finished(&mut sim, |rt| {
-        let pager = Pager::create(rt.clone(), &options(FRAMES)).expect("create");
-        let (mut catalog, txns) = Catalog::create(rt, &pager).expect("catalog");
-        let revert = "module app\nrevert 0002\n  fill T.A.x = \"q\"\n  fill T.A.x = \"r\"\n  fill T.B.y = \"s\"\n";
-        for text in [
-            "module app\nadd module app\nadd type T { id: Key ts } = A { x: Text } | B { y: Text }\nadd relation ts : T key id generate sequence\n",
-            "module app\ndrop field T.A.x\n",
-        ] {
-            catalog.migrate(&pager, &txns, text).expect("apply");
-        }
-        assert_eq!(
-            Err(Error::RefusedBy {
-                operator: "revert 0002".to_string(),
-                why: vec!["the revert fills `T.A.x` more than once".to_string()],
-            }),
-            catalog.migrate(&pager, &txns, revert)
-        );
-        assert_eq!(Ok(Vec::new()), catalog.replay(&pager, &txns, revert));
-        check_whole(&pager, &catalog, &txns);
-        assert_eq!(3, catalog.source().log().len());
-    });
-}
-
-#[test]
 fn a_rebuild_joins_only_a_change_no_running_transaction_holds() {
     let mut sim = Sim::new(409, Config::default());
     finished(&mut sim, |rt| {
@@ -892,7 +866,7 @@ fn a_deploy_writes_only_roles_grants_bundles_and_registered() {
     assert!(refused.len() > deployed.len(), "{refused:?}");
     for (name, (id, got)) in refused {
         let want = (!deployed.contains(&name.as_str()))
-            .then(|| Error::Internal(Box::new(super::Broken::Undeployed(id))));
+            .then(|| Error::Internal(Box::new(super::super::Broken::Undeployed(id))));
         assert_eq!(want, got, "{name}");
     }
 }

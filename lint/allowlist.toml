@@ -242,7 +242,6 @@
 "crates/adtb/src/api/tests/backup/mod.rs" = 1
 "crates/adtb/src/api/tests/lost_bitmap.rs" = 1
 "crates/adtb/src/history_tests.rs" = 1
-"crates/adtb/src/write/write_states_tests.rs" = 1
 
 [new_text]
 "crates/adtb/src/api/mod.rs" = 1
@@ -475,16 +474,12 @@
 "crates/adtb/src/api/tests/lost_bitmap.rs" = 1
 "crates/adtb/src/api/tests/open_damage.rs" = 6
 "crates/adtb/src/api/tests/real_file.rs" = 2
-"crates/adtb/src/catalog/catalog_tests.rs" = 4
-"crates/adtb/src/catalog/grant_rows_tests.rs" = 1
-"crates/adtb/src/catalog/oplog_tests.rs" = 2
 "crates/adtb/src/history_tests.rs" = 1
 "crates/adtb/src/test_world/load.rs" = 2
 "crates/adtb/src/test_world/open.rs" = 2
 "crates/adtb/src/test_world/write_path.rs" = 1
 "crates/adtb/src/verify/verify_tests.rs" = 1
 "crates/adtb/src/write/tests/quarantine.rs" = 2
-"crates/adtb/src/write/write_states_tests.rs" = 3
 
 [size_expects]
 "crates/adtb-conformance/src/scripted/session.rs" = 2
@@ -637,7 +632,6 @@
 "crates/adtb/src/delta/reads.rs" = 1
 "crates/adtb/src/history_tests.rs" = 3
 "crates/adtb/src/testing/plant.rs" = 1
-"crates/adtb/src/write/admit_tests.rs" = 2
 "crates/adtb/src/write/apply.rs" = 2
 "crates/adtb/src/write/mod.rs" = 2
 "crates/adtb/src/write/schema.rs" = 1

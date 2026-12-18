@@ -5,9 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use adtb_lang::evolve::Source;
 use adtb_lang::parse::{Options, parse_migration};
 
-use super::oplog::{self, Log};
+use super::super::oplog::{self, Log};
 
-const PAIRS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/catalog/hash_pairs.txt");
+const PAIRS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/catalog/tests/hash_pairs.txt"
+);
 
 /// A migration with slots, and the fillings of its slots.
 struct Pair {
@@ -61,7 +64,7 @@ fn migrated(from: &Source, text: &str) -> Result<Source, String> {
 
 /// Returns the name of each constructor of the catalog's `Operator`, in declaration order.
 fn operators() -> Vec<String> {
-    let schema = super::engine_declarations();
+    let schema = super::super::engine_declarations();
     let m = schema.module_named("catalog").expect("the catalog module");
     let t = schema.module(m).types["Operator"];
     (schema.ty(t).ctors().iter())
@@ -71,7 +74,7 @@ fn operators() -> Vec<String> {
 
 /// Returns the constructors of `Operator` the operators of the last migration of `src` log.
 fn logged(src: &Source, names: &[String]) -> BTreeSet<String> {
-    let log = Log::new(super::engine_declarations());
+    let log = Log::new(super::super::engine_declarations());
     (oplog::operators(&log, src, src.version()).iter())
         .map(|row| match row.op() {
             crate::key::Value::Sum { ctor, .. } => names[*ctor as usize].clone(),

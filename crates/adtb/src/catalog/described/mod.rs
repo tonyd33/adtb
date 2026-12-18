@@ -10,7 +10,6 @@ use super::codec::{
 use super::ids::CatCtorId;
 
 #[cfg(test)]
-#[path = "described_tests.rs"]
 mod tests;
 
 /// The fields of the header of `catalog::TypeDef`.

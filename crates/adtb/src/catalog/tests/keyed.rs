@@ -7,9 +7,9 @@ use crate::mvcc::{Begun, Cause, Hold, On, Scope, Transactions, Xid};
 use crate::test_world::options;
 use adtb_store::storage::Pager;
 
-use super::deployment::Fact;
-use super::kept::{KeptField, KeptRow};
-use super::{Catalog, Error, Writer};
+use super::super::deployment::Fact;
+use super::super::kept::{KeptField, KeptRow};
+use super::super::{Catalog, Error, Writer};
 
 /// One transaction's write of keyed storage.
 #[derive(Clone, Debug)]

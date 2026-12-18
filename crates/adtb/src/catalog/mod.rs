@@ -48,27 +48,7 @@ pub(crate) use structures::index_holder;
 pub(crate) use structures::relation_holder;
 
 #[cfg(test)]
-mod admit_tests;
-#[cfg(test)]
-mod catalog_tests;
-#[cfg(test)]
 mod commit_point_tests;
-#[cfg(test)]
-mod fn_dependents_tests;
-#[cfg(test)]
-mod grant_rows_tests;
-#[cfg(test)]
-mod hash_corpus_tests;
-#[cfg(test)]
-mod hash_pairs_tests;
-#[cfg(test)]
-mod index_text_tests;
-#[cfg(test)]
-mod keyed_tests;
-#[cfg(test)]
-mod memo_tests;
-#[cfg(test)]
-mod oplog_tests;
 #[cfg(test)]
 mod tests;
 

@@ -1,3 +1,16 @@
+mod admit;
+mod arrows;
+mod fn_dependents;
+mod grant_rows;
+mod hash_corpus;
+mod hash_pairs;
+mod index_text;
+mod keyed;
+mod lifecycle;
+mod memo;
+mod oplog;
+mod roots;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use adtb_lang::evolve::Source;
@@ -347,7 +360,7 @@ fn key_sorts(
             }
             continue;
         }
-        if path.extension().is_none_or(|e| e != "rs") || path.ends_with("catalog/tests.rs") {
+        if path.extension().is_none_or(|e| e != "rs") || path.ends_with("catalog/tests/mod.rs") {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("a source is readable");

@@ -530,7 +530,3 @@ pub(super) fn kept_row(
         fields: kept::decode(row).ok_or_else(bad)?,
     })
 }
-
-#[cfg(test)]
-#[path = "roots_tests.rs"]
-mod tests;

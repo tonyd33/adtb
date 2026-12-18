@@ -10,7 +10,7 @@ use adtb_lang::types::Ty;
 use crate::heap::FieldType;
 use crate::key::Value;
 
-use super::{layout, oplog};
+use super::super::{layout, oplog};
 
 const SAMPLE_LOG: [&str; 5] = [
     include_str!("hash_corpus/0001.adt"),
