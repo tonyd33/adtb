@@ -3,6 +3,8 @@
 mod mend;
 #[cfg(test)]
 mod scrub_tests;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;

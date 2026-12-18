@@ -37,7 +37,6 @@
 "adtb-heap" = [
   "btree",
   "consumed",
-  "mvcc",
   "storage",
   "heap",
   "history",
