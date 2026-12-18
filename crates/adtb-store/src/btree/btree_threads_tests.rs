@@ -633,7 +633,7 @@ fn threaded_crash_rounds(seed: u64, rounds: usize, cuts: usize, shape: Shape) ->
                 r.crash(Box::new(move |rt| crash_run(rt, &w, shape)));
             }
         },
-        &mut |rt, _| reopen(rt, &world, shape, &mut repaired),
+        &mut |rt, _| restarted(rt, &world, shape, &mut repaired),
     );
     (out.crashed(), repaired)
 }
@@ -642,7 +642,7 @@ fn threaded_crash_rounds(seed: u64, rounds: usize, cuts: usize, shape: Shape) ->
 /// `repaired` a reopen that finished a split. The tree must verify, repair once and then not
 /// again, own every allocated page, and hold for each thread the entries of a prefix of its
 /// operations at least as long as the durable one, to which the thread's operations are then cut.
-fn reopen(rt: SimRuntime, world: &Mutex<World>, shape: Shape, repaired: &mut usize) -> Reopen {
+fn restarted(rt: SimRuntime, world: &Mutex<World>, shape: Shape, repaired: &mut usize) -> Reopen {
     let root = world.lock().unwrap().root.unwrap();
     let (pager, _) = Pager::open(rt, &options(24)).expect("reopen");
     let tree = BTree::open(root, OWNER);

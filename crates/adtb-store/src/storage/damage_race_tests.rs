@@ -121,7 +121,7 @@ struct Window {
 }
 
 impl Window {
-    fn is_open(&self) -> bool {
+    fn is_inside(&self) -> bool {
         self.start.load(Ordering::Acquire) && !self.end.load(Ordering::Acquire)
     }
 }
@@ -154,7 +154,7 @@ fn reader(
             }
         }
         for _ in 0..16 {
-            let inside = window.is_open();
+            let inside = window.is_inside();
             marks.start.store(true, Ordering::Release);
             let read = p.read(pid).map(|g| g[HEADER_LEN]);
             marks.end.store(true, Ordering::Release);

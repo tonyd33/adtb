@@ -443,7 +443,7 @@ fn a_record_forced_before_a_whole_file_mark_is_kept_by_every_later_open_and_afte
     };
     for (what, files) in [("a crash", crash.files()), ("a close", close.files())] {
         let mut sim = Sim::with_files(SEED, Config::default(), files);
-        let opened = |sim: &mut Sim, when: &str, release: bool| {
+        let recheck = |sim: &mut Sim, when: &str, release: bool| {
             harness::finished(sim, |rt| {
                 let (pager, _) = Pager::open(rt, &options(false)).unwrap();
                 let listed = Probe::of(&pager).records().pages().get(&p).copied();
@@ -456,9 +456,9 @@ fn a_record_forced_before_a_whole_file_mark_is_kept_by_every_later_open_and_afte
                 pager.close();
             });
         };
-        opened(&mut sim, "the first open", false);
-        opened(&mut sim, "the second open", true);
-        opened(&mut sim, "the open after the release", false);
+        recheck(&mut sim, "the first open", false);
+        recheck(&mut sim, "the second open", true);
+        recheck(&mut sim, "the open after the release", false);
     }
 }
 

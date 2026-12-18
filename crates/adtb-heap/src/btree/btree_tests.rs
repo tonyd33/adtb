@@ -493,7 +493,7 @@ struct Reached {
 /// reached to `reached`. The tree must verify, repair once and then not again, pass the
 /// whole-file `verify`, and hold the entries of a prefix of its operations at least as long as
 /// the durable one, to which the world's operations are then cut.
-fn reopen(rt: SimRuntime, world: &Mutex<World>, reached: &mut Reached) -> Reopen {
+fn restarted(rt: SimRuntime, world: &Mutex<World>, reached: &mut Reached) -> Reopen {
     let root = world.lock().unwrap().root.unwrap();
     let (pager, _) = Pager::open(rt, &crash_options()).expect("reopen");
     let tree = BTree::open(root, OWNER);
@@ -584,7 +584,7 @@ fn crash_rounds(seed: u64, rounds: usize) -> Reached {
                 crash_at_a_flush(sim, &world, seed * 1000 + round as u64, round == 1);
             }
         },
-        &mut |rt, _| reopen(rt, &world, &mut reached),
+        &mut |rt, _| restarted(rt, &world, &mut reached),
     );
     reached.crashes = out.crashed();
     reached

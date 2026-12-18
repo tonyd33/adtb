@@ -1409,7 +1409,7 @@ fn planted(mut files: BTreeMap<String, Vec<u8>>, pid: Pid, lsn: Lsn) -> Sim {
 }
 
 /// Returns the end of the log recovery kept on opening `sim`, and what `body` then returns.
-fn opened<T>(sim: &mut Sim, body: impl FnOnce(&Pager<SimRuntime>) -> T) -> (Lsn, T) {
+fn recovered_with<T>(sim: &mut Sim, body: impl FnOnce(&Pager<SimRuntime>) -> T) -> (Lsn, T) {
     let mut out = None;
     let outcome = sim.run(|rt| {
         let (p, opening) = Pager::open(rt, &options(PLAIN)).expect("open");
@@ -1441,12 +1441,13 @@ fn past_end(pid: Pid, end: Lsn, found: Lsn) -> [Finding; 2] {
 fn a_second_verify_of_a_page_at_the_log_end_reports_it_again() {
     let (sim, pid, _, _) = page_past_log_end();
     let files = sim.files();
-    let (end, ()) = opened(
+    let (end, ()) = recovered_with(
         &mut Sim::with_files(1, Config::default(), files.clone()),
         |_| (),
     );
     let mut sim = planted(files, pid, end);
-    let (_, (first, again)) = opened(&mut sim, |p| (p.verify().findings, p.verify().findings));
+    let (_, (first, again)) =
+        recovered_with(&mut sim, |p| (p.verify().findings, p.verify().findings));
     assert_eq!(past_end(pid, end, end).to_vec(), first);
     assert_eq!(first, again);
 }
@@ -1482,7 +1483,7 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
         .collect();
     assert!(past.iter().any(|&(p, _)| p == pid), "{past:?}");
     let mut sim = Sim::with_files(1, Config::default(), files.clone());
-    let (end, findings) = opened(&mut sim, |p| p.verify().findings);
+    let (end, findings) = recovered_with(&mut sim, |p| p.verify().findings);
     assert_eq!(cut, end);
     let mut expected: Vec<Finding> = past
         .iter()
@@ -1501,7 +1502,7 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
     let highest = past.iter().map(|&(_, l)| l).max().unwrap();
     for append_past in [false, true] {
         let mut sim = Sim::with_files(1, Config::default(), files.clone());
-        let (_, read) = opened(&mut sim, |p| {
+        let (_, read) = recovered_with(&mut sim, |p| {
             let mut appends = 0;
             while append_past && Probe::of(p).appended() <= highest {
                 p.reserve_xids(1);
@@ -1525,7 +1526,7 @@ fn a_page_whose_only_records_are_in_the_lost_log_tail_is_an_unlogged_write() {
 fn a_change_to_a_page_past_the_log_end_is_refused_and_reported_on_every_verify() {
     let (mut sim, pid, _, past) = page_past_log_end();
     let planted = sim.files();
-    let (end, refused) = opened(&mut sim, |p| {
+    let (end, refused) = recovered_with(&mut sim, |p| {
         let refused = p.update(&[pid], |v| v[0][HEADER_LEN] ^= 1);
         refused.map(|_| ()).map_err(|e| e.damage)
     });
@@ -1537,7 +1538,8 @@ fn a_change_to_a_page_past_the_log_end_is_refused_and_reported_on_every_verify()
         },
         stale
     );
-    let (end, (first, again)) = opened(&mut sim, |p| (p.verify().findings, p.verify().findings));
+    let (end, (first, again)) =
+        recovered_with(&mut sim, |p| (p.verify().findings, p.verify().findings));
     assert_eq!(past_end(pid, end, past).to_vec(), first);
     assert_eq!(first, again);
     assert_eq!(DATA.page(&planted, pid), DATA.page(&sim.files(), pid));

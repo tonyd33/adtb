@@ -30,7 +30,7 @@ fn setup(sim: &mut Sim, heap_pages: usize) -> (Pid, Vec<Pid>) {
     })
 }
 
-fn with_open<T>(
+fn with_pager<T>(
     sim: &mut Sim,
     root: Pid,
     body: impl FnOnce(&mut Pager<SimRuntime>, &mut Transactions<SimRuntime>) -> T,
@@ -75,7 +75,7 @@ fn pick(rng: &mut Rng, set: &BTreeSet<Xid>) -> Xid {
 fn visibility_through_the_commit_log_matches_a_model() {
     let mut sim = Sim::new(21, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let mut rng = Rng::new(0x1234_5678_9abc_def1);
         let mut model = Model::default();
         let mut versions: Vec<(u64, u64)> = Vec::new();
@@ -203,7 +203,7 @@ fn commit_log_pages_fill_and_page() {
     let mut sim = Sim::new(22, Config::default());
     let (root, _) = setup(&mut sim, 0);
     let mut resolved = BTreeMap::new();
-    let (per, cap) = with_open(&mut sim, root, |pager, _| {
+    let (per, cap) = with_pager(&mut sim, root, |pager, _| {
         let mut clog = CommitLog::open(pager, root).expect("open");
         let per = clog.ids_per_page();
         let cap = (PAGE - 40) / 16;
@@ -229,7 +229,7 @@ fn commit_log_pages_fill_and_page() {
         assert!(clog.status_pages().len() > 2 * cap);
         (per, cap)
     });
-    let reserved = with_open(&mut sim, root, |pager, txns| {
+    let reserved = with_pager(&mut sim, root, |pager, txns| {
         let clog = txns.commit_log();
         assert_eq!(3, clog.directory_pages().len());
         for (&x, &s) in &resolved {
@@ -238,7 +238,7 @@ fn commit_log_pages_fill_and_page() {
         clog.reserved_tested()
     });
     let bound = Xid(per * (cap as u64 + 5) + 17);
-    let freed = with_open(&mut sim, root, |pager, txns| {
+    let freed = with_pager(&mut sim, root, |pager, txns| {
         let before: BTreeSet<Pid> = txns
             .commit_log()
             .status_pages()
@@ -263,7 +263,7 @@ fn commit_log_pages_fill_and_page() {
             .collect::<BTreeSet<Pid>>()
     });
     assert_eq!(cap + 5 + 1, freed.len());
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let clog = txns.commit_log();
         assert_eq!(bound, clog.bound());
         assert_eq!(reserved, clog.reserved_tested());
@@ -486,7 +486,7 @@ fn name(f: Verdict) -> &'static str {
 fn fate_matches_a_model_of_random_histories() {
     let mut sim = Sim::new(23, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let past = crate::mvcc::Past::create(pager, 9).expect("record of the window");
         let window = std::time::Duration::from_millis(5);
         txns.keep_history(pager, past, window)
@@ -593,7 +593,7 @@ fn fate_matches_a_model_of_random_histories() {
 fn a_dropped_hold_releases_its_heaps() {
     let mut sim = Sim::new(5, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let x = begun.xid();
         let hold = txns
@@ -611,7 +611,7 @@ fn a_dropped_hold_releases_its_heaps() {
 fn a_reader_keeps_the_hold_it_was_built_from_until_it_drops() {
     let mut sim = Sim::new(5, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let x = begun.xid();
         let hold = txns
@@ -631,7 +631,7 @@ fn a_reader_keeps_the_hold_it_was_built_from_until_it_drops() {
 fn a_dropped_guard_aborts_its_id_and_holds_back_no_later_snapshot() {
     let mut sim = Sim::new(6, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let x = begun.xid();
         drop(begun);
@@ -661,7 +661,7 @@ fn status_slot(txns: &Transactions<SimRuntime>, begun: &Begun) -> (Pid, usize) {
 fn a_guard_dropped_when_its_abort_record_fails_takes_its_id_out_of_running() {
     let mut sim = Sim::new(7, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    let (status, i) = with_open(&mut sim, root, |pager, txns| {
+    let (status, i) = with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let (status, i) = status_slot(txns, &begun);
         pager.flush_log();
@@ -687,7 +687,7 @@ fn a_guard_dropped_when_its_abort_record_fails_takes_its_id_out_of_running() {
 fn a_guard_dropped_in_a_panic_bounds_the_next_reservation_and_its_id_recovers_as_aborted() {
     let mut sim = Sim::new(9, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    let (x, before) = with_open(&mut sim, root, |pager, txns| {
+    let (x, before) = with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let x = begun.xid();
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
@@ -713,7 +713,7 @@ fn a_guard_dropped_in_a_panic_bounds_the_next_reservation_and_its_id_recovers_as
     });
     let unresolved = (true, BTreeSet::new(), Ok(Status::InProgress), 1);
     assert_eq!((unresolved, Ok(x)), before);
-    let after = with_open(&mut sim, root, |pager, txns| txns.recorded(pager, x));
+    let after = with_pager(&mut sim, root, |pager, txns| txns.recorded(pager, x));
     assert_eq!(Ok(Status::Aborted), after);
 }
 
@@ -750,7 +750,7 @@ fn a_guard_dropped_after_its_pager_closes_releases_its_id_and_writes_nothing() {
 fn a_failed_commit_takes_its_id_out_of_running_and_returns_the_commit_failure() {
     let mut sim = Sim::new(8, Config::default());
     let (root, _) = setup(&mut sim, 0);
-    with_open(&mut sim, root, |pager, txns| {
+    with_pager(&mut sim, root, |pager, txns| {
         let begun = txns.begin(pager).expect("begin");
         let (status, _) = status_slot(txns, &begun);
         let damage = pager.plant_damage(status, Damage::Checksum);
