@@ -1,0 +1,40 @@
+# A rename of a relation moves the declaration of its index over a match, and rewrites no
+# relation: every heap keeps its id and the index still answers.
+migrate
+  module app
+  add module app
+  add type Status = Draft | Sent { at: I64 }
+  add type Item = { id: Key items, name: Text, s: Status }
+  add relation items : Item key id generate sequence
+    index (match s | Draft -> 0 | Sent t -> t.at)
+
+run
+  insert items { name: "a", s: Sent { at: 3 } }
+  insert items { name: "b", s: Draft }
+
+probe catalog
+----
+change None
+next heap 5
+app::items.Item heap 0
+app::items index (match s | app::Draft -> 0 | app::Sent t -> t . at) over Item
+app::items key id over Item
+app::Status order Draft < Sent
+
+migrate
+  module app
+  rename relation items to stock_items
+
+probe catalog
+----
+change None
+next heap 5
+app::stock_items.Item heap 0
+app::stock_items index (match s | app::Draft -> 0 | app::Sent t -> t . at) over Item
+app::stock_items key id over Item
+app::Status order Draft < Sent
+
+query rowsort
+  from i in stock_items where (match i.s | Draft -> 0 | Sent t -> t.at) == 3 select i.name
+----
+"a"
