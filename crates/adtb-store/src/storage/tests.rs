@@ -122,14 +122,13 @@ fn a_checkpoint_names_the_map_root_at_its_last_change_in_session_or_replayed() {
         let (_pin, mut img) = pager.load_log().expect("load the log");
         let start = img.batch_start(at).expect("the checkpoint's batch");
         let block = img.block;
-        let records = batch_at(&mut img, start)
-            .expect("the batch")
+        let batch = batch_at(&mut img, start).expect("the batch");
+        let named = batch
             .records(block)
-            .expect("records");
-        let named = records.into_iter().find_map(|(lsn, r)| match r {
-            Record::Checkpoint { map, .. } if lsn == at => map,
-            _ => None,
-        });
+            .find_map(|r| match r.expect("records") {
+                (lsn, Record::Checkpoint { map, .. }) if lsn == at => map,
+                _ => None,
+            });
         assert_eq!(
             Some((root, changed)),
             named.map(|m| (m.root, m.lsn)),
@@ -533,7 +532,7 @@ fn scanned(img: &mut LogImage<InMemory>, mode: Mode) -> Scanned {
         if after_gap {
             resumed.push(batches.len());
         }
-        batches.push((b.start, b.records(BLOCK).unwrap().len()));
+        batches.push((b.start, b.records(BLOCK).map(Result::unwrap).count()));
     });
     assert_eq!(s.batches, batches.len());
     assert_eq!(s.resumed, resumed.len());
@@ -1038,7 +1037,7 @@ fn tail_expected(mode: Mode, batches: u64, planted: Planted, at: u64) -> Scanned
 fn tail_scanned<S: super::block::LogSource>(img: &mut LogImage<S>, mode: Mode) -> Scanned {
     let mut batches = Vec::new();
     let s = scan(img, Lsn(0), mode, |b, _| {
-        batches.push((b.start, b.records(TAIL_BLOCK).unwrap().len()));
+        batches.push((b.start, b.records(TAIL_BLOCK).map(Result::unwrap).count()));
     });
     Scanned {
         batches,

@@ -370,28 +370,6 @@ impl Record {
         out[start + 1..start + PREFIX].copy_from_slice(&body.to_le_bytes());
     }
 
-    /// Returns the page of the record at the start of `bytes`, if it is a page record, and the
-    /// number of bytes it takes, decoding nothing else.
-    #[cfg_attr(
-        not(any(test, feature = "testing")),
-        expect(
-            unreachable_pub,
-            reason = "goes if the testing feature stops exposing it"
-        )
-    )]
-    pub fn page_of(bytes: &[u8]) -> Result<(Option<Pid>, usize), Malformed> {
-        let mut r = Reader { bytes };
-        let tag = r.take(1)?[0];
-        let len = r.u32()? as usize;
-        let mut b = Reader {
-            bytes: r.take(len)?,
-        };
-        let page = matches!(tag, CHANGE | IMAGE)
-            .then(|| b.u64().map(Pid))
-            .transpose()?;
-        Ok((page, PREFIX + len))
-    }
-
     /// Returns the record at the start of `bytes`, of a file whose pages are `page_size` bytes,
     /// and the number of bytes it takes. An image whose zero run does not fit a page of
     /// `page_size` bytes is malformed.

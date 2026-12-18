@@ -185,9 +185,13 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
         return Err(read_failed(first));
     }
     let from = img.batch_start(m.start.lsn).ok_or_else(damaged)?;
-    let (mut last, mut later, mut early) = (None, false, false);
+    let (mut last, mut later, mut early, mut broken) = (None, false, false, false);
     let scanned = scan(img, from, Mode::Recovery, |batch, _| {
-        for (lsn, record) in batch.records(block).into_iter().flatten() {
+        for record in batch.records(block) {
+            let Ok((lsn, record)) = record else {
+                broken = true;
+                break;
+            };
             let Record::Commit {
                 wall_nanos,
                 migrated,
@@ -214,7 +218,7 @@ fn chosen<S: LogSource>(img: &mut LogImage<S>, m: &Manifest, to: Point) -> Io<Cu
     if let Some(f) = findings.find(|f| f.problem == LogProblem::Unreadable) {
         return Err(read_failed(f.lsn));
     }
-    if scanned.end < end {
+    if broken || scanned.end < end {
         return Err(damaged());
     }
     let newest = Position {

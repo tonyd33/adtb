@@ -267,7 +267,7 @@
 "crates/adtb-store/src/storage/evidence.rs" = 1
 "crates/adtb-store/src/storage/page.rs" = 1
 "crates/adtb-store/src/storage/quarantine.rs" = 1
-"crates/adtb-store/src/storage/record.rs" = 6
+"crates/adtb-store/src/storage/record.rs" = 5
 "crates/adtb-store/src/storage/recovery.rs" = 1
 "crates/adtb/src/catalog/arrows.rs" = 1
 "crates/adtb/src/catalog/broken.rs" = 1
@@ -360,7 +360,7 @@
 "crates/adtb-store/src/mvcc/ssi.rs" = 4
 "crates/adtb-store/src/storage/archive.rs" = 2
 "crates/adtb-store/src/storage/backup.rs" = 22
-"crates/adtb-store/src/storage/block.rs" = 26
+"crates/adtb-store/src/storage/block.rs" = 25
 "crates/adtb-store/src/storage/damage_log.rs" = 3
 "crates/adtb-store/src/storage/dump.rs" = 4
 "crates/adtb-store/src/storage/dump_crypt.rs" = 3

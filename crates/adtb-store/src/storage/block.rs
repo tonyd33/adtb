@@ -308,9 +308,12 @@ pub(crate) struct Batch {
     seq: u64,
     epoch: u64,
     blocks: u32,
-    pub data: Vec<u8>,
+    /// Whole records once `accept` builds the batch, and never changed after.
+    data: Vec<u8>,
     /// The page size of the file the log belongs to.
     page_size: usize,
+    /// Whether every record of the batch decodes.
+    decodes: bool,
 }
 
 impl Batch {
@@ -318,28 +321,23 @@ impl Batch {
         Lsn(self.start.0 + u64::from(self.blocks) * block as u64)
     }
 
-    /// Returns the page of each page record of the batch with the record's LSN.
-    pub(crate) fn pages(&self, block: usize) -> Result<Vec<(Lsn, Pid)>, Malformed> {
-        let mut out = Vec::new();
-        let mut k = 0;
-        while k < self.data.len() {
-            let (page, n) = Record::page_of(&self.data[k..])?;
-            out.extend(page.map(|pid| (data_lsn(self.start, k, block), pid)));
-            k += n;
-        }
-        Ok(out)
-    }
-
-    /// Returns each record of the batch with its LSN.
-    pub(crate) fn records(&self, block: usize) -> Result<Vec<(Lsn, Record)>, Malformed> {
-        let mut out = Vec::new();
-        let mut k = 0;
-        while k < self.data.len() {
-            let (record, n) = Record::decode(&self.data[k..], self.page_size)?;
-            out.push((data_lsn(self.start, k, block), record));
-            k += n;
-        }
-        Ok(out)
+    /// Returns each record of the batch with its LSN, decoding each as it is reached.
+    ///
+    /// Postconditions: a batch some record of which does not decode yields `Err` alone, and a
+    /// record that fails to decode again yields `Err` and ends the records.
+    pub(crate) fn records(
+        &self,
+        block: usize,
+    ) -> impl Iterator<Item = Result<(Lsn, Record), Malformed>> + '_ {
+        let mut k = if self.decodes { 0 } else { self.data.len() };
+        let undecoded = (!self.decodes).then_some(Err(Malformed));
+        undecoded.into_iter().chain(std::iter::from_fn(move || {
+            let rest = self.data.get(k..).filter(|rest| !rest.is_empty())?;
+            let next = Record::decode(rest, self.page_size);
+            let at = data_lsn(self.start, k, block);
+            k = next.as_ref().map_or(self.data.len(), |(_, n)| k + n);
+            Some(next.map(|(record, _)| (at, record)))
+        }))
     }
 
     /// Returns the blocks of this batch holding only its records up to the one at `last`, framed
@@ -484,9 +482,23 @@ fn accept<S: LogSource>(
         seq: h0.seq,
         epoch: h0.epoch,
         blocks: h0.count,
+        decodes: decodes(&data, img.page_size),
         data,
         page_size: img.page_size,
     })
+}
+
+/// Returns whether `data` is a run of whole records of a file of pages of `page_size` bytes,
+/// holding one decoded record at a time.
+fn decodes(data: &[u8], page_size: usize) -> bool {
+    let mut k = 0;
+    while k < data.len() {
+        match Record::decode(&data[k..], page_size) {
+            Ok((_, n)) => k += n,
+            Err(Malformed) => return false,
+        }
+    }
+    true
 }
 
 /// The least sector a device writes: a misdirected write lands at a multiple of it.
@@ -585,7 +597,7 @@ pub(super) fn scan<S: LogSource>(
                 Ok(b) => {
                     pos = b.end(img.block);
                     prev = Some(b.seq);
-                    if b.records(img.block).is_err() {
+                    if !b.decodes {
                         out.findings.push(LogFinding {
                             lsn: b.start,
                             problem: LogProblem::Malformed,
@@ -748,8 +760,13 @@ pub(super) fn resolutions_from<S: LogSource>(
     };
     let block = img.block;
     let mut out = Resolutions::default();
+    let mut broken = None;
     let s = scan(img, from, Mode::Verify, |batch, _| {
-        for (_, record) in batch.records(block).into_iter().flatten() {
+        for record in batch.records(block) {
+            let Ok((_, record)) = record else {
+                broken = broken.or(Some(batch.start));
+                break;
+            };
             if let Record::Commit { xid, .. } = record {
                 out.commits.insert(xid);
             } else if let Some(at) = record.page().filter(|at| pages.contains(&at.0)) {
@@ -765,7 +782,7 @@ pub(super) fn resolutions_from<S: LogSource>(
         .filter(|f| f.problem == LogProblem::Malformed)
         .map(|f| f.lsn);
     let short = (s.end < end).then_some(s.end);
-    match undecoded.chain(short).min() {
+    match undecoded.chain(short).chain(broken).min() {
         Some(at) => Err(Unsettled::At(at)),
         None => Ok(out),
     }

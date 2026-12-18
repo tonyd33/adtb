@@ -217,8 +217,8 @@ struct Retained {
 }
 
 /// Returns what the retained log of `img` holds before `end`, the end of the log recovery kept,
-/// reading only each page record's page. Past a gap the records read go on; past a batch that
-/// does not decode none do.
+/// decoding one record at a time. Past a gap the records read go on; from a batch any of whose
+/// records does not decode in whole, none do, so no page of it or of a later batch counts.
 fn retained<S: LogSource>(
     img: &mut LogImage<S>,
     end: Lsn,
@@ -242,9 +242,12 @@ fn retained<S: LogSource>(
         if batch.start >= end || undecoded.is_some() {
             return;
         }
-        match batch.pages(block) {
-            Ok(pages) => last.extend(pages.into_iter().map(|(lsn, pid)| (pid, lsn))),
-            Err(_) => undecoded = Some(batch.start),
+        for record in batch.records(block) {
+            let Ok((lsn, r)) = record else {
+                undecoded = Some(batch.start);
+                break;
+            };
+            last.extend(r.page().map(|(pid, _)| (pid, lsn)));
         }
     });
     let before = || s.findings.iter().filter(|f| f.lsn < end);

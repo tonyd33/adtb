@@ -1,7 +1,8 @@
 //! A dump, a restore and an online compaction on a real file hold memory bounded by their call's
 //! grant, not by the rows of the database: each at n rows and at 2n holds no more than at a
 //! handful of rows plus the stated bound, and little more at 2n than at n, while the dumped rows
-//! at n pass twice that bound.
+//! at n pass twice that bound. A dump is measured with the open of the database before it, whose
+//! log holds the writes of every row, and a restore with an open of its copy.
 
 use adtb::{
     ArchiveTarget, CallOptions, CreateOptions, Log, OpenOptions, QueryMemory, RestorePoint,
@@ -41,13 +42,17 @@ fn options(grant: Option<u64>) -> OpenOptions {
     }
 }
 
-fn run(db: &adtb::Database, text: &str) {
-    db.query_text(text, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"));
+/// Returns the log position of the last commit of `db`.
+fn written(db: &adtb::Database) -> u64 {
+    printed(db, "from c in sys::commit_times select c.position.lsn")
+        .iter()
+        .map(|r| r[4..r.len() - 1].parse().expect(r))
+        .max()
+        .expect("a commit")
 }
 
-/// A dump of a database of `rows` rows: the heap it held at most, the bytes of its `data/`
-/// entries, and its directory, which holds the database at `app.adt` and the dump at `d`.
+/// A dump of a database of `rows` rows: the heap its open and it held at most, the bytes of its
+/// `data/` entries, and its directory, which holds the database at `app.adt` and the dump at `d`.
 struct Dumped {
     held: usize,
     data: u64,
@@ -58,30 +63,35 @@ fn dumped(rows: usize) -> Dumped {
     let dir = Scratch::new("dump_memory", &format!("rows-{rows}"));
     let path = dir.join("app.adt");
     let log = Log::new([APP]);
-    let body = "x".repeat(160);
-    {
-        let db = adtb::open(&path, &log, &options(None)).expect("create");
-        run(&db, &format!(r#"insert items {{ id: 0, body: "{body}" }}"#));
-        let mut n = 1;
-        while n < rows {
-            let step = n.min(rows - n);
-            run(
-                &db,
-                &format!(
-                    "insert items from (from i in items where i.id < {step} select {{ id: i.id + {n}, body: i.body }})"
-                ),
-            );
-            n += step;
-        }
-        db.close().expect("close");
+    let db = adtb::open(&path, &log, &options(None)).expect("create");
+    printed(&db, "set setting RetentionWindow = { length: 1h }");
+    printed(
+        &db,
+        &format!(r#"insert items {{ id: 0, body: "{}" }}"#, "x".repeat(160)),
+    );
+    let mut n = 1;
+    while n < rows {
+        let step = n.min(rows - n);
+        let before = written(&db);
+        printed(
+            &db,
+            &format!(
+                "insert items from (from i in items where i.id < {step} select {{ id: i.id + {n}, body: i.body }})"
+            ),
+        );
+        n += step;
+        assert!(
+            step < N / 2 || written(&db) - before > BOUND as u64,
+            "an insert of {step} rows logs past {BOUND} bytes, past the 256 KiB a call's page changes leave unforced"
+        );
     }
-    let db = adtb::open(&path, &log, &options(Some(GRANT))).expect("reopen");
-    let target = dir.join("d");
-    adtb_heap_cap::take_peak();
-    let before = adtb_heap_cap::live();
-    run(&db, &format!("dump to \"{}\"", target.display()));
-    let held = adtb_heap_cap::take_peak().saturating_sub(before);
     db.close().expect("close");
+    let target = dir.join("d");
+    let held = peak(|| {
+        let db = adtb::open(&path, &log, &options(Some(GRANT))).expect("reopen");
+        printed(&db, &format!("dump to \"{}\"", target.display()));
+        db.close().expect("close");
+    });
     let data = std::fs::read_dir(target.join("data"))
         .expect("the dump's data")
         .map(|e| e.expect("an entry").metadata().expect("its size").len())
@@ -92,8 +102,9 @@ fn dumped(rows: usize) -> Dumped {
 /// Returns the rows `text` reads in `db`, each printed.
 fn printed(db: &adtb::Database, text: &str) -> Vec<String> {
     db.query_text(text, &[], &CallOptions::default())
-        .unwrap_or_else(|e| panic!("`{text}` fails: {e:?}"))
-        .remove(0)
+        .expect(text)
+        .into_iter()
+        .flatten()
         .map(|r| format!("{:?}", r.expect("a row")))
         .collect()
 }
@@ -102,10 +113,9 @@ fn printed(db: &adtb::Database, text: &str) -> Vec<String> {
 #[track_caller]
 fn assert_holds(path: &std::path::Path, rows: usize) {
     let db = adtb::open(path, &Log::new([APP]), &options(None)).expect("the copy opens");
-    let counted = printed(&db, "count(i for i in items)");
     assert_eq!(
-        vec![format!("Int({rows})")],
-        counted,
+        [format!("Int({rows})")],
+        printed(&db, "count(i for i in items)")[..],
         "the copy holds every row"
     );
     db.close().expect("close");
@@ -119,13 +129,22 @@ fn peak(f: impl FnOnce()) -> usize {
     adtb_heap_cap::take_peak().saturating_sub(before)
 }
 
-/// Returns the heap a restore of `d`'s dump held at most, once the copy holds its `rows` rows.
+/// Returns the heap a restore of `d`'s dump and an open of the copy held at most, once the copy
+/// holds its `rows` rows.
 fn restored(d: &Dumped, rows: usize) -> usize {
-    let archive = ArchiveTarget::path(d.dir.join("d")).expect("the dump's path");
     let copy = d.dir.join("copy.adt");
     let held = peak(|| {
-        adtb::restore(&archive, &copy, RestorePoint::Latest, options(Some(GRANT)))
-            .expect("the restore");
+        adtb::restore(
+            &ArchiveTarget::path(d.dir.join("d")).expect("the dump's path"),
+            &copy,
+            RestorePoint::Latest,
+            options(Some(GRANT)),
+        )
+        .expect("the restore");
+        adtb::open(&copy, &Log::new([APP]), &options(None))
+            .expect("the copy opens")
+            .close()
+            .expect("close");
     });
     assert_holds(&copy, rows);
     held
@@ -136,20 +155,22 @@ fn restored(d: &Dumped, rows: usize) -> usize {
 fn compacted_online(d: &Dumped, rows: usize) -> usize {
     let path = d.dir.join("app.adt");
     let db = adtb::open(&path, &Log::new([APP]), &options(Some(GRANT))).expect("reopen");
-    let into = d.dir.join("online.adt");
-    let jobs = "count(j for j in sys::jobs)";
     let held = peak(|| {
-        run(&db, &format!("compact into \"{}\"", into.display()));
-        let ended = (0..12_000).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            printed(&db, jobs) == ["Int(0)"]
-        });
-        assert!(ended, "the compaction ends within 240 s");
+        printed(
+            &db,
+            &format!("compact into \"{}\"", d.dir.join("online.adt").display()),
+        );
+        assert!(
+            (0..12_000).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                printed(&db, "count(j for j in sys::jobs)") == ["Int(0)"]
+            }),
+            "the compaction ends within 240 s"
+        );
     });
-    let findings = printed(&db, "count(f for f in sys::verify_findings)");
     assert_eq!(
-        vec!["Int(0)".to_owned()],
-        findings,
+        ["Int(0)"],
+        printed(&db, "count(f for f in sys::verify_findings)")[..],
         "the compaction records no failure"
     );
     db.close().expect("close");
@@ -181,7 +202,7 @@ fn assert_bounded(what: &str, few: usize, [(n, data_n), (n2, data_2n)]: [(usize,
 }
 
 #[test]
-fn a_dump_holds_the_same_bound_at_n_and_2n_rows() {
+fn a_dump_and_the_open_before_it_hold_the_same_bound_at_n_and_2n_rows() {
     let few = dumped(FEW).held;
     let at = [N, 2 * N].map(|rows| {
         let d = dumped(rows);
@@ -191,7 +212,7 @@ fn a_dump_holds_the_same_bound_at_n_and_2n_rows() {
 }
 
 #[test]
-fn a_restore_holds_the_same_bound_at_n_and_2n_rows() {
+fn a_restore_and_an_open_of_its_copy_hold_the_same_bound_at_n_and_2n_rows() {
     let few = restored(&dumped(FEW), FEW);
     let at = [N, 2 * N].map(|rows| {
         let d = dumped(rows);

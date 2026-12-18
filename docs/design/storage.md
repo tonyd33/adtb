@@ -1088,6 +1088,13 @@ marks and the damage list.
 Recovery reads both log and pages with direct I/O, so it reads what
 is on the device and not a stale kernel cache.
 
+A read of the log at open, by recovery or by the open's reads of the
+retained log, holds of it one chunk of 64 KiB, one batch and one
+decoded record at a time. A batch this build writes holds under
+256 KiB of records, then the records of one call of each thread
+appending and those logged outside a page change, such as a
+checkpoint's (§10.1), whatever a transaction writes.
+
 Postcondition: after recovery the file holds every commit whose batch
 was accepted, and the log tail past it is zeroed. Schema operators and
 stage transitions are applied in log order with the data
@@ -1501,8 +1508,8 @@ is read through the pool like any page, from the root to a leaf,
 each page checked against its parent. Group commit is §10.1.
 Pages in flight for a read are held exclusive; writes go out under a
 shared latch. Recovery and `verify` read the log in chunks of 64 KiB,
-holding one chunk and one batch at a time; recovery reads it twice,
-once to find the end and once to replay.
+holding one chunk, one batch and one decoded record at a time; recovery
+reads it twice, once to find the end and once to replay.
 
 Rulings: buffer/cache/vmcache, buffer/cache/vm-reserve/global-pid
 

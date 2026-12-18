@@ -299,11 +299,11 @@ pub(crate) fn folded<S: LogSource>(
         if batch.start.0 >= floor {
             return;
         }
-        let Ok(records) = batch.records(block) else {
-            whole = false;
-            return;
-        };
-        for (lsn, record) in records {
+        for record in batch.records(block) {
+            let Ok((lsn, record)) = record else {
+                whole = false;
+                return;
+            };
             if let Some((pid, _)) = record.page() {
                 last.insert(pid, lsn);
             }

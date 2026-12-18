@@ -133,10 +133,10 @@ impl LogReading {
         if after_gap {
             self.last.clear();
         }
-        let Ok(records) = batch.records(block) else {
-            return;
-        };
-        for (lsn, record) in records {
+        for record in batch.records(block) {
+            let Ok((lsn, record)) = record else {
+                return;
+            };
             match &record {
                 Record::Commit { xid, .. } => self.commits.push(*xid),
                 Record::SafeSnapshot { at, snapshot } => {
@@ -239,11 +239,9 @@ impl<R: Runtime> Pager<R> {
         let block = img.block;
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
-                if let Ok(records) = batch.records(block) {
-                    for (_, record) in records {
-                        if let Record::Commit { xid, .. } = record {
-                            commits.insert(xid);
-                        }
+                for (_, record) in batch.records(block).map_while(Result::ok) {
+                    if let Record::Commit { xid, .. } = record {
+                        commits.insert(xid);
                     }
                 }
             });
@@ -262,11 +260,9 @@ impl<R: Runtime> Pager<R> {
         let block = img.block;
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
-                if let Ok(records) = batch.records(block) {
-                    for (_, record) in records {
-                        if let Record::Damaged { pid, damage: d } = record {
-                            damage.push((pid, d));
-                        }
+                for (_, record) in batch.records(block).map_while(Result::ok) {
+                    if let Record::Damaged { pid, damage: d } = record {
+                        damage.push((pid, d));
                     }
                 }
             });
@@ -287,10 +283,8 @@ impl<R: Runtime> Pager<R> {
         let block = img.block;
         if let Some(first) = img.first_batch() {
             scan(&mut img, first, Mode::Verify, |batch, _| {
-                let records = batch
-                    .records(block)
-                    .expect("a batch of the retained log decodes");
-                for (_, record) in records {
+                for record in batch.records(block) {
+                    let (_, record) = record.expect("a batch of the retained log decodes");
                     if let Record::SafeSnapshot { at, snapshot } = record {
                         markers.push((at, snapshot));
                     }

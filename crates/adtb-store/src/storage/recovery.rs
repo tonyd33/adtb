@@ -74,6 +74,20 @@ fn damaged_at(lsn: Lsn, problem: LogProblem) -> OpenError {
     OpenError::Log(LogFinding { lsn, problem })
 }
 
+/// Returns the redo point and map root of the checkpoint record at `ck` in the batch at `start`,
+/// none when that batch is not whole up to it.
+fn checkpoint_at<S: LogSource>(
+    img: &mut LogImage<S>,
+    start: Lsn,
+    ck: Lsn,
+) -> Option<(Lsn, Option<MapRoot>)> {
+    let block = img.block;
+    batch_at(img, start)?.records(block).find_map(|r| match r {
+        Ok((lsn, Record::Checkpoint { redo, map, .. })) if lsn == ck => Some((redo, map)),
+        _ => None,
+    })
+}
+
 /// Returns the refusal of a log that cannot give the checkpoint at `ck`: a gap, or the block the
 /// device failed to read, where the log read from its oldest batch stops below `ck`, unless
 /// [`LogImage::unread_at`] finds a foreign block; else what it finds at `ck`.
@@ -189,15 +203,8 @@ impl<R: Runtime> Pager<R> {
         let Some(ck_batch) = img.batch_start(ck) else {
             return Err(checkpoint_lost(&mut img, ck));
         };
-        let (redo, map) = batch_at(&mut img, ck_batch)
-            .and_then(|b| b.records(img.block).ok())
-            .and_then(|rs| {
-                rs.into_iter().find_map(|(lsn, r)| match r {
-                    Record::Checkpoint { redo, map, .. } if lsn == ck => Some((redo, map)),
-                    _ => None,
-                })
-            })
-            .ok_or_else(|| checkpoint_lost(&mut img, ck))?;
+        let (redo, map) =
+            checkpoint_at(&mut img, ck_batch, ck).ok_or_else(|| checkpoint_lost(&mut img, ck))?;
         self.recover_map_root(&Replaying(()), map);
         let from = img
             .batch_start(redo)
@@ -225,14 +232,16 @@ impl<R: Runtime> Pager<R> {
         let (mut map, mut since) = (map, ck);
         let mut unproven = None;
         let mut closed = false;
+        let mut broken = None;
         scan(&mut img, from, Mode::Recovery, |batch, _| {
-            if batch.start >= end {
+            if batch.start >= end || broken.is_some() {
                 return;
             }
-            let records = batch
-                .records(block)
-                .expect("the first scan found every batch whole");
-            for (lsn, record) in records {
+            for record in batch.records(block) {
+                let Ok((lsn, record)) = record else {
+                    broken = Some(batch.start);
+                    return;
+                };
                 if let Record::MapRoot { root, height } = record
                     && lsn > since
                 {
@@ -246,6 +255,9 @@ impl<R: Runtime> Pager<R> {
                 self.replay(&mut replay, lsn, record);
             }
         });
+        if let Some(at) = broken {
+            return Err(damaged_at(at, LogProblem::Malformed));
+        }
         if let Some((pid, at)) = unproven {
             let damage = Damage::LogUnproven { at };
             return Err(OpenError::Page(super::PageError { pid, damage }));

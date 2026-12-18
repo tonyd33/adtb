@@ -242,9 +242,9 @@ pub(super) fn logged_below<R: Runtime>(
     let mut segments = Segments::new(o.log_dir(), (block, o.segment_size), header.file_id, PAGE);
     let mut img = segments.load(&mut drv);
     let redo = img.batch_start(header.checkpoint).and_then(|at| {
-        let records = batch_at(&mut img, at)?.records(block).ok()?;
-        records.into_iter().find_map(|(lsn, r)| match r {
-            Record::Checkpoint { redo, .. } if lsn == header.checkpoint => Some(redo),
+        let batch = batch_at(&mut img, at)?;
+        batch.records(block).find_map(|r| match r {
+            Ok((lsn, Record::Checkpoint { redo, .. })) if lsn == header.checkpoint => Some(redo),
             _ => None,
         })
     });
@@ -255,7 +255,7 @@ pub(super) fn logged_below<R: Runtime>(
     let mut commits = BTreeSet::new();
     if let Some(from) = from {
         scan(&mut img, from, Mode::Verify, |batch, _| {
-            for (lsn, record) in batch.records(block).unwrap_or_default() {
+            for (lsn, record) in batch.records(block).map_while(Result::ok) {
                 if let Record::Commit { xid, .. } = record
                     && lsn < below
                 {
