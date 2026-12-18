@@ -119,7 +119,6 @@ const WINDOW: usize = 2000;
 ///
 /// Every window of operations must average at most one page read per level,
 /// with the pool far smaller than the tree.
-#[expect(clippy::cognitive_complexity, reason = "split its closure")]
 fn model_run(seed: u64, ops: usize, expected_height: u16) {
     let mut sim = Sim::new(seed, Config::default());
     finished(&mut sim, |rt| {
@@ -183,19 +182,17 @@ fn model_run(seed: u64, ops: usize, expected_height: u16) {
                 }
             }
             window_reads += reads.get() - before;
-            if (op + 1) % WINDOW == 0 {
+            if (op + 1) % WINDOW == 0 || op + 1 == ops {
                 let height = usize::from(tree.height(pager).unwrap());
                 assert!(
                     window_reads <= ((height + 1) * WINDOW) as u64,
-                    "{window_reads} page reads in the {WINDOW} operations to {op}, height {height}"
+                    "{window_reads} page reads in the window of at most {WINDOW} operations to {op}, height {height}"
                 );
                 window_reads = 0;
                 let all: Vec<Vec<u8>> = model.iter().cloned().collect();
                 assert_eq!(tree.verify(pager).expect("verify"), all, "op {op}");
             }
         }
-        let all: Vec<Vec<u8>> = model.iter().cloned().collect();
-        assert_eq!(tree.verify(pager).expect("verify"), all);
         assert!(
             tree.height(pager).unwrap() >= expected_height,
             "height {:?} with {} entries",
@@ -219,9 +216,8 @@ fn first_scan<R: Runtime>(pager: &Pager<R>, mut cursor: Cursor) -> Vec<Vec<u8>> 
 #[test]
 fn random_operations_match_a_btreemap() {
     model_run(1, 12_000, 3);
-    for seed in 2..5 {
-        model_run(seed, 5_000, 2);
-    }
+    let runs = sweep(2..5).map(|seed| model_run(seed, 5_000, 2)).count();
+    assert_reached("seeded model runs", runs, 1);
 }
 
 #[test]
