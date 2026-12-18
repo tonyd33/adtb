@@ -2,10 +2,10 @@ use crate::catalog::codec::coded;
 use crate::catalog::codec::testing::{Sampled, read_back, types_by_handle};
 use crate::catalog::codec::{Coded, MigrationRow, RoleGrant, RoleRow, SettingRow};
 
-use super::bundle::{Registered, Row};
-use super::dump::{FeedMemberRow, FeedRow};
-use super::server::{AuditRow, CredentialRow, PeerRow};
-use super::verify::FindingRow;
+use super::super::bundle::{Registered, Row};
+use super::super::dump::{FeedMemberRow, FeedRow};
+use super::super::server::{AuditRow, CredentialRow, PeerRow};
+use super::super::verify::FindingRow;
 use crate::catalog::described::{
     ComputedRow, ConstraintRow, ConstructorRow, CtorStateRow, DefaultRow, FieldRow, FunctionRow,
     IndexCtorRow, IndexRow, NamedSetRow, RelationRow, SetMemberRow, TypeRow, ValueStateRow,

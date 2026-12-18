@@ -5,8 +5,6 @@ pub(super) use waits::sample;
 mod adhoc;
 mod binding;
 mod call;
-#[cfg(test)]
-mod call_tests;
 mod gate;
 pub(in crate::api) use gate::Judged;
 mod grant;
@@ -20,6 +18,8 @@ pub(super) use tables::AuditRow;
 #[cfg(test)]
 pub(super) use tables::{CredentialRow, PeerRow};
 mod task;
+#[cfg(test)]
+mod tests;
 
 use crate::api::entered::{Enters, WeakHandle};
 use std::collections::BTreeSet;

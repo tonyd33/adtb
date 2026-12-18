@@ -1220,7 +1220,7 @@ impl<R: Runtime> Entered<'_, R> {
 }
 
 #[cfg(test)]
-#[path = "verify_tests.rs"]
+#[path = "tests/verify.rs"]
 mod tests;
 
 /// What `verify` holds of the file, the windows of query statistics the file holds, and the rows

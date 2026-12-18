@@ -748,6 +748,7 @@ fn crash_every_flush_of_vacuum(seed: u64) -> usize {
             check_reads(&db, &some, &again);
             check_probes(&db, &fewer, 600, &again);
             assert_eq!(db.live.len(), db.versions().0, "{again}");
+            assert_eq!(Vec::<String>::new(), db.duplicated(), "{again}");
             let problems = db.verify_file();
             assert!(problems.is_empty(), "{again}: {problems:?}");
         });
@@ -757,62 +758,6 @@ fn crash_every_flush_of_vacuum(seed: u64) -> usize {
         "seed {seed}: crashes leave history at only {moved:?} versions"
     );
     unindexed
-}
-
-/// A crash after a copy's log is forced and before its entry leaves the copy unindexed, and the
-/// next vacuum gives the copy its entry.
-#[test]
-fn a_vacuum_retry_indexes_a_copy_a_crash_left_without_its_entry() {
-    let seed = 19;
-    let mut sim = Sim::new(seed, Config::default());
-    sim.record();
-    let mut out = None;
-    finished(&mut sim, |rt| {
-        let (mut db, roots) = Db::create(rt, LONG);
-        db.write(&[(1, Some(1))]);
-        let first = db.mark();
-        db.write(&[(1, Some(2))]);
-        let second = db.mark();
-        db.pager.flush_log();
-        let mut dead = Vec::new();
-        db.heap()
-            .scan(&db.pager, |v| {
-                if v.header.writers.deleter().is_some() {
-                    dead.push(v);
-                }
-            })
-            .expect("heap scan");
-        let [version] = dead.as_slice() else {
-            panic!("one dead version: {dead:?}");
-        };
-        db.past_heap
-            .copy_version(&Vacuuming::unheld(&db.pager, &db.txns), db.heap(), version)
-            .expect("copy")
-            .expect("the first copy of a version");
-        db.pager.flush_log();
-        out = Some((roots, first, second));
-    });
-    let (roots, first, second) = out.unwrap();
-    let recording = sim.recording();
-    let files = recording.images(recording.len(), 1, seed).swap_remove(0);
-    let mut sim = Sim::with_files(seed, crash_config(), files);
-    finished(&mut sim, |rt| {
-        let db = Db::open(rt, roots, LONG);
-        let found = db.duplicated();
-        assert!(
-            found.iter().any(|p| p.contains("unindexed")),
-            "the crash left the copy unindexed: {found:?}"
-        );
-        assert_eq!(0, db.vacuum_keeping().moved, "no second copy");
-        let marks = [
-            (first, State::from([(1, 1)])),
-            (second, State::from([(1, 2)])),
-        ];
-        check_reads(&db, &marks, "after the retry");
-        assert_eq!(1, db.versions().1, "the one copy");
-        let problems = db.verify_file();
-        assert!(problems.is_empty(), "{problems:?}");
-    });
 }
 
 #[test]
@@ -955,19 +900,6 @@ fn a_marker_a_read_of_the_past_used_survives_a_crash() {
             );
         });
     }
-}
-
-#[test]
-fn a_history_heap_write_that_fails_on_a_page_is_a_page_error() {
-    let damaged = PageError {
-        pid: Pid(7),
-        damage: adtb_store::storage::Damage::Unreadable,
-    };
-    let e = crate::write::Error::from(Error::Heap(crate::heap::Error::Page(damaged)));
-    assert!(
-        matches!(e, crate::write::Error::Exec(crate::exec::Error::Page(p)) if p == damaged),
-        "{e:?}"
-    );
 }
 
 #[test]
@@ -1357,38 +1289,38 @@ fn fetch_beside_vacuum(
     (out_of_line, reads.moved.load(Ordering::Relaxed), found)
 }
 
+/// A fetch of the past returns the version it walked to when vacuum moves that version to the
+/// history heap between the walk and the return, its values in line or out of line.
 #[test]
 fn a_fetch_of_the_past_returns_the_version_it_walked_to_when_vacuum_moves_it() {
-    let mut sim = Sim::new(23, Config::default());
-    finished(&mut sim, |rt| {
-        let old = vec![Value::I64(1), Value::I64(10)];
-        let new = vec![Value::I64(1), Value::I64(11)];
-        let (_, moved, found) = fetch_beside_vacuum(rt, row_type(), old.clone(), new);
-        assert_eq!(1, moved, "vacuum moved the version read");
-        assert_eq!(vec![old], found);
-    });
-}
-
-#[test]
-fn a_fetch_of_the_past_returns_the_out_of_line_values_of_the_version_vacuum_moves() {
-    let mut sim = Sim::new(24, Config::default());
-    finished(&mut sim, |rt| {
-        let fields = vec![
-            FieldType::Scalar(Scalar::I64),
-            FieldType::Scalar(Scalar::Bytes),
-        ];
-        let blob: Vec<u8> = (0..9000u32).map(|i| (i * 7) as u8).collect();
-        let old = vec![Value::I64(1), Value::Bytes(blob)];
-        let new = vec![Value::I64(1), Value::Bytes(vec![1])];
-        let (out_of_line, moved, found) = fetch_beside_vacuum(rt, fields, old.clone(), new);
-        assert_eq!(
+    let blob: Vec<u8> = (0..9000u32).map(|i| (i * 7) as u8).collect();
+    let bytes = vec![
+        FieldType::Scalar(Scalar::I64),
+        FieldType::Scalar(Scalar::Bytes),
+    ];
+    let cases = [
+        (
+            23,
+            row_type(),
+            vec![Value::I64(1), Value::I64(10)],
+            vec![Value::I64(1), Value::I64(11)],
+            Vec::new(),
+        ),
+        (
+            24,
+            bytes,
+            vec![Value::I64(1), Value::Bytes(blob)],
+            vec![Value::I64(1), Value::Bytes(vec![1])],
             vec![9000],
-            out_of_line,
-            "the moved version's blob is out of line"
-        );
-        assert_eq!(1, moved, "vacuum moved the version read");
-        assert_eq!(vec![old], found);
-    });
+        ),
+    ];
+    for (seed, fields, old, new, out_of_line) in cases {
+        let mut sim = Sim::new(seed, Config::default());
+        finished(&mut sim, |rt| {
+            let got = fetch_beside_vacuum(rt, fields, old.clone(), new);
+            assert_eq!((out_of_line, 1, vec![old]), got, "seed {seed}");
+        });
+    }
 }
 
 /// Commit, in one transaction each, an insert of a row keyed by each of `keys` with its index

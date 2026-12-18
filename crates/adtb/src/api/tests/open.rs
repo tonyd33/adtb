@@ -11,7 +11,7 @@ use crate::catalog::Catalog;
 use crate::testing::Probe;
 use adtb_store::storage::{Damage, Opening, Options, Pager, Quarantine};
 
-use super::{
+use super::super::{
     CreateOptions, Database, Log, OpenError, OpenOptions, file, mark_failed_open_damage,
     open_damage,
 };

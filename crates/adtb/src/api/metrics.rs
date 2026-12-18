@@ -65,7 +65,3 @@ pub(super) fn report<R: Runtime>(
         },
     )
 }
-
-#[cfg(test)]
-#[path = "metrics_tests.rs"]
-mod tests;

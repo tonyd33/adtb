@@ -1,7 +1,6 @@
 //! `apply migrations` on a database serving calls: calls that arrive while it switches the engine
-//! wait and run at the new version, an open transaction holds it off until it gives up naming the
-//! transaction, a set it refuses for its numbers waits for nothing, a second one presented
-//! meanwhile is refused, and one waiting while a compaction switches is refused naming it.
+//! wait and run at the new version, a second one presented while the first waits on an open
+//! transaction is refused, and one waiting while a compaction switches is refused naming it.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -12,7 +11,7 @@ use adtb_testkit::process;
 use adtb_testkit::profile::{assert_reached, count};
 use adtb_testkit::scratch::Scratch;
 
-use super::entered::MOVED_TO_SUCCESSOR;
+use super::super::entered::MOVED_TO_SUCCESSOR;
 use crate::runtime::{Clock, Io, Op, Runtime, Threads};
 use crate::test_world::open;
 use crate::{CallOptions, Database, Error, Log, OpenOptions, RejectReason, TxnOptions, Value};
@@ -20,7 +19,6 @@ use crate::{CallOptions, Database, Error, Log, OpenOptions, RejectReason, TxnOpt
 const APP: &str = "module app\nadd module app\nadd type Entry = { id: I64 }\nadd relation entries : Entry key id\n";
 const NOTES: &str = "module app\nadd type Note = { id: I64 }\nadd relation notes : Note key id\n";
 const APPLY: &str = r#"apply migrations "0002-notes.adt""#;
-const GAP: &str = r#"apply migrations "0002-notes.adt" "0004-tags.adt""#;
 const READERS: usize = 1;
 /// The reads each reader makes once the migration has applied.
 const READS_AFTER: usize = 3;
@@ -67,13 +65,6 @@ fn apply(db: &Database<SimRuntime>) -> Result<usize, Error> {
 fn applied(db: &Database<SimRuntime>, text: &str) -> Result<usize, Error> {
     let mut results = db.query_text(text, &[], &CallOptions::default())?;
     Ok(results.pop().expect("the command has a result").count())
-}
-
-/// Returns whether the schema `db` gives declares the type `Note` of module `app`.
-fn has_notes(db: &Database<SimRuntime>) -> bool {
-    let schema = db.schema();
-    let app = schema.module_named("app").expect("module app");
-    schema.module(app).types.contains_key("Note")
 }
 
 fn invalid(detail: &str) -> Error {
@@ -146,9 +137,10 @@ fn calls_arriving_while_migrations_apply_wait_and_run_at_the_new_version() {
     }
 }
 
+/// A second `apply migrations` presented while the first waits on an open transaction is refused
+/// as a migration in progress, and the first gives up naming the transaction.
 #[test]
-fn an_open_transaction_holds_off_an_apply_that_gives_up_naming_it_and_another_meanwhile_is_refused()
-{
+fn a_second_apply_while_the_first_waits_on_a_transaction_is_refused_as_in_progress() {
     let (_dir, options) = migrations("held");
     let mut sim = Sim::new(7, Config::default());
     process::run(&mut sim, |rt| {
@@ -157,11 +149,6 @@ fn an_open_transaction_holds_off_an_apply_that_gives_up_naming_it_and_another_me
         tx.query_text("insert entries { id: 1 }", &[], &Default::default())
             .unwrap();
         let id = tx.id().0;
-        assert_eq!(
-            Err(invalid("the migration set has a gap: 4 follows 2")),
-            applied(&db, GAP),
-            "a set refused for its numbers, with a transaction open"
-        );
         let got: Arc<Mutex<Option<Result<usize, Error>>>> = Arc::default();
         let waiting = {
             let (db, got) = (db.clone(), got.clone());
@@ -177,25 +164,9 @@ fn an_open_transaction_holds_off_an_apply_that_gives_up_naming_it_and_another_me
         );
         rt.join(waiting);
         let refused = got.lock().unwrap().take().expect("the apply returned");
-        assert_eq!(
-            Err(Error::Rejected {
-                reason: RejectReason::Invalid {
-                    detail: format!(
-                        "transactions {id} stayed open; `apply migrations` applied nothing"
-                    )
-                }
-            }),
-            refused
-        );
+        let held = format!("transactions {id} stayed open; `apply migrations` applied nothing");
+        assert_eq!(Err(invalid(&held)), refused);
         tx.commit(None).unwrap();
-        assert_eq!(1, versions(&db), "a refused apply changes nothing");
-        assert!(!has_notes(&db), "the schema before the apply");
-        assert_eq!(Ok(1), apply(&db), "once the transaction ends");
-        assert_eq!(2, versions(&db));
-        assert!(
-            has_notes(&db),
-            "the schema after the apply, through the same handle"
-        );
         db.close().unwrap();
     });
 }

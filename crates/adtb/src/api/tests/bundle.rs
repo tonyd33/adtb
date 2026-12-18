@@ -48,16 +48,27 @@ fn a_file_recording_no_family_owners_gives_the_schema_owner_every_family_it_hold
     assert_eq!(Vec::<Fact>::new(), legacy(&stored));
 }
 
+/// A wait for the bundle writer lock panics, naming both locks, while the thread holds a lock of
+/// its rank or any rank above it.
 #[test]
-fn the_bundle_writer_waited_for_under_an_index_latch_panics() {
+fn the_bundle_writer_waited_for_at_or_under_a_higher_rank_panics() {
+    let ranks = &write::tests::session::RANKS;
+    let at = ranks
+        .iter()
+        .position(|(_, name)| *name == "the bundle writer lock")
+        .expect("the bundle writer lock is ranked");
     let mut sim = adtb_sim::Sim::new(1, adtb_sim::Config::default());
     let outcome = sim.run(|rt| {
         let stored = StoredLock::new(Stored::default());
-        let _latch = crate::ranks::INDEX_LATCH.hold();
-        assert_eq!(
-            crate::ranks::broken("the bundle writer lock", "an index latch"),
-            crate::ranks::order_broken(|| drop(stored.write(&rt)))
-        );
+        let mut want = Vec::new();
+        let mut got = Vec::new();
+        for (held, name) in &ranks[at..] {
+            let _held = held.hold();
+            want.push(crate::ranks::broken("the bundle writer lock", name));
+            got.push(crate::ranks::order_broken(|| drop(stored.write(&rt))));
+        }
+        adtb_testkit::profile::assert_reached("a rank at or above the writer's", got.len(), 1);
+        assert_eq!(want, got);
     });
     assert_eq!(adtb_sim::Outcome::Finished, outcome);
 }
@@ -293,143 +304,119 @@ mod codecs {
         }
     }
 
+    /// A bundle row or a registered call row whose field does not hold what its relation declares
+    /// is refused as damage naming the row and the field, and the refusal reads as its text.
     #[test]
-    fn a_bundle_name_without_a_version_is_refused_as_damage() {
-        let detail = "names `web`, not a bundle name of a family, a hyphen and a version";
-        assert_eq!(
-            "a row of catalog::bundles.Bundle names `web`, not a bundle name of a family, a hyphen and a version",
-            damage(detail).to_string()
-        );
-        assert_eq!(
-            Err(damage(detail)),
-            refusal(&[("name", Value::Text("web".into()))])
-        );
-        assert_eq!(
-            Err(damage(
-                "names `web-x`, not a bundle name of a family, a hyphen and a version"
-            )),
-            refusal(&[("name", Value::Text("web-x".into()))])
-        );
-    }
-
-    #[test]
-    fn a_bundle_name_of_another_family_than_its_row_is_refused_as_damage() {
-        let detail = "names bundle `web-2` under family `ios`, not `web`";
-        assert_eq!(
-            "a row of catalog::bundles.Bundle names bundle `web-2` under family `ios`, not `web`",
-            damage(detail).to_string()
-        );
-        assert_eq!(
-            Err(damage(detail)),
-            refusal(&[("family", Value::Text("ios".into()))])
-        );
-    }
-
-    #[test]
-    #[should_panic(
-        expected = "the codec of catalog::bundles lists the payload of constructor 170 of field `state`"
-    )]
-    fn a_codec_listing_a_nested_payload_of_other_types_than_declared_does_not_build() {
-        let text = ENGINE_SRC.replace(
-            "type BundleState = Active | Superseded { at: Instant } | Retired { at: Instant }",
-            "type BundleState = Active | Superseded { at: I64 } | Retired { at: Instant }",
-        );
-        let schema = schema::build_engine_from(&text).expect("the edited catalog builds");
-        Codec::<Row>::new(&schema);
-    }
-
-    #[test]
-    fn a_hides_new_that_is_no_bool_is_refused_as_damage() {
-        let found = refusal(&[("hides_new", Value::I64(1))]);
-        assert_eq!(
-            "a row of catalog::bundles.Bundle holds 1 in field `hides_new`",
-            damage("holds 1 in field `hides_new`").to_string()
-        );
-        assert_eq!(Err(damage("holds 1 in field `hides_new`")), found);
-    }
-
-    #[test]
-    fn an_option_holding_another_type_is_refused_as_damage() {
+    fn a_bundle_or_call_row_of_another_shape_is_refused_as_damage() {
+        let name = |n: &str| Value::Text(n.into());
         let text = some(Value::Text("x".into()));
-        assert_eq!(
-            Err(damage("holds constructor 1 of (`x`) in field `catalog`")),
-            refusal(&[("catalog", text.clone())])
-        );
-        assert_eq!(
-            Err(damage("holds constructor 1 of (`x`) in field `lease`")),
-            refusal(&[("lease", text)])
-        );
-    }
-
-    #[test]
-    fn a_negative_pins_or_catalog_is_refused_as_damage() {
-        assert_eq!(
-            Err(damage("holds -1 in field `pins`")),
-            refusal(&[("pins", Value::I64(-1))])
-        );
-        assert_eq!(
-            Err(damage("holds constructor 1 of (-1) in field `catalog`")),
-            refusal(&[("catalog", some(Value::I64(-1)))])
-        );
-    }
-
-    #[test]
-    fn a_nested_sum_field_holding_another_type_is_refused_as_damage() {
-        assert_eq!(
-            Err(damage("holds 3 in field `state`")),
-            refusal(&[("state", Value::I64(3))])
-        );
-        let past = Value::Sum {
-            ctor: 3,
-            fields: Vec::new(),
-        };
-        assert_eq!(
-            Err(damage("holds constructor 3 of () in field `priority`")),
-            refusal(&[("priority", past)])
-        );
         let schema = engine_schema();
         let codec = Codec::<Row>::new(&schema);
         let at = (codec.relation(), position(&schema, &codec, k::BUNDLE));
         let bare = tag(&schema, at, "state", k::BUNDLE_SUPERSEDED, Vec::new());
-        let Value::Sum { ctor, .. } = &bare else {
+        let Value::Sum {
+            ctor: superseded, ..
+        } = &bare
+        else {
             panic!("a tag is a sum");
         };
-        let shown = format!("holds constructor {ctor} of () in field `state`");
-        assert_eq!(Err(damage(&shown)), refusal(&[("state", bare)]));
-    }
-
-    #[test]
-    fn a_call_row_past_the_registered_constructors_is_refused_as_damage() {
-        let schema = engine_schema();
-        let codec = Codec::<Registered>::new(&schema);
-        let damage = Rot::CatalogRow {
+        let past = Value::Sum {
+            ctor: 3,
+            fields: Vec::new(),
+        };
+        let bare_state = format!("holds constructor {superseded} of () in field `state`");
+        let bundles: [(&str, Value, &str); 11] = [
+            (
+                "name",
+                name("web"),
+                "names `web`, not a bundle name of a family, a hyphen and a version",
+            ),
+            (
+                "name",
+                name("web-x"),
+                "names `web-x`, not a bundle name of a family, a hyphen and a version",
+            ),
+            (
+                "family",
+                name("ios"),
+                "names bundle `web-2` under family `ios`, not `web`",
+            ),
+            ("hides_new", Value::I64(1), "holds 1 in field `hides_new`"),
+            (
+                "catalog",
+                text.clone(),
+                "holds constructor 1 of (`x`) in field `catalog`",
+            ),
+            (
+                "lease",
+                text,
+                "holds constructor 1 of (`x`) in field `lease`",
+            ),
+            ("pins", Value::I64(-1), "holds -1 in field `pins`"),
+            (
+                "catalog",
+                some(Value::I64(-1)),
+                "holds constructor 1 of (-1) in field `catalog`",
+            ),
+            ("state", Value::I64(3), "holds 3 in field `state`"),
+            (
+                "priority",
+                past,
+                "holds constructor 3 of () in field `priority`",
+            ),
+            ("state", bare, &bare_state),
+        ];
+        let mut wrong = Vec::new();
+        for (field, value, detail) in bundles {
+            let want = damage(detail);
+            let shown = format!("a row of catalog::bundles.Bundle {detail}");
+            let got = refusal(&[(field, value.clone())]);
+            if got != Err(want.clone()) || want.to_string() != shown {
+                wrong.push(format!("{field} = {value:?}: {got:?}, {want}"));
+            }
+        }
+        let calls = Codec::<Registered>::new(&schema);
+        let past_calls = Rot::CatalogRow {
             row: "catalog::registered".into(),
             detail: "has no constructor at position 3".into(),
         };
         assert_eq!(
             "a row of catalog::registered has no constructor at position 3",
-            damage.to_string()
+            past_calls.to_string()
         );
-        assert_eq!(Err(damage), codec.decode(3, &[Value::I64(1)]));
+        assert_eq!(Err(past_calls), calls.decode(3, &[Value::I64(1)]));
+        assert_eq!(Vec::<String>::new(), wrong);
     }
 
+    /// A codec whose nested sum lists payload types or constructors other than the engine's
+    /// declarations state does not build, panicking naming the constructor and the field.
     #[test]
-    #[should_panic(
-        expected = "the codec of catalog::bundles lists the constructors of field `state` of constructor 173"
-    )]
-    fn a_codec_listing_a_constructor_its_nested_sum_does_not_declare_does_not_build() {
-        let text = ENGINE_SRC.replace(
-            "type BundleState = Active | Superseded { at: Instant } | Retired { at: Instant }",
-            "type BundleState = Active | Superseded { at: Instant }",
-        );
-        let schema = schema::build_engine_from(&text).expect("the edited catalog builds");
-        Codec::<Row>::new(&schema);
-    }
-
-    #[test]
-    fn each_bundle_codec_lists_the_constructors_and_fields_its_relation_declares() {
-        let schema = engine_schema();
-        Codec::<Row>::new(&schema);
-        Codec::<Registered>::new(&schema);
+    fn a_codec_listing_a_nested_sum_other_than_declared_does_not_build() {
+        let declared =
+            "type BundleState = Active | Superseded { at: Instant } | Retired { at: Instant }";
+        let edits = [
+            (
+                "type BundleState = Active | Superseded { at: I64 } | Retired { at: Instant }",
+                "the codec of catalog::bundles lists the payload of constructor 170 of field `state`",
+            ),
+            (
+                "type BundleState = Active | Superseded { at: Instant }",
+                "assertion `left == right` failed: the codec of catalog::bundles lists the \
+                 constructors of field `state` of constructor 173\n  \
+                 left: [CatCtorId(169), CatCtorId(170), CatCtorId(171)]\n \
+                 right: [CatCtorId(169), CatCtorId(170)]",
+            ),
+        ];
+        for (edited, want) in edits {
+            let text = ENGINE_SRC.replace(declared, edited);
+            let schema = schema::build_engine_from(&text).expect("the edited catalog builds");
+            let build = std::panic::AssertUnwindSafe(|| drop(Codec::<Row>::new(&schema)));
+            let built = std::panic::catch_unwind(build);
+            let got = built.err().and_then(|p| match p.downcast::<String>() {
+                Ok(s) => Some(*s),
+                Err(p) => p.downcast::<&str>().ok().map(|s| (*s).to_owned()),
+            });
+            assert_eq!(Some(want), got.as_deref(), "{edited}");
+        }
     }
 }

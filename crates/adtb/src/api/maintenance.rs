@@ -578,7 +578,3 @@ fn done(page: u64, end: u64) -> f64 {
 fn percent(page: u64, end: u64) -> u64 {
     page * 100 / end.max(1)
 }
-
-#[cfg(test)]
-#[path = "maintenance_tests.rs"]
-mod tests;

@@ -126,7 +126,7 @@ fn a_catalog_end_leaves_only_the_user_writer_beside_it_held() {
 }
 
 /// Every rank of the engine's ordered locks, lowest first, with the name its panic gives.
-const RANKS: [(Rank, &str); 13] = [
+pub(crate) const RANKS: [(Rank, &str); 13] = [
     (ranks::VACUUM, "the vacuum lock"),
     (ranks::BUNDLE_WRITER, "the bundle writer lock"),
     (ranks::CALLS_HELD, "the hold on what registered calls run"),

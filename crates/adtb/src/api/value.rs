@@ -213,5 +213,5 @@ fn scalar(base: Base, value: &Val) -> bool {
 }
 
 #[cfg(test)]
-#[path = "value_tests.rs"]
+#[path = "tests/value.rs"]
 mod tests;

@@ -18,26 +18,20 @@ fn schema(text: &str) -> Committed {
     schema
 }
 
-#[test]
-fn scalar_representations_and_boundaries_are_checked_without_narrowing() {
-    let schema = crate::catalog::engine_schema();
+/// Returns each scalar type with a value of it and whether `valid` accepts the value.
+fn scalar_cases() -> Vec<(Ty, Val, bool)> {
+    let mut cases = Vec::new();
     for base in [Base::I8, Base::I16, Base::I32, Base::I64] {
         let (lo, hi) = base.int_range().unwrap();
         for n in [lo, hi] {
-            assert!(
-                valid(&schema, &Ty::Base(base), &Val::Int(n)),
-                "{base:?} {n}"
-            );
+            cases.push((Ty::Base(base), Val::Int(n), true));
         }
         for n in [lo.checked_sub(1), hi.checked_add(1)].into_iter().flatten() {
-            assert!(
-                !valid(&schema, &Ty::Base(base), &Val::Int(n)),
-                "{base:?} {n}"
-            );
+            cases.push((Ty::Base(base), Val::Int(n), false));
         }
     }
     let limit = 10_i128.pow(38);
-    let cases = [
+    let scalars = [
         (Base::Decimal(38), Val::Decimal(limit - 1), true),
         (Base::Decimal(0), Val::Decimal(1 - limit), true),
         (Base::Decimal(0), Val::Decimal(limit), false),
@@ -82,78 +76,99 @@ fn scalar_representations_and_boundaries_are_checked_without_narrowing() {
             true,
         ),
     ];
-    for (base, value, expected) in cases {
-        assert_eq!(
-            expected,
-            valid(&schema, &Ty::Base(base), &value),
-            "{base:?} {value:?}"
-        );
-    }
+    cases.extend(scalars.into_iter().map(|(b, v, ok)| (Ty::Base(b), v, ok)));
+    cases
 }
 
-#[test]
-#[expect(clippy::cognitive_complexity, reason = "split it below the threshold")]
-fn exact_fields_constructor_restrictions_and_nonempty_sets_are_enforced() {
-    let schema = crate::catalog::engine_schema();
+/// Returns each type of a form other than a scalar with a value of it and whether `valid`
+/// accepts the value.
+fn form_cases(schema: &Committed) -> Vec<(Ty, Val, bool)> {
+    let mut cases = Vec::new();
     let boolean = Ty::Data {
         def: schema.prelude().bool(),
         args: vec![],
         ctors: Some(vec![0]),
     };
-    assert!(valid(&schema, &boolean, &Val::bool(false)));
-    assert!(!valid(&schema, &boolean, &Val::bool(true)));
     let tag = Ty::Tag(Box::new(boolean.clone()));
-    assert!(valid(&schema, &tag, &Val::tag(0)));
-    assert!(!valid(&schema, &tag, &Val::tag(1)));
-    assert!(!valid(&schema, &tag, &Val::ctor(0, vec![Val::Int(1)])));
     let option = Ty::Data {
         def: schema.prelude().option(),
         args: vec![Ty::Base(Base::I8)],
         ctors: None,
     };
-    assert!(valid(&schema, &option, &Val::some(Val::Int(127))));
-    assert!(!valid(&schema, &option, &Val::some(Val::Int(128))));
-    assert!(!valid(&schema, &option, &Val::ctor(1, vec![])));
-    let record = Ty::Record(Fields::new([("a".into(), option), ("b".into(), boolean)]));
-    assert!(valid(
-        &schema,
-        &record,
-        &Val::record(vec![Val::none(), Val::bool(false)])
-    ));
-    assert!(!valid(&schema, &record, &Val::record(vec![Val::none()])));
-    assert!(!valid(
-        &schema,
-        &record,
-        &Val::record(vec![Val::none(), Val::bool(false), Val::Int(0)])
-    ));
+    let record = Ty::Record(Fields::new([
+        ("a".into(), option.clone()),
+        ("b".into(), boolean.clone()),
+    ]));
     let nonempty = Ty::NonEmpty(Box::new(Ty::Base(Base::I8)));
-    assert!(!valid(&schema, &nonempty, &Val::empty_set()));
-    assert!(valid(&schema, &nonempty, &Val::set([Val::Int(127)].into())));
-    assert!(!valid(
-        &schema,
-        &nonempty,
-        &Val::set([Val::Int(128)].into())
-    ));
-    assert!(!valid(
-        &schema,
-        &nonempty,
-        &Val::List(Arc::from([Val::Int(1)]))
-    ));
-    assert!(valid(
-        &schema,
-        &Ty::Set(Box::new(Ty::Base(Base::I8))),
-        &Val::empty_set()
-    ));
-    assert!(valid(&schema, &Ty::Unit, &Val::record(vec![])));
-    assert!(!valid(&schema, &Ty::Unit, &Val::tag(0)));
+    let sum = Ty::Sum {
+        ctors: Ctors::new([
+            ("A".into(), Fields::default()),
+            (
+                "B".into(),
+                Fields::new([("number".into(), Ty::Base(Base::I8))]),
+            ),
+        ]),
+        sel: Some(vec![1]),
+    };
+    cases.extend([
+        (boolean.clone(), Val::bool(false), true),
+        (boolean, Val::bool(true), false),
+        (tag.clone(), Val::tag(0), true),
+        (tag.clone(), Val::tag(1), false),
+        (tag, Val::ctor(0, vec![Val::Int(1)]), false),
+        (option.clone(), Val::some(Val::Int(127)), true),
+        (option.clone(), Val::some(Val::Int(128)), false),
+        (option, Val::ctor(1, vec![]), false),
+        (
+            record.clone(),
+            Val::record(vec![Val::none(), Val::bool(false)]),
+            true,
+        ),
+        (record.clone(), Val::record(vec![Val::none()]), false),
+        (
+            record,
+            Val::record(vec![Val::none(), Val::bool(false), Val::Int(0)]),
+            false,
+        ),
+        (nonempty.clone(), Val::empty_set(), false),
+        (nonempty.clone(), Val::set([Val::Int(127)].into()), true),
+        (nonempty.clone(), Val::set([Val::Int(128)].into()), false),
+        (nonempty, Val::List(Arc::from([Val::Int(1)])), false),
+        (
+            Ty::Set(Box::new(Ty::Base(Base::I8))),
+            Val::empty_set(),
+            true,
+        ),
+        (Ty::Unit, Val::record(vec![]), true),
+        (Ty::Unit, Val::tag(0), false),
+        (sum.clone(), Val::ctor(1, vec![Val::Int(127)]), true),
+        (sum.clone(), Val::tag(0), false),
+        (sum.clone(), Val::ctor(1, vec![Val::Int(128)]), false),
+        (sum, Val::ctor(1, vec![]), false),
+    ]);
     for ty in [
         Ty::Param(0),
         Ty::Change,
         Ty::Fn(Box::new(Ty::Unit), Box::new(Ty::Unit)),
         Ty::Group(Box::new(Ty::Unit), Box::new(Ty::Unit)),
     ] {
-        assert!(!valid(&schema, &ty, &Val::record(vec![])), "{ty:?}");
+        cases.push((ty, Val::record(vec![]), false));
     }
+    cases
+}
+
+/// `valid` accepts a value of each type form exactly when it is of that type: each scalar at and
+/// past its bounds, constructor restrictions, exact record fields, nonempty sets and anonymous
+/// sums, and no value of a type no value holds.
+#[test]
+fn valid_accepts_exactly_the_values_of_each_type() {
+    let schema = crate::catalog::engine_schema();
+    let wrong: Vec<String> = (scalar_cases().into_iter())
+        .chain(form_cases(&schema))
+        .filter(|(ty, value, ok)| valid(&schema, ty, value) != *ok)
+        .map(|(ty, value, ok)| format!("{ty:?} {value:?}: want {ok}"))
+        .collect();
+    assert_eq!(Vec::<String>::new(), wrong);
 }
 
 #[test]
@@ -183,23 +198,4 @@ fn shared_value_dags_are_validated_without_expanding_every_path() {
         ctors: None,
     };
     assert!(valid(&schema, &span, &Val::ctor(0, vec![value, other])));
-}
-
-#[test]
-fn anonymous_sum_restrictions_and_all_fields_are_checked() {
-    let schema = crate::catalog::engine_schema();
-    let ty = Ty::Sum {
-        ctors: Ctors::new([
-            ("A".into(), Fields::default()),
-            (
-                "B".into(),
-                Fields::new([("number".into(), Ty::Base(Base::I8))]),
-            ),
-        ]),
-        sel: Some(vec![1]),
-    };
-    assert!(valid(&schema, &ty, &Val::ctor(1, vec![Val::Int(127)])));
-    assert!(!valid(&schema, &ty, &Val::tag(0)));
-    assert!(!valid(&schema, &ty, &Val::ctor(1, vec![Val::Int(128)])));
-    assert!(!valid(&schema, &ty, &Val::ctor(1, vec![])));
 }

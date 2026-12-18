@@ -35,7 +35,7 @@ use super::{
 };
 
 #[cfg(test)]
-#[path = "dump_tests.rs"]
+#[path = "tests/dump/codec.rs"]
 mod tests;
 
 const LOG: &str = "log";

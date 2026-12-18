@@ -2,16 +2,10 @@
 
 mod admitted;
 mod apply;
-#[cfg(test)]
-mod apply_tests;
 mod arrow;
 mod backup;
 mod bundle;
 mod cause;
-#[cfg(test)]
-mod closed_file_tests;
-#[cfg(test)]
-mod coded_tests;
 mod command;
 mod compact;
 #[cfg(test)]
@@ -22,8 +16,6 @@ mod error;
 mod error_value;
 mod expiry;
 mod failed_open;
-#[cfg(test)]
-mod failure_tests;
 #[cfg(target_os = "linux")]
 mod file;
 mod host;
@@ -33,11 +25,7 @@ mod load;
 mod maintenance;
 mod metrics;
 mod migrate;
-#[cfg(test)]
-mod open_tests;
 mod pinned;
-#[cfg(test)]
-mod prove_tests;
 mod quota;
 mod reads;
 mod registered;

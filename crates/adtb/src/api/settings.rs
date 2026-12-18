@@ -272,7 +272,3 @@ pub(super) fn format_row<R: Runtime>(
         Val::text(env!("CARGO_PKG_VERSION")),
     ]))
 }
-
-#[cfg(test)]
-#[path = "settings_tests.rs"]
-mod tests;

@@ -3,4 +3,4 @@
 pub(crate) use adtb_heap::verify::*;
 
 #[cfg(test)]
-mod verify_tests;
+mod tests;

@@ -949,7 +949,7 @@ fn print_key(schema: &Schema, rel: RelId, key: &Val) -> Result<String, PrintErro
 }
 
 #[cfg(test)]
-#[path = "error_class_tests.rs"]
+#[path = "tests/error_class.rs"]
 mod class_tests;
 
 #[cfg(test)]

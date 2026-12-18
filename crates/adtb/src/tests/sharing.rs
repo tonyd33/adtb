@@ -16,9 +16,9 @@ use adtb_lang::schema::build;
 use adtb_lang::span::FileId;
 use adtb_testkit::profile::every_case;
 
+use super::spend::ALLOCATIONS_PER_SPEND;
 use crate::delta::admission::{Unadmitted, refusals};
 use crate::plan::{self, fixture};
-use crate::spend_tests::ALLOCATIONS_PER_SPEND;
 
 const RAWS: &str = "type Raw = { id: Key raws, n: I64 }
 relation raws : Raw key id generate sequence

@@ -243,7 +243,7 @@ fn a_closed_pager_is_rejected_as_closed_once_the_database_is_marked() {
         let schema = crate::catalog::engine_schema();
         let reply = |e| {
             let mapped = db.tested().db.mapping().fail(write::Error::Transactions(e));
-            Error::of_write(&db.tested().db, &schema, super::TxnId(7), mapped)
+            Error::of_write(&db.tested().db, &schema, super::super::TxnId(7), mapped)
         };
         assert_eq!(
             Error::Rejected {

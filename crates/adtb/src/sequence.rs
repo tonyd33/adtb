@@ -286,5 +286,5 @@ pub(crate) fn full_counter_page<R: Runtime>(
 }
 
 #[cfg(test)]
-#[path = "sequence_tests.rs"]
+#[path = "tests/sequence.rs"]
 mod tests;

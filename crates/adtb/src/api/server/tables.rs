@@ -818,9 +818,9 @@ impl Decode for AuditRow {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/tables.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "outcome_tests.rs"]
+#[path = "tests/outcome.rs"]
 mod outcome_tests;

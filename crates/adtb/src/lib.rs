@@ -4,17 +4,13 @@
 mod api;
 mod catalog;
 mod delta;
-#[cfg(test)]
-mod history_tests;
 mod sequence;
-#[cfg(test)]
-mod sharing_tests;
-#[cfg(test)]
-mod spend_tests;
 #[cfg(any(test, feature = "testing"))]
 pub mod test_world;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(test)]
+mod tests;
 mod verify;
 mod write;
 

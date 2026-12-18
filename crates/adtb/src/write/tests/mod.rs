@@ -3,6 +3,6 @@ mod calls;
 mod commits;
 mod mend;
 mod quarantine;
-mod session;
+pub(crate) mod session;
 mod states;
 mod validate;

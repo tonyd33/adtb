@@ -1,0 +1,41 @@
+# A file whose catalog records a catalog format older than this release opens is refused at open
+# naming that format, for each format before the current one.
+schema
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+scribble catalog
+  format 1
+
+reopen refused FormatTooOld { format: 1 }
+
+schema
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+scribble catalog
+  format 2
+
+reopen refused FormatTooOld { format: 2 }
+
+schema
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+scribble catalog
+  format 3
+
+reopen refused FormatTooOld { format: 3 }
+
+schema
+  module app
+  type T = { id: I64 }
+  relation t : T key id
+
+scribble catalog
+  format 4
+
+reopen refused FormatTooOld { format: 4 }

@@ -1,0 +1,48 @@
+# `apply migrations` waits for each open transaction to end; when one stays open past the wait it
+# applies nothing and is refused naming the transaction, and once it ends the set applies.
+seed 51
+option file_root ../fixtures/files
+use auth
+reopen
+
+run
+  set setting TransactionLimit = { limit: None }
+
+begin w id I
+
+in w run
+  insert users { name: "ann", tier: Free }
+
+adhoc error Invalid { detail: "transactions 819132333471810077 stayed open; `apply migrations` applied nothing" }
+  apply migrations "migrations/0002-hash.adt"
+
+commit w
+
+query
+  $I
+----
+TxnId(819132333471810077)
+
+query
+  count(m for m in catalog::migrations)
+----
+1
+
+command
+  apply migrations "migrations/0002-hash.adt"
+----
+Migration { version: migrations.key(2), hash: 0x17e82ac9ebd4d4a7f6ea59232324519c086ad2f807e738f8bf1636682d9605cc, text: "module auth\nadd field Identity.EmailPass.hash: Text fill \"none\"\n", applied: t1 }
+
+query
+  from u in users select u.name
+----
+"ann"
+
+query
+  from i in identities.EmailPass select i.hash
+----
+
+query
+  count(m for m in catalog::migrations)
+----
+2

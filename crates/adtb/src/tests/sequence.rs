@@ -104,44 +104,36 @@ fn refused<T: Debug + PartialEq>(result: Result<T, CounterError>, room: usize) {
     assert_eq!(Err(CounterError::Full(room)), result);
 }
 
-#[test]
-fn a_refused_draw_cannot_return_an_unreserved_identity_on_retry() {
-    let mut f = Fixture::full("draw-capacity");
-    let extra = u32::try_from(f.seqs.counters.len()).unwrap();
-    let before = f.seqs.counters.clone();
-    let bytes = f.bytes();
-    let room = f.seqs.counters.len();
-    for _ in 0..3 {
-        refused(f.seqs.draw(&f.pager, extra, 1), room);
-        assert_eq!(before, f.seqs.counters);
-        assert_eq!(bytes, f.bytes());
-    }
-    assert_eq!(1, f.seqs.draw(&f.pager, 0, 1).unwrap());
-    f = f.crash();
-    assert!(!f.seqs.counters.contains_key(&extra));
-    refused(f.seqs.draw(&f.pager, extra, 1), room);
-    assert!(f.seqs.draw(&f.pager, 0, 1).unwrap() > 1);
-    f.pager.close();
-}
+/// A refused op of a counter the full page has no slot for.
+type RefusedOp = fn(&mut Sequences, &Pager<OsRuntime>, u32) -> Result<(), CounterError>;
 
+/// A draw or an advance of a counter the full page has no slot for is refused, changes neither
+/// the cached nor the persisted counters however often retried, and is refused again after a
+/// crash, while the counters that fit keep reserving past what they handed out.
 #[test]
-fn a_refused_advance_cannot_report_an_unpersisted_reservation_on_retry() {
-    let mut f = Fixture::full("advance-capacity");
-    let extra = u32::try_from(f.seqs.counters.len()).unwrap();
-    let before = f.seqs.counters.clone();
-    let bytes = f.bytes();
-    let room = f.seqs.counters.len();
-    for _ in 0..3 {
-        refused(f.seqs.advance(&f.pager, extra, 7), room);
-        assert_eq!(before, f.seqs.counters);
-        assert_eq!(bytes, f.bytes());
+fn a_refused_draw_or_advance_cannot_leave_an_unpersisted_reservation_on_retry() {
+    let ops: [(&str, RefusedOp); 2] = [
+        ("draw", |s, p, id| s.draw(p, id, 1).map(drop)),
+        ("advance", |s, p, id| s.advance(p, id, 7)),
+    ];
+    for (name, op) in ops {
+        let mut f = Fixture::full(name);
+        let extra = u32::try_from(f.seqs.counters.len()).unwrap();
+        let before = f.seqs.counters.clone();
+        let bytes = f.bytes();
+        let room = f.seqs.counters.len();
+        for _ in 0..3 {
+            refused(op(&mut f.seqs, &f.pager, extra), room);
+            assert_eq!(before, f.seqs.counters, "{name}");
+            assert_eq!(bytes, f.bytes(), "{name}");
+        }
+        f.seqs.advance(&f.pager, 0, 100).unwrap();
+        f = f.crash();
+        assert!(!f.seqs.counters.contains_key(&extra), "{name}");
+        refused(op(&mut f.seqs, &f.pager, extra), room);
+        assert!(f.seqs.draw(&f.pager, 0, 1).unwrap() > 100, "{name}");
+        f.pager.close();
     }
-    f.seqs.advance(&f.pager, 0, 100).unwrap();
-    f = f.crash();
-    assert!(!f.seqs.counters.contains_key(&extra));
-    refused(f.seqs.advance(&f.pager, extra, 7), room);
-    assert!(f.seqs.draw(&f.pager, 0, 1).unwrap() > 100);
-    f.pager.close();
 }
 
 #[test]

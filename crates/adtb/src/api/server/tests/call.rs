@@ -8,15 +8,15 @@ use crate::exec::{Priority, Resumable, Step};
 
 use adtb_sim::SimRuntime;
 
-use super::super::admitted::{Admitted, Authority, Queued};
-use super::super::text::Prepared;
-use super::super::{
+use super::super::super::admitted::{Admitted, Authority, Queued};
+use super::super::super::text::Prepared;
+use super::super::super::{
     AdHocTransaction, CallOptions, CreateOptions, Database, Error, FatalReason, Log, OpenOptions,
     TxnCallOptions, TxnOptions,
 };
-use super::call::{Call, Work};
-use super::result::Completion;
-use super::task::{Request, Shared, State, TaskOptions};
+use super::super::call::{Call, Work};
+use super::super::result::Completion;
+use super::super::task::{Request, Shared, State, TaskOptions};
 use crate::exec::Stopped;
 use crate::test_world::open;
 use crate::testing::Plant;
@@ -61,7 +61,7 @@ fn a_call_dropped_holding_its_read_leaves_nothing_of_its_transaction() {
         call.run(Waker::noop()),
         "the output waits for room"
     );
-    let held = |e: &super::super::Engine<OsRuntime>| (e.db.tracked(), e.db.readers_held());
+    let held = |e: &super::super::super::Engine<OsRuntime>| (e.db.tracked(), e.db.readers_held());
     assert_eq!((1, 1), held(e), "the call holds its read");
     drop(call);
     assert_eq!((0, 0), held(e), "serializer, readers");
@@ -188,7 +188,10 @@ fn a_write_call_released_while_its_abort_record_fails_settles_the_records_failur
     assert_eq!((Some(Completion::Failed(failed)), 1), left);
 }
 
-fn admitted<R: crate::runtime::Runtime>(e: &super::super::Engine<R>, p: Prepared) -> Admitted {
+fn admitted<R: crate::runtime::Runtime>(
+    e: &super::super::super::Engine<R>,
+    p: Prepared,
+) -> Admitted {
     let queued = Queued::new(Priority::AdHoc, None, None, 0);
     e.enter()
         .expect("it is open")

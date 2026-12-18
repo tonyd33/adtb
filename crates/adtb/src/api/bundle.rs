@@ -36,7 +36,7 @@ use super::text::{DynRows, Prepared, rows};
 use super::{Engine, Entered, OWNER_ID, OWNER_ROLE, OpenError, corrupt};
 
 #[cfg(test)]
-#[path = "bundle_tests.rs"]
+#[path = "tests/bundle.rs"]
 mod tests;
 
 /// The edition of the specification this engine implements.
