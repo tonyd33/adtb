@@ -544,7 +544,7 @@
 "crates/adtb/src/delta/mod.rs" = 2
 "crates/adtb/src/delta/reads.rs" = 1
 "crates/adtb-exec/src/exec/tests/history.rs" = 2
-"crates/adtb-heap/src/tests/history.rs" = 1
+"crates/adtb-heap/src/test_world/history/tests.rs" = 1
 "crates/adtb/src/testing/plant.rs" = 1
 "crates/adtb/src/write/apply.rs" = 2
 "crates/adtb/src/write/mod.rs" = 2
