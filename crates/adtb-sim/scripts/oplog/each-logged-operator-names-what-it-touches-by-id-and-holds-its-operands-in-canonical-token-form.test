@@ -1,0 +1,280 @@
+# Each operator of a logged migration has a row naming every object it creates or touches by its
+# catalog id, and each operand in canonical token form with its names qualified, whatever the
+# spacing and comments of its text; a scoped clause lists its constructors as member clauses.
+# A default over several constructors names the first one's default, and a header default no
+# constructor.
+seed 1
+
+migrate
+  module auth
+  add module auth
+  add type User = {
+    id:   Key users,  -- the key
+    name: Text
+  }
+  add relation users : User key id generate sequence
+  add type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text, hash: Bytes }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  add relation identities : Identity
+    key id generate uuidv7
+    unique (email) in EmailPass
+  add set OAuth of identities = Google | Apple
+  add unique ( gid )  in  identities.Google
+  add index (user) in identities
+  add interval index (span(name, name)) in users
+  define fn display_name (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+    | Apple a     -> a.sub
+  define fn stamp (t: Text) -> Text = host "stamp" version "1.2"
+  define aggregate longest (x: Text) -> Text =
+    state { best: Text }
+    init { best: "" }
+    step (s, x) -> if scalar_len(x) > scalar_len(s.best) then { best: x } else s
+    merge (a, b) -> if scalar_len(b.best) > scalar_len(a.best) then b else a
+    finish s -> s.best
+  add constraint nameless = from u in users where u.name == "" select u
+  add check short_gid on identities.Google (scalar_len(gid) <= 64)
+
+role support
+
+migrate
+  module auth
+  add type Device = { id: Key devices, owner: Key users }
+  add relation devices : Device key id
+
+migrate
+  module auth
+  add default users.name = "anon"
+
+migrate
+  module auth
+  add field Identity.Google.verified: Bool fill False
+  add field Identity.Apple.verified: Bool fill False
+  add default identities.verified = True
+
+migrate
+  module auth
+  add default identities.user = users.key(1)
+
+migrate
+  module auth
+  add type Stamp = { id: Key stamps, at: Instant }
+  add relation stamps : Stamp key id
+  add default stamps.at = generate clock
+
+migrate
+  module auth
+  drop default users.name
+
+migrate
+  module auth
+  drop default identities.verified
+
+migrate
+  module auth
+  add computed users.shout: Text = self.name ++ "!"
+
+migrate
+  module auth
+  redefine computed users.shout: Text = self.name
+
+migrate
+  module auth
+  drop computed users.shout
+
+migrate
+  module auth
+  define fn named () -> Set { id: Key users, name: Text } = from u in users select { id: u.id, name: u.name }
+  store named key id
+
+migrate
+  module auth
+  unstore named
+
+migrate
+  module auth
+  grant read identities.(EmailPass | Google) (user), call fn display_name
+    to support with grant option
+  revoke call fn display_name from support
+
+query rowsort
+  from o in catalog::migration_ops select o
+----
+MigrationOp { migration: migrations.key(1), ordinal: 1, op: AddModule { module: "auth" } }
+MigrationOp { migration: migrations.key(1), ordinal: 10, op: DefineFn { function: 1024, decl: Term("fn auth::display_name ( i : auth::Identity ) -> Text = match i | auth::EmailPass e -> e . email | auth::Google g -> g . gid | auth::Apple a -> a . sub") } }
+MigrationOp { migration: migrations.key(1), ordinal: 11, op: DefineFn { function: 1025, decl: Term("fn auth::stamp ( t : Text ) -> Text = host \"stamp\" version \"1.2\"") } }
+MigrationOp { migration: migrations.key(1), ordinal: 12, op: DefineAggregate { function: 1026, decl: Term("aggregate auth::longest ( x : Text ) -> Text = state { best : Text } init { best : \"\" } step ( s , x ) -> if scalar_len ( x ) > scalar_len ( s . best ) then { best : x } else s merge ( a , b ) -> if scalar_len ( b . best ) > scalar_len ( a . best ) then b else a finish s -> s . best") } }
+MigrationOp { migration: migrations.key(1), ordinal: 13, op: AddConstraint { constraint: 1029, body: Term("constraint auth::nameless = from u in auth::users where u . name == \"\" select u") } }
+MigrationOp { migration: migrations.key(1), ordinal: 14, op: AddCheck { constraint: 1030, body: Term("check auth::short_gid on auth::identities . auth::Google ( scalar_len ( gid ) <= 64 )") } }
+MigrationOp { migration: migrations.key(1), ordinal: 2, op: AddType { sum: 1024, decl: Term("type auth::User = { id : Key auth::users , name : Text }") } }
+MigrationOp { migration: migrations.key(1), ordinal: 3, op: AddRelation { relation: 1026, decl: Term("relation auth::users : auth::User key id generate sequence") } }
+MigrationOp { migration: migrations.key(1), ordinal: 4, op: AddType { sum: 1027, decl: Term("type auth::Identity { id : Key auth::identities , user : Key auth::users } = auth::EmailPass { email : Text , hash : Bytes } | auth::Google { gid : Text } | auth::Apple { sub : Text }") } }
+MigrationOp { migration: migrations.key(1), ordinal: 5, op: AddRelation { relation: 1031, decl: Term("relation auth::identities : auth::Identity key id generate uuidv7 unique ( email ) in auth::EmailPass") } }
+MigrationOp { migration: migrations.key(1), ordinal: 6, op: AddSet { set: 1024, relation: 1031, name: "OAuth" } }
+MigrationOp { migration: migrations.key(1), ordinal: 7, op: AddUnique { index: 1028, relation: 1031, fields: Term("gid") } }
+MigrationOp { migration: migrations.key(1), ordinal: 8, op: AddIndex { index: 1029, relation: 1031, interval: False, fields: Term("user") } }
+MigrationOp { migration: migrations.key(1), ordinal: 9, op: AddIndex { index: 1030, relation: 1026, interval: True, fields: Term("span ( name , name )") } }
+MigrationOp { migration: migrations.key(10), ordinal: 1, op: RedefineComputed { computed: 1024, decl: Term("shout : Text = self . name") } }
+MigrationOp { migration: migrations.key(11), ordinal: 1, op: DropComputed { computed: 1024 } }
+MigrationOp { migration: migrations.key(12), ordinal: 1, op: DefineFn { function: 1027, decl: Term("fn auth::named ( ) -> Set { id : Key auth::users , name : Text } = from u in auth::users select { id : u . id , name : u . name }") } }
+MigrationOp { migration: migrations.key(12), ordinal: 2, op: Store { view: 1038, function: 1027, decl: Term("store auth::named key id") } }
+MigrationOp { migration: migrations.key(13), ordinal: 1, op: Unstore { view: 1038 } }
+MigrationOp { migration: migrations.key(14), ordinal: 1, op: Grant { privilege: "read", target: Some { value: Term("auth::identities . ( auth::EmailPass | auth::Google ) ( user )") }, grantee: "support", grant_option: True } }
+MigrationOp { migration: migrations.key(14), ordinal: 2, op: Revoke { privilege: "call", target: Some { value: Term("auth::display_name") }, grantee: "support" } }
+MigrationOp { migration: migrations.key(2), ordinal: 1, op: AddType { sum: 1032, decl: Term("type auth::Device = { id : Key auth::devices , owner : Key auth::users }") } }
+MigrationOp { migration: migrations.key(2), ordinal: 2, op: AddRelation { relation: 1034, decl: Term("relation auth::devices : auth::Device key id") } }
+MigrationOp { migration: migrations.key(3), ordinal: 1, op: AddDefault { default: 1026, relation: 1026, field: 1025, value: Term("\"anon\"") } }
+MigrationOp { migration: migrations.key(4), ordinal: 1, op: AddField { field: 1034, owner: 1029, decl: Term("verified : Bool"), fill: Term("False") } }
+MigrationOp { migration: migrations.key(4), ordinal: 2, op: AddField { field: 1035, owner: 1030, decl: Term("verified : Bool"), fill: Term("False") } }
+MigrationOp { migration: migrations.key(4), ordinal: 3, op: AddDefault { default: 1027, relation: 1031, field: 1034, value: Term("True") } }
+MigrationOp { migration: migrations.key(5), ordinal: 1, op: AddDefault { default: 1029, relation: 1031, field: 1027, value: Term("auth::users . key ( 1 )") } }
+MigrationOp { migration: migrations.key(6), ordinal: 1, op: AddType { sum: 1035, decl: Term("type auth::Stamp = { id : Key auth::stamps , at : Instant }") } }
+MigrationOp { migration: migrations.key(6), ordinal: 2, op: AddRelation { relation: 1037, decl: Term("relation auth::stamps : auth::Stamp key id") } }
+MigrationOp { migration: migrations.key(6), ordinal: 3, op: AddDefault { default: 1030, relation: 1037, field: 1037, value: Term("generate clock") } }
+MigrationOp { migration: migrations.key(7), ordinal: 1, op: DropDefault { default: 1026 } }
+MigrationOp { migration: migrations.key(8), ordinal: 1, op: DropDefault { default: 1027 } }
+MigrationOp { migration: migrations.key(9), ordinal: 1, op: AddComputed { computed: 1024, relation: 1026, name: "shout", decl: Term("shout : Text = self . name ++ \"!\"") } }
+
+query rowsort
+  from k in catalog::migration_clauses select k
+----
+OpClause { migration: migrations.key(1), ordinal: 6, clause: 1, body: Member { ctor: 1029 } }
+OpClause { migration: migrations.key(1), ordinal: 6, clause: 2, body: Member { ctor: 1030 } }
+OpClause { migration: migrations.key(1), ordinal: 7, clause: 1, body: Member { ctor: 1029 } }
+OpClause { migration: migrations.key(14), ordinal: 1, clause: 1, body: Privilege { privilege: "call", target: Some { value: Term("auth::display_name") } } }
+OpClause { migration: migrations.key(3), ordinal: 1, clause: 1, body: Member { ctor: 1025 } }
+OpClause { migration: migrations.key(4), ordinal: 3, clause: 1, body: Member { ctor: 1029 } }
+OpClause { migration: migrations.key(4), ordinal: 3, clause: 2, body: Member { ctor: 1030 } }
+OpClause { migration: migrations.key(6), ordinal: 3, clause: 1, body: Member { ctor: 1036 } }
+OpClause { migration: migrations.key(7), ordinal: 1, clause: 1, body: Member { ctor: 1025 } }
+OpClause { migration: migrations.key(8), ordinal: 1, clause: 1, body: Member { ctor: 1029 } }
+OpClause { migration: migrations.key(8), ordinal: 1, clause: 2, body: Member { ctor: 1030 } }
+
+query rowsort
+  from o in catalog::migration_ops, t in catalog::types
+    where (match o.op | AddType a -> catalog::types.key(a.sum) == t.id | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, type: t.name }
+----
+{ migration: migrations.key(1), ordinal: 2, type: "User" }
+{ migration: migrations.key(1), ordinal: 4, type: "Identity" }
+{ migration: migrations.key(2), ordinal: 1, type: "Device" }
+{ migration: migrations.key(6), ordinal: 1, type: "Stamp" }
+
+query rowsort
+  from o in catalog::migration_ops, r in catalog::relations
+    where (match o.op
+      | AddRelation a -> catalog::relations.key(a.relation) == r.id
+      | AddSet a -> catalog::relations.key(a.relation) == r.id
+      | AddUnique a -> catalog::relations.key(a.relation) == r.id
+      | AddIndex a -> catalog::relations.key(a.relation) == r.id
+      | AddDefault a -> catalog::relations.key(a.relation) == r.id
+      | AddComputed a -> catalog::relations.key(a.relation) == r.id
+      | Store a -> catalog::relations.key(a.view) == r.id
+      | Unstore a -> catalog::relations.key(a.view) == r.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, relation: r.name, dropped: r.dropped }
+----
+{ dropped: None, migration: migrations.key(1), ordinal: 3, relation: "users" }
+{ dropped: None, migration: migrations.key(1), ordinal: 5, relation: "identities" }
+{ dropped: None, migration: migrations.key(1), ordinal: 6, relation: "identities" }
+{ dropped: None, migration: migrations.key(1), ordinal: 7, relation: "identities" }
+{ dropped: None, migration: migrations.key(1), ordinal: 8, relation: "identities" }
+{ dropped: None, migration: migrations.key(1), ordinal: 9, relation: "users" }
+{ dropped: None, migration: migrations.key(2), ordinal: 2, relation: "devices" }
+{ dropped: None, migration: migrations.key(3), ordinal: 1, relation: "users" }
+{ dropped: None, migration: migrations.key(4), ordinal: 3, relation: "identities" }
+{ dropped: None, migration: migrations.key(5), ordinal: 1, relation: "identities" }
+{ dropped: None, migration: migrations.key(6), ordinal: 2, relation: "stamps" }
+{ dropped: None, migration: migrations.key(6), ordinal: 3, relation: "stamps" }
+{ dropped: None, migration: migrations.key(9), ordinal: 1, relation: "users" }
+{ dropped: Some { value: migrations.key(13) }, migration: migrations.key(12), ordinal: 2, relation: "named" }
+{ dropped: Some { value: migrations.key(13) }, migration: migrations.key(13), ordinal: 1, relation: "named" }
+
+query rowsort
+  from o in catalog::migration_ops, f in catalog::functions
+    where (match o.op
+      | DefineFn a -> catalog::functions.key(a.function) == f.id
+      | DefineAggregate a -> catalog::functions.key(a.function) == f.id
+      | Store a -> catalog::functions.key(a.function) == f.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, function: f.name }
+----
+{ function: "display_name", migration: migrations.key(1), ordinal: 10 }
+{ function: "longest", migration: migrations.key(1), ordinal: 12 }
+{ function: "named", migration: migrations.key(12), ordinal: 1 }
+{ function: "named", migration: migrations.key(12), ordinal: 2 }
+{ function: "stamp", migration: migrations.key(1), ordinal: 11 }
+
+query rowsort
+  from o in catalog::migration_ops, c in catalog::constraints
+    where (match o.op
+      | AddConstraint a -> catalog::constraints.key(a.constraint) == c.id
+      | AddCheck a -> catalog::constraints.key(a.constraint) == c.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, constraint: c.name }
+----
+{ constraint: "nameless", migration: migrations.key(1), ordinal: 13 }
+{ constraint: "short_gid", migration: migrations.key(1), ordinal: 14 }
+
+query rowsort
+  from o in catalog::migration_ops, i in catalog::indexes
+    where (match o.op
+      | AddUnique a -> catalog::indexes.key(a.index) == i.id
+      | AddIndex a -> catalog::indexes.key(a.index) == i.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, index: i.clause }
+----
+{ index: "index (user)", migration: migrations.key(1), ordinal: 8 }
+{ index: "interval index (span ( name , name ))", migration: migrations.key(1), ordinal: 9 }
+{ index: "unique (gid) in Google", migration: migrations.key(1), ordinal: 7 }
+
+query rowsort
+  from o in catalog::migration_ops, s in catalog::named_sets
+    where (match o.op | AddSet a -> catalog::named_sets.key(a.set) == s.id | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, set: s.name }
+----
+{ migration: migrations.key(1), ordinal: 6, set: "OAuth" }
+
+query rowsort
+  from o in catalog::migration_ops, f in catalog::fields
+    where (match o.op
+      | AddDefault a -> catalog::fields.key(a.field) == f.id
+      | AddField a -> catalog::fields.key(a.field) == f.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, field: f.name }
+----
+{ field: "at", migration: migrations.key(6), ordinal: 3 }
+{ field: "name", migration: migrations.key(3), ordinal: 1 }
+{ field: "user", migration: migrations.key(5), ordinal: 1 }
+{ field: "verified", migration: migrations.key(4), ordinal: 1 }
+{ field: "verified", migration: migrations.key(4), ordinal: 2 }
+{ field: "verified", migration: migrations.key(4), ordinal: 3 }
+
+query rowsort
+  from k in catalog::migration_clauses, c in catalog::constructors
+    where (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
+    select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, member: c.name }
+----
+{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 6 }
+{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 7 }
+{ clause: 1, member: "Google", migration: migrations.key(4), ordinal: 3 }
+{ clause: 1, member: "Google", migration: migrations.key(8), ordinal: 1 }
+{ clause: 1, member: "Stamp", migration: migrations.key(6), ordinal: 3 }
+{ clause: 1, member: "User", migration: migrations.key(3), ordinal: 1 }
+{ clause: 1, member: "User", migration: migrations.key(7), ordinal: 1 }
+{ clause: 2, member: "Apple", migration: migrations.key(1), ordinal: 6 }
+{ clause: 2, member: "Apple", migration: migrations.key(4), ordinal: 3 }
+{ clause: 2, member: "Apple", migration: migrations.key(8), ordinal: 1 }
+
+query rowsort
+  from o in catalog::migration_ops, d in catalog::defaults
+    where (match o.op | AddDefault a -> catalog::defaults.key(a.default) == d.id | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, default: d }
+----
+{ default: Default { id: defaults.key(1026), relation: relations.key(1026), field: fields.key(1025), text: "\"anon\"", dropped: Some { value: migrations.key(7) } }, migration: migrations.key(3), ordinal: 1 }
+{ default: Default { id: defaults.key(1027), relation: relations.key(1031), field: fields.key(1034), text: "True", dropped: Some { value: migrations.key(8) } }, migration: migrations.key(4), ordinal: 3 }
+{ default: Default { id: defaults.key(1029), relation: relations.key(1031), field: fields.key(1027), text: "users.key(1)", dropped: None }, migration: migrations.key(5), ordinal: 1 }
+{ default: Default { id: defaults.key(1030), relation: relations.key(1037), field: fields.key(1037), text: "generate clock", dropped: None }, migration: migrations.key(6), ordinal: 3 }

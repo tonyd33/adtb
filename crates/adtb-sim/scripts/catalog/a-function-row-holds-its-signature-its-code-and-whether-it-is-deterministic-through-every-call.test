@@ -1,0 +1,59 @@
+# A function's row holds its signature and its code as written, a host function's symbol and
+# version; a function is deterministic unless it calls a host function not declared
+# deterministic, directly, through another function or an aggregate step, or by passing it.
+seed 1
+host clock:sleeps pure
+
+migrate
+  module app
+  add module app
+  define fn clock (ms: I64) -> Text = host "clock" version "1.0"
+  define fn pure (t: Text) -> Text = host "pure" version "1.0" deterministic
+  define fn direct (x: I64) -> Text = clock(x) ++ "!"
+  define fn indirect (x: I64) -> Text = direct(x) ++ "?"
+  define fn clean (t: Text) -> Text = pure(t) ++ t
+  define fn apply (f: I64 -> Text, x: I64) -> Text = f(x)
+  define fn passed (x: I64) -> Text = apply(clock, x)
+  define fn later (x: I64) -> I64 = scalar_len(clock(x))
+  define aggregate stamped (x: I64) -> I64 =
+    state { n: I64 }
+    init { n: 0 }
+    step (s, x) -> { n: s.n + later(x) }
+    merge (a, b) -> { n: a.n + b.n }
+    finish s -> s.n
+  define aggregate total (x: I64) -> I64 =
+    state { n: I64 }
+    init { n: 0 }
+    step (s, x) -> { n: s.n + x }
+    merge (a, b) -> { n: a.n + b.n }
+    finish s -> s.n
+  add type Kind = A | B
+  define fn named (k: Kind) -> Text = match k
+    | A -> "a"
+    | B -> "b"
+
+query rowsort
+  from f in catalog::functions where f.module == "app" select { name: f.name, deterministic: f.deterministic }
+----
+{ deterministic: False, name: "clock" }
+{ deterministic: False, name: "direct" }
+{ deterministic: False, name: "indirect" }
+{ deterministic: False, name: "later" }
+{ deterministic: False, name: "passed" }
+{ deterministic: False, name: "stamped" }
+{ deterministic: True, name: "apply" }
+{ deterministic: True, name: "clean" }
+{ deterministic: True, name: "named" }
+{ deterministic: True, name: "pure" }
+{ deterministic: True, name: "total" }
+
+query rowsort
+  from f in catalog::functions where f.name == "named" or f.name == "clock"
+    select {
+      name: f.name,
+      signature: f.signature,
+      code: (match f | Host h -> "host " ++ h.symbol ++ " " ++ h.version | Language l -> l.body | _ -> "other")
+    }
+----
+{ code: "host clock 1.0", name: "clock", signature: "(ms: I64) -> Text" }
+{ code: "match k\n  | A -> \"a\"\n  | B -> \"b\"", name: "named", signature: "(k: Kind) -> Text" }

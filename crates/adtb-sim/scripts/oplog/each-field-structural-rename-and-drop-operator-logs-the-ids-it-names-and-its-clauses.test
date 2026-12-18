@@ -1,0 +1,248 @@
+# A rekey logs the fields it carries, a revert the field each fill gives back, as a new field, a
+# merge the constructors it replaces and its arms, an added constructor its arms by the function
+# they go to; a field added then renamed keeps one id; renames, drops and alter field name what
+# they touch by id; a field list and a delete action are logged in canonical token form; the
+# first migration's principal type is added as any type; an operand whose spelling recurs, or
+# around which a later operator edits, is logged as written where it stands.
+seed 1
+
+migrate
+  module auth
+  add module auth
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id generate sequence
+  add type Identity { id: Key identities, user: Key users }
+    = EmailPass { email: Text, hash: Bytes }
+    | Google    { gid: Text }
+    | Apple     { sub: Text }
+  add relation identities : Identity
+    key id generate uuidv7
+    unique (email) in EmailPass
+  add set OAuth of identities = Google | Apple
+  add unique (gid) in identities.Google
+  add index (user) in identities
+  define fn display_name (i: Identity) -> Text = match i
+    | EmailPass e -> e.email
+    | Google g    -> g.gid
+    | Apple a     -> a.sub
+  add check short_gid on identities.Google (scalar_len(gid) <= 64)
+  add type Principal = EndUser { user: Key users } | Service { name: Text } | Anonymous
+
+migrate
+  module auth
+  rekey relation users key name
+    carry Identity.user, Principal.EndUser.user
+  drop field User.id
+
+migrate
+  module auth
+  add unique (user, email) in identities.EmailPass
+
+migrate
+  module auth
+  add field User.nick: Text fill ""
+  rename field User.nick to handle
+
+migrate
+  module auth
+  alter field Identity.user on delete cascade
+
+migrate
+  module auth
+  add field User.mentor: Option (Key users) on delete clear fill None
+
+migrate
+  module auth
+  add constructor Identity.Passkey { cred: Bytes }
+    arm display_name: Passkey p -> "passkey"
+
+migrate
+  module auth
+  add field Identity.EmailPass.note: Text fill ""
+
+migrate
+  module auth
+  drop field Identity.EmailPass.note
+
+migrate
+  module auth
+  revert 0009
+    fill Identity.EmailPass.note = "x"
+
+migrate
+  module auth
+  drop unique (gid) in identities.Google
+  drop check short_gid
+
+migrate
+  module auth
+  add type Provider = Google | Apple
+  merge constructor Identity.(Google | Apple) into Social { provider: Provider, sub: Text }
+    by match
+      | Google g -> Social { provider: Google, sub: g.gid }
+      | Apple a  -> Social { provider: Apple, sub: a.sub }
+    arm display_name: Social s -> s.sub
+
+migrate
+  module auth
+  add type Label = { id: Key labels, name: Text }
+  add relation labels : Label key id
+
+migrate
+  module auth
+  drop relation labels
+  drop type Label
+
+migrate
+  module auth
+  rename type User to Person
+  drop index (user) in identities
+  drop fn display_name
+
+migrate
+  module app
+  add module app
+  add type User = { id: Key users, name: Text }
+  add relation users : User key id
+  add type Device = { id: Key devices, name: Text }
+  add unique (name) in users
+  add relation devices : Device key id
+
+migrate
+  module shop
+  add module shop
+  add type Owner = { id: Key owners, name: Text }
+  add relation owners : Owner key id
+  add type Device = { id: Key devices, owner: Key owners }
+  add relation devices : Device key id
+  add field Device.label: Text fill ""
+
+query rowsort
+  from o in catalog::migration_ops where o.migration == catalog::migrations.key(16) or o.migration == catalog::migrations.key(17) select o
+----
+MigrationOp { migration: migrations.key(16), ordinal: 1, op: AddModule { module: "app" } }
+MigrationOp { migration: migrations.key(16), ordinal: 2, op: AddType { sum: 1044, decl: Term("type app::User = { id : Key app::users , name : Text }") } }
+MigrationOp { migration: migrations.key(16), ordinal: 3, op: AddRelation { relation: 1046, decl: Term("relation app::users : app::User key id") } }
+MigrationOp { migration: migrations.key(16), ordinal: 4, op: AddType { sum: 1047, decl: Term("type app::Device = { id : Key app::devices , name : Text }") } }
+MigrationOp { migration: migrations.key(16), ordinal: 5, op: AddUnique { index: 1037, relation: 1046, fields: Term("name") } }
+MigrationOp { migration: migrations.key(16), ordinal: 6, op: AddRelation { relation: 1049, decl: Term("relation app::devices : app::Device key id") } }
+MigrationOp { migration: migrations.key(17), ordinal: 1, op: AddModule { module: "shop" } }
+MigrationOp { migration: migrations.key(17), ordinal: 2, op: AddType { sum: 1050, decl: Term("type shop::Owner = { id : Key shop::owners , name : Text }") } }
+MigrationOp { migration: migrations.key(17), ordinal: 3, op: AddRelation { relation: 1052, decl: Term("relation shop::owners : shop::Owner key id") } }
+MigrationOp { migration: migrations.key(17), ordinal: 4, op: AddType { sum: 1053, decl: Term("type shop::Device = { id : Key shop::devices , owner : Key shop::owners }") } }
+MigrationOp { migration: migrations.key(17), ordinal: 5, op: AddRelation { relation: 1055, decl: Term("relation shop::devices : shop::Device key id") } }
+MigrationOp { migration: migrations.key(17), ordinal: 6, op: AddField { field: 1051, owner: 1054, decl: Term("label : Text"), fill: Term("\"\"") } }
+
+query rowsort
+  from o in catalog::migration_ops where o.migration != catalog::migrations.key(1) and o.migration != catalog::migrations.key(16) and o.migration != catalog::migrations.key(17) select o
+----
+MigrationOp { migration: migrations.key(10), ordinal: 1, op: Revert { migration: 9 } }
+MigrationOp { migration: migrations.key(11), ordinal: 1, op: DropUnique { index: 1028 } }
+MigrationOp { migration: migrations.key(11), ordinal: 2, op: DropCheck { constraint: 1029 } }
+MigrationOp { migration: migrations.key(12), ordinal: 1, op: AddType { sum: 1037, decl: Term("type auth::Provider = auth::Google | auth::Apple") } }
+MigrationOp { migration: migrations.key(12), ordinal: 2, op: Merge { ctor: 1040, decl: Term("auth::Social { provider : auth::Provider , sub : Text }"), routing: Some { value: Term("auth::Google g -> auth::Social { provider : auth::Google , sub : g . gid } | auth::Apple a -> auth::Social { provider : auth::Apple , sub : a . sub }") } } }
+MigrationOp { migration: migrations.key(13), ordinal: 1, op: AddType { sum: 1041, decl: Term("type auth::Label = { id : Key auth::labels , name : Text }") } }
+MigrationOp { migration: migrations.key(13), ordinal: 2, op: AddRelation { relation: 1043, decl: Term("relation auth::labels : auth::Label key id") } }
+MigrationOp { migration: migrations.key(14), ordinal: 1, op: DropRelation { relation: 1043 } }
+MigrationOp { migration: migrations.key(14), ordinal: 2, op: DropType { sum: 1041 } }
+MigrationOp { migration: migrations.key(15), ordinal: 1, op: RenameType { sum: 1024, name: "Person" } }
+MigrationOp { migration: migrations.key(15), ordinal: 2, op: DropIndex { index: 1029 } }
+MigrationOp { migration: migrations.key(15), ordinal: 3, op: DropFn { function: 1024 } }
+MigrationOp { migration: migrations.key(2), ordinal: 1, op: Rekey { relation: 1026, key: 1030, fields: Term("name") } }
+MigrationOp { migration: migrations.key(2), ordinal: 2, op: DropField { field: 1024 } }
+MigrationOp { migration: migrations.key(3), ordinal: 1, op: AddUnique { index: 1032, relation: 1031, fields: Term("user , email") } }
+MigrationOp { migration: migrations.key(4), ordinal: 1, op: AddField { field: 1034, owner: 1025, decl: Term("nick : Text"), fill: Term("\"\"") } }
+MigrationOp { migration: migrations.key(4), ordinal: 2, op: RenameField { field: 1034, name: "handle" } }
+MigrationOp { migration: migrations.key(5), ordinal: 1, op: AlterField { field: 1027, action: Term("cascade") } }
+MigrationOp { migration: migrations.key(6), ordinal: 1, op: AddField { field: 1035, owner: 1025, decl: Term("mentor : Option ( Key auth::users ) on delete clear"), fill: Term("None") } }
+MigrationOp { migration: migrations.key(7), ordinal: 1, op: AddConstructor { ctor: 1036, sum: 1027, decl: Term("auth::Passkey { cred : Bytes }"), place: Last } }
+MigrationOp { migration: migrations.key(8), ordinal: 1, op: AddField { field: 1037, owner: 1028, decl: Term("note : Text"), fill: Term("\"\"") } }
+MigrationOp { migration: migrations.key(9), ordinal: 1, op: DropField { field: 1037 } }
+
+query rowsort
+  from k in catalog::migration_clauses where k.migration != catalog::migrations.key(1) select k
+----
+OpClause { migration: migrations.key(10), ordinal: 1, clause: 1, body: Fill { field: 1038, fill: Term("\"x\"") } }
+OpClause { migration: migrations.key(12), ordinal: 2, clause: 1, body: Member { ctor: 1029 } }
+OpClause { migration: migrations.key(12), ordinal: 2, clause: 2, body: Member { ctor: 1030 } }
+OpClause { migration: migrations.key(12), ordinal: 2, clause: 3, body: Arm { target: OfFn { function: 1024 }, arm: Term("auth::Social s -> s . sub") } }
+OpClause { migration: migrations.key(2), ordinal: 1, clause: 1, body: Carry { field: 1027 } }
+OpClause { migration: migrations.key(2), ordinal: 1, clause: 2, body: Carry { field: 1032 } }
+OpClause { migration: migrations.key(3), ordinal: 1, clause: 1, body: Member { ctor: 1028 } }
+OpClause { migration: migrations.key(7), ordinal: 1, clause: 1, body: Arm { target: OfFn { function: 1024 }, arm: Term("auth::Passkey p -> \"passkey\"") } }
+
+query rowsort
+  from o in catalog::migration_ops, t in catalog::types
+    where (match o.op
+      | AddType a -> catalog::types.key(a.sum) == t.id
+      | RenameType a -> catalog::types.key(a.sum) == t.id
+      | DropType a -> catalog::types.key(a.sum) == t.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, type: t.name, dropped: t.dropped }
+----
+{ dropped: None, migration: migrations.key(1), ordinal: 11, type: "Principal" }
+{ dropped: None, migration: migrations.key(1), ordinal: 2, type: "Person" }
+{ dropped: None, migration: migrations.key(1), ordinal: 4, type: "Identity" }
+{ dropped: None, migration: migrations.key(12), ordinal: 1, type: "Provider" }
+{ dropped: None, migration: migrations.key(15), ordinal: 1, type: "Person" }
+{ dropped: None, migration: migrations.key(16), ordinal: 2, type: "User" }
+{ dropped: None, migration: migrations.key(16), ordinal: 4, type: "Device" }
+{ dropped: None, migration: migrations.key(17), ordinal: 2, type: "Owner" }
+{ dropped: None, migration: migrations.key(17), ordinal: 4, type: "Device" }
+{ dropped: Some { value: migrations.key(14) }, migration: migrations.key(13), ordinal: 1, type: "Label" }
+{ dropped: Some { value: migrations.key(14) }, migration: migrations.key(14), ordinal: 2, type: "Label" }
+
+query rowsort
+  from o in catalog::migration_ops, f in catalog::fields
+    where (match o.op
+      | AddField a -> catalog::fields.key(a.field) == f.id
+      | RenameField a -> catalog::fields.key(a.field) == f.id
+      | AlterField a -> catalog::fields.key(a.field) == f.id
+      | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, field: f.name }
+----
+{ field: "handle", migration: migrations.key(4), ordinal: 1 }
+{ field: "handle", migration: migrations.key(4), ordinal: 2 }
+{ field: "label", migration: migrations.key(17), ordinal: 6 }
+{ field: "mentor", migration: migrations.key(6), ordinal: 1 }
+{ field: "note", migration: migrations.key(8), ordinal: 1 }
+{ field: "user", migration: migrations.key(5), ordinal: 1 }
+
+query rowsort
+  from k in catalog::migration_clauses, f in catalog::fields
+    where (match k.body
+      | Fill b -> catalog::fields.key(b.field) == f.id
+      | Carry b -> catalog::fields.key(b.field) == f.id
+      | _ -> false)
+    select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, field: f.name }
+----
+{ clause: 1, field: "note", migration: migrations.key(10), ordinal: 1 }
+{ clause: 1, field: "user", migration: migrations.key(2), ordinal: 1 }
+{ clause: 2, field: "user", migration: migrations.key(2), ordinal: 1 }
+
+query rowsort
+  from k in catalog::migration_clauses, c in catalog::constructors
+    where (match k.body | Member b -> catalog::constructors.key(b.ctor) == c.id | _ -> false)
+    select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, member: c.name }
+----
+{ clause: 1, member: "EmailPass", migration: migrations.key(3), ordinal: 1 }
+{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 6 }
+{ clause: 1, member: "Google", migration: migrations.key(1), ordinal: 7 }
+{ clause: 1, member: "Google", migration: migrations.key(12), ordinal: 2 }
+{ clause: 2, member: "Apple", migration: migrations.key(1), ordinal: 6 }
+{ clause: 2, member: "Apple", migration: migrations.key(12), ordinal: 2 }
+
+query rowsort
+  from k in catalog::migration_clauses, f in catalog::functions
+    where (match k.body | Arm b -> (match b.target | OfFn t -> catalog::functions.key(t.function) == f.id | _ -> false) | _ -> false)
+    select { migration: k.migration, ordinal: k.ordinal, clause: k.clause, function: f.name, dropped: f.dropped }
+----
+{ clause: 1, dropped: Some { value: migrations.key(15) }, function: "display_name", migration: migrations.key(7), ordinal: 1 }
+{ clause: 3, dropped: Some { value: migrations.key(15) }, function: "display_name", migration: migrations.key(12), ordinal: 2 }
+
+query rowsort
+  from o in catalog::migration_ops, f in catalog::functions
+    where (match o.op | DropFn a -> catalog::functions.key(a.function) == f.id | _ -> false)
+    select { migration: o.migration, ordinal: o.ordinal, function: f.name }
+----
+{ function: "display_name", migration: migrations.key(15), ordinal: 3 }
